@@ -2106,15 +2106,30 @@ export class Shell implements System {
       return
     }
     const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
-    if (this.element.querySelector('.play-help-dialog[open]')) { event.stopImmediatePropagation(); return }
-    if (!(event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) && this.playing && !this.menuVisible && !event.repeat && event.code === 'KeyV' && !this.touch.available && this.nearVehiclePad()) {
-      event.preventDefault(); event.stopImmediatePropagation(); this.openVehicleSwitcher(); return
+    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const switchKey = event.code === 'KeyV' && !event.repeat && !inField && !event.ctrlKey && !event.metaKey && !event.altKey
+    const helpDialog = this.element.querySelector<HTMLDialogElement>('.play-help-dialog[open]')
+    if (helpDialog) {
+      if (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title') {
+        event.preventDefault()
+        helpDialog.close()
+      }
+      event.stopImmediatePropagation()
+      return
+    }
+    if (switchKey && this.playing && !this.transitioning && !this.userPaused &&
+        !this.inviteOpen && !this.exitAsking && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')) {
+      const net = this.sessionNet()
+      if (net?.gear.current === 'bungee' && net.bungee.attached) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.openVehicleSwitcher()
+      return
     }
     if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
     // typed into a text field elsewhere is never taken.
-    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
     if (this.inviteOpen && !inField && !event.repeat && event.code === 'KeyJ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); this.closeJoin(); return }
     if (!editing && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
     if (this.exitAsking) {
@@ -3536,13 +3551,14 @@ export class Shell implements System {
 
   private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
+    const wasLocked = document.pointerLockElement === this.game.canvas
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog modal-card wi-glass'
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
-      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V near the pad to switch again."}</p>
+      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
@@ -3552,7 +3568,10 @@ export class Shell implements System {
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
       picker.append(button)
     }
-    dialog.onclose = () => dialog.remove()
+    dialog.onclose = () => {
+      dialog.remove()
+      if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
+    }
     this.element.append(dialog)
     dialog.showModal()
   }
