@@ -312,9 +312,10 @@ interface Chunk {
   /** World offset of the drawn image from the canonical tile: whole multiples of size. */
   ox: number
   oz: number
-  /** Centre of the chunk in the canonical tile. */
+  /** Centre of the chunk in the canonical tile, and its horizontal bounding radius. */
   cx: number
   cz: number
+  radius: number
 }
 
 export function createTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
@@ -379,6 +380,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         oz: 0,
         cx: -data.size / 2 + (cx + 0.5) * cells * data.cell,
         cz: -data.size / 2 + (cz + 0.5) * cells * data.cell,
+        radius: Math.SQRT1_2 * cells * data.cell,
       }
       chunk.levels = STRIDES.map((_, level) => {
         const g = level === 0 ? base : new THREE.BufferGeometry()
@@ -508,9 +510,15 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       }
       const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
       const nearFloor = Math.min(lodNear, 48)
-      for (const ch of chunks) {
-        place(ch, camera.x, camera.z)
-        const d = ch.box.distanceToPoint(camera)
+      const camX = camera.x, camY = camera.y, camZ = camera.z
+      for (let i = 0; i < chunks.length; i++) {
+        const ch = chunks[i]
+        place(ch, camX, camZ)
+        const b = ch.box
+        const dx = camX < b.min.x ? b.min.x - camX : camX > b.max.x ? camX - b.max.x : 0
+        const dy = camY < b.min.y ? b.min.y - camY : camY > b.max.y ? camY - b.max.y : 0
+        const dz = camZ < b.min.z ? b.min.z - camZ : camZ > b.max.z ? camZ - b.max.z : 0
+        const d2 = dx * dx + dy * dy + dz * dz
         let effNear = lodNear
         let effFar = lodFar
         if (w > 0) {
@@ -527,12 +535,9 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
             effFar = Math.max(effNear, Math.min(lodFar * 2.0, targetFar * (1 + extra * 0.35)))
           }
         }
-        setLevel(ch, d < effNear ? 0 : d < effFar ? 1 : 2)
+        setLevel(ch, d2 < effNear * effNear ? 0 : d2 < effFar * effFar ? 1 : 2)
         // On a round world, most chunks are behind the planet: do not draw those.
-        const b = ch.box
-        const hx = (b.max.x - b.min.x) / 2
-        const hz = (b.max.z - b.min.z) / 2
-        ch.levels[ch.level].visible = !overHorizon(b.min.x + hx, b.min.z + hz, Math.sqrt(hx * hx + hz * hz), b.max.y)
+        ch.levels[ch.level].visible = !overHorizon(ch.cx + ch.ox, ch.cz + ch.oz, ch.radius, b.max.y)
       }
     },
     setLodDistances(near, far) {

@@ -307,8 +307,10 @@ class Batch {
   private readonly param: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
   private readonly ground: THREE.InstancedBufferAttribute
-  /** Plants written so far in this pass. */
+  private readonly attrs: readonly THREE.InstancedBufferAttribute[]
+  /** Plants written so far in this pass, and last uploaded count. */
   private k = 0
+  private lastCount = -1
 
   constructor(shape: THREE.BufferGeometry, count: number, material: THREE.Material) {
     const g = shape as THREE.InstancedBufferGeometry
@@ -318,6 +320,7 @@ class Batch {
     this.param = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
     this.tint = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
     this.ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
+    this.attrs = [this.origin, this.param, this.tint, this.ground]
     g.setAttribute('aOrigin', this.origin)
     g.setAttribute('aParam', this.param)
     g.setAttribute('aPlantTint', this.tint)
@@ -342,10 +345,18 @@ class Batch {
 
   /** Draw what was added, uploading only that much. */
   end(): void {
-    this.geometry.instanceCount = this.k
-    for (const a of [this.origin, this.param, this.tint, this.ground]) {
+    const count = this.k
+    this.geometry.instanceCount = count
+    if (count === 0 && this.lastCount === 0) return
+    const first = this.lastCount < 0
+    this.lastCount = count
+    if (count === 0 && !first) return
+    const upload = Math.max(1, count)
+    const attrs = this.attrs
+    for (let i = 0; i < attrs.length; i++) {
+      const a = attrs[i]
       a.clearUpdateRanges()
-      a.addUpdateRange(0, Math.max(1, this.k) * a.itemSize)
+      a.addUpdateRange(0, upload * a.itemSize)
       a.needsUpdate = true
     }
   }
@@ -375,9 +386,19 @@ class Layer {
   /** The block-snapped corner of the cells the slots stand for now. */
   private lowX = 0
   private lowZ = 0
-  /** Slots still to be checked against that corner, and where the check has got to. */
-  private left = 0
+  /** Slots still to be checked in a full lap, and where the lap has got to. */
+  private fullLeft = 0
   private cursor = 0
+  /** Incremental boundary-strip ring queue so block crossings visit only newly entered rows/cols. */
+  private readonly queue: Int32Array
+  private readonly queued: Uint8Array
+  private qHead = 0
+  private qTail = 0
+  private qCount = 0
+  /** O(active) list of slots where something actually grows, so compact() skips empty slots. */
+  private readonly activeSlots: Int32Array
+  private readonly activePos: Int32Array
+  private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
   /** Where the camera was when the instances were last written. */
@@ -408,6 +429,11 @@ class Layer {
     this.far = spec.far ? new Batch(spec.far, count, material) : null
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
+    this.queue = new Int32Array(count)
+    this.queued = new Uint8Array(count)
+    this.activeSlots = new Int32Array(count)
+    this.activePos = new Int32Array(count)
+    this.activePos.fill(-1)
     const data = sampler.data
     this.forestOcc = forestOccupancy(data)
     if (data.arches && data.arches.length) {
@@ -418,32 +444,95 @@ class Layer {
     }
   }
 
+  private setActive(s: number, on: boolean): void {
+    const pos = this.activePos[s]
+    if (on) {
+      if (pos < 0) {
+        this.activePos[s] = this.activeCount
+        this.activeSlots[this.activeCount++] = s
+      }
+    } else if (pos >= 0) {
+      const last = this.activeSlots[--this.activeCount]
+      if (pos < this.activeCount) {
+        this.activeSlots[pos] = last
+        this.activePos[last] = pos
+      }
+      this.activePos[s] = -1
+    }
+  }
+
+  private enqueue(s: number, count: number): void {
+    if (this.queued[s]) return
+    this.queued[s] = 1
+    this.queue[this.qTail] = s
+    const next = this.qTail + 1
+    this.qTail = next === count ? 0 : next
+    this.qCount++
+  }
+
   get meshes(): THREE.Mesh[] { return this.far ? [this.near.mesh, this.far.mesh] : [this.near.mesh] }
 
   /**
    * Bring the slots toward the cells nearest the camera that they stand for, replanting
    * until `deadline` (a performance.now() time; the first fill ignores it, so a new world
-   * starts fully planted). Slots are checked in a lap that carries on where it stopped, so
-   * a camera that outruns the budget still reaches every slot in turn. Returns whether the
-   * drawn plants changed.
+   * starts fully planted). Block crossings enqueue only the newly entered rows and columns
+   * instead of rescanning all n*n slots, falling back to a full lap on initial fill or teleports.
+   * Returns whether the drawn plants changed.
    */
-  follow(camX: number, camZ: number, amount: number, treeLine: number, deadline: number): boolean {
+  follow(
+    camX: number,
+    camZ: number,
+    amount: number,
+    treeLine: number,
+    deadline: number,
+    sea: number,
+    getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
+  ): boolean {
     const { n, spacing } = this.spec
     const count = n * n
     const lowX = Math.floor(camX / spacing / BLOCK) * BLOCK - n / 2
     const lowZ = Math.floor(camZ / spacing / BLOCK) * BLOCK - n / 2
-    if (!this.filled || lowX !== this.lowX || lowZ !== this.lowZ) {
+    if (!this.filled) {
       this.lowX = lowX
       this.lowZ = lowZ
-      this.left = count
+      this.fullLeft = count
+      this.qHead = this.qTail = this.qCount = 0
+      this.queued.fill(0)
+    } else if (lowX !== this.lowX || lowZ !== this.lowZ) {
+      const prevLowX = this.lowX, prevLowZ = this.lowZ
+      this.lowX = lowX
+      this.lowZ = lowZ
+      const dx = lowX - prevLowX, dz = lowZ - prevLowZ
+      if (this.fullLeft > 0 || Math.abs(dx) >= n || Math.abs(dz) >= n) {
+        this.fullLeft = count
+        this.qHead = this.qTail = this.qCount = 0
+        this.queued.fill(0)
+      } else {
+        if (dx !== 0) {
+          const x0 = dx > 0 ? prevLowX + n : lowX
+          const x1 = dx > 0 ? lowX + n : prevLowX
+          for (let x = x0; x < x1; x++) {
+            const col = ((x % n) + n) % n
+            for (let row = 0; row < count; row += n) this.enqueue(row + col, count)
+          }
+        }
+        if (dz !== 0) {
+          const z0 = dz > 0 ? prevLowZ + n : lowZ
+          const z1 = dz > 0 ? lowZ + n : prevLowZ
+          for (let z = z0; z < z1; z++) {
+            const row = (((z % n) + n) % n) * n
+            for (let col = 0; col < n; col++) this.enqueue(row + col, count)
+          }
+        }
+      }
     }
     let sinceClock = 0
-    const sea = worldLavaAltitude.value
-    const rivers = this.left > 0 ? waterRiverLines(this.sampler.data, this.sampler, sea) : undefined
-    while (this.left > 0) {
+    const hasWork = this.fullLeft > 0 || this.qCount > 0
+    const rivers = hasWork ? getRivers() : undefined
+    while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
-      this.left--
+      this.fullLeft--
       const i = s % n, j = (s - i) / n
       const cx = lowX + ((((i - lowX) % n) + n) % n)
       const cz = lowZ + ((((j - lowZ) % n) + n) % n)
@@ -457,16 +546,38 @@ class Layer {
         if (performance.now() >= deadline) break
       }
     }
-    const done = this.left === 0
+    if (this.fullLeft === 0) {
+      while (this.qCount > 0) {
+        const s = this.queue[this.qHead]
+        const next = this.qHead + 1
+        this.qHead = next === count ? 0 : next
+        this.qCount--
+        this.queued[s] = 0
+        const i = s % n, j = (s - i) / n
+        const cx = lowX + ((((i - lowX) % n) + n) % n)
+        const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+        if (this.cellX[s] === cx && this.cellZ[s] === cz) continue
+        this.cellX[s] = cx
+        this.cellZ[s] = cz
+        this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
+        this.dirty = true
+        if (++sinceClock >= SLICE_CELLS) {
+          sinceClock = 0
+          if (performance.now() >= deadline) break
+        }
+      }
+    }
+    const done = this.fullLeft === 0 && this.qCount === 0
     if (done) this.filled = true
     // The instances are written when a lap that replanted something finishes. They are also
     // written once the camera has moved a margin from where they were last written: plants
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
-    const moved = Math.hypot(camX - this.drawnX, camZ - this.drawnZ)
+    const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
+    const step = this.far ? this.margin * 0.5 : this.margin
     // A layer with a far shape rewrites twice as often, so plants change shape close to
     // their own distance and not a block late.
-    if (!(done && this.dirty) && moved < (this.far ? this.margin * 0.5 : this.margin)) return false
+    if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
     this.compact(camX, camZ)
@@ -477,7 +588,7 @@ class Layer {
   redraw(): void { this.dirty = true }
 
   /** Whether every slot shows the cell it stands for. */
-  get settled(): boolean { return this.filled && this.left === 0 }
+  get settled(): boolean { return this.filled && this.fullLeft === 0 && this.qCount === 0 }
 
   /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
   private get margin(): number { return BLOCK * this.spec.spacing }
@@ -486,17 +597,24 @@ class Layer {
   private compact(camX: number, camZ: number): void {
     this.drawnX = camX
     this.drawnZ = camZ
+    const { near, far: distant, activeCount } = this
+    if (activeCount === 0 && near.drawn === 0 && (!distant || distant.drawn === 0)) {
+      // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
+      near.begin(); near.end()
+      if (distant) { distant.begin(); distant.end() }
+      return
+    }
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround
-    const { near, far: distant } = this
+    const active = this.activeSlots
     near.begin()
     distant?.begin()
-    for (let s = 0, n = sP.length / 4; s < n; s++) {
-      if (!(sP[s * 4 + 1] > 0)) continue
+    for (let idx = 0; idx < activeCount; idx++) {
+      const s = active[idx]
       const dx = sO[s * 3] - camX, dz = sO[s * 3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
@@ -542,11 +660,12 @@ class Layer {
     P[s * 4 + 1] = 0
     P[s * 4 + 2] = 0
     P[s * 4 + 3] = 0
+    this.setActive(s, false)
     if (this.cover) this.cover[s] = 0
     const O = this.slotOrigin
     O[s * 3] = x
     O[s * 3 + 2] = z
-    if (unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
+    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     const y = this.sampler.heightAt(x, z)
     O[s * 3 + 1] = y
     // Reject underwater/shore cells immediately before spatial exclusion checks.
@@ -640,6 +759,7 @@ class Layer {
     P[s * 4 + 1] = this.maxScale * Math.tanh(p.scale / this.maxScale)
     P[s * 4 + 2] = p.lx
     P[s * 4 + 3] = p.lz
+    this.setActive(s, true)
     const T = this.slotTint
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
@@ -1139,13 +1259,23 @@ export class GroundCover implements System {
     const deadline = performance.now() + this.sliceMs
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
+    const sea = worldLavaAltitude.value
+    let riversLoaded = false
+    let riversCache: ReturnType<typeof waterRiverLines> | undefined
+    const getRivers = () => {
+      if (!riversLoaded) {
+        riversLoaded = true
+        riversCache = waterRiverLines(this.sampler.data, this.sampler, sea)
+      }
+      return riversCache
+    }
     for (const l of this.layers) {
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
-      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline) || changed
+      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, getRivers) || changed
     }
     // The coverage map is 31 kB: re-uploading it when any row scrolled is cheap.
     if (changed) this.coverTex.needsUpdate = true
