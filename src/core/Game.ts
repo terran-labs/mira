@@ -87,6 +87,7 @@ export interface System {
 }
 
 const MAX_STEPS_PER_FRAME = 5
+const INV_FIXED_DT = 1 / FIXED_DT
 /**
  * A manual quality change behind its veil (Game.prepareManualQuality): past the soft point the veil
  * says it is still preparing and keeps waiting; at the hard bound the new level is given up.
@@ -523,7 +524,7 @@ export class Game {
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
     const frameMs = now - this.last
     this.lastFrameMs = frameMs
-    const frameDt = Math.min(0.25, frameMs / 1000)
+    const frameDt = Math.min(0.25, frameMs * 0.001)
     this.last = now
 
     this.input.poll()
@@ -551,9 +552,10 @@ export class Game {
     // Drop time we could not simulate, so a slow frame does not cause a spiral.
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0
 
-    this.performance.physicsMs = performance.now() - physicsStart
-    const alpha = this.accumulator / FIXED_DT
-    const updateStart = performance.now()
+    const afterPhysics = performance.now()
+    this.performance.physicsMs = afterPhysics - physicsStart
+    const alpha = this.accumulator * INV_FIXED_DT
+    const updateStart = afterPhysics
     if (profile) profile.run(this.systems, 'update', frameDt, alpha)
     else for (const s of this.systems) s.update?.(frameDt, alpha)
     const renderStart = performance.now()

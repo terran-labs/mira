@@ -126,16 +126,18 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   // Existing rotation easing still controls the chase; the surface is a hard lower bound.
   start.y = Math.max(start.y, liquidHeight(terrain, start.x, start.z) + clearance)
   result.y = Math.max(result.y, liquidHeight(terrain, result.x, result.z) + clearance)
-  const distance = start.distanceTo(result)
-  const steps = Math.min(160, Math.max(1, Math.ceil(distance / 0.25)))
-  const invSteps = 1 / steps
   const dx = result.x - start.x, dy = result.y - start.y, dz = result.z - start.z
+  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const steps = Math.min(160, Math.max(1, Math.ceil(distance * 4)))
+  const invSteps = 1 / steps
+  const viewHeight = terrain.viewHeightAt
   // `from` skips the start of the arm: on a road cut into a hillside the ground beside the
   // car is above the arm's first metre, and that is the car's own ground, not an obstacle.
   for (let i = Math.max(1, Math.ceil(steps * from)); i <= steps; i++) {
     const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
-    const ground = terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
-    if (y < ground + clearance || y < liquidHeight(terrain, x, z) + clearance) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
+    const minY = y - clearance
+    const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
+    if (ground > minY || liquidHeight(terrain, x, z) > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
   }
   // Essential after collision shortening, teleports and interpolation.
   result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z, result.y) + clearance)
@@ -152,16 +154,15 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
 export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10, from = 0.2): number {
   const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
-  const steps = Math.min(48, Math.max(4, Math.ceil(length / 0.75)))
+  const steps = Math.min(48, Math.max(4, Math.ceil(length * (4 / 3))))
   const invSteps = 1 / steps
   let lift = 0
   for (let i = Math.ceil(steps * from); i <= steps; i++) {
     const t = i * invSteps
     const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
     const need = surfaceHeight(terrain, x, z) + clearance - y
-    if (need > 0) {
-      const scaled = need / t
-      if (scaled > lift) lift = scaled
+    if (need > lift * t) {
+      lift = need / t
     }
   }
   return lift < cap ? lift : cap
@@ -199,9 +200,9 @@ export class ChaseCamera implements System {
   /** Unity's SmoothDamp: a critically damped spring toward `target`, velocity kept in `rates[index]`. */
   private damp(current: number, target: number, rates: number[], index: number, time: number, dt: number, angle: boolean): number {
     let change = current - target
-    if (angle) change = Math.atan2(Math.sin(change), Math.cos(change))
-    const goal = current - change, omega = 2 / Math.max(1e-3, time), x = omega * dt
-    const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+    if (angle && (change >= Math.PI || change <= -Math.PI)) change = Math.atan2(Math.sin(change), Math.cos(change))
+    const goal = current - change, omega = 2 / Math.max(1e-3, time), x = omega * dt, x2 = x * x
+    const decay = 1 / (1 + x + 0.48 * x2 + 0.235 * x2 * x)
     const temp = (rates[index] + omega * change) * dt
     rates[index] = (rates[index] - omega * temp) * decay
     return goal + (change + temp) * decay
@@ -470,11 +471,12 @@ export class ChaseCamera implements System {
     const kind = vehicle?.kind
     const nearLimit = kind === 'jet' ? 3 : kind === 'tank' ? 2.5 : 1.5
     const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
-    this.distance = THREE.MathUtils.lerp(this.distance, clamp(camDistance.value, nearLimit, farLimit), ease(dt, camDistanceSmoothing.value))
+    const distEase = ease(dt, camDistanceSmoothing.value)
+    this.distance = THREE.MathUtils.lerp(this.distance, clamp(camDistance.value, nearLimit, farLimit), distEase)
     this.pivot.copy(target.position)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
     const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
-    this.offset = reset || !Number.isFinite(this.offset) ? wantedOffset : THREE.MathUtils.lerp(this.offset, wantedOffset, ease(dt, camDistanceSmoothing.value))
+    this.offset = reset || !Number.isFinite(this.offset) ? wantedOffset : THREE.MathUtils.lerp(this.offset, wantedOffset, distEase)
     let distance = this.offset + this.distance * (1 + (camSpeedDistance.value ? this.speed * camSpeedMultiplier.value : 0))
     if (first) {
       const ride = vehicle?.ridePosition ?? vehicle?.ridePos
@@ -541,7 +543,7 @@ export class ChaseCamera implements System {
       if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
     } else this.turn[0] = this.turn[1] = 0
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
-    const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance / 25, 0, 1))
+    const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
     if (reset || vehicle?.camSmooth === false) {
       this.shownYaw = this.yaw
       this.shownPitch = this.pitch
@@ -550,9 +552,12 @@ export class ChaseCamera implements System {
       const turnEase = ease(dt, rate)
       this.shownYaw = THREE.MathUtils.lerp(this.shownYaw, this.yaw, turnEase)
       this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, this.pitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
-      const rollDelta = Math.atan2(Math.sin(wantedRoll - this.shownRoll), Math.cos(wantedRoll - this.shownRoll))
-      this.shownRoll += rollDelta * ease(dt, camHorizonSmoothing.value)
-      if (Math.abs(wantedRoll) < 1e-6 && Math.abs(this.shownRoll) < 1e-6) this.shownRoll = 0
+      if (wantedRoll !== 0 || this.shownRoll !== 0) {
+        const rollDiff = wantedRoll - this.shownRoll
+        const rollDelta = rollDiff >= Math.PI || rollDiff <= -Math.PI ? Math.atan2(Math.sin(rollDiff), Math.cos(rollDiff)) : rollDiff
+        this.shownRoll += rollDelta * ease(dt, camHorizonSmoothing.value)
+        if (Math.abs(wantedRoll) < 1e-6 && Math.abs(this.shownRoll) < 1e-6) this.shownRoll = 0
+      }
     }
     if (Math.abs(this.shownYaw) > Math.PI * 4) {
       const turns = Math.round(this.shownYaw / (Math.PI * 2)) * Math.PI * 2
@@ -621,12 +626,14 @@ export class ChaseCamera implements System {
     if (close > 0) {
       // Sample the actual near plane after pitch, zoom and aspect have been applied.
       // Moving vertically translates every corner equally, so one correction suffices.
-      const halfHeight = camera.near * Math.tan(camera.fov * Math.PI / 360)
+      const halfHeight = camera.near * Math.tan(camera.fov * (Math.PI / 360))
+      const halfWidth = halfHeight * camera.aspect
+      const margin = camera.near * 0.1
       let correction = 0
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-        const corner = this.direction.set(sx * halfHeight * camera.aspect, sy * halfHeight, -camera.near)
+      for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
+        const corner = this.direction.set(sx * halfWidth, sy * halfHeight, -camera.near)
           .applyQuaternion(camera.quaternion).add(camera.position)
-        correction = Math.max(correction, surfaceHeight(this.terrain, corner.x, corner.z) + camera.near * 0.1 - corner.y)
+        correction = Math.max(correction, surfaceHeight(this.terrain, corner.x, corner.z) + margin - corner.y)
       }
       camera.position.y += correction
     }
@@ -637,7 +644,7 @@ export class ChaseCamera implements System {
     // A vehicle's model loads after the vehicle exists, so its tags can appear while the whole
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)
-    else if (!first) this.restoreVisibility()
+    else if (!first && (this.hiddenTarget !== null || this.hidden.length > 0)) this.restoreVisibility()
   }
   private hideForRide(target: THREE.Object3D): void {
     this.restoreVisibility()
