@@ -228,7 +228,7 @@ export class ProceduralTerrain implements Terrain {
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
-    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world), 'Seabed life')
+    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Spring caves')
