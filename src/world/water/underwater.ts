@@ -142,7 +142,7 @@ export class Underwater {
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn water does.
       const here = mediumHere(blend).toVar()
-      const distance = positionView.length()
+      const distSq = positionView.dot(positionView)
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
@@ -153,8 +153,9 @@ export class Underwater {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
           const dpx = p.dFdx()
           const dpy = p.dFdy()
-          // Skip cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
-          If(below.greaterThan(0.05).and(distance.lessThan(160)), () => {
+          // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
+          If(below.greaterThan(0.05).and(distSq.lessThan(25600)), () => {
+            const distance = distSq.sqrt()
             const flatN = dpx.cross(dpy)
             const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
             const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
@@ -198,6 +199,7 @@ export class Underwater {
       output.assign(vec4(seen, output.a))
       const result = vec4(air).toVar()
       If(here.greaterThan(0.001), () => {
+        const distance = distSq.sqrt()
         // Use the drawn ray. Unbent terrain coordinates give the shafts a different
         // direction on each side of a distant ridge on a curved world.
         const view = cameraWorldMatrix.transformDirection(positionView)
@@ -228,7 +230,7 @@ export class Underwater {
           const molten = mix(glow, lit.add(tint.mul(0.25)), kept)
           mediumColor.assign(mix(water, molten, lava))
         })
-        result.assign(mix(air, vec4(mediumColor, output.a), here))
+        result.assign(mix(result, vec4(mediumColor, output.a), here))
       })
       return result
     })()

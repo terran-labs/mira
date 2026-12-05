@@ -653,19 +653,22 @@ export const ventsPass: TerrainPass = {
  * are, otherwise `fallback` (the world lava altitude). Where both apply, the higher wins.
  */
 type RiverPoint = { x: number; y: number; z: number }
+/** Scratch direction output for zero-alloc riverStripAt joint calculations. */
+let stretchX = 0
+let stretchZ = 0
 /** Unit direction of the first stretch of `pts` with length from point `i` on, stepping by `step` (1 or -1). */
-function stretchDirection(pts: readonly RiverPoint[], i: number, step: 1 | -1): [number, number] | null {
+function stretchDirection(pts: readonly RiverPoint[], i: number, step: 1 | -1): boolean {
   for (let k = i; k >= 0 && k + 1 < pts.length; k += step) {
-    const dx = pts[k + 1].x - pts[k].x, dz = pts[k + 1].z - pts[k].z, l = Math.hypot(dx, dz)
-    if (l > 1e-9) return [dx / l, dz / l]
+    const dx = pts[k + 1].x - pts[k].x, dz = pts[k + 1].z - pts[k].z
+    const l2 = dx * dx + dz * dz
+    if (l2 > 1e-18) {
+      const inv = 1 / Math.sqrt(l2)
+      stretchX = dx * inv
+      stretchZ = dz * inv
+      return true
+    }
   }
-  return null
-}
-/** The cross-section's direction along the river at a joint: halfway between the two stretches. */
-function jointNormal(before: [number, number] | null, after: [number, number]): [number, number] {
-  if (!before) return after
-  const nx = before[0] + after[0], nz = before[1] + after[1], l = Math.hypot(nx, nz)
-  return l > 1e-6 ? [nx / l, nz / l] : after
+  return false
 }
 
 /**
@@ -678,17 +681,29 @@ function jointNormal(before: [number, number] | null, after: [number, number]): 
 export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
   let best = half, y = -Infinity
   for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i], c = pts[i + 1], dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
-    if (len < 1e-9) continue
-    const ux = dx / len, uz = dz / len
+    const a = pts[i], c = pts[i + 1]
+    const minX = a.x < c.x ? a.x : c.x, maxX = a.x > c.x ? a.x : c.x
+    if (x < minX - best || x > maxX + best) continue
+    const minZ = a.z < c.z ? a.z : c.z, maxZ = a.z > c.z ? a.z : c.z
+    if (z < minZ - best || z > maxZ + best) continue
+    const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
+    if (len2 < 1e-18) continue
+    const invLen = 1 / Math.sqrt(len2)
+    const ux = dx * invLen, uz = dz * invLen
     const across = Math.abs((x - a.x) * -uz + (z - a.z) * ux)
     if (across >= best) continue
-    const here: [number, number] = [ux, uz]
-    const na = jointNormal(i > 0 ? stretchDirection(pts, i - 1, -1) : null, here)
-    const after = stretchDirection(pts, i + 1, 1)
-    const nc = after ? jointNormal(here, after) : here
+    let nax = ux, naz = uz
+    if (i > 0 && stretchDirection(pts, i - 1, -1)) {
+      const bx = stretchX + ux, bz = stretchZ + uz, bl2 = bx * bx + bz * bz
+      if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); nax = bx * inv; naz = bz * inv }
+    }
+    let ncx = ux, ncz = uz
+    if (stretchDirection(pts, i + 1, 1)) {
+      const bx = ux + stretchX, bz = uz + stretchZ, bl2 = bx * bx + bz * bz
+      if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); ncx = bx * inv; ncz = bz * inv }
+    }
     // A centimetre of slack, for drawn vertices stored as 32 bit floats.
-    const s0 = (x - a.x) * na[0] + (z - a.z) * na[1], s1 = (x - c.x) * nc[0] + (z - c.z) * nc[1]
+    const s0 = (x - a.x) * nax + (z - a.z) * naz, s1 = (x - c.x) * ncx + (z - c.z) * ncz
     if (s0 < -0.01 || s1 > 0.01) continue
     const t = s0 - s1 > 1e-9 ? Math.min(1, Math.max(0, s0 / (s0 - s1))) : 0
     best = across

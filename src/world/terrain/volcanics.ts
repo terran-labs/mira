@@ -277,6 +277,9 @@ export class Volcanics implements System {
   private sunLight: THREE.DirectionalLight | null = null
   private readonly sunDirScratch = new THREE.Vector3()
   private readonly sunColScratch = new THREE.Color()
+  private readonly drawnSeaOpts: Parameters<typeof updateDrawnSea>[0] = {
+    level: 0, components: [], shoal: 0, cell: 1, near: false, camX: 0, camZ: 0, nearReach: 1.25,
+  }
   /** Coarse 64x64 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
   private minGroundGrid: Float32Array | null = null
   private readonly minGroundCells = 64
@@ -509,7 +512,6 @@ export class Volcanics implements System {
   private place(): void {
     const size = this.sampler.data.size
     const half = size / 2
-    const near = (x: number, cam: number) => nearestImage(x, cam, size) - x
     const cam = this.camera?.position
     const camX = cam?.x ?? 0
     const camZ = cam?.z ?? 0
@@ -517,7 +519,10 @@ export class Volcanics implements System {
       const outer = this.clip.update(camX, camZ, seaLevel(), this.minGroundInSquare)
       this.apron!.position.set(outer.x, seaLevel(), outer.z)
     }
-    for (const m of this.meshes) shiftTo(m.mesh, near(m.x, camX), near(m.z, camZ), m.worldUv)
+    for (let i = 0; i < this.meshes.length; i++) {
+      const m = this.meshes[i]
+      shiftTo(m.mesh, nearestImage(m.x, camX, size) - m.x, nearestImage(m.z, camZ, size) - m.z, m.worldUv)
+    }
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth
     // of a tile past its nearest image: the restart then happens rarely and the vent that
     // forced it is far away.
@@ -574,19 +579,29 @@ export class Volcanics implements System {
 
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
+    const opts = this.drawnSeaOpts
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
       const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
       let reach = VISUAL_DETAIL_MAX
       for (const c of field.components) reach += Math.abs(c.amplitude)
-      updateDrawnSea({
-        level, components: field.components, shoal: shoal(depth, field),
-        cell: CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base,
-        near: waterUnderwater.value && !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach,
-        camX: cam.x, camZ: cam.z,
-        nearReach: ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5,
-      })
-    } else updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
+      opts.level = level
+      opts.components = field.components
+      opts.shoal = shoal(depth, field)
+      opts.cell = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base
+      opts.near = Boolean(waterUnderwater.value && !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach)
+      opts.camX = cam.x
+      opts.camZ = cam.z
+      opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
+      updateDrawnSea(opts)
+    } else {
+      opts.level = level
+      opts.components = []
+      opts.shoal = 0
+      opts.cell = 1
+      opts.near = false
+      updateDrawnSea(opts)
+    }
   }
 
   update(): void {

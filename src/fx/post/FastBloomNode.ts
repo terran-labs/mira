@@ -62,6 +62,9 @@ export class FastBloomNode extends Node {
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private _resolutionScale = 0.25
+  private _lastW = -1
+  private _lastH = -1
+  private _lastScale = -1
   /** Exposed arrays so PostChain.ownedTargets() parks and disposes every target. */
   readonly _downTargets: RenderTarget[] = []
   readonly _upTargets: RenderTarget[] = []
@@ -115,6 +118,10 @@ export class FastBloomNode extends Node {
   getResolutionScale(): number { return this._resolutionScale }
 
   setSize(width: number, height: number): void {
+    if (width === this._lastW && height === this._lastH && this._resolutionScale === this._lastScale) return
+    this._lastW = width
+    this._lastH = height
+    this._lastScale = this._resolutionScale
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
     this._baseInvSize.value.set(1 / w, 1 / h)
@@ -177,7 +184,7 @@ export class FastBloomNode extends Node {
       const c = this.inputNode
       const v = luminance(c.rgb)
       const alpha = smoothstep(this.threshold, this.threshold.add(this.smoothWidth), v)
-      return mix(vec4(0), c, alpha)
+      return vec4(c.rgb.mul(alpha), 1)
     })
     const brightMat = new NodeMaterial()
     if (sharedContext) brightMat.contextNode = sharedContext
@@ -196,11 +203,11 @@ export class FastBloomNode extends Node {
       const downFn = Fn(() => {
         const p = uv()
         const o = inv
-        const c = src.sample(p).rgb.mul(0.5)
-        const d0 = src.sample(p.add(vec2(o.x.negate(), o.y.negate()))).rgb
-        const d1 = src.sample(p.add(vec2(o.x, o.y.negate()))).rgb
-        const d2 = src.sample(p.add(vec2(o.x.negate(), o.y))).rgb
-        const d3 = src.sample(p.add(vec2(o.x, o.y))).rgb
+        const c = src.sample(p).level(float(0)).rgb.mul(0.5)
+        const d0 = src.sample(p.add(vec2(o.x.negate(), o.y.negate()))).level(float(0)).rgb
+        const d1 = src.sample(p.add(vec2(o.x, o.y.negate()))).level(float(0)).rgb
+        const d2 = src.sample(p.add(vec2(o.x.negate(), o.y))).level(float(0)).rgb
+        const d3 = src.sample(p.add(vec2(o.x, o.y))).level(float(0)).rgb
         return vec4(max(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), vec3(0)), 1)
       })
       const mat = new NodeMaterial()
@@ -224,21 +231,21 @@ export class FastBloomNode extends Node {
       const upFn = Fn(() => {
         const p = uv()
         const o = inv.mul(0.75)
-        const s0 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y.negate()))).rgb
-        const s1 = lowerTex.sample(p.add(vec2(o.x, o.y.negate()))).rgb
-        const s2 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y))).rgb
-        const s3 = lowerTex.sample(p.add(vec2(o.x, o.y))).rgb
+        const s0 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y.negate()))).level(float(0)).rgb
+        const s1 = lowerTex.sample(p.add(vec2(o.x, o.y.negate()))).level(float(0)).rgb
+        const s2 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y))).level(float(0)).rgb
+        const s3 = lowerTex.sample(p.add(vec2(o.x, o.y))).level(float(0)).rgb
         const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
         let baseSample: N
         if (isFinal) {
           const bo = baseInv.mul(0.5)
-          const b0 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y.negate()))).rgb
-          const b1 = baseTex.sample(p.add(vec2(bo.x, bo.y.negate()))).rgb
-          const b2 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y))).rgb
-          const b3 = baseTex.sample(p.add(vec2(bo.x, bo.y))).rgb
+          const b0 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y.negate()))).level(float(0)).rgb
+          const b1 = baseTex.sample(p.add(vec2(bo.x, bo.y.negate()))).level(float(0)).rgb
+          const b2 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y))).level(float(0)).rgb
+          const b3 = baseTex.sample(p.add(vec2(bo.x, bo.y))).level(float(0)).rgb
           baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
         } else {
-          baseSample = baseTex.sample(p).rgb
+          baseSample = baseTex.sample(p).level(float(0)).rgb
         }
         const combined = mix(baseSample, upsampled, upWeight)
         const outRgb = isFinal ? combined.mul(this.strength) : combined

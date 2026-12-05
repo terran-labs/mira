@@ -50,6 +50,9 @@ const MAX_PADS = 1
 const ROAD_TEX_N = 512
 const ROAD_TEX_CELL = 0.375
 const ROAD_TEX_SPAN = ROAD_TEX_N * ROAD_TEX_CELL // 192 m toroidal window (96 m radius)
+// Re-centre in 16-texel (6.0 m) blocks: leaves >=90 m valid radius around the camera (shader samples <88 m)
+// while cutting 1 MB DataTexture uploads and strip rasterization by >10x while driving.
+const ROAD_TEX_HYSTERESIS = 16
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
 
@@ -181,7 +184,11 @@ export class RoadField {
   update(camX: number, camZ: number): void {
     const nx = Math.floor(camX / ROAD_TEX_CELL) - ROAD_TEX_N / 2
     const nz = Math.floor(camZ / ROAD_TEX_CELL) - ROAD_TEX_N / 2
-    if (nx === this.ox && nz === this.oz) return
+    if (
+      Number.isFinite(this.ox) && Number.isFinite(this.oz)
+      && Math.abs(nx - this.ox) < ROAD_TEX_HYSTERESIS
+      && Math.abs(nz - this.oz) < ROAD_TEX_HYSTERESIS
+    ) return
     const dx = nx - this.ox
     const dz = nz - this.oz
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= ROAD_TEX_N || Math.abs(dz) >= ROAD_TEX_N) {

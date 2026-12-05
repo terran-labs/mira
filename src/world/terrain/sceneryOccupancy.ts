@@ -11,52 +11,82 @@ export interface Footprint {
   category: string
 }
 
+const EMPTY: readonly never[] = []
+
 /** Buckets contain every disc touching their area, including its clearance. */
 export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly cells: number
-  private readonly buckets = new Map<number, T[]>()
+  private readonly cellSize: number
+  private readonly buckets: (T[] | undefined)[]
+  private count = 0
   constructor(readonly worldSize: number, private readonly terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
-  }
-
-  private *keys(x: number, z: number, reach: number) {
-    const cell = this.worldSize / this.cells
-    const index = (i: number) => ((i % this.cells) + this.cells) % this.cells
-    const left = Math.floor((x - reach) / cell)
-    const top = Math.floor((z - reach) / cell)
-    const right = Math.min(left + this.cells - 1, Math.floor((x + reach) / cell))
-    const bottom = Math.min(top + this.cells - 1, Math.floor((z + reach) / cell))
-    for (let j = top; j <= bottom; j++)
-      for (let i = left; i <= right; i++) yield index(j) * this.cells + index(i)
+    this.cellSize = worldSize / this.cells
+    this.buckets = new Array<T[] | undefined>(this.cells * this.cells)
   }
 
   /** Every registered disc touching the query's cell. Callers narrow against the actual shape. */
   candidates(x: number, z: number): readonly T[] {
-    const cell = this.worldSize / this.cells
-    const index = (v: number) => ((Math.floor(v / cell) % this.cells) + this.cells) % this.cells
-    return this.buckets.get(index(z) * this.cells + index(x)) ?? []
+    if (this.count === 0) return EMPTY
+    const n = this.cells
+    const inv = 1 / this.cellSize
+    const ix = ((Math.floor(x * inv) % n) + n) % n
+    const iz = ((Math.floor(z * inv) % n) + n) % n
+    return this.buckets[iz * n + ix] ?? EMPTY
   }
 
   register(f: T): void {
-    for (const key of this.keys(f.x, f.z, f.radius + f.clearance)) {
-      const bucket = this.buckets.get(key)
-      if (bucket) bucket.push(f)
-      else this.buckets.set(key, [f])
+    const n = this.cells
+    const inv = 1 / this.cellSize
+    const reach = f.radius + f.clearance
+    const left = Math.floor((f.x - reach) * inv)
+    const top = Math.floor((f.z - reach) * inv)
+    const right = Math.min(left + n - 1, Math.floor((f.x + reach) * inv))
+    const bottom = Math.min(top + n - 1, Math.floor((f.z + reach) * inv))
+    this.count++
+    for (let j = top; j <= bottom; j++) {
+      const row = (((j % n) + n) % n) * n
+      for (let i = left; i <= right; i++) {
+        const key = row + (((i % n) + n) % n)
+        const bucket = this.buckets[key]
+        if (bucket) bucket.push(f)
+        else this.buckets[key] = [f]
+      }
     }
   }
 
   overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
     if (this.terrain) {
       const { resolution, cell, size, roadDist } = this.terrain
-      const index = (v: number) => Math.min(resolution - 1, Math.max(0, Math.round((wrapDelta(0, v, size) + size / 2) / cell)))
-      if (roadDist[index(z) * resolution + index(x)] < ROAD_FLAT_HALF + radius + clearance) return true
+      const half = size * 0.5
+      let ix = Math.round((wrapDelta(0, x, size) + half) / cell)
+      let iz = Math.round((wrapDelta(0, z, size) + half) / cell)
+      if (ix < 0) ix = 0; else if (ix >= resolution) ix = resolution - 1
+      if (iz < 0) iz = 0; else if (iz >= resolution) iz = resolution - 1
+      if (roadDist[iz * resolution + ix] < ROAD_FLAT_HALF + radius + clearance) return true
     }
-    for (const key of this.keys(x, z, radius + clearance)) {
-      for (const f of this.buckets.get(key) ?? []) {
-        const dx = wrapDelta(x, f.x, this.worldSize)
-        const dz = wrapDelta(z, f.z, this.worldSize)
-        const reach = radius + f.radius + Math.max(clearance, f.clearance)
-        if (dx * dx + dz * dz < reach * reach) return true
+    if (this.count === 0) return false
+    const n = this.cells
+    const inv = 1 / this.cellSize
+    const reachQ = radius + clearance
+    const left = Math.floor((x - reachQ) * inv)
+    const top = Math.floor((z - reachQ) * inv)
+    const right = Math.min(left + n - 1, Math.floor((x + reachQ) * inv))
+    const bottom = Math.min(top + n - 1, Math.floor((z + reachQ) * inv))
+    const worldSize = this.worldSize
+    const buckets = this.buckets
+    for (let j = top; j <= bottom; j++) {
+      const row = (((j % n) + n) % n) * n
+      for (let i = left; i <= right; i++) {
+        const bucket = buckets[row + (((i % n) + n) % n)]
+        if (!bucket) continue
+        for (let k = 0; k < bucket.length; k++) {
+          const f = bucket[k]
+          const dx = wrapDelta(x, f.x, worldSize)
+          const dz = wrapDelta(z, f.z, worldSize)
+          const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
+          if (dx * dx + dz * dz < reach * reach) return true
+        }
       }
     }
     return false

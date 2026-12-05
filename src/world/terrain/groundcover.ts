@@ -274,6 +274,7 @@ const hueOn = uniform(0)
  */
 const BENDERS = 6
 const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
+const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
@@ -306,8 +307,10 @@ class Batch {
   private readonly param: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
   private readonly ground: THREE.InstancedBufferAttribute
-  /** Plants written so far in this pass. */
+  private readonly attrs: readonly THREE.InstancedBufferAttribute[]
+  /** Plants written so far in this pass, and last uploaded count. */
   private k = 0
+  private lastCount = -1
 
   constructor(shape: THREE.BufferGeometry, count: number, material: THREE.Material) {
     const g = shape as THREE.InstancedBufferGeometry
@@ -317,6 +320,7 @@ class Batch {
     this.param = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
     this.tint = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
     this.ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
+    this.attrs = [this.origin, this.param, this.tint, this.ground]
     g.setAttribute('aOrigin', this.origin)
     g.setAttribute('aParam', this.param)
     g.setAttribute('aPlantTint', this.tint)
@@ -341,10 +345,18 @@ class Batch {
 
   /** Draw what was added, uploading only that much. */
   end(): void {
-    this.geometry.instanceCount = this.k
-    for (const a of [this.origin, this.param, this.tint, this.ground]) {
+    const count = this.k
+    this.geometry.instanceCount = count
+    if (count === 0 && this.lastCount === 0) return
+    const first = this.lastCount < 0
+    this.lastCount = count
+    if (count === 0 && !first) return
+    const upload = Math.max(1, count)
+    const attrs = this.attrs
+    for (let i = 0; i < attrs.length; i++) {
+      const a = attrs[i]
       a.clearUpdateRanges()
-      a.addUpdateRange(0, Math.max(1, this.k) * a.itemSize)
+      a.addUpdateRange(0, upload * a.itemSize)
       a.needsUpdate = true
     }
   }
@@ -374,9 +386,19 @@ class Layer {
   /** The block-snapped corner of the cells the slots stand for now. */
   private lowX = 0
   private lowZ = 0
-  /** Slots still to be checked against that corner, and where the check has got to. */
-  private left = 0
+  /** Slots still to be checked in a full lap, and where the lap has got to. */
+  private fullLeft = 0
   private cursor = 0
+  /** Incremental boundary-strip ring queue so block crossings visit only newly entered rows/cols. */
+  private readonly queue: Int32Array
+  private readonly queued: Uint8Array
+  private qHead = 0
+  private qTail = 0
+  private qCount = 0
+  /** O(active) list of slots where something actually grows, so compact() skips empty slots. */
+  private readonly activeSlots: Int32Array
+  private readonly activePos: Int32Array
+  private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
   /** Where the camera was when the instances were last written. */
@@ -384,6 +406,15 @@ class Layer {
   private drawnZ = 0
   /** The largest scale this layer's shape may take and stay under MAX_PLANT_HEIGHT. */
   private readonly maxScale: number
+  /** Precomputed arch pier circles and noise periods so plantCell avoids per-cell setup. */
+  private readonly archPiers: { x: number; z: number; pr2: number }[] = []
+  private readonly forestOcc: SceneryOccupancy
+  private readonly cells: number
+  private readonly pc: number
+  private readonly rc: number
+  private readonly clumpPeriod: number
+  private readonly clumpSeed: number
+  private readonly usesClump: boolean
 
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
@@ -404,6 +435,51 @@ class Layer {
     this.far = spec.far ? new Batch(spec.far, count, material) : null
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
+    this.queue = new Int32Array(count)
+    this.queued = new Uint8Array(count)
+    this.activeSlots = new Int32Array(count)
+    this.activePos = new Int32Array(count)
+    this.activePos.fill(-1)
+    const data = sampler.data
+    this.cells = Math.round(data.size / spec.spacing)
+    this.pc = Math.max(1, Math.round(data.size * 0.012))
+    this.rc = Math.max(1, Math.round(data.size * 0.004))
+    this.clumpPeriod = Math.round(data.size / CLUMP)
+    this.clumpSeed = (data.seed * 7 + 5) | 0
+    this.usesClump = Boolean(spec.shade)
+    this.forestOcc = forestOccupancy(data)
+    if (data.arches && data.arches.length) {
+      for (const a of data.arches) {
+        const pr = a.pierRadius + 4, pr2 = pr * pr
+        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2 })
+      }
+    }
+  }
+
+  private setActive(s: number, on: boolean): void {
+    const pos = this.activePos[s]
+    if (on) {
+      if (pos < 0) {
+        this.activePos[s] = this.activeCount
+        this.activeSlots[this.activeCount++] = s
+      }
+    } else if (pos >= 0) {
+      const last = this.activeSlots[--this.activeCount]
+      if (pos < this.activeCount) {
+        this.activeSlots[pos] = last
+        this.activePos[last] = pos
+      }
+      this.activePos[s] = -1
+    }
+  }
+
+  private enqueue(s: number, count: number): void {
+    if (this.queued[s]) return
+    this.queued[s] = 1
+    this.queue[this.qTail] = s
+    const next = this.qTail + 1
+    this.qTail = next === count ? 0 : next
+    this.qCount++
   }
 
   get meshes(): THREE.Mesh[] { return this.far ? [this.near.mesh, this.far.mesh] : [this.near.mesh] }
@@ -411,48 +487,109 @@ class Layer {
   /**
    * Bring the slots toward the cells nearest the camera that they stand for, replanting
    * until `deadline` (a performance.now() time; the first fill ignores it, so a new world
-   * starts fully planted). Slots are checked in a lap that carries on where it stopped, so
-   * a camera that outruns the budget still reaches every slot in turn. Returns whether the
-   * drawn plants changed.
+   * starts fully planted). Block crossings enqueue only the newly entered rows and columns
+   * instead of rescanning all n*n slots, falling back to a full lap on initial fill or teleports.
+   * Returns whether the drawn plants changed.
    */
-  follow(camX: number, camZ: number, amount: number, treeLine: number, deadline: number): boolean {
+  follow(
+    camX: number,
+    camZ: number,
+    amount: number,
+    treeLine: number,
+    deadline: number,
+    sea: number,
+    getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
+  ): boolean {
     const { n, spacing } = this.spec
     const count = n * n
     const lowX = Math.floor(camX / spacing / BLOCK) * BLOCK - n / 2
     const lowZ = Math.floor(camZ / spacing / BLOCK) * BLOCK - n / 2
-    if (!this.filled || lowX !== this.lowX || lowZ !== this.lowZ) {
+    if (!this.filled) {
       this.lowX = lowX
       this.lowZ = lowZ
-      this.left = count
+      this.fullLeft = count
+      this.qHead = this.qTail = this.qCount = 0
+      this.queued.fill(0)
+    } else if (lowX !== this.lowX || lowZ !== this.lowZ) {
+      const prevLowX = this.lowX, prevLowZ = this.lowZ
+      this.lowX = lowX
+      this.lowZ = lowZ
+      const dx = lowX - prevLowX, dz = lowZ - prevLowZ
+      if (this.fullLeft > 0 || Math.abs(dx) >= n || Math.abs(dz) >= n) {
+        this.fullLeft = count
+        this.qHead = this.qTail = this.qCount = 0
+        this.queued.fill(0)
+      } else {
+        if (dx !== 0) {
+          const x0 = dx > 0 ? prevLowX + n : lowX
+          const x1 = dx > 0 ? lowX + n : prevLowX
+          for (let x = x0; x < x1; x++) {
+            const col = ((x % n) + n) % n
+            for (let row = 0; row < count; row += n) this.enqueue(row + col, count)
+          }
+        }
+        if (dz !== 0) {
+          const z0 = dz > 0 ? prevLowZ + n : lowZ
+          const z1 = dz > 0 ? lowZ + n : prevLowZ
+          for (let z = z0; z < z1; z++) {
+            const row = (((z % n) + n) % n) * n
+            for (let col = 0; col < n; col++) this.enqueue(row + col, count)
+          }
+        }
+      }
     }
     let sinceClock = 0
-    while (this.left > 0) {
+    const hasWork = this.fullLeft > 0 || this.qCount > 0
+    const rivers = hasWork ? getRivers() : undefined
+    while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
-      this.left--
+      this.fullLeft--
       const i = s % n, j = (s - i) / n
       const cx = lowX + ((((i - lowX) % n) + n) % n)
       const cz = lowZ + ((((j - lowZ) % n) + n) % n)
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       this.cellX[s] = cx
       this.cellZ[s] = cz
-      this.plantCell(s, cx, cz, amount, treeLine)
+      this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
       this.dirty = true
       if (this.filled && ++sinceClock >= SLICE_CELLS) {
         sinceClock = 0
         if (performance.now() >= deadline) break
       }
     }
-    const done = this.left === 0
+    if (this.fullLeft === 0) {
+      while (this.qCount > 0) {
+        const s = this.queue[this.qHead]
+        const next = this.qHead + 1
+        this.qHead = next === count ? 0 : next
+        this.qCount--
+        this.queued[s] = 0
+        const i = s % n, j = (s - i) / n
+        const cx = lowX + ((((i - lowX) % n) + n) % n)
+        const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+        if (this.cellX[s] === cx && this.cellZ[s] === cz) continue
+        this.cellX[s] = cx
+        this.cellZ[s] = cz
+        this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
+        this.dirty = true
+        if (++sinceClock >= SLICE_CELLS) {
+          sinceClock = 0
+          if (performance.now() >= deadline) break
+        }
+      }
+    }
+    const done = this.fullLeft === 0 && this.qCount === 0
     if (done) this.filled = true
     // The instances are written when a lap that replanted something finishes. They are also
     // written once the camera has moved a margin from where they were last written: plants
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
-    const moved = Math.hypot(camX - this.drawnX, camZ - this.drawnZ)
+    const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
+    const step = this.far ? this.margin * 0.5 : this.margin
     // A layer with a far shape rewrites twice as often, so plants change shape close to
     // their own distance and not a block late.
-    if (!(done && this.dirty) && moved < (this.far ? this.margin * 0.5 : this.margin)) return false
+    if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
     this.compact(camX, camZ)
@@ -463,7 +600,7 @@ class Layer {
   redraw(): void { this.dirty = true }
 
   /** Whether every slot shows the cell it stands for. */
-  get settled(): boolean { return this.filled && this.left === 0 }
+  get settled(): boolean { return this.filled && this.fullLeft === 0 && this.qCount === 0 }
 
   /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
   private get margin(): number { return BLOCK * this.spec.spacing }
@@ -472,17 +609,24 @@ class Layer {
   private compact(camX: number, camZ: number): void {
     this.drawnX = camX
     this.drawnZ = camZ
+    const { near, far: distant, activeCount } = this
+    if (activeCount === 0 && near.drawn === 0 && (!distant || distant.drawn === 0)) {
+      // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
+      near.begin(); near.end()
+      if (distant) { distant.begin(); distant.end() }
+      return
+    }
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround
-    const { near, far: distant } = this
+    const active = this.activeSlots
     near.begin()
     distant?.begin()
-    for (let s = 0, n = sP.length / 4; s < n; s++) {
-      if (!(sP[s * 4 + 1] > 0)) continue
+    for (let idx = 0; idx < activeCount; idx++) {
+      const s = active[idx]
       const dx = sO[s * 3] - camX, dz = sO[s * 3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
@@ -508,10 +652,18 @@ class Layer {
   /** How many of them are drawn with the full shape. */
   get drawnNear(): number { return this.near.drawn }
 
-  private plantCell(s: number, cx: number, cz: number, amount: number, treeLine: number): void {
+  private plantCell(
+    s: number,
+    cx: number,
+    cz: number,
+    amount: number,
+    treeLine: number,
+    sea: number,
+    rivers: ReturnType<typeof waterRiverLines> | undefined,
+  ): void {
     const data = this.sampler.data
     const { spacing } = this.spec
-    const cells = Math.round(data.size / spacing)
+    const cells = this.cells
     const h = phash2(cx, cz, this.seed, cells)
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
@@ -520,26 +672,43 @@ class Layer {
     P[s * 4 + 1] = 0
     P[s * 4 + 2] = 0
     P[s * 4 + 3] = 0
+    this.setActive(s, false)
     if (this.cover) this.cover[s] = 0
     const O = this.slotOrigin
     O[s * 3] = x
     O[s * 3 + 2] = z
-    if (unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
-    const y = this.sampler.heightAt(x, z)
+    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
+    // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
+    const y = this.sampler.heightAndNormalAt(x, z, UP)
     O[s * 3 + 1] = y
+    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
-    if (!this.spec.motes && (forestOccupancy(data).overlaps(wx, wz, SceneryCatalog.grass.radius)
+    const road = roadDistAt(data, wx, wz)
+    let roadScale = 1
+    if (!this.tracks) {
+      if (road < ROAD_CLEAR) return
+    } else if (road < TRACK_CROWN) {
+      // Only short grass on the crown between the ruts.
+      if (!this.cover) return
+      roadScale = 0.45
+    } else if (road < TRACK_CLEAR) {
+      if (road < TRACK_RUTS) return
+      // Thinning back in from the worn edge of the track, shorter nearer it.
+      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
+      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
+      roadScale = 0.55 + 0.45 * t
+    }
+    if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
-    let minPadDist = Infinity
+    let minPadDist2 = Infinity
     const padClear2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
     for (const sp of data.layout.spawns) {
       const pdx = wrapDelta(wx, sp.x, data.size), pdz = wrapDelta(wz, sp.z, data.size)
       const d2 = pdx * pdx + pdz * pdz
       if (d2 < padClear2) return
-      const d = Math.sqrt(d2)
-      if (d < minPadDist) minPadDist = d
+      if (d2 < minPadDist2) minPadDist2 = d2
     }
     const monument = data.monument
     if (monument) {
@@ -563,43 +732,19 @@ class Layer {
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
     }
-    const arches = data.arches
-    if (arches && arches.length) {
-      for (const a of arches) {
-        const pr = a.pierRadius + 4
-        const pr2 = pr * pr
-        for (const pier of archPierPositions(a)) {
-          const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
-          if (adx * adx + adz * adz < pr2) return
-        }
-      }
+    const piers = this.archPiers
+    for (let i = 0; i < piers.length; i++) {
+      const pier = piers[i]
+      const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
+      if (adx * adx + adz * adz < pier.pr2) return
     }
-    // Clear of the sea by the tallest wave the Water Lab's waves can raise (1.5 m, its
-    // WAVE_MAX_AMPLITUDE in shared/water/waves.ts) plus a little.
-    const sea = worldLavaAltitude.value
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
-    if (y < sea + SHORE_MARGIN || lavaSurfaceAt(data.lava, wx, wz, -1e9, waterRiverLines(data, this.sampler, sea)) > y - 0.3) return
-    const nrm = this.sampler.normalAt(x, z, UP)
-    if (nrm.y < 0.84) return
-    const half = data.size / 2
+    if (lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
+    const half = data.size * 0.5
     const gi = Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)) * data.resolution +
       Math.min(data.resolution - 1, Math.round((wx + half) / data.cell))
-    const road = roadDistAt(data, wx, wz)
-    let roadScale = 1
-    if (!this.tracks) {
-      if (road < ROAD_CLEAR) return
-    } else if (road < TRACK_CROWN) {
-      // Only short grass on the crown between the ruts.
-      if (!this.cover) return
-      roadScale = 0.45
-    } else if (road < TRACK_CLEAR) {
-      if (road < TRACK_RUTS) return
-      // Thinning back in from the worn edge of the track, shorter nearer it.
-      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
-      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
-      roadScale = 0.55 + 0.45 * t
-    }
-    if (minPadDist < PAD_VEGETATION_FEATHER) {
+    if (minPadDist2 < PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER) {
+      const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
@@ -608,12 +753,11 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
-    const pc = Math.max(1, Math.round(data.size * 0.012))
-    g.patch = 0.5 + 0.5 * pperlin((x / data.size) * pc, (z / data.size) * pc, this.seed + 9, pc, pc)
-    const rc = Math.max(1, Math.round(data.size * 0.004))
-    g.region = 0.5 + 0.5 * pperlin((x / data.size) * rc, (z / data.size) * rc, 4242, rc, rc)
+    g.patch = 0.5 + 0.5 * pperlin((x / data.size) * this.pc, (z / data.size) * this.pc, this.seed + 9, this.pc, this.pc)
+    g.region = 0.5 + 0.5 * pperlin((x / data.size) * this.rc, (z / data.size) * this.rc, 4242, this.rc, this.rc)
     g.flow = flowAt(this.sampler, wx, wz, y - sea)
-    clumpAt(g, x, z, Math.round(data.size / CLUMP), (data.seed * 7 + 5) | 0)
+    // Only main grass layers (shade: true) read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on flowers/motes.
+    if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     const p = this.plant
     p.scale = 0; p.lx = 0; p.lz = 0
     this.spec.grow(g, h, p)
@@ -624,10 +768,11 @@ class Layer {
     P[s * 4 + 1] = this.maxScale * Math.tanh(p.scale / this.maxScale)
     P[s * 4 + 2] = p.lx
     P[s * 4 + 3] = p.lz
+    this.setActive(s, true)
     const T = this.slotTint
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
-    G[s * 4] = nrm.x; G[s * 4 + 1] = nrm.y; G[s * 4 + 2] = nrm.z; G[s * 4 + 3] = g.rock
+    G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
     if (this.cover) this.cover[s] = Math.min(255, Math.round(180 * Math.min(1.4, p.scale)))
   }
 
@@ -645,11 +790,19 @@ class Layer {
 export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: number): number {
   const lava = sampler.data.lava
   let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
-  for (const p of lava.pools) {
-    const d = Math.hypot(p.x - x, p.z - z) - p.radius
+  const pools = lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i]
+    const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
+    const dx = p.x - x, dz = p.z - z
+    const d2 = dx * dx + dz * dz
+    if (d2 >= cap * cap) continue
+    const d = Math.sqrt(d2) - p.radius
     if (d < best) best = d
   }
-  for (const r of lava.rivers) {
+  const rivers = lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - FLOW_REACH || x > b.maxX + FLOW_REACH || z < b.minZ - FLOW_REACH || z > b.maxZ + FLOW_REACH) continue
     const d = distanceToPolyline(r.points, false, x, z) - r.width / 2
@@ -666,16 +819,18 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
  */
 function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const ix = Math.floor(x / CLUMP), iz = Math.floor(z / CLUMP)
-  let best = Infinity, bh = 0, bx = 0, bz = 0
+  let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const h = phash2(ix + dx, iz + dz, seed, period)
       const px = (ix + dx + 0.15 + 0.7 * unit(h, 0)) * CLUMP
       const pz = (iz + dz + 0.15 + 0.7 * unit(h, 10)) * CLUMP
-      const d = Math.hypot(x - px, z - pz)
-      if (d < best) { best = d; bh = h; bx = px; bz = pz }
+      const ddx = x - px, ddz = z - pz
+      const d2 = ddx * ddx + ddz * ddz
+      if (d2 < bestSq) { bestSq = d2; bh = h; bx = px; bz = pz }
     }
   }
+  const best = Math.sqrt(bestSq)
   g.clumpD = best
   g.clump = unit(bh, 20)
   const inv = best > 1e-4 ? 1 / best : 0
@@ -1113,13 +1268,23 @@ export class GroundCover implements System {
     const deadline = performance.now() + this.sliceMs
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
+    const sea = worldLavaAltitude.value
+    let riversLoaded = false
+    let riversCache: ReturnType<typeof waterRiverLines> | undefined
+    const getRivers = () => {
+      if (!riversLoaded) {
+        riversLoaded = true
+        riversCache = waterRiverLines(this.sampler.data, this.sampler, sea)
+      }
+      return riversCache
+    }
     for (const l of this.layers) {
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
-      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline) || changed
+      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, getRivers) || changed
     }
     // The coverage map is 31 kB: re-uploading it when any row scrolled is cheap.
     if (changed) this.coverTex.needsUpdate = true
@@ -1167,11 +1332,12 @@ export class GroundCover implements System {
     if (lead.o !== this.trailOf) { this.trailOf = lead.o; trail.length = 0 }
     while (trail.length && this.clock - trail[0].t > 1) trail.shift()
     const last = trail[trail.length - 1]
-    if (lead.o && (!last || Math.hypot(lead.x - last.x, lead.z - last.z) > 0.3)) {
+    if (lead.o && (!last || (lead.x - last.x) ** 2 + (lead.z - last.z) ** 2 > 0.09)) {
       trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w })
     }
     let k = slots.length
-    for (const [age, share] of [[0.22, 0.6], [0.5, 0.3]]) {
+    for (let ti = 0; ti < TRAIL_TAPS.length; ti++) {
+      const age = TRAIL_TAPS[ti][0], share = TRAIL_TAPS[ti][1]
       let at = null
       for (let i = trail.length - 1; i >= 0; i--) if (this.clock - trail[i].t >= age) { at = trail[i]; break }
       if (at) benders[k].value.set(at.x, at.z, at.r * 0.9, at.w * share)

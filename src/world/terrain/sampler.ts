@@ -22,10 +22,10 @@ export interface Vec3Like {
 export class HeightSampler {
   constructor(public data: TerrainData) {}
 
-  /** Grid coordinates of a world position, wrapped into the tile. */
-  private locate(x: number, z: number): { ix: number; iz: number; fx: number; fz: number } {
-    const { cell, resolution: n, size } = this.data
-    const half = size / 2
+  heightAt(x: number, z: number): number {
+    const data = this.data
+    const cell = data.cell, n = data.resolution, size = data.size
+    const half = size * 0.5
     const gx = (wrapCoord(x, size) + half) / cell
     const gz = (wrapCoord(z, size) + half) / cell
     // Rounding can land exactly on the far edge; the last cell covers it.
@@ -33,13 +33,9 @@ export class HeightSampler {
     let iz = Math.floor(gz)
     if (ix > n - 2) ix = n - 2
     if (iz > n - 2) iz = n - 2
-    return { ix, iz, fx: gx - ix, fz: gz - iz }
-  }
-
-  heightAt(x: number, z: number): number {
-    const { ix, iz, fx, fz } = this.locate(x, z)
-    const n = this.data.resolution
-    const h = this.data.heights
+    const fx = gx - ix
+    const fz = gz - iz
+    const h = data.heights
     const i = iz * n + ix
     const h00 = h[i]
     const h10 = h[i + 1] // x + 1
@@ -52,29 +48,73 @@ export class HeightSampler {
 
   /** Face normal of the collider triangle under (x, z). */
   normalAt<T extends Vec3Like>(x: number, z: number, out: T): T {
-    const { ix, iz, fx, fz } = this.locate(x, z)
-    const n = this.data.resolution
-    const h = this.data.heights
+    const data = this.data
+    const c = data.cell, n = data.resolution, size = data.size
+    const half = size * 0.5
+    const gx = (wrapCoord(x, size) + half) / c
+    const gz = (wrapCoord(z, size) + half) / c
+    let ix = Math.floor(gx)
+    let iz = Math.floor(gz)
+    if (ix > n - 2) ix = n - 2
+    if (iz > n - 2) iz = n - 2
+    const fx = gx - ix
+    const fz = gz - iz
+    const h = data.heights
     const i = iz * n + ix
-    const h00 = h[i]
-    const h10 = h[i + 1]
-    const h01 = h[i + n]
-    const h11 = h[i + n + 1]
     let dx: number
     let dz: number
     if (fx + fz <= 1) {
-      dx = h10 - h00
-      dz = h01 - h00
+      const h00 = h[i]
+      dx = h[i + 1] - h00
+      dz = h[i + n] - h00
     } else {
+      const h11 = h[i + n + 1]
+      dx = h11 - h[i + n]
+      dz = h11 - h[i + 1]
+    }
+    const inv = 1 / Math.sqrt(dx * dx + c * c + dz * dz)
+    out.x = -dx * inv
+    out.y = c * inv
+    out.z = -dz * inv
+    return out
+  }
+
+  /** Combined height and collider-triangle face normal in a single grid lookup (zero allocations). */
+  heightAndNormalAt<T extends Vec3Like>(x: number, z: number, out: T): number {
+    const data = this.data
+    const c = data.cell, n = data.resolution, size = data.size
+    const half = size * 0.5
+    const gx = (wrapCoord(x, size) + half) / c
+    const gz = (wrapCoord(z, size) + half) / c
+    let ix = Math.floor(gx)
+    let iz = Math.floor(gz)
+    if (ix > n - 2) ix = n - 2
+    if (iz > n - 2) iz = n - 2
+    const fx = gx - ix
+    const fz = gz - iz
+    const h = data.heights
+    const i = iz * n + ix
+    let y: number
+    let dx: number
+    let dz: number
+    if (fx + fz <= 1) {
+      const h00 = h[i]
+      dx = h[i + 1] - h00
+      dz = h[i + n] - h00
+      y = h00 + dx * fx + dz * fz
+    } else {
+      const h10 = h[i + 1]
+      const h01 = h[i + n]
+      const h11 = h[i + n + 1]
       dx = h11 - h01
       dz = h11 - h10
+      y = h11 - dx * (1 - fx) - dz * (1 - fz)
     }
-    const c = this.data.cell
-    const len = Math.sqrt(dx * dx + c * c + dz * dz)
-    out.x = -dx / len
-    out.y = c / len
-    out.z = -dz / len
-    return out
+    const inv = 1 / Math.sqrt(dx * dx + c * c + dz * dz)
+    out.x = -dx * inv
+    out.y = c * inv
+    out.z = -dz * inv
+    return y
   }
 
   /** Grid sample by index, clamped. */

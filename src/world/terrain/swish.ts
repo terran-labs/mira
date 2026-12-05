@@ -64,8 +64,10 @@ export class SwishField {
   /** World cell at the window's low corner, in cells. */
   private ox = NaN
   private oz = NaN
-  /** Whether any cell is bent: when not, update does nothing but follow the camera. */
-  private active = false
+  /** Compact list of cells with bend > 0 so update() decays only bent cells instead of all 9,216. */
+  private readonly activeList = new Int32Array(SWISH_N * SWISH_N)
+  private readonly activePos = new Int32Array(SWISH_N * SWISH_N).fill(-1)
+  private activeCount = 0
 
   constructor() {
     const t = this.texture
@@ -79,12 +81,41 @@ export class SwishField {
   /** The window's centre in world metres, for the shader's edge fade. */
   readonly centre = new THREE.Vector2()
 
+  private addActive(i: number): void {
+    if (this.activePos[i] !== -1) return
+    const pos = this.activeCount++
+    this.activeList[pos] = i
+    this.activePos[i] = pos
+  }
+
+  private removeActive(i: number): void {
+    const pos = this.activePos[i]
+    if (pos === -1) return
+    const last = --this.activeCount
+    if (pos !== last) {
+      const moved = this.activeList[last]
+      this.activeList[pos] = moved
+      this.activePos[moved] = pos
+    }
+    this.activePos[i] = -1
+  }
+
   private clearCell(i: number): void {
+    if (this.bend[i] > 0) this.removeActive(i)
     this.bend[i] = 0
     const d = this.data, k = i * 4
     d[k] = 128; d[k + 1] = 128; d[k + 2] = 0; d[k + 3] = 255
   }
-  private clearAll(): void { for (let i = 0; i < SWISH_N * SWISH_N; i++) this.clearCell(i) }
+  private clearAll(): void {
+    this.activeCount = 0
+    this.activePos.fill(-1)
+    this.bend.fill(0)
+    const d = this.data
+    for (let i = 0; i < SWISH_N * SWISH_N; i++) {
+      const k = i * 4
+      d[k] = 128; d[k + 1] = 128; d[k + 2] = 0; d[k + 3] = 255
+    }
+  }
 
   /** The bend at a world point, 0..1 as the shader sees it before easing. For tests. */
   bendAt(x: number, z: number): number {
@@ -102,19 +133,21 @@ export class SwishField {
     this.follow(camX, camZ)
     const top = 1 + HOLD / Math.max(0.1, rise)
     let changed = false
-    if (this.active && dt > 0) {
-      const fall = dt / Math.max(0.1, rise), b = this.bend, d = this.data
-      let any = false
-      for (let i = 0; i < b.length; i++) {
-        if (b[i] <= 0) continue
+    if (this.activeCount > 0 && dt > 0) {
+      const fall = dt / Math.max(0.1, rise), b = this.bend, d = this.data, invTop255 = 255 / top
+      const list = this.activeList
+      for (let idx = this.activeCount - 1; idx >= 0; idx--) {
+        const i = list[idx]
         const v = Math.max(0, b[i] - fall)
         b[i] = v
-        d[i * 4] = Math.round(128 + 127 * this.dirX[i] * Math.min(1, v))
-        d[i * 4 + 1] = Math.round(128 + 127 * this.dirZ[i] * Math.min(1, v))
-        d[i * 4 + 2] = Math.round(Math.min(v, top) / top * 255)
-        if (v > 0) any = true
+        const w = v < 1 ? v : 1
+        const o = i * 4
+        d[o] = Math.round(128 + 127 * this.dirX[i] * w)
+        d[o + 1] = Math.round(128 + 127 * this.dirZ[i] * w)
+        d[o + 2] = Math.round((v < top ? v : top) * invTop255)
+        if (v <= 0) this.removeActive(i)
       }
-      this.active = any; changed = true
+      changed = true
     }
     for (let i = 0; i < count; i++) if (prints[i].w > 0 && this.stamp(prints[i], top, dt)) changed = true
     this.top = top
@@ -159,26 +192,30 @@ export class SwishField {
     const moving = sweep && moved > 0.06
     const tx = p.travelX ?? (moving ? mx / moved : p.fx)
     const tz = p.travelZ ?? (moving ? mz / moved : p.fz)
+    const r2 = r * r, invR = 1 / Math.max(r, 0.1), invTop255 = 255 / top
     let hit = false
     for (let s = 1; s <= steps; s++) {
       const f = s / steps, cx = sweep ? p.px + mx * f : p.x, cz = sweep ? p.pz + mz * f : p.z
       // The capsule's spine runs from tail to nose.
       const ax = cx - p.fx * reach, az = cz - p.fz * reach, bx = cx + p.fx * reach, bz = cz + p.fz * reach
-      const lo = { x: Math.min(ax, bx) - r, z: Math.min(az, bz) - r }, hi = { x: Math.max(ax, bx) + r, z: Math.max(az, bz) + r }
-      const i0 = Math.max(Math.floor(lo.x / SWISH_CELL), this.ox), i1 = Math.min(Math.floor(hi.x / SWISH_CELL), this.ox + SWISH_N - 1)
-      const j0 = Math.max(Math.floor(lo.z / SWISH_CELL), this.oz), j1 = Math.min(Math.floor(hi.z / SWISH_CELL), this.oz + SWISH_N - 1)
+      const sx = bx - ax, sz = bz - az, len2 = sx * sx + sz * sz, invLen2 = len2 > 0 ? 1 / len2 : 0
+      const loX = (ax < bx ? ax : bx) - r, loZ = (az < bz ? az : bz) - r
+      const hiX = (ax > bx ? ax : bx) + r, hiZ = (az > bz ? az : bz) + r
+      const i0 = Math.max(Math.floor(loX / SWISH_CELL), this.ox), i1 = Math.min(Math.floor(hiX / SWISH_CELL), this.ox + SWISH_N - 1)
+      const j0 = Math.max(Math.floor(loZ / SWISH_CELL), this.oz), j1 = Math.min(Math.floor(hiZ / SWISH_CELL), this.oz + SWISH_N - 1)
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const x = (i + 0.5) * SWISH_CELL, z = (j + 0.5) * SWISH_CELL
         // Nearest point on the spine.
-        const sx = bx - ax, sz = bz - az, len2 = sx * sx + sz * sz
-        const u = len2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * sx + (z - az) * sz) / len2)) : 0
-        const lx = x - (ax + sx * u), lz = z - (az + sz * u), d = Math.hypot(lx, lz)
-        const a = smooth(r, r * 0.5, d) * p.w
+        const u = invLen2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * sx + (z - az) * sz) * invLen2)) : 0
+        const lx = x - (ax + sx * u), lz = z - (az + sz * u)
+        const d2 = lx * lx + lz * lz
+        if (d2 >= r2) continue
+        const a = smooth(r, r * 0.5, Math.sqrt(d2)) * p.w
         if (a <= 0) continue
         const k = mod(j, SWISH_N) * SWISH_N + mod(i, SWISH_N), want = a * top
         const previous = this.bend[k]
         if (want < previous) continue
-        const side = ((z - cz) * tx - (x - cx) * tz) / Math.max(r, 0.1)
+        const side = ((z - cz) * tx - (x - cx) * tz) * invR
         const length = Math.hypot(1, side)
         const targetX = (tx - side * tz) / length, targetZ = (tz + side * tx) / length
         if (previous < 0.55 * want) {
@@ -194,15 +231,15 @@ export class SwishField {
           this.dirX[k] = Math.cos(angle)
           this.dirZ[k] = Math.sin(angle)
         }
+        if (previous <= 0) this.addActive(k)
         this.bend[k] = want
-        const e = this.data, o = k * 4, weight = Math.min(1, want) * 127
+        const e = this.data, o = k * 4, weight = (want < 1 ? want : 1) * 127
         e[o] = Math.round(128 + this.dirX[k] * weight)
         e[o + 1] = Math.round(128 + this.dirZ[k] * weight)
-        e[o + 2] = Math.round(Math.min(want, top) / top * 255)
+        e[o + 2] = Math.round((want < top ? want : top) * invTop255)
         hit = true
       }
     }
-    if (hit) this.active = true
     return hit
   }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
-  getViewPosition, max, positionView, positionWorld, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
+  Fn, If, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
+  getViewPosition, max, normalize, positionView, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
@@ -106,17 +106,23 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
       const res = vec4(out).toVar()
       If(on.greaterThan(0.5), () => {
         const fromAbove = faceDirection.greaterThan(0)
-        const inWater = mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>
-        const useRefract = select(fromAbove, float(1), select(inWater.greaterThan(0.001), float(1), float(0)))
+        // Skip drawn-sea mediumHere wave evaluation on 100% of above-water ocean pixels.
+        const inWater = float(0).toVar()
+        const useRefract = float(1).toVar()
+        If(fromAbove.not(), () => {
+          inWater.assign(mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>)
+          useRefract.assign(select(inWater.greaterThan(0.001), float(1), float(0)))
+        })
         If(useRefract.greaterThan(0.5), () => {
           If(res.a.lessThan(0.998), () => {
             // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
             const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
-            const distance = max(positionWorld.sub(cameraPosition).length(), 2)
+            const distance = max(positionView.length(), 2)
             const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
             // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
             // as far as a steep wave, and flips the sampled silhouette at each change of slope.
-            const tilt = select(fromAbove, cameraViewMatrix.transformDirection(slopeXZ).xy, cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy)
+            const viewSlope = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xyz
+            const tilt = select(fromAbove, normalize(viewSlope).xy, viewSlope.xy)
             const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
             const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
             const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
