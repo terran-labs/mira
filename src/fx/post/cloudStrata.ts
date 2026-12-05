@@ -433,7 +433,8 @@ export function cloudVolumeStrata(
 
   const hgNode = (cos: N, g: number): N => {
     const d = max(1e-4, float(1 + g * g).sub(cos.mul(2 * g)))
-    return float(1 - g * g).div(d.mul(sqrt(d)))
+    const invSqrtD = inverseSqrt(d)
+    return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
   /** Light a cloud sends toward the eye per unit of sunlight: both lobes, an even floor, the silver lobe. */
   const directScale = (cos: N): N => {
@@ -451,7 +452,7 @@ export function cloudVolumeStrata(
       const t = shellHitFrom(direction, altitude, relSq, b)
       If(t.greaterThan(0).and(t.lessThan(stop)), () => {
         const point = origin.add(direction.mul(t))
-        const g = tilePlace(point).add(drift.div(cells).mul(driftSpeed))
+        const g = tilePlace(point).add(drift.mul(float(1).div(cells).mul(driftSpeed)))
         const tau = field(g).mul(amount)
         If(tau.greaterThan(0.002), () => {
           // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
@@ -543,8 +544,9 @@ export function cloudVolumeStrata(
           })
         }).Else(() => {
           If(abs(direction.y).greaterThan(1e-5), () => {
-            const a = base.sub(origin.y).div(direction.y)
-            const bHit = base.add(thickness).sub(origin.y).div(direction.y)
+            const invDirY = float(1).div(direction.y)
+            const a = base.sub(origin.y).mul(invDirY)
+            const bHit = base.add(thickness).sub(origin.y).mul(invDirY)
             start.assign(max(0, min(a, bHit))); end.assign(min(stop, max(a, bHit)))
           }).Else(() => {
             If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })

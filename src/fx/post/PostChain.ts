@@ -1355,7 +1355,7 @@ export class PostChain {
           const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet).toVar()
           If(share.greaterThan(0.001), () => {
             const blurred = focusTex.sample(at).toVar()
-            c.assign(mix(sharp, blurred.rgb.div(blurred.a.max(1e-5)), share.mul(step(1e-5, blurred.a))))
+            c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
           })
         })
         return c
@@ -1430,7 +1430,8 @@ export class PostChain {
       // Mask: rgb is the low sun's forward glow toward this pixel (AlienSkyMesh.skyScatter),
       // alpha how open the path is here: open sky, less any cloud. Terrain, vehicles and
       // smoke are 0.
-      const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.normalize()
+      // u.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
+      const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudOpen = (p: N, direction: N) => {
         const cloud = volumeCover ? volumeCover.sample(p).level(float(0)).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
@@ -1457,12 +1458,13 @@ export class PostChain {
       // HDR cross around sunUv so lens flare avoids repeating those 5 taps on every screen pixel.
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
+        const invAspect = float(1).div(u.aspect.max(1e-4))
         for (let i = 0; i < SUN_TAPS; i++) {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
-          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(Math.cos(a) * r, Math.sin(a) * r).div(vec2(u.aspect, 1)))).r))
+          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).r))
         }
         const seenVal = sum.mul(1 / SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv)))
-        const stepU = float(SUN_PROBE * 0.5).div(u.aspect.max(1e-4))
+        const stepU = invAspect.mul(SUN_PROBE * 0.5)
         const stepV = float(SUN_PROBE * 0.5)
         const rawSun = min(max(
           max(color.sample(u.sunUv).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).rgb),

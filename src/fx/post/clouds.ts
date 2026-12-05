@@ -236,8 +236,9 @@ export function cloudVolume(
         })
       }).Else(() => {
         If(abs(direction.y).greaterThan(1e-5), () => {
-          const a = base.sub(origin.y).div(direction.y)
-          const b = base.add(thickness).sub(origin.y).div(direction.y)
+          const invDirY = float(1).div(direction.y)
+          const a = base.sub(origin.y).mul(invDirY)
+          const b = base.add(thickness).sub(origin.y).mul(invDirY)
           start.assign(max(0, min(a, b))); end.assign(min(stop, max(a, b)))
         }).Else(() => {
           If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
@@ -249,7 +250,8 @@ export function cloudVolume(
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
         const gDen = float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05)
-        const phase = float(0.6975).div(gDen.mul(gDen.sqrt())).min(8)
+        const invSqrtG = inverseSqrt(gDen)
+        const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
         const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
         const hasHaze = band.greaterThan(0.001)

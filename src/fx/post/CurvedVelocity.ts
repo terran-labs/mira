@@ -1,5 +1,5 @@
 import { Vector3, VelocityNode, type NodeFrame, type NodeBuilder } from 'three/webgpu'
-import { cameraViewMatrix, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
+import { cameraViewMatrix, float, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
 import { copyCurveState, curveWorldOffset } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
@@ -37,6 +37,6 @@ export class CurvedVelocity extends VelocityNode {
     const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend)), 1) : previous
     const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix).mul(now)
     const previousClip: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix).mul(then)
-    return currentClip.xy.div(currentClip.w).sub(previousClip.xy.div(previousClip.w))
+    return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
   }
 }
