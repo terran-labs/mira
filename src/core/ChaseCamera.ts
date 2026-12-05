@@ -89,8 +89,11 @@ const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt'>>
 function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
-  // Water Lab: with the underwater camera on, the camera may follow a vehicle under water.
-  if (waterUnderwater.value && terrain.liquidKindAt?.(x, z) === 'water') return -Infinity
+  if (terrain.liquidKindAt) {
+    const kind = terrain.liquidKindAt(x, z)
+    // Dry land has ground >= sea level so ground clearance dominates; underwater camera may enter water.
+    if (!kind || (kind === 'water' && waterUnderwater.value)) return -Infinity
+  }
   const height = terrain.liquidHeightAt?.(x, z)
   return height != null && Number.isFinite(height) ? height : -Infinity
 }
@@ -135,15 +138,21 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
  * the way. Capped, so a cliff face behind the car still falls back to shortening.
  */
 export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10, from = 0.2): number {
-  const length = pivot.distanceTo(desired)
+  const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
+  const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length / 0.75)))
+  const invSteps = 1 / steps
   let lift = 0
   for (let i = Math.ceil(steps * from); i <= steps; i++) {
-    const t = i / steps, x = THREE.MathUtils.lerp(pivot.x, desired.x, t), z = THREE.MathUtils.lerp(pivot.z, desired.z, t)
-    const need = surfaceHeight(terrain, x, z) + clearance - THREE.MathUtils.lerp(pivot.y, desired.y, t)
-    if (need > 0) lift = Math.max(lift, need / t)
+    const t = i * invSteps
+    const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
+    const need = surfaceHeight(terrain, x, z) + clearance - y
+    if (need > 0) {
+      const scaled = need / t
+      if (scaled > lift) lift = scaled
+    }
   }
-  return Math.min(cap, lift)
+  return lift < cap ? lift : cap
 }
 
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */

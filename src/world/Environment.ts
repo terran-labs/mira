@@ -584,7 +584,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     skyGround.b += skyFill * MOON_TINT[2] * 0.25
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
     // both at their defaults leave this exactly as before.
-    applyBounce(hemi.groundColor, skyGround, sunColor, light.position.y / Math.max(1e-6, light.position.length()))
+    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
+    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
@@ -593,8 +594,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value
     twilightTint(sp, cloudSky.twilight)
-    const cloudToward = sanitizeRGB(hc.toward, 50)
-    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = cloudToward[i] }
+    const towardSan = sanitizeRGB(hc.toward, 50)
+    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
@@ -603,8 +604,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
     const sideRaw = hc.side, low = lowSunGrade(sun[1]), glowShare = low * SUNWARD_ADAPT
-    const towardRaw = sanitizeRGB(hc.toward, 50)
-    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardRaw[i]
+    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * vacuumStarlight))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
