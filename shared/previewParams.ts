@@ -305,6 +305,26 @@ export const headlampScintillation = defineParam<number>({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * Issue 287. The jet's six-sided tail ring folds away for hover and landing, the counter-slide
+ * retract the owner approved in the vehicle lab on 5 December 2026 (src/vehicles/jetgen/TailFold.ts):
+ * the arms, the side columns and the top and bottom torpedoes draw into the four corner torpedoes,
+ * which stay on the fin tips, and it all comes back out as the jet takes to forward flight. The
+ * fins start on the booms' skin, so the boom thrusters' throats are hollow. 0 is the jet as
+ * shipped. A look only: the jet's colliders, forces and handling are the same either way. A world
+ * setting: how jets look to everyone. It applies to jets built after it is turned on; turning it
+ * off unfolds a folding jet at once.
+ */
+export const jetTailFold = defineParam<number>({
+  id: 'jet.tailFold', label: 'Tail ring folds away for hover (preview)', group: 'Jet',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Seconds for the whole fold, flight to hover or back. A fold that turns back takes the share it had covered. */
+export const jetTailFoldTime = defineParam<number>({
+  id: 'jet.tailFoldTime', label: 'Tail fold time (s)', group: 'Jet', scope: 'world',
+  default: 1.2, min: 0.3, max: 4, step: 0.05,
+})
+
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
