@@ -421,7 +421,7 @@ export class Spray {
     if (this.tier >= 0 && (this.tier === 0) !== (tier === 0)) this.release()
     // Lava drops sink into the crust: no ripplets where they land.
     const cap = { ...sprayCapacity(tier), ...(this.liquid === 'lava' ? { ripplets: 0 } : {}) }
-    this.sim = new SpraySim(cap, this.water); this.tier = tier; this.packed = -1
+    this.sim = new SpraySim(cap, this.water, this.liquid); this.tier = tier; this.packed = -1
     if (this.liquid === 'water') this.sim.windAt = windDrift
     const d = batch(cap.droplets, ['sprayA', 'sprayB', 'sprayC'])
     const lava = this.liquid === 'lava'

@@ -8,7 +8,7 @@ import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
-import { Spray, waterSplashTreatment, waterSpray, waterTyreSpray } from './spray'
+import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
@@ -162,9 +162,6 @@ export class WaterEffects implements System {
         }
         // How high the craft's own hull rides above the liquid, for a cushion or a downwash.
         const clearance=bottom-surface
-        const presence=easeWake(this.wake.get(v)??1,wakePresence(realTop,realTop-realBottom,surface),dt)
-        this.wake.set(v,presence)
-        this.shape.under=surface-realTop;this.shape.height=realTop-realBottom
         // The shared water model displaces columns from body y-.5 to y+.5. A planing
         // buggy's thin skid plate can already be dry while those columns still lift it.
         // Include that same envelope so a supported skimming hull still makes spray.
@@ -177,11 +174,14 @@ export class WaterEffects implements System {
           const centre=ball.translation().y
           bottom=centre-v.zorb.radius;top=bottom+1
           // The collider grows in place. A cached shape box can still have its birth radius.
-          if(kind==='water'&&waterSplashTreatment.value>0){
-            this.shape.height=2*v.zorb.radius
-            this.shape.under=surface-centre-v.zorb.radius
+          if(kind==='water'){
+            realTop=centre+v.zorb.radius
+            realBottom=bottom
           }
         }
+        const presence=easeWake(this.wake.get(v)??1,wakePresence(realTop,realTop-realBottom,surface),dt)
+        this.wake.set(v,presence)
+        this.shape.under=surface-realTop;this.shape.height=realTop-realBottom
         // The ball touches the water at one patch: it leaves one soft trail, not a hull's wake.
         this.shape.ball=ball&&v.zorb.radius>0?v.zorb.radius:0
         // A hovercraft's cushion works the water within about 6 m; a jet's downwash within 5 m,
