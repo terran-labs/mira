@@ -193,7 +193,7 @@ export class WaterEffects implements System {
     this.applyLens(dt)
     game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens))
-    syncWaterHalves()
+    syncWaterHalves(game.camera.position.y)
     this.fauna.update(dt,this.faunaStimuli())
     let splitView=false
     {
@@ -216,7 +216,7 @@ export class WaterEffects implements System {
     this.sortAcrossSurface()
   }
   prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves()}
-  prepareWorldDraw(){syncWaterHalves();this.sortAcrossSurface()}
+  prepareWorldDraw(){syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**

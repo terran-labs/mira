@@ -55,7 +55,6 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { sss } from 'three/addons/tsl/display/SSSNode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
-import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
@@ -975,9 +974,9 @@ export class PostChain {
     const depth: N = scenePass.getTextureNode('depth')
     let temporalNode: N = null
     if (temporalOn) {
-      temporalNode = isTaau
-        ? taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, taauScale)
-        : traa(color, depth, scenePass.getTextureNode('velocity'), camera)
+      // Use zero-copy ping-pong TAAUNode for both native 1.0x Ultra/Cinematic (with Velocity MRT)
+      // and sub-resolution TAAU, avoiding Three TRAANode's two full-screen copyTextureToTexture blits.
+      temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1)
       color = temporalNode.getTextureNode()
       disposables.push(temporalNode)
     }
@@ -1014,7 +1013,7 @@ export class PostChain {
     if (aoOn) {
       aoNode = ao(prePass!.getTextureNode('depth'), normals, camera)
       aoNode.resolutionScale = 0.5
-      aoNode.samples.value = 12
+      aoNode.samples.value = giOn ? 10 : 8
       disposables.push(aoNode)
       scenePass.contextNode = builtinAOContext(aoNode.getTextureNode().sample(screenUV).r)
     }

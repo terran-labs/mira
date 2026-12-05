@@ -35,7 +35,14 @@ const waterSplitActiveNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() 
 const waterSplitLevelNode = uniform(-1e9).setGroup(renderGroup).onRenderUpdate(() => splitState.level)
 const waterSplitSwellNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.swell)
 const waterSplitManagedNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.managed)
-const trackedHalves = new Set<THREE.Mesh>()
+interface TrackedHalf {
+  parent: THREE.Mesh
+  beyond: THREE.Mesh
+  boundsRadius?: number
+}
+const trackedHalves = new Set<TrackedHalf>()
+/** Margin above/below sea level covering max sea swell and SIDE_BAND before skipping a far-side clone. */
+const SWELL_CULL_MARGIN = 4
 
 /** Update the shared transparent-effect split plane for this frame's water surface. */
 export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
@@ -141,28 +148,56 @@ export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
 /**
  * Attach a shared batch's beyond-water clone as a child so parent transforms and scene child counts
  * stay intact, while drawing before the water surface and skipping AcrossSurface whole-mesh flips.
+ *
+ * When `boundsRadius` is provided (for localized vehicle/plume meshes), `syncWaterHalves(cameraY)`
+ * skips drawing the beyond-water clone whenever both the camera and the entire mesh sit cleanly on
+ * the same side of the sea surface.
  */
-export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number): () => void {
+export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number, boundsRadius?: number): () => void {
   parent.userData.splitAcrossWater = true
   beyond.userData.splitAcrossWater = true
   beyond.name = `${parent.name || 'fx'}-beyond-water`
   beyond.renderOrder = orderFor(baseOrder, true)
-  beyond.frustumCulled = false
+  beyond.frustumCulled = boundsRadius !== undefined ? parent.frustumCulled : false
   beyond.castShadow = false
   beyond.receiveShadow = false
   beyond.visible = hasWaterSplit()
   parent.add(beyond)
-  trackedHalves.add(beyond)
+  const entry: TrackedHalf = { parent, beyond, boundsRadius }
+  trackedHalves.add(entry)
   return () => {
-    trackedHalves.delete(beyond)
+    trackedHalves.delete(entry)
     beyond.removeFromParent()
   }
 }
 
-/** Sync every attached beyond-water clone's visibility with whether a water surface is active. */
-export function syncWaterHalves(): void {
+/**
+ * Sync every attached beyond-water clone's visibility with whether a water surface is active.
+ * Pass `cameraY` during live world rendering to cull localized far-side clones that lie wholly
+ * on the camera's side of the sea; omit `cameraY` during covered precompile so every beyond-water
+ * pipeline builds cleanly up front.
+ */
+export function syncWaterHalves(cameraY?: number): void {
   const active = hasWaterSplit()
-  for (const mesh of trackedHalves) mesh.visible = active
+  if (!active || cameraY === undefined || !Number.isFinite(cameraY)) {
+    for (const { beyond } of trackedHalves) beyond.visible = active
+    return
+  }
+  const hi = splitState.level + SWELL_CULL_MARGIN
+  const lo = splitState.level - SWELL_CULL_MARGIN
+  const camAbove = cameraY > hi
+  const camBelow = cameraY < lo
+  for (const { parent, beyond, boundsRadius } of trackedHalves) {
+    if (boundsRadius === undefined || (!camAbove && !camBelow)) {
+      beyond.visible = true
+      continue
+    }
+    parent.updateWorldMatrix(true, false)
+    const objY = parent.matrixWorld.elements[13]
+    if (camAbove && objY - boundsRadius > hi) beyond.visible = false
+    else if (camBelow && objY + boundsRadius < lo) beyond.visible = false
+    else beyond.visible = true
+  }
 }
 
 /** CPU twin of the half weight, for tests: `cameraBelow` 0 or 1, `surface` the sea surface there. */

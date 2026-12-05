@@ -402,12 +402,12 @@ export class MiraBuggySkin implements BuggySkin {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
       o.material = energy; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
       const oBeyond = new THREE.Mesh(o.geometry, energyBeyond)
-      this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0))
+      this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0, 6))
       const under = new THREE.Mesh(o.geometry, tint)
       under.castShadow = false; under.receiveShadow = false; under.renderOrder = -1
       o.add(under)
       const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
-      this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1))
+      this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
       this.wingMesh = o
       this.wingTips.push(new WingTipAnchors(o))
