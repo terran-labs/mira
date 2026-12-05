@@ -138,7 +138,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
             const len = d2.sqrt()
             const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
             push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
-            fear.assign(fear.max(w))
+            If(w.greaterThan(fear), () => { fear.assign(w) })
           })
         })
       }
@@ -155,14 +155,18 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
       const t = time
       const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
-      const dist = centre.sub(cameraPosition).length()
+      const relCam = centre.sub(cameraPosition)
+      const distSq: Node = relCam.dot(relCam)
       const drawnReach = reachScale.mul(reach)
-      const goneAt = h1.mul(0.45).add(0.5).mul(drawnReach)
-      const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
-      const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
-      const shown = emerge.mul(inReach).mul(flying)
-      If(shown.greaterThan(0.001), () => {
-        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReach)
+      // Skip sqrt, smoothstep, and firefly blink trig for fireflies beyond their fade radius.
+      If(distSq.lessThan(goneAt.mul(goneAt)), () => {
+        const dist = distSq.sqrt()
+        const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
+        const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
+        const shown = emerge.mul(inReach).mul(flying)
+        If(shown.greaterThan(0.001), () => {
+          const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
         const fear = flyState.w
         const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
         const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
@@ -177,6 +181,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         const drawn: Node = (core as Node).max(dist.mul(0.0022))
         const spread = core.div(drawn)
         out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
+        })
       })
     })
     return out

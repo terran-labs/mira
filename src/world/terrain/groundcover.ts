@@ -1202,7 +1202,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
             If(d2.lessThan(b.z.mul(b.z)), () => {
               const len = d2.sqrt()
               const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
-              press.assign(press.max(w))
+              If(w.greaterThan(press), () => { press.assign(w) })
               push.addAssign(d.div(len.max(0.05)).mul(w))
             })
           })
