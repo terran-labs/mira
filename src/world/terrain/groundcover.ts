@@ -439,6 +439,13 @@ class Layer {
   private readonly cells: number
   private readonly pc: number
   private readonly rc: number
+  private readonly kc: number
+  private readonly pcInv: number
+  private readonly rcInv: number
+  private readonly kcInv: number
+  private readonly halfSize: number
+  private readonly invCell: number
+  private readonly maxIdx: number
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
@@ -478,6 +485,14 @@ class Layer {
     this.cells = Math.round(data.size / spec.spacing)
     this.pc = Math.max(1, Math.round(data.size * 0.012))
     this.rc = Math.max(1, Math.round(data.size * 0.004))
+    this.kc = Math.max(1, Math.round(data.size / POCKET))
+    const invSize = 1 / data.size
+    this.pcInv = this.pc * invSize
+    this.rcInv = this.rc * invSize
+    this.kcInv = this.kc * invSize
+    this.halfSize = data.size * 0.5
+    this.invCell = 1 / data.cell
+    this.maxIdx = data.resolution - 1
     this.clumpPeriod = Math.round(data.size / CLUMP)
     this.clumpSeed = (data.seed * 7 + 5) | 0
     this.usesClump = !spec.motes
@@ -854,9 +869,8 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
-    const half = data.size * 0.5
-    const gi = Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)) * data.resolution +
-      Math.min(data.resolution - 1, Math.round((wx + half) / data.cell))
+    const gi = Math.min(this.maxIdx, Math.round((wz + this.halfSize) * this.invCell)) * data.resolution +
+      Math.min(this.maxIdx, Math.round((wx + this.halfSize) * this.invCell))
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
@@ -867,14 +881,13 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
-    g.patch = 0.5 + 0.5 * pperlin((x / data.size) * this.pc, (z / data.size) * this.pc, this.seed + 9, this.pc, this.pc)
-    g.region = 0.5 + 0.5 * pperlin((x / data.size) * this.rc, (z / data.size) * this.rc, 4242, this.rc, this.rc)
+    g.patch = 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc)
+    g.region = 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc)
     g.flow = flowAt(this.sampler, wx, wz, y - sea)
     // Grass, wildflowers, and lupins read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on motes.
     if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     if (this.spec.pockets) {
-      const kc = Math.max(1, Math.round(data.size / POCKET))
-      g.pocket = 0.5 + 0.5 * pperlin((x / data.size) * kc, (z / data.size) * kc, this.seed + 21, kc, kc)
+      g.pocket = 0.5 + 0.5 * pperlin(x * this.kcInv, z * this.kcInv, this.seed + 21, this.kc, this.kc)
     }
     const p = this.plant
     p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
@@ -937,8 +950,10 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
  * direction from its centre. Clumps sit one per CLUMP cell, jittered, and repeat with the
  * world (`period` clump cells across it).
  */
+const INV_CLUMP = 1 / CLUMP
+
 export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
-  const ix = Math.floor(x / CLUMP), iz = Math.floor(z / CLUMP)
+  const ix = Math.floor(x * INV_CLUMP), iz = Math.floor(z * INV_CLUMP)
   let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
@@ -1447,8 +1462,9 @@ export class GroundCover implements System {
     if (this.vehicles) {
       for (const o of this.vehicles()) {
         const x = o.position.x, z = o.position.z
-        const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2
-        if (d2 > 90 * 90) continue
+        const dx = x - cam.x, dz = z - cam.z
+        const d2 = dx * dx + dz * dz
+        if (d2 > 8100) continue
         const clearance = Math.max(0, o.position.y - this.sampler.heightAt(x, z))
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()

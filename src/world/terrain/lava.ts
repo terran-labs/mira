@@ -734,13 +734,16 @@ export function lavaSurfaceAt(
   let y = fallback
   const lake = lava.lake
   if (lake && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius) && lake.surface > y) y = lake.surface
-  for (const p of lava.pools) {
+  const pools = lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i]
     if (sq(x - p.x) + sq(z - p.z) < sq(p.radius) && p.surface > y) y = p.surface
   }
-  for (let ri = 0; ri < lava.rivers.length; ri++) {
-    const r = lava.rivers[ri]
+  const lavaRivers = lava.rivers
+  for (let ri = 0; ri < lavaRivers.length; ri++) {
+    const r = lavaRivers[ri]
     const b = r.bounds
-    const w = r.width / 2
+    const w = r.width * 0.5
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     if (rivers) {
       let sy = riverStripAt(rivers[ri], w, x, z)
@@ -750,6 +753,7 @@ export function lavaSurfaceAt(
       continue
     }
     const pts = r.points
+    const w2 = w * w
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i]
       const c = pts[i + 1]
@@ -758,7 +762,7 @@ export function lavaSurfaceAt(
       const len2 = dx * dx + dz * dz
       let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
       t = t < 0 ? 0 : t > 1 ? 1 : t
-      if (sq(a.x + dx * t - x) + sq(a.z + dz * t - z) < w * w) {
+      if (sq(a.x + dx * t - x) + sq(a.z + dz * t - z) < w2) {
         const sy = a.y + (c.y - a.y) * t
         if (sy > y) y = sy
       }

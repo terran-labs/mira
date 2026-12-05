@@ -5,7 +5,7 @@
  * procedural material per pool, no image assets.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, float, max, positionWorld, uv, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, float, max, positionWorld, uv, vec3 } from 'three/tsl'
 import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -31,6 +31,7 @@ export function metresPerPixel(game: Game, at: THREE.Vector3): number {
   return 2 * distance * Math.tan(((cam.fov ?? 60) * Math.PI) / 360) / height
 }
 const UP = new THREE.Vector3(0, 0, 1)
+const tmpNorm = new THREE.Vector3()
 
 export interface PulseOptions {
   radius: number
@@ -58,6 +59,7 @@ export class RingEdges {
   private readonly look: THREE.InstancedBufferAttribute
   private next = 0
   private warming = 0
+  private wasLive = false
   private readonly unwarm: () => void
   private readonly detachHalf: () => void
   private readonly hidden = new THREE.Matrix4().makeScale(0, 0, 0)
@@ -66,8 +68,8 @@ export class RingEdges {
     const geometry = new THREE.PlaneGeometry(2, 2)
     this.look = new THREE.InstancedBufferAttribute(new Float32Array(EDGE_SLOTS * 4), 4).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('edgeLook', this.look)
-    const look: N = attribute('edgeLook', 'vec4'), r: N = uv().mul(2).sub(1).length()
-    const band: N = max(float(0), float(1).sub(abs(r.sub(look.y)).div(look.z.max(1e-3)))).pow(0.7)
+    const look: N = attribute('edgeLook', 'vec4')
+    const p: N = uv().mul(2).sub(1)
     const makeMat = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: half === 'far' ? 'gear ring edge beyond water' : 'gear ring edge',
@@ -78,7 +80,21 @@ export class RingEdges {
       m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
       m.fog = false
       m.colorNode = vec3(0, 0, 0)
-      m.opacityNode = band.mul(look.x).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half))
+      // Skip pow(0.7) and waterHalfWeight outside the narrow ring band (~93% of every quad).
+      m.opacityNode = Fn(() => {
+        const out = float(0).toVar()
+        const fade = look.x.toVar()
+        If(fade.greaterThan(0.001), () => {
+          const halfW = look.z.max(1e-3).toVar()
+          const r = p.length()
+          const d = abs(r.sub(look.y)).toVar()
+          If(d.lessThan(halfW), () => {
+            const band = float(1).sub(d.div(halfW)).pow(0.7)
+            out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half)))
+          })
+        })
+        return out
+      })()
       return m
     }
     this.mesh = new THREE.InstancedMesh(geometry, makeMat('near'), EDGE_SLOTS)
@@ -116,6 +132,8 @@ export class RingEdges {
     for (let i = 0; i < EDGE_SLOTS && !live; i++) live = arr[i * 4] > 0
     this.mesh.visible = live
     if (this.warming > 0) this.warming--
+    if (!live && !this.wasLive) return
+    this.wasLive = live
     this.mesh.instanceMatrix.needsUpdate = true
     this.look.needsUpdate = true
   }
@@ -147,15 +165,30 @@ export class ImpactPulses {
   private readonly edgeFirst: number = -1
 
   constructor(private readonly game: Game, private readonly kind: 'ring' | 'glow' = 'ring') {
-    const r: N = uv().mul(2).sub(1).length()
-    const band = max(float(0), float(1).sub(r.sub(0.74).abs().div(0.2)))
-    const shape = kind === 'glow' ? max(float(0), float(1).sub(r)).pow(2.2) : band.pow(2).add(max(float(0), float(1).sub(r)).pow(3).mul(0.18))
+    const p: N = uv().mul(2).sub(1)
+    // Guard sqrt and pow behind unit disc radius squared (skips 21.5% outer quad corners).
+    const shape = Fn(() => {
+      const out = float(0).toVar()
+      const rSq = p.dot(p).toVar()
+      If(rSq.lessThan(1), () => {
+        const r = rSq.sqrt()
+        const inv = float(1).sub(r)
+        if (kind === 'glow') {
+          out.assign(inv.pow(2.2))
+        } else {
+          const band = max(float(0), float(1).sub(r.sub(0.74).abs().div(0.2)))
+          out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)))
+        }
+      })
+      return out
+    })()
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
       })
-      m.colorNode = shape.mul(hotExposureNode())
+      const vExp: N = hotExposureNode().toVarying(half === 'far' ? `vPulseFarExp_${kind}` : `vPulseNearExp_${kind}`)
+      m.colorNode = shape.mul(vExp)
       m.opacityNode = shape.mul(kind === 'glow' ? 1 : 0.65).mul(waterHalfWeight(positionWorld, half))
       m.blending = THREE.AdditiveBlending
       m.fog = false
@@ -196,7 +229,7 @@ export class ImpactPulses {
     e.seconds = Math.max(0.05, options.seconds)
     e.radius = Math.max(0.1, options.radius)
     e.at.copy(at).addScaledVector(normal, 0.09)
-    e.rotation.setFromUnitVectors(UP, normal.clone().normalize())
+    e.rotation.setFromUnitVectors(UP, tmpNorm.copy(normal).normalize())
     e.color.copy(options.color)
     e.beam = Math.max(0, Math.min(1, options.beam ?? 0))
   }
@@ -206,7 +239,13 @@ export class ImpactPulses {
 
   update(dt: number): void {
     // Nothing alive and the last zeros written: skip the loop and the uploads entirely.
-    if (this.settle === 0 && this.warming === 0 && !this.entries.some(e => e.age < e.seconds)) { this.mesh.visible = false; return }
+    if (this.settle === 0 && this.warming === 0) {
+      let anyAlive = false
+      for (let i = 0; i < CAPACITY; i++) {
+        if (this.entries[i].age < this.entries[i].seconds) { anyAlive = true; break }
+      }
+      if (!anyAlive) { this.mesh.visible = false; return }
+    }
     let active = false
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
     for (let i = 0; i < CAPACITY; i++) {
