@@ -137,24 +137,33 @@ export function buildAtmoLut(shape: AtmoShape, out?: AtmoLut): AtmoLut {
   // Dimensionless: lengths in units of the shell's height.
   const R = shape.radius / shape.height, top = R + 1
   const hr = RAYLEIGH_SCALE_SHARE, hm = MIE_SCALE_SHARE
+  const invHr = 1 / hr, invHm = 1 / hm
+  const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const STEPS = 48
+  const invSteps = 1 / STEPS
+  const invNMinus1 = 1 / (n - 1)
+  const top2 = top * top
+  const maxColR = ATMO_COLUMN_MAX * hr
   for (let j = 0; j < n; j++) {
-    const mu = (j / (n - 1)) * 2 - 1
+    const mu = j * invNMinus1 * 2 - 1
     for (let i = 0; i < n; i++) {
-      const r0 = R + i / (n - 1)
+      const r0 = R + i * invNMinus1
+      const r02 = r0 * r0
       const b = r0 * mu
-      const reach = Math.max(0, -b + Math.sqrt(Math.max(0, b * b - r0 * r0 + top * top)))
-      const ds = reach / STEPS
+      const reach = Math.max(0, -b + Math.sqrt(Math.max(0, b * b - r02 + top2)))
+      const ds = reach * invSteps
       let colR = 0, colM = 0
-      for (let k = 0; k < STEPS && colR < ATMO_COLUMN_MAX * hr; k++) {
+      for (let k = 0; k < STEPS && colR < maxColR; k++) {
         const s = (k + 0.5) * ds
-        const h = Math.sqrt(r0 * r0 + s * s + 2 * b * s) - R
-        colR += Math.exp(-h / hr) * ds
-        colM += Math.exp(-h / hm) * ds
+        const h = Math.sqrt(r02 + s * (s + 2 * b)) - R
+        const eR = Math.exp(-h * invHr)
+        colR += eR * ds
+        const eR2 = eR * eR
+        colM += (exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)) * ds
       }
       const o = (j * n + i) * 4
-      lut.data[o] = Math.min(colR / hr, ATMO_COLUMN_MAX)
-      lut.data[o + 1] = Math.min(colM / hm, ATMO_COLUMN_MAX)
+      lut.data[o] = Math.min(colR * invHr, ATMO_COLUMN_MAX)
+      lut.data[o + 1] = Math.min(colM * invHm, ATMO_COLUMN_MAX)
       lut.data[o + 2] = 0
       lut.data[o + 3] = 1
     }

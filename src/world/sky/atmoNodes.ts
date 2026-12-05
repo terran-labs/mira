@@ -47,8 +47,9 @@ export function writeAtmoLut(lut: AtmoLut): void {
   lutTexture.needsUpdate = true
 }
 
-/** A 0 to 1 value as a coordinate that lands on texel centres at both ends, as sampleAtmoLut reads. */
-const lutCoord = (x: N): N => clamp(x, 0.0, 1.0).mul((ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE).add(0.5 / ATMO_LUT_SIZE)
+const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
+const LUT_HALF_TEXEL = 0.5 / ATMO_LUT_SIZE
+const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
 
 /**
  * How much finer the cloud pattern is drawn on the shell than the flat layer's mapping gives.
@@ -68,7 +69,6 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
 export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): void {
   const R = atmoU.shape.x as N, H = atmoU.shape.y as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = R.add(H), rc = R.add(h0)
-  const hr = H.mul(RAYLEIGH_SCALE_SHARE), hm = H.mul(MIE_SCALE_SHARE)
   const mu = direction.y as N
   const rs = rc.mul(length(direction.xz))
   // Products, not differences of squares: exact where a ray grazes a large sphere.
@@ -91,43 +91,50 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
       const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(mDen.mul(sqrt(mDen))).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
-      // Hoist loop-invariant reciprocals and phase products out of the 8-12 step sky march.
-      const invHr = float(1.0).div(hr).toVar() as N
-      const invHm = float(1.0).div(hm).toVar() as N
+      // Hoist loop-invariant reciprocals, negated optical depths, and LUT coordinate scales out of the 8-12 step sky march.
       const invH = float(1.0).div(H).toVar() as N
-      const dsOverHr = ds.mul(invHr).toVar() as N
-      const dsOverHm = ds.mul(invHm).toVar() as N
+      const negInvHr = invH.mul(-1 / RAYLEIGH_SCALE_SHARE).toVar() as N
+      const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
+      const negInvHm = exactMieQuartic ? negInvHr : invH.mul(-1 / MIE_SCALE_SHARE).toVar() as N
+      const dsOverHr = ds.mul(invH).mul(1 / RAYLEIGH_SCALE_SHARE).toVar() as N
+      const dsOverHm = exactMieQuartic ? dsOverHr.mul(4.0).toVar() as N : ds.mul(invH).mul(1 / MIE_SCALE_SHARE).toVar() as N
+      const hLutScale = invH.mul(LUT_SCALE).toVar() as N
       const rc2 = rc.mul(rc).toVar() as N
       const b2 = b.mul(2.0).toVar() as N
       const rcSunY = rc.mul(sunDir.y).toVar() as N
       const tauR = atmoU.tauR as N
       const tauM = atmoU.tauM as N
+      const negTauR = tauR.negate().toVar() as N
+      const negTauM = tauM.negate().toVar() as N
       const tauRPhase = tauR.mul(rPhase).toVar() as N
       const tauMPhase = tauM.mul(mPhase).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
+      const t = t0.add(ds.mul(0.5)).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
-        const t = t0.add(float(i).add(0.5).mul(ds)).toVar() as N
         const q = t.mul(t.add(b2)).toVar() as N
         const pr = sqrt(rc2.add(q)).toVar() as N
         const h = max(0.0, h0.add(q.div(pr.add(rc)))).toVar() as N
-        const eR = exp(h.mul(invHr).negate()).toVar() as N
+        const eR = exp(h.mul(negInvHr)).toVar() as N
         const dR = eR.mul(dsOverHr).toVar() as N
         // MIE_SCALE_SHARE = RAYLEIGH_SCALE_SHARE / 4 -> exp(-h/hm) = exp(-4*h/hr) = eR^4 (saves 1 exp per step).
         const eR2 = eR.mul(eR)
-        const eM = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4 ? eR2.mul(eR2) : exp(h.mul(invHm).negate())
+        const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
         const sunCos = rcSunY.add(t.mul(cosTheta)).div(pr)
-        const toSun = lutNode.sample(vec2(lutCoord(h.mul(invH)), lutCoord(sunCos.mul(0.5).add(0.5)))).level(float(0)).toVar() as N
+        const lutU = clamp(h.mul(hLutScale), 0.0, LUT_SCALE).add(LUT_HALF_TEXEL)
+        const lutV = clamp(sunCos, -1.0, 1.0).mul(LUT_SUN_SCALE).add(0.5)
+        const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
         const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-        const gone = exp(tauR.mul(midR).add(tauM.mul(midM)).negate())
+        const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
         light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone))
         colR.addAssign(dR)
         colM.addAssign(dM)
+        t.addAssign(ds)
       })
       out.light.assign(light)
-      out.through.assign(exp(tauR.mul(colR).add(tauM.mul(colM)).negate()))
+      out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
       out.column.assign(colR)
     })
   })
@@ -155,10 +162,11 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
   const seen = disc.greaterThan(0.0).and(t.greaterThan(0.0)).and(under.and(ground).not())
   // The crossing's angle round the planet from the camera's own radius, as arc over sine:
   // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
-  const up = clamp(rc.add(mu.mul(t)).div(shell), -1.0, 1.0)
+  const invShell = float(1.0).div(shell)
+  const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
   const s2 = float(1.0).sub(up.mul(up))
   const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
   const ground2 = direction.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
-  const grazing = abs(t.add(b)).div(shell)
+  const grazing = abs(t.add(b)).mul(invShell)
   return { dir: vec3(ground2.x, cloud, ground2.y), fade: select(seen, smoothstep(0.0, 0.16, grazing), 0.0) }
 }

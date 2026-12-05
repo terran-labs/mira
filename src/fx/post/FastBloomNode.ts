@@ -25,7 +25,6 @@ import {
 } from 'three/webgpu'
 import {
   Fn,
-  clamp,
   context,
   float,
   luminance,
@@ -73,9 +72,11 @@ export class FastBloomNode extends Node {
   _highPassFilterMaterial: NodeMaterial | null = null
   _separableBlurMaterials: NodeMaterial[] = []
 
-  private readonly _baseInvSize: { value: Vector2 } = uniform(new Vector2(1, 1))
+  private readonly _baseHalfInvSize: { value: Vector2 } = uniform(new Vector2(0.5, 0.5))
   private readonly _downInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upInvSizes: Array<{ value: Vector2 }> = []
+  private readonly _upWeight = uniform(0.675)
+  private readonly _threshHi = uniform(0.81)
   private readonly _textureOutput: N
 
   constructor(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8) {
@@ -125,7 +126,7 @@ export class FastBloomNode extends Node {
     this._lastScale = this._resolutionScale
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
-    this._baseInvSize.value.set(1 / w, 1 / h)
+    this._baseHalfInvSize.value.set(0.5 / w, 0.5 / h)
     for (let i = 0; i < MIPS; i++) {
       if (this._downTargets[i].width !== w || this._downTargets[i].height !== h) {
         this._downTargets[i].setSize(w, h)
@@ -136,7 +137,7 @@ export class FastBloomNode extends Node {
         }
       }
       if (i > 0) this._downInvSizes[i - 1].value.set(1 / Math.max(1, w * 2), 1 / Math.max(1, h * 2))
-      if (i > 0) this._upInvSizes[i - 1].value.set(1 / w, 1 / h)
+      if (i > 0) this._upInvSizes[i - 1].value.set(0.75 / w, 0.75 / h)
       w = Math.max(1, Math.floor(w / 2))
       h = Math.max(1, Math.floor(h / 2))
     }
@@ -162,6 +163,9 @@ export class FastBloomNode extends Node {
       return undefined
     }
     this._wasActive = true
+    const rad = Number(this.radius?.value ?? 0.5)
+    this._upWeight.value = Math.min(0.85, Math.max(0.35, rad * 0.45 + 0.45))
+    this._threshHi.value = Number(this.threshold?.value ?? 0.8) + Number(this.smoothWidth.value ?? 0.01)
 
     // 1. Bright-pass extraction at base bloom resolution.
     renderer.setRenderTarget(this._downTargets[0])
@@ -197,7 +201,7 @@ export class FastBloomNode extends Node {
     const brightFn = Fn(() => {
       const c = this.inputNode
       const v = luminance(c.rgb)
-      const alpha = smoothstep(this.threshold, this.threshold.add(this.smoothWidth), v)
+      const alpha = smoothstep(this.threshold, this._threshHi, v)
       return vec4(c.rgb.mul(alpha), 1)
     })
     const brightMat = new NodeMaterial()
@@ -235,16 +239,15 @@ export class FastBloomNode extends Node {
     // Passes 5..7: 4-tap Kawase tent upsample + energy-conserving blend with matching mip.
     // On the final mip (i === 0), baseTex is the raw bright-pass (d0), so we sample it with
     // a 4-tap half-texel tent to soften single-pixel specular highlights cleanly.
-    const upWeight = clamp(this.radius.mul(0.45).add(0.45), float(0.35), float(0.85))
-    const baseInv = this._baseInvSize as N
+    const upWeight = this._upWeight as N
+    const baseHalfInv = this._baseHalfInvSize as N
     for (let i = 0; i < downCount; i++) {
       const baseTex = texture(this._downTargets[i].texture)
       const lowerTex = texture(i === downCount - 1 ? this._downTargets[MIPS - 1].texture : this._upTargets[i + 1].texture)
-      const inv = this._upInvSizes[i] as N
+      const o = this._upInvSizes[i] as N
       const isFinal = i === 0
       const upFn = Fn(() => {
         const p = uv()
-        const o = inv.mul(0.75)
         const s0 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y.negate()))).level(float(0)).rgb
         const s1 = lowerTex.sample(p.add(vec2(o.x, o.y.negate()))).level(float(0)).rgb
         const s2 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y))).level(float(0)).rgb
@@ -252,7 +255,7 @@ export class FastBloomNode extends Node {
         const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
         let baseSample: N
         if (isFinal) {
-          const bo = baseInv.mul(0.5)
+          const bo = baseHalfInv
           const b0 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y.negate()))).level(float(0)).rgb
           const b1 = baseTex.sample(p.add(vec2(bo.x, bo.y.negate()))).level(float(0)).rgb
           const b2 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y))).level(float(0)).rgb

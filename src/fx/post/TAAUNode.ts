@@ -264,7 +264,8 @@ export class TAAUNode extends Node {
       const cw3 = w3.x.mul(w12.y)
       const cw4 = w12.x.mul(w3.y)
       const sumW = cw0.add(cw1).add(cw2).add(cw3).add(cw4)
-      return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).div(max(sumW, float(1e-5))), vec3(0))
+      const invSumW = float(1).div(max(sumW, float(1e-5)))
+      return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).mul(invSumW), vec3(0))
     })
 
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
@@ -348,11 +349,14 @@ export class TAAUNode extends Node {
         const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
         const clampedHistRgb = yCoCgToRgb(histYcc)
 
-        // Luminance-weighted anti-flicker blend using already-computed YCoCg luma (avoids 2 extra dot products).
+        // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
+        // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
+        // cutting 3 per-pixel divisions down to 1.
         const alpha = mix(float(0.08), float(0.28), motion)
-        const wCur = alpha.div(curYcc.x.add(1.0))
-        const wHist = float(1.0).sub(alpha).div(max(histYcc.x, float(0)).add(1.0))
-        blended.assign(currentRgb.mul(wCur).add(clampedHistRgb.mul(wHist)).div(max(wCur.add(wHist), float(1e-5))))
+        const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0))
+        const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
+        const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
+        blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
       })
 
       return vec4(blended, 1.0)
