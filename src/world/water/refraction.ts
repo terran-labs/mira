@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import {
-  cameraPosition, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
+  Fn, If, cameraPosition, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
   getViewPosition, max, positionView, positionWorld, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -94,40 +94,52 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
   const colour = new GatedViewportTexture(); colour.gate = refractGate
   const sceneDepth = new GatedViewportDepthTexture(); sceneDepth.gate = refractGate
 
-  // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
-  const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
-  const distance = max(positionWorld.sub(cameraPosition).length(), 2)
-  const fromAbove = faceDirection.greaterThan(0)
-  const inWater = mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>
-  const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
-  // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
-  // as far as a steep wave, and flips the sampled silhouette at each change of slope.
-  const tilt = select(fromAbove, cameraViewMatrix.transformDirection(slopeXZ).xy, cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy)
-  const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
-  const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
-  const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
-  // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
-  // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
-  // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
-  const sampleDepth = sceneDepth.sample(bent).r
-  const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
-  const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-  const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y
-  const behindSurface = view.z.lessThan(positionView.z)
-  const validAbove = sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface)
-  const isSky = sampleDepth.greaterThanEqual(0.9999)
-  const validBelow = isSky.or(sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface))
-  const behind = colour.sample(select(select(fromAbove, validAbove, validBelow), bent, screenUV)).rgb
-  // Composite refracted background both from above and looking up through Snell's window from below.
-  const use = on.mul(select(fromAbove, float(1), select(inWater.greaterThan(0.001), float(1), float(0))))
-
   type Setup = (this: unknown, builder: unknown, output: THREE.Node) => THREE.Node
   const m = material as unknown as { setupOutput: Setup }
   const base = Object.getPrototypeOf(material).setupOutput as Setup
   m.setupOutput = function refractingOutput(builder, output) {
     const out = base.call(this, builder, output) as N
-    // What blending did, done here with the bent sample instead, and drawn whole.
-    const composed = vec4(out.rgb.mul(out.a).add(behind.mul(float(1).sub(out.a))), 1)
-    return select(use.greaterThan(0.5), composed, out)
+    // Guard refraction math and both full-res texture reads behind `on` (skipping 100% on
+    // phones, WebGL 2, and Low) and behind `out.a < 0.998` (skipping both full-res fetches and
+    // matrix transforms on opaque grazing/deep ocean pixels where behind weight is zero).
+    return Fn(() => {
+      const res = vec4(out).toVar()
+      If(on.greaterThan(0.5), () => {
+        const fromAbove = faceDirection.greaterThan(0)
+        const inWater = mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>
+        const useRefract = select(fromAbove, float(1), select(inWater.greaterThan(0.001), float(1), float(0)))
+        If(useRefract.greaterThan(0.5), () => {
+          If(res.a.lessThan(0.998), () => {
+            // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
+            const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
+            const distance = max(positionWorld.sub(cameraPosition).length(), 2)
+            const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
+            // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
+            // as far as a steep wave, and flips the sampled silhouette at each change of slope.
+            const tilt = select(fromAbove, cameraViewMatrix.transformDirection(slopeXZ).xy, cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy)
+            const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
+            const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
+            const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
+            // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
+            // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
+            // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
+            const sampleDepth = sceneDepth.sample(bent).level(float(0)).r
+            const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
+            const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
+            const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y
+            const behindSurface = view.z.lessThan(positionView.z)
+            const validAbove = sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface)
+            const isSky = sampleDepth.greaterThanEqual(0.9999)
+            const validBelow = isSky.or(sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface))
+            const behind = colour.sample(select(select(fromAbove, validAbove, validBelow), bent, screenUV)).level(float(0)).rgb
+            // What blending did, done here with the bent sample instead, and drawn whole.
+            res.assign(vec4(res.rgb.mul(res.a).add(behind.mul(float(1).sub(res.a))), 1))
+          }).Else(() => {
+            res.assign(vec4(res.rgb, 1))
+          })
+        })
+      })
+      return res
+    })()
   }
 }

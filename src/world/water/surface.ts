@@ -194,11 +194,13 @@ const SIGHT_LINE_MARGIN = 1.5
  * fetches per pixel; no extra pass. Always 1 on a flat world, where the line never comes back out.
  * tools/sea-see-through-scan.ts casts the same test over real terrain.
  */
-function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'float'>, bedAt: (xz: THREE.Node<'vec2'>) => THREE.Node<'float'>) {
-  return Fn(([sy, dep]: [any, any]) => {
+function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'float'>, baseOpacity: THREE.Node<'float'>, bedAt: (xz: THREE.Node<'vec2'>) => THREE.Node<'float'>) {
+  return Fn(([sy, dep, baseOp]: [any, any, any]) => {
     const out = float(1).toVar()
     const invR = curveInverseRadius
-    If(invR.greaterThan(0), () => {
+    // Skip 8 bedMap fetches + 8 atan2/sqrt on opaque deep/grazing ocean pixels (~85% of sea)
+    // and underwater views where baseOpacity already reaches 1.0 or surfaceOpacity is unused.
+    If(invR.greaterThan(0).and(baseOp.lessThan(0.998)).and(faceDirection.greaterThan(0)), () => {
       const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
       const R = float(1).div(invR.max(1e-9))
       const sinA = bentGrazing(positionWorld, cameraPosition).max(1e-3)
@@ -226,7 +228,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       out.assign(best)
     })
     return out
-  })(surfaceY, depth)
+  })(surfaceY, depth, baseOpacity)
 }
 
 /** Share of the scene's aerial haze the water takes at the camera, and the distances it eases over. */
@@ -710,24 +712,34 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
-  const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, bedAt)) : float(0)
+  const baseOpacity = waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear)
+  const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, bedAt)) : float(0)
   // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
   // that leaves the water without meeting the bed is whole as before (it meets the bed at once
   // where the water is shallow, so this never redraws the shoreline).
-  const surfaceOpacity = max(max(waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
+  const surfaceOpacity = max(max(baseOpacity, behindIsAbove), foam.mul(0.9)).mul(riverFade)
   const above = mix(lifted, color(FOAM), foam.mul(0.9))
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
-  // above-water HDR effects bleed through.
-  const lookUp = normalize(p.sub(cameraPosition))
-  const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
-  const cosUp = lookUp.dot(waveNormal)
-  const window = smoothstep(underTirCos, underWindowCos, cosUp)
-  const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(window))
-  const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
-  const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
-  const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, window).mul(liquidDaylightNode)
+  // above-water HDR effects bleed through. Guard behind faceDirection < 0 so above-water pixels skip it.
+  const underside = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(faceDirection.lessThan(0), () => {
+      const lookUp = normalize(p.sub(cameraPosition))
+      const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
+      const cosUp = lookUp.dot(waveNormal)
+      const win = smoothstep(underTirCos, underWindowCos, cosUp)
+      const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
+      const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
+      const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
+      const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode)
+      out.assign(vec4(belowCol, win))
+    })
+    return out
+  })()
+  const below = underside.rgb
+  const window = underside.w
   const fromAbove = faceDirection.mul(0.5).add(0.5)
   material.colorNode = mix(vec3(0), above, fromAbove)
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.

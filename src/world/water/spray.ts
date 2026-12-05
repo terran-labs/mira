@@ -146,10 +146,26 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(select(wisp, float(.48), float(.72)))))
   const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05)))
   // Two-scale rotated FBM with immutable seed: shredded lacy spray with zero world-space boiling.
-  const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
-  const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
-  const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
-  const fine = mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
+  // Guard unused FBM calls so mist skips `fine` and small round droplets skip both.
+  const bigDrop = smoothstep(.05, .14, size)
+  const noisePair = Fn(() => {
+    const out = vec2(0.5, 0.5).toVar()
+    const needCoarse = wisp.or(mist).or(bigDrop.greaterThan(0.001))
+    const needFine = mist.not().and(wisp.or(bigDrop.greaterThan(0.001)).or(length.greaterThan(1.3)))
+    If(needCoarse.or(needFine), () => {
+      const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
+      const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
+      If(needCoarse, () => {
+        out.x.assign(mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+      })
+      If(needFine, () => {
+        out.y.assign(mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
+      })
+    })
+    return out
+  })()
+  const coarse = noisePair.x
+  const fine = noisePair.y
   // Solid-core glistening droplet streak (no hollow rim ring).
   const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
   const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
@@ -157,7 +173,6 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, length)))
   const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
   // Shredded lacy white-water spray wisps (and smoothly blended for larger droplets).
-  const bigDrop = smoothstep(.05, .14, size)
   const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
   const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
   const tex = coarse.mul(.48).add(fine.mul(.58))
