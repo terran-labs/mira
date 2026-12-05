@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER } from '../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
 import { hoverStunts } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -95,6 +95,14 @@ export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Mag
 export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
 /** How fast the rudders bring the yaw rate to what the steering asks, per second. */
 const YAW_RESPONSE = 4
+export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', label: 'Brake steering multiplier', group: 'Hovercraft', scope: 'world', default: 2.75, min: 1, max: 4, step: .1 })
+const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Sideways grip at full brake steer', group: 'Hovercraft', scope: 'world', default: .35, min: 0, max: 1, step: .05 })
+const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+// Start just behind the pad so a slope that crossed it this step still has a front face.
+const PAD_RAY_BIAS = .45
+const SURFACE_TOLERANCE = .03
+const VERTICAL_DOWN = new THREE.Vector3(0,-1,0)
+const hoverRampLead = defineParam({ id:'hover.rampLead', label:'Ramp approach lead (s)', group:'Hovercraft', scope:'world', default:.3, min:0, max:.4, step:.01 })
 /** Sideways grip of the field on what is under it: sideways velocity damping per second. Higher carves, lower slides. */
 export const hoverGrip = defineParam({id:'hover.grip',label:'Sideways grip (per s)',group:'Hovercraft',scope:'world',default:3,min:0,max:10,step:.1})
 /** The most sideways force the field holds, as a share of what the pads push (1 is about 1 g on the flat). */
@@ -176,6 +184,7 @@ export class Hovercraft extends Vehicle {
   private lastRevEngage = 0
   private landingFlare = 0
   private lastRemoteSpecial = false
+  private hitStructure = false
   private remoteSpecialSynced = false
   /** Each pad's push this step, newtons: what the pad's glow, pulse and rings show. */
   readonly padForces = [0, 0, 0, 0]
@@ -251,6 +260,68 @@ export class Hovercraft extends Vehicle {
   private hitX = 0
   private hitZ = 0
 
+  private readonly surfaceRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:-1,z:0})
+  private readonly approachDir = new THREE.Vector3()
+
+  /** A pad's field also meets rising decks ahead of it. Brake the velocity into the
+   * face over the remaining distance, at the pad, before the chassis reaches it. */
+  private approachForce(at:THREE.Vector3,vx:number,vy:number,vz:number,dt:number,mass:number,surfaceForce:number):number {
+    const world=this.game.world
+    if(hoverRampLead.value<=0 || vx*vx+vz*vz<100 || typeof world?.castRayAndGetNormal!=='function')return 0
+    const dir=this.approachDir.set(vx,vy,vz)
+    const speed=dir.length()
+    dir.multiplyScalar(1/speed)
+    const ray=this.surfaceRay
+    ray.origin.x=at.x; ray.origin.y=at.y-.35; ray.origin.z=at.z
+    ray.dir.x=dir.x; ray.dir.y=dir.y; ray.dir.z=dir.z
+    const hit=world.castRayAndGetNormal(ray,speed*hoverRampLead.value,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
+    if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
+    const distance=hit.timeOfImpact
+    const terrainY=this.terrain.heightAt(ray.origin.x+dir.x*distance,ray.origin.z+dir.z*distance)
+    if(ray.origin.y+dir.y*distance<=terrainY+SURFACE_TOLERANCE)return 0
+    const closing=-dir.dot(hit.normal)*speed
+    if(closing<=0 || vx*hit.normal.x+vz*hit.normal.z>=-1)return 0
+    const t=Math.max(dt,hit.timeOfImpact/speed)
+    const force=mass*.25*closing/t
+    if(force>surfaceForce)this.hitNormal.copy(hit.normal)
+    return force
+  }
+
+  private structureHit(x:number,y:number,z:number,d:THREE.Vector3,range:number) {
+    const world=this.game.world
+    if(typeof world?.castRayAndGetNormal !== 'function') return null
+    const ray=this.surfaceRay
+    ray.origin.x=x-PAD_RAY_BIAS*d.x
+    ray.origin.y=y-PAD_RAY_BIAS*d.y
+    ray.origin.z=z-PAD_RAY_BIAS*d.z
+    ray.dir.x=d.x; ray.dir.y=d.y; ray.dir.z=d.z
+    const hit=world.castRayAndGetNormal(ray,range+PAD_RAY_BIAS,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
+    if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || !(d.dot(hit.normal)<-.05)) return null
+    return hit
+  }
+
+  private verticalGap(x:number,y:number,z:number,normal?:THREE.Vector3):number {
+    const terrain=this.terrain.heightAt(x,z)
+    const liquid=this.terrain.liquidHeightAt?.(x,z)
+    const surface=Math.max(terrain,liquid!==undefined && Number.isFinite(liquid)?liquid:-Infinity)
+    const gap=Math.max(0,y-surface)
+    const belowTerrain=y+PAD_RAY_BIAS<terrain
+    const hit=this.structureHit(x,y,z,VERTICAL_DOWN,belowTerrain?hoverPadRange.value+terrain-y:gap)
+    if(hit && (hit.timeOfImpact-PAD_RAY_BIAS<gap-SURFACE_TOLERANCE || belowTerrain)){
+      if(belowTerrain && liquid!==undefined && Number.isFinite(liquid) && y-liquid<hit.timeOfImpact-PAD_RAY_BIAS){
+        normal?.set(0,1,0)
+        return Math.max(0,y-liquid)
+      }
+      normal?.copy(hit.normal)
+      return Math.max(0,hit.timeOfImpact-PAD_RAY_BIAS)
+    }
+    if(normal){
+      if(surface>terrain)normal.set(0,1,0)
+      else this.terrain.normalAt(x,z,normal)
+    }
+    return gap
+  }
+
   private groundGap(p: THREE.Vector3, d: THREE.Vector3, s: number): number {
     return p.y + d.y * s - this.terrain.heightAt(p.x + d.x * s, p.z + d.z * s)
   }
@@ -266,15 +337,13 @@ export class Hovercraft extends Vehicle {
   }
 
   /**
-   * Metres from `p` along `d` (a unit vector pointing down-ish) to the ground or a liquid's
-   * surface, whichever is first; Infinity past twice the pad range. A point at or under the
-   * ground or a liquid's surface is at 0. The ground is the terrain's height function, found by
-   * the secant method (exact on a plane in one step); `hitNormal` is set to the surface's normal
-   * there, from the same height function.
+   * Distance along a pad's down axis to the first supporting surface. Bare ground takes its
+   * normal from the smooth terrain sampler. Decks and other solid structures use their face
+   * normals. A liquid above either surface supplies a vertical normal.
    */
   gapAlong(p:THREE.Vector3,d:THREE.Vector3):number {
     const range=hoverPadRange.value,t=this.terrain,n=this.hitNormal.set(0,1,0)
-    this.hitLiquid=false;this.hitSubmergedDepth=0;this.hitLiquidKind=null;this.hitX=p.x;this.hitZ=p.z
+    this.hitLiquid=false;this.hitStructure=false;this.hitSubmergedDepth=0;this.hitLiquidKind=null;this.hitX=p.x;this.hitZ=p.z
     if(d.y>-.05)return Infinity
     const f0=this.groundGap(p,d,0)
     let gap:number
@@ -293,6 +362,12 @@ export class Hovercraft extends Vehicle {
       const x=p.x+d.x*gap,z=p.z+d.z*gap,h=t.heightAt(x,z),e=.25
       n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
     }
+    const hit=this.structureHit(p.x,p.y,p.z,d,range)
+    if(hit && (hit.timeOfImpact-PAD_RAY_BIAS<gap-SURFACE_TOLERANCE || f0 < -PAD_RAY_BIAS)){
+      gap=Math.max(0,hit.timeOfImpact-PAD_RAY_BIAS)
+      n.copy(hit.normal)
+      this.hitStructure=true
+    }
     const l0=t.liquidHeightAt?.(p.x,p.z)
     if(l0!==undefined&&Number.isFinite(l0)){
       const over0=p.y<=l0?0:(p.y-l0)/-d.y
@@ -305,7 +380,7 @@ export class Hovercraft extends Vehicle {
         const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
         const over=p.y<=liquid?0:(p.y-liquid)/-d.y
         if(over<gap){
-          gap=over;n.set(0,1,0);this.hitLiquid=true
+          gap=over;n.set(0,1,0);this.hitLiquid=true;this.hitStructure=false
           this.hitSubmergedDepth=Math.max(0,liquid-p.y)
           this.hitLiquidKind=t.liquidKindAt?.(lvx,lvz)??null
           this.hitX=lvx;this.hitZ=lvz
@@ -352,11 +427,22 @@ export class Hovercraft extends Vehicle {
       // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term stays bounded over high-frequency moguls.
       const rate=THREE.MathUtils.clamp(vpy*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-6,6)-liquidRise,-40,40)
       let rawForce=padForce(gap,rate,scale)
+      if(this.hitStructure && n.y>.55 && vpx*n.x+vpz*n.z < -1){
+        // Deck seams change slope within a step. Arrest inward pad motion over the
+        // remaining normal clearance, allowing for the nose beyond the front pads.
+        const closing=-(vpx*n.x+vpy*n.y+vpz*n.z)
+        if(closing>0){
+          const clearance=Math.max(0,-gap*n.dot(down)-PAD_RAY_BIAS)
+          rawForce=Math.max(rawForce,mass*.25*closing/Math.max(dt,2*clearance/closing))
+        }
+      }
       if(revEngage>0&&hoverReverseTilt.value>0&&rawForce>0){
         if(i<2)rawForce=Math.min(hoverPadMaxForce.value*scale,rawForce*(1+hoverReverseTilt.value*revEngage))
         else rawForce*=Math.max(.15,1-hoverReverseTilt.value*revEngage)
       }
-      const force=(this.hitLiquid?Math.min(rawForce,this.padLiquidCap(gap,padWeight,scale)):rawForce)*tiltScale
+      const surfaceForce=this.hitLiquid?Math.min(rawForce,this.padLiquidCap(gap,padWeight,scale)):rawForce
+      const approach=tiltScale>0?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce):0
+      const force=Math.max(surfaceForce,approach)*tiltScale
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
       if(force>0){grounded++;avgNormal.addScaledVector(n,force);b.addForceAtPoint(this.f.copy(n).multiplyScalar(force),at,true)}
@@ -393,9 +479,7 @@ export class Hovercraft extends Vehicle {
     this.airTime=grounded===0?this.airTime+dt:0
     let alt=0
     if(grounded===0){
-      const liqBelow=this.terrain.liquidHeightAt?.(pos.x,pos.z)
-      const surfBelow=Math.max(this.terrain.heightAt(pos.x,pos.z),liqBelow!==undefined&&Number.isFinite(liqBelow)?liqBelow:-Infinity)
-      alt=Math.max(0,pos.y-surfBelow)
+      alt=this.verticalGap(pos.x,pos.y,pos.z)
     }
     if (grounded || !hoverStunts.value) this.cliffFlight = false
     else if (alt > 8 && this.airTime >= .15) this.cliffFlight = true
@@ -405,28 +489,20 @@ export class Hovercraft extends Vehicle {
       const lead=hoverLandingLead.value*(stunt ? .5 : 1)/rootScale
       const maxLook=lead*1.4
       let tImpact=Math.min(maxLook,(v.y+Math.sqrt(v.y*v.y+2*g*alt))/g)
-      let lx = 0, lz = 0, groundL = 0, liqL = -Infinity
+      let lx = 0, lz = 0
       for (let k = 0; k < 2; k++) {
         lx = pos.x + v.x * tImpact; lz = pos.z + v.z * tImpact
-        groundL = this.terrain.heightAt(lx, lz)
-        liqL = this.terrain.liquidHeightAt?.(lx, lz) ?? -Infinity
-        const surfL = Math.max(groundL, Number.isFinite(liqL) ? liqL : -Infinity)
-        const altL = Math.max(0, pos.y - surfL)
+        const altL = this.verticalGap(lx,pos.y,lz)
         tImpact = Math.min(maxLook, (v.y + Math.sqrt(v.y * v.y + 2 * g * altL)) / g)
       }
       lx = pos.x + v.x * tImpact; lz = pos.z + v.z * tImpact
-      groundL = this.terrain.heightAt(lx, lz)
-      liqL = this.terrain.liquidHeightAt?.(lx, lz) ?? -Infinity
       const proximity=THREE.MathUtils.smoothstep(lead-tImpact,0,lead*(stunt ? .18 : .75))
       const downBlend=THREE.MathUtils.smoothstep(-v.y,1.5*rootScale,5*rootScale)
       levelEngage=proximity*downBlend*hoverLandingAssist.value
       if(levelEngage>0){
-        if(Number.isFinite(liqL)&&liqL>groundL)this.targetNormal.set(0,1,0)
-        else{
-          this.terrain.normalAt(lx,lz,this.targetNormal)
-          if(this.targetNormal.lengthSq()>1e-6)this.targetNormal.normalize()
-          else this.targetNormal.set(0,1,0)
-        }
+        this.verticalGap(lx,pos.y,lz,this.targetNormal)
+        if(this.targetNormal.lengthSq()>1e-6)this.targetNormal.normalize()
+        else this.targetNormal.set(0,1,0)
         if(this.targetNormal.y<.55){
           const horiz=Math.hypot(this.targetNormal.x,this.targetNormal.z)
           if(horiz<1e-4)this.targetNormal.set(0,1,0)
@@ -449,7 +525,8 @@ export class Hovercraft extends Vehicle {
     const slip=v.dot(right)
     if(total>0&&hoverGrip.value>0){
       const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
-      b.addForce(this.f.copy(right).multiplyScalar(grip),true)
+      const brakeSteer=this.input.brakes?THREE.MathUtils.smoothstep(Math.abs(this.input.x),.05,1):0
+      b.addForce(this.f.copy(right).multiplyScalar(grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)),true)
     }
     // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
@@ -483,7 +560,8 @@ export class Hovercraft extends Vehicle {
     }
     // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
     const I=this.inertia
-    const yaw=(-this.input.x*hoverTurnRate.value*Math.PI/180-w.dot(up))*YAW_RESPONSE*I.y
+    const boost=this.input.brakes && this.input.x!==0?hoverBrakeTurnBoost.value:1
+    const yaw=(-this.input.x*hoverTurnRate.value*boost*Math.PI/180-w.dot(up))*YAW_RESPONSE*boost*I.y
     // The gyro damper: pitch and roll rates only, relaxed high in cliff falls and yielding to descent leveling.
     const effectiveDamper=hoverStabiliser.value*(stunt ? 1-.92*freeAir : grounded===0 && alt>11 && levelEngage<.15 ? .4 : 1)
     const damper=effectiveDamper*Math.max(0,1-Math.min(1,levelEngage))
@@ -555,7 +633,7 @@ export class Hovercraft extends Vehicle {
       this.remoteSpecialSynced = false
     }
     this.jumpFlare = Math.max(0, this.jumpFlare - dt * 2.5)
-    const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
+    const ground=this.verticalGap(at.x,at.y,at.z)
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare)
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
