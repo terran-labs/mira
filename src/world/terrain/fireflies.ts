@@ -25,7 +25,7 @@
  * cool, flicker instead of blinking, and never fall into step.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, cos, float, fract, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, fract, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../curve'
 
@@ -88,80 +88,90 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const turn = param.x
   const ember = param.z
   // Four unrelated numbers in 0..1 from the one random turn.
-  const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
-  const t = time
   const f = fireflies
+  // Keep fireflies in the draw list by day (zero-size quads, precompiled pipeline) while
+  // skipping wander trig, the 6-vehicle scare loop, and blink math on 100% of daytime vertices
+  // and empty treadmill cells.
+  const flyState = Fn(() => {
+    const out = vec4(origin, float(0)).toVar()
+    If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
+      const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
+      const t = time
 
-  // Each comes out at its own point in the dusk.
-  const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
+      // Each comes out at its own point in the dusk.
+      const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
 
-  // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
-  const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
-  const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
-  const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
-  const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
-  const flyAt = vec2(wx, wz).mul(f.wander)
-  const flyUp = f.height.mul(h1.mul(0.9).add(0.35)).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
+      // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
+      const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
+      const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
+      const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
+      const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
+      const flyAt = vec2(wx, wz).mul(f.wander)
+      const flyUp = f.height.mul(h1.mul(0.9).add(0.35)).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
 
-  // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
-  const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
-  const emberAt = vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4))
-  const emberUp = age.mul(h3.mul(2).add(2.5)).add(0.15)
+      // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
+      const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+      const emberAt = vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4))
+      const emberUp = age.mul(h3.mul(2).add(2.5)).add(0.15)
 
-  let at: Node = vec2(origin.x, origin.z).add(mix(flyAt, emberAt, ember))
-  let up: Node = mix(flyUp, emberUp, ember)
+      let at: Node = vec2(origin.x, origin.z).add(mix(flyAt, emberAt, ember))
+      let up: Node = mix(flyUp, emberUp, ember)
 
-  // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
-  // at the edge, gently enough that flies never cross over one another even where a vehicle's
-  // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
-  let fear: Node = float(0), push: Node = vec2(0, 0)
-  for (const s of f.scare) {
-    const d = at.sub(vec2(s.x, s.y))
-    const len = d.length()
-    const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
-    push = push.add(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
-    fear = fear.max(w)
-  }
-  at = at.add(push)
-  up = up.add(fear.mul(0.7))
-
-  const centre = vec3(at.x, origin.y.add(up), at.y)
-  const dist = centre.sub(cameraPosition).length()
-
-  // Blinking. `region` varies over a hundred metres or so: it sets a patch's place in the
-  // beat and when its step swells. A fly's own offset wavers slowly, so an unsynchronised
-  // meadow never repeats; in step, the offsets close to a sixteenth of what they were.
-  const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
-  const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
-  const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
-  const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
-  const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94)))))
-  const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
-  // Between flashes a fly is a faint ember, enough for the eye to follow where it went.
-  const flyLight = flash.add(0.07)
-  // An ember glows as it leaves the ground and cools on the way up, flickering.
-  const emberLight = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6)
-  const light = mix(flyLight, emberLight, ember)
-
-  // Thinned out toward the edge of the cover's reach, fly by fly, as the plants are.
-  const drawnReach = reachScale.mul(reach)
-  const goneAt = h1.mul(0.45).add(0.5).mul(drawnReach)
-  const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
-  // Those that stay down in this weather.
-  const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
-  const shown = emerge.mul(inReach).mul(flying)
-
-  // A point of light never smaller than about two pixels: far off it is drawn larger and
-  // dimmer by the same measure, so a distant meadow glows without glittering.
-  const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045))
-  const drawn: Node = (core as Node).max(dist.mul(0.0022))
-  const spread = core.div(drawn)
+      // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
+      // at the edge, gently enough that flies never cross over one another even where a vehicle's
+      // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
+      let fear: Node = float(0), push: Node = vec2(0, 0)
+      for (const s of f.scare) {
+        const d = at.sub(vec2(s.x, s.y))
+        const len = d.length()
+        const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
+        push = push.add(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+        fear = fear.max(w)
+      }
+      at = at.add(push)
+      up = up.add(fear.mul(0.7))
+      out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
+    })
+    return out
+  })()
+  const centre = flyState.xyz
+  const flyLook = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
+      const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
+      const t = time
+      const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
+      const dist = centre.sub(cameraPosition).length()
+      const drawnReach = reachScale.mul(reach)
+      const goneAt = h1.mul(0.45).add(0.5).mul(drawnReach)
+      const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
+      const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
+      const shown = emerge.mul(inReach).mul(flying)
+      If(shown.greaterThan(0.001), () => {
+        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+        const fear = flyState.w
+        const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
+        const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
+        const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
+        const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
+        const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94)))))
+        const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
+        const flyLight = flash.add(0.07)
+        const emberLight = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6)
+        const light = mix(flyLight, emberLight, ember)
+        const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045))
+        const drawn: Node = (core as Node).max(dist.mul(0.0022))
+        const spread = core.div(drawn)
+        out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
+      })
+    })
+    return out
+  })()
   const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
   material.positionNode = centre
   // The quad is five cores wide: the core, and a faint halo round it.
-  const side: Node = drawn.mul(5).mul(shown.mul(50).min(1))
-  material.scaleNode = vec2(side, side)
-  const lit: Node = varying(vec4(tint as Node, (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))) as Node, 'vFirefly')
+  material.scaleNode = vec2(flyLook.x, flyLook.x)
+  const lit: Node = varying(vec4(tint as Node, flyLook.y) as Node, 'vFirefly')
   const r = uv().sub(0.5).length().mul(2)
   const body = smoothstep(0.24, 0.05, r)
   const halo = float(1).sub(r).max(0).pow(3).mul(0.22)

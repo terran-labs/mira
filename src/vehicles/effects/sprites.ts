@@ -11,7 +11,7 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3} from 'three/tsl'
+import {Fn,If,cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3} from 'three/tsl'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
@@ -99,8 +99,15 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
   const lugDepth = depth.mul(.25).mul(lugFade)
   const lug = float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth))
   // World-anchored patchiness: slight on a print, more on a scuff, which comes and goes.
+  // Skip 3D Simplex noise past 70 m where RibbonBatch replaces pattern with a constant smear.
   const amount = mix(float(.4), float(.12), tread)
-  const patch = mx_noise_float(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1)
+  const patch = Fn(() => {
+    const p = float(1).toVar()
+    If(positionView.length().lessThan(70), () => {
+      p.assign(mx_noise_float(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
+    })
+    return p
+  })()
   return rib.mul(lug).mul(patch)
 }
 

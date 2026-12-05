@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraPosition, cos, cross, float, fract, mix, mx_fractal_noise_float, normalize, renderGroup,
+  Fn, If, attribute, cameraPosition, cos, cross, float, fract, mix, mx_fractal_noise_float, normalize, renderGroup,
   select, sin, smoothstep, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -219,7 +219,8 @@ export class WaterfallMist {
     const sn = sin(spin)
     const rq = vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs)))
 
-    const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55)
+    const activeQuad = select(dist.lessThan(242).and(this.strength.greaterThan(0.001)), float(1), float(0))
+    const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55).mul(activeQuad)
     const material = new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     })
@@ -230,10 +231,17 @@ export class WaterfallMist {
       age.mul(0.55).add(random.x.mul(19.1)),
     )
     const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5)
-    const fine = mx_fractal_noise_float(
-      vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
-      2, 2, 0.5,
-    ).mul(0.5).add(0.5)
+    // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
+    const fine = Fn(() => {
+      const f = float(0.5).toVar()
+      If(dist.lessThan(110), () => {
+        f.assign(mx_fractal_noise_float(
+          vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
+          2, 2, 0.5,
+        ).mul(0.5).add(0.5))
+      })
+      return f
+    })()
     const fbm = coarse.mul(0.62).add(fine.mul(0.38))
 
     const radialDist = q.length().add(coarse.sub(0.5).mul(0.42))
