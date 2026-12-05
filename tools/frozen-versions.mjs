@@ -301,12 +301,12 @@ export function changedInPlace(dist, versions, archive = archiveDir()) {
   return changed
 }
 
-/** Waits before the second and third attempts. */
-export const RETRY_DELAYS = [1000, 3000]
+/** Waits before subsequent retry attempts on transient transport or 5xx/429 errors. */
+export const RETRY_DELAYS = [1000, 3000, 6000, 10000]
 /** Longest a 429's Retry-After may hold the whole check. */
 const MAX_HOLD_MS = 60_000
-/** Requests in flight at once. Enough to hide the round trip, few enough not to look like a flood. */
-export const CONCURRENCY = 16
+/** Requests in flight at once. Enough to hide the round trip, few enough not to saturate constrained uplinks. */
+export const CONCURRENCY = 8
 
 const realSleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
