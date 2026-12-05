@@ -85,6 +85,10 @@ export class CoveredPipelines {
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
+        // TAAU can replace its resolve pipeline on a subsequent covered draw.
+        // Finish its WebGL link here so Three cannot poll a deleted program.
+        if (backend.parallel && !backend.device && object.material?.name === "TAAU.resolve")
+          return create.call(this, object, promises)
         return create.call(this, object, promises ?? requests)
       }
       backend.draw = function (object, ...args) {
