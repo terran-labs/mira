@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -74,16 +74,20 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
         const len2 = dot(motion, motion)
         // Skip sqrt, clamp divide, IGN, and all 10 texture taps on stationary/slow pixels.
         If(len2.greaterThan(0.0008 * 0.0008), () => {
-          const len = len2.sqrt()
-          motion.mulAssign(min(float(1), u.maxBlur.div(len)))
+          // Only normalize and clamp when motion exceeds maxBlur (~95% of moving pixels skip sqrt/div).
+          If(len2.greaterThan(u.maxBlur.mul(u.maxBlur)), () => {
+            motion.mulAssign(u.maxBlur.mul(inverseSqrt(len2)))
+          })
           const j = interleavedGradientNoise(screenCoordinate)
+          const step = motion.mul(1 / MOTION_TAPS)
+          const sampleUv = uvN.sub(motion.mul(j.mul(1 / MOTION_TAPS).sub(0.5))).toVar()
           const acc = c.toVar()
           for (let i = 0; i < MOTION_TAPS; i++) {
             // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
-            const t = j.add(i).div(MOTION_TAPS).sub(0.5)
-            acc.addAssign(colorTex.sample(uvN.sub(motion.mul(t))).rgb)
+            acc.addAssign(colorTex.sample(sampleUv).level(float(0)).rgb)
+            if (i < MOTION_TAPS - 1) sampleUv.subAssign(step)
           }
-          c.assign(acc.div(MOTION_TAPS + 1))
+          c.assign(acc.mul(1 / (MOTION_TAPS + 1)))
         })
       })
     })

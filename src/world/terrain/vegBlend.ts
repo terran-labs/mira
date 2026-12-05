@@ -210,7 +210,7 @@ export class PuddleField {
         if (d2 >= radiusSq) continue
         const t = Math.sqrt(d2) * invRadius
         const k = 1 - t * t * (3 - 2 * t)
-        const v = Math.round(scale255 * k * k)
+        const v = (scale255 * k * k + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & mask)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
@@ -303,7 +303,7 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
       const w = tip.mul(blendU.w).toVar()
       If(w.greaterThan(0.001), () => {
         const nl = normalView.dot(lightDirection)
-        const wrap = nl.add(TIP_WRAP).div(1 + TIP_WRAP).clamp().sub(nl.clamp())
+        const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
         const behind = lightDirection.dot(positionViewDirection.negate()).clamp()
         const through = behind.mul(behind).mul(behind)
         out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)

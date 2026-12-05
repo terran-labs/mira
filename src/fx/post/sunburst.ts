@@ -19,7 +19,7 @@
  * `sunburstPatternCpu` is the same maths in plain numbers, for the mean and for tests.
  */
 import { Vector3 } from 'three/webgpu'
-import { Fn, If, acos, clamp, dot, exp, float, floor, fract, length, max, mix, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -152,7 +152,7 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
         // Skip all 24 3D hashes on the far hemisphere.
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up))
-          const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
+          const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))), b.time, b.phase, octaves)
           out.assign(burst.sub(1).mul(b.contrast).mul(reach))
         })
       })

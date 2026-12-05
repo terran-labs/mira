@@ -406,7 +406,7 @@ class Layer {
    * where it has one. Most layers have one shape; a meadow's flowers have several, and the
    * cell's `grow` picks between them (Plant.shape).
    */
-  private readonly batches: { near: Batch; far: Batch | null; maxScale: number }[]
+  private readonly batches: { near: Batch; far: Batch | null; maxScale: number; invMaxScale: number }[]
   /** Which shape each slot grows. */
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
@@ -455,6 +455,9 @@ class Layer {
   private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; radius: number }[] = []
   private readonly nearCaves: { x: number; z: number; clearRadius: number }[] = []
   private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
+  private readonly nearPools: { x: number; z: number; radius: number }[] = []
+  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; width: number }[] = []
+  private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
   private readonly cells: number
@@ -490,12 +493,16 @@ class Layer {
     // A layer of several shapes holds each in a share of its cells (LayerSpec.share), so
     // five kinds of flower take about the instance memory one kind did.
     const room = spec.shapes ? Math.ceil(count * Math.min(1, spec.share ?? 1)) : count
-    this.batches = layerShapes(spec).map((shape) => ({
-      near: new Batch(shape.geometry, room, material),
-      far: shape.far ? new Batch(shape.far, room, material) : null,
-      // The largest scale the shape may take and stay under MAX_PLANT_HEIGHT.
-      maxScale: MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry)),
-    }))
+    this.batches = layerShapes(spec).map((shape) => {
+      const maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry))
+      return {
+        near: new Batch(shape.geometry, room, material),
+        far: shape.far ? new Batch(shape.far, room, material) : null,
+        // The largest scale the shape may take and stay under MAX_PLANT_HEIGHT.
+        maxScale,
+        invMaxScale: 1 / maxScale,
+      }
+    })
     this.hasFar = this.batches.some((b) => b.far)
     this.slotShape = new Uint8Array(count)
     this.slotLodMulSq = new Float32Array(count)
@@ -807,6 +814,39 @@ class Layer {
     const invSpacing = 1 / SHADE_SPACING
     const invRange = 1 / (255 * 0.7)
     const floorOffset = 0.1 / 0.7
+    // For dense layers (grass), visit only the treadmill subgrid overlapping PUDDLE_REACH (~20x fewer cells).
+    const { n, spacing } = this.spec
+    const invLayerSpacing = 1 / spacing
+    const gx0 = Math.max(this.lowX, Math.floor((cx - PUDDLE_REACH) * invLayerSpacing) - 1)
+    const gx1 = Math.min(this.lowX + n - 1, Math.floor((cx + PUDDLE_REACH) * invLayerSpacing) + 1)
+    const gz0 = Math.max(this.lowZ, Math.floor((cz - PUDDLE_REACH) * invLayerSpacing) - 1)
+    const gz1 = Math.min(this.lowZ + n - 1, Math.floor((cz + PUDDLE_REACH) * invLayerSpacing) + 1)
+    const subCells = gx1 >= gx0 && gz1 >= gz0 ? (gx1 - gx0 + 1) * (gz1 - gz0 + 1) : 0
+    if (this.filled && subCells > 0 && subCells < this.activeCount) {
+      const activePos = this.activePos
+      for (let gz = gz0; gz <= gz1; gz++) {
+        let j = gz % n
+        if (j < 0) j += n
+        const row = j * n
+        for (let gx = gx0; gx <= gx1; gx++) {
+          let i = gx % n
+          if (i < 0) i += n
+          const s = row + i
+          if (activePos[s] < 0) continue
+          const o3 = s * 3, x = O[o3], z = O[o3 + 2]
+          const dx = x - cx, dz = z - cz
+          if (dx * dx + dz * dz > r2) continue
+          let ci = Math.floor(x * invSpacing) % SHADE_N
+          if (ci < 0) ci += SHADE_N
+          let cj = Math.floor(z * invSpacing) % SHADE_N
+          if (cj < 0) cj += SHADE_N
+          const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
+          const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+          field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
+        }
+      }
+      return
+    }
     for (let idx = 0; idx < this.activeCount; idx++) {
       const s = active[idx], o3 = s * 3, x = O[o3], z = O[o3 + 2]
       const dx = x - cx, dz = z - cz
@@ -930,6 +970,78 @@ class Layer {
       }
     }
     this.hasNearCavern = hasCav
+
+    const lava = data.lava
+    let nearLake = false
+    if (lava.lake) {
+      const lr = treadRad + lava.lake.radius
+      let dx = cx - lava.lake.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - lava.lake.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      nearLake = dx * dx + dz * dz <= lr * lr
+    }
+    const nearPools = this.nearPools
+    nearPools.length = 0
+    const pools = lava.pools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      const pr = treadRad + p.radius + FLOW_REACH
+      let dx = cx - p.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - p.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= pr * pr) nearPools.push(p)
+    }
+    const nearRivers = this.nearRivers
+    nearRivers.length = 0
+    const lavaRivers = lava.rivers
+    const riverPad = treadRad + FLOW_REACH
+    for (let i = 0; i < lavaRivers.length; i++) {
+      const r = lavaRivers[i]
+      const b = r.bounds
+      const rcx = (b.minX + b.maxX) * 0.5, rcz = (b.minZ + b.maxZ) * 0.5
+      const rhx = (b.maxX - b.minX) * 0.5 + riverPad + r.width * 0.5
+      const rhz = (b.maxZ - b.minZ) * 0.5 + riverPad + r.width * 0.5
+      let dx = cx - rcx
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - rcz
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push(r)
+    }
+    this.hasNearLava = nearLake || nearPools.length > 0 || nearRivers.length > 0
+  }
+
+  private flowAtNear(x: number, z: number, aboveSea: number): number {
+    let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
+    if (best <= 0) return 1
+    const pools = this.nearPools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
+      const dx = p.x - x, dz = p.z - z
+      const d2 = dx * dx + dz * dz
+      if (d2 >= cap * cap) continue
+      const d = Math.sqrt(d2) - p.radius
+      if (d < best) {
+        if (d <= 0) return 1
+        best = d
+      }
+    }
+    const rivers = this.nearRivers
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i]
+      const b = r.bounds
+      const reach = best < FLOW_REACH ? best : FLOW_REACH
+      if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
+      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      if (d < best) {
+        if (d <= 0) return 1
+        best = d
+      }
+    }
+    const t = Math.max(0, Math.min(1, 1 - best * INV_FLOW_REACH))
+    return t * t
   }
 
   private plantCell(
@@ -1033,7 +1145,7 @@ class Layer {
       if (adx * adx + adz * adz < pier.pr2) return
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
-    if (lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
+    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
     const gi = Math.min(this.maxIdx, Math.round((wz + this.halfSize) * this.invCell)) * data.resolution +
       Math.min(this.maxIdx, Math.round((wx + this.halfSize) * this.invCell))
     if (minPadDist2 < PAD_FEATHER_2) {
@@ -1048,7 +1160,7 @@ class Layer {
     g.rock = data.volcanic[gi]
     g.patch = 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc)
     g.region = 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc)
-    g.flow = flowAt(this.sampler, wx, wz, y - sea)
+    g.flow = this.flowAtNear(wx, wz, y - sea)
     // Grass, wildflowers, and lupins read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on motes.
     if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     if (this.spec.pockets) {
@@ -1071,7 +1183,7 @@ class Layer {
     this.slotLodMulSq[s] = lodMul * lodMul
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
-    P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale / batch.maxScale)
+    P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale * batch.invMaxScale)
     P[s * 4 + 2] = p.lx
     P[s * 4 + 3] = p.lz
     this.setActive(s, true)
@@ -1194,12 +1306,12 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   // at its own distance between half the treadmill's reach and its edge, so the edge of
   // the cover is a gradual thinning, not a ring.
   const pick = fract(param.x.mul(1.37))
-  const dist = origin.sub(cameraPosition).length()
-  const drawnReach = reachScale.mul(reach)
-  const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
   // Half-space and wide-cone vertex cull: collapse grass tufts behind or far outside the camera
   // frustum to zero size so the GPU discards >55% of the 360-degree treadmill without rasterizing.
   const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
+  const dist = viewOrigin.xyz.length()
+  const drawnReach = reachScale.mul(reach)
+  const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
   const inFront = step(viewOrigin.z, float(2.5))
   const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
   const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
