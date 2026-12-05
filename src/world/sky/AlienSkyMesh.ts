@@ -293,15 +293,14 @@ export class AlienSkyMesh extends Mesh {
       const sunAngularDiameterCos = float(0.9999566769464484)
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)) as N
-      const scatter = skyScatter(direction, this, false)
-      const { Fex, L0, cosTheta, grade, c } = scatter
-      const graded = scatter.graded as N
+      const cosTheta = dot(direction, sunDir).toVar() as N
+      const c = cosTheta.mul(0.5).add(0.5)
+      const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
+      const graded = vec3(0.0).toVar() as N
+      const Fex = vec3(1.0).toVar() as N
 
-      // The planet's shell of air (sky.planetaryAtmo): the ray's own scattering and what it
-      // lets through replace Preetham's, and everything below reads them as it always has.
-      // `skyY` is a direction's height above the planet's edge, which from high up is well
-      // below level; `air` the share of a ground sky's air the ray crossed; `open` 0 where the
-      // ray ends on the planet. Off, they are direction.y, 1 and 1.
+      // The planet's shell of air (sky.planetaryAtmo): only evaluate Preetham skyScatter when
+      // atmoOn is off, skipping redundant Preetham pow/exp work on every sky pixel in planetary mode.
       const limb = atmoU.light.z as N
       const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
@@ -320,7 +319,12 @@ export class AlienSkyMesh extends Mesh {
         const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
         graded.assign(lowSunGraded(base, grade, this.glowTint as N))
         Fex.assign(ray.through)
+      }).Else(() => {
+        const scatter = skyScatter(direction, this, false)
+        graded.assign(scatter.graded)
+        Fex.assign(scatter.Fex)
       })
+      const L0 = vec3(0.1).mul(Fex)
 
       const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc)
       const sundiscColor = min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open)
@@ -345,7 +349,10 @@ export class AlienSkyMesh extends Mesh {
           // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
           const near = max(cosTheta, 0.0).mul(max(cosTheta, 0.0))
           moved.assign(graded.mul((this.rays.share as N).mul(min(near.mul(near).add(this.rays.fill), 1.0))))
-        }).Else(() => { moved.assign(rayLight(scatter, this.rays.share, this.rays.fill)) })
+        }).Else(() => {
+          const scatter = skyScatter(direction, this, false)
+          moved.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+        })
         texColor.addAssign(moved.mul(swing))
       })
 
@@ -514,38 +521,40 @@ export class AlienSkyMesh extends Mesh {
           const cycle = time.add(float(lane * 3.15)).div(period)
           const slot = floor(cycle)
           const frac = fract(cycle)
-          const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
           const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
-          const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
           const chance = smoothstep(0.81, 0.91, hB.x)
-          const startDelay = mix(0.0, 0.24, hC.z)
-          const span = mix(0.18, 0.44, hB.y)
+          If(chance.greaterThan(0.001), () => {
+            const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
+            const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
+            const startDelay = mix(0.0, 0.24, hC.z)
+            const span = mix(0.18, 0.44, hB.y)
 
-          const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
-          const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
-          const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
-          const sy = mix(0.28, 0.86, hA.x)
-          const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
-          const phi = hA.y.mul(6.283185)
-          const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
-          const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
-          const downTan = normalize(cross(startDir, rightXZ))
-          const tilt = hA.z.sub(0.5).mul(2.2)
-          const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
-          const arcDist = mix(0.14, 0.42, hB.z)
-          const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
-          const rel = direction.sub(headDir)
-          const along = dot(rel, tanDir)
-          const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
-          const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
-          const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
-          const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
-          const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
-          const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
-          const trail = exp(perpSq.mul(float(-400000.0).div(sizeScale.mul(sizeScale)))).mul(inSpan).mul(float(1.0).sub(behind))
-          const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
-          const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
-          texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+            const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
+            const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
+            const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
+            const sy = mix(0.28, 0.86, hA.x)
+            const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
+            const phi = hA.y.mul(6.283185)
+            const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
+            const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
+            const downTan = normalize(cross(startDir, rightXZ))
+            const tilt = hA.z.sub(0.5).mul(2.2)
+            const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
+            const arcDist = mix(0.14, 0.42, hB.z)
+            const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
+            const rel = direction.sub(headDir)
+            const along = dot(rel, tanDir)
+            const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
+            const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
+            const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
+            const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+            const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+            const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
+            const trail = exp(perpSq.mul(float(-400000.0).div(sizeScale.mul(sizeScale)))).mul(inSpan).mul(float(1.0).sub(behind))
+            const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
+            const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
+            texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+          })
         }
       })
 
