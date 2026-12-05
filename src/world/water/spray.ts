@@ -101,8 +101,10 @@ function sprayLight(): N {
 function waterTint(): N {
   const colour = new T.Color()
   let look = -1
+  let lookParam = params.get('terrain.look')
   return uniform(new T.Color(.2, .6, .7)).setGroup(renderGroup).onRenderUpdate(() => {
-    const now = Number(params.get('terrain.look')?.value ?? 0)
+    if (!lookParam) lookParam = params.get('terrain.look')
+    const now = Number(lookParam?.value ?? 0)
     if (now !== look) { look = now; colour.set(paletteFor(now).seaShallow) }
     return colour
   })
@@ -228,9 +230,11 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const sparkle = float(1).sub(smoothstep(0, .45, vec2(q.x.add(.18), ahead.sub(.18)).length()))
           const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
           const water = mix(tint, vec3(.80, .92, .99), .48)
-          const col = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85)).toVar()
-          const op = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25)).toVar()
-          const nearFactor = nearDrop.toVar()
+          const baseCol = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85))
+          const baseOp = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25))
+          const col = vec3(baseCol).toVar()
+          const op = float(baseOp).toVar()
+          const nearFactor = float(nearDrop).toVar()
           If(big.greaterThan(0.001), () => {
             const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
             const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
@@ -240,8 +244,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
             const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
             const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
-            col.assign(mix(col, wispLit, big))
-            op.assign(mix(op, wispAlpha, big))
+            col.assign(mix(baseCol, wispLit, big))
+            op.assign(mix(baseOp, wispAlpha, big))
             nearFactor.assign(mix(nearDrop, smoothstep(3.0, 7.5, vDist), big))
           })
           out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
