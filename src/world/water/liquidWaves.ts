@@ -233,7 +233,10 @@ const smooth = (a: number, b: number, x: number) => { const u = Math.min(1, Math
 /** Share of the waves at water `depth`: nothing at the waterline, a lapping floor, whole when deep. */
 export function liquidShoal(f: LiquidWaveField, depth: number): number {
   if (!(depth > 0)) return 0
-  return smooth(0, f.shoalLip, depth) * (f.shoalFloor + (1 - f.shoalFloor) * smooth(0, f.shoalDepth, depth))
+  if (depth >= f.shoalLip && depth >= f.shoalDepth) return 1
+  const lip = depth >= f.shoalLip ? 1 : smooth(0, f.shoalLip, depth)
+  const deep = depth >= f.shoalDepth ? 1 : smooth(0, f.shoalDepth, depth)
+  return lip * (f.shoalFloor + (1 - f.shoalFloor) * deep)
 }
 
 /** Wave height above the body's rest height at (x, z) where the water is `depth` deep at rest. */

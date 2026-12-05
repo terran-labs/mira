@@ -124,6 +124,7 @@ export class WaterfallMist {
   private readonly wind = uniform(new THREE.Vector2())
   private readonly camera = uniform(new THREE.Vector2())
   private readonly tile = uniform(1)
+  private readonly invTile = uniform(1)
   private readonly strength = uniform(waterfallMist.value)
   private readonly exposureDim = uniform(1)
 
@@ -132,6 +133,7 @@ export class WaterfallMist {
   /** Replace the falls. `tileSize` is the world's wrap width. */
   set(falls: readonly Fall[], tileSize: number): void {
     this.tile.value = tileSize
+    this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
     // A quality change retessellates the river but usually leaves its plunge pools
     // exactly where they were. Keep their submitted mesh and material on that path.
     if (falls.length === this.falls.length && falls.every((fall, i) => {
@@ -194,8 +196,8 @@ export class WaterfallMist {
     const random = attribute('mistSeed', 'vec3')
 
     // The image of the fall nearest the camera.
-    const shift = this.camera.sub(origin.xz).div(this.tile).round().mul(this.tile)
-    const age = fract(this.clock.div(LIFETIME).add(random.x))
+    const shift = this.camera.sub(origin.xz).mul(this.invTile).round().mul(this.tile)
+    const age = fract(this.clock.mul(1 / LIFETIME).add(random.x))
     const angle = random.y
     const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45))
     const drift = this.wind.mul(age).mul(LIFETIME * 0.45)
@@ -306,11 +308,12 @@ export class WaterfallMist {
     let show = str > 0
     if (show && this.falls.length > 0 && this.tile.value > 0) {
       const tile = this.tile.value
+      const invTile = 1 / tile
       show = false
       for (let i = 0; i < this.falls.length; i++) {
         const f = this.falls[i]
-        const sx = Math.round((cameraX - f.x) / tile) * tile
-        const sz = Math.round((cameraZ - f.z) / tile) * tile
+        const sx = Math.round((cameraX - f.x) * invTile) * tile
+        const sz = Math.round((cameraZ - f.z) * invTile) * tile
         const dx = f.x + sx - cameraX
         const dz = f.z + sz - cameraZ
         const dy = f.y - cameraY

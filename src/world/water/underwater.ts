@@ -109,6 +109,8 @@ export class Underwater {
   private causticLevel = uniform(-1e9)
   private causticGain = uniform(1)
   private sunDirection = uniform(new T.Vector3(0, 1, 0))
+  /** CPU-precomputed sunDirection.xz * (0.65 / max(0.32, sunDirection.y)) for caustic ray projection. */
+  private causticSunShift = uniform(new T.Vector2(0, 0))
   /** The planet's shallow water colour, normalised to its brightest channel: what water passes. */
   private seaHue = uniform(new T.Vector3(0.05, 1, 0.93))
   /** Per-metre loss along a sight line through water seen from above: 2.3 / water.clarity. */
@@ -133,12 +135,12 @@ export class Underwater {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
     this.syncTintHue()
-    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
+    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.causticSunShift, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, columnAbsorbRate, pixelTransmission } = this
+    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, columnAbsorbRate, pixelTransmission } = this
     const depths = new T.Vector2()
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
       const range = causticDepthRange(waterCausticDepth.value)
@@ -171,7 +173,7 @@ export class Underwater {
               const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
-                const proj = p.xz.sub(sunDirection.xz.mul(below.div(sunDirection.y.max(0.32)).mul(0.65)))
+                const proj = p.xz.sub(causticSunShift.mul(below))
                 const q = proj.mul(0.55)
                 const t = time.mul(0.9)
                 const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
@@ -222,13 +224,19 @@ export class Underwater {
         // Use the drawn ray. Unbent terrain coordinates give the shafts a different
         // direction on each side of a distant ridge on a curved world.
         view.assign(cameraWorldMatrix.transformDirection(positionView))
-        const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
         const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
-        waterDist.assign(select(exits, distance.min(toSurface), distance))
-        const emerges = exits.and(distance.greaterThan(toSurface))
-        emergesFlag.assign(select(emerges, float(1), float(0)))
-        airPath.assign(select(exits, distance.sub(toSurface).max(0), float(0)))
-        If(emerges, () => { needAir.assign(true) })
+        waterDist.assign(distance)
+        emergesFlag.assign(float(0))
+        airPath.assign(float(0))
+        // Skip surface-exit division and Snell emergence math on downward-looking or lava pixels.
+        If(exits, () => {
+          const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
+          waterDist.assign(distance.min(toSurface))
+          const emerges = distance.greaterThan(toSurface)
+          emergesFlag.assign(select(emerges, float(1), float(0)))
+          airPath.assign(distance.sub(toSurface).max(0))
+          If(emerges, () => { needAir.assign(true) })
+        })
       })
       const airRes = vec4(seen, output.a).toVar()
       If(needAir, () => {
@@ -237,7 +245,10 @@ export class Underwater {
       const finalRes = vec4(airRes).toVar()
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
-        const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
+        const window = float(1).toVar()
+        If(airPath.greaterThan(0.001), () => {
+          window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+        })
         const kept = exp(waterDist.mul(extinction).negate()).mul(window)
         const water = vec3(0).toVar()
         // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999).
@@ -355,6 +366,8 @@ export class Underwater {
     const sunY = sky?.sunDirection?.value?.y ?? 1
     const lighting = underwaterLighting(sunY, waterNightLight.value, this.lightingOut)
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
+    const causticProjScale = 0.65 / Math.max(0.32, this.sunDirection.value.y)
+    this.causticSunShift.value.set(this.sunDirection.value.x * causticProjScale, this.sunDirection.value.z * causticProjScale)
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
     this.settings.visibility = waterUnderVisibility.value

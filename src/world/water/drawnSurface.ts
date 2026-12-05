@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, getViewPosition, If, max, mix, mod, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
@@ -69,7 +69,7 @@ export const UNDERSIDE_REACH = 25
  */
 export function undersideHaze(): N {
   const path = positionView.length().sub(cameraNear).max(0)
-  const byPath = float(1).sub(path.div(UNDERSIDE_REACH).negate().exp())
+  const byPath = float(1).sub(path.mul(-1 / UNDERSIDE_REACH).exp())
   return mix(byPath, float(1), lensBlend)
 }
 /**
@@ -126,7 +126,7 @@ const PATCH_N = 9
 const PATCH_HALF = 4
 const PATCH_SLOTS = Math.ceil((PATCH_N * PATCH_N) / 4)
 
-const baseCell = uniform(1).setGroup(renderGroup)
+const invBaseCell = uniform(1).setGroup(renderGroup)
 /** The game's own camera: only its frames decide the medium per pixel (not reflection captures). */
 let lensCamera: THREE.Camera | null = null
 let near = 0
@@ -236,17 +236,18 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   bakedNear = nearDist
 
   const cell = Math.max(1e-4, seaState.cell)
-  const ox = Math.floor(camX / cell) - PATCH_HALF
-  const oz = Math.floor(camZ / cell) - PATCH_HALF
+  const invCell = 1 / cell
+  const ox = Math.floor(camX * invCell) - PATCH_HALF
+  const oz = Math.floor(camZ * invCell) - PATCH_HALF
   gridOriginVal.set(ox, oz)
 
   const tanHalf = Math.tan(((cam.fov ?? 60) * Math.PI) / 360)
   const aspect = cam.aspect || 1
   const r = nearDist * Math.hypot(1, tanHalf, tanHalf * aspect)
-  const bMinX = Math.max(0, Math.floor((camX - r) / cell) - ox)
-  const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) / cell) - ox)
-  const bMinZ = Math.max(0, Math.floor((camZ - r) / cell) - oz)
-  const bMaxZ = Math.min(PATCH_N - 1, Math.ceil((camZ + r) / cell) - oz)
+  const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
+  const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) * invCell) - ox)
+  const bMinZ = Math.max(0, Math.floor((camZ - r) * invCell) - oz)
+  const bMaxZ = Math.min(PATCH_N - 1, Math.ceil((camZ + r) * invCell) - oz)
   // Include +1 corner beyond ceil so every clipmap triangle covering the near plane is populated,
   // while skipping unused outer border vertices of the 9x9 patch (typically 3x3..4x4 active).
   const endX = Math.min(PATCH_N - 1, bMaxX + 1)
@@ -405,7 +406,7 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.near = f.near
   if (f.camX != null) seaState.camX = f.camX
   if (f.camZ != null) seaState.camZ = f.camZ
-  baseCell.value = f.cell
+  invBaseCell.value = 1 / Math.max(1e-4, f.cell)
   seaNear = f.near ? 1 : 0
   refreshNear()
   if (!planeState.on && f.near) {
@@ -479,13 +480,14 @@ export function cellTriangleWeights(ix: number, iz: number, u: number, v: number
  * from the CPU-baked 9x9 vertex patch (zero trig/noise per fragment).
  */
 export function drawnSeaHeight(xz: N): N {
-  const g = xz.div(baseCell)
+  const g = xz.mul(invBaseCell)
   const i: N = floor(g)
   const f: N = g.sub(i)
   const u = f.x, v = f.y
   const rel = i.sub(gridOrigin)
   // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
-  const odd = mod(i.x.add(i.y), 2).abs().greaterThan(0.5)
+  const paritySum = i.x.add(i.y)
+  const odd = paritySum.sub(floor(paritySum.mul(0.5)).mul(2)).abs().greaterThan(0.5)
   const oddLower = u.add(v).lessThan(1)
   const evenUpper = v.greaterThan(u)
   const off0 = select(odd, select(oddLower, vec2(0, 0), vec2(1, 1)), select(evenUpper, vec2(0, 1), vec2(1, 0)))
@@ -591,7 +593,7 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        const pixel = postNearDistance.mul(2).mul(projInv.element(1).element(1).abs()).div(REFERENCE_HEIGHT).max(1e-9)
+        const pixel = postNearDistance.mul(2 / REFERENCE_HEIGHT).mul(projInv.element(1).element(1).abs()).max(1e-9)
         px.assign(heightAbove(p).div(pixel))
       })
     })
@@ -612,10 +614,10 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
  */
 export const FILM_UNDER = 2.5
 export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
-  const w = width.max(1e-3)
-  const over = px.sub(FEATHER_PX).div(w)
+  const invW = float(1).div(width.max(1e-3))
+  const over = px.sub(FEATHER_PX).mul(invW)
   const up = float(1).sub(smoothstep(0, 1, over))
-  const down = float(1).sub(smoothstep(0, FILM_UNDER, px.negate().div(w)))
+  const down = float(1).sub(smoothstep(0, FILM_UNDER, px.negate().mul(invW)))
   const shade = select(px.greaterThan(0), up, down)
   const sheen = smoothstep(0.05, 0.3, over).mul(float(1).sub(smoothstep(0.3, 0.95, over)))
   return { shade, sheen }
