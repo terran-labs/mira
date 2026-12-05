@@ -34,12 +34,13 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
     const out = vec4(0).toVar()
     If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
       const size = vec2(volume.size())
+      const invSize = vec2(1).div(size)
       const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
       const d0 = depth.sample(p).level(float(0)).r
-      const tap00 = cell.add(vec2(0.5, 0.5)).div(size)
-      const tap10 = cell.add(vec2(1.5, 0.5)).div(size)
-      const tap01 = cell.add(vec2(0.5, 1.5)).div(size)
-      const tap11 = cell.add(vec2(1.5, 1.5)).div(size)
+      const tap00 = cell.add(vec2(0.5, 0.5)).mul(invSize)
+      const tap10 = cell.add(vec2(1.5, 0.5)).mul(invSize)
+      const tap01 = cell.add(vec2(0.5, 1.5)).mul(invSize)
+      const tap11 = cell.add(vec2(1.5, 1.5)).mul(invSize)
       const d00 = depth.sample(tap00).level(float(0)).r
       const d10 = depth.sample(tap10).level(float(0)).r
       const d01 = depth.sample(tap01).level(float(0)).r
@@ -51,6 +52,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
         out.assign(quick.mul(visibility))
       }).Else(() => {
         const distance = getViewPosition(p, d0, projInv).length().max(1)
+        const invDistance = float(1).div(distance)
         const sum = vec4(0).toVar(), weights = float(0).toVar()
         const taps: [N, N, number, number][] = [
           [tap00, d00, 0, 0],
@@ -60,7 +62,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
         ]
         for (const [tap, td, x, y] of taps) {
           const tapDistance = getViewPosition(tap, td, projInv).length()
-          const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).div(distance)))
+          const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).mul(invDistance)))
           const weight = (x ? fraction.x : float(1).sub(fraction.x))
             .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
           sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
@@ -102,6 +104,7 @@ export function cloudVolume(
   // each octave repeats at the tile boundary, including while wind moves the field.
   const tileSize = live(() => Math.max(1, source.clouds.worldSize))
   const cells = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale / 0.024)))
+  const invCells = live(() => 1 / Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale / 0.024)))
   const frequency: N = cells.div(tileSize)
   const speed = live(() => source.clouds.speed)
   const invR = live(curveFactor)
@@ -127,13 +130,13 @@ export function cloudVolume(
     p.addAssign(dot(p, p.yzx.add(19.19)))
     return fract(p.x.add(p.y).mul(p.z))
   }
-  const noise = Fn(([point, period]: N[]) => {
+  const noise = Fn(([point, period, invPeriod]: N[]) => {
     const cell = floor(vec3(point)), f = fract(vec3(point))
     const t = f.mul(f).mul(float(3).sub(f.mul(2)))
-    const x0: N = cell.x.sub(floor(cell.x.div(period)).mul(period))
+    const x0: N = cell.x.sub(floor(cell.x.mul(invPeriod)).mul(period))
     const x1Next: N = x0.add(1)
     const x1: N = select(x1Next.greaterThanEqual(period), float(0), x1Next)
-    const z0: N = cell.z.sub(floor(cell.z.div(period)).mul(period))
+    const z0: N = cell.z.sub(floor(cell.z.mul(invPeriod)).mul(period))
     const z1Next: N = z0.add(1)
     const z1: N = select(z1Next.greaterThanEqual(period), float(0), z1Next)
     const y0 = cell.y, y1 = cell.y.add(1)
@@ -150,10 +153,14 @@ export function cloudVolume(
   const sampleDensity = Fn(([point, coarse]: N[]) => {
     const radial = point.sub(centre)
     const distance = float(0).toVar()
+    const xz2 = float(0).toVar()
     const altitude = float(point.y).toVar()
     If(invR.greaterThan(0), () => {
-      distance.assign(radial.length().max(1e-4))
-      altitude.assign(distance.sub(radius))
+      const rXZ2 = radial.x.mul(radial.x).add(radial.z.mul(radial.z))
+      xz2.assign(rXZ2)
+      const dist = sqrt(rXZ2.add(radial.y.mul(radial.y))).max(1e-4)
+      distance.assign(dist)
+      altitude.assign(dist.sub(radius))
     })
     const h = altitude.sub(base).mul(invThickness)
     const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
@@ -163,10 +170,10 @@ export function cloudVolume(
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
         const angle = acos(clamp(radial.y.div(distance), -1, 1))
-        horizontal.assign(camera.camPos.xz.add(radial.xz.div(radial.xz.length().max(1e-4)).mul(angle).mul(radius)))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.div(sqrt(xz2).max(1e-4)).mul(angle).mul(radius)))
       })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
-      const oct1 = noise(p, cells).mul(0.5)
+      const oct1 = noise(p, cells, invCells).mul(0.5)
       If(coarse.greaterThan(0.5), () => {
         // Light-march shadow taps only need low-frequency base density (3x fewer hashes).
         const approx = oct1.add(0.25)
@@ -174,10 +181,10 @@ export function cloudVolume(
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
         If(oct1.add(0.5).greaterThan(threshold), () => {
-          const oct12 = oct1.add(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), cells.mul(2)).mul(0.3))
+          const oct12 = oct1.add(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), cells.mul(2), invCells.mul(0.5)).mul(0.3))
           // Exact early-out: octave 3 contributes at most 0.2.
           If(oct12.add(0.2).greaterThan(threshold), () => {
-            const field = oct12.add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4)).mul(0.2))
+            const field = oct12.add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4), invCells.mul(0.25)).mul(0.2))
             // Sparse coverage must survive integration along a long, grazing ray: a low
             // threshold can fill most of the sky even when each individual sample is sparse.
             result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
@@ -206,7 +213,8 @@ export function cloudVolume(
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
       const viewLen = view.length()
-      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz.normalize()
+      // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
+      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz
       const origin = camera.camPos
       const stop = min(viewLen, 10000)
       const start = float(0).toVar(), end = float(0).toVar()
@@ -221,9 +229,11 @@ export function cloudVolume(
         If(origin.y.lessThan(base), () => {
           start.assign(max(s0, sphereHitsFrom(b, relSq, radius.add(base)).y))
         })
-        // Clouds on the far side must not shine through the opaque planet body.
-        const planet = sphereHitsFrom(b, relSq, radius)
-        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(e0, planet.x)) })
+        // Clouds on the far side must not shine through the opaque planet body (only downward rays can hit it).
+        If(direction.y.lessThan(0), () => {
+          const planet = sphereHitsFrom(b, relSq, radius)
+          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(e0, planet.x)) })
+        })
       }).Else(() => {
         If(abs(direction.y).greaterThan(1e-5), () => {
           const a = base.sub(origin.y).div(direction.y)
@@ -261,6 +271,7 @@ export function cloudVolume(
         const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
+        const sunDirect = sunlight.mul(directScale)
         const ambTerm = ambient.mul(ambWeight)
         const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001)
         const invEnd = float(1).div(end.max(1))
@@ -277,7 +288,7 @@ export function cloudVolume(
                 .add(sampleDensity(point.add(lightVec.mul(1.5)), float(1)))
                 .add(sampleDensity(point.add(lightVec.mul(2.5)), float(1)))
               const lit = exp(opticalDepth.mul(negLightK))
-              illumination.addAssign(sunlight.mul(lit).mul(directScale))
+              illumination.addAssign(sunDirect.mul(lit))
             })
             const alpha = float(1).sub(exp(rho.mul(negStepK)))
             const shaded = illumination.toVar()
