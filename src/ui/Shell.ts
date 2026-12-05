@@ -1171,7 +1171,18 @@ export class Shell implements System {
     this.lastMatch=state?{...state}:null
     this.matchHud.setState(state)
   }
-  setTerrain(terrain: Terrain): void { this.ground = terrain; this.minimap?.dispose(); this.minimap = new Minimap(terrain, this.element); }
+  private padDirty = true
+  private padX = 0
+  private padZ = 0
+  private padUnsub?: () => void
+  setTerrain(terrain: Terrain): void {
+    this.padUnsub?.()
+    this.ground = terrain
+    this.padDirty = true
+    this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
+    this.minimap?.dispose()
+    this.minimap = new Minimap(terrain, this.element)
+  }
   /** The camera the descent from the galaxy drives. */
   setCinematicCamera(camera: CinematicCamera): void { this.cinematic = camera }
   /**
@@ -3424,6 +3435,10 @@ export class Shell implements System {
   readonly tips = new Lessons()
   /** The lines last drawn, to touch the DOM only when they change. */
   private tipsShown = ''
+  private readonly tipArgsScratch: TipInput = {
+    kind: 'buggy', x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
+    touch: false, leftHanded: false, tagAllowed: true,
+  }
   /** The controls card, found once (no DOM queries in the frame loop). */
   private tipsCard?: HTMLElement
   private tipsFade?: ReturnType<typeof setTimeout>
@@ -3453,7 +3468,14 @@ export class Shell implements System {
     const busy = !card.hidden && !card.classList.contains('is-tips')
     const on = controlTips.value && this.started && this.playing && !this.menuVisible && !busy
     const leftHanded = touch && Boolean(params.get('touch.leftHanded')?.value)
-    const lines: TipLine[] = on ? this.tips.update(dt, { ...input, touch, leftHanded, tagAllowed: Boolean(params.get('laser.allowed')?.value ?? true) }) : []
+    let lines: TipLine[] = []
+    if (on) {
+      const a = this.tipArgsScratch
+      a.kind = input.kind; a.x = input.x; a.y = input.y; a.z = input.z
+      a.brakes = input.brakes; a.special = input.special; a.fire = input.fire; a.zorbed = input.zorbed
+      a.touch = touch; a.leftHanded = leftHanded; a.tagAllowed = Boolean(params.get('laser.allowed')?.value ?? true)
+      lines = this.tips.update(dt, a)
+    }
     if (busy) return
     // Something moved the bands without resizing them: read them once, and only while tips show.
     if (this.bandsDirty && lines.length) { this.bandsDirty = false; this.measureBands() }
@@ -3542,9 +3564,14 @@ export class Shell implements System {
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {
     if (!this.ground || !this.self) return false
-    const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
-    const dx = wrapDelta(this.self.x, pad.x, this.ground.size)
-    const dz = wrapDelta(this.self.z, pad.z, this.ground.size)
+    if (this.padDirty) {
+      this.padDirty = false
+      const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
+      this.padX = pad.x
+      this.padZ = pad.z
+    }
+    const dx = wrapDelta(this.self.x, this.padX, this.ground.size)
+    const dz = wrapDelta(this.self.z, this.padZ, this.ground.size)
     const alt = this.telemetry.altitude
     return dx * dx + dz * dz + alt * alt < 35 * 35
   }
@@ -3877,6 +3904,7 @@ export class Shell implements System {
     if (near && dom.nearInput.checked !== (near.value === true)) dom.nearInput.checked = near.value === true
   }
   dispose(): void {
+    this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
@@ -4027,26 +4055,51 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     activePlayer.name = name
     ;(window as unknown as { miraNet?: { setName?(name: string): void } }).miraNet?.setName?.(name)
   }
+  const selfMark: MapEntity = { x: 0, z: 0, heading: 0, color: '#ffffff', zorbed: false, self: true }
+  const audioMotion = { speed: 0, throttle: 0, airborne: false }
+  const hintInput = {
+    kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
+    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true,
+  }
+  const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
+    kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
+  }
   const bridge = game.add({ update(dt = 0) {
     const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.hypot(v.x, v.y, v.z)
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
-    shell.setMapSelf({ x: p.x, z: p.z, heading, color: activePlayer.colors.body, zorbed: activePlayer.zorbed, self: true })
+    selfMark.x = p.x; selfMark.z = p.z; selfMark.heading = heading; selfMark.color = activePlayer.colors.body; selfMark.zorbed = activePlayer.zorbed
+    shell.setMapSelf(selfMark)
     shell.setDrivenVehicle(activePlayer)
+    // Sample ground height once per frame and reuse across telemetry, audio motion, and play hints.
+    const groundY = terrain.heightAt(p.x, p.z)
+    const clearance = p.y - groundY
     // Height above ground (contact surfaces, 0 when resting) for the arrival camera; the ALT
     // readout shows the contact surfaces' height above sea level instead.
     const jet = activePlayer as { thrustReadout?: number; throttleLatchState?: 0 | 1 | null }
     const latched = activePlayer.kind === 'jet' && !activePlayer.zorbed && (jet.throttleLatchState === 0 || jet.throttleLatchState === 1)
-    shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)), activePlayer.kind === 'jet' && !activePlayer.zorbed ? (jet.thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()), latched)
-    audio.motion = { speed, throttle: activePlayer.kind === 'jet' ? activePlayer.input.z : activePlayer.input.y, airborne: p.y - terrain.heightAt(p.x, p.z) > 2 }
+    shell.setTelemetry(speed, height.read(activePlayer, p.y, groundY), activePlayer.kind === 'jet' && !activePlayer.zorbed ? (jet.thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()), latched)
     const input = activePlayer.input
+    audioMotion.speed = speed
+    audioMotion.throttle = activePlayer.kind === 'jet' ? input.z : input.y
+    audioMotion.airborne = clearance > 2
+    audio.motion = audioMotion
     // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.
-    const hint = !shell.playing || shell.transitioning ? null : hints.update(dt, { kind: activePlayer.kind, touch: shell.touch.available, altitude: p.y - terrain.heightAt(p.x, p.z), speed, steer: input.x, pitch: input.y, throttle: input.z, hoverMode: !input.special, canLiftOut: activePlayer.canLiftOut, zorbed: activePlayer.zorbed, zorbAvailable: zorbSpeed.value > 0 })
+    let hint: Hint | null = null
+    if (shell.playing && !shell.transitioning) {
+      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.available; hintInput.altitude = clearance
+      hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
+      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
+      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hint = hints.update(dt, hintInput)
+    }
     if (hint) shell.showHint(hint)
     shell.setSunk(hints.sunk)
     shell.cueZorb(hints.zorbCue)
-    shell.updateTips(dt, { kind: activePlayer.kind, x: input.x, y: input.y, z: input.z, brakes: input.brakes, special: input.special, fire: input.fire, zorbed: activePlayer.zorbed })
+    tipInput.kind = activePlayer.kind; tipInput.x = input.x; tipInput.y = input.y; tipInput.z = input.z
+    tipInput.brakes = input.brakes; tipInput.special = input.special; tipInput.fire = input.fire; tipInput.zorbed = activePlayer.zorbed
+    shell.updateTips(dt, tipInput)
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
   return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }

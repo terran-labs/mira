@@ -409,6 +409,7 @@ export class Minimap {
       this.northR = label.width > 0 ? Math.max(label.width, label.height) / 2 * k : 0
       // The N's offset depends on the size just measured: let the next draw place it again.
       this.turned = ''
+      this.turnedQ = NaN
       this.draw()
     }
     if (typeof ResizeObserver !== 'undefined') { this.resize = new ResizeObserver(fit); this.resize.observe(this.element) }
@@ -451,8 +452,10 @@ export class Minimap {
     this.count = n
     if (changed) this.lastDraw = -Infinity
   }
+  private selfZorbed = false
   setSelf(entity: MapEntity): void {
-    if (Boolean(entity.zorbed) !== Boolean(this.self?.zorbed)) this.lastDraw = -Infinity
+    const z = Boolean(entity.zorbed)
+    if (z !== this.selfZorbed) { this.selfZorbed = z; this.lastDraw = -Infinity }
     this.self = entity
   }
   /** The camera's heading (see cameraHeading), once a frame before update. */
@@ -499,7 +502,7 @@ export class Minimap {
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
     // (-n, 0], then the tile is tiled four times to fill the square.
-    const [px, pz] = mapPoint(cx, cz, size, n)
+    const px = (cx / size + .5) * n, pz = (cz / size + .5) * n
     const rx = Math.round(-((((px - n / 2) % n) + n) % n)), rz = Math.round(-((((pz - n / 2) % n) + n) % n))
     ctx.drawImage(this.base, rx, rz)
     ctx.drawImage(this.base, rx + n, rz)
@@ -517,20 +520,31 @@ export class Minimap {
    * property there restyles the map and everything in it, and a heading-up map turns on almost
    * every frame while the camera moves.
    */
+  private turnedQ = NaN
+  private carriedQ = NaN
   private placeNorth(): void {
-    const turn = this.turn, angle = `rotate(${turn.toFixed(4)}rad)`, north = this.offset
-    // Each written only when it changes. The marks' carry changes on a redraw even when the
-    // map's angle does not.
-    const carry = `rotate(${wrapAngle(turn - this.drawnTurn).toFixed(4)}rad)`
-    if (carry !== this.carried) { this.carried = carry; this.marks.style.transform = carry }
-    if (angle !== this.turned) {
-      // CSS rotate() and turnOffset turn the same way: clockwise on screen for a positive angle.
-      this.turned = angle
-      this.canvas.style.transform = angle; this.ring.style.transform = angle
-      // North is the world's -z: one metre north, turned like everything else.
-      turnOffset(0, -1, turn, north)
-      const r = this.labelRadius
-      this.northLabel.style.transform = turn === 0 ? '' : `translate(-50%, 0) translate(${(north.x * r).toFixed(2)}px, ${(north.y * r - this.labelY).toFixed(2)}px)`
+    const turn = this.turn, north = this.offset
+    const carryDelta = wrapAngle(turn - this.drawnTurn)
+    const carryQ = Math.round(carryDelta * 10000)
+    const turnQ = Math.round(turn * 10000)
+    // Quantize before string formatting so steady frames allocate zero CSS transform strings.
+    if (carryQ !== this.carriedQ) {
+      this.carriedQ = carryQ
+      const carry = `rotate(${carryDelta.toFixed(4)}rad)`
+      if (carry !== this.carried) { this.carried = carry; this.marks.style.transform = carry }
+    }
+    if (turnQ !== this.turnedQ) {
+      this.turnedQ = turnQ
+      const angle = `rotate(${turn.toFixed(4)}rad)`
+      if (angle !== this.turned) {
+        // CSS rotate() and turnOffset turn the same way: clockwise on screen for a positive angle.
+        this.turned = angle
+        this.canvas.style.transform = angle; this.ring.style.transform = angle
+        // North is the world's -z: one metre north, turned like everything else.
+        turnOffset(0, -1, turn, north)
+        const r = this.labelRadius
+        this.northLabel.style.transform = turn === 0 ? '' : `translate(-50%, 0) translate(${(north.x * r).toFixed(2)}px, ${(north.y * r - this.labelY).toFixed(2)}px)`
+      }
     }
     if (this.drawnTurn !== this.lastNorthTurn || this.width !== this.lastNorthWidth || this.labelRadius !== this.lastNorthLabelR) {
       this.lastNorthTurn = this.drawnTurn

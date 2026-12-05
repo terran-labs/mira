@@ -909,6 +909,7 @@ class Layer {
 export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: number): number {
   const lava = sampler.data.lava
   let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
+  if (best <= 0) return 1
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
@@ -1157,12 +1158,15 @@ export class GroundCover implements System {
   private readonly trail: { x: number; z: number; t: number; r: number; w: number }[] = []
   private readonly trailPool: { x: number; z: number; t: number; r: number; w: number }[] = []
   private riversLoaded = false
+  private riversData: HeightSampler['data'] | null = null
   private riversSea = Number.NaN
   private riversCache: ReturnType<typeof waterRiverLines> | undefined
   private readonly getRiversBound = (): ReturnType<typeof waterRiverLines> | undefined => {
-    if (!this.riversLoaded) {
+    const data = this.sampler.data
+    if (!this.riversLoaded || this.riversData !== data) {
       this.riversLoaded = true
-      this.riversCache = waterRiverLines(this.sampler.data, this.sampler, this.riversSea)
+      this.riversData = data
+      this.riversCache = waterRiverLines(data, this.sampler, this.riversSea)
     }
     return this.riversCache
   }
@@ -1385,7 +1389,8 @@ export class GroundCover implements System {
     }
     // The room's wind: its heading, and its strength from a calm to a gale.
     const heading = prevailingWindHeading(), strength = prevailingWindStrength()
-    windDir.value.set(Math.cos(heading), Math.sin(heading))
+    const cosH = Math.cos(heading), sinH = Math.sin(heading)
+    windDir.value.set(cosH, sinH)
     windAmp.value = 0.35 + 1.25 * strength
     // Kept within a turn so the shader's sine stays exact however long the game runs.
     gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
@@ -1399,7 +1404,7 @@ export class GroundCover implements System {
       applyFireflyParams()
       const rough = Math.max(strength, Math.max(0, (storminess.value - 0.5) * 2))
       fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) / 0.6))
-      fireflies.wind.value.set(Math.cos(heading), Math.sin(heading)).multiplyScalar(0.3 + 1.2 * strength)
+      fireflies.wind.value.set(cosH, sinH).multiplyScalar(0.3 + 1.2 * strength)
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
     const p = this.camera.position
@@ -1410,9 +1415,13 @@ export class GroundCover implements System {
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
     const sea = worldLavaAltitude.value
-    this.riversLoaded = false
-    this.riversSea = sea
-    this.riversCache = undefined
+    // Draped river polylines are a pure function of (terrain data, sea level); only recompute when either changes.
+    if (this.riversSea !== sea || this.riversData !== this.sampler.data) {
+      this.riversLoaded = false
+      this.riversSea = sea
+      this.riversData = null
+      this.riversCache = undefined
+    }
     for (let li = 0; li < this.layers.length; li++) {
       const l = this.layers[li]
       const kind = l.kind
