@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
+import { GROTTO_SPECIES, grottoSpeciesFor } from '../../src/world/terrain/grottoSpecies'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { RAPIER, initPhysics } from '../../src/core/physics'
@@ -31,7 +32,7 @@ describe('mushroom grottos on land (#37)', () => {
   it('plants only on dry ground above the liquid line, off the roads, the same way every time', () => {
     for (const biome of ['swamp', 'archipelago', 'alpine'] as const) {
       const w = land(biome)
-      for (let treatment = 1; treatment <= 3; treatment++) {
+      for (let treatment = 1; treatment <= 4; treatment++) {
         const a = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, 0.5)
         expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, 0.5), `${biome} ${treatment}`).toEqual(a)
         expect(a.length, `${biome} ${treatment} has grottos`).toBeGreaterThan(0)
@@ -54,7 +55,7 @@ describe('mushroom grottos on land (#37)', () => {
         ['spring cave', w.data.caves, GROTTO_CLEAR.caves], ['spawn pad', w.data.layout.spawns, GROTTO_CLEAR.spawns],
         ['route anchor', w.data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors],
       ]
-      for (let treatment = 1; treatment <= 3; treatment++) for (const density of [0.5, 1]) {
+      for (let treatment = 1; treatment <= 4; treatment++) for (const density of [0.5, 1]) {
         for (const site of buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, density)) {
           for (const [name, list, clear] of things) for (const o of list ?? []) {
             expect(Math.hypot(wrap(site.x - o.x), wrap(site.z - o.z)), `${biome} ${treatment}: clear of a ${name}`).toBeGreaterThanOrEqual(clear)
@@ -66,6 +67,61 @@ describe('mushroom grottos on land (#37)', () => {
       const other = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 7, 0.5)
       expect(other[0].x === one[0].x && other[0].z === one[0].z).toBe(false)
       expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 0, 0).length).toBeLessThanOrEqual(one.length)
+    }
+  })
+
+  // Bug this catches: the same mushrooms in the same colours at grotto after grotto (#283; the
+  // owner, 4 December 2026: that is more boring than no mushrooms at all).
+  it('makes every grotto of a world its own find: its own species, and the formations mixed', async () => {
+    await initPhysics()
+    for (const biome of ['swamp', 'archipelago', 'alpine'] as const) {
+      const w = land(biome)
+      const sites = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 0, 0.5)
+      expect(sites.length, `${biome} has enough grottos to compare`).toBeGreaterThanOrEqual(3)
+      // No species twice until all of them are out; all three formations once there are three sites.
+      const species = sites.map(s => s.species)
+      expect(new Set(species).size, `${biome} species ${species}`).toBe(Math.min(sites.length, GROTTO_SPECIES.length))
+      expect(new Set(sites.map(s => s.style)).size, `${biome} formations ${sites.map(s => s.style)}`).toBe(GROTTO_STYLES)
+      // At the most a world can hold, a species that comes round again does so in another formation.
+      const many = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 0, 1)
+      expect(new Set(many.map(s => `${s.species} ${s.style}`)).size, `${biome} at full density`).toBe(many.length)
+      // The settings that hold one formation still deal the species.
+      for (const [treatment, style] of [[2, 1], [3, 2], [4, 0]]) {
+        const one = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, 0.5)
+        expect(one.every(s => s.style === style), `${biome} ${treatment} holds its formation`).toBe(true)
+        expect(new Set(one.map(s => s.species)).size).toBe(Math.min(one.length, GROTTO_SPECIES.length))
+      }
+      // What is drawn: each stand's meshes carry its own paint, and no two stands the same cap.
+      const scene = new THREE.Scene(), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+      params.set(worldGrottos.def.id, 1)
+      const grottos = new Grottos(scene, world, w.s, undefined, w.liquidTop, w.wet)
+      const caps = new Map<string, string>()
+      scene.getObjectByName('grottos')!.traverse(o => {
+        const m = o as THREE.InstancedMesh
+        if (!m.isInstancedMesh) return
+        const look = m.userData.grotto as { cap: THREE.Color; glow: THREE.Color; marking: THREE.Vector4 }
+        expect(Number.isFinite(look.cap.r + look.cap.g + look.cap.b + look.glow.r + look.marking.x + look.marking.w)).toBe(true)
+        caps.set(`${m.position.x},${m.position.z}`, look.cap.getHexString())
+      })
+      expect(caps.size).toBe(grottos.layout().length)
+      expect(new Set(caps.values()).size, `${biome} cap paints`).toBe(Math.min(caps.size, GROTTO_SPECIES.length))
+      grottos.dispose()
+      world.free()
+      params.set(worldGrottos.def.id, 0)
+    }
+  })
+
+  // Bug this catches: two species a player cannot tell apart, or a planet's grade washing them all to one colour.
+  it('keeps the species apart in paint on every planet', () => {
+    for (let look = 0; look <= 8; look++) for (let a = 0; a < GROTTO_SPECIES.length; a++) {
+      const one = grottoSpeciesFor(a, look)
+      for (const c of [one.stem, one.cap, one.rim, one.gill, one.glow, one.mark]) for (const v of c) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1.2) }
+      for (let b = a + 1; b < GROTTO_SPECIES.length; b++) {
+        const other = grottoSpeciesFor(b, look)
+        // In display terms, across the cap and the light together.
+        const apart = Math.hypot(...[0, 1, 2].map(k => Math.sqrt(one.cap[k]) - Math.sqrt(other.cap[k]))) + Math.hypot(...[0, 1, 2].map(k => Math.sqrt(one.glow[k]) - Math.sqrt(other.glow[k])))
+        expect(apart, `look ${look}: ${one.name} and ${other.name}`).toBeGreaterThan(0.12)
+      }
     }
   })
 
@@ -105,14 +161,14 @@ describe('mushroom grottos on land (#37)', () => {
         }
         return { top, wide, cx: cx / n, cz: cz / n, vertices: shape.position.length / 3 }
       }
-      const levels = Array.from({ length: GROTTO_LODS }, (_, lod) => extent(buildGrottoShroom(style, variant, 1, 8, lod)))
+      const levels = Array.from({ length: GROTTO_LODS }, (_, lod) => extent(buildGrottoShroom(style, variant, 1, lod)))
       for (let lod = 1; lod < GROTTO_LODS; lod++) {
         expect(levels[lod].vertices, 'each level is heavier than the one below').toBeGreaterThan(levels[lod - 1].vertices * 1.5)
         expect(Math.abs(levels[lod].top - levels[0].top)).toBeLessThan(0.06)
         expect(Math.abs(levels[lod].wide - levels[0].wide)).toBeLessThan(0.12)
         expect(Math.hypot(levels[lod].cx - levels[0].cx, levels[lod].cz - levels[0].cz)).toBeLessThan(0.08)
       }
-      const shape = buildGrottoShroom(style, variant, 1, 8)
+      const shape = buildGrottoShroom(style, variant, 1)
       expect(shape.position.length).toBeGreaterThan(300)
       expect(shape.bio.length / 4).toBe(shape.position.length / 3)
       let low = Infinity, high = -Infinity, wide = 0

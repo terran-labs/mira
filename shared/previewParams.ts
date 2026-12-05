@@ -28,8 +28,8 @@ export const macroShapes = defineParam<number>({
 })
 
 export const worldGrottos = defineParam<number>({
-  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand',
-  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
 })
 
 export const scenerySpringPhysics = defineParam<number>({

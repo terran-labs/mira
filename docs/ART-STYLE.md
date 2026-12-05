@@ -34,6 +34,7 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 ## 5. Vegetation, Biomes, and Placement
 
 - **Zero underwater mushrooms:** Keep procedural mushroom shapes and gill-glow shaders for future above-ground mushroom grottos alongside trees and cacti (`#37`); do not spawn mushrooms underwater.
+- **Every grotto is its own find (owner, 4 December 2026, `#283`):** "Seeing the same colors of mushroom clumps in multiple grotto locations is more boring than seeing no mushrooms at all." No two grottos of a world share a species: each stand has its own paint (stalk, dome, rim, gills), its own light after dark, its own dome marking (warts, growth rings, ribs, freckles, or smooth) and its own build, and a world's sites mix the three formations (elder grove, fairy ring, table stand). Within a stand the young are paler and fresher than the elders. Species are earthy and grounded (terracotta, plum, ivory and sage, russet, dusky rose, jade, slate blue, honey), graded toward their planet, never neon candy (`src/world/terrain/grottoSpecies.ts`). Variety is carried by numbers handed to the one grotto material, never by a second material or pipeline.
 - **Zero high-altitude vegetation glitter:** Groundcover and terrain foliage must read crisply up close while damping distant pixel shimmer and specular sparkle from high flight altitude.
 - **Clean staging pads:** Paint staging aprons and materialization rings only where a physical pad visually exists, excluding grass and rocks cleanly inside pad boundaries.
 

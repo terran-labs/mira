@@ -13,15 +13,27 @@ import { SceneryCatalog } from './sceneryCatalog'
  * sea mushrooms had), each cap on its own clock.
  *
  * Off by default: `world.grottos` 0 builds nothing at all, so the game is exactly as it was.
- * 1 to 3 are three treatments for the owner to choose from:
+ * There are three formations:
  *
- *   1 Elder grove   one towering umbrella cap with its family round it.
- *   2 Fairy ring    slender bell caps standing in a ring with a clear middle.
- *   3 Table stand   broad low table caps, tiered, a place to drive under.
+ *   Elder grove   one towering umbrella cap with its family round it.
+ *   Fairy ring    slender bell caps standing in a ring with a clear middle.
+ *   Table stand   broad low table caps, tiered, a place to drive under.
+ *
+ * No two grottos of a world are the same find (#283; the owner, 4 December 2026: the same
+ * colours of mushroom in grotto after grotto are more boring than none). `world.grottos` 1
+ * deals the three formations round a world's sites in an order of the world's own, so three
+ * sites in a row are three formations; 2, 3 and 4 hold every site to one formation (fairy
+ * rings, table stands, elder groves) for looking at it alone. In every setting each site is
+ * its own species (`grottoSpecies.ts`): its own paint, light, marking and build, dealt from
+ * eight in an order of the world's own, so a species comes round again only at the ninth
+ * site, and then in another formation. Within a stand the young are paler and fresher than
+ * the elders.
  *
  * Drawing: each mushroom in one of four levels of detail, picked by its distance from the
  * camera for its size (see LOD_REACH); an instanced mesh for each shape and level a grotto
  * uses, hidden beyond the draw distance, all with the one opaque material and no extra pass.
+ * A species is not a material: it is a few colours and numbers each of a stand's meshes
+ * carries, which the one material reads as it draws that mesh.
  * They cast no shadow (see `rebuild`); a stalk meets the ground with a buried skirt, darker
  * toward its foot. Nothing here is transparent, so there is nothing to register with the
  * water's draw order. The big stems have a capsule each to drive into; the young are driven through.
@@ -30,7 +42,7 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  time, uniform, vec3,
+  step, time, uniform, vec2, vec3,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
@@ -43,7 +55,8 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
+import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 
@@ -70,7 +83,11 @@ const fall = (lo: number, hi: number, x: N): N => float(1).sub(smoothstep(lo, hi
 export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
 
 export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
-export interface GrottoSite { x: number; z: number; plants: GrottoPlant[] }
+/** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
+export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[] }
+
+/** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
+const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
 
 const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
 
@@ -91,6 +108,10 @@ export function buildGrottoLayout(
   const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))
   const base = (data.seed * 131 + 977 + Math.round(seed) * 7919) | 0
+  // The order this world deals its formations and its species in: its own for each planet as
+  // well as each seed, so two planets of one seed do not open on the same find.
+  const held = FORMATION_OF_TREATMENT[Math.round(treatment)], planet = Math.round(data.settings.look) * 0x9e37
+  const formations = shuffled(GROTTO_STYLES, base ^ planet ^ 0x51ed), species = shuffled(GROTTO_SPECIES.length, base ^ planet ^ 0x2f6b)
   const half = data.size / 2
   const wrap = (d: number): number => d - data.size * Math.round(d / data.size)
   const dry = (x: number, z: number, y: number): boolean => !wet(x, z) && y > liquidTop(x, z) + 1.2
@@ -122,19 +143,23 @@ export function buildGrottoLayout(
     if (near(data.architectures, GROTTO_CLEAR.architectures) || near(data.arches, GROTTO_CLEAR.arches) || near(data.caves, GROTTO_CLEAR.caves)
       || near(data.layout.spawns, GROTTO_CLEAR.spawns) || near(data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors)) continue
     if (sites.some(s => Math.hypot(wrap(x - s.x), wrap(z - s.z)) < 140)) continue
+    // By the sites already planted: three in a row are three formations, eight in a row eight
+    // species, and the ninth, which repeats the first's species, is in another formation.
+    const style = held ?? formations[sites.length % GROTTO_STYLES]
+    const kind = species[sites.length % GROTTO_SPECIES.length], girth = GROTTO_SPECIES[kind].girth
     const plants: GrottoPlant[] = []
     const put = (px: number, pz: number, scale: number, n: number): void => {
       const py = heightAt(px, pz)
       if (!dry(px, pz, py)) return
-      const radius = SceneryCatalog.mushroom.radius * scale
+      const radius = SceneryCatalog.mushroom.radius * scale * girth
       if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return
       // Clear of its neighbours by the sum of their stems and a little, so no two grow through each other.
-      if (plants.some(p => Math.hypot(p.x - px, p.z - pz) < 0.5 * (p.scale + scale) + 0.4)) return
+      if (plants.some(p => Math.hypot(p.x - px, p.z - pz) < 0.5 * (p.scale + scale) * girth + 0.4)) return
       const hh = hash2(n, k + 3, g)
       plants.push({ x: px, y: py, z: pz, scale, yaw: unit(hh, 0) * Math.PI * 2, variant: (hh >>> 12) % GROTTO_VARIANTS, tone: unit(hh, 20) })
     }
     const r = (n: number, shift = 0): number => unit(hash2(n, k + 7, g), shift)
-    if (treatment === 1) {
+    if (style === 0) {
       // The elder; two or three grown ones standing well out from it, spread round it, so
       // there is room to drive in under the elder's cap and out the other side between them;
       // and the young scattered out to nine metres.
@@ -145,7 +170,7 @@ export function buildGrottoLayout(
         put(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.2 + 0.6 * r(20 + i), 1 + i)
       }
       for (let i = 0; i < young; i++) { const a = r(30 + i) * Math.PI * 2, d = 3 + 6 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.35 + 0.45 * r(40 + i), 10 + i) }
-    } else if (treatment === 2) {
+    } else if (style === 1) {
       // A ring five to eight metres across, evenly spaced with a little wander, nothing in the middle.
       const radius = 5 + 3 * r(0), count = 9 + Math.round(4 * r(1)), turn = r(2) * Math.PI * 2
       for (let i = 0; i < count; i++) {
@@ -159,12 +184,11 @@ export function buildGrottoLayout(
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
-    if (plants.length >= 4) sites.push({ x, z, plants })
+    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants })
   }
   return sites
 }
 
-/** One instanced mesh of a grotto: its grown mushrooms in one shape, or its young in one. */
 /**
  * Levels of detail (the owner, 4 December 2026): each mushroom is drawn in one of GROTTO_LODS
  * shapes, picked by how far it is from the camera for its size. LOD_REACH[i] is the distance,
@@ -179,9 +203,24 @@ const LOD_HYSTERESIS = 0.1
 const LOD_CAP = [1, 1, 2, 2, 3, 3] as const
 const LOD_SCALE = [0.5, 0.6, 0.75, 0.9, 1, 1.2] as const
 
+/**
+ * A stand's species as the material reads it, held on each of the stand's meshes
+ * (`userData.grotto`): its paints, its light, how its domes are marked (spots, rings, ribs,
+ * freckles) and the pattern's numbers (where in the noise this stand's marks fall, rings a
+ * metre, ribs round the cap).
+ */
+interface StandLook {
+  stem: THREE.Color; cap: THREE.Color; rim: THREE.Color; gill: THREE.Color; glow: THREE.Color; mark: THREE.Color
+  marking: THREE.Vector4
+  pattern: THREE.Vector4
+}
+
 /** One grotto as drawn: a mesh for each shape and level of detail, and which level each mushroom is in now (-1 not drawn). */
 interface Stand {
   site: GrottoSite
+  /** How much wider and taller its species stands than the shapes as modelled. */
+  girth: number
+  tall: number
   meshes: THREE.InstancedMesh[][]
   level: Int8Array
   x: number
@@ -205,7 +244,7 @@ export class Grottos implements System {
   footprints?: SceneryOccupancy
   private builtKey = ''
   private sea = ''
-  private builtLook = -1
+  private builtSeed = NaN
   private syncX = NaN
   private syncZ = NaN
   private drawDistance = 600
@@ -227,17 +266,39 @@ export class Grottos implements System {
     const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone)
     const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone))
     const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
-    const grain = mx_noise_float(positionGeometry.mul(4.2))
-    // The surface, as a multiplier over the vertex and instance colours: a soft mottle all
-    // over; fibres up the stalk; fine radial streaks and pale speckle on the dome; and the
-    // rim a shade lighter, where a thin cap lets the sky through.
+    // The stand's species, read from the mesh being drawn: one material and one pipeline for
+    // every species, as a jet's plume reads its thruster (`JetPlume.ts`).
+    const of = <T extends THREE.Color | THREE.Vector4>(start: T, read: (look: StandLook) => T): N =>
+      (uniform(start as THREE.Vector4) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => { const look = object?.userData.grotto as StandLook | undefined; return look ? read(look) : undefined })
+    const stemC = of(new THREE.Color(1, 1, 1), l => l.stem), capC = of(new THREE.Color(1, 1, 1), l => l.cap), rimC = of(new THREE.Color(1, 1, 1), l => l.rim)
+    const gillC = of(new THREE.Color(1, 1, 1), l => l.gill), glowC = of(new THREE.Color(1, 1, 1), l => l.glow), markC = of(new THREE.Color(1, 1, 1), l => l.mark)
+    const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
+    // The paint by zone: the stalk warming toward the gills as it climbs; the underside from
+    // the gills out to the rim; the rim; the dome, a little of the rim again at its crown.
+    const stalkPaint = mix(stemC, gillC, zone.div(0.65).clamp(0, 1).mul(0.3))
+    const underPaint = mix(mix(gillC, mix(gillC, rimC, 0.5), zone.sub(1).clamp(0, 1)), rimC, zone.sub(2).clamp(0, 1))
+    const domePaint = mix(mix(underPaint, capC, zone.sub(3).div(0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).div(1.2).clamp(0, 1))
+    // The marking of the species on its dome, each of the four as strong as the species says
+    // and none of them a noise of its own: warts are the grain where it peaks; rings follow
+    // the distance from the crown across the cap's own plane; ribs the way round it, fading
+    // into the crown where they would crowd; freckles the fine noise the dome always had.
+    const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2))
+    const across = vec2(bio.y, bio.w).length()
+    const spots = smoothstep(0.16, 0.3, grain).mul(marking.x)
+    const bands = smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7)
+    const ribs = smoothstep(-0.1, 0.9, sin(turns.mul(Math.PI * 2).mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone))
+    const speckle = smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55)
+    const marked = max(max(spots, bands), max(ribs, speckle)).mul(onDome)
+    const paint = mix(mix(stalkPaint, domePaint, step(0.9, zone)), markC, marked)
+    // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
+    // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
+    // shade lighter, where a thin cap lets the sky through.
     const mottle = mx_noise_float(positionLocal.mul(1.3)).mul(0.12).add(1)
     const fibre = mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(onStalk)
     const streak = sin(turns.mul(Math.PI * 2 * 37).add(grain.mul(5))).mul(0.07).mul(onDome).mul(fall(4.4, 5, zone))
-    const speckle = smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(0.2).mul(onDome)
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
-    this.material.colorNode = vec3(mottle.add(fibre).add(streak).add(speckle).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
+    this.material.colorNode = paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -261,9 +322,9 @@ export class Grottos implements System {
     const rimLight = onRim.mul(0.003)
     const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
     const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-    // The light is the gill's own colour, paled and warmed toward ember: a saturated palette
-    // (Mire's lime) lit at full strength reads as a lamp.
-    const hue = attribute('color', 'vec3')
+    // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
+    // at full strength reads as a lamp.
+    const hue = glowC
     const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
     this.material.emissiveNode = ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight))
       .mul(nightVisNode).mul(uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value))))
@@ -306,20 +367,28 @@ export class Grottos implements System {
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data, look = data.settings.look
-    if (look !== this.builtLook) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.builtLook = look }
+    // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
+    if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.builtSeed = data.seed }
     const n = new THREE.Vector3()
     this.sites = buildGrottoLayout(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
-    const style = treatment - 1
     this.footprints = new SceneryOccupancy(data.size)
     if (scenerySpringPhysics.value > 0) this.contacts = new SceneryOccupancy(data.size)
-    for (const site of this.sites) {
+    this.sites.forEach((site, index) => {
+      const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
+      const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
+      const standLook: StandLook = {
+        stem: tone(kind.stem), cap: tone(kind.cap), rim: tone(kind.rim), gill: tone(kind.gill), glow: tone(kind.glow), mark: tone(kind.mark),
+        marking: new THREE.Vector4(m.spots, m.bands, m.ribs, m.speckle),
+        // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
+        pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
+      }
       for (const plant of site.plants) {
-        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
-        this.footprints.register(footprint)
-        this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * GROTTO_HEIGHT, plant })
+        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
+        this.footprints!.register(footprint)
+        this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * kind.tall * GROTTO_HEIGHT, plant })
       }
       // A mesh for every shape at every level of detail, each with room for all its shape's
       // mushrooms. All are made here, with the one material and the same vertex layout, so a
@@ -331,7 +400,7 @@ export class Grottos implements System {
         for (let lod = 0; lod < GROTTO_LODS && room > 0; lod++) {
           const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
           let geometry = this.geometries.get(id)
-          if (!geometry) { geometry = solidGeometry(buildGrottoShroom(style, variant, data.seed, look, lod), true); this.geometries.set(id, geometry) }
+          if (!geometry) { geometry = solidGeometry(buildGrottoShroom(style, variant, data.seed, lod), true); this.geometries.set(id, geometry) }
           const mesh = new THREE.InstancedMesh(geometry, this.material, room)
           // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
           for (let k = 0; k < room; k++) { mesh.setMatrixAt(k, this.hiddenMatrix); mesh.setColorAt(k, this.tint.setRGB(1, 1, 1)) }
@@ -345,25 +414,26 @@ export class Grottos implements System {
           mesh.matrixAutoUpdate = false
           mesh.name = 'grotto-mushrooms'
           mesh.userData.lod = lod
+          mesh.userData.grotto = standLook
           mesh.position.set(site.x, 0, site.z)
           mesh.updateMatrix()
           this.group.add(mesh)
           meshes[variant].push(mesh)
         }
       }
-      this.stands.push({ site, meshes, level: new Int8Array(site.plants.length).fill(-1), x: site.x, z: site.z, shown: false, graphics: -1 })
+      this.stands.push({ site, girth: kind.girth, tall: kind.tall, meshes, level: new Int8Array(site.plants.length).fill(-1), x: site.x, z: site.z, shown: false, graphics: -1 })
       // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
         const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
         if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
-        const radius = GROTTO_BUILD[style].stem * pl.scale * coreShare
-        const halfHeight = GROTTO_HEIGHT * pl.scale * 0.36
+        const radius = GROTTO_BUILD[style].stem * pl.scale * kind.girth * coreShare
+        const halfHeight = GROTTO_HEIGHT * pl.scale * kind.tall * 0.36
         const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
           .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
           .setTranslation(pl.x, pl.y + halfHeight, pl.z)
         this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx: pl.x, wz: pl.z })
       }
-    }
+    })
     this.group.visible = this.stands.length > 0
     markStaticCurveTree(this.group)
     this.update()
@@ -392,13 +462,13 @@ export class Grottos implements System {
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
     const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
-    const style = Math.max(0, Math.min(2, Math.round(worldGrottos.value) - 1))
     for (const { plant: pl } of this.contacts?.candidates(p.x, p.z) ?? []) {
-      if (!this.slots.has(pl) || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * 0.75 + 1) continue
+      const stand = this.slots.get(pl)?.stand
+      if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
       const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
       const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
       const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
-      const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[style].stem * pl.scale, v.x, v.z, dt)
+      const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
       if (!force) continue
       applyContact(body, force)
       const lean = prior ?? newLean()
@@ -422,7 +492,7 @@ export class Grottos implements System {
     const lean = this.lean.get(pl)
     this.q.setFromAxisAngle(this.up, pl.yaw)
     if (lean) this.q.premultiply(this.tilt.setFromEuler(this.angle.set(lean.z, 0, -lean.x)))
-    this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.setScalar(pl.scale))
+    this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.set(pl.scale * s.girth, pl.scale * s.tall, pl.scale * s.girth))
   }
 
   update(): void {
@@ -444,7 +514,7 @@ export class Grottos implements System {
         let want = -1
         if (shown && (pl.scale >= SOLID_SCALE || young++ < youngShown)) {
           // Distance for its size: a mushroom twice as tall holds each level twice as far.
-          const d = c ? Math.hypot(pl.x - s.x + x - c.x, pl.y + GROTTO_HEIGHT * pl.scale * 0.6 - c.y, pl.z - s.z + z - c.z) / (pl.scale * LOD_SCALE[graphics]) : 0
+          const d = c ? Math.hypot(pl.x - s.x + x - c.x, pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, pl.z - s.z + z - c.z) / (pl.scale * LOD_SCALE[graphics]) : 0
           const now = s.level[i] < 0 ? -1 : s.level[i]
           want = d < LOD_REACH[2] ? 3 : d < LOD_REACH[1] ? 2 : d < LOD_REACH[0] ? 1 : 0
           // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
@@ -486,8 +556,10 @@ export class Grottos implements System {
       if (this.contacts) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
-      const shade = 0.82 + 0.3 * pl.tone
-      mesh.setColorAt(slot, this.tint.setRGB(shade, shade * (0.96 + 0.06 * pl.tone), shade))
+      // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
+      // elders deeper and duller. And each a shade of its own.
+      const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
+      mesh.setColorAt(slot, this.tint.setRGB(shade * (1 + 0.05 * young), shade * (1 + 0.02 * young), shade * (1 - 0.08 * young)))
     })
     for (const mesh of s.meshes.flat()) {
       mesh.visible = mesh.count > 0
