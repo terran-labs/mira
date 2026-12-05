@@ -1,3 +1,5 @@
+import { wingScan } from '../../shared/previewParams'
+import { params } from '../../shared/params'
 import * as THREE from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
@@ -104,5 +106,33 @@ it('builds without any network request, with finite geometry, and moves its part
     }
   } finally {
     skin.dispose()
+  }
+})
+
+it('reveals the full flexed wing by uniform on beta and preserves the production stretch', async () => {
+  expect(wingScan.def.default).toBe(0)
+  expect(wingScan.def.betaDefault).toBe(1)
+  const previous = wingScan.value
+  const skin = new MiraBuggySkin()
+  try {
+    await skin.ready
+    const { scanOpen, wings } = skin as unknown as { scanOpen: { value: number }, wings: { mesh: THREE.Mesh }[] }
+    const positions = () => Array.from(wings[0].mesh.geometry.attributes.position.array)
+    params.set(wingScan.def.id, 1)
+    skin.setWings(1, .5, -.5)
+    const full = positions()
+    for (const open of [0, .5, 1, .5, 0]) {
+      skin.setWings(open, .5, -.5)
+      expect(scanOpen.value).toBe(open)
+      expect(positions()).toEqual(full)
+      expect(skin.getWingTip(1, new THREE.Vector3())).toBe(open === 1)
+    }
+    params.set(wingScan.def.id, 0)
+    skin.setWings(.5, 0, 0)
+    expect(scanOpen.value).toBe(1)
+    expect(positions()).not.toEqual(full)
+  } finally {
+    skin.dispose()
+    params.set(wingScan.def.id, previous)
   }
 })
