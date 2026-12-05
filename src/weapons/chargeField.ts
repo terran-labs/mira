@@ -28,7 +28,7 @@
  * as a uniform: a level change builds nothing.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, exp, float, floor, fract, mix, normalize, positionGeometry, positionWorld, sin, smoothstep, uniform, uniformArray, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, cross, exp, float, floor, fract, mix, normalize, positionGeometry, positionWorld, sin, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -94,6 +94,8 @@ export function chargeFieldOf(game: Game): { look: ChargeField; release(): void 
 }
 
 /** One charging vehicle's place in the field. Set it every frame while charging; clear it when not. */
+const ZERO_ORIGIN = { x: 0, y: 0, z: 0 }
+
 export class ChargeSlot {
   private flow = 0
   private last = -1
@@ -106,7 +108,7 @@ export class ChargeSlot {
    * time `time`. A direction with no length, or anything not a number, draws nothing.
    */
   set(origin: { x: number; y: number; z: number }, aim: { x: number; y: number; z: number }, charge: number, time: number): void {
-    const length = Math.hypot(aim.x, aim.y, aim.z)
+    const length = Math.sqrt(aim.x * aim.x + aim.y * aim.y + aim.z * aim.z)
     if (!(charge >= 0) || !(length > 1e-6) || !Number.isFinite(length) || !Number.isFinite(origin.x + origin.y + origin.z) || !Number.isFinite(time)) { this.clear(); return }
     const c = Math.min(1, charge)
     const dt = this.last < 0 ? 0 : Math.min(0.1, Math.max(0, time - this.last))
@@ -114,14 +116,15 @@ export class ChargeSlot {
     // How far the plasma has run: slow as the charge starts, the full rush when it is ready.
     // Kept here and not as time times a rate, so a rising rate never makes the streamers jump.
     this.flow = (this.flow + dt * thunderChargeRush.value * (0.3 + 0.7 * c)) % 4096
-    this.field.write(this.index, origin, aim.x / length, aim.y / length, aim.z / length, c, this.flow)
+    const invLen = 1 / length
+    this.field.write(this.index, origin, aim.x * invLen, aim.y * invLen, aim.z * invLen, c, this.flow)
     this.active = true
     this.field.touch(time)
   }
 
   clear(): void {
     const was = this.active
-    if (was) this.field.write(this.index, { x: 0, y: 0, z: 0 }, 0, 0, -1, -1, 0)
+    if (was) this.field.write(this.index, ZERO_ORIGIN, 0, 0, -1, -1, 0)
     this.active = false
     this.last = -1
     if (was) this.field.sync()
@@ -189,7 +192,7 @@ export class ChargeField {
     const corner: N = positionGeometry
     /** Along the ribbon, 0 at its tail to 1 at its head, and which vertex of it this is. */
     const s: N = corner.y.add(0.5), step: N = floor(s.mul(SEGMENTS).add(0.5))
-    const kind: N = floor(seed.w.add(0.001)), rank: N = fract(seed.w).div(0.9)
+    const kind: N = floor(seed.w.add(0.001)), rank: N = fract(seed.w).mul(1 / 0.9)
     const is = (k: number): N => kind.sub(k).abs().lessThan(0.5)
     const isEmber = is(KIND.ember), isArc = is(KIND.arc), isFocus = is(KIND.focus), isLance = is(KIND.lance), isGlow = is(KIND.glow)
     const charge: N = where.w.clamp(0, 1), on: N = where.w.greaterThanEqual(0).select(float(1), float(0))
@@ -225,7 +228,7 @@ export class ChargeField {
     const start: N = hash(tick.mul(0.377).add(seed.y.mul(91.3))).mul(Math.PI * 2)
     const sweep: N = hash(tick.mul(2.417).add(seed.y.mul(13.9))).sub(0.5).mul(2.6)
     const arc = (k: N): N => {
-      const t: N = k.div(SEGMENTS).clamp(0, 1), knot: N = floor(k.mul(0.5).add(0.25))
+      const t: N = k.mul(1 / SEGMENTS).clamp(0, 1), knot: N = floor(k.mul(0.5).add(0.25))
       const jag: N = sin(t.mul(Math.PI)).mul(0.11)
       const n: N = tick.mul(3.1).add(knot.mul(7.31)).add(seed.y.mul(29))
       return wall(from.add(t.mul(0.26)), start.add(sweep.mul(t)), hash(n).sub(0.5).mul(jag))
@@ -268,41 +271,51 @@ export class ChargeField {
     const lens: N = smoothstep(0.6, 1.7, away)
     const outsideOnly: N = float(1).sub(eye)
     const build: N = charge.mul(charge).mul(0.48).add(0.52)
-    const power: N = varying(shown.mul(build).mul(mix(float(1), sin(this.clock.mul(22)).mul(0.18).add(1), full)).mul(
-      isRound.or(isLance).select(outsideOnly.mul(isLance.select(charge.mul(0.6).add(0.25), float(1))), isArc.select(lens.mul(1.5), ends.mul(lens)))))
-    const vKind: N = varying(kind)
+    const vPower: N = shown.mul(build).mul(mix(float(1), sin(this.clock.mul(22)).mul(0.18).add(1), full)).mul(
+      isRound.or(isLance).select(outsideOnly.mul(isLance.select(charge.mul(0.6).add(0.25), float(1))), isArc.select(lens.mul(1.5), ends.mul(lens))))
     /** A streamer's own flicker, so no two burn alike. */
-    const flicker: N = varying(sin(this.clock.mul(31).add(seed.x.mul(40))).mul(sin(this.clock.mul(19.3).add(seed.z.mul(70)))).mul(0.2).add(0.85))
+    const vFlicker: N = sin(this.clock.mul(31).add(seed.x.mul(40))).mul(sin(this.clock.mul(19.3).add(seed.z.mul(70)))).mul(0.2).add(0.85)
+    // Pack power, kind, flicker, and exposure*glow into one vec4 varying.
+    const vMeta: N = vec4(vPower, kind, vFlicker, hotExposureNode().mul(this.glow)).toVarying('vChargeMeta')
+    const power: N = vMeta.x, vKind: N = vMeta.y, flicker: N = vMeta.z, scaleGlow: N = vMeta.w
 
     // The fragment's place on its quad: across (-1 to 1) and along (0 at the tail to 1 at the head).
+    // Branch on fRound so ribbon pixels skip 3 round exp()s and round pixels skip ribbon sin/pow/exp()s.
     const x: N = corner.x.mul(2), h: N = corner.y.add(0.5)
-    const fEmber: N = vKind.sub(KIND.ember).abs().lessThan(0.5), fArc: N = vKind.sub(KIND.arc).abs().lessThan(0.5)
-    const fLance: N = vKind.sub(KIND.lance).abs().lessThan(0.5), fRound: N = vKind.greaterThan(4.5).or(vKind.sub(KIND.focus).abs().lessThan(0.5))
-    const fFocus: N = vKind.sub(KIND.focus).abs().lessThan(0.5)
-    // A ribbon: a hot thread down the middle and a soft glow about it, both tapering to the tail.
-    // An ember is round; an arc and the lance keep their width and fade at both ends.
-    const taper: N = fArc.or(fLance).select(sin(h.mul(Math.PI)).max(0).pow(0.6), fEmber.select(float(1).sub(sq(h.mul(2).sub(1))).max(0), h.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, h)))))
-    const thin: N = fArc.or(fLance).or(fEmber).select(float(1), mix(float(0.45), float(1), h))
-    const d2: N = fEmber.select(x.mul(x).add(sq(h.mul(2).sub(1))), x.mul(x))
-    const thread: N = exp(d2.negate().div(thin.mul(thin).mul(fArc.select(float(0.05), float(0.03)))))
-    const halo: N = exp(d2.negate().div(thin.mul(thin).mul(0.22))).mul(sq(float(1).sub(d2.min(1))))
-    // The focus and the glow: a pinpoint, a bright heart and a wide soft halo, gone by the quad's edge.
-    const r2: N = x.mul(x).add(sq(h.mul(2).sub(1)))
-    const edge: N = sq(float(1).sub(r2.min(1)))
-    const pin: N = exp(r2.negate().div(0.004)), heart: N = exp(r2.negate().div(0.035)), bloom: N = exp(r2.negate().div(0.2)).mul(edge)
-
-    // Hot white where it is densest, the charge's own red about it, a deep ember red at the tails.
-    const white = vec3(6.5, 5.2, 4.2), plasma = vec3(2.9, 0.2, 0.09), ember = vec3(1.5, 0.09, 0.02), spark = vec3(5.6, 3.3, 3.9)
-    const ribbonLight: N = fArc.select(spark.mul(thread).add(plasma.mul(halo.mul(0.5))),
-      fLance.select(plasma.mul(halo.mul(0.5)).add(mix(plasma, white, 0.5).mul(thread.mul(0.5))),
-        mix(ember, plasma, h).mul(halo.mul(fEmber.select(float(0.9), float(0.85)))).add(mix(plasma.mul(1.6), white, h.mul(h)).mul(thread)))).mul(taper)
-    const roundLight: N = white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55)))
-    const light: N = fRound.select(roundLight, ribbonLight.mul(flicker))
+    const light: N = Fn(([xv, hv, kv, flk]: [N, N, N, N]) => {
+      const out = vec3(0, 0, 0).toVar()
+      const white = vec3(6.5, 5.2, 4.2), plasma = vec3(2.9, 0.2, 0.09), ember = vec3(1.5, 0.09, 0.02), spark = vec3(5.6, 3.3, 3.9)
+      const fRound: N = kv.greaterThan(4.5).or(kv.sub(KIND.focus).abs().lessThan(0.5))
+      If(fRound, () => {
+        const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5)
+        const hm: N = hv.mul(2).sub(1)
+        const r2: N = xv.mul(xv).add(hm.mul(hm))
+        const edge: N = sq(float(1).sub(r2.min(1)))
+        const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
+        out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
+      }).Else(() => {
+        const fEmber: N = kv.sub(KIND.ember).abs().lessThan(0.5), fArc: N = kv.sub(KIND.arc).abs().lessThan(0.5)
+        const fLance: N = kv.sub(KIND.lance).abs().lessThan(0.5)
+        const hm: N = hv.mul(2).sub(1), hm2: N = hm.mul(hm)
+        const taper: N = fArc.or(fLance).select(sin(hv.mul(Math.PI)).max(0).pow(0.6), fEmber.select(float(1).sub(hm2).max(0), hv.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, hv)))))
+        const thin: N = fArc.or(fLance).or(fEmber).select(float(1), mix(float(0.45), float(1), hv))
+        const x2: N = xv.mul(xv)
+        const d2: N = fEmber.select(x2.add(hm2), x2)
+        const negD2InvThin2: N = d2.negate().mul(float(1).div(thin.mul(thin)))
+        const thread: N = exp(negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03))))
+        const halo: N = exp(negD2InvThin2.mul(1 / 0.22)).mul(sq(float(1).sub(d2.min(1))))
+        const ribbonLight: N = fArc.select(spark.mul(thread).add(plasma.mul(halo.mul(0.5))),
+          fLance.select(plasma.mul(halo.mul(0.5)).add(mix(plasma, white, 0.5).mul(thread.mul(0.5))),
+            mix(ember, plasma, hv).mul(halo.mul(fEmber.select(float(0.9), float(0.85)))).add(mix(plasma.mul(1.6), white, hv.mul(hv)).mul(thread)))).mul(taper)
+        out.assign(ribbonLight.mul(flk))
+      })
+      return out
+    })(x, h, vKind, flicker)
 
     const material = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'thunder charge beyond water' : 'thunder charge', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
       m.positionNode = positionNode
-      m.colorNode = light.mul(hotExposureNode()).mul(this.glow)
+      m.colorNode = light.mul(scaleGlow)
       m.opacityNode = power.mul(waterHalfWeight(positionWorld, half))
       m.fog = false
       return m
@@ -362,7 +375,11 @@ export class ChargeField {
   }
 
   /** How many vehicles' charges are drawn now. */
-  get active(): number { return this.slots.filter(s => s?.active).length }
+  get active(): number {
+    let n = 0
+    for (let i = 0; i < CHARGE_SLOTS; i++) if (this.slots[i]?.active) n++
+    return n
+  }
 
   private disposed = false
   /** Safe to call twice: the game disposes its systems, and so does the last gear to let go of the field. */

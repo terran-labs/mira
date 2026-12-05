@@ -1612,7 +1612,7 @@ interface PatchDetail {
 
 /** Transform the radial XZ offset into a forward sweep with its lateral component intact. */
 export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): void {
-  const speed = Math.hypot(vx, vz)
+  const speed = Math.sqrt(vx * vx + vz * vz)
   const strength = Math.min(1, speed)
   const x = speed > 0 ? vx / speed : 0, z = speed > 0 ? vz / speed : 0
   // Remove the along-travel part of the radial push and replace it with forward motion.
@@ -1798,11 +1798,12 @@ export class SeabedLife implements System {
         const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
         const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
         If(hDistSq.lessThan(64.0), () => {
-          const hDist = hDistSq.sqrt()
+          const invHDist = inverseSqrt(max(hDistSq, 0.0625))
+          const hDist = hDistSq.mul(invHDist)
           const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
           const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
           const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-          const radial = vec2(dx, dz).mul(float(1).div(max(hDist, 0.25)))
+          const radial = vec2(dx, dz).mul(invHDist)
           const sweep = travel.mul(vec3(radial, 1)).xy
           out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
         })
@@ -2095,8 +2096,8 @@ export class SeabedLife implements System {
         const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
         const distSq = levelSq.add(awayY.mul(awayY)).toVar()
         If(distSq.lessThan(49.0), () => {
-          const level = levelSq.sqrt()
-          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).div(max(level, 0.3))
+          const invLevel = inverseSqrt(max(levelSq, 0.09))
+          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel)
           out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
         })
       })
