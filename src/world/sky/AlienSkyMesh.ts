@@ -34,6 +34,7 @@ import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } f
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
 import { atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
+import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
@@ -263,6 +264,8 @@ export class AlienSkyMesh extends Mesh {
   readonly auroraColorB = uniform(new Vector3(0.42, 0.24, 0.96))
   /** The three quiet treatments (sky.auroraStyle 1 to 3, aurora.ts). style 0 draws the curtains below. */
   readonly aurora = createAuroraUniforms()
+  /** The aurora in the ionosphere's shell (sky.ionosphereAurora, ionoNodes.ts). With its steps above 0 it is drawn in place of the two above. */
+  readonly iono = createIonoUniforms()
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
   /** Weather-controlled rare comet probability (weather.cometFrequency). */
@@ -644,10 +647,21 @@ export class AlienSkyMesh extends Mesh {
       const auroraStr = this.auroraStrength as N
       const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
       const auroraStyle = this.aurora.style as N
-      If(skyNeed.and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+      // In the ionosphere's shell (sky.ionosphereAurora): light a ray gathers through a shell round
+      // the planet, in place of both dome treatments below. The stretch in front of the shell's
+      // hollow is added after the clouds and the haze, which lie under it.
+      const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
+      const dome = ionoOn.not()
+      const auroraFront = vec3(0.0).toVar() as N
+      If(skyNeed.and(ionoOn).and((this.iono.shell.w as N).greaterThan(0.001)), () => {
+        const auroraBack = vec3(0.0).toVar() as N
+        ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
+        texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
+      })
+      If(skyNeed.and(dome).and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
         texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
       })
-      If(skyNeed.and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+      If(skyNeed.and(dome).and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
         const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
           const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
@@ -787,6 +801,9 @@ export class AlienSkyMesh extends Mesh {
         const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
         texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
       })
+
+      // The ionosphere's near stretch: above the clouds and the haze band, so over them.
+      texColor.addAssign(auroraFront)
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.

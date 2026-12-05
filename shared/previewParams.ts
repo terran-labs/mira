@@ -47,6 +47,27 @@ export const skyAuroraStyle = defineParam<number>({
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
 })
 
+/**
+ * Issue 345. The aurora as light in a shell of the planet's upper air (src/world/sky/ionosphere.ts)
+ * that a jet can climb into, through and above, in place of curtains painted on the sky's dome.
+ * Read only with sky.planetaryAtmo on; 0 is the dome's auroras as shipped. A world setting:
+ * everyone in a room flies through the same curtains.
+ */
+export const skyIonosphereAurora = defineParam<number>({
+  id: 'sky.ionosphereAurora', label: 'Aurora in the ionosphere (fly into, through and above it)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** The shell's lower edge above the ground, metres: the curtains' hem, above the cloud layer. */
+export const skyIonosphereBase = defineParam<number>({
+  id: 'sky.ionosphereBase', label: 'Ionosphere base (m)', group: 'Sky', scope: 'world',
+  default: 450, min: 200, max: 2000, step: 10,
+})
+/** The shell's top above the ground, metres: where the tallest rays end. */
+export const skyIonosphereTop = defineParam<number>({
+  id: 'sky.ionosphereTop', label: 'Ionosphere top (m)', group: 'Sky', scope: 'world',
+  default: 830, min: 300, max: 4000, step: 10,
+})
+
 export const auroraFrequency = defineParam<number>({
   id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
   group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,

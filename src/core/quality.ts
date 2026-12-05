@@ -155,6 +155,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Steps a sky pixel takes through the planet's air (src/world/sky/planetaryAtmo.ts), read
   // only with sky.planetaryAtmo on. The sky covers the screen, so weak levels take few.
   'sky.atmoRaySteps': [4, 4, 6, 8, 10, 12],
+  // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
+  // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
+  // an aurora. Minimal and Low keep the dome's auroras.
+  'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],

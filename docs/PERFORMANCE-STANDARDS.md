@@ -108,12 +108,15 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.underwaterFocus` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocusScale` | 0.25 | 0.25 | 0.25 | 0.25 | 0.5 | 0.5 |
 | `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
+| `sky.ionoLayers` | 0 | 0 | 4 | 6 | 8 | 8 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
 | `post.contact` | 0 | 0 | 0 | 0 | default | default |
 | `post.bloom` | 0 | 0 | 0 | default | default | default |
 | `post.temporal` | false | false | false | false | true | true |
 | `post.gi` | 0 | 0 | 0 | 0 | 0 | default |
 <!-- /generated:presets -->
+
+The ionosphere aurora (`sky.ionoLayers`, beta preview `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
 Underwater focus uses the channel default from High upward. The beta enables it and production keeps it opt-in. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 

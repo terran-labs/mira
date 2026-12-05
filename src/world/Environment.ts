@@ -27,7 +27,9 @@ import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { surfaceSky } from './sky/ephemeris'
 import { currentPlanet } from './planets'
-import { lobbyCelestial, skyPlanetaryAtmo } from '../../shared/previewParams'
+import { lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyPlanetaryAtmo } from '../../shared/previewParams'
+import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
+import { writeIonoUniforms } from './sky/ionoNodes'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
@@ -402,9 +404,22 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
   // The quiet aurora treatments: how far tonight's has come out (0..1), and its light now.
   let auroraOut = 0, auroraLit = 0, curtainSeconds = 0
+  // The aurora in the ionosphere's shell (sky.ionosphereAurora): its state, and its own clock.
+  const iono = createIonoState()
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
   const terrainLookParam = params.get('terrain.look')
+  // The pole side of the sky, by hemisphere alone: near the equator the season would
+  // otherwise flip it from one day to the next. It turns over about twenty seconds when
+  // the camera crosses the equator, and holds within a few degrees of it.
+  const turnPole = (dt: number) => {
+    const latitude = surfaceObserver.latitude
+    if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
+    sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
+    const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
+    poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+    sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+  }
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
@@ -494,6 +509,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
     const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value)
     sky.aurora.style.value = aurora.style
+    // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
+    const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
+    // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
+    if (ionoOn && aurora.style === 0) turnPole(dt)
     if (aurora.style > 0) {
       const dayLength = effectiveDayLength()
       const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value / 24 : 0
@@ -507,15 +526,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         // Its own clock, kept under an hour so the shader's noise keeps its precision.
         sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
         sky.aurora.seed.value = auroraSeed(worldSeed.value)
-        // The pole side of the sky, by hemisphere alone: near the equator the season would
-        // otherwise flip it from one day to the next. It turns over about twenty seconds when
-        // the camera crosses the equator, and holds within a few degrees of it.
-        const latitude = surfaceObserver.latitude
-        if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
-        sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
-        const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
-        poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
-        sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+        turnPole(dt)
       }
     } else {
       auroraOut = 0
@@ -523,6 +534,16 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.aurora.gate.value = rareSkyEnvelope(curtainSeconds, AURORA_CYCLE_SECONDS, auroraFrequency.value, 91.7, 1.23)
       auroraLit = sky.auroraStrength.value * sky.aurora.gate.value
     }
+    // The same aurora, the same night and the same strength, placed in the shell.
+    let ionoDepth = 0
+    if (ionoOn) {
+      iono.clock = (iono.clock + dt * skyAuroraSpeed.value) % 3600
+      const pole = sky.aurora.pole.value
+      updateIonoState(iono, aurora.style, aurora.drawn ? auroraLit : 0, skyAuroraHeight.value, P.skyIonoLayers.value,
+        atmo.shape.radius, skyIonosphereBase.value, skyIonosphereTop.value, pole.x, pole.y, auroraSeed(worldSeed.value), camera.x, camera.z, atmoLive.altitude)
+      ionoDepth = ionoInside(atmoLive.altitude, iono)
+    }
+    writeIonoUniforms(sky.iono, iono, ionoOn)
     sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
     sky.position.copy(game.camera.position)
 
@@ -573,7 +594,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const fill = lowSunGrade(sun[1]) * LOW_SUN_FILL * amb
     // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
-    const glow = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
+    // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
+    const glow = auroraLit * AURORA_SKYLIGHT * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth), ga = sky.auroraColorA.value
     hemi.color.setRGB(
       z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
       THREE.LinearSRGBColorSpace,
