@@ -182,9 +182,18 @@ const HORIZONTAL_MID = Math.sqrt(1 - 0.35 ** 2)
 const midDirScratch: Vec3 = [0, 0.35, 0]
 const midRgbScratch: RGB = [0, 0, 0]
 
+const RAD_TO_HOURS = 12 / Math.PI
+const RAD_TO_DEG = 180 / Math.PI
+const EIGHT_INV_PI = 8 / Math.PI
+const INV_24 = 1 / 24
+const INV_255 = 1 / 255
+
 function capRGB(c: RGB, max: number): RGB {
   const m = Math.max(c[0], c[1], c[2])
-  if (m > max) for (let i = 0; i < 3; i++) c[i] *= max / m
+  if (m > max) {
+    const scale = max / m
+    c[0] *= scale; c[1] *= scale; c[2] *= scale
+  }
   return c
 }
 
@@ -408,7 +417,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const iono = createIonoState()
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
-  const terrainLookParam = params.get('terrain.look')
+  let terrainLookParam = params.get('terrain.look')
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -417,7 +426,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
     sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
     const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
-    poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+    poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt * 0.05)) : want
     sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
   }
   const update = (dt: number) => {
@@ -426,13 +435,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const now = dayNow()
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
-    hour = wrapHour(currentHour(now) + surfaceObserver.longitude * 12 / Math.PI)
+    hour = wrapHour(currentHour(now) + surfaceObserver.longitude * RAD_TO_HOURS)
     const celestial = lobbyCelestial.value > 0
     sky.celestialEnabled.value = Number(celestial)
     let brightest = 0
     let moonDirection: typeof sun | undefined
     if (celestial) {
-      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun)
+      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun)
       for (let i = 0; i < sky.bodies.length; i++) {
         const slot = sky.bodies[i]
         const body = bodies[i]
@@ -440,12 +449,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         const bd = body.direction, bl = body.light
         slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
         slot.light.value.set(bl[0], bl[1], bl[2])
-        slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255, Number(body.parent))
+        slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, Number(body.parent))
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
       }
     } else {
-      sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
+      sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
     }
     sunDirection.set(sun[0], sun[1], sun[2])
     if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
@@ -469,7 +478,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.steps = atmo.steps
       // The sun's strength is one number for the whole sky; the disc keeps Preetham's own units.
       const sunlight = atmoSunlight(sun[1], atmo.shape, altitude)
-      atmoLive.sunScale = atmo.sunScale * Math.pow(sunlight, ATMO_POWER)
+      atmoLive.sunScale = atmo.sunScale * (ATMO_POWER === 1.5 ? sunlight * Math.sqrt(sunlight) : Math.pow(sunlight, ATMO_POWER))
       atmoLive.discE = atmoDiscE(sun[1], atmo.shape, altitude)
       atmoLive.planetAir = atmo.air
       atmoLive.limb = limbSine(atmo.shape.radius, altitude)
@@ -489,20 +498,25 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     glowTint(sp, rgb)
     sky.glowTint.value.set(rgb[0], rgb[1], rgb[2])
     const night = nightAmount(sun[1])
+    const moon = moonAmount(sun[1])
     nightTint(sp, tint)
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(tint[0] * diffuse, tint[1] * diffuse, tint[2] * diffuse)
-    const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL
+    const twAmt = twilightAmount(sun[1])
+    const tw = twAmt * TWILIGHT_LEVEL
     twilightTint(sp, tint)
     sky.twilightColor.value.set(tint[0] * tw, tint[1] * tw, tint[2] * tw)
+    cloudSky.twilight[0] = tint[0]; cloudSky.twilight[1] = tint[1]; cloudSky.twilight[2] = tint[2]
     sky.starSize.value = P.skyStarSize.value
-    const airVis = Math.min(1, Math.max(0, atmosphereValue()))
+    const air = Math.max(0, atmosphereValue())
+    const airVis = air > 1 ? 1 : air
     sky.starBrightness.value = night * P.skyStars.value
     sky.starCellRadius.value = 0.24 - 0.12 * airVis
     sky.starTwinkle.value = P.skyStarTwinkle.value * airVis
-    const nightVis = Math.max(night, Math.min(1, twilightAmount(sun[1]) * 0.55))
+    const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
-    const lookIdx = Math.round(Number((terrainLookParam ?? params.get('terrain.look'))?.value ?? 2))
+    if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
+    const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
     sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
     sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
@@ -515,11 +529,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (ionoOn && aurora.style === 0) turnPole(dt)
     if (aurora.style > 0) {
       const dayLength = effectiveDayLength()
-      const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value / 24 : 0
+      const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
       const out = aurora.drawn && auroraTonight(worldSeed.value, nightNumber(days), auroraFrequency.value) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
-      auroraOut += (out - auroraOut) * Math.min(1, dt / 10)
-      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
+      auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
+      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         sky.aurora.height.value = skyAuroraHeight.value
@@ -548,7 +562,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.position.copy(game.camera.position)
 
     // Direct light: the sun until it stops lighting the sky, then the moon opposite it.
-    const moon = moonAmount(sun[1])
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0
     const starlight = vacuumStarlight + skyFill
@@ -592,7 +605,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const z = sanitizeRGB(hc.zenith, 50)
     const m = sanitizeRGB(hc.mean, 50)
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
-    const fill = lowSunGrade(sun[1]) * LOW_SUN_FILL * amb
+    const low = lowSunGrade(sun[1])
+    const fill = low * LOW_SUN_FILL * amb
     // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
     const glow = auroraLit * AURORA_SKYLIGHT * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth), ga = sky.auroraColorA.value
@@ -615,7 +629,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value
-    twilightTint(sp, cloudSky.twilight)
     const towardSan = sanitizeRGB(hc.toward, 50)
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
@@ -625,7 +638,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // darken the whole scene.
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
-    const sideRaw = hc.side, low = lowSunGrade(sun[1]), glowShare = low * SUNWARD_ADAPT
+    const sideRaw = hc.side, glowShare = low * SUNWARD_ADAPT
     for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * vacuumStarlight))
@@ -668,12 +681,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     fogState.side.set(s[0], s[1], s[2])
     fogState.towardDelta.set(t[0] - s[0], t[1] - s[1], t[2] - s[2])
     fogState.awayDelta.set(a[0] - s[0], a[1] - s[1], a[2] - s[2])
-    const hl = Math.hypot(sun[0], sun[2])
-    if (hl > 1e-6) fogState.sunXZ.set(sun[0] / hl, sun[2] / hl)
+    const hl = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
+    if (hl > 1e-6) { const invHl = 1 / hl; fogState.sunXZ.set(sun[0] * invHl, sun[2] * invHl) }
 
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
-    const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, atmosphereValue()), aer = aerialDensityNow()
+    const hz = sky.haze, h = hazeNow(skyHazeState), aer = aerialDensityNow()
     const bearing = fogState.sunXZ
     midDirScratch[0] = -bearing.y * HORIZONTAL_MID
     midDirScratch[2] = bearing.x * HORIZONTAL_MID
@@ -693,8 +706,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     hz.aerialHeight.value = aerialH
     hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
     hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
-    hz.curvedK.value = h.height * invR * (8 / Math.PI)
-    hz.aerialCurvedK.value = aerialH * invR * (8 / Math.PI)
+    hz.curvedK.value = h.height * invR * EIGHT_INV_PI
+    hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
     // The uniform fog thins with the air too, as it does on the land (fog.ts).
     hz.uniformDensity.value = fogState.density * air * (planetary ? airAt(game.camera.position.y, atmo.shape) : 1)
     hz.camAbove.value = camAbove

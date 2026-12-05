@@ -118,8 +118,9 @@ export class WeatherWind {
     const last = this.last, v = this.velocity
     const dt = last.t < 0 ? 0 : now - last.t
     if (dt > 0) {
-      const rx = (position.x - last.x) / dt, ry = (position.y - last.y) / dt, rz = (position.z - last.z) / dt
-      if (Math.hypot(rx, ry, rz) < MAX_CAMERA_SPEED) {
+      const invDt = 1 / dt
+      const rx = (position.x - last.x) * invDt, ry = (position.y - last.y) * invDt, rz = (position.z - last.z) * invDt
+      if (rx * rx + ry * ry + rz * rz < MAX_CAMERA_SPEED * MAX_CAMERA_SPEED) {
         const k = Math.min(1, dt / CAMERA_SMOOTH)
         v.x += (rx - v.x) * k; v.y += (ry - v.y) * k; v.z += (rz - v.z) * k
       }
@@ -130,7 +131,7 @@ export class WeatherWind {
     addThermalWindAtListener(position, w)
     const rel = this.rel
     rel.x = w.x - v.x * OWN_MOTION; rel.y = w.y - v.y * OWN_MOTION; rel.z = w.z - v.z * OWN_MOTION
-    this.airspeed = Math.hypot(rel.x, rel.y, rel.z)
+    this.airspeed = Math.sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z)
     const air = atmoLive.on ? atmoLive.air : atmosphereValue()
     const voice = windVoice(this.airspeed, air, this.voiceScratch)
     // Camera right: (1, 0, 0) rotated by the camera's quaternion.
@@ -146,7 +147,7 @@ export class WeatherWind {
     if (!(Math.abs(voice.whistleLevel - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
     const panTarget = windPan(rel, this.right)
     if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
-    return unit(Math.hypot(w.x, w.z) / FULL_STRENGTH) * unit(air)
+    return unit(Math.sqrt(w.x * w.x + w.z * w.z) / FULL_STRENGTH) * unit(air)
   }
 
   /** Stop and release every node. */
