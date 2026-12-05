@@ -27,7 +27,7 @@ import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles' | 'controls'
+export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -59,6 +59,8 @@ export interface HelpState {
   /** Touch: the jet's first-use list is still to be seen on this device. */
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
+  readonly nearPad?: boolean
+  readonly tipsDisabled?: boolean
   readonly toFly?: boolean
 }
 
@@ -75,9 +77,9 @@ export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight
 /** The jet's thumb buttons (TouchControls: THR +, THR −, MODE), for its first-use list on touch. The
  * stick has its own first-run hint ("Drag on the left to fly", TouchControls). */
 export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
-  { caps: ['THR +', 'THR −'], hover: 'Up / down', flight: 'Thrust / idle' },
-  { caps: ['Stick ↓'], hover: 'Pull up in flight', flight: 'Pull up' },
-  { caps: ['MODE'], hover: 'Hover / fly', flight: 'Hover / fly' },
+  { caps: ['THR +', 'THR −'], hover: 'Up / down', flight: 'Tap twice: full / zero throttle' },
+  { caps: ['Stick ↓'], hover: '', flight: 'Pull up in flight' },
+  { caps: ['MODE'], hover: 'Switch to fly', flight: 'Switch to hover' },
 ]
 
 /**
@@ -86,20 +88,22 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
  */
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
-  if (!s.kind) return out
+  if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: ['Esc'], text: 'Unlock controls' })
+  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? [] : ['V'], text: 'Switch vehicle', action: 'vehicles' })
+  if (!s.kind || s.tipsDisabled) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
-  if (jet && (s.locked || (s.touch && !s.jetIntro))) {
-    out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? ['THR +', 'THR −'] : ['E', 'Q'], text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' },
-      { id: 'jet.pitch', kind: 'keys', priority: 11, caps: s.touch ? ['Stick ↓'] : ['↓', 'S'], text: 'Pull up in flight' },
-      { id: 'jet.mode', kind: 'keys', priority: 12, caps: [s.touch ? 'MODE' : 'Space'], text: 'Hover / fly', action: 'flight' })
+  if (jet && (s.touch ? !s.jetIntro : s.locked)) {
+    out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? ['THR +', 'THR −'] : ['E', 'Q'], text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' })
+    if (s.flight) out.push({ id: 'jet.pitch', kind: 'keys', priority: 11, caps: s.touch ? ['Stick ↓'] : ['↓', 'S'], text: 'Pull up in flight' })
+    out.push({ id: 'jet.mode', kind: 'keys', priority: 12, caps: [s.touch ? 'MODE' : 'Space'], text: s.flight ? 'Switch to hover' : 'Switch to fly', action: 'flight' })
   }
   if (jet && !s.touch && !s.locked) JET_KEYS.forEach((row, i) => out.push({ id: `jet.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode] }))
-  if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
+  if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => row[mode] && out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
   if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: [s.touch ? 'THR +' : UP], text: 'Hold to lift off' })
   // A key names nothing by itself, so its words say what it is; a thumb button already does.
   // Owner, 30 November 2026: a slow jet hovering near the ground gets "Space to fly", styled and
   // placed as the Zorb prompt is.
-  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'To fly', action: 'flight' })
+  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'Switch to fly', action: 'flight' })
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })

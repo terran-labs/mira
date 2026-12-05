@@ -2063,8 +2063,8 @@ export class Shell implements System {
     }
     const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
     if (this.element.querySelector('.play-help-dialog[open]')) { event.stopImmediatePropagation(); return }
-    if (!(event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) && this.playing && !this.menuVisible && !event.repeat && (event.key === '?' || (event.code === 'KeyV' && !this.touch.available && this.nearVehiclePad()))) {
-      event.preventDefault(); event.stopImmediatePropagation(); this.openHelpDialog(event.code === 'KeyV'); return
+    if (!(event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) && this.playing && !this.menuVisible && !event.repeat && event.code === 'KeyV' && !this.touch.available && this.nearVehiclePad()) {
+      event.preventDefault(); event.stopImmediatePropagation(); this.openVehicleSwitcher(); return
     }
     if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
@@ -3435,24 +3435,21 @@ export class Shell implements System {
    */
   private updateContextHelp(dt: number): void {
     const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
-    const locked = !touch && this.element.classList.contains('is-focus')
+    const locked = document.pointerLockElement === this.game.canvas
     if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
     }
     const on = this.playing && !!vehicle
     // The control tips, when a player turns them on, already teach the jet's buttons.
     const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
-    const entries = on && !disableContextTips.value ? helpEntries({
-      kind: vehicle!.kind, touch, locked, zorbed: Boolean(vehicle!.zorbed), flight: this.game.input.state.special,
-      canFlip: Boolean(vehicle!.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
+    const entries = helpEntries({
+      kind: on ? vehicle.kind : null, touch, locked, zorbed: Boolean(vehicle?.zorbed), flight: this.game.input.state.special,
+      nearPad: on && !this.menuVisible && this.nearVehiclePad(), tipsDisabled: disableContextTips.value,
+      canFlip: Boolean(vehicle?.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
       // Slow (under 8 m/s) and within 12 m of the ground in hover mode: Space to fly.
       toFly: this.telemetry.speed < 8 && this.telemetry.altitude < 12,
       jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
-    }) : []
-    if (on && !this.menuVisible) {
-      if (this.nearVehiclePad()) entries.push({ id: 'vehicles', kind: 'keys', priority: 30, caps: touch ? [] : ['V'], text: 'Switch vehicle', action: 'vehicles' })
-      if (touch) entries.push({ id: 'controls', kind: 'keys', priority: 31, caps: ['?'], text: 'Controls', action: 'controls' })
-    }
+    })
     this.help.update(entries, touch || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
@@ -3462,32 +3459,30 @@ export class Shell implements System {
     return Math.hypot(wrapDelta(this.self.x, pad.x, this.ground.size), wrapDelta(this.self.z, pad.z, this.ground.size), this.telemetry.altitude) < 35
   }
 
-  private openHelpDialog(vehicles: boolean): void {
+  private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog'
-    const title = vehicles ? 'Vehicle Switcher' : 'Controls'
+    const title = 'Vehicle Switcher'
     dialog.setAttribute('aria-label', title)
     dialog.innerHTML = `<header data-scroll-header-rule><strong>${title}</strong><button type="button" aria-label="Close">Close</button></header><section data-scroll-header-body></section>`
     const body = dialog.querySelector('section')!
     dialog.querySelector('button')!.onclick = () => dialog.close()
-    if (vehicles) {
-      body.textContent = 'Press V near the pad. You can also switch vehicles in the Game card’s vehicle row.'
-      for (const vehicle of PLAY_VEHICLES) {
-        const button = document.createElement('button')
-        button.textContent = vehicle.label
-        button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
-        body.append(button)
-      }
-    } else renderHelp(body, this.activeVehicleKind, this.touch.available, false, this.hasSeveralGear)
+    body.textContent = 'Press V near the pad. You can also switch vehicles in the Game card’s vehicle row.'
+    for (const vehicle of PLAY_VEHICLES) {
+      const button = document.createElement('button')
+      button.textContent = vehicle.label
+      button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
+      body.append(button)
+    }
     dialog.onclose = () => dialog.remove()
     this.element.append(dialog)
     dialog.showModal()
   }
 
   private helpAction(action: HelpAction): void {
-    if (action === 'vehicles' || action === 'controls') { this.openHelpDialog(action === 'vehicles'); return }
+    if (action === 'vehicles') { this.openVehicleSwitcher(); return }
     if (action === 'dismiss') { this.jetIntro.done(); return }
     if (action === 'flight') this.game.input.pressSpecial()
     else if (action === 'zorb') this.game.input.toggleZorb()

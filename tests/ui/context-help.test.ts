@@ -10,22 +10,38 @@ const ids = (s: Partial<HelpState>) => helpEntries({ ...base, ...s }).map(e => e
 describe('contextual help', () => {
   it('lists the jet keys when free and keeps the flight controls when locked', () => {
     expect(ids({})).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3'])
-    expect(ids({ locked: true })).toEqual(['jet.throttle', 'jet.pitch', 'jet.mode'])
+    expect(ids({ locked: true })).toEqual(['jet.throttle', 'jet.mode', 'unlock'])
     expect(helpEntries({ ...base, flight: true })[0].text).toBe('Thrust / idle, tap twice to hold')
     expect(ids({ kind: 'buggy' })).toEqual([])
     expect(ids({ zorbed: true })).toEqual([])
   })
+  it.each(['buggy', 'hovercraft', 'tank', 'zorb', 'jet'])('keeps Escape last for a locked %s even with tips off', kind => {
+    for (const touch of [false, true]) {
+      const state = { kind, touch, nearPad: true, tipsDisabled: true }
+      expect(ids({ ...state, locked: true })).toEqual(['vehicles', 'unlock'])
+      expect(ids(state)).toEqual(['vehicles'])
+    }
+  })
+  it.each([[false, false], [true, false], [true, true]])('names the next mode and flight controls for touch=%s intro=%s', (touch, jetIntro) => {
+    const state = { ...base, touch, jetIntro, locked: !touch }
+    const hover = helpEntries(state)
+    expect(hover.map(row => row.text)).toContain('Switch to fly')
+    expect(hover.map(row => row.text)).not.toContain('Pull up in flight')
+    const flight = helpEntries({ ...state, flight: true })
+    expect(flight.map(row => row.text)).toEqual(expect.arrayContaining(['Tap twice: full / zero throttle', 'Pull up in flight', 'Switch to hover']))
+    expect(flight.find(row => row.text === 'Pull up in flight')?.caps).toEqual(touch ? ['Stick ↓'] : ['↓', 'S'])
+  })
   it('keeps prompts whatever the cursor does, below the keys, in one order', () => {
     const all = { kind: 'jet', sunk: 'zorb', canFlip: true, liftOff: true } as const
-    expect(ids({ ...all, locked: true })).toEqual(['jet.throttle', 'jet.pitch', 'jet.mode', 'liftoff', 'zorb', 'flip'])
+    expect(ids({ ...all, locked: true })).toEqual(['jet.throttle', 'jet.mode', 'liftoff', 'zorb', 'flip', 'unlock'])
     // Free, the column's own Flip row offers it; the keys come first.
     expect(ids(all)).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3', 'liftoff', 'zorb'])
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['X'], kind: 'prompt', action: 'zorb' })
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'wings', locked: true })[0].caps).toEqual(['Space'])
   })
   it('names thumb buttons on touch, from the first takeoff onward', () => {
-    expect(ids({ touch: true })).toEqual(['jet.throttle', 'jet.pitch', 'jet.mode'])
-    expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'Stick ↓', 'MODE'])
+    expect(ids({ touch: true })).toEqual(['jet.throttle', 'jet.mode'])
+    expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'MODE'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
   })
 })
@@ -35,7 +51,7 @@ describe('Space to fly', () => {
   const base = { kind: 'jet', touch: false, locked: true, zorbed: false, flight: false, canFlip: false, sunk: null, liftOff: false, jetIntro: false } as const
   it('shows for a slow hovering jet near the ground, as an actionable prompt', () => {
     const row = helpEntries({ ...base, toFly: true }).find(e => e.id === 'fly')
-    expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space']); expect(row?.action).toBe('flight')
+    expect(row?.text).toBe('Switch to fly'); expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space']); expect(row?.action).toBe('flight')
   })
   it('does not show in flight, sunk, during touch jet intro, or for other vehicles', () => {
     expect(helpEntries({ ...base, toFly: true, flight: true }).some(e => e.id === 'fly')).toBe(false)
