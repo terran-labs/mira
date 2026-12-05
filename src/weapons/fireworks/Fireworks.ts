@@ -34,6 +34,7 @@ import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../vehicles/effects/sprites'
 import { vehicleNightAmount } from '../../vehicles/skins/nightReadability'
 import { fireworkShape, type FireworkShape } from '../thunderRules'
+import { fireworkHalo, thunderPlasmaLook } from '../thunderParams'
 import { nearLens } from '../impact/nearLens'
 
 export const MAX_BURSTS = 6
@@ -160,12 +161,12 @@ export class Fireworks {
       this.glow.build(this.level)
       return
     }
-    this.stars = new SparkBatch(MAX_BURSTS * (PER_BURST[this.starLevel] + GLITTER[this.starLevel]), 'thunder fireworks')
+    this.stars = new SparkBatch(MAX_BURSTS * (PER_BURST[this.starLevel] + GLITTER[this.starLevel]), 'thunder fireworks', false, true)
     this.stars.clock.value = this.clock
     // Long streaks for fast stars, and their own colour rather than an impact spark's white-hot.
     this.stars.maxLength.value = 14; this.stars.heat.value = 0.15
     this.game.scene.add(this.stars.mesh)
-    this.dayStars = new SparkBatch(MAX_BURSTS * PER_BURST[this.starLevel], 'thunder fireworks by day', true)
+    this.dayStars = new SparkBatch(MAX_BURSTS * PER_BURST[this.starLevel], 'thunder fireworks by day', true, true)
     this.dayStars.maxLength.value = 14; this.dayStars.clock.value = this.clock
     this.game.scene.add(this.dayStars.mesh)
     this.flash = new ParticleBatch(MAX_BURSTS * 2, flashSprite, true, 1)
@@ -368,7 +369,11 @@ export class Fireworks {
     // At night the stars glow brighter (the scene's exposure dims hot colours there) and draw a
     // little wider, so they bloom.
     this.stars.glow.value = 1 + 1.4 * (1 - day)
-    this.stars.minWidth.value = fireworkWidth.value * (1 + 0.5 * (1 - day))
+    // The plasma look (thunder.plasmaLook): each star's quad is its halo, fx.fireworks.halo times
+    // the width of the bright core inside it; a phone draws a tighter halo, where fill is what costs.
+    const look = thunderPlasmaLook.value ? 1 : 0
+    this.stars.look.value = this.dayStars.look.value = look
+    this.stars.minWidth.value = fireworkWidth.value * (1 + 0.5 * (1 - day)) * (look ? Math.max(1, fireworkHalo.value * (this.narrow ? 0.75 : 1)) : 1)
     this.dayStars.opacity.value = 1.8 * day; this.dayStars.mesh.visible = day > 0.02
     this.dayStars.clock.value = this.stars.clock.value = this.flash.clock.value = this.smoke.clock.value = this.clock
     // Smoke shows by day and fades out at night, when the stars carry the burst alone.

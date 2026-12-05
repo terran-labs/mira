@@ -103,6 +103,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
+| `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |

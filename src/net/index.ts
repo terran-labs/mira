@@ -58,6 +58,8 @@ import { GearRack } from '../weapons/Gear'
 import { Bungee } from '../weapons/bungee/Bungee'
 import { Yoink } from '../weapons/yoink/Yoink'
 import { BigRed } from '../weapons/BigRed'
+import { RemoteCharges } from '../weapons/remoteCharges'
+import { ChargeAimReporter } from '../../shared/chargeAim'
 import { Pesters } from '../weapons/pester/Pesters'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
 import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
@@ -327,6 +329,13 @@ export class NetClient implements System {
   readonly bungee: Bungee
   readonly yoink: Yoink
   readonly bigRed: BigRed
+  /** Other vehicles' Plasma Thunder charges, drawn along their aim from what the room relays. */
+  readonly remoteCharges: RemoteCharges
+  /** When to tell the room our own charge and aim, and each bot's we simulate (shared/chargeAim.ts). */
+  private readonly chargeAim = new ChargeAimReporter()
+  private readonly botChargeAim = new Map<number, ChargeAimReporter>()
+  /** The room relays charge aims (its welcome says so); an older room is told nothing. */
+  private roomChargeAim = false
   readonly pesters: Pesters
   /** Remote players and remote bots, by id. */
   readonly remotes = new Map<number, RemotePlayer>()
@@ -608,6 +617,7 @@ export class NetClient implements System {
       cue: (name, at) => this.gearCue(name, at),
       fire: (d) => this.fire(d, undefined, 'red'),
     })
+    this.remoteCharges = new RemoteCharges(game, { vehicleOf: (id) => this.vehicleOf(id) })
     this.pesters = new Pesters(game, {
       self: () => this.id,
       bodyOf: (id) => this.vehicleOf(id)?.body,
@@ -931,6 +941,7 @@ export class NetClient implements System {
       if (scope !== 'swap' || !this.bungee.attached) this.bungee.letGo('released')
       this.yoink.drop()
       this.bigRed.reset()
+      this.reportCharges()
       return
     }
     this.lasers.reset()
@@ -940,6 +951,40 @@ export class NetClient implements System {
     this.bigRed.reset()
     this.pesters.reset()
     for (const controller of this.botGear.values()) controller.reset()
+    // Tell the room each charge just dropped has ended, then forget the others': a new world.
+    this.reportCharges()
+    this.remoteCharges.reset()
+  }
+
+  /**
+   * Tell the room our Plasma Thunder charge and where it is aimed, and the same for each bot we
+   * simulate, so everyone else draws the funnel along that aim. A few small messages a second
+   * while something is charging, none otherwise; bots at half the pace, since their messages
+   * share this connection's budget with ours.
+   */
+  private reportCharges(): void {
+    if (!this.connected || !this.roomChargeAim) {
+      this.chargeAim.reset()
+      this.botChargeAim.clear()
+      return
+    }
+    const now = this.ctx.game.time
+    const aim = this.bigRed.aim
+    const mine = this.chargeAim.step(now, this.bigRed.charge, [aim.x, aim.y, aim.z])
+    if (mine !== null) this.send({ type: 'charge', c: mine })
+    if (!this.isHost) { this.botChargeAim.clear(); return }
+    for (const [bot, controller] of this.botGear) {
+      let reporter = this.botChargeAim.get(bot)
+      if (!reporter) {
+        if (controller.red.charge < 0) continue
+        this.botChargeAim.set(bot, reporter = new ChargeAimReporter(0.3))
+      }
+      const a = controller.red.aim
+      const c = reporter.step(now, controller.red.charge, [a.x, a.y, a.z])
+      if (c !== null) this.send({ type: 'charge', bot, c })
+    }
+    // A bot whose gear is gone mid charge says nothing more; the others stop drawing it on their own.
+    for (const bot of this.botChargeAim.keys()) if (!this.botGear.has(bot)) this.botChargeAim.delete(bot)
   }
 
   /**
@@ -1163,6 +1208,8 @@ export class NetClient implements System {
     if (this.wasDriving && !driving) this.resetGear()
     this.wasDriving = driving
     for (const controller of this.botGear.values()) controller.update(dt)
+    this.reportCharges()
+    this.remoteCharges.update(dt)
     this.updateRemoteTints(dt)
     const frameAt = performance.now()
     // After a long task the browser often renders before it delivers the queued messages, so
@@ -1313,6 +1360,7 @@ export class NetClient implements System {
     this.bots?.setPlayerCount?.(1)
     for (const controller of this.botGear.values()) controller.dispose()
     this.botGear.clear()
+    this.remoteCharges.dispose()
     this.conn.close()
     this.heartbeat.stop()
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
@@ -2265,6 +2313,9 @@ export class NetClient implements System {
         this.welcomedAt = performance.now()
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
+        this.roomChargeAim = msg.chargeAim === true
+        this.chargeAim.reset()
+        this.botChargeAim.clear()
         this.localAfterFull = false
         // From here the room says who hosts (see updateBotRole).
         this.hostThroughDrop = false
@@ -2404,7 +2455,13 @@ export class NetClient implements System {
           else this.lasers.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
           const [x, y, z] = msg.shot.o
           this.ctx.audio?.play('laserShot', { x, y, z })
+          // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.
+          if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
+        break
+      case 'charge':
+        // Our own bots' charges are drawn by their own gear here.
+        if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
         break
       case 'cord':
         if (this.players.has(msg.from)) (this.botGear.get(msg.from)?.bungee ?? this.bungee).applyRemote(msg.from, msg.cord, this.clock.now() - msg.t)
