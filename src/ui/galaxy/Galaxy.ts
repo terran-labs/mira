@@ -9,6 +9,7 @@
  * lobby graphics it draws at most thirty times a second, stops in a hidden tab, and gives
  * its WebGL context back when disabled.
  */
+import { readGamepads } from '../../../shared/gamepad'
 import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
@@ -1309,7 +1310,14 @@ export class Galaxy {
     // animation callbacks: left for the next frame, the cleared (black) canvas is what the
     // screen shows for one frame. So the new size is drawn now. On an iPhone this fires each time
     // the address bar shows or hides; it was a black flash in the lobby, 22 November 2026.
-    this.resizeObserver = new ResizeObserver(() => { if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) } }); this.resizeObserver.observe(host)
+    this.resizeObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (rect && rect.width > 0 && rect.height > 0) {
+        this.hostWidth = Math.round(rect.width)
+        this.hostHeight = Math.round(rect.height)
+      }
+      if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) }
+    }); this.resizeObserver.observe(host)
     document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
   }
   /** False when WebGL 2 is not available: the caller keeps the ordinary lobby. */
@@ -1803,9 +1811,10 @@ export class Galaxy {
   /** Sizes the canvas to the host; true when its size changed (which clears it). */
   private resize(): boolean {
     if (!this.gl) return false
-    // The host size, read here (a resize) and kept: the loop read clientWidth up to eight times a
-    // frame, and each read after a label write forced a layout (Shell, layoutGalaxyCaptions).
-    this.hostWidth = this.host.clientWidth; this.hostHeight = this.host.clientHeight
+    // Reuse ResizeObserver dimensions so ladder/policy resizes inside loop() never force layout.
+    if (this.hostWidth <= 1 || this.hostHeight <= 1) {
+      this.hostWidth = this.host.clientWidth; this.hostHeight = this.host.clientHeight
+    }
     // Graphics level, thermal cap, and ladder scale: whole steps, applied with the redraw so no blank frame shows.
     const policy = this.options.quality?.()
     const cap = policy?.ratioCap ?? 1.5
@@ -2534,7 +2543,7 @@ export class Galaxy {
     if (move) { event.preventDefault(); this.orbit(...move) }
   }
   private controller(seconds: number): void {
-    const pad = navigator.getGamepads?.().find(p => p?.connected && p.mapping === 'standard')
+    const pad = readGamepads().find(p => p?.connected && p.mapping === 'standard')
     if (!pad) { this.padButtons = []; return }
     const buttons = pad.buttons.map(button => button.pressed)
     const pressed = (index: number) => buttons[index] && !this.padButtons[index]

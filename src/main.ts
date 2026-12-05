@@ -316,6 +316,7 @@ async function main(): Promise<void> {
   const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, _hold, vehicle) => audio.materialize(cue, position, vehicle) }), 'Vehicle materialization')
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
+  game.isPreEntry = () => !shell.hasEnteredWorld
   bots.setArrivalGate(() => shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
   bots.setArrivalEffect(materialize)
   game.add(warmZorbShields(game), 'Zorb shields')

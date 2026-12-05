@@ -82,6 +82,7 @@ const SETTLE_STEPS = 50, MEASURE_STEPS = 300, WEAVE = 0.35, WEAVE_PERIOD_STEPS =
 const P = (id, v) => `S.params.set(${JSON.stringify(id)}, ${JSON.stringify(v)})`
 const RESTORE = id => `S.params.set(${JSON.stringify(id)}, window.__base[${JSON.stringify(id)}])`
 const param = (id, off) => ({ off: P(id, off), on: RESTORE(id), ids: [id] })
+const multi = pairs => ({ off: pairs.map(([id, v]) => P(id, v)).join('; '), on: pairs.map(([id]) => RESTORE(id)).join('; '), ids: pairs.map(([id]) => id) })
 /** A parameter promoted to its own default (the value the higher levels use), and back. */
 const promote = id => ({ off: `S.params.set(${JSON.stringify(id)}, S.params.get(${JSON.stringify(id)}).def.default)`, on: RESTORE(id), ids: [id] })
 export const FEATURES = {
@@ -100,6 +101,15 @@ export const FEATURES = {
   '+ao': promote('post.ao'), '+contact': promote('post.contact'), '+groundPools': promote('light.groundPools'), '+bloom': promote('post.bloom'),
   '+heat': promote('post.heat'), '+clouds': promote('post.clouds'), '+flare': promote('post.flare'), '+motionBlur': promote('post.motionBlur'),
   '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
+  // Modern AA, TAAU, sharpening, and volumetric cloud presets (within-load paired A/B toggles).
+  '+msaa': multi([['post.taauPreset', false], ['post.aaMode', 0], ['post.taauScale', 1], ['post.sharpen', 0], ['post.cloudScale', 0.5], ['post.cloudSteps', 24]]),
+  '+taau100': multi([['post.aaMode', 3], ['post.taauScale', 1], ['post.sharpen', 0]]),
+  '+taau75': multi([['post.aaMode', 3], ['post.taauScale', 0.75], ['post.sharpen', 0.45]]),
+  '+taau65': multi([['post.aaMode', 3], ['post.taauScale', 0.65], ['post.sharpen', 0.5]]),
+  '+taauMrt75': multi([['post.aaMode', 1], ['post.taauScale', 0.75], ['post.sharpen', 0.45]]),
+  '+edgeAA': multi([['post.aaMode', 2], ['post.taauScale', 1], ['post.sharpen', 0.25]]),
+  '+cloudsLite': multi([['post.cloudScale', 0.35], ['post.cloudSteps', 16]]),
+  '+taau75Clouds': multi([['post.aaMode', 3], ['post.taauScale', 0.75], ['post.sharpen', 0.45], ['post.cloudScale', 0.35], ['post.cloudSteps', 16]]),
   // Pixel ratio, set straight on the renderer and put back.
   '+dpr1.25': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.25)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
   '+dpr1.5': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.5)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
@@ -127,6 +137,7 @@ function rigInstall(scene) {
   S.params.set('daydream.seconds', 0)
   S.params.set('sun.dayLength', 0); S.params.set('sun.timeOfDay', scene.timeOfDay)
   S.params.set('bots.keepCount', true); S.params.set('bots.count', scene.bots)
+  S.params.set('gfx.frameCap', 0); S.params.set('gfx.thermalGuard', false)
   q.setAuto(false)
   q.manualChange = (_level, apply) => apply()
   const rig = window.__rig = { frames: [], gpu: null, pending: false, recording: false }
@@ -303,7 +314,7 @@ async function open(arm) {
     // Intent extras (--webview-extras "--ez sustained true") only reach a fresh process, so the app
     // is stopped first when any are given; otherwise the running instance is reused.
     if (webviewExtras.length) { adb('shell', 'am', 'force-stop', webviewPackage); await sleep(1000) }
-    adb('shell', 'am', 'start', '-n', `${webviewPackage}/.MainActivity`, '--es', 'url', 'about:blank', '-f', '0x20000', ...webviewExtras); await sleep(3000)
+    adb('shell', 'am', 'start', '-n', `${webviewPackage}/cc.mira.app.MainActivity`, '--es', 'url', 'about:blank', '-f', '0x20000', ...webviewExtras); await sleep(3000)
     const pid = adb('shell', 'pidof', webviewPackage).trim().split(/\s+/)[0]
     if (!pid) throw new Error(`${webviewPackage} is not running; build and install tools/android-webview first`)
     adb('forward', 'tcp:9334', `localabstract:webview_devtools_remote_${pid}`); port = 9334

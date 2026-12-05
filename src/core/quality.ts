@@ -153,9 +153,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
+  // On beta, Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
+  // (0.35x / 16 steps) while Ultra and Cinematic stay at native 1.0x and full 0.5x / 24 steps.
+  'post.taauScale': [D, D, D, D, 1, 1],
   'post.ao': off4,
   'post.contact': off4,
   'post.clouds': highOn,
+  'post.cloudScale': [D, D, D, D, 0.5, 0.5],
+  'post.cloudSteps': [D, D, D, D, 24, 24],
   'post.flare': highOn,
   'post.motionBlur': highOn,
   'post.gi': [0, 0, 0, 0, 0, D],

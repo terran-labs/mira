@@ -10,6 +10,7 @@
  * It does nothing in the lobby or a menu (input is suspended there), in a hidden tab, or for
  * a vehicle no pilot can drive yet.
  */
+import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import { emptyInput } from '../core/Input'
@@ -182,8 +183,7 @@ export class Daydream implements System {
   }
 
   private gamepadBusy(): boolean {
-    if (typeof navigator === 'undefined' || !navigator.getGamepads) return false
-    for (const pad of navigator.getGamepads()) {
+    for (const pad of readGamepads()) {
       if (!pad?.connected) continue
       if (pad.axes.some(a => Math.abs(a) > 0.25) || pad.buttons.some(b => b.pressed || b.value > 0.25)) return true
     }

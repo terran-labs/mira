@@ -54,6 +54,7 @@ const rendererDraws = new WeakMap<CoveredBackend, ConfirmedDraws>()
 export class CoveredPipelines {
   private readonly pending: Promise<void>[] = []
   needsConfirmation = false
+  get pendingCount(): number { return this.pending.length }
   private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws) {}
 
   static forRenderer(renderer: WebGPURenderer, scene: object): CoveredPipelines | null {
