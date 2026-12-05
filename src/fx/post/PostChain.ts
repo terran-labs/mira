@@ -544,7 +544,13 @@ export class PostChain {
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     const b = this.built!
     if (b.aoNode) { b.aoNode.radius.value = P.postAORadius.value; b.aoNode.scale.value = P.postAO.value * fade }
-    if (b.giNode) { b.giNode.radius.value = P.postGIRadius.value; b.giNode.giIntensity.value = P.postGI.value * fade }
+    if (b.giNode) {
+      b.giNode.radius.value = P.postGIRadius.value
+      b.giNode.giIntensity.value = P.postGI.value * fade
+      // SSGINode already computes hemisphere AO in the same raymarch pass; drive its aoIntensity
+      // directly instead of running a duplicate GTAONode pass on Cinematic.
+      b.giNode.aoIntensity.value = P.postAO.value * fade
+    }
     // Contact shadows march toward the sun with no surface bias, so a low sun grazing the
     // ground makes the ground shadow itself (noise, then scanlines). Fade them in with the
     // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
@@ -1050,10 +1056,10 @@ export class PostChain {
       disposables.push(prePass as never)
     }
     const normals: N = prePass?.getTextureNode(giOn ? 'normal' : 'output')
-    if (aoOn) {
+    if (aoOn && !giOn) {
       aoNode = ao(prePass!.getTextureNode('depth'), normals, camera)
       aoNode.resolutionScale = 0.5
-      aoNode.samples.value = giOn ? 10 : 8
+      aoNode.samples.value = 8
       disposables.push(aoNode)
       scenePass.contextNode = builtinAOContext(aoNode.getTextureNode().sample(screenUV).r)
     }
@@ -1062,6 +1068,8 @@ export class PostChain {
       giNode = ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
       // Fixed sampling and a depth/normal-aware spatial filter work without temporal
       // history. Only visible surfaces contribute; the existing sky/ground fill remains.
+      // SSGINode also outputs AO in the same half-res raymarch pass, so reuse giNode.getAONode()
+      // instead of paying for a separate GTAONode pass.
       giNode.useTemporalFiltering = false
       giNode.resolutionScale = 0.5
       giNode.sliceCount.value = 2
@@ -1070,7 +1078,7 @@ export class PostChain {
       filter.radius.value = 3
       const filtered: N = rtt(filter, null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType })
       disposables.push(giNode, filter, filtered)
-      const occlusion: N = aoNode ? aoNode.getTextureNode().sample(screenUV).r : float(1)
+      const occlusion: N = aoOn ? giNode.getAONode().sample(screenUV).r : float(1)
       scenePass.contextNode = builtinGIContext(occlusion, filtered.sample(screenUV).rgb)
     }
     if (light) {
@@ -1510,7 +1518,8 @@ export class PostChain {
     const glass = this.glass && this.preparesGlass() && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables) : undefined
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
-    if (debug === 1 && aoNode) out = vec4(vec3(aoNode.getTextureNode().sample(uv()).r), 1)
+    const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giNode && aoOn ? giNode.getAONode() : null)
+    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoDebugTex.sample(uv()).r), 1)
     if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)

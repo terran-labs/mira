@@ -19,7 +19,7 @@
  * `sunburstPatternCpu` is the same maths in plain numbers, for the mean and for tests.
  */
 import { Vector3 } from 'three/webgpu'
-import { acos, clamp, dot, exp, float, floor, fract, length, max, mix, pow, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, acos, clamp, dot, exp, float, floor, fract, length, max, mix, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -96,9 +96,13 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N
   for (let o = 0; o < octaves; o++) {
     const k = OCTAVES[o]
     const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase.mul(1.7)))
-    sum = sum.add(pow(noise(p), k.power).mul(k.weight))
+    const n = noise(p).toVar()
+    const n2 = n.mul(n)
+    const powered = k.power === 2 ? n2 : k.power === 3 ? n2.mul(n) : n2.mul(n2)
+    sum = sum.add(powered.mul(k.weight))
   }
-  const cubed = pow(sum, SUNBURST_GAMMA)
+  const s = sum.toVar()
+  const cubed = s.mul(s).mul(s).toVar()
   return cubed.div(cubed.div(SUNBURST_CEILING).add(1)).div(SUNBURST_MEAN[octaves])
 }
 
@@ -141,11 +145,19 @@ export const BURST_CORE = 0.012
  * the sun, so open sky keeps its brightness on average.
  */
 export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
-  const around = vec2(dot(ray, b.across), dot(ray, b.up))
-  const angle = acos(clamp(dot(ray, b.sun), -1, 1))
-  const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
-  const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate()))
-  return burst.sub(1).mul(b.contrast).mul(reach)
+  const compute = Fn(([r]: [N]) => {
+    const angle = acos(clamp(dot(r, b.sun), -1, 1))
+    const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
+    const out = float(0).toVar()
+    // Skip all 24 3D hashes inside the sun core, on the far hemisphere, or when contrast is zero.
+    If(reach.greaterThan(0.001).and(b.contrast.greaterThan(0.001)), () => {
+      const around = vec2(dot(r, b.across), dot(r, b.up))
+      const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
+      out.assign(burst.sub(1).mul(b.contrast).mul(reach))
+    })
+    return out
+  })
+  return compute(ray)
 }
 
 /** Fresh burst uniforms. */

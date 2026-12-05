@@ -17,7 +17,7 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Fn, If, abs, float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS } from './seaWaves'
 import { cameraInWaterNode } from './daylight'
@@ -104,19 +104,28 @@ export function beyondSurfaceNode(world: N, level?: N): N {
   return compute(world)
 }
 
+/** Dynamic upper bound on |swellHeightNode| + soft surface transition band (CONE_WATERLINE_SOFT = 0.75 m). */
+const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGroup).onRenderUpdate(() => {
+  let sum = 0
+  const comps = liquidWaves(SEA).components
+  for (let i = 0; i < comps.length; i++) sum += Math.abs(comps[i].amplitude)
+  return sum + 1.0
+})
+
 /** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
 function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => void): void {
   const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
   If(active.greaterThan(0.5), () => {
-    const xz = vec2(pos.x, pos.z)
+    const baseLevel = level !== undefined ? select(managed, waterSplitLevelNode, level) : waterSplitLevelNode
     const waveOffset = float(0).toVar()
     const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
-    If(wantSwell.greaterThan(0.5), () => {
-      waveOffset.assign(swellHeightNode(xz))
+    // Skip the 10-sine swell evaluation whenever pos.y is strictly outside max swell + soft band:
+    // both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
+    If(wantSwell.greaterThan(0.5).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
+      waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z)))
     })
-    const managedSurf = waterSplitLevelNode.add(waveOffset)
-    body(level !== undefined ? select(managed, managedSurf, level.add(waveOffset)) : managedSurf)
+    body(baseLevel.add(waveOffset))
   })
 }
 
