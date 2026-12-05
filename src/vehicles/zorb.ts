@@ -1165,7 +1165,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const b = sweep(abs(dir.y), 1)
         const aDir: N = abs(dir)
         const n2: N = aDir.mul(aDir)
-        const n4: N = n2.mul(n2), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
+        const n4: N = n2.mul(n2), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z)))
         const cell: N = dir.mul(detail.mul(MORPH_CELLS))
         const wall = float(0).toVar()
         If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })

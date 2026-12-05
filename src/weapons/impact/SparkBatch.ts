@@ -21,7 +21,7 @@
  * that (1), so the look is a switch and never a rebuild.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, mix, normalize, positionGeometry, sin, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
@@ -133,11 +133,13 @@ export class SparkBatch {
     const centre: N = o.add(travel).sub(n.mul(under.mul(rebound)))
     const v: N = v0.mul(keep).add(fall.mul(t))
     const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
-    const speed: N = vel.length()
-    const along: N = speed.greaterThan(1e-3).select(vel.mul(float(1).div(speed.max(1e-3))), vec3(0, 1, 0))
+    const velSq: N = dot(vel, vel)
+    const invSpeed: N = inverseSqrt(max(velSq, 1e-6))
+    const speed: N = velSq.mul(invSpeed)
+    const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0))
     const toCam: N = cameraPosition.sub(centre)
     const away: N = toCam.length()
-    const side: N = normalize(cross(along, toCam.mul(float(1).div(away.max(1e-4)))))
+    const side: N = normalize(cross(along, toCam))
     const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive)
     const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
     const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive)

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -131,14 +131,18 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const centre = a.xyz, size = a.w, velocity = b.xyz
   const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
   const mist = kind.greaterThan(.5).and(kind.lessThan(1.5)), wisp = kind.greaterThan(1.5)
-  const toCamera = cameraPosition.sub(centre), distance = toCamera.length(), view = toCamera.mul(float(1).div(distance.max(1e-4)))
+  const toCamera = cameraPosition.sub(centre)
+  const toCamSq = max(dot(toCamera, toCamera), 1e-8), invDist = inverseSqrt(toCamSq)
+  const distance = toCamSq.mul(invDist), view = toCamera.mul(invDist)
   // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
   // so distant spray adds up to a haze instead of vanishing or turning into chalk.
-  const radius = size.max(distance.mul(.0014)), cover = size.div(radius)
+  const radius = size.max(distance.mul(.0014))
+  const invRad = float(1).div(radius.max(1e-4)), cover = size.mul(invRad)
   const across = velocity.sub(view.mul(dot(velocity, view)))
-  const speed = across.length()
-  const axis = select(speed.greaterThan(.05), across.mul(float(1).div(speed.max(1e-4))), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0))))
-  const side = normalize(cross(axis, view))
+  const speedSq = dot(across, across)
+  const invSpeed = inverseSqrt(max(speedSq, 1e-8)), speed = speedSq.mul(invSpeed)
+  const axis = select(speedSq.greaterThan(.0025), across.mul(invSpeed), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0))))
+  const side = cross(axis, view)
   // Proportional motion blur so drops read as crisp spray beads and droplets, never glass needles.
   const maxHalf = select(wisp, radius.mul(1.85), radius.mul(2.4))
   const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf))
@@ -151,7 +155,6 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vCover = vGeom.y, vDist = vGeom.w
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
   const vRQ = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayRQ')
-  const invRad = float(1).div(radius.max(1e-4))
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3)
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
   const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
