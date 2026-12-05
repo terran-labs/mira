@@ -1744,9 +1744,12 @@ export class GroundCover implements System {
         const dx = x - cam.x, dz = z - cam.z
         const d2 = dx * dx + dz * dz
         if (d2 > 8100) continue
-        const clearance = Math.max(0, o.position.y - this.sampler.heightAt(x, z))
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
+        // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
+        const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
+        const needsClearance = !isTracked || (d2 <= (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2 && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
+        const clearance = needsClearance ? Math.max(0, o.position.y - this.sampler.heightAt(x, z)) : 0
         const ground = touch ? this.footprint(o, touch, clearance, prints, d2, dt) : 'wash'
         if (ground === 'printed') prints++
         if (ground !== 'wash') continue
