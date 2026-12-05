@@ -101,3 +101,8 @@ export const zorbAnchor = defineParam<number>({
   id: 'zorb.anchor', label: 'Ground brake response (1/s)', group: 'Zorb', scope: 'world',
   default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
 })
+
+export const fireflyGlades = defineParam<number>({
+  id: 'terrain.fireflyGlades', label: 'Firefly swarm glades', group: 'Terrain', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

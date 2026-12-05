@@ -71,6 +71,8 @@ export function applyFireflyParams(): void {
 
 /** How far a fly at the centre of a scare is moved, as a share of the scare's radius. */
 export const SCARE_PUSH = 0.3
+/** Height above the grass where a passing vehicle starts and finishes losing its influence. */
+export const GLADE_SCARE_HEIGHT = { full: 1, calm: 2.5 } as const
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
@@ -107,7 +109,10 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
       const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
       const flyAt = vec2(wx, wz).mul(f.wander)
-      const flyUp = f.height.mul(h1.mul(0.9).add(0.35)).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
+      // The spare lean component holds a glade fly’s cruising height in slider units.
+      const clustered = float(param.w.greaterThan(0))
+      const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
+      const flyUp = f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
 
       // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
       const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
@@ -120,11 +125,14 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
       // at the edge, gently enough that flies never cross over one another even where a vehicle's
       // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
+      const calm = mix(float(1), float(1).sub(smoothstep(GLADE_SCARE_HEIGHT.full, GLADE_SCARE_HEIGHT.calm, up)).mul(0.65), clustered)
+      const radiusScale = mix(float(1), float(0.72), clustered)
       let fear: Node = float(0), push: Node = vec2(0, 0)
       for (const s of f.scare) {
         const d = at.sub(vec2(s.x, s.y))
         const len = d.length()
-        const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
+        const radius = s.z.mul(radiusScale)
+        const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
         push = push.add(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
         fear = fear.max(w)
       }

@@ -72,3 +72,5 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - **Geometry-matched structure glows:** Particle glows and aura fields must belong to the geometry of their host structure. For example, giant underwater rings carry a soft dancing interior aura filling the ring opening rather than a vertical bar slicing across them; reserve vertical light columns strictly for vertical structures such as obelisks and spires.
 - **Zorb lattice bloom** (owner, 4 December 2026, #226). Give the vertical scan time to read. The shell starts opening as the wings start folding and starts closing as the wings unfold.
 - **Mandatory FX preview gate:** Any lava surface look, flame/ember rework, vehicle transition morph, or major atmospheric FX shader change requires **3 distinct visual previews** published via `publish_preview` (`variantSet`) for owner selection before merging to `main`.
+
+On 5 December 2026 the owner asked for dark stretches between distinct Alpine and Archipelago firefly swarms. Flies range from grass to canopy height. Low flies part gently beside a passing vehicle while those overhead keep drifting. Preserve the volcanic embers.
