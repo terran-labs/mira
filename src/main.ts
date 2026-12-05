@@ -76,7 +76,10 @@ import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
 
+import { consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
+
 async function main(): Promise<void> {
+  const showUpdates = consumeUpdateReload()
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
@@ -723,6 +726,7 @@ async function main(): Promise<void> {
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
   shell.setLobbyAddress(lobbyAddress)
   game.start()
+  if (showUpdates) openUpdatesWhenReady(shell)
 }
 
 main().catch((err) => {
