@@ -252,9 +252,6 @@ export class Jet extends Vehicle {
     hoverMode: true, zorbed: false, gearContact: false, deployed: false, size: 1,
     position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, terrain: null as unknown as Terrain,
   }
-  private applyLocalTorque(x: number, y: number, z: number, q: THREE.Quaternion): void {
-    this.body.addTorque(this.torqueScratch.copy(unityTorque(x, y, z)).applyQuaternion(q), true)
-  }
   /**
    * Stick deflection the moving parts show (ring surfaces, petals, boom collars): pitch, roll,
    * yaw. Smoothed per frame from the input, which remote and bot jets carry too.
@@ -429,13 +426,16 @@ export class Jet extends Vehicle {
       if(!submerged)input.z=Math.max(0,input.z)
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
       const catchLift = jetRepulsors.value * this.catchRemaining / jetCatchDuration.value
-      this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
+      const hoverScale = input.z * 2 * weight
+      let fx = up.x * hoverScale, fy = up.y * hoverScale, fz = up.z * hoverScale
       if (catchLift > 0 && up.y > 0) {
         const cushion = clamp(.08 * weight - velocity.y * mass * 2, 0, weight)
-        this.body.addForce(this.vBuf5.set(0, cushion * catchLift * up.y, 0), true)
+        fy += cushion * catchLift * up.y
       }
-      this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
-      this.applyLocalTorque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4,q)
+      this.body.addForce(this.vBuf5.set(fx, fy, fz), true)
+      const righting = hoverRightingTorque(up, mass, RIGHTING_SCRATCH)
+      const steerWorld = this.torqueScratch.copy(unityTorque(input.y * mass * 4, clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value, -input.x * mass * 4)).applyQuaternion(q)
+      this.body.addTorque(steerWorld.add(righting), true)
       const hoverAir=Math.max(0,atmosphereValue())
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
       angularDrag=this.input.brakes?10:2
@@ -444,7 +444,7 @@ export class Jet extends Vehicle {
       // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)
       // scales it, so lift, drag and control surfaces scale with air density across thin and dense worlds.
       const air=Math.max(0,atmosphereValue())
-      this.atmosDensity=(position.y<15240?lerp(1.225,.18756,position.y/15240):lerp(.18756,.017102,position.y/30480))*air
+      this.atmosDensity=(position.y<15240?lerp(1.225,.18756,position.y*(1/15240)):lerp(.18756,.017102,position.y*(1/30480)))*air
       const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
       const aoa=speed>1e-8?local.y/speed:0
       this.stallFactor=speed<effStall?lerp(1,0,((speed-effStall*.8)/effStall)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
@@ -458,26 +458,59 @@ export class Jet extends Vehicle {
       const throttle=this.input.brakes?0:clamp(input.z,0,1)
       const thrust=this.vBuf5.set(0,0,-1).applyQuaternion(thrustRotation).applyQuaternion(q).multiplyScalar(throttle*jetFlightThrust.value*weight*.99)
       const nozzle=this.vBuf6.copy(this.nozzlePosition).applyQuaternion(q).add(position)
-      this.body.addForceAtPoint(thrust,nozzle,true)
+      const com=this.body.worldCom()
+      let sumFx=thrust.x,sumFy=thrust.y,sumFz=thrust.z
+      const nrx=nozzle.x-com.x,nry=nozzle.y-com.y,nrz=nozzle.z-com.z
+      let sumTx=nry*thrust.z-nrz*thrust.y,sumTy=nrz*thrust.x-nrx*thrust.z,sumTz=nrx*thrust.y-nry*thrust.x
       // Control surfaces need air; reaction thrusters take over as it thins, so the jet still
       // pitches and rolls in a vacuum. They are off at full atmosphere: Earthlike flight is unchanged.
       // The original reversed the control surfaces when moving backwards (locvel.z > 0 ? 1 : -1);
       // with the jet flying tail-first that turned every input around. They act one way only.
       const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
-      this.applyLocalTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority,q)
+      const steerLocal=unityTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
+      let localTx=steerLocal.x,localTy=steerLocal.y,localTz=steerLocal.z
       const angVelLocal=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
-      this.vectorPitch(q,angVelLocal,throttle,mass)
-      this.stabilise(local,speed,effStall,airAuthority,angVelLocal,input.x,mass,weight,velocity,up,q,submerged?0:throttle)
+      const stick=this.smoothed.y
+      if(stick!==0&&throttle>0&&jetVectorPitch.value>0){
+        const rate=angVelLocal.x*-Math.sign(stick)
+        const fade=clamp(1-rate/(jetVectorMaxRate.value*Math.PI/180),0,1)
+        localTx+=-stick*jetVectorPitch.value*mass*throttle*fade
+      }
+      const stab=this.computeStabilityTorque(local,speed,effStall,airAuthority,angVelLocal,q,mass,this.torqueOut)
+      // Coordinated turn: A and D also yaw the way they roll (rollInput > 0 rolls right).
+      localTx+=stab.x
+      localTy+=stab.y-input.x*mass*jetSteer.value*.2*jetTurnYaw.value*airAuthority
+      localTz+=stab.z
+      const worldT=this.torqueScratch.set(localTx,localTy,localTz).applyQuaternion(q)
+      sumTx+=worldT.x;sumTy+=worldT.y;sumTz+=worldT.z
+      // Handover: below flying speed (forward airspeed against jet.handover x stall speed) hover
+      // lift carries the weight, vertical speed is damped and the jet is held level, fading out as
+      // the wings take over.
+      const effThrottle=submerged?0:throttle
+      if(jetHandover.value>0){
+        const forward=Math.max(0,-local.z)
+        const k=clamp(1-forward/(jetStall.value*jetHandover.value),0,1)*clamp(effThrottle*2,0,1)
+        if(k>0){
+          const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
+          sumFy+=k*(weight-velocity.y*mass*1.5*hold)
+          const hr=hoverRightingTorque(up,mass,RIGHTING_SCRATCH)
+          const kh=k*hold
+          sumTx+=hr.x*kh;sumTy+=hr.y*kh;sumTz+=hr.z*kh
+        }
+      }
       if(this.stallFactor<1){
         // VhiclJet.cs 180 has an asymmetric negative-AoA clamp; preserve it for the port.
         const coefficient=aoa>0?-Math.min(.3,aoa):Math.max(-.3,-aoa)
-        this.body.addForce(this.vBuf5.copy(up).multiplyScalar(jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)),true)
+        const lift=jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)
+        sumFx+=up.x*lift;sumFy+=up.y*lift;sumFz+=up.z*lift
       }
+      this.body.addForce(this.vBuf5.set(sumFx,sumFy,sumFz),true)
+      this.body.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz),true)
       if(this.stallFactor>=.5){
         const forward=this.vBuf5.set(0,0,-1).applyQuaternion(q)
-        const angle=speed>1e-8?velocity.angleTo(forward)*180/Math.PI:0
-        drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle/90)*this.atmosDensity
+        const angle=speed>1e-8?velocity.angleTo(forward)*(180/Math.PI):0
+        drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle*(1/90))*this.atmosDensity
       }else{
         // VhiclJet.cs 208 is VelocityChange, so it is deliberately not multiplied by dt.
         const k=jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)
@@ -506,16 +539,6 @@ export class Jet extends Vehicle {
   vectorPitchTorque():number {
     if(this.hoverMode||this.input.brakes)return 0
     return jetVectorPitch.value*this.cachedMass*clamp(this.smoothed.z,0,1)
-  }
-  /** Flight: the thrust-vectoring pitch torque (jet.vectorPitch), fading out toward jet.vectorMaxRate. */
-  private vectorPitch(q:THREE.Quaternion,angVelLocal:THREE.Vector3,throttle:number,mass:number):void {
-    const stick=this.smoothed.y
-    if(stick===0||throttle<=0||jetVectorPitch.value<=0)return
-    // Nose up is +x in the jet's frame; pulling back (stick below 0) asks for nose up.
-    const rate=angVelLocal.x*-Math.sign(stick)
-    const fade=clamp(1-rate/(jetVectorMaxRate.value*Math.PI/180),0,1)
-    const x=-stick*jetVectorPitch.value*mass*throttle*fade
-    this.body.addTorque(this.vBuf5.set(x,0,0).applyQuaternion(q),true)
   }
   /**
    * Flight stability (see jetWeathervane and the params beside it): torques in the jet's own
@@ -566,30 +589,6 @@ export class Jet extends Vehicle {
       out.z-=jetRollLevel.value*mass*right.y*airAuthority
     }
     return out
-  }
-
-  private stabilise(local:THREE.Vector3,speed:number,effStall:number,airAuthority:number,angVelLocal:THREE.Vector3,rollInput:number,mass:number,weight:number,
-    velocity:THREE.Vector3,up:THREE.Vector3,q:THREE.Quaternion,throttle:number):void {
-    const t=this.computeStabilityTorque(local,speed,effStall,airAuthority,angVelLocal,q,mass,this.torqueOut)
-    // Coordinated turn: A and D also yaw the way they roll (rollInput > 0 rolls right).
-    t.y-=rollInput*mass*jetSteer.value*.2*jetTurnYaw.value*airAuthority
-    this.body.addTorque(this.torqueScratch.copy(t).applyQuaternion(q),true)
-    // Handover: below flying speed (forward airspeed against jet.handover x stall speed) hover
-    // lift carries the weight, vertical speed is damped and the jet is held level, fading out as
-    // the wings take over. Only under power: with the throttle closed (a jet parked in flight
-    // mode, or one gliding down) there is no lift to hand over, so it settles or sinks.
-    if(jetHandover.value>0){
-      const forward=Math.max(0,-local.z)
-      const k=clamp(1-forward/(jetStall.value*jetHandover.value),0,1)*clamp(throttle/.5,0,1)
-      if(k>0){
-        // A held pitch stick is a manoeuvre, not a handover: the levelling and the vertical
-        // damping let go in proportion (issue 74: at the top of a slow loop they rolled the nose
-        // back from past vertical to 35 degrees against full pull-back). The weight support stays.
-        const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
-        this.body.addForce(this.vBuf5.set(0,k*(weight-velocity.y*mass*1.5*hold),0),true)
-        this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH).multiplyScalar(k*hold),true)
-      }
-    }
   }
   override update(dt:number,alpha:number):void {
     super.update(dt,alpha)
