@@ -344,7 +344,10 @@ export class Grottos implements System {
     // Breath clock is constant per mushroom instance; hoist fract + sin to vertex varying.
     const vGrottoBreath = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86).toVarying('vGrottoBreath')
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
-    // Guard entire emissive computation behind nightVisNode > 0.001 so daytime mushrooms skip all glow math.
+    // Hoist per-species ember colour * nightScale to vertex varying; guard emissive behind nightScale > 0.001.
+    const nightScaleV = nightVisNode.mul(grottoGlowU)
+    const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+    const vGrottoEmber = emberColV.mul(nightScaleV).toVarying('vGrottoEmber')
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
       const nightScale = nightVisNode.mul(grottoGlowU).toVar()
@@ -365,11 +368,7 @@ export class Grottos implements System {
         const rimLight = onRim.mul(0.003)
         const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
         const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-        // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
-        // at full strength reads as a lamp.
-        const hue = glowC
-        const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-        res.assign(ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)).mul(nightScale))
+        res.assign(vGrottoEmber.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
       return res
     })()
@@ -572,6 +571,7 @@ export class Grottos implements System {
     const lodScale = LOD_SCALE[graphics]
     const lodCap = LOD_CAP[graphics]
     const qualityShare = QUALITY_SHARE[graphics]
+    const farCutSq = (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2
     let count = 0, inView = 0
     for (let si = 0; si < this.stands.length; si++) {
       const s = this.stands[si]
@@ -599,7 +599,7 @@ export class Grottos implements System {
             const dx = pl.x + offX, dy = pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, dz = pl.z + offZ
             const invScale = 1 / (pl.scale * lodScale)
             const dSq = (dx * dx + dy * dy + dz * dz) * invScale * invScale
-            if (dSq > (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2) {
+            if (dSq > farCutSq) {
               want = 0
             } else {
               const d = Math.sqrt(dSq)

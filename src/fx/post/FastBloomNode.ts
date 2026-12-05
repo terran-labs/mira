@@ -65,6 +65,7 @@ export class FastBloomNode extends Node {
   private _lastW = -1
   private _lastH = -1
   private _lastScale = -1
+  private _wasActive = true
   /** Exposed arrays so PostChain.ownedTargets() parks and disposes every target. */
   readonly _downTargets: RenderTarget[] = []
   readonly _upTargets: RenderTarget[] = []
@@ -144,10 +145,23 @@ export class FastBloomNode extends Node {
   updateBefore(frame: N): boolean | undefined {
     const renderer = frame.renderer as WebGPURenderer | null
     if (!renderer || !this._highPassFilterMaterial) return undefined
+    const active = Number(this.strength?.value ?? 1) > 1e-4
+    if (!active && !this._wasActive) return undefined
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
 
     const size = renderer.getDrawingBufferSize(_size)
     this.setSize(size.width, size.height)
+
+    if (!active) {
+      // Clear final bloom target once when transitioning off so downstream reads black, then skip all 7 passes.
+      this._wasActive = false
+      renderer.setRenderTarget(this._upTargets[0])
+      renderer.clearColor()
+      renderer.setRenderTarget(null)
+      RendererUtils.restoreRendererState(renderer, _rendererState as never)
+      return undefined
+    }
+    this._wasActive = true
 
     // 1. Bright-pass extraction at base bloom resolution.
     renderer.setRenderTarget(this._downTargets[0])
