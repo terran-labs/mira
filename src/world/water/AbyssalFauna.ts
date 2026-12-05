@@ -286,6 +286,16 @@ export class AbyssalField {
   private readonly cells = new Map<number, FaunaCell>()
   private readonly response: FaunaResponse = { flare: 0, x: 0, y: 0, z: 0 }
   private readonly placed = { x: 0, y: 0, z: 0 }
+  private stimCap = 0
+  private stimSpeed = new Float32Array(0)
+  private stimBaseReach = new Float32Array(0)
+  private stimWx = new Float32Array(0)
+  private stimWy = new Float32Array(0)
+  private stimWz = new Float32Array(0)
+  private stimW2 = new Float32Array(0)
+  private stimFx = new Float32Array(0)
+  private stimFy = new Float32Array(0)
+  private stimFz = new Float32Array(0)
   private weights: readonly number[]
   private size = 0
   private perSide = 1
@@ -333,11 +343,42 @@ export class AbyssalField {
     this.jellyCount = 0; this.mantaCount = 0
     if (!(share > 0)) return
     const { cell, perSide, time: t } = this, half = size / 2
-    // Precompute exponential decay weights once per frame instead of 4x Math.exp per creature.
+    // Precompute exponential decay weights and per-stimulus kinematics once per frame
+    // instead of repeating Math.sqrt and reach math for every creature x stimulus pair.
     const kFlareUp = 1 - Math.exp(-dt * 5)
     const kFlareDown = 1 - Math.exp(-dt * 0.7)
     const kDriftUp = 1 - Math.exp(-dt * 4)
     const kDriftDown = 1 - Math.exp(-dt * 0.5)
+    const nStim = stimuli.length
+    if (nStim > this.stimCap) {
+      const cap = Math.max(16, nStim)
+      this.stimCap = cap
+      this.stimSpeed = new Float32Array(cap)
+      this.stimBaseReach = new Float32Array(cap)
+      this.stimWx = new Float32Array(cap)
+      this.stimWy = new Float32Array(cap)
+      this.stimWz = new Float32Array(cap)
+      this.stimW2 = new Float32Array(cap)
+      this.stimFx = new Float32Array(cap)
+      this.stimFy = new Float32Array(cap)
+      this.stimFz = new Float32Array(cap)
+    }
+    for (let k = 0; k < nStim; k++) {
+      const s = stimuli[k]
+      const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
+      const sp = spSq > 0 ? Math.sqrt(spSq) : 0
+      this.stimSpeed[k] = sp
+      const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS
+      this.stimWx[k] = wx; this.stimWy[k] = wy; this.stimWz[k] = wz
+      this.stimW2[k] = wx * wx + wy * wy + wz * wz
+      this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
+      this.stimBaseReach[k] = Math.max(
+        s.beam > 0 ? BEAM_REACH : 0,
+        sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : WAKE_REACH,
+        s.radius + Math.max(PRESENCE_REACH, AVOID_MARGIN + sp * 0.35),
+        s.flash ? FLASH_REACH : 0,
+      )
+    }
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) / cell), i1 = Math.floor((eye.x + FAUNA_REACH + half) / cell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) / cell), j1 = Math.floor((eye.z + FAUNA_REACH + half) / cell)
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -405,20 +446,60 @@ export class AbyssalField {
     it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[],
     kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
   ) {
-    y -= drop
+    const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
+    const sSpeed = this.stimSpeed, sBase = this.stimBaseReach
+    const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sW2 = this.stimW2
+    const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
     for (let i = 0; i < stimuli.length; i++) {
-      const r = stimulusResponse(x, y, z, radius, stimuli[i], this.response)
-      if (r.flare > flare) flare = r.flare
-      tx += r.x; ty += r.y; tz += r.z
+      const s = stimuli[i]
+      const dx = x - s.x, dy = cy - s.y, dz = z - s.z
+      const d2 = dx * dx + dy * dy + dz * dz
+      const maxReach = sBase[i] + radius
+      if (d2 >= maxReach * maxReach) continue
+      const d = Math.sqrt(d2)
+      const speed = sSpeed[i]
+      let wake = 0
+      if (speed > 0) {
+        const w2 = sW2[i]
+        const wx = sWx[i], wy = sWy[i], wz = sWz[i]
+        const along = w2 > 1e-6 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) / w2)) : 0
+        const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
+        const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
+        if (wd2 < WAKE_REACH * WAKE_REACH) wake = Math.min(1, speed / 8) * (1 - Math.sqrt(wd2) / WAKE_REACH)
+      }
+      let beam = 0
+      if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
+        const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
+        const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) / (BEAM_INNER - BEAM_OUTER)))
+        beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d / BEAM_REACH)
+      }
+      const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
+      const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+      const flash = s.flash ? s.flash * Math.max(0, 1 - d / FLASH_REACH) : 0
+      const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
+      if (fVal > flare) flare = fVal
+      const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
+      const keep = s.radius + radius + AVOID_MARGIN
+      const r2 = hx * hx + hy * hy + hz * hz
+      if (r2 < keep * keep) {
+        const r = Math.sqrt(r2)
+        const kPush = (keep - r) / Math.max(r, 1e-3)
+        if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+      }
+    }
+    const p = this.placed
+    if (flare === 0 && it.flare === 0 && tx === 0 && ty === 0 && tz === 0 && it.ox === 0 && it.oy === 0 && it.oz === 0) {
+      p.x = x; p.y = y; p.z = z
+      return p
     }
     // Quick to light and to give way, slow to settle: a startle and a long exhale.
     it.flare += (flare - it.flare) * (flare > it.flare ? kFlareUp : kFlareDown)
+    if (flare === 0 && it.flare < 1e-4) it.flare = 0
     const growing = tx * tx + ty * ty + tz * tz > it.ox * it.ox + it.oy * it.oy + it.oz * it.oz
     const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
-    const p = this.placed
-    p.x = x + it.ox; p.y = y + it.oy; p.z = z + it.oz
+    p.x = x + it.ox; p.y = cy + it.oy; p.z = z + it.oz
     const moved = Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) > 0.02
     if (moved) {
       // However fast the hull came, the creature is never drawn inside it.
@@ -435,6 +516,8 @@ export class AbyssalField {
       const top = (this.water.liquidHeightAt?.(p.x, p.z) ?? Infinity) - radius - 0.6, bed = this.water.heightAt(p.x, p.z) + radius + 0.4
       if (p.y > top) p.y = top
       if (p.y < bed) p.y = Math.min(bed, top)
+    } else if (tx === 0 && ty === 0 && tz === 0 && Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) < 1e-4) {
+      it.ox = 0; it.oy = 0; it.oz = 0
     }
     p.y += drop
     return p
@@ -753,7 +836,7 @@ export class AbyssalFauna {
   }
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
-  update(dt: number, stimuli: readonly FaunaStimulus[]): void {
+  update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0
@@ -770,7 +853,10 @@ export class AbyssalFauna {
       if (this.mantasWarmed) this.mantas.visible = false
       return
     }
-    const eye = this.camera.position, level = this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN
+    const eye = this.camera.position
+    const level = knownWaterLevel !== undefined
+      ? knownWaterLevel
+      : (this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN)
     if (Number.isFinite(level)) this.level = level
     // The camera is one more thing to drift round: it wakes nothing, but nothing swims into it.
     const all = this.stimuli, lens = this.lens

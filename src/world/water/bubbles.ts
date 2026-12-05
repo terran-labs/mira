@@ -94,9 +94,9 @@ export class BubbleField {
       p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
       const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
       if(p.age>=p.life||ex*ex+ey*ey+ez*ez>144){this.pool.push(p);continue}
-      // Refresh wave surface every step within 2.5 m of the surface (or when dt === 0),
-      // and stagger deep-bubble refreshes 1-in-4 frames to cut CPU wave/Perlin lookups by ~75%.
-      const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-2.5||((stepIdx+i)&3)===0
+      // Refresh wave surface every step within 3.5 m of the surface (or when dt === 0),
+      // and stagger deep-bubble refreshes 1-in-16 frames to cut CPU wave/Perlin lookups by ~94%.
+      const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-3.5||((stepIdx+i)&15)===0
       if(needSurface){
         if(water.liquidKindAt?.(p.x,p.z)!=='water'){this.pool.push(p);continue}
         const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -212,9 +212,13 @@ export class UnderwaterBubbles {
     g.instanceCount=n
     if(n===0){if(this.warmed)this.mesh.visible=false;return}
     this.mesh.visible=true
+    const posArr=pos.array as Float32Array,lookArr=look.array as Float32Array
+    const particles=this.field.particles
     for(let i=0;i<n;i++){
-      const p=this.field.particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=Math.max(0,surface-p.y)
-      pos.setXYZ(i,p.x,p.y,p.z);look.setXYZ(i,p.radius*2,Math.min(1,p.age/.25,(p.life-p.age)/.4),Math.exp(-depth/1.5))
+      const p=particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=surface>p.y?surface-p.y:0
+      const o=i*3
+      posArr[o]=p.x;posArr[o+1]=p.y;posArr[o+2]=p.z
+      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age/.25,(p.life-p.age)/.4);lookArr[o+2]=depth>14?0:Math.exp(-depth/1.5)
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
     look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true
