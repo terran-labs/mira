@@ -270,8 +270,8 @@ export class BotRenderWarm {
     }
   }
 
-  /** The distant models always use plain shading. Their target changes only at Minimal. */
-  drawReliefFleet(minimal: boolean, submit: () => void): void {
+  /** Include the distant plain models when the destination target needs their pipelines too. */
+  drawReliefFleet(allLooks: boolean, submit: () => void): void {
     // Each kind's reserve, else a parked model of it.
     const actors = VEHICLE_KINDS.map(({ kind }) => this.reserve.get(kind) ?? this.parked.get(kind)?.[0]?.vehicle).filter((v): v is Vehicle => !!v)
     if (!actors.length) { submit(); return }
@@ -285,7 +285,7 @@ export class BotRenderWarm {
     try {
       drawPose(0, near, false)
       if (actors.some(v => v instanceof Jet)) drawPose(0, jetLooks[1], true)
-      if (minimal) {
+      if (allLooks) {
         drawPose(0, plain, false)
         drawPose(0, jetLooks[3], true)
         drawPose(0, medium, false)
