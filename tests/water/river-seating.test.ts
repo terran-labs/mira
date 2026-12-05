@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { riverSeating } from '../../shared/previewParams'
+import { peakStyle, riverSeating } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
@@ -22,15 +22,17 @@ import { RIVER_DRAPE_DEPTH, lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { CONFLUENCE_REACH, CONFLUENCE_RUN, confluenceLine, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../../src/world/water/falls'
 import { buildRiverSurface, buildStillSurface } from '../../src/world/water/surface'
 
-afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(riverSeating.def.id, riverSeating.def.default) })
+afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(riverSeating.def.id, riverSeating.def.default); params.set(peakStyle.def.id, peakStyle.def.default) })
 
 const built = new Map<string, { data: ReturnType<typeof generateTerrain>, ground: HeightSampler }>()
 /** A planet's world with rivers seated or not, generated once per file. Shared: read, never write. */
-function world(planet: string, seed: number, seated: number) {
-  const key = `${planet}|${seed}|${seated}`
+function world(planet: string, seed: number, seated: number, peak = 0) {
+  const key = `${planet}|${seed}|${seated}|${peak}`
   if (built.has(key)) return built.get(key)!
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(riverSeating.def.id, seated)
+  // A sculpted summit (issue 309) lays its rivers in couloirs it cuts itself: they must seat as well.
+  params.set(peakStyle.def.id, peak)
   const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
@@ -109,8 +111,8 @@ describe('the preview setting', () => {
 
 describe('seated rivers lie in the ground', () => {
   // Bug: a ribbon hanging in the air over a flank, a pool's bowl or a missing bank.
-  it.each([['volcanic', 1], ['volcanic', 2], ['alpine', 4], ['desert', 4]] as const)('%s %i: no ribbon vertex stands more than a river deep above the ground or the still liquid there', (planet, seed) => {
-    const { data, ground } = world(planet, seed, 1)
+  it.each([['volcanic', 1, 0], ['volcanic', 2, 0], ['alpine', 4, 0], ['desert', 4, 0], ['obsidian', 1, 1], ['volcanic', 1, 1], ['obsidian', 1, 2], ['obsidian', 1, 3]] as const)('%s %i (summit style %i): no ribbon vertex stands more than a river deep above the ground or the still liquid there', (planet, seed, peak) => {
+    const { data, ground } = world(planet, seed, 1, peak)
     for (const step of [3, 1]) {
       const { worst, vertices, backwater } = worstHover(data, ground, 0, step)
       expect(vertices).toBeGreaterThan(200)

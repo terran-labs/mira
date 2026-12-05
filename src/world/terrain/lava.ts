@@ -169,6 +169,10 @@ interface Planned {
   dirX: number
   dirZ: number
   overflow?: boolean
+  /** Radius of the pool at its mouth, when the planner knows the room there (peak.ts). */
+  pool?: number
+  /** Half the channel's width, when it is not the standard one (peak.ts). */
+  half?: number
 }
 
 /** Flat plain roads and gentle level stretches of hill roads may carry shallow water fords. */
@@ -192,6 +196,8 @@ function fordableAt(road: Road, x: number, z: number, minGround?: number): boole
 
 function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   const L = data.layout
+  // A sculpted summit (peak.ts) has planned and cut the couloirs its lava leaves by: one river each.
+  if (L.peak) return L.peak.couloirs.map((c) => ({ pts: c.pts, dirX: c.dirX, dirZ: c.dirZ, overflow: c.overflow, pool: c.pool, half: c.half }))
   const v = L.volcano
   const next = rng(subSeed(data.seed, 50))
   const want = 2 + Math.floor(next() * 3)
@@ -405,6 +411,7 @@ export const lavaPass: TerrainPass = {
     const next = rng(subSeed(data.seed, 52))
     const rivers: LavaRiver[] = []
     const pools: LavaPool[] = []
+    const halves: number[] = []
     const h = data.heights
 
     for (const plan of planRivers(data, s)) {
@@ -418,7 +425,8 @@ export const lavaPass: TerrainPass = {
         const prev = pts[Math.max(0, pts.length - 4)]
         const [dx, dz] = normalize2(end.x - prev.x, end.z - prev.z)
         // A short stretch between two wraps of the road gets a small pool that fits there.
-        const radius = pts.length < 34 || (plan.overflow && back >= 4)
+        const radius = plan.pool !== undefined ? plan.pool * (0.85 + 0.3 * basePoolRoll)
+          : pts.length < 34 || (plan.overflow && back >= 4)
           ? 9 + basePoolRoll * 5
           : 18 + basePoolRoll * 18
         const px = end.x + dx * radius * 0.7
@@ -490,20 +498,24 @@ export const lavaPass: TerrainPass = {
       rivers.push({
         points,
         // Where the parabolic channel crosses the lava surface.
-        width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
+        width: 2 * (plan.half ?? CHANNEL_HALF) * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
         pool,
         drops: findDrops(points),
         overflow: plan.overflow,
         bounds: { minX, maxX, minZ, maxZ },
       })
       pools.push(pool)
+      halves.push(plan.half ?? CHANNEL_HALF)
     }
 
     // Carve after planning, so every river was traced on the same ground.
     const fording = fordsOn(data)
     const rimBreachOuter = rimRoadRadius(data) + 32
-    for (const r of rivers) {
+    for (let ri = 0; ri < rivers.length; ri++) {
+      const r = rivers[ri]
       const pts = r.points
+      // Half the channel's width: the standard one, or a planned couloir's own (peak.ts).
+      const half = halves[ri]
       const outerWall = r.overflow ? 22 : SCORCH_RADIUS
       visitNearPolyline(data, pts, false, Math.max(SCORCH_RADIUS, outerWall), (i, d, seg, t) => {
         if (d <= SCORCH_RADIUS) scorch(data, i, d)
@@ -513,7 +525,7 @@ export const lavaPass: TerrainPass = {
         const rz = a.z + (b.z - a.z) * t
         const inSpillway = Boolean(r.overflow && Math.hypot(rx - v.x, rz - v.z) < rimBreachOuter)
         const nearOutlet = seg < 3 || seg >= pts.length - 4
-        if (d > CHANNEL_HALF * 1.6 && !inSpillway && !nearOutlet) return
+        if (d > half * 1.6 && !inSpillway && !nearOutlet) return
         const surface = a.y + (b.y - a.y) * t
         // On a road the river is a ford: a flat floor FORD_DEPTH under the water across the
         // channel, with eased banks, deepening back to the full channel beyond the road.
@@ -524,19 +536,19 @@ export const lavaPass: TerrainPass = {
         const run = Math.hypot(b.x - a.x, b.z - a.z)
         const slope = (a.y - b.y) / Math.max(run, 0.01)
         const shoulder = data.settings.kind === KIND_VOLCANIC ? 0 : Math.min(4, data.cell) * smoothstep(0.3, 0.9, slope)
-        const mouthShoulder = seg >= pts.length - 4 ? Math.min(CHANNEL_HALF, data.cell) : 0
-        const flat = Math.max(shoulder, mouthShoulder, CHANNEL_HALF * onRoad)
-        const out = d > flat ? (d - flat) / CHANNEL_HALF : 0
+        const mouthShoulder = seg >= pts.length - 4 ? Math.min(half, data.cell) : 0
+        const flat = Math.max(shoulder, mouthShoulder, half * onRoad)
+        const out = d > flat ? (d - flat) / half : 0
         // A sloping mouth can fall by a full cell between the centreline and its
         // supporting vertices. Keep the interpolated bed below the liquid there.
         // A seated river (previewParams.ts riverSeating) is laid on the bed it has, so it needs no
         // such trench, which on a steep flank dug metres under the pool and out past its rim.
         const mouthDepth = data.settings.riverSeating ? 0 : mouthShoulder * Math.max(0, slope) * (1 - onRoad)
         const target = surface - floor - mouthDepth + CHANNEL_DEPTH * out * out
-        if (d <= CHANNEL_HALF * 1.6) {
+        if (d <= half * 1.6) {
           if (target < h[i]) h[i] = target
         } else if (d < outerWall) {
-          const blended = h[i] + (target - h[i]) * (1 - smoothstep(CHANNEL_HALF * 1.6, outerWall, d))
+          const blended = h[i] + (target - h[i]) * (1 - smoothstep(half * 1.6, outerWall, d))
           if (blended < h[i]) h[i] = blended
         }
       })
@@ -608,7 +620,9 @@ export const ventsPass: TerrainPass = {
     const lakeVent = () => {
       if (!lake) return
       const [dx, dz] = randomDirection(next)
-      const r = lake.radius * (0.15 + 0.5 * next())
+      // A sculpted crater (peak.ts) is deep and its lake small: keep the vents on the lava.
+      const peak = data.layout.peak
+      const r = peak ? peak.floorRadius * (0.2 + 0.6 * next()) : lake.radius * (0.15 + 0.5 * next())
       vents.push({
         x: lake.x + dx * r, y: lake.surface, z: lake.z + dz * r,
         kind: next() < 0.6 ? 'flame' : 'smoke', size: 3 + next() * 5,

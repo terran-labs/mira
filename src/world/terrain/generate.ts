@@ -15,6 +15,7 @@
  *   layout  pick directions and feature positions from the seed
  *   shape   sample the analytic height field onto the grid
  *   roads   plan graded roads and level the ground under them (roads.ts)
+ *   peak    sculpt the volcano's summit and plan its lava couloirs, when asked (peak.ts)
  *   lava    caldera lake, rivers with carved channels, pools (lava.ts)
  *   vents   flame, ember and smoke emitter anchors (lava.ts)
  *
@@ -32,6 +33,7 @@ import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
 import { tileSize } from '../../../shared/protocol'
+import { type PeakPlan, peakActive, peakDepth, peakPass } from './peak'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
 /** Tile sides in metres for the old planet sizes 0 (small), 1 (medium) and 2 (large); see tileSize. */
@@ -242,6 +244,8 @@ export interface TerrainLayout {
   windZ: number
   /** Direction of the summit crater overflow spillway breach, if any. */
   spillway?: { dirX: number; dirZ: number } | null
+  /** The sculpted summit's breach and lava couloirs, when `peakStyle` is on (peak.ts). */
+  peak?: PeakPlan | null
   /** Slowly varying noise layers, precomputed on a coarse lattice. See `LowFields`. */
   fields: LowFields
   seeds: {
@@ -346,7 +350,10 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   }
   // The cone is cut flat where the rim road runs, and the crater drops from that summit.
   const summitHeight = SPAWN_LEVEL + H * centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R)
-  volcano.floorHeight = s.macroShapes
+  volcano.floorHeight = peakActive(s)
+    // A sculpted summit (peak.ts) has a real crater: the lake lies deep below the rim road.
+    ? summitHeight - peakDepth(s, rc) - summitLakeDepth(s)
+    : s.macroShapes
     ? summitHeight - (s.kind === KIND_VOLCANIC ? 11 : 2) - summitLakeDepth(s)
     : summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
 
@@ -664,7 +671,8 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     valley *= valley
     // Gullies and broken rock fade out toward the summit, which stays a clean flat top.
     const rho = rimRadius(v)
-    const belowSummit = smoothstep(rho * 1.2, rho * 2.1, r)
+    // A sculpted summit (peak.ts) keeps its flutes and gullies right up to the rim.
+    const belowSummit = peakActive(s) ? smoothstep(rho + 30, rho + 72, r) : smoothstep(rho * 1.2, rho * 2.1, r)
     const flank = belowSummit * smoothstep(1.0, 0.55, t)
     const branch = perlin(ux * 7 + gn * 2, uz * 7 + t * 3, S.ridge)
     const spur = Math.max(0, 1 - Math.abs(gn + branch * 0.42) * 3)
@@ -787,7 +795,12 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   // player can go over the edge into the lake. One tall tooth marks the gentle side.
   const rc = v.calderaRadius
   const rho = rimRadius(v)
-  if (s.macroShapes && r < rho * 2.2) {
+  if (peakActive(s)) {
+    // The plain ground a sculpted summit is cut from (peak.ts, after the roads are planned): a
+    // level bench for the rim road, and the flank outside it left as rough as it is. The crater
+    // is cut from the bench by that pass.
+    if (r < rho + 44) h += (L.summitHeight - h) * smoothstep(rho + 44, rho + 24, r)
+  } else if (s.macroShapes && r < rho * 2.2) {
     const basin = smoothstep(0.22 * rc, rc, r)
     const rim = v.floorHeight + (L.summitHeight - v.floorHeight) * basin
     const blend = smoothstep(rho, rho * 2.2, r)
@@ -886,7 +899,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, forestPass]
+  return [shapePass, roadsPass, peakPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */

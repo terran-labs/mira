@@ -23,6 +23,7 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 - **Organic silhouettes and weathered micro-detail:** Shape silhouettes with multi-octave domain-warped FBM / eroded rock contours and rich TSL world-space shaders: sedimentary strata bands, mineral grain, subtle normal bump relief, dark crevice ambient occlusion, spatial roughness variation, and sediment settling on upward faces.
 - **Quartz crystals vs rock mounds:** Hexagonal mineral quartz crystal prisms may keep sharp natural crystal planes, while their bedrock bases and mounds remain smooth weathered stone.
 - **Majestic peaks, not wedding cakes:** Central mountain ranges must avoid uniform concentric terraced cones. Favor asymmetric ridged multifractal spurs, subordinate peaks, saddles, eroded rock faces, and organic road routing.
+- **A volcano's summit is a place, and its lava is not a diagram (owner, 5 December 2026, `#309`):** On the Obsidian volcano in v26.12.417 the owner found the peak "spectacularly boring" and "four lava flows running in a near-perfect cross down each side". A live volcano's summit must not be a level table with a shallow round crater, and its lava must not leave on evenly spaced spokes. Lava drains to one side of the mountain, in channels that wind.
 
 ## 4. Organic Creatures and Marine Life
 

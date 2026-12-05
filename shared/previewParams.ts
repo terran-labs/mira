@@ -55,7 +55,21 @@ export const riverSeating = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
-export const worldGrottos = defineParam<number>({
+/**
+ * Issue 309. The volcano's summit and its lava drainage, on worlds whose centre is a live volcano
+ * (Volcanic and Obsidian). 0 is the summit as shipped: a level table with a shallow round crater
+ * and rivers on radial spokes. 1 to 3 are sculpted summits (src/world/terrain/peak.ts): a deep
+ * breached caldera with stepped inner walls, a broken crown of rim peaks (glass shards on
+ * Obsidian), and lava that leaves by the breach and by vents on one side of the mountain.
+ * 1 breached crown, 2 twin-spire rift, 3 stepped amphitheatre. It moves ground and liquid, so it
+ * is a world setting and the room knows it.
+ */
+export const peakStyle = defineParam<number>({
+  id: 'terrain.peakStyle', label: 'Volcano summit: 0 as shipped, 1 breached crown, 2 twin-spire rift, 3 stepped amphitheatre',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
+export const worldGrottos =defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
 })
