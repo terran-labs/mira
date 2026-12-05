@@ -84,7 +84,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const out = float(0).toVar()
       const lf = latticeFade.toVar()
       If(lf.greaterThan(0.001), () => {
-        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
+        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
         const p = positionLocal.mul(invCell)
         const edge = float(0).toVar()
         If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })

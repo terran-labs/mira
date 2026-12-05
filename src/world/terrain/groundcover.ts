@@ -32,7 +32,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, step, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -1359,7 +1359,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
               const len = d2.sqrt()
               const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
               If(w.greaterThan(press), () => { press.assign(w) })
-              push.addAssign(d.div(len.max(0.05)).mul(w))
+              push.addAssign(d.mul(w.div(len.max(0.05))))
             })
           })
         }
@@ -1372,7 +1372,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
             lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
             If(lying.greaterThan(0.001), () => {
               const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-              const fall = swept.div(swept.length().max(0.0001))
+              const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8)))
               const angle = lying.mul(swishBend).mul(LAY).min(1.54)
               const sA = sin(angle)
               laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))

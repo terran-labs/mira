@@ -815,7 +815,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       const maxR = lake.z.mul(2.6)
       If(d2.lessThan(maxR.mul(maxR)), () => {
         const lakeDist = d2.sqrt()
-        const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake.div(lakeDist.max(0.001))).max(0)
+        const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake).div(lakeDist.max(0.001)).max(0)
         const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
         const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
         out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))

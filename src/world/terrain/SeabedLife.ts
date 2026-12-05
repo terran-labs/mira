@@ -14,7 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -1800,9 +1800,9 @@ export class SeabedLife implements System {
           const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
           const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
           const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-          const radial = vec2(dx, dz).div(max(hDist, 0.25))
+          const radial = vec2(dx, dz).mul(float(1).div(max(hDist, 0.25)))
           const sweep = travel.mul(vec3(radial, 1)).xy
-          out.assign(sweep.div(max(sweep.length(), 1)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
+          out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
         })
       })
       return out

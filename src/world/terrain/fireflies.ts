@@ -139,7 +139,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
           If(d2.lessThan(radius.mul(radius)), () => {
             const len = d2.sqrt()
             const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
-            push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+            push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).div(len.max(0.2))))
             If(w.greaterThan(fear), () => { fear.assign(w) })
           })
         })
