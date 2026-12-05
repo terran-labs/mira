@@ -11,7 +11,7 @@ import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
 
-export type Ground = 'flat' | 'slope' | 'ledge' | 'water' | 'lava'
+export type Ground = 'flat' | 'steep' | 'slope' | 'ledge' | 'water' | 'lava'
 const SLOPE = 20 * Math.PI / 180
 
 /** A world with flat ground, a 20 degree slope rising toward -x, or a 10 m ledge (high for x < 0). */
@@ -27,12 +27,14 @@ export function world(ground: Ground = 'flat', gravity = 9.81) {
     add(RAPIER.ColliderDesc.cuboid(2000, .5, 2000).setTranslation(0, -.5, 0))
     heightAt = (x) => (x < 0 ? 10 : 0)
   }
-  if (ground === 'slope') {
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -SLOPE)
-    add(RAPIER.ColliderDesc.cuboid(2000, .5, 2000).setRotation(q).setTranslation(.5 * Math.sin(SLOPE), -.5 * Math.cos(SLOPE), 0))
-    heightAt = (x) => -x * Math.tan(SLOPE)
+  const inclined = ground === 'slope' || ground === 'steep'
+  const angle = ground === 'steep' ? Math.PI / 3 : SLOPE
+  if (inclined) {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -angle)
+    add(RAPIER.ColliderDesc.cuboid(2000, .5, 2000).setRotation(q).setTranslation(.5 * Math.sin(angle), -.5 * Math.cos(angle), 0))
+    heightAt = (x) => -x * Math.tan(angle)
   }
-  const normal = ground === 'slope' ? new THREE.Vector3(Math.sin(SLOPE), Math.cos(SLOPE), 0) : new THREE.Vector3(0, 1, 0)
+  const normal = inclined ? new THREE.Vector3(Math.sin(angle), Math.cos(angle), 0) : new THREE.Vector3(0, 1, 0)
   const game = { world: physics, scene: new THREE.Scene(), input: { state: emptyInput() } } as unknown as Game
   const liquid = ground === 'water' || ground === 'lava'
   if (liquid) heightAt = () => -20

@@ -285,7 +285,7 @@ export abstract class Vehicle implements System {
     try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
     if (this.zorbView) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
-    if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt);this.zorb.dampMotion(dt)}
+    if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen)
     if(this.lavaDepth>0 && 'inLiquid' in this)(this as unknown as {inLiquid:boolean}).inLiquid=true
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
@@ -293,6 +293,7 @@ export abstract class Vehicle implements System {
     const w=this.wind
     if((w.x!==0||w.y!==0||w.z!==0)&&!this.body.isKinematic()){const m=this.body.mass();this.body.addForce({x:w.x*m,y:w.y*m,z:w.z*m},true)}
     if(this.terrain.worldForceAt&&!this.body.isKinematic()){const p=this.body.translation();const v=this.body.linvel();this.terrain.worldForceAt(p.x,p.y,p.z,this.worldForce,v.x,v.z);const f=this.worldForce;if(f.x!==0||f.y!==0||f.z!==0){const m=this.body.mass();this.body.addForce({x:f.x*m,y:f.y*m,z:f.z*m},true)}}
+    if (this.zorbed) this.zorb.dampMotion(dt)
   }
 
   private readonly worldForce = { x: 0, y: 0, z: 0 }
@@ -451,7 +452,6 @@ export abstract class Vehicle implements System {
    * Announces the move afterwards as a `tileshift` event on `object` (see TileShiftEvent).
    */
   shiftBy(dx: number, dz: number): void {
-    if (this.zorbed) this.zorb.releaseGroundAnchor()
     const t = this.body.translation()
     this.body.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz }, true)
     this.prevPos.x += dx; this.prevPos.z += dz
@@ -673,7 +673,6 @@ export abstract class Vehicle implements System {
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
     this.throttleGesture.reset()
-    if (this.zorbed) this.zorb.releaseGroundAnchor()
     this.liquidState.wingLiftSurface=-Infinity
     this.liquidState.wingLiftSpeed=0
     this.liquidState.wingLiftAvailable=false

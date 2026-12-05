@@ -98,6 +98,6 @@ export const zorbSailTime = defineParam<number>({
   default: 0.4, min: 0.05, max: 2, step: 0.05,
 })
 export const zorbAnchor = defineParam<number>({
-  id: 'zorb.anchor', label: 'Ground brake response (1/s)', group: 'Zorb', scope: 'world',
+  id: 'zorb.anchor', label: 'Ground brake grip (tenths of g)', group: 'Zorb', scope: 'world',
   default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
 })
