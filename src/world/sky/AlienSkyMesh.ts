@@ -180,7 +180,7 @@ export class AlienSkyMesh extends Mesh {
   readonly moonDirection = uniform(new Vector3(0, 1, 0))
   readonly moonStrength = uniform(1)
   readonly bodies = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
-    disk: uniform(new Vector4(0, 1, 0, 0)), color: uniform(new Vector3()), light: uniform(new Vector3()),
+    disk: uniform(new Vector4(0, 1, 0, 0)), color: uniform(new Vector4(0, 0, 0, 0)), light: uniform(new Vector3()),
   }))
   /** Rayleigh extinction per metre per channel, from skyMath.betaR. */
   readonly betaR = uniform(new Vector3(5.8e-6, 13.5e-6, 30.2e-6))
@@ -354,12 +354,27 @@ export class AlienSkyMesh extends Mesh {
           const distance = length(tangent)
           const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
           const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
-          // Intersect the view ray with the near hemisphere. Perspective matters
-          // when a nearby parent planet fills much of the moon's sky.
-          const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
-          const normal = direction.mul(hit).sub(disk.xyz).div(max(disk.w, 0.00001))
-          const illumination = max(dot(normal, slot.light), 0).mul(0.96).add(0.04)
-          texColor.addAssign(slot.color.mul(illumination).mul(limb).mul(max(along, 0)).mul(visibility).mul(Fex))
+          If(disk.w.greaterThan(0).and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
+            const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
+            const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
+            // Two scales of a continuous 3D field break up the coastlines and lunar basins.
+            const field = (p: N) => dot(sin(p), cos(p.yzx.add(vec3(0.7, 2.5, 1.3))))
+            const coarse = field(n.mul(4.2))
+            const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7)))
+            const terrain = coarse.add(fine.mul(0.34))
+            const color = slot.color as N
+            const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), smoothstep(-0.8, 0.44, terrain)).mul(fine.mul(0.06).add(1))
+            const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
+            const globe = mix(vec3(0.035, 0.17, 0.34), land, smoothstep(-0.1, 0.12, terrain))
+            const clouds = smoothstep(0.58, 1.42, fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)))
+            const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
+            const lit = max(dot(n, slot.light), 0)
+            const rim = pow(float(1).sub(clamp(dot(n, direction.negate()), 0, 1)), 3).mul(lit).mul(color.w)
+            const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
+            // Air remains in front of the opaque globe. Background stars disappear even on its night side.
+            const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
+            texColor.assign(mix(texColor, throughAir, limb))
+          })
         }
       })
 

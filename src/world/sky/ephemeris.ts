@@ -1,8 +1,14 @@
 import { orbitalPaths, planetSolarHour, solarDeclination, type OrbitBody } from '../../ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
+import { defineParam } from '../../../shared/params'
 
 export const MAX_CELESTIAL_BODIES = 8
+export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Celestial disk scale',
+  group: 'Sky', scope: 'client', default: 0.11, min: 0.025, max: 0.25, step: 0.005 })
+/** Keep the parent prominent from its moon, per the art guide. Each disk
+ * still follows its own angular size as the surface observer moves. */
+const PARENT_MAGNIFICATION = 1.9
 type Body = OrbitBody & { color: number }
 export function celestialSystem(bodies: readonly Body[]) {
   return { bodies, paths: orbitalPaths(bodies) }
@@ -33,10 +39,12 @@ export function projectCelestials(model: ReturnType<typeof celestialSystem>, id:
     direction[1] -= observer.radius / centerDistance
     const length = Math.hypot(...direction)
     for (let axis = 0; axis < 3; axis++) direction[axis] /= length
-    const radius = Math.asin(Math.min(1, path.radius / (length * centerDistance)))
+    const orbitalRadius = Math.asin(Math.min(1, path.radius / (length * centerDistance)))
+    const parent = observer.parent === i
+    const radius = orbitalRadius * celestialScale.value * (parent ? PARENT_MAGNIFICATION : 1)
     const light = local(at)
     const phase = (1 - direction.reduce((sum, n, axis) => sum + n * light[axis], 0)) / 2
-    return [{ id: model.bodies[i].id, direction, radius, light, phase, color: model.bodies[i].color }]
+    return [{ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, light, phase, color: model.bodies[i].color }]
   }).slice(0, MAX_CELESTIAL_BODIES)
 }
 export function spinForSolarHour(position: readonly [number, number, number], hour: number) {

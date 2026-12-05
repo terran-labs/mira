@@ -42,6 +42,8 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
+The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter of 4° to 6° on Alpine and a parent diameter of 14° to 18° on Moon. Moon has pale highlands and darker grey maria. Alpine has blue seas, green land, broken white cloud bands and a thin sunlit atmospheric rim. The dark hemisphere hides the stars. Judge scale in a frame that includes the horizon (owner review of #284, 4 December 2026).
+
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
 - **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.
 - **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.

@@ -360,11 +360,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun)
       for (const [i, slot] of sky.bodies.entries()) {
         const body = bodies[i]
-        if (!body) { slot.color.value.setScalar(0); continue }
+        if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); continue }
         slot.disk.value.set(...body.direction, Math.sin(body.radius))
         slot.light.value.set(...body.light)
-        slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255)
-        const strength = Math.min(1, body.radius ** 2 * 25) * body.phase * smoothstep(0, 0.18, body.direction[1])
+        slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255, Number(body.parent))
+        const strength = Math.min(1, body.orbitalRadius ** 2 * 25) * body.phase * smoothstep(0, 0.18, body.direction[1])
         if (strength > brightest) { brightest = strength; moonDirection = body.direction }
       }
     } else {
