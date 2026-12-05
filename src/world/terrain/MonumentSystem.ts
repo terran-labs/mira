@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, fract, mix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, atan, attribute, float, fract, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -32,6 +32,9 @@ interface PlacedCollider {
   oy: number
   oz: number
 }
+
+const MOTE_COUNT = 28
+const BOLT_STEP = 100 / MOTE_COUNT
 
 interface ArchEntry {
   placement: ArchitecturePlacement
@@ -73,6 +76,7 @@ export class Monument implements System {
   private readonly pillar = uniform(0)
   private readonly bolt = uniform(0)
   private readonly skyWhite = new THREE.Color(4, 4, 6)
+  private readonly sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
   private readonly effect = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
@@ -178,7 +182,10 @@ export class Monument implements System {
     applyCurve(solid)
 
     const mSeed = attribute('moteSeed', 'vec3')
-    const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
+    const sanctuaryOptics = this.sanctuaryOptics
+    const h = attribute('moteHeight', 'float')
+    const ends = attribute('boltEnds', 'vec4')
+    const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy
     const radiusAttr = attribute('moteRadius', 'float')
     const age = fract(this.clock.div(5.5).add(mSeed.x))
     const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1))
@@ -204,24 +211,48 @@ export class Monument implements System {
         out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
       })
       if (sanctuaryOptics) If(this.pillar.add(this.bolt).greaterThan(0), () => {
-        const h = attribute('moteHeight', 'float')
-        const bend = h.mul(18)
-        out.assign(vec3(sin(bend).mul(1.8).add(sin(bend.mul(2.7))).mul(this.bolt), h.mul(100).add(4), sin(bend.mul(1.7)).mul(this.bolt)))
+        out.assign(vec3(0, h.mul(100).add(1), 0))
+        If(this.bolt.greaterThan(0), () => {
+          out.x.assign(ends.x.add(ends.z).mul(0.5))
+          out.z.assign(ends.y.add(ends.w).mul(0.5))
+        })
       })
       return out
     })()
     fxMat.positionNode = motePos
     // Broad and faint in a ring, so the motes run together into one soft light.
     const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
-    fxMat.scaleNode = sanctuaryOptics
-      ? vec2(sz.add(this.pillar.mul(6)).add(this.bolt), sz.add(this.pillar.mul(11)).add(this.bolt.mul(7)))
-      : vec2(sz, sz)
+    fxMat.scaleNode = vec2(sz, sz)
+    if (sanctuaryOptics) {
+      // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
+      // overlap slightly so the channel stays joined through sharp bends at any view angle.
+      fxMat.scaleNode = Fn(() => {
+        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).toVar()
+        If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45))) })
+        return size
+      })()
+      fxMat.rotationNode = Fn(() => {
+        const angle = float(0).toVar()
+        If(this.bolt.greaterThan(0), () => { angle.assign(atan(boltDelta.x.negate(), boltDelta.y)) })
+        return angle
+      })()
+    }
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
     const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
-    fxMat.opacityNode = disc.mul(disc).mul(sanctuaryOptics ? moteAlpha.add(this.pillar.mul(0.65)).add(this.bolt) : moteAlpha).mul(this.effect)
+    const moteOpacity = disc.mul(disc).mul(sanctuaryOptics ? moteAlpha.add(this.pillar.mul(0.65)) : moteAlpha)
+    fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
+      const opacity = moteOpacity.toVar()
+      If(this.bolt.greaterThan(0), () => {
+        const cross = uv().x.sub(0.5).abs().mul(2)
+        const core = float(1).sub(smoothstep(0.05, 0.32, cross))
+        const halo = float(1).sub(smoothstep(0.05, 1, cross)).mul(0.35)
+        opacity.assign(core.add(halo).mul(this.bolt))
+      })
+      return opacity.mul(this.effect)
+    })() : moteOpacity.mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -393,7 +424,7 @@ export class Monument implements System {
       this.solidMesh = mesh
 
       // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
-      const count = 28
+      const count = MOTE_COUNT
       const seeds = new Float32Array(count * 3)
       const radii = new Float32Array(count)
       for (let i = 0; i < count; i++) {
@@ -406,7 +437,18 @@ export class Monument implements System {
       const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
       plane.dispose()
       fxGeom.instanceCount = count
-      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i / (count - 1)), 1))
+      if (this.sanctuaryOptics) {
+        const ends = new Float32Array(count * 4)
+        let x = 0, z = 0
+        for (let i = 0; i < count; i++) {
+          const nextX = Math.sin(i * 0.7) * 3 + (hash(m.seed + i * 2) - 0.5) * 5
+          const nextZ = Math.sin(i * 0.53) * 2 + (hash(m.seed + i * 2 + 1) - 0.5) * 3
+          ends.set([x, z, nextX, nextZ], i * 4)
+          x = nextX; z = nextZ
+        }
+        fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
+        fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
+      }
       fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
       fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
       const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
