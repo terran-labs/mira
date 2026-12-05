@@ -8,7 +8,7 @@ import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
-import { Spray, waterSplashTreatment, waterSpray, waterTyreSpray } from './spray'
+import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
@@ -177,7 +177,7 @@ export class WaterEffects implements System {
           const centre=ball.translation().y
           bottom=centre-v.zorb.radius;top=bottom+1
           // The collider grows in place. A cached shape box can still have its birth radius.
-          if(kind==='water'&&waterSplashTreatment.value>0){
+          if(kind==='water'){
             this.shape.height=2*v.zorb.radius
             this.shape.under=surface-centre-v.zorb.radius
           }

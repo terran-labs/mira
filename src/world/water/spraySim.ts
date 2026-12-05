@@ -526,9 +526,12 @@ export class SpraySim {
     if (Number.isFinite(under) && Number.isFinite(height) && height! > 0) {
       // The caller's depth of the craft's top: wholly under past the band, out once its hull
       // clears (a ball: as its upper dome breaks ~45% of radius above the surface, capped at 1.2 m).
-      if (under! > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, under!) }
+      // The burst follows the rising centre. A coastal dive can immerse most of a
+      // large ball without ever putting its crown under. Peeling starts at the crown.
+      const crossingDepth = under! + (gradualBreach ? 0 : ball)
+      if (crossingDepth > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, crossingDepth) }
       const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
-      out = under! < (gradualBreach ? 0 : -clear)
+      out = crossingDepth < (gradualBreach ? 0 : -clear)
     } else {
       if (sub < .999) s.depth = sub
       else s.depth = Math.max(s.depth, 1) - vy * dt

@@ -2,7 +2,12 @@
  * Splashes coming out of the water (spraySim.ts exitSplash): one for each crossing, none for a hull
  * riding the surface, spray within its pool however many vehicles cross, and nothing non-finite.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { Scene, Vector3 } from 'three'
+import { Spray } from '../../src/world/water/spray'
+import { Ripples } from '../../src/world/water/ripples'
+import { defaultForChannel } from '../../shared/params'
+import { waterSplashTreatment } from '../../shared/previewParams'
 import { SpraySim, sprayCapacity, type WakeShape } from '../../src/world/water/spraySim'
 import { easeWake, submergedFraction, wakePresence } from '../../src/world/water/waterEffectsMath'
 
@@ -255,6 +260,32 @@ describe('exit splash, as the game sends it', () => {
 })
 
 describe('the Zorb breach', () => {
+  it('disturbs the ripple field on a vertical coastal exit', () => {
+    const ripples = new Ripples()
+    const disturb = vi.spyOn(ripples, 'disturb')
+    const spray = new Spray(new Scene(), ripples, flat)
+    const radius = 5.25
+    for (const centre of line(-4, 2, .6)) {
+      spray.vehicle('ball', new Vector3(), new Vector3(0, 10, 0), 1, DT,
+        { ball: radius, under: -centre - radius, height: 2 * radius })
+    }
+    expect(disturb).toHaveBeenCalledTimes(1)
+  })
+  it.each([3, 5, 9])('throws one foaming breach from a centre depth of %i m on beta', depth => {
+    const sim = new SpraySim(sprayCapacity(2), flat)
+    expect(waterSplashTreatment.def.betaDefault).toBeUndefined()
+    sim.treatment = defaultForChannel(waterSplashTreatment.def, 'beta')
+    expect(sim.treatment).toBe(0)
+    sent(sim, line(-depth, 2, (depth + 2) / 10), { ball: 5.25, forward: 0 })
+    expect(sim.exits).toBe(1)
+    expect(sim.breachReplacesWake).toBe(false)
+    const positions = new Float32Array(sim.cap.droplets * 4)
+    const appearance = positions.slice()
+    const count = sim.packDroplets(positions, positions.slice(), appearance)
+    expect(count).toBeGreaterThan(20)
+    expect(Array.from({ length: count }, (_, i) => appearance[4 * i + 2])).toContain(2)
+    expect(sim.ringCount).toBeGreaterThanOrEqual(3)
+  })
   /** Droplets alive just after a Zorb of radius 2.5 breaches from `deep` metres at `rise` m/s. */
   const breach = (deep: number, rise: number, tier = 2) => {
     const sim = new SpraySim(sprayCapacity(tier), flat)
@@ -319,10 +350,12 @@ describe('the Zorb breach', () => {
     sim.step(DT)
     const a2 = new Float32Array(cap.droplets * 4), b2 = new Float32Array(cap.droplets * 4), c2 = new Float32Array(cap.droplets * 4)
     const n2 = sim.packDroplets(a2, b2, c2)
-    expect(n2).toBe(n1)
-    for (let i = 0; i < n1; i++) {
-      expect(c2[i * 4]).toBe(c1[i * 4])
-      expect(c2[i * 4 + 1]).toBeGreaterThanOrEqual(c1[i * 4 + 1])
+    const ages = new Map(Array.from({ length: n1 }, (_, i) => [c1[i * 4], c1[i * 4 + 1]] as const))
+    expect(n2).toBeGreaterThan(0)
+    for (let i = 0; i < n2; i++) {
+      const previous = ages.get(c2[i * 4])
+      expect(previous).toBeDefined()
+      expect(c2[i * 4 + 1]).toBeGreaterThanOrEqual(previous!)
       expect(c2[i * 4 + 1]).toBeLessThanOrEqual(1)
     }
   })

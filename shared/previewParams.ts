@@ -98,7 +98,7 @@ export const waterKelpMorph = defineParam<number>({
 
 export const waterSplashTreatment = defineParam<number>({
   id: 'water.splash.treatment', label: 'Breach: original / crown / runoff / bloom',
-  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  group: 'Water', scope: 'client', default: 0, min: 0, max: 3, step: 1,
 })
 
 export const waterWakeLook = defineParam<number>({
