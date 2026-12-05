@@ -41,7 +41,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
   step, time, uniform, vec2, vec3,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -290,14 +290,28 @@ export class Grottos implements System {
     const spots = smoothstep(0.16, 0.3, grain).mul(marking.x)
     const bands = smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7)
     const ribs = smoothstep(-0.1, 0.9, sin(turns.mul(Math.PI * 2).mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone))
-    const speckle = smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55)
+    const speckle = Fn(() => {
+      const out = float(0).toVar()
+      const w = marking.w.mul(onDome).toVar()
+      If(w.greaterThan(0.001), () => {
+        out.assign(smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(w).mul(0.55))
+      })
+      return out
+    })()
     const marked = max(max(spots, bands), max(ribs, speckle)).mul(onDome)
     const paint = mix(mix(stalkPaint, domePaint, step(0.9, zone)), markC, marked)
     // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
     // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
     // shade lighter, where a thin cap lets the sky through.
     const mottle = mx_noise_float(positionLocal.mul(1.3)).mul(0.12).add(1)
-    const fibre = mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(onStalk)
+    const fibre = Fn(() => {
+      const out = float(0).toVar()
+      const s = onStalk.toVar()
+      If(s.greaterThan(0.001), () => {
+        out.assign(mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(s))
+      })
+      return out
+    })()
     const streak = sin(turns.mul(Math.PI * 2 * 37).add(grain.mul(5))).mul(0.07).mul(onDome).mul(fall(4.4, 5, zone))
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
@@ -310,17 +324,23 @@ export class Grottos implements System {
     // it is lit by day.
     const out = zone.sub(1).clamp(0, 1)
     const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
-    // The waviness is a field over the cap's own plane, a pixel at a time: tied to the
-    // distance out, which the vertices carry, it bent at every ring and drew chevrons at the rim.
-    const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
-    const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
-    const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-    const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
-    const pool = float(1).sub(out).pow(1.7)
-    const clock = float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2)
-    const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    const gillLight = underside.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath)
+    const gillLight = Fn(() => {
+      const res = float(0).toVar()
+      const u = underside.toVar()
+      If(u.mul(nightVisNode).greaterThan(0.001), () => {
+        // The waviness is a field over the cap's own plane, a pixel at a time.
+        const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
+        const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
+        const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+        const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
+        const pool = float(1).sub(out).pow(1.7)
+        const clock = float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2)
+        const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
+        res.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath))
+      })
+      return res
+    })()
     // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
     const rimLight = onRim.mul(0.003)
     const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
