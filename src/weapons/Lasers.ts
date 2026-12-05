@@ -349,24 +349,31 @@ export class Lasers implements System {
   /** Hidden meshes to draw under the world entry's cover: the fireworks' (Fireworks.precompileMeshes). */
   *precompileMeshes(): Iterable<THREE.Mesh> { yield* this.fireworks.precompileMeshes() }
 
+  private lastDim = Number.NaN
+
   update(dt: number, alpha: number): void {
     this.pulses.update(dt)
     this.fx.update(dt)
     this.fireworks.update(dt)
     // A shot another client spoke for, whose word never came: burst where it ended, no push.
-    for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
+    if (this.waiting.size) {
+      for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
+    }
     // The sky raises the exposure at night, which would bleach these unlit HDR colours toward
     // white. Scale each from its own constant every frame; never from the current colour,
     // which would compound.
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
-    this.coreMat.color.setRGB(CORE_RGB[0] * dim, CORE_RGB[1] * dim, CORE_RGB[2] * dim)
-    this.haloMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-    this.tintMat.color.setRGB(TINT_RGB[0] * dim, TINT_RGB[1] * dim, TINT_RGB[2] * dim)
-    this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
-    this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
-    this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
-    this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-    this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+    if (dim !== this.lastDim) {
+      this.lastDim = dim
+      this.coreMat.color.setRGB(CORE_RGB[0] * dim, CORE_RGB[1] * dim, CORE_RGB[2] * dim)
+      this.haloMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
+      this.tintMat.color.setRGB(TINT_RGB[0] * dim, TINT_RGB[1] * dim, TINT_RGB[2] * dim)
+      this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
+      this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+      this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
+      this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
+      this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+    }
     for (const p of this.shots) this.place(p, dt, alpha)
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]

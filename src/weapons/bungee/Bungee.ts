@@ -575,9 +575,11 @@ export class Bungee implements System {
       return
     }
     this.controls(dt)
-    for (const c of [...this.cords.values()]) {
-      if (c.hook) this.flyHook(c, dt)
-      else this.pullCord(c, dt)
+    if (this.cords.size) {
+      for (const c of [...this.cords.values()]) {
+        if (c.hook) this.flyHook(c, dt)
+        else this.pullCord(c, dt)
+      }
     }
     this.report()
   }
@@ -588,8 +590,10 @@ export class Bungee implements System {
   update(dt: number, alpha = 1): void {
     this.alpha = alpha
     const camPos = this.look.begin(this.game.camera, this.game.time)
-    const t = this.tuning()
-    for (const c of this.cords.values()) this.drawCord(c, dt, camPos, t)
+    if (this.cords.size) {
+      const t = this.tuning()
+      for (const c of this.cords.values()) this.drawCord(c, dt, camPos, t)
+    }
     this.drawLoose(dt)
     this.drawReticle(camPos)
     this.look.flush()
@@ -620,7 +624,11 @@ export class Bungee implements System {
       fire = this.trigger.held
       if (!fire) this.waiting = false
     }
-    const pad = this.hooks.control ? null : readGamepads().find((p) => p && p.connected)
+    let pad: Gamepad | null = null
+    if (!this.hooks.control) {
+      const pads = readGamepads()
+      for (let i = 0; i < pads.length; i++) { const p = pads[i]; if (p && p.connected) { pad = p; break } }
+    }
     const padOut = Boolean(pad?.buttons[4]?.pressed)
     const padRelease = Boolean(pad?.buttons[5]?.pressed)
     if (padRelease && !this.padWas.release) this.letGo('released')
