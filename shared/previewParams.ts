@@ -26,6 +26,11 @@ export const auroraFrequency = defineParam<number>({
   group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,
 })
 
+export const wingScan = defineParam<number>({
+  id: 'buggy.wingScan', label: 'Horizontal wing lattice scan',
+  group: 'Buggy', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const zorbMorph = defineParam<number>({
   id: 'zorb.morph', label: 'Open and close style (0 classic, 1 meridian fold, 2 lattice bloom, 3 petal unfurl)',
   group: 'Zorb', scope: 'world', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,

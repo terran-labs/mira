@@ -1,3 +1,5 @@
+import { wingScan } from '../../../shared/previewParams'
+import { Fn, If, vec3 } from 'three/tsl'
 import { WingTipAnchors } from './wingTips'
 import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeometry'
 import {hotExposureNode} from './hotExposure'
@@ -221,6 +223,7 @@ export class MiraBuggySkin implements BuggySkin {
   private accentColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
+  private readonly scanOpen = uniform(1)
   private readonly energyColor = uniform(this.accentColor)
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -384,13 +387,29 @@ export class MiraBuggySkin implements BuggySkin {
     // Additive light washes out to white over a sunlit desert, so a normally blended tint layer
     // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
     // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
-    const glowAlpha = clamp(glow, 0, 1)
+    const span = Math.max(0.001, ...outline.map(point => point.x))
+    const scan = Fn(() => {
+      const result = vec3(1, 0, 0).toVar() // coverage, hot edge, lattice afterglow
+      If(this.scanOpen.lessThan(0.999), () => {
+        const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
+        const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
+        const cover = smoothstep(-.018, .018, behind)
+        const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
+        const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen))
+        const fresh = float(1).sub(smoothstep(0, .09, behind))
+        const trail = float(1).sub(smoothstep(0, .24, behind))
+        result.assign(vec3(cover, hot.mul(fade), fresh.mul(.5).add(field.lattice.mul(trail)).mul(fade)))
+      })
+      return result
+    })()
+    const energyGlow = glow.add(scan.y).add(scan.z)
+    const glowAlpha = clamp(energyGlow, 0, 1).mul(scan.x)
     const tintAlpha = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(field.contact.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
     const wingEnergy = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      m.colorNode = this.energyColor.mul(glow).mul(hotExposureNode())
+      m.colorNode = this.energyColor.mul(energyGlow).add(scan.y).mul(hotExposureNode())
       m.opacityNode = glowAlpha.mul(waterHalfWeight(positionWorld, half))
       return m
     }
@@ -399,7 +418,7 @@ export class MiraBuggySkin implements BuggySkin {
       m.fog = false
       m.forceSinglePass = true
       m.colorNode = this.energyColor.mul(.55).mul(hotExposureNode())
-      m.opacityNode = tintAlpha.mul(waterHalfWeight(positionWorld, half))
+      m.opacityNode = tintAlpha.mul(scan.x).mul(waterHalfWeight(positionWorld, half))
       return m
     }
     const energy = wingEnergy('near'), energyBeyond = wingEnergy('far')
@@ -646,8 +665,9 @@ export class MiraBuggySkin implements BuggySkin {
     if (this.wingInput[0] <= 0 || !this.object.visible) return false
     let found = false
     for (const tips of this.wingTips) {
-      if (tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
-        out.copy(this.tipPoint); found = true
+      if (this.scanOpen.value >= .999 && tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
+        out.copy(this.tipPoint)
+        found = true
       }
     }
     for (const body of this.distantBodies) {
@@ -686,12 +706,13 @@ export class MiraBuggySkin implements BuggySkin {
   }
 
   setWings(openAmount: number, steer: number, pitch: number): void {
+    this.scanOpen.value = wingScan.value ? openAmount : 1
     this.wingInput = [openAmount, steer, pitch]
-    for (const body of this.distantBodies) body.userData.setWings(THREE.MathUtils.clamp(openAmount, 0, 1))
+    for (const body of this.distantBodies) body.userData.setWings(THREE.MathUtils.clamp(openAmount, 0, 1), !!wingScan.value)
     for (const {mesh, base} of this.wings) {
       mesh.visible = openAmount > 0
       const position = mesh.geometry.attributes.position
-      for (let i = 0; i < position.count; i++) position.setXYZ(i, ...wingVertexMira(base[i*3], base[i*3+1], base[i*3+2], openAmount, steer, pitch))
+      for (let i = 0; i < position.count; i++) position.setXYZ(i, ...wingVertexMira(base[i*3], base[i*3+1], base[i*3+2], wingScan.value ? 1 : openAmount, steer, pitch))
       position.needsUpdate = true
       mesh.geometry.computeVertexNormals()
       mesh.geometry.computeBoundingSphere()

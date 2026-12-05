@@ -124,12 +124,17 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
   const wingVertices: number[] = []
   for (let i = 0; i < pos.count; i++) if (ids.getX(i) === wingId) wingVertices.push(i)
   root.userData.wingTips = new WingTipAnchors(mesh, wingVertices)
+  const span = Math.max(...outline.map(([x]) => x))
+  let scanEnabled = false
   let wingAmount = -1
-  root.userData.setWings = (amount: number) => {
-    if (amount === wingAmount) return
+  root.userData.setWings = (amount: number, scan = false) => {
+    if (amount === wingAmount && scan === scanEnabled) return
+    scanEnabled = scan
     wingAmount = amount
     for (let i = 0; i < pos.count; i++) if (ids.getX(i) === wingId) {
-      pos.setXYZ(i, base[i * 3] * amount, base[i * 3 + 1] * amount, amount > 0 ? base[i * 3 + 2] : 0)
+      const x = base[i * 3]
+      const reach = scan ? Math.max(-span * amount, Math.min(span * amount, x)) : x * amount
+      pos.setXYZ(i, reach, base[i * 3 + 1] * (scan && amount > 0 ? 1 : amount), amount > 0 ? base[i * 3 + 2] : 0)
     }
     pos.needsUpdate = true; mesh.geometry.computeBoundingSphere(); mesh.geometry.computeBoundingBox()
   }

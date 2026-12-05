@@ -1,3 +1,4 @@
+import { wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
@@ -684,7 +685,7 @@ class VehicleEffects {
         }
       }
     }
-    this.trailing=(this.buggy&&v.wingsOpen)||(v.kind==='jet'&&v.input.special&&speed>(this.trailing?TRAIL_STOP:TRAIL_START))
+    this.trailing=(this.buggy&&v.wingsOpen&&(!wingScan.value||v.getWingTip(1,tip)))||(v.kind==='jet'&&v.input.special&&speed>(this.trailing?TRAIL_STOP:TRAIL_START))
     if(this.trailing){
       this.trailStrength=trailFadeIn.value>0?Math.min(1,this.trailStrength+dt/trailFadeIn.value):1
       const lay=this.trailTimer>=TRAIL_INTERVAL/rateScale
