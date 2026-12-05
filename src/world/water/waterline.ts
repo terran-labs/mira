@@ -352,7 +352,7 @@ export class Waterline {
     this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
     waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
-    const p = this.plane.value, reach = Math.hypot(p.y, p.z)
+    const p = this.plane.value, reach = Math.sqrt(p.y * p.y + p.z * p.z)
     const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return

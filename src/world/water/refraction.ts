@@ -121,7 +121,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
             const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
             const distance = max(positionView.length(), 2)
-            const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
+            const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)) as THREE.Node<'float'>
             // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
             // as far as a steep wave, and flips the sampled silhouette at each change of slope.
             const viewSlope = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xyz

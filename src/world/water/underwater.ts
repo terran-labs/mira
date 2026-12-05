@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, mx_noise_float, normalize, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, mx_noise_float, normalize, output, positionView, positionWorld,
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -170,7 +170,7 @@ export class Underwater {
             const nearGain = near.mul(causticGain)
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy)
-              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
+              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10))))
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
                 const proj = p.xz.sub(causticSunShift.mul(below))
@@ -452,7 +452,8 @@ export class Underwater {
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     const camera = this.game.camera, p = camera.position
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360)
-    const reach = (camera.near ?? 0.1) * Math.hypot(1, tanHalf, tanHalf * (camera.aspect || 1))
+    const aspect = camera.aspect || 1
+    const reach = (camera.near ?? 0.1) * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
     let on = waterSplitView.value && !!kind && Number.isFinite(surface) && Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && kind === 'water' && drawnSeaNearNow()) {
       // The drawn sea decides the lens over the sea itself; a lake above sea level is its own.

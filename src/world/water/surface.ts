@@ -222,7 +222,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarity.mul(3))
       const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z))
-      const d = flat.length(), dir = flat.mul(float(1).div(d.max(1e-4)))
+      const flatSq = max(flat.dot(flat), 1e-8), invFlat = inverseSqrt(flatSq), d = flatSq.mul(invFlat), dir = flat.mul(invFlat)
       // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
       const t0 = d.mul(invR).min(Math.PI), r0 = R.add(sy)
       const ex = r0.mul(sin(t0)), ey = r0.mul(cos(t0)).sub(R)
