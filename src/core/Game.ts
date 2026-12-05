@@ -376,19 +376,21 @@ export class Game {
     try {
       return await this.quality.withUltraCapture(async () => {
         this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight)))
-        // WebGL must link while the temporary warm-up meshes still own their programs.
+        // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
-        this.prepareClimbedLevel({ systems: true, fleet: true }, draw => {
-          if (batch) batch.run(true, draw)
-          else draw()
-        })
+        for (const system of this.systems) system.prepareClimb?.()
         if (batch) {
+          batch.run(true, () => this.drawWorldCapture(1))
           const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
           if (!ready.ok || !ready.value) return null
         }
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        if (!this.paused) return null
-        this.drawWorldCapture(1)
+        // Temporal passes use the renderer's animation-frame serial. Settle their
+        // targets on distinct browser frames without running the simulation loop.
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          if (!this.paused) return null
+          this.drawWorldCapture(1)
+        }
         await this.finishWorldFrame(new AbortController().signal, () => {}, false)
         if (!this.paused) return null
         return this.copyFrame(2, true)
@@ -464,7 +466,13 @@ export class Game {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
       for (const system of this.systems) system.prepareWorldCapture?.()
-      for (let i = 0; i < draws; i++) drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+      // pause() stops Three's animation bookkeeping too. Invalidate per-frame
+      // pass caches without advancing shader time, physics or the camera.
+      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
+      for (let i = 0; i < draws; i++) {
+        if (this.paused && clock) clock.frameId++
+        drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+      }
       drawn = true
     })
     return drawn
