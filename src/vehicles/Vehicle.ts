@@ -191,19 +191,35 @@ export abstract class Vehicle implements System {
 
   private stepSanctuary(dt: number) {
     const monument = landmarkResonance
-    const pos = this.body.translation()
-    const velocity = this.body.linvel()
-    const inside = monument.active && Math.hypot(pos.x - monument.x, pos.z - monument.z) < monument.radius * 0.75
-      && Math.abs(pos.y - monument.y) < monument.radius
-    sanctuaryVisit.step(dt, inside, Math.hypot(velocity.x, velocity.z) < 3, phenomenaDelay.value, phenomenaSelector.value)
+    let inside = false
+    let pos: { x: number; y: number; z: number } | null = null
+    if (monument.active) {
+      pos = this.body.translation()
+      const dx = pos.x - monument.x, dz = pos.z - monument.z, reach = monument.radius * 0.75
+      inside = dx * dx + dz * dz < reach * reach && Math.abs(pos.y - monument.y) < monument.radius
+    }
+    let velocity: { x: number; y: number; z: number } | null = null
+    let slow = false
+    if (inside) {
+      velocity = this.body.linvel()
+      slow = velocity.x * velocity.x + velocity.z * velocity.z < 9
+    }
+    sanctuaryVisit.step(dt, inside, slow, phenomenaDelay.value, phenomenaSelector.value)
     const { effect, strength, elapsed } = sanctuaryVisit
     if (effect === 0 || effect === 4) {
+      if (!pos) pos = this.body.translation()
+      if (!velocity) velocity = this.body.linvel()
       const gravity = -this.game.world.gravity.y * this.body.gravityScale()
       const acceleration = effect === 4 ? gravity * 0.75
         : gravity + Math.max(-gravity, Math.min(12, 2 * (monument.y + 4 - pos.y) - 3 * velocity.y))
       const mass = this.body.mass()
-      this.body.addForce({ x: 0, y: acceleration * mass * strength, z: 0 }, true)
-      if (effect === 0) this.body.addTorque({ x: 0, y: mass * strength * (0.2 - this.body.angvel().y), z: 0 }, true)
+      const fv = this.forceScratch
+      fv.x = 0; fv.y = acceleration * mass * strength; fv.z = 0
+      this.body.addForce(fv, true)
+      if (effect === 0) {
+        fv.x = 0; fv.y = mass * strength * (0.2 - this.body.angvel().y); fv.z = 0
+        this.body.addTorque(fv, true)
+      }
     }
     if (effect === 1) {
       const { body, accent } = this.colors

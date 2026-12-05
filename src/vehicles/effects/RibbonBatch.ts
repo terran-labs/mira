@@ -168,7 +168,7 @@ export class RibbonBatch {
     const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
     // The ground's normal, from the quad's own sides: side = along x normal.
-    const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),invNl=1/(Math.hypot(nx,ny,nz)||1)
+    const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),invNl=1/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1)
     const nnx=nx*invNl,nny=ny*invNl,nnz=nz*invNl
     for(let j=0;j<4;j++){
       const end=j<2?a:b,s=j%2?-half:half,k=i*4+j
@@ -212,8 +212,8 @@ export class RibbonBatch {
     if(i===-1)return -1
     const serial=this.takenSerial,now=this.clock.value,half=width*.5
     let ax=b.x-a.x,ay=b.y-a.y,az=b.z-a.z
-    const l=Math.hypot(ax,ay,az)
-    if(l>1e-6){ax/=l;ay/=l;az/=l}else{ax=0;ay=0;az=1}
+    const l=Math.sqrt(ax*ax+ay*ay+az*az)
+    if(l>1e-6){const invL=1/l;ax*=invL;ay*=invL;az*=invL}else{ax=0;ay=0;az=1}
     for(let j=0;j<4;j++){
       const end=j<2?a:b,k=i*4+j
       this.position.setXYZ(k,end.x,end.y,end.z);side.setXYZW(k,ax,ay,az,j%2?-half:half)

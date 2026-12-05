@@ -478,10 +478,10 @@ export class ChaseCamera implements System {
     }
 
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s.
-    if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value && speed > 1 && (first || flight || Math.hypot(this.velocity.x, this.velocity.z) > 1)) {
+    if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
       if (first || flight) this.direction.set(0, 0, -1).applyQuaternion(target.quaternion)
       else {
-        const pace = Math.hypot(this.steady.x, this.steady.z), slow = clamp(1 - (pace - 1) / 4, 0, 1)
+        const pace = Math.sqrt(this.steady.x * this.steady.x + this.steady.z * this.steady.z), slow = clamp(1 - (pace - 1) * 0.25, 0, 1)
         this.nose.set(0, 0, -1).applyQuaternion(target.quaternion)
         this.direction.copy(this.steady).normalize()
         // Backing up is not a change of direction: stay behind the car and look past its
@@ -489,9 +489,9 @@ export class ChaseCamera implements System {
         // toward the nose grows smoothly as travel opposes it, so a slide or a donut (travel
         // across the nose, not against it) never makes the aim jump. Only for a short
         // while: a car that keeps reversing really is going that way.
-        const against = clamp(-(this.direction.x * this.nose.x + this.direction.z * this.nose.z) / 0.5, 0, 1)
+        const against = clamp(-(this.direction.x * this.nose.x + this.direction.z * this.nose.z) * 2, 0, 1)
         this.backingFor = against > 0.5 && pace < 12 ? this.backingFor + dt : Math.max(0, this.backingFor - dt * 2)
-        const hold = against * clamp(3.5 - this.backingFor, 0, 1) * clamp((12 - pace) / 4, 0, 1)
+        const hold = against * clamp(3.5 - this.backingFor, 0, 1) * clamp((12 - pace) * 0.25, 0, 1)
         this.direction.lerp(this.nose, Math.max(hold, slow * 0.6))
       }
       this.direction.normalize()
@@ -502,10 +502,11 @@ export class ChaseCamera implements System {
         // going, not from the car's vertical speed: that is mostly suspension and bumps, and
         // following it makes the horizon nod. In the air (a jump, a drop) the car's own
         // path is the only guide, so blend back to it with height.
-        const flat = Math.hypot(this.direction.x, this.direction.z) || 1, ux = this.direction.x / flat, uz = this.direction.z / flat
+        const invFlat = 1 / (Math.sqrt(this.direction.x * this.direction.x + this.direction.z * this.direction.z) || 1)
+        const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
         const p = target.position
         const slope = Math.atan2(surfaceHeight(this.terrain, p.x + ux * 7, p.z + uz * 7) - surfaceHeight(this.terrain, p.x - ux * 4, p.z - uz * 4), 11)
-        const air = clamp((p.y - surfaceHeight(this.terrain, p.x, p.z) - 2) / 4, 0, 1)
+        const air = clamp((p.y - surfaceHeight(this.terrain, p.x, p.z) - 2) * 0.25, 0, 1)
         wantedPitch = THREE.MathUtils.lerp(slope, wantedPitch, air) * camPitchDamping.value
       }
       // Turn toward the direction of travel through a critically damped spring on each angle.

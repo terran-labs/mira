@@ -55,12 +55,17 @@ const ZORB_SUPPORT_DEPTH=.4
  * own skimming lift (zorb.ts `skimForce`).
  */
 const buoyForce={x:0,y:0,z:0}
+const buoyTorque={x:0,y:0,z:0}
+const INV_ZORB_SPAN = 1 / (2 * ZORB_SUPPORT_DEPTH)
 export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1):void {
  if(body.isKinematic())return
  const profile=waterProfileOf(kind)
  const p=centre??body.translation(),r=body.rotation();q.set(r.x,r.y,r.z,r.w)
- const mass=body.mass(),g=-world.gravity.y,n=radius?1:4
+ const mass=body.mass(),g=-world.gravity.y,n=radius?1:4,share=mass/n
+ const buoyCoeff=profile.buoyancy.value,buoyScale=buoyCoeff*share*g,bulkShare=bulk*share
+ const maxDrag=.8/Math.max(dt,.001),linDrag=waterLinearDrag.value,quadDrag=waterQuadraticDrag.value
  let lin:RAPIER.Vector|null=null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
+ let netFx=0,netFy=0,netFz=0,netTx=0,netTy=0,netTz=0,hasForce=false
  for(let i=0;i<n;i++){
   if(radius)point.copy(p)
   else point.set(i&1? .8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
@@ -68,18 +73,17 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const surface=terrain.liquidHeightAt?.(point.x,point.z)??-Infinity
   if(!Number.isFinite(surface))continue
   const depth=surface-point.y
-  const fraction=radius?THREE.MathUtils.clamp((depth+radius)/(2*ZORB_SUPPORT_DEPTH),0,1):THREE.MathUtils.clamp(depth+.5,0,1)
+  const fraction=radius?THREE.MathUtils.clamp((depth+radius)*INV_ZORB_SPAN,0,1):THREE.MathUtils.clamp(depth+.5,0,1)
   if(fraction<=0)continue
   flow.x=0;flow.z=0;terrain.liquidFlowAt?.(point.x,point.z,flow)
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
   const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(point.x,point.z)??0
   // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
-  const buoyCoeff = profile.buoyancy.value
   if (buoyCoeff !== 0) {
     const hx=terrain.liquidHeightAt?.(point.x+.25,point.z)??surface
     const hz=terrain.liquidHeightAt?.(point.x,point.z+.25)??surface
-    slope.x=Number.isFinite(hx)?(hx-surface)/.25:0
-    slope.z=Number.isFinite(hz)?(hz-surface)/.25:0
+    slope.x=Number.isFinite(hx)?(hx-surface)*4:0
+    slope.z=Number.isFinite(hz)?(hz-surface)*4:0
   } else {
     slope.x = 0; slope.z = 0
   }
@@ -88,18 +92,28 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const vx=lin.x+(ang!.y*rz-ang!.z*ry)-flow.x
   const vy=lin.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
   const vz=lin.z+(ang!.x*ry-ang!.y*rx)-flow.z
-  const speed=Math.hypot(vx,vy,vz)
+  const speed=Math.sqrt(vx*vx+vy*vy+vz*vz)
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
-  const drag=Math.min(.8/Math.max(dt,.001),waterLinearDrag.value+waterQuadraticDrag.value*speed)*fraction*bulk*mass/n
-  const buoy=buoyCoeff*mass*g*fraction/n
+  const drag=Math.min(maxDrag,linDrag+quadDrag*speed)*fraction*bulkShare
+  const buoy=buoyScale*fraction
   // Planing lift is not here: every vehicle's skip and planing is skip.ts `applySkip`.
   // Heave damping: water resists a hull bobbing up and down far more than drag along it.
   // About critical for the buoyancy spring (omega = sqrt(lift per metre / mass) ~ 4.5 /s).
   // Only while the hull is crossing the surface: fully under, it sinks at its drag speed.
-  const heave=6*4*fraction*(1-fraction)*bulk*mass/n
-  buoyForce.x=-vx*drag-buoy*slope.x
-  buoyForce.y=buoy-vy*drag-vy*heave
-  buoyForce.z=-vz*drag-buoy*slope.z
-  body.addForceAtPoint(buoyForce,point,true)
+  const heave=24*fraction*(1-fraction)*bulkShare
+  const fx=-vx*drag-buoy*slope.x
+  const fy=buoy-vy*(drag+heave)
+  const fz=-vz*drag-buoy*slope.z
+  hasForce=true
+  netFx+=fx;netFy+=fy;netFz+=fz
+  netTx+=ry*fz-rz*fy;netTy+=rz*fx-rx*fz;netTz+=rx*fy-ry*fx
+ }
+ if(hasForce){
+  buoyForce.x=netFx;buoyForce.y=netFy;buoyForce.z=netFz
+  body.addForce(buoyForce,true)
+  if(netTx!==0||netTy!==0||netTz!==0){
+   buoyTorque.x=netTx;buoyTorque.y=netTy;buoyTorque.z=netTz
+   body.addTorque(buoyTorque,true)
+  }
  }
 }

@@ -513,7 +513,7 @@ export class Hovercraft extends Vehicle {
         if(this.targetNormal.lengthSq()>1e-6)this.targetNormal.normalize()
         else this.targetNormal.set(0,1,0)
         if(this.targetNormal.y<.55){
-          const horiz=Math.hypot(this.targetNormal.x,this.targetNormal.z)
+          const horiz=Math.sqrt(this.targetNormal.x*this.targetNormal.x+this.targetNormal.z*this.targetNormal.z)
           if(horiz<1e-4)this.targetNormal.set(0,1,0)
           else{this.targetNormal.y=horiz*(.55/Math.sqrt(1-.55*.55));this.targetNormal.normalize()}
         }
@@ -549,10 +549,10 @@ export class Hovercraft extends Vehicle {
     const finArm=(1-.9*freeAir)*hoverFinArm.value*Math.max(0,1-Math.min(1,levelEngage))
     if(speed>0)b.addForceAtPoint(this.f.copy(v).multiplyScalar(-hoverDragCoefficient()*scale*speed),this.point.set(0,hoverComHeight.value,finArm).applyQuaternion(q).add(pos),true)
     // Gentle horizontal eddy/skirt drag when coasting off-throttle with active pad cushion.
-    const throttle=THREE.MathUtils.clamp(this.input.y,0,1),hs=Math.hypot(v.x,v.z)
+    const throttle=THREE.MathUtils.clamp(this.input.y,0,1),hs=Math.sqrt(v.x*v.x+v.z*v.z)
     const drive=Math.max(throttle,revEngage)
     const decel=total>0&&drive<1?hoverCoastDecel(hs,scale)*(1-drive):0
-    if(decel>0&&hs>1e-4)b.addForce(this.f.set(-v.x/hs,0,-v.z/hs).multiplyScalar(mass*decel),true)
+    if(decel>0&&hs>1e-4){const k=-mass*decel/hs;b.addForce(this.f.set(v.x*k,0,v.z*k),true)}
     // The rear duct: thrust along the hull, or braking at the duct (trimmed down to CoM when airborne).
     const padDenom=Math.max(1,2*padWeight*.45)
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)
@@ -598,7 +598,7 @@ export class Hovercraft extends Vehicle {
       const alphaPitch=THREE.MathUtils.clamp(stiffness*errPitch-damping*pitchRate,-limit,limit)*levelEngage
       const alphaRoll=THREE.MathUtils.clamp(stiffness*errRoll-damping*rollRate,-limit,limit)*levelEngage
       torque.addScaledVector(right,alphaPitch*I.x).addScaledVector(forward,alphaRoll*I.z)
-      this.landingFlare=THREE.MathUtils.clamp(levelEngage*Math.min(1.5,alignAngle*1.2+Math.hypot(pitchRate,rollRate)*.2),0,1.5)
+      this.landingFlare=THREE.MathUtils.clamp(levelEngage*Math.min(1.5,alignAngle*1.2+Math.sqrt(pitchRate*pitchRate+rollRate*rollRate)*.2),0,1.5)
     }else{
       this.landingFlare=Math.max(0,this.landingFlare-dt*4)
     }

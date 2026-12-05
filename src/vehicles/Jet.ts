@@ -170,8 +170,7 @@ export function shouldDeployJetGear(q: JetGearQuery): boolean {
   const clearance = q.position.y - q.terrain.heightAt(q.position.x, q.position.z)
   const deployH = Math.max(2.5 * q.size, q.deployHeight ?? jetGearDeployHeight.value)
   const retractH = deployH + 3
-  const horizSpeed = Math.hypot(q.velocity.x, q.velocity.z)
-  if (q.hoverMode || horizSpeed <= 35) {
+  if (q.hoverMode || q.velocity.x * q.velocity.x + q.velocity.z * q.velocity.z <= 1225) {
     if (clearance <= (q.deployed ? retractH : deployH)) return true
   } else {
     if (clearance <= (q.deployed ? 4.5 * q.size : 3.5 * q.size) && q.velocity.y <= 1) return true

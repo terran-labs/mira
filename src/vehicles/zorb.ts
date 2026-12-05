@@ -624,7 +624,7 @@ export class ZorbBall {
     // of ever smaller ones ends after a handful instead of running on for half a minute.
     this.restitution = zorbBounce.value
     const v = this.body.linvel()
-    const ease = THREE.MathUtils.smoothstep(Math.hypot(v.x, v.y, v.z), BOUNCE_DEAD, BOUNCE_FULL)
+    const ease = THREE.MathUtils.smoothstep(Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z), BOUNCE_DEAD, BOUNCE_FULL)
     // `raw` holds the last step's input as given, before `hold` masks brake from the controller.
     this.damp += ((this.raw.brakes ? 1 : 0) - this.damp) * Math.min(1, dt / BRAKE_EASE)
     const full = zorbRestitution(this.restitution)
@@ -801,7 +801,7 @@ export class ZorbBall {
     }
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
-    const rimSpeed = this.radius * Math.hypot(w.x, w.y, w.z)
+    const rimSpeed = this.radius * Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
     const brakeDrag = rimSpeed > 0 ? brakeAcceleration * dt / rimSpeed : 0
     const drag = Math.max(0, 1 - zorbSpinDrag.value * dt - brakeDrag)
     const x = w.x * drag, y = w.y * drag, z = w.z * drag
