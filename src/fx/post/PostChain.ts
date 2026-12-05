@@ -1219,6 +1219,7 @@ export class PostChain {
     if (aaMode === 2) {
       // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
       const edgeAA = Fn(([cM]: [N]) => {
+        const out = vec3(cM).toVar()
         const p = uv()
         const texel = vec2(1, 1).div(screenSize)
         const cN = color.sample(p.add(vec2(0, texel.y.negate()))).rgb
@@ -1230,13 +1231,18 @@ export class PostChain {
         const lMin = min(lM, min(min(lN, lS), min(lW, lE)))
         const lMax = max(lM, max(max(lN, lS), max(lW, lE)))
         const range = lMax.sub(lMin)
-        const edge = smoothstep(max(float(0.0312), lMax.mul(0.125)), max(float(0.0625), lMax.mul(0.25)), range)
-        const horiz = abs(lN.add(lS).sub(lM.mul(2)))
-        const vert = abs(lW.add(lE).sub(lM.mul(2)))
-        const avgH = cW.add(cE).mul(0.5)
-        const avgV = cN.add(cS).mul(0.5)
-        const blended = mix(avgV, avgH, step(vert, horiz))
-        return mix(cM, blended, edge.mul(0.5))
+        const edgeLo = max(float(0.0312), lMax.mul(0.125))
+        // Skip edge orientation and blending math on flat sky/ground pixels (~75% of screen).
+        If(range.greaterThan(edgeLo), () => {
+          const edge = smoothstep(edgeLo, max(float(0.0625), lMax.mul(0.25)), range)
+          const horiz = abs(lN.add(lS).sub(lM.mul(2)))
+          const vert = abs(lW.add(lE).sub(lM.mul(2)))
+          const avgH = cW.add(cE).mul(0.5)
+          const avgV = cN.add(cS).mul(0.5)
+          const blended = mix(avgV, avgH, step(vert, horiz))
+          out.assign(mix(cM, blended, edge.mul(0.5)))
+        })
+        return out
       })
       hdr = edgeAA(hdr)
     }
@@ -1312,10 +1318,14 @@ export class PostChain {
       const vertical = Fn(() => {
         const p = uv()
         const sum = vec4(0).toVar()
-        const reach = softnessHere(p).mul(FOCUS_RADIUS / 3)
-        for (let i = -3; i <= 3; i++) {
-          sum.addAssign(first.sample(p.add(vec2(0, reach.mul(i)))).mul((4 - Math.abs(i)) / 16))
-        }
+        const here = softnessHere(p).toVar()
+        // Sharp near-vehicle and Snell's-window pixels have zero softness: skip all 7 taps.
+        If(here.greaterThan(0.001), () => {
+          const reach = here.mul(FOCUS_RADIUS / 3)
+          for (let i = -3; i <= 3; i++) {
+            sum.addAssign(first.sample(p.add(vec2(0, reach.mul(i)))).mul((4 - Math.abs(i)) / 16))
+          }
+        })
         return sum
       })
       const focusTex: N = rtt(vertical(), null, null, options)
@@ -1331,9 +1341,11 @@ export class PostChain {
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
           // the pixels below the waterline soften.
           const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
-          const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet)
-          const blurred = focusTex.sample(at).toVar()
-          c.assign(mix(c, blurred.rgb.div(blurred.a.max(1e-5)), share.mul(step(1e-5, blurred.a))))
+          const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet).toVar()
+          If(share.greaterThan(0.001), () => {
+            const blurred = focusTex.sample(at).toVar()
+            c.assign(mix(sharp, blurred.rgb.div(blurred.a.max(1e-5)), share.mul(step(1e-5, blurred.a))))
+          })
         })
         return c
       })()
@@ -1362,7 +1374,7 @@ export class PostChain {
               const reach = pixel.mul(u.meniscus.x.mul(offset))
               sum.addAssign(color.sample(centre.add(reach)).rgb.add(color.sample(centre.sub(reach)).rgb).mul(weight))
             }
-            c.assign(mix(c, sum, film))
+            c.assign(mix(sharp, sum, film))
           })
         })
         return c
@@ -1554,7 +1566,7 @@ export class PostChain {
               const additive = step(0, swing).mul(float(1).sub(solid))
               const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
               // No channel reaches the tone mapper below zero.
-              out.assign(max(out.add(moved), vec3(0)))
+              out.assign(max(inHdr.add(moved), vec3(0)))
             })
           })
           // The sun's glare: with its disc covered, the frame round it loses that share of its light
@@ -1619,34 +1631,36 @@ export class PostChain {
     const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const graded = Fn(() => {
       const p = uv()
-      const c = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
-      const inv = float(1).sub(c)
-      c.addAssign(u.lift.mul(inv).mul(inv))
-      const s = c.mul(c).mul(float(3).sub(c.mul(2)))
-      c.assign(mix(c, s, u.contrast))
-      const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
-      c.assign(mix(vec3(lum), c, u.saturation))
+      const c0 = clamp(mapped.rgb, 0, 1).mul(u.gain)
+      const inv = float(1).sub(c0)
+      const c1 = c0.add(u.lift.mul(inv).mul(inv))
+      const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
+      const c2 = mix(c1, s, u.contrast)
+      const lum = dot(c2, vec3(0.2126, 0.7152, 0.0722))
+      const c3 = mix(vec3(lum), c2, u.saturation)
+      const cX = vec3(c3).toVar()
       if (sanctuaryOptics) If(u.xray.greaterThan(0), () => {
         const edge = clamp(fwidth(lum).mul(6).add(fwidth(depth.r).mul(180)), 0, 1)
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
-        c.assign(mix(c, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
+        cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
       })
       const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1))
       const q2 = dot(q, q)
       // Inner ~40% of screen sits inside the 0.32 vignette start radius: skip sqrt + smoothstep.
       If(u.vignette.greaterThan(0.001).and(q2.greaterThan(0.32 * 0.32)), () => {
-        c.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, q2.sqrt()))))
+        cX.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, q2.sqrt()))))
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
       If(u.grain.greaterThan(0.001), () => {
         const n = interleavedGradientNoise(screenCoordinate.add(vec2(u.seed, u.seed.mul(0.37)))).sub(0.5)
         const mid = clamp(lum.mul(float(1).sub(lum)).mul(4), 0, 1)
-        c.addAssign(n.mul(u.grain).mul(float(1.5 / 255).add(mid.mul(0.035))))
+        cX.addAssign(n.mul(u.grain).mul(float(1.5 / 255).add(mid.mul(0.035))))
       })
+      const cFinal = vec3(cX).toVar()
       if (sanctuaryOptics) If(u.sanctuaryFlash.greaterThan(0), () => {
-        c.assign(mix(c, vec3(0.87, 0.94, 1), u.sanctuaryFlash.mul(0.65)))
+        cFinal.assign(mix(cX, vec3(0.87, 0.94, 1), u.sanctuaryFlash.mul(0.65)))
       })
-      return vec4(c, 1)
+      return vec4(cFinal, 1)
     })
 
     const display: N = spec.glassOnly ? mapped : graded()
