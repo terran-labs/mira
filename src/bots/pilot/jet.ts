@@ -122,6 +122,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   // Forward flight state. 'launch' is hover mode building speed and height before the wings open.
   let mode: 'hover' | 'launch' | 'flight' = 'hover'
   let gammaIntegral = 0
+  let escaping = false
+  let climbOutY = -Infinity
+  const escapeGoal: DriveGoal = { x: 0, z: 0, speed: 10 }
   const hoverGoal: DriveGoal = { x: 0, z: 0, speed: 0 }
   const fd = new THREE.Vector3(), fu = new THREE.Vector3(), fr = new THREE.Vector3(), fNose = new THREE.Vector3(), fUp = new THREE.Vector3()
   const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion(), localSpin = new THREE.Vector3()
@@ -176,7 +179,22 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const flightAltitude = Math.max(altitude, tune.flightAltitude)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
-    if (!goal.special || !far) mode = 'hover'
+    const noseClearance = pos.y + forward.y * gearHeight * 3 -
+      surface(pos.x + forward.x * gearHeight * 3, pos.z + forward.z * gearHeight * 3)
+    if (!escaping && height < gearHeight * 3 && (status.flipped || noseClearance < gearHeight * .5)) {
+      // The negative terrain gradient points to open air even when sliding across the slope.
+      const gx = surface(pos.x - 3, pos.z) - surface(pos.x + 3, pos.z)
+      const gz = surface(pos.x, pos.z - 3) - surface(pos.x, pos.z + 3)
+      const gradient = Math.hypot(gx, gz)
+      escaping = gradient > 1
+      escapeGoal.x = pos.x + gx * 30 / Math.max(gradient, 1)
+      escapeGoal.z = pos.z + gz * 30 / Math.max(gradient, 1)
+      escapeGoal.altitude = flightAltitude
+    }
+    if (escaping && height > altitude && up.y > .8) escaping = false
+    if (escaping && status.flipped) vehicle.flipUpright()
+    if (pos.y >= climbOutY || !goal.special) climbOutY = -Infinity
+    if (escaping || Number.isFinite(climbOutY) || !goal.special || !far) mode = 'hover'
     else if (mode === 'hover') mode = 'launch'
     else {
       // Heading error of the velocity: big turns are made in hover, where the jet turns on
@@ -199,13 +217,17 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
       hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined
       hoverControl(hoverGoal, input, dt, dist, height)
+    } else if (escaping) hoverControl(escapeGoal, input, dt, Math.hypot(escapeGoal.x - pos.x, escapeGoal.z - pos.z), height)
+    else if (Number.isFinite(climbOutY)) {
+      hoverGoal.x = pos.x; hoverGoal.z = pos.z; hoverGoal.speed = 0
+      hoverGoal.altitude = climbOutY - surface(pos.x, pos.z) + gearHeight
+      hoverControl(hoverGoal, input, dt, 0, height)
     } else hoverControl(goal, input, dt, dist, height)
 
     // Progress: seconds without getting a metre closer, reset when the goal moves or it arrives.
-    if (Math.hypot(goal.x - goalX, goal.z - goalZ) > 5) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0 }
+    if (!Number.isFinite(goalX) || Math.hypot(goal.x - goalX, goal.z - goalZ) > 5) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0 }
     const arrived = goal.stopWithin !== undefined && dist <= goal.stopWithin
-    // A flying jet cannot be blocked by terrain, so moving (climbing included) counts as progress.
-    if (arrived || dist < best - 1 || dist < 4 || vel.length() > 2) { best = Math.min(best, dist); status.stuckFor = 0 }
+    if (!escaping && (arrived || dist < best - 1 || dist < 4 || (noseClearance > gearHeight && status.airborne && vel.length() > 2))) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
     return status
   }
@@ -226,7 +248,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     let vxWant = ux * speed, vzWant = uz * speed
     const recovering = up.y < .6
     // On the ground (or nearly), climb first: leaning on the gear just scrapes.
-    const lowFactor = clamp((height - gearHeight - 1) / 2.5, 0, 1)
+    const aheadSurface = surface(pos.x + ux * 8, pos.z + uz * 8)
+    const lowFactor = clamp((Math.min(height, pos.y - aheadSurface) - gearHeight - 1) / 2.5, 0, 1)
     let ax = (vxWant - vel.x) * tune.velocityGain, az = (vzWant - vel.z) * tune.velocityGain
     // Jet hover drag scales velocity by (1 - k |v| dt); feed forward the same to hold speed.
     const hSpeed = Math.hypot(vel.x, vel.z), dragK = .01 * hSpeed
@@ -241,7 +264,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
 
     // Vertical plan: hold altitude above the highest surface ahead.
     const altitude = goal.altitude ?? tune.cruiseAltitude
-    const target = targetHeight(altitude)
+    const target = Math.max(targetHeight(altitude), aheadSurface + altitude * .6)
     let vyWant = clamp((target - pos.y) * tune.heightGain + clamp(surfaceRate, -tune.maxSink, tune.maxClimb), -tune.maxSink, tune.maxClimb)
     // Never sink fast near the surface.
     if (height < 5) vyWant = Math.max(vyWant, -1)
@@ -313,8 +336,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const tune = jetPilotTuning, g = 9.81, mass = vehicle.body.mass()
     const speed = Math.max(vel.length(), 1)
     const hs = Math.max(Math.hypot(vel.x, vel.z), .1), hx = vel.x / hs, hz = vel.z / hs
-    // 3-ray cliff & terrain scan (centre + +/- 20 deg flanks) out to 5-6 seconds ahead.
-    const flankSin = Math.sin(20 * DEG), flankCos = Math.cos(20 * DEG)
+    // Sample the current track and two escape headings through the next crest.
+    const flankSin = Math.sin(45 * DEG), flankCos = Math.cos(45 * DEG)
     const lx = hx * flankCos + hz * flankSin, lz = -hx * flankSin + hz * flankCos
     const rx = hx * flankCos - hz * flankSin, rz = hx * flankSin + hz * flankCos
     let centerPeak = surface(pos.x, pos.z), leftPeak = centerPeak, rightPeak = centerPeak
@@ -324,13 +347,19 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       centerPeak = Math.max(centerPeak, surface(pos.x + hx * scan, pos.z + hz * scan))
       leftPeak = Math.max(leftPeak, surface(pos.x + lx * scan, pos.z + lz * scan))
       rightPeak = Math.max(rightPeak, surface(pos.x + rx * scan, pos.z + rz * scan))
+      // All three paths exceed the available climb gradient. Brake in hover until above the crest.
+      const lowestCrest = Math.min(centerPeak, leftPeak, rightPeak)
+      if (lowestCrest + gearHeight * 2 > pos.y + scan * .3) {
+        climbOutY = lowestCrest + altitude
+        break
+      }
     }
     const ground = Math.max(centerPeak, leftPeak, rightPeak)
     let ux = (goal.x - pos.x) / Math.max(dist, 1e-3), uz = (goal.z - pos.z) / Math.max(dist, 1e-3)
     if (centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {
       const clearLeft = leftPeak <= rightPeak
-      ux = ux * .55 + (clearLeft ? lx : rx) * .45
-      uz = uz * .55 + (clearLeft ? lz : rz) * .45
+      ux = clearLeft ? lx : rx
+      uz = clearLeft ? lz : rz
       const ul = Math.hypot(ux, uz) || 1
       ux /= ul; uz /= ul
     }
@@ -405,6 +434,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
 
   function reset(): void {
     best = Infinity; goalX = NaN; goalZ = NaN; heldHeading = NaN; leanX = 0; leanZ = 0; mode = 'hover'; gammaIntegral = 0
+    escaping = false
+    climbOutY = -Infinity
     status.stuckFor = 0; status.airborne = false; status.flipped = false
   }
 

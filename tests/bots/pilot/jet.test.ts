@@ -40,6 +40,40 @@ function fly(f: Flight, goal: DriveGoal, seconds: number, until?: () => boolean,
 }
 
 describe('jet pilot, hover mode', () => {
+  it('stays clear through successive steep ridges on a long flight', () => {
+    const hill = (x: number, z: number) => Math.max(0, 90 - Math.abs(z + 100) * 1.8 - Math.abs(x) * .4,
+      100 - Math.abs(z + 270) * 2 - Math.abs(x - 40) * .5)
+    const f = launch(hill, new THREE.Vector3(0, 32, 180))
+    const goal = { x: 0, z: -390, speed: 35, special: true }
+    try {
+      let minHeight = Infinity, flew = false
+      fly(f, goal, 100, () => where(f).z < -330, () => {
+        minHeight = Math.min(minHeight, agl(f))
+        flew ||= f.v.input.special
+      })
+      expect(flew).toBe(true)
+      expect(minHeight).toBeGreaterThan(GEAR)
+      expect(where(f).z).toBeLessThan(-330)
+    } finally { f.w.free() }
+  })
+
+  it.each([['inverted', Math.PI, 0], ['nose down', 0, -1.1]] as const)('leaves a steep hillside after %s contact', (_, roll, pitch) => {
+    const hill = (x: number, z: number) => Math.max(0, 70 - Math.abs(z + 25) * 1.4 - Math.abs(x) * .2)
+    const f = launch(hill, new THREE.Vector3(0, hill(0, 0) + GEAR, 0))
+    try {
+      f.v.body.setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, 0, roll)), true)
+      f.v.body.setLinvel({ x: 3, y: 0, z: 0 }, true)
+      const goal = { x: 0, z: -800, speed: 30, special: true }
+      let flewClear = false
+      fly(f, goal, 90, () => where(f).z < -100 && flewClear, () => {
+        if (up(f).y > .7 && agl(f) > GEAR && f.v.input.special) flewClear = true
+      })
+      report(String(_), { endZ: where(f).z, clearance: agl(f), up: up(f).y, flewClear })
+      expect(where(f).z).toBeLessThan(-100)
+      expect(flewClear).toBe(true)
+    } finally { f.w.free() }
+  })
+
   it('takes off from rest, holds altitude within 3 m over a ridge and keeps clear of the ground', () => {
     const f = launch(ridge(-120, 15, 40), new THREE.Vector3(0, GEAR + .3, 0))
     const goal: DriveGoal = { x: 0, z: -260, speed: 15 }
