@@ -154,6 +154,8 @@ const TWILIGHT_RAMP: readonly (readonly [number, RGB])[] = [
  * `planet` (the planet's own twilight tint, brightest channel 1) bends the ramp a third of the
  * way toward that world's colours, so a violet world's dusk stays its own.
  */
+const _twilightInterp: RGB = [1, 1, 1]
+
 export function twilightGrade(sunSine: number, strength: number, planet: RGB | null, out: RGB = [1, 1, 1]): RGB {
   const ramp = TWILIGHT_RAMP
   let c: RGB
@@ -164,7 +166,10 @@ export function twilightGrade(sunSine: number, strength: number, planet: RGB | n
     while (ramp[i][0] < sunSine) i++
     const [e0, a] = ramp[i - 1], [e1, b] = ramp[i]
     const t = (sunSine - e0) / (e1 - e0), s = t * t * (3 - 2 * t)
-    c = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]
+    _twilightInterp[0] = a[0] + (b[0] - a[0]) * s
+    _twilightInterp[1] = a[1] + (b[1] - a[1]) * s
+    _twilightInterp[2] = a[2] + (b[2] - a[2]) * s
+    c = _twilightInterp
   }
   const k = Math.max(0, Math.min(2, strength))
   // How far from white the ramp is here: none by day, so a planet's tint cannot colour noon.

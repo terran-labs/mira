@@ -215,14 +215,15 @@ export function cloudVolume(
         const relSq = relY.mul(relY)
         const b = relY.mul(direction.y)
         const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness))
-        start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
+        const s0 = max(0, outer.x), e0 = min(stop, outer.y)
+        start.assign(s0); end.assign(e0)
         // Starting below the layer: skip the empty distance to its inner boundary.
         If(origin.y.lessThan(base), () => {
-          start.assign(max(start, sphereHitsFrom(b, relSq, radius.add(base)).y))
+          start.assign(max(s0, sphereHitsFrom(b, relSq, radius.add(base)).y))
         })
         // Clouds on the far side must not shine through the opaque planet body.
         const planet = sphereHitsFrom(b, relSq, radius)
-        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
+        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(e0, planet.x)) })
       }).Else(() => {
         If(abs(direction.y).greaterThan(1e-5), () => {
           const a = base.sub(origin.y).div(direction.y)

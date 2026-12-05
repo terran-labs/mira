@@ -71,25 +71,53 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
   const target = rtt(Fn(() => {
     const p = uv()
     const texel = vec2(1).div(vec2(volume.size()))
-    const d0 = depth.sample(p).level(float(0)).r
-    const sky0 = d0.greaterThanEqual(0.99995)
-    const distance = getViewPosition(p, d0, projInv).length().max(1)
-    const sum = vec4(0).toVar(), weights = float(0).toVar()
+    const centerOwn = kernel === 'cross' ? 2 : 1
+    const totalWeight = kernel === 'cross' ? 6 : 9
+    const centerCloud = volume.sample(p).level(float(0))
+    const neighbours: { tap: N; cloud: N }[] = []
+    let peak: N = max(centerCloud.a, max(centerCloud.r, max(centerCloud.g, centerCloud.b)))
     for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+      if (!x && !y) continue
       if (kernel === 'cross' && x && y) continue
-      const tap = x || y ? p.add(texel.mul(vec2(x, y))) : p
+      const tap = p.add(texel.mul(vec2(x, y)))
       const cloud = volume.sample(tap).level(float(0))
-      if (!x && !y) { const own = kernel === 'cross' ? 2 : 1; sum.addAssign(cloud.mul(own)); weights.addAssign(own); continue }
-      const td = depth.sample(tap).level(float(0)).r
-      // Open sky beside open sky needs no distance: most of a cloudy frame.
-      const weight = float(0).toVar()
-      If(sky0.and(td.greaterThanEqual(0.99995)), () => { weight.assign(1) }).Else(() => {
-        const tapDistance = getViewPosition(tap, td, projInv).length()
-        weight.assign(float(1).sub(smoothstep(0.3, 0.7, abs(tapDistance.sub(distance)).div(distance))))
-      })
-      sum.addAssign(cloud.mul(weight)); weights.addAssign(weight)
+      neighbours.push({ tap, cloud })
+      peak = max(peak, max(cloud.a, max(cloud.r, max(cloud.g, cloud.b))))
     }
-    return sum.div(weights)
+    const out = vec4(0).toVar()
+    // Empty ground/terrain and clear-sky blocks (~75-85% of screen) skip all depth reads,
+    // getViewPosition mat4 multiplies, lengths, and bilateral smoothsteps.
+    If(peak.greaterThan(0.0001), () => {
+      const d0 = depth.sample(p).level(float(0)).r
+      const tds: N[] = []
+      let minTd: N = d0
+      for (const n of neighbours) {
+        const td = depth.sample(n.tap).level(float(0)).r
+        tds.push(td)
+        minTd = min(minTd, td)
+      }
+      const sky0 = d0.greaterThanEqual(0.99995)
+      // Open-sky cloud interior: every bilateral weight is 1, so skip all getViewPosition math.
+      If(sky0.and(minTd.greaterThanEqual(0.99995)), () => {
+        let total = centerCloud.mul(centerOwn)
+        for (const n of neighbours) total = total.add(n.cloud)
+        out.assign(total.mul(1 / totalWeight))
+      }).Else(() => {
+        const distance = getViewPosition(p, d0, projInv).length().max(1)
+        const sum = centerCloud.mul(centerOwn).toVar(), weights = float(centerOwn).toVar()
+        for (let i = 0; i < neighbours.length; i++) {
+          const { tap, cloud } = neighbours[i], td = tds[i]
+          const weight = float(0).toVar()
+          If(sky0.and(td.greaterThanEqual(0.99995)), () => { weight.assign(1) }).Else(() => {
+            const tapDistance = getViewPosition(tap, td, projInv).length()
+            weight.assign(float(1).sub(smoothstep(0.3, 0.7, abs(tapDistance.sub(distance)).div(distance))))
+          })
+          sum.addAssign(cloud.mul(weight)); weights.addAssign(weight)
+        }
+        out.assign(sum.div(weights))
+      })
+    })
+    return out
   })()).setResolutionScale(scale)
   target.renderTarget!.texture.name = kernel === 'cross' ? 'Cloud radiance and opacity, smoothed' : 'Cloud radiance and opacity, filtered'
   return target
@@ -232,6 +260,7 @@ export function cloudVolumeStrata(
   const square: N = vec2(cells, cells)
   /** One wave to the tile, in radians per lattice cell. */
   const wave: N = float(Math.PI * 2).div(cells)
+  const wave3: N = wave.mul(3), wave4: N = wave.mul(4)
 
   /**
    * The low deck's density at a point, and its height in the deck (0 base, 1 top), as a vec2.
@@ -262,14 +291,18 @@ export function cloudVolumeStrata(
       // to the tile so the field still wraps: the grid's straight lines become meanders.
       const gx = horizontal.x.mul(frequency).add(drift.x), gz = horizontal.y.mul(frequency).add(drift.y)
       // Gentle: a stronger push shears heaped cloud into streaks.
-      const p: N = vec3(gx.add(sin(gz.mul(wave.mul(3))).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave.mul(4))).mul(0.14)))
+      const p: N = vec3(gx.add(sin(gz.mul(wave3)).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave4)).mul(0.14)))
       // Higher needs more: domes. An anvil lets the top spread again.
       const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(smoothstep(0.55, 0.9, h).mul(anvil)).sub(blur.mul(0.5))
-      const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
       const oct1: N = noise(p, square).mul(0.5)
       If(coarse.greaterThan(0.5), () => {
-        // Light-march shadow taps only need low-frequency base density (3x fewer hashes).
-        result.assign(smoothstep(need, need.add(0.1), oct1.add(0.25)).mul(envelope))
+        // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
+        // defer vertical envelope smoothsteps until the coarse field clears the threshold.
+        const approx = oct1.add(0.25)
+        If(approx.greaterThan(need), () => {
+          const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
+          result.assign(smoothstep(need, need.add(0.1), approx).mul(envelope))
+        })
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
         If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
@@ -278,8 +311,11 @@ export function cloudVolumeStrata(
           // Exact early-out: octave 3 and the lift contribute at most 0.3.
           If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
             const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), square.mul(4))).mul(0.2))
-            // Edges soften with height into wisps; tops are denser than bases.
-            result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+            If(field.greaterThan(need), () => {
+              const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
+              // Edges soften with height into wisps; tops are denser than bases.
+              result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+            })
           })
         })
       })
@@ -301,19 +337,13 @@ export function cloudVolumeStrata(
 
   const origin = camera.camPos
 
-  /** Distance along a sight line to the shell at `altitude`, or -1: the near crossing from outside, the far one from inside. */
-  const shellHit = Fn(([direction, altitude]: N[]) => {
+  /** Distance along a sight line to the shell at `altitude`, or -1: reuses shared relSq/b and planet-clipped stop. */
+  const shellHitFrom = Fn(([direction, altitude, relSq, b]: N[]) => {
     const t = float(-1).toVar()
     If(invR.greaterThan(0), () => {
-      const relY = origin.y.add(radius)
-      const relSq = relY.mul(relY)
-      const b = relY.mul(direction.y)
       const hits = sphereHitsFrom(b, relSq, radius.add(altitude))
       If(hits.y.greaterThanEqual(hits.x), () => {
         t.assign(select(origin.y.lessThan(altitude), hits.y, hits.x))
-        // The planet's own body hides a shell behind it.
-        const planet = sphereHitsFrom(b, relSq, radius)
-        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)).and(planet.x.lessThan(t)), () => { t.assign(-1) })
       })
     }).Else(() => {
       If(abs(direction.y).greaterThan(1e-5), () => { t.assign(altitude.sub(origin.y).div(direction.y)) })
@@ -322,11 +352,9 @@ export function cloudVolumeStrata(
   })
 
   /** How far inside the planet's disc a sight line passes: 0 at its edge and outside, rising inward. */
-  const planetShare = Fn(([direction]: N[]) => {
-    const relY = origin.y.add(radius)
-    const b = relY.mul(direction.y)
+  const planetShareFrom = Fn(([direction, relSq, b]: N[]) => {
     // The discriminant of the sight line against the planet, as a share of the squared distance to its centre.
-    return b.mul(b).sub(relY.mul(relY).sub(radius.mul(radius))).div(relY.mul(relY)).mul(select(direction.y.lessThan(0), float(1), float(0)))
+    return b.mul(b).sub(relSq.sub(radius.mul(radius))).div(relSq).mul(select(direction.y.lessThan(0), float(1), float(0)))
   })
 
   /** A point's place on the wrapping tile, as fractions of it, following the planet's curve. */
@@ -343,26 +371,49 @@ export function cloudVolumeStrata(
 
   /** Cirrus: long streaks drawn out along x, bent by a slow warp, with finer fibres in them. Optical depth. */
   const cirrusField = Fn(([g]: N[]) => {
+    const out = float(0).toVar()
     const patch = layerNoise(g, cirrusPatch, cirrusPatch, evolve.mul(0.05).add(3.1))
-    const warp = layerNoise(g, warpCells, warpCells, 7.7).sub(0.5)
-    const bent = vec2(g.x, g.y.add(warp.mul(1.3).div(cirrusAcross)))
-    const streak = layerNoise(bent, cirrusLong, cirrusAcross, evolve.mul(0.1).add(1.3))
-    const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), 5.9)
-    const d = smoothstep(0.5, 0.92, streak.mul(0.62).add(fibre.mul(0.38)).mul(patch.mul(1.4).add(0.25)))
-    return d.mul(d).mul(0.5).add(d.mul(0.08))
+    const patchScale = patch.mul(1.4).add(0.25)
+    // Exact upper bound: streak*0.62 + fibre*0.38 <= 1, so skip warp/streak/fibre where patchScale <= 0.5.
+    If(patchScale.greaterThan(0.5), () => {
+      const warp = layerNoise(g, warpCells, warpCells, 7.7).sub(0.5)
+      const bent = vec2(g.x, g.y.add(warp.mul(1.3).div(cirrusAcross)))
+      const streak = layerNoise(bent, cirrusLong, cirrusAcross, evolve.mul(0.1).add(1.3))
+      // Exact upper bound: fibre <= 1, so skip fibre noise where streak*0.62 + 0.38 cannot clear 0.5.
+      If(streak.mul(0.62).add(0.38).mul(patchScale).greaterThan(0.5), () => {
+        const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), 5.9)
+        const d = smoothstep(0.5, 0.92, streak.mul(0.62).add(fibre.mul(0.38)).mul(patchScale))
+        out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
+      })
+    })
+    return out
   })
 
   /** The mid layer: rows rippled across x in patches, or smooth lens-shaped bands. Optical depth. */
   const midField = Fn(([g]: N[]) => {
+    const out = float(0).toVar()
     const patch = layerNoise(g, midPatch, midPatch, evolve.mul(0.05).add(11.3))
-    const warp = layerNoise(g, warpCells, warpCells, 9.1).sub(0.5)
-    const bent = vec2(g.x.add(warp.div(midAcross)), g.y)
-    const rows = layerNoise(bent, midAcross, midLong, 2.7)
-    const lumps = layerNoise(g, midLumps, midLumps, evolve.mul(0.1).add(6.1))
-    const rippled = smoothstep(0.58, 0.86, rows.mul(0.55).add(lumps.mul(0.45)).mul(patch.mul(1.2).add(0.4)))
-    // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
-    const lensShape = smoothstep(0.62, 0.8, layerNoise(g, lensLong, lensAcross, 4.4).mul(patch.mul(0.5).add(0.75))).mul(rows.mul(0.2).add(0.8))
-    return mix(rippled, lensShape, lens)
+    const ripScale = patch.mul(1.2).add(0.4)
+    const hasLens = lens.greaterThan(0.001)
+    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(0.58))
+    If(hasLens.or(hasRip), () => {
+      const warp = layerNoise(g, warpCells, warpCells, 9.1).sub(0.5)
+      const bent = vec2(g.x.add(warp.div(midAcross)), g.y)
+      const rows = layerNoise(bent, midAcross, midLong, 2.7)
+      const rippled = float(0).toVar()
+      // Exact upper bound: lumps <= 1, so skip lumps noise where rows*0.55 + 0.45 cannot clear 0.58.
+      If(hasRip.and(rows.mul(0.55).add(0.45).mul(ripScale).greaterThan(0.58)), () => {
+        const lumps = layerNoise(g, midLumps, midLumps, evolve.mul(0.1).add(6.1))
+        rippled.assign(smoothstep(0.58, 0.86, rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale)))
+      })
+      const lensShape = float(0).toVar()
+      If(hasLens, () => {
+        // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
+        lensShape.assign(smoothstep(0.62, 0.8, layerNoise(g, lensLong, lensAcross, 4.4).mul(patch.mul(0.5).add(0.75))).mul(rows.mul(0.2).add(0.8)))
+      })
+      out.assign(mix(rippled, lensShape, lens))
+    })
+    return out
   })
 
   const hgNode = (cos: N, g: number): N => {
@@ -376,13 +427,13 @@ export function cloudVolumeStrata(
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
-  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, stop, hazeColour, hazeMix, nightBlend]: N[]) => {
+  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, stop, relSq, b, hazeColour, hazeMix, nightBlend]: N[]) => {
     const out = vec4(0).toVar()
     // From under it a thin layer is seen whole from the ground and thins as the camera climbs
     // into it; it is seen again from above once the camera is clear of it.
     const seen = select(origin.y.lessThan(altitude), float(1).sub(smoothstep(altitude.mul(0.35), altitude.mul(0.65), origin.y)), smoothstep(altitude.add(12), altitude.add(80), origin.y))
     If(amount.mul(seen).greaterThan(0.001), () => {
-      const t = shellHit(direction, altitude)
+      const t = shellHitFrom(direction, altitude, relSq, b)
       If(t.greaterThan(0).and(t.lessThan(stop)), () => {
         const point = origin.add(direction.mul(t))
         const g = tilePlace(point).add(drift.div(cells).mul(driftSpeed))
@@ -393,12 +444,15 @@ export function cloudVolumeStrata(
           const across = select(invR.greaterThan(0), abs(dot(direction, point.sub(centre).normalize())), abs(direction.y))
           // Seen from above, a thin layer shows over the planet and fades out beyond its
           // edge: a veil against black space reads as a grey smudge.
-          const overPlanet = select(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), smoothstep(0, 0.06, planetShare(direction)), float(1))
+          const overPlanet = select(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), smoothstep(0, 0.06, planetShareFrom(direction, relSq, b)), float(1))
           const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(smoothstep(0.04, 0.22, across)).mul(overPlanet).min(THIN_LAYER_CAP)
-          const cos = dot(direction, lightDir)
-          // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
-          const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
-          const direct = sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend))
+          const direct = vec3(0).toVar()
+          If(max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001), () => {
+            const cos = dot(direction, lightDir)
+            // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
+            const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
+            direct.assign(sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend)))
+          })
           const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
           // The horizon's haze lies under the layer: none of it is in the way from above.
           const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
@@ -434,39 +488,46 @@ export function cloudVolumeStrata(
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
       const viewLen = view.length()
       const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz.normalize()
-      const stop = min(viewLen, 10000)
+      const stop0 = min(viewLen, 10000)
+      const stop = stop0.toVar()
+      const relSq = float(1).toVar(), b = float(0).toVar()
+      If(invR.greaterThan(0), () => {
+        const relY = origin.y.add(radius)
+        const rSq = relY.mul(relY)
+        const bVal = relY.mul(direction.y)
+        relSq.assign(rSq); b.assign(bVal)
+        // Compute planet body occlusion once and reuse across deck, mid, and cirrus shells.
+        const planet = sphereHitsFrom(bVal, rSq, radius)
+        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { stop.assign(min(stop0, planet.x)) })
+      })
       const start = float(0).toVar(), end = float(0).toVar()
       // A stretch of clear air inside the march's range that the steps skip: where it starts, how long it is.
       const gapStart = float(1e9).toVar(), gap = float(0).toVar()
       If(cover.greaterThan(0.001), () => {
         If(invR.greaterThan(0), () => {
-          const relY = origin.y.add(radius)
-          const relSq = relY.mul(relY)
-          const b = relY.mul(direction.y)
           const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness))
-          start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
+          const s0 = max(0, outer.x)
+          const e0 = min(stop, outer.y)
+          start.assign(s0); end.assign(e0)
           // Starting below the layer: skip the empty distance to its inner boundary.
           If(origin.y.lessThan(base), () => {
-            start.assign(max(start, sphereHitsFrom(b, relSq, radius.add(base)).y))
+            start.assign(max(s0, sphereHitsFrom(b, relSq, radius.add(base)).y))
           })
-          // Clouds on the far side must not shine through the opaque planet body.
-          const planet = sphereHitsFrom(b, relSq, radius)
-          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
           // From above the deck's base a sight line that dips under the deck crosses clear air
           // there. No step is spent on it: the march ends at the base, or, where the line comes
           // up through the deck again beyond the planet's curve, skips to that far crossing.
           If(origin.y.greaterThanEqual(base), () => {
             const inner = sphereHitsFrom(b, relSq, radius.add(base))
-            If(inner.y.greaterThanEqual(inner.x).and(inner.x.greaterThan(start)).and(inner.x.lessThan(end)), () => {
-              If(end.greaterThan(inner.y), () => { gapStart.assign(inner.x); gap.assign(inner.y.sub(inner.x)) })
+            If(inner.y.greaterThanEqual(inner.x).and(inner.x.greaterThan(s0)).and(inner.x.lessThan(e0)), () => {
+              If(e0.greaterThan(inner.y), () => { gapStart.assign(inner.x); gap.assign(inner.y.sub(inner.x)) })
                 .Else(() => { end.assign(inner.x) })
             })
           })
         }).Else(() => {
           If(abs(direction.y).greaterThan(1e-5), () => {
             const a = base.sub(origin.y).div(direction.y)
-            const b = base.add(thickness).sub(origin.y).div(direction.y)
-            start.assign(max(0, min(a, b))); end.assign(min(stop, max(a, b)))
+            const bHit = base.add(thickness).sub(origin.y).div(direction.y)
+            start.assign(max(0, min(a, bHit))); end.assign(min(stop, max(a, bHit)))
           }).Else(() => {
             If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
           })
@@ -479,13 +540,15 @@ export function cloudVolumeStrata(
       const hasHaze = band.greaterThan(0.001)
       const hazeColour = vec3(horizon).toVar()
       const column = float(0).toVar()
+      const farHaze = float(0).toVar()
       if (air) {
         If(hasHaze, () => {
+          const col = skyHazeDepth(direction, air).mul(air.strength)
           hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount))
-          column.assign(skyHazeDepth(direction, air).mul(air.strength))
+          column.assign(col)
+          farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
         })
       }
-      const farHaze = air ? skyHazeAmount(column, float(1)).mul(band) : float(0)
       const nightBlend = night.min(1.5)
 
       // Layers between the eye and the deck, nearest first: from above the cirrus, both shells.
@@ -494,8 +557,8 @@ export function cloudVolumeStrata(
         radiance.addAssign(layer.rgb.mul(transmission))
         transmission.mulAssign(float(1).sub(layer.a))
       }
-      If(origin.y.greaterThan(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
-      If(origin.y.greaterThan(midAltitude), () => { behind(midLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+      If(origin.y.greaterThan(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
+      If(origin.y.greaterThan(midAltitude), () => { behind(midLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
 
       If(end.greaterThan(start), () => {
         const step = end.sub(start).sub(gap).div(marchSteps)
@@ -521,6 +584,9 @@ export function cloudVolumeStrata(
         const stepBlur = clamp(step.sub(30).div(400), 0, 0.2)
         // The horizon's haze lies under the deck: none of it is in the way from above.
         const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
+        const deckHazeWeight = band.mul(underDeck)
+        const hasDeckHaze = deckHazeWeight.greaterThan(0.001)
+        const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001)
         Loop(marchSteps, ({ i }: N) => {
           If(transmission.lessThan(0.01), () => { Break() })
           const along = start.add(float(i).add(jitter).mul(step))
@@ -530,24 +596,30 @@ export function cloudVolumeStrata(
           const rho = sample.x
           If(rho.greaterThan(0.001), () => {
             const h = sample.y
-            let depthToSun: N = null
-            for (const [at, share] of taps) {
-              const tap = sampleDensity(point.add(lightVec.mul(at)), float(1), float(0)).x.mul(share)
-              depthToSun = depthToSun ? depthToSun.add(tap) : tap
-            }
-            const tau = depthToSun.mul(lightK)
-            const beer = max(exp(tau.negate()), exp(tau.mul(-DEEP_REACH)).mul(DEEP_SHARE))
-            const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
-            const energy = beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
             // Tops open to the zenith, bases to the horizon's glow and the ground.
             const lower = float(1).sub(h)
             const ambient = zenith.mul(h.mul(0.7).add(0.3)).mul(0.18).add(horizon.mul(0.1)).add(under.mul(lower.mul(lower)).mul(0.14)).mul(ambientBoost)
-            const illumination = ambient.add(lowSun.mul(exp(tau.negate()).mul(forward).add(energy.mul(diffuse)))).mul(albedo)
+            const directLight = vec3(0).toVar()
+            // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
+            If(hasLowSun, () => {
+              let depthToSun: N = null
+              for (const [at, share] of taps) {
+                const tap = sampleDensity(point.add(lightVec.mul(at)), float(1), float(0)).x.mul(share)
+                depthToSun = depthToSun ? depthToSun.add(tap) : tap
+              }
+              const tau = depthToSun.mul(lightK)
+              const expNegTau = exp(tau.negate())
+              const beer = max(expNegTau, exp(tau.mul(-DEEP_REACH)).mul(DEEP_SHARE))
+              const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
+              const energy = beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
+              directLight.assign(lowSun.mul(expNegTau.mul(forward).add(energy.mul(diffuse))))
+            })
+            const illumination = ambient.add(directLight).mul(albedo)
             const alpha = float(1).sub(exp(rho.mul(negStepK)))
             const shaded = illumination.toVar()
             if (air) {
-              If(hasHaze, () => {
-                const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band).mul(underDeck)
+              If(hasDeckHaze, () => {
+                const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(deckHazeWeight)
                 shaded.assign(mix(illumination, hazeColour, haze))
               })
             }
@@ -559,8 +631,8 @@ export function cloudVolumeStrata(
 
       // Layers beyond the deck, where any light still gets through it.
       If(transmission.greaterThan(0.02), () => {
-        If(origin.y.lessThanEqual(midAltitude), () => { behind(midLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
-        If(origin.y.lessThanEqual(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+        If(origin.y.lessThanEqual(midAltitude), () => { behind(midLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
+        If(origin.y.lessThanEqual(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
       })
       out.assign(vec4(radiance, float(1).sub(transmission)))
     })
