@@ -118,9 +118,10 @@ export function landmarkMix(
   right: { x: number; y: number; z: number },
   enabled: boolean,
   volume: number = landmarkVolume.value, range: number = landmarkRange.value, answer: number = landmarkAnswer.value,
+  out: LandmarkMix = { gain: 0, cutoff: 420, shimmer: 0, pan: 0 },
 ): LandmarkMix {
   const effect = Number.isFinite(s.effect) ? Math.max(0, Math.min(2, s.effect)) : 0
-  if (!enabled || !s.active || !(effect > 0)) return { gain: 0, cutoff: 420, shimmer: 0, pan: 0 }
+  if (!enabled || !s.active || !(effect > 0)) { out.gain = 0; out.cutoff = 420; out.shimmer = 0; out.pan = 0; return out }
   const dx = s.x - lx, dy = s.y - ly, dz = s.z - lz
   const distance = Math.hypot(dx, dy, dz)
   const open = landmarkLevel(distance, range)
@@ -129,12 +130,11 @@ export function landmarkMix(
   const breath = 0.86 + 0.14 * Math.sin((Number.isFinite(s.clock) ? s.clock : 0) * BREATH_RATE)
   const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
   const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
-  return {
-    gain: BASE * level * open * breath * (1 + 0.9 * sw),
-    cutoff: 420 + 1400 * open ** 1.5 + 1600 * sw,
-    shimmer: BASE * 0.5 * level * open * sw ** 1.5,
-    pan,
-  }
+  out.gain = BASE * level * open * breath * (1 + 0.9 * sw)
+  out.cutoff = 420 + 1400 * open * Math.sqrt(open) + 1600 * sw
+  out.shimmer = BASE * 0.5 * level * open * sw * Math.sqrt(sw)
+  out.pan = pan
+  return out
 }
 
 export class LandmarkVoice {
@@ -148,7 +148,13 @@ export class LandmarkVoice {
   private readonly flutter: GainNode
   private readonly pan: StereoPannerNode
   private readonly right = { x: 1, y: 0, z: 0 }
-  private chordKey = ''
+  private chordKind = NaN
+  private chordSeed = NaN
+  private chordInit = false
+  private lastGain = NaN
+  private lastCutoff = NaN
+  private lastShimmer = NaN
+  private lastPan = NaN
   private disposed = false
   /** The last mix, for diagnostics and the offline render. */
   last: LandmarkMix = { gain: 0, cutoff: 420, shimmer: 0, pan: 0 }
@@ -202,24 +208,25 @@ export class LandmarkVoice {
    */
   update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean): LandmarkMix {
     if (this.disposed) return this.last
-    const key = `${s.kind}:${s.seed}`
-    if (s.active && key !== this.chordKey) {
+    if (s.active && (!this.chordInit || s.kind !== this.chordKind || s.seed !== this.chordSeed)) {
       // A first chord is set while silent; a later one glides, under a gain that is falling anyway.
-      this.tune(landmarkChord(s.kind, s.seed), this.chordKey === '')
-      this.chordKey = key
+      this.tune(landmarkChord(s.kind, s.seed), !this.chordInit)
+      this.chordKind = s.kind; this.chordSeed = s.seed; this.chordInit = true
     }
     const q = rotation
     this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
-    const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled)
+    const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
     const now = this.context.currentTime
-    this.body.gain.setTargetAtTime(mix.gain, now, 0.25)
-    this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3)
-    this.shimmer.gain.setTargetAtTime(mix.shimmer, now, 0.2)
-    this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
-    this.pan.pan.setTargetAtTime(mix.pan, now, 0.3)
-    this.last = mix
+    if (Math.abs(mix.gain - this.lastGain) > 1e-4) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
+    if (Math.abs(mix.cutoff - this.lastCutoff) > 0.5) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
+    if (Math.abs(mix.shimmer - this.lastShimmer) > 1e-4) {
+      this.lastShimmer = mix.shimmer
+      this.shimmer.gain.setTargetAtTime(mix.shimmer, now, 0.2)
+      this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
+    }
+    if (Math.abs(mix.pan - this.lastPan) > 1e-3) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
     return mix
   }
 

@@ -357,9 +357,13 @@ export class BanterDirector {
   // Who is here
   // -------------------------------------------------------------------------------------
 
+  private readonly seenBots = new Set<number>()
+  private readonly seenPeople = new Set<number>()
+  private readonly playerViews = new Map<number, ReturnType<BanterWorld['players']>[number]>()
+
   private syncRoster(now: number): void {
-    const seen = new Set<number>()
-    const arrivals: BotState[] = []
+    const seen = this.seenBots; seen.clear()
+    let arrivals: BotState[] | null = null
     for (const b of this.world.bots()) {
       seen.add(b.id)
       let s = this.bots.get(b.id)
@@ -370,22 +374,22 @@ export class BanterDirector {
           was: { stuck: false, flipped: false, bog: false, air: false, lava: false, sight: null, resets: b.resets },
           request: null, driftBack: null, lastSpoke: -Infinity, near: new Set(),
         }
-        if (this.bots.size && now > 5) arrivals.push(s)
+        if (this.bots.size && now > 5) (arrivals ??= []).push(s)
         this.bots.set(b.id, s)
       }
     }
-    const gone: BotState[] = []
-    for (const [id, s] of this.bots) if (!seen.has(id)) { gone.push(s); this.bots.delete(id) }
-    for (const i in this.queue) if (!seen.has(this.queue[i].bot)) this.queue[i].text = ''
-    for (let i = this.queue.length - 1; i >= 0; i--) if (!this.queue[i].text) this.queue.splice(i, 1)
-    const people = new Set<number>()
+    let gone: BotState[] | null = null
+    for (const [id, s] of this.bots) if (!seen.has(id)) { (gone ??= []).push(s); this.bots.delete(id) }
+    for (let i = this.queue.length - 1; i >= 0; i--) if (!seen.has(this.queue[i].bot) || !this.queue[i].text) this.queue.splice(i, 1)
+    const people = this.seenPeople; people.clear()
     for (const p of this.world.players()) {
       people.add(p.id)
-      if (!this.players.has(p.id)) {
-        this.players.set(p.id, { id: p.id, name: p.name, kind: p.kind, was: { air: false, idle: false, fast: false, flipped: false }, tokens: REQUEST_BURST, tokensAt: now, speedAt: p.speed })
+      let ps = this.players.get(p.id)
+      if (!ps) {
+        ps = { id: p.id, name: p.name, kind: p.kind, was: { air: false, idle: false, fast: false, flipped: false }, tokens: REQUEST_BURST, tokensAt: now, speedAt: p.speed }
+        this.players.set(p.id, ps)
         if (now > 5) this.pendingEvents.push({ key: 'player.arrive', player: p.id, weight: 1 })
       }
-      const ps = this.players.get(p.id)!
       ps.name = p.name
       if (ps.kind !== p.kind) { ps.kind = p.kind; this.pendingEvents.push({ key: 'player.kind', player: p.id, weight: 0.8 }) }
     }
@@ -396,9 +400,9 @@ export class BanterDirector {
       for (const b of this.bots.values()) if (b.request?.player === id) { b.request = null; this.hooks.direct(b.id, null) }
     }
     if (this.chatterOn) {
-      for (const s of arrivals) this.pendingEvents.push({ key: 'bot.arrive', bot: s.id, weight: 1 })
+      if (arrivals) for (const s of arrivals) this.pendingEvents.push({ key: 'bot.arrive', bot: s.id, weight: 1 })
       // Bots come and go with the quality governor: remark on it now and then, not every time.
-      for (const s of gone) if (now - this.goneAt > 300) { this.goneAt = now; this.pendingEvents.push({ key: 'bot.gone', subjName: s.short, weight: 0.5 }) }
+      if (gone) for (const s of gone) if (now - this.goneAt > 300) { this.goneAt = now; this.pendingEvents.push({ key: 'bot.gone', subjName: s.short, weight: 0.5 }) }
     }
   }
 
@@ -410,27 +414,35 @@ export class BanterDirector {
 
   /** Look for something worth a remark. Returns true if a line was queued. */
   private detectEvents(now: number): boolean {
-    const views = new Map(this.world.bots().map((b) => [b.id, b]))
+    const botViews = this.world.bots()
     const found = this.pendingEvents.splice(0)
-    for (const b of views.values()) {
+    const sea = this.world.sea()
+    for (let i = 0; i < botViews.length; i++) {
+      const b = botViews[i]
       const s = this.bots.get(b.id)
       if (!s) continue
       const was = s.was
       const stuck = b.stuckFor > 4, flipped = b.flippedFor > 1.2, bog = b.bogFor > 2, air = b.airFor > 1.1
       if (b.resets > was.resets) { s.mem.resets++; this.session.resets++; found.push({ key: 'mishap.reset', bot: b.id, weight: 1 }) }
       else if (flipped && !was.flipped) { s.mem.flips++; found.push({ key: 'mishap.flipped', bot: b.id, weight: 1 }) }
-      else if (bog && !was.bog) { s.mem.stuck++; found.push({ key: this.world.sea() === 'lava' ? 'mishap.lava' : 'mishap.water', bot: b.id, weight: 1 }) }
+      else if (bog && !was.bog) { s.mem.stuck++; found.push({ key: sea === 'lava' ? 'mishap.lava' : 'mishap.water', bot: b.id, weight: 1 }) }
       else if (stuck && !was.stuck) { s.mem.stuck++; found.push({ key: 'mishap.stuck', bot: b.id, weight: 0.9 }) }
       else if (air && !was.air) { s.mem.edges++; found.push({ key: 'mishap.edge', bot: b.id, weight: 0.8 }) }
-      else if (b.nearLava && !was.lava && this.world.sea() === 'lava') found.push({ key: 'mishap.lava', bot: b.id, weight: 0.6 })
+      else if (b.nearLava && !was.lava && sea === 'lava') found.push({ key: 'mishap.lava', bot: b.id, weight: 0.6 })
       if (b.sight && b.sight !== was.sight) found.push({ key: `sight.real.${SIGHT_KEYS[b.sight] ?? 'peak'}`, bot: b.id, weight: 0.7 })
-      Object.assign(was, { stuck, flipped, bog, air, lava: b.nearLava, sight: b.sight, resets: b.resets })
+      was.stuck = stuck; was.flipped = flipped; was.bog = bog; was.air = air; was.lava = b.nearLava; was.sight = b.sight; was.resets = b.resets
       // Meeting: another bot within 14 m that was not near last time.
-      for (const o of views.values()) {
-        if (o.id <= b.id) continue
-        const close = Math.hypot(o.x - b.x, o.z - b.z) < 14
-        if (close && !s.near.has(o.id)) { s.near.add(o.id); found.push({ key: 'meet', bot: b.id, player: o.id, weight: 0.25 }) }
-        else if (!close && Math.hypot(o.x - b.x, o.z - b.z) > 40) s.near.delete(o.id)
+      for (let j = i + 1; j < botViews.length; j++) {
+        const o = botViews[j]
+        const dx = o.x - b.x, dz = o.z - b.z, d2 = dx * dx + dz * dz
+        const lowState = b.id < o.id ? s : this.bots.get(o.id)
+        if (!lowState) continue
+        const hiId = b.id < o.id ? o.id : b.id
+        if (d2 < 196) {
+          if (!lowState.near.has(hiId)) { lowState.near.add(hiId); found.push({ key: 'meet', bot: lowState.id, player: hiId, weight: 0.25 }) }
+        } else if (d2 > 1600) {
+          lowState.near.delete(hiId)
+        }
       }
     }
     for (const p of this.world.players()) {
@@ -443,16 +455,16 @@ export class BanterDirector {
       else if (flipped && !ps.was.flipped) found.push({ key: 'player.flipped', player: p.id, weight: 1 })
       else if (idle && !ps.was.idle) found.push({ key: 'player.idle', player: p.id, weight: 0.7 })
       else if (fast && !ps.was.fast) found.push({ key: 'player.fast', player: p.id, weight: 0.4 })
-      ps.was = { air, idle, fast, flipped }
+      ps.was.air = air; ps.was.idle = idle; ps.was.fast = fast; ps.was.flipped = flipped
       ps.speedAt = p.zorbed ? 0 : p.speed
     }
     // The hour and the weather.
     const hour = this.world.hour()
     if (this.hourWas >= 0) {
-      const crossed = (h: number) => (this.hourWas < h && hour >= h) || (this.hourWas > hour && h >= this.hourWas)
-      if (crossed(6)) found.push({ key: 'time.sunrise', weight: 1 })
-      else if (crossed(18.5)) found.push({ key: 'time.sunset', weight: 1 })
-      else if (crossed(21.5)) found.push({ key: 'time.night', weight: 0.8 })
+      const hw = this.hourWas
+      if ((hw < 6 && hour >= 6) || (hw > hour && 6 >= hw)) found.push({ key: 'time.sunrise', weight: 1 })
+      else if ((hw < 18.5 && hour >= 18.5) || (hw > hour && 18.5 >= hw)) found.push({ key: 'time.sunset', weight: 1 })
+      else if ((hw < 21.5 && hour >= 21.5) || (hw > hour && 21.5 >= hw)) found.push({ key: 'time.night', weight: 0.8 })
     }
     this.hourWas = hour
     const cloudy = this.world.cloudy()
@@ -780,7 +792,8 @@ export class BanterDirector {
   /** Boredom: requests wear off, faster when the player sits still, slower when things happen. */
   private tickRequests(now: number): void {
     for (let i = this.timers.length - 1; i >= 0; i--) if (this.timers[i].at <= now) { const t = this.timers.splice(i, 1)[0]; t.run() }
-    const views = new Map(this.world.players().map((p) => [p.id, p]))
+    const views = this.playerViews; views.clear()
+    for (const p of this.world.players()) views.set(p.id, p)
     const dt = 1
     for (const b of this.bots.values()) {
       const req = b.request
