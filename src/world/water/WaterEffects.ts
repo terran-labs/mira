@@ -14,6 +14,7 @@ import { setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
 import { Motes } from './motes'
 import { setLavaContacts, type LavaContact } from '../../fx/material'
+import { newLavaWakeState, stepLavaWake, type LavaWakeState } from '../../fx/lavaWake'
 import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
@@ -147,6 +148,7 @@ export class WaterEffects implements System {
             let slot=this.lavaPool[lavaHitCount]
             if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[lavaHitCount]=slot}
             slot.d2=d2Cam;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
+            this.wakeInLava(v,dt,slot.c)
             lavaHits.push(slot)
             lavaHitCount++
           }
@@ -263,7 +265,7 @@ export class WaterEffects implements System {
     this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
-    else this.sinkInLava(activeVehicles)
+    else this.sinkInLava(dt,activeVehicles)
     this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
     this.sortedFrame=this.game.frames
@@ -463,6 +465,14 @@ export class WaterEffects implements System {
   private readonly lavaPool: { d2: number; c: LavaContact }[] = []
   private readonly lavaOut: LavaContact[] = []
   private hadLavaContacts = false
+  /** Each vehicle's travel through lava, for the crust parting in its wake (fx/lavaWake.ts). */
+  private readonly lavaWakes = new WeakMap<Vehicle, LavaWakeState>()
+  private wakeInLava(v:Vehicle,dt:number,c:LavaContact){
+    let state=this.lavaWakes.get(v)
+    if(!state){state=newLavaWakeState();this.lavaWakes.set(v,state)}
+    const l=v.body.linvel()
+    stepLavaWake(state,l.x,l.z,Math.max(0,dt),c)
+  }
   private flushLavaContacts(hitCount:number){
     if(hitCount===0){
       if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
@@ -477,7 +487,7 @@ export class WaterEffects implements System {
     for(let i=0;i<limit;i++)out[i]=hits[i].c
     setLavaContacts(out)
   }
-  private sinkInLava(activeVehicles?:Iterable<Vehicle>){
+  private sinkInLava(dt:number,activeVehicles?:Iterable<Vehicle>){
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
     const seen=this.vehicleScratch
@@ -499,6 +509,7 @@ export class WaterEffects implements System {
       let slot=this.lavaPool[hitCount]
       if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[hitCount]=slot}
       slot.d2=dx*dx+dz*dz;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
+      this.wakeInLava(v,dt,slot.c)
       hits.push(slot)
       hitCount++
     }

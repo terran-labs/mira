@@ -20,6 +20,17 @@ export const lavaFire = defineParam({ id: 'lava.fire', label: 'Flames on lava', 
 export const lavaEmbers = defineParam({ id: 'lava.embers', label: 'Embers and sparks', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 /** Molten rim glow where vehicles intersect lava. 0 turns it off. */
 export const contactGlow = defineParam({ id: 'lava.contactGlow', label: 'Contact rim glow', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/**
+ * The crust parting in a moving vehicle's wake (issue 335, the preview lava.crustCracks in
+ * shared/previewParams.ts): how much wider the surface's own seams open, how much hotter they
+ * run, how many seconds of travel the wake trails, the speed at which it is at full strength,
+ * and how long it takes to settle once the vehicle stops. All of it is zero at rest.
+ */
+export const crackWiden = defineParam({ id: 'lava.crackWiden', label: 'Wake crack widening', group: 'Lava', scope: 'world', default: 6, min: 0, max: 12, step: 0.05 })
+export const crackGlow = defineParam({ id: 'lava.crackGlow', label: 'Wake crack heat', group: 'Lava', scope: 'world', default: 0.7, min: 0, max: 1, step: 0.01 })
+export const crackWake = defineParam({ id: 'lava.crackWake', label: 'Wake crack trail (s)', group: 'Lava', scope: 'world', default: 3, min: 0, max: 6, step: 0.05 })
+export const crackSpeed = defineParam({ id: 'lava.crackSpeed', label: 'Wake crack full speed (m/s)', group: 'Lava', scope: 'world', default: 3, min: 1, max: 30, step: 0.5 })
+export const crackSettle = defineParam({ id: 'lava.crackSettle', label: 'Wake crack settle (s)', group: 'Lava', scope: 'world', default: 0.6, min: 0.05, max: 3, step: 0.05 })
 
 /**
  * The gas a vehicle stirs up where it sits in lava: how much of it. 0 turns it off. It is the
