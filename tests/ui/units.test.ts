@@ -16,6 +16,12 @@ describe('display units', () => {
     expect([speedUnit(IMPERIAL), heightUnit(IMPERIAL)]).toEqual(['mph', 'ft'])
     expect([distanceText(350, METRIC), distanceText(1250, METRIC), distanceText(100, IMPERIAL), distanceText(1609.344, IMPERIAL)]).toEqual(['350 m', '1.3 km', '328 ft', '1.0 mi'])
   })
+  it('groups four-digit instrument readings in the display locale', () => {
+    const grouped = new Intl.NumberFormat()
+    expect(wholeNumber(speedValue(400, METRIC))).toBe(grouped.format(1440))
+    expect(wholeNumber(heightValue(2034, METRIC))).toBe(grouped.format(2034))
+    expect(wholeNumber(heightValue(-1200, METRIC))).toBe(`−${grouped.format(1200)}`)
+  })
   it('shows below sea level with a minus sign and never "-0"', () => {
     expect(wholeNumber(-12.4)).toBe('−12')
     expect(wholeNumber(-0.3)).toBe('0')

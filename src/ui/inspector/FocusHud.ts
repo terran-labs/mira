@@ -93,8 +93,8 @@ export class FocusHud {
       <g data-reticle="1"><circle class="fh-line" r="13"/></g>
       <g data-style="0"><path class="fh-faint" d="${arc(150, 210)}"/><path class="fh-faint" d="${arc(30, -30)}"/><path class="fh-accent" data-arc="speed" d=""/><path class="fh-accent" data-arc="altitude" d=""/></g>
     </svg>
-    <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><i data-t="speedUnit"></i></b><small>SPEED</small></div>
-    <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><i data-t="heightUnit"></i></b><small title="Altitude above sea level">ALT</small><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
+    <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><span class="fh-caption"><i data-t="speedUnit"></i><small>SPEED</small></span></b></div>
+    <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><span class="fh-caption"><i data-t="heightUnit"></i><small title="Altitude above sea level">ALT</small></span></b><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
     <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
     this.speedEl = this.element.querySelector<HTMLElement>('[data-t="speed"]')
     this.altitudeEl = this.element.querySelector<HTMLElement>('[data-t="altitude"]')
