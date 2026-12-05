@@ -143,6 +143,8 @@ class EffectWorld implements System {
   readonly headlamps=new HeadlampBatch()
   private lampFrame=-1
   private lampCamId=-1
+  /** Whether the batch may still hold lamps from a frame with the preview on. */
+  private lampsWritten=false
   private writeHeadlamps(camera:T.Camera){
     const frame=this.game.frames??0
     if(this.lampFrame===frame && this.lampCamId===camera.id)return
@@ -151,7 +153,10 @@ class EffectWorld implements System {
     const night=clamp((.08-this.sunY())/.18,0,1)
     const switched=headlightsEnabled.value||headlightCones.value>0
     this.headlamps.begin(camera)
-    for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)
+    // With the preview off nothing is written, whoever draws the batch: the gear warm-up shows
+    // hidden batches for its draws (weapons/warm.ts exposeBatch), and on WebGL 2 that drew the
+    // lamps with the preview off. Hiding the meshes only saves their draw calls.
+    if(Number(headlampOptics.value)>0){this.lampsWritten=true;for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)}
     this.headlamps.end()
   }
   readonly cones:T.InstancedMesh
@@ -305,6 +310,8 @@ class EffectWorld implements System {
     const optics=Number(headlampOptics.value)>0
     let jets=false
     if(optics)for(const v of this.vehicles.keys())if(v.kind==='jet'){jets=true;break}
+    // The preview just went off: empty the batch once, so nothing stale is left to be drawn.
+    if(!optics&&this.lampsWritten){this.lampsWritten=false;this.headlamps.begin(this.game.camera);this.headlamps.end()}
     this.headlamps.housing.visible=optics
     this.headlamps.pods.visible=optics&&jets
     // The glare draws only while a lamp glared in the last frame drawn: by day it is no draw at

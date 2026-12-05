@@ -182,6 +182,13 @@ describe('what the batch writes each frame', () => {
     b.dispose()
   })
 
+  it('a batch nothing has written to draws nothing, whoever shows it', () => {
+    const b = new HeadlampBatch()
+    b.setCount(8)
+    for (const mesh of [b.housing, b.pods, b.glare, b.glareBeyond]) expect((mesh.instanceMatrix.array as Float32Array).some(v => v !== 0)).toBe(false)
+    b.dispose()
+  })
+
   it('a jet writes its pods with its lamps', () => {
     params.set(id, 1)
     const batch = new HeadlampBatch(), camera = new T.PerspectiveCamera()

@@ -329,6 +329,8 @@ export class HeadlampBatch {
     this.glareBeyond.instanceMatrix = this.glare.instanceMatrix
     for (const mesh of [this.housing, this.pods, this.glare, this.glareBeyond]) {
       mesh.frustumCulled = false; mesh.count = 0; mesh.castShadow = false
+      // A new instanced mesh holds identity matrices: collapse every slot until a lamp is written to it.
+      ;(mesh.instanceMatrix.array as Float32Array).fill(0)
     }
     this.housing.receiveShadow = this.pods.receiveShadow = true
     this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)

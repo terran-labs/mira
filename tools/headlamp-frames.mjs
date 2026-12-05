@@ -172,7 +172,7 @@ async function shoot(page, viewport, vehicle, view) {
     const s = window.mira, c = s.game.camera.position, p = (s.player.object ?? s.player.vehicle.object).position, t = s.terrain
     const sky = s.game.scene.children.find((o) => 'sunDirection' in o)
     const fxw = s.game.systems?.find?.((x) => x.headlamps)
-    return { hour: +Number(s.params.get('sun.timeOfDay').value).toFixed(2), sunHeight: +(sky?.sunDirection?.value.y ?? NaN).toFixed(2), cameraAboveSea: +(c.y - t.liquidHeightAt(c.x, c.z)).toFixed(2), vehicleAboveSea: +(p.y - t.liquidHeightAt(p.x, p.z)).toFixed(2), preview: s.params.get('light.headlampOptics').value, drawn: fxw ? { ...fxw.headlamps.drawn } : null, calls: s.game.renderer.info?.render?.drawCalls ?? null, triangles: s.game.renderer.info?.render?.triangles ?? null }
+    return { hour: +Number(s.params.get('sun.timeOfDay').value).toFixed(2), sunHeight: +(sky?.sunDirection?.value.y ?? NaN).toFixed(2), cameraAboveSea: +(c.y - t.liquidHeightAt(c.x, c.z)).toFixed(2), vehicleAboveSea: +(p.y - t.liquidHeightAt(p.x, p.z)).toFixed(2), preview: s.params.get('light.headlampOptics').value, drawn: fxw ? Object.fromEntries(['housing', 'pods', 'glare'].map((k) => { const m = fxw.headlamps[k], a = m.instanceMatrix.array; let n = 0; for (let i = 0; i < m.count; i++) if (Math.abs(a[i * 16]) + Math.abs(a[i * 16 + 1]) + Math.abs(a[i * 16 + 2]) > 0) n++; return [k, n] })) : null, calls: s.game.renderer.info?.render?.drawCalls ?? null, triangles: s.game.renderer.info?.render?.triangles ?? null }
   })
   report.frames.push({ file, vehicle, view, size: `${viewport.width}x${viewport.height}`, ...state })
   return file
@@ -239,5 +239,7 @@ for (const [k, built] of Object.entries(report.builtInPlay)) {
 }
 for (const [k, l] of Object.entries(report.lamps)) console.log(`${report.backend} ${k}: lamps ${JSON.stringify(l)}`)
 for (const f of report.frames) console.log(`${f.file} preview ${f.preview}, hour ${f.hour}, sun height ${f.sunHeight}, camera ${f.cameraAboveSea} m and vehicle ${f.vehicleAboveSea} m from the sea, draw calls ${f.calls}, triangles ${f.triangles}`)
+const leaked = report.frames.filter((f) => !(f.preview > 0) && f.drawn && (f.drawn.housing > 0 || f.drawn.pods > 0 || f.drawn.glare > 0))
+console.log(`frames with lamp instances left in the batch while the preview is off: ${leaked.length}${leaked.length ? ' ' + JSON.stringify(leaked.map((f) => f.file)) : ''}`)
 console.log(`page and console errors: ${report.errors.length}${report.errors.length ? ' ' + JSON.stringify(report.errors) : ''}`)
 process.exit(0)
