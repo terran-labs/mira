@@ -258,7 +258,15 @@ export class BenthicReef implements System {
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
-    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
+    // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel.
+    const fineMottleW = float(1).sub(smoothstep(35, 75, positionView.length()))
+    const fineMottle = Fn(() => {
+      const out = float(0).toVar()
+      const w = fineMottleW.toVar()
+      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
+      return out
+    })()
+    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fineMottle).add(1)
     this.polypMaterial.colorNode = vec3(mottle)
 
     // Bare rock is weathered stone all over. An instanced mesh's local position is where the

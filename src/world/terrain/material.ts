@@ -488,20 +488,34 @@ export function createTerrainMaterial(): TerrainMaterial {
   const roadDist = mix(roadDistVtx, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend)
   const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1)
   const alongValid = smoothstep(0.28, 0.75, alongVec.length()).mul(texBlend)
-  const alongTheta = atan(alongVec.y, alongVec.x)
+  // alongTheta is only consumed inside nearRoadFade (< 64 m): skip atan2 on distant terrain.
+  const alongTheta = Fn(() => {
+    const out = float(0).toVar()
+    const dCam = camDist.toVar()
+    If(dCam.lessThan(66).and(roadTexActive.greaterThan(0.5)), () => {
+      out.assign(atan(alongVec.y, alongVec.x))
+    })
+    return out
+  })()
 
   // Analytic wrapped distance to the nearest spawn / materialization pad for circular staging surfaces (#169).
+  // All pad terms multiply by roadFade (0 past 500 m), so distant terrain skips the MAX_PADS loop + sqrt.
   const padDist = Fn(() => {
-    const p2 = vec2(p.x, p.z)
-    const best2 = float(1e9).toVar()
-    for (let k = 0; k < MAX_PADS; k++) {
-      const d = p2.sub(padUniforms[k])
-      const wd = d.sub(uWorldSize.mul(floor(d.div(uWorldSize).add(0.5))))
-      const d2 = wd.dot(wd)
-      const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
-      best2.assign(min(best2, activeD2))
-    }
-    return best2.sqrt()
+    const out = float(1000).toVar()
+    const dCam = camDist.toVar()
+    If(dCam.lessThan(505).and(uPadCount.greaterThan(0.5)), () => {
+      const p2 = vec2(p.x, p.z)
+      const best2 = float(1e9).toVar()
+      for (let k = 0; k < MAX_PADS; k++) {
+        const d = p2.sub(padUniforms[k])
+        const wd = d.sub(uWorldSize.mul(floor(d.div(uWorldSize).add(0.5))))
+        const d2 = wd.dot(wd)
+        const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
+        best2.assign(min(best2, activeD2))
+      }
+      out.assign(best2.sqrt())
+    })
+    return out
   })()
 
   // Circular staging apron around every materialization pad (explicitly NOT a road loop).
@@ -688,9 +702,15 @@ export function createTerrainMaterial(): TerrainMaterial {
       const cleatWeight = roadProfile.w.toVar()
       const compositeWeight = roadProfile.y.toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
-        const close = mx_noise_float(p.mul(3.1)).mul(0.05).mul(resolved(3.1))
-          .add(mx_noise_float(p.mul(8.7)).mul(0.02).mul(resolved(8.7)))
-          .add(mx_noise_float(p.mul(23)).mul(0.008).mul(resolved(23)))
+        // Guard high-frequency 3D Simplex noise octaves on their screen-footprint resolution weight
+        // so pixels past ~12 m skip 23/m noise and past ~30 m skip 8.7/m noise.
+        const close = float(0).toVar()
+        const r31 = resolved(3.1).toVar()
+        If(r31.greaterThan(0.001), () => { close.addAssign(mx_noise_float(p.mul(3.1)).mul(0.05).mul(r31)) })
+        const r87 = resolved(8.7).toVar()
+        If(r87.greaterThan(0.001), () => { close.addAssign(mx_noise_float(p.mul(8.7)).mul(0.02).mul(r87)) })
+        const r23 = resolved(23).toVar()
+        If(r23.greaterThan(0.001), () => { close.addAssign(mx_noise_float(p.mul(23)).mul(0.008).mul(r23)) })
         const ripple = float(0).toVar()
         If(sandy.greaterThan(0.001), () => {
           ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
@@ -709,10 +729,16 @@ export function createTerrainMaterial(): TerrainMaterial {
     const bigN = big.toVar()
     const midN = mid.toVar()
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
-      const ledges = sin(p.y.mul(0.95).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(resolved(0.5))
-      const crag = mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(resolved(0.68))
-      const grit = mx_noise_float(p.mul(1.8).add(43)).mul(0.08).mul(resolved(1.8))
-      height.addAssign(ledges.add(crag).add(grit).mul(cliffAmount).mul(cliffFade).mul(2.4))
+      const cliffH = sin(p.y.mul(0.95).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(resolved(0.5)).toVar()
+      const rCrag = resolved(0.68).toVar()
+      If(rCrag.greaterThan(0.001), () => {
+        cliffH.addAssign(mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
+      })
+      const rGrit = resolved(1.8).toVar()
+      If(rGrit.greaterThan(0.001), () => {
+        cliffH.addAssign(mx_noise_float(p.mul(1.8).add(43)).mul(0.08).mul(rGrit))
+      })
+      height.addAssign(cliffH.mul(cliffAmount).mul(cliffFade).mul(2.4))
     })
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief)
     const sx = positionView.dFdx()

@@ -258,19 +258,29 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           return below.add(float(1).sub(below).mul(meanExp(aLo, exp(aLo.negate()), aHi)))
         }
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
-        // hollow's lake where it crosses it, not the peak's.
-        const coastProfile = profile(sea, banks.height)
+        // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
+        // separately so zero-weight layers skip redundant exp() evaluations per screen pixel.
         const valleyOf = (m: N): N => m.g.mul(profile(sea.add(m.b), float(VALLEY_TOP_SOFTNESS)))
         const atPixel = mapAt(1)
+        const hasCoast = banks.weights.x.greaterThan(0.0001)
+        const hasValley = banks.weights.y.greaterThan(0.0001)
         const coastSum = banks.atCamera.x.add(atPixel.r).toVar() as N
-        const valleySum = banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), float(VALLEY_TOP_SOFTNESS))).add(valleyOf(atPixel)).toVar() as N
+        const valleySum = float(0).toVar() as N
+        If(hasValley, () => {
+          valleySum.assign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), float(VALLEY_TOP_SOFTNESS))).add(valleyOf(atPixel)))
+        })
         const parts = float(2).toVar() as N
-        If(banks.detail.greaterThan(1.5), () => {
+        // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
+        If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
           const mid = mapAt(0.5)
-          coastSum.addAssign(mid.r.mul(4)); valleySum.addAssign(valleyOf(mid).mul(4))
+          coastSum.addAssign(mid.r.mul(4))
+          If(hasValley, () => { valleySum.addAssign(valleyOf(mid).mul(4)) })
           parts.assign(6)
         })
-        const coast = coastSum.div(parts).mul(banks.weights.x).mul(coastProfile)
+        const coast = float(0).toVar() as N
+        If(hasCoast, () => {
+          coast.assign(coastSum.div(parts).mul(banks.weights.x).mul(profile(sea, banks.height)))
+        })
         const valley = valleySum.div(parts).mul(banks.weights.y)
         const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))
         const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
@@ -287,10 +297,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
   const tauRGB = vec3(tau, tau, tau).add((weights as N).mul(tauA)) as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
-  // what both let through, 1 - (1 - haze)(1 - bank).
-  const hazeFactor = vec3(1, 1, 1).sub(exp(tauRGB.negate()))
-  const bankFactor = float(1).sub(exp((tauBank as N).negate()))
-  const factor = vec3(1, 1, 1).sub(vec3(1, 1, 1).sub(hazeFactor).mul(float(1).sub(bankFactor)))
+  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels.
+  const tHaze = exp(tauRGB.negate())
+  const tBank = exp((tauBank as N).negate())
+  const hazeFactor = vec3(1, 1, 1).sub(tHaze)
+  const bankFactor = float(1).sub(tBank)
+  const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank))
 
   // Shift the hue toward the tint and keep the sky colour's brightness (the sky's horizon
   // band uses the same function, src/world/weather/haze.ts).
@@ -330,7 +342,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // One colour for the whole fog that gives mix(mix(o, haze, a), bank, c) when the scene fog
   // applies mix(o, color, factor): each layer's colour weighted by its share of the factor.
   const wholeColor = banks
-    ? fogged.mul(hazeFactor).mul(float(1).sub(bankFactor)).add(bankColor.mul(bankFactor)).div(max(factor, vec3(1e-4)))
+    ? fogged.mul(hazeFactor).mul(tBank).add(bankColor.mul(bankFactor)).div(max(factor, vec3(1e-4)))
     : fogged
   return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor }
 }

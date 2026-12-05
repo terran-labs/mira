@@ -717,55 +717,61 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const inFront = step(viewOrigin.z, float(2.5))
   const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
   const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
-  const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(size)
-  // Clump lean: the whole plant shears sideways with height.
-  const lean = vec3(param.z, 0, param.w).mul(local.y.mul(size))
-  // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
-  // tips and leaving the roots still. Plumes (sway above 1) bob a little more.
   const tipness = sway.min(1)
-  // Gust fronts run downwind across the world; the plant leans the way the wind blows.
-  const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
-  const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
-  const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
-  const bend = tipness.mul(tipness).mul(size).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035)))
-  // Vehicles: pressed flat under them, shoved outward at their edge, and shivering in a
-  // hovercraft's wash. Decided once per plant from its foot, so a tuft moves as one.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let press: any = float(0), push: any = vec2(0, 0)
-  const foot = vec2(origin.x, origin.z)
-  for (const b of benders) {
-    const d = foot.sub(vec2(b.x, b.y))
-    const len = d.length()
-    const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
-    press = press.max(w)
-    push = push.add(d.div(len.max(0.05)).mul(w))
-  }
-  // Wheels and treads: the track map holds how bent the ground is here and which way it was
-  // pushed, which is away from the vehicle that pressed it (swish.ts). Eased with a smoothstep, so a plant lies still in the track, rises gently and
-  // settles into the wind without overshoot. No shiver: only the wash flutters. Faded out
-  // toward the map's edge, where it would otherwise repeat. A plant in the track is laid
-  // over: turned about its foot toward the push, by up to LAY radians at full strength, so
-  // its blades keep their length rather than being squashed into the ground.
-  const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
-  const edge = foot.sub(swishCentre).abs()
-  const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
-  const lying = smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap)
-  const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-  const fall = swept.div(swept.length().max(0.0001))
-  const angle = lying.mul(swishBend).mul(LAY).min(1.54)
-  const up = local.y.mul(size)
-  const laid = vec3(fall.x.mul(sin(angle)), cos(angle).sub(1), fall.y.mul(sin(angle))).mul(up)
-  // The wash: pressed and shoved by the benders above, exactly as before.
-  const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
-  const shiver = sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(size)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
-  // A plant lying in a track sways less, and takes the wind back as it rises.
-  const calm = float(1).sub(lying.mul(0.75))
-  const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
+  // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
+  // of the 360-degree treadmill) collapse to origin with zero scale. Guarding wind, vehicle
+  // benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
+  const worldPos = Fn(() => {
+    const out = (origin as any).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001), () => {
+      const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz)
+      // Clump lean: the whole plant shears sideways with height.
+      const lean = vec3(param.z, 0, param.w).mul(local.y.mul(sz))
+      // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
+      // tips and leaving the roots still. Plumes (sway above 1) bob a little more.
+      const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
+      const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
+      const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
+      const bend = tipness.mul(tipness).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035)))
+      // Vehicles: pressed flat under them, shoved outward at their edge, and shivering in a
+      // hovercraft's wash. Decided once per plant from its foot, so a tuft moves as one.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let press: any = float(0), push: any = vec2(0, 0)
+      const foot = vec2(origin.x, origin.z)
+      for (const b of benders) {
+        const d = foot.sub(vec2(b.x, b.y))
+        const len = d.length()
+        const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
+        press = press.max(w)
+        push = push.add(d.div(len.max(0.05)).mul(w))
+      }
+      // Wheels and treads: the track map holds how bent the ground is here and which way it was
+      // pushed, which is away from the vehicle that pressed it (swish.ts).
+      const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
+      const edge = foot.sub(swishCentre).abs()
+      const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
+      const lying = smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap)
+      const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
+      const fall = swept.div(swept.length().max(0.0001))
+      const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+      const up = local.y.mul(sz)
+      const laid = vec3(fall.x.mul(sin(angle)), cos(angle).sub(1), fall.y.mul(sin(angle))).mul(up)
+      // The wash: pressed and shoved by the benders above, exactly as before.
+      const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
+      const shiver = sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(sz)
+      // A plant lying in a track sways less, and takes the wind back as it rises.
+      const calm = float(1).sub(lying.mul(0.75))
+      const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
+      out.addAssign(turned.add(lean).add(blown).add(shove))
+    })
+    return out
+  })()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  material.positionNode = (origin as any).add(turned).add(lean).add(blown).add(shove)
+  material.positionNode = worldPos as any
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
   // for the upper parts so tall stems catch some sky.
@@ -774,9 +780,17 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   material.normalNode = normalize(cameraViewMatrix.transformDirection(n))
 
   // The ground's own colour at the plant's foot, once per vertex (constant across a plant).
+  // Skip terrain noise evaluation completely on culled zero-scale grass tufts.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const soil: any = look
-    ? varying(look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode)
+    ? varying(Fn(() => {
+      const col = vec3(0.35, 0.3, 0.25).toVar()
+      const sz = size.toVar()
+      If(sz.greaterThan(0.001), () => {
+        col.assign(look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode)
+      })
+      return col
+    })())
     : vec3(0.35, 0.3, 0.25)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mine = (hueTurn as any).mul(baseColor.mul(mix(vec3(1), plantTint, tintMix))).max(0)
