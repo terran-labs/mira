@@ -330,10 +330,11 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // Distance-guard the fine 17/m rope octave past 80..150 m; evaluate fade in the vertex stage.
   const fineFade = float(1).sub(smoothstep(80, 150, positionView.length())).toVarying('vFallFineFade')
   const ropes = Fn(() => {
-    const coarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
+    const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2))))
+    const coarse = baseCoarse.toVar()
     const w = fineFade.toVar()
     If(w.greaterThan(0.001), () => {
-      coarse.assign(max(coarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+      coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
     })
     return coarse
   })()

@@ -205,8 +205,8 @@ export class NaturalArches implements System {
       const out = vec3(baseCol).toVar()
       const iceW = iceLook.mul(this.sunLightTint).toVar()
       If(iceW.greaterThan(0.001), () => {
-        const iceTint = mix(vec3(0.54, 0.78, 0.94), out, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
-        out.assign(mix(out, iceTint, iceW))
+        const iceTint = mix(vec3(0.54, 0.78, 0.94), baseCol, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+        out.assign(mix(baseCol, iceTint, iceW))
       })
       return out
     })()
