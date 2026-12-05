@@ -150,9 +150,16 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
   // Where it meets the world behind it: the scene's depth at this pixel against the cone's. That
   // depth is a copy taken in the middle of the scene pass: not made where that is not yet proven
-  // (phones, tablets, Safari: core/midPassCopy.ts), and the beam keeps a hard edge there.
-  const sceneZ = perspectiveDepthToViewZ(new GatedViewportDepthTexture().x, cameraNear, cameraFar) as N
-  const soft = mix(float(1), smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)), midPassCopyNode)
+  // (phones, tablets, Safari: core/midPassCopy.ts), and skipped via uniform branch there.
+  const depthTex = new GatedViewportDepthTexture()
+  const soft = Fn(() => {
+    const s = float(1).toVar()
+    If(midPassCopyNode.greaterThan(0.5), () => {
+      const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+      s.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+    })
+    return s
+  })() as N
   // The haze here: height haze, plus the fog banks from the map at this place.
   const y = positionWorld.y as N
   const height = (haze.hazeD as N).mul(exp(y.sub(haze.sea).div(haze.hazeH).negate()))
@@ -212,10 +219,21 @@ const tilt = new T.Matrix4(), shape = new T.Matrix4()
  * Returns the next free index.
  */
 export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[]): number {
-  tilt.makeRotationX(-lampPitch(pose))
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   const active = object.visible && brightness > 0
+  if (!active) {
+    for (let i = 0; i < points.length && index < MAX_CONES; i += 2, index++) {
+      lampEye.setXYZW(index, 0, 0, 1, 0)
+      if (lampWater) lampWater.setXY(index, 0, 0)
+      mesh.setMatrixAt(index, hidden)
+      mesh.setColorAt(index, zeroColour)
+    }
+    lampEye.needsUpdate = true
+    if (lampWater) lampWater.needsUpdate = true
+    return index
+  }
+  tilt.makeRotationX(-lampPitch(pose))
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     // The lamp's world height is the translation row of its matrix.
     const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
@@ -226,14 +244,15 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     shape.makeScale(radius, radius, length)
     scratch.copy(points[i].matrixWorld).multiply(tilt).multiply(shape)
     let fade = 1
-    if (active && camera) fade = insideFade(scratch, camera, radius, length)
-    lampEye.setXYZW(index, active && camera ? local.x : 0, active && camera ? local.y : 0, active && camera ? local.z : 1, slope)
-    lampEye.needsUpdate = true
-    if (lampWater) { lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0); lampWater.needsUpdate = true }
-    if (!active || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
+    if (camera) fade = insideFade(scratch, camera, radius, length)
+    lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
+    if (lampWater) lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0)
+    if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
   }
+  lampEye.needsUpdate = true
+  if (lampWater) lampWater.needsUpdate = true
   return index
 }
 
@@ -256,6 +275,7 @@ export function insideFade(matrix: T.Matrix4, camera: T.Vector3, radius: number,
 /** Metres from a cone's surface over which it fades as the camera comes in. */
 export const CONE_INSIDE_FADE = 2
 const tmpColour = new T.Color()
+const zeroColour = new T.Color(0, 0, 0)
 const hidden = new T.Matrix4().makeScale(0, 0, 0)
 /** Collapse the slots no vehicle wrote this frame. */
 export function hideUnusedCones(mesh: T.InstancedMesh, index: number): void {

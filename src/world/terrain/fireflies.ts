@@ -234,11 +234,12 @@ export class FireflyScare {
       if (!s.o || flee <= 0) { live.w = 0; ghost.w = 0; continue }
       const x = s.o.position.x, z = s.o.position.z
       let m = this.seen.get(s.o)
+      const moved = m ? Math.hypot(x - m.x, z - m.z) : 0
       // New, back after a gap, or moved further than any drive: start where it is now.
-      const jumped = !m || m.seen !== this.frame - 1 || Math.hypot(x - m.x, z - m.z) > 4 + 90 * dt
+      const jumped = !m || m.seen !== this.frame - 1 || moved > 4 + 90 * dt
       if (!m) { m = { x, z, gx: x, gz: z, r: 0, seen: 0 }; this.seen.set(s.o, m) }
       if (jumped) { m.gx = x; m.gz = z; m.r = 0 }
-      const speed = jumped || dt <= 0 ? 0 : Math.hypot(x - m.x, z - m.z) / dt
+      const speed = jumped || dt <= 0 ? 0 : moved / dt
       const k = Math.min(1, Math.max(0, (speed - 0.5) / 7.5))
       const want = (2.2 + (flee - 2.2) * k * k * (3 - 2 * k)) * (1 - s.clearance / 6)
       // The radius eases over about half a second, and the ghost trails by a second and a half.
