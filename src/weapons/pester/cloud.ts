@@ -115,17 +115,23 @@ export class PesterCloud {
     const soft2 = soft.mul(soft)
     const soft4 = soft2.mul(soft2)
     const coreLook = soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6))
-    const moteLook = soft2.mul(twinkle).mul(float(1).sub(lag.mul(0.6)))
     const bright = energy.mul(0.7).add(0.5)
+    const moteWeight = twinkle.mul(float(1).sub(lag.mul(0.6)))
+    const coreFlag = isCore.select(float(1), float(0))
     const makeLight = (half: 'near' | 'far') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       })
+      // Evaluate waterHalfWeight, wander/breathe/twinkle, and bright colour once per vertex,
+      // collapsing wrong-half quads to zero size to halve Pester fragment fill on water worlds.
+      const hw: N = waterHalfWeight(lightPos, half)
+      const vCol: N = this.color.mul(bright).mul(hotExposureNode()).toVarying(half === 'far' ? 'vPesterFarCol' : 'vPesterNearCol')
+      const vInfo: N = vec3(coreFlag as N, moteWeight as N, fade.mul(hw) as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
       m.positionNode = lightPos
-      m.scaleNode = vec2(side, side)
-      m.colorNode = this.color.mul(bright).mul(hotExposureNode())
-      m.opacityNode = isCore.select(coreLook, moteLook).mul(fade).clamp(0, 1).mul(waterHalfWeight(lightPos, half))
+      m.scaleNode = vec2(side.mul(hw), side.mul(hw))
+      m.colorNode = vCol
+      m.opacityNode = mix(soft2.mul(vInfo.y), coreLook, vInfo.x).mul(vInfo.z).clamp(0, 1)
       return m
     }
 
@@ -136,10 +142,12 @@ export class PesterCloud {
         name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
         transparent: true, depthWrite: false,
       })
+      const hw: N = waterHalfWeight(hazeCentre.xyz, half)
+      const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
       m.positionNode = hazeCentre.xyz
-      m.scaleNode = vec2(hazeSide, hazeSide)
+      m.scaleNode = vec2(hazeSide.mul(hw), hazeSide.mul(hw))
       m.colorNode = this.color.mul(0.45)
-      m.opacityNode = soft.mul(soft.sqrt()).mul(0.6).mul(float(1).sub(hazeMotion.w)).mul(waterHalfWeight(hazeCentre.xyz, half))
+      m.opacityNode = soft.mul(soft.sqrt()).mul(vAlpha)
       return m
     }
 
@@ -188,6 +196,13 @@ export class PesterCloud {
 
   /** Once per frame, after every `set`: upload what changed. */
   update(time: number): void {
+    const orbs = this.used.lastIndexOf(true) + 1
+    const drawn = orbs > 0 ? orbs : this.warming > 0 ? 1 : 0
+    if (this.warming > 0) this.warming--
+    this.light.visible = this.haze.visible = drawn > 0
+    this.light.geometry.instanceCount = drawn * STRIDE
+    this.haze.geometry.instanceCount = drawn
+    if (drawn === 0) return
     this.clock.value = time
     this.size.value = pesterSize.value
     if (this.hue !== pesterHue.value || this.glow !== pesterGlow.value) {
@@ -197,13 +212,6 @@ export class PesterCloud {
       this.color.value.setHSL(this.hue / 360, 1, 0.55).multiplyScalar(1.5 * this.glow)
     }
     if (this.level !== levelNumber(graphicsLevel.value)) this.retier()
-    const orbs = this.used.lastIndexOf(true) + 1
-    const drawn = orbs > 0 ? orbs : this.warming > 0 ? 1 : 0
-    if (this.warming > 0) this.warming--
-    this.light.visible = this.haze.visible = drawn > 0
-    this.light.geometry.instanceCount = drawn * STRIDE
-    this.haze.geometry.instanceCount = drawn
-    if (drawn === 0) return
     // Every instance of a Pester carries the same centre and motion.
     const lc = this.lightCentre.array as Float32Array, lm = this.lightMotion.array as Float32Array
     for (let o = 0; o < drawn; o++) {

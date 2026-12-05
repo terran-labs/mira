@@ -346,7 +346,9 @@ export class AbyssalField {
       const sx = (i - ci) * cell, sz = (j - cj) * cell
       for (const it of c.jellies) {
         if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
-        if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.sway) { it.flare = 0; continue }
+        const jdx = it.x + sx - eye.x, jdy = it.y - eye.y, jdz = it.z + sz - eye.z
+        const jReach = FAUNA_REACH + 5.0 + it.sway
+        if (jdx * jdx + jdy * jdy + jdz * jdz >= jReach * jReach) { it.flare = 0; continue }
         const p = it.phase * 40
         const x = it.x + sx + Math.sin(t * 0.11 + p) * 2 + Math.sin(t * 0.047 + p * 1.7) * 1.5
         const z = it.z + sz + Math.cos(t * 0.093 + p * 1.3) * 2 + Math.sin(t * 0.052 + p * 0.6) * 1.5
@@ -611,12 +613,21 @@ export class AbyssalFauna {
       // Every 9 to 20 seconds, the jelly's own period, a front leaves the crown and takes
       // about three and a half seconds to reach the tips. Between pulses it rests.
       const period = own2.mul(0.06).add(0.05)
-      const own = front(path, time.mul(period).add(pose.z.mul(5.3)).fract().div(period.mul(3.5)), 0.4)
+      // Hoist per-instance colour, pulse fronts, emission, and vertex-linear path into varyings
+      // so fragment pixels skip fract/div/smoothstep setup across every jelly bell and ribbon.
+      const vJellyHue2 = hue2.toVarying('vJellyHue2')
+      const vJellyFrontEmit = vec3(
+        time.mul(period).add(pose.z.mul(5.3)).fract().div(period.mul(3.5)),
+        time.mul(0.65).add(pose.z.mul(3.1)).fract().mul(1.5).sub(0.2),
+        emission,
+      ).toVarying('vJellyFrontEmit')
+      const vJellyPathArm = vec2(path, isArm).toVarying('vJellyPathArm')
+      const own = front(vJellyPathArm.x, vJellyFrontEmit.x, 0.4)
       // Woken, it pulses again and again, a front every second and a half, as strongly as it is woken.
-      const woken = front(path, time.mul(0.65).add(pose.z.mul(3.1)).fract().mul(1.5).sub(0.2), 0.45).mul(flare)
+      const woken = front(vJellyPathArm.x, vJellyFrontEmit.y, 0.45).mul(flare)
       const pulse = own.max(woken)
       // Warmer and paler where the pulse is passing.
-      const lit1 = hue.add(hue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
+      const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
 
       // Branch bell vs ribbon shading in the fragment stage so bell pixels skip tentacle sin()
       // waves and ribbon pixels skip bell rim/canal/crown calculations.
@@ -632,7 +643,7 @@ export class AbyssalFauna {
           const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
           // The whole dome holds a little light, like a lantern's paper.
           const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
-            .add(hue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
+            .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
           const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
           out.assign(vec4(bellGlow, bellAlpha))
         }).Else(() => {
@@ -644,13 +655,13 @@ export class AbyssalFauna {
           const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
           const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
           const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
-          const ribbonGlow = lit1.mul(float(1).sub(along)).add(hue2.mul(along)).mul(armLight.mul(isArm).add(threadLight.mul(float(1).sub(isArm)))).mul(tip)
+          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(armLight.mul(vJellyPathArm.y).add(threadLight.mul(float(1).sub(vJellyPathArm.y)))).mul(tip)
           const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
           out.assign(vec4(ribbonGlow, ribbonAlpha))
         })
         return out
       })()
-      const shine = jellyOut.xyz.mul(emission)
+      const shine = jellyOut.xyz.mul(vJellyFrontEmit.z)
       const film = jellyOut.w
       m.colorNode = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).add(shine.min(1.1)).mul(close)
       m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
@@ -682,11 +693,18 @@ export class AbyssalFauna {
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
       const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
       const swell = tide.mul(tide).max(flare).mul(0.55).add(0.45)
-      const pulse = sin(span.add(chord.mul(isTail)).mul(6).sub(time.mul(own1.mul(0.9).add(1.7))).add(phase)).mul(0.5).add(0.5), run = pulse.mul(pulse).mul(swell)
+      const vMantaHue2 = hue2.toVarying('vMantaHue2')
+      const vMantaWave = vec4(
+        emission,
+        swell,
+        phase.sub(time.mul(own1.mul(0.9).add(1.7))),
+        glow.mul(night.mul(0.9).add(0.1)).mul(0.55),
+      ).toVarying('vMantaWave')
+      const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5), run = pulse.mul(pulse).mul(vMantaWave.y)
       // And a faint wash over the whole wing, so its shape reads in the dark between pulses.
       // A flare lights the edges and rays, not the wash: a lit wing is drawn, not filled.
       const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035)).mul(float(1).sub(isTail))
-      const shine = hue.mul(edge.mul(run.mul(0.45).add(0.22))).add(hue2.mul(ray.mul(run.mul(0.4).add(0.06)))).mul(emission).add(wash.mul(glow).mul(night.mul(0.9).add(0.1)).mul(0.55))
+      const shine = hue.mul(edge.mul(run.mul(0.45).add(0.22))).add(vMantaHue2.mul(ray.mul(run.mul(0.4).add(0.06)))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w))
       m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(close)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
       applyCurve(m)
@@ -696,6 +714,16 @@ export class AbyssalFauna {
     this.mantas.renderOrder = 2
     this.jellies.renderOrder = 3
     this.meshList = [this.mantas, this.jellies]
+    this.jellyAttrs = [
+      this.jellies.geometry.getAttribute('faunaAt') as T.InstancedBufferAttribute,
+      this.jellies.geometry.getAttribute('faunaPose') as T.InstancedBufferAttribute,
+      this.jellies.geometry.getAttribute('faunaTint') as T.InstancedBufferAttribute,
+    ]
+    this.mantaAttrs = [
+      this.mantas.geometry.getAttribute('faunaAt') as T.InstancedBufferAttribute,
+      this.mantas.geometry.getAttribute('faunaPose') as T.InstancedBufferAttribute,
+      this.mantas.geometry.getAttribute('faunaTint') as T.InstancedBufferAttribute,
+    ]
     this.mantas.onBeforeRender = () => { this.mantasWarmed = true }
     this.jellies.onBeforeRender = () => { this.jelliesWarmed = true }
     for (const mesh of this.meshList) registerAcrossWater(mesh, 'below')
@@ -703,6 +731,8 @@ export class AbyssalFauna {
   }
 
   private readonly meshList: readonly Batch[]
+  private readonly jellyAttrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute]
+  private readonly mantaAttrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute]
   private mantasWarmed = false
   private jelliesWarmed = false
   private lastMapKey = ''
@@ -742,11 +772,15 @@ export class AbyssalFauna {
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), this.terrain.wrapSize ?? this.terrain.size ?? 2048)
-    this.upload(this.jellies, this.field.jellyCount, this.field.jellyAt, this.field.jellyPose, this.field.jellyTint, this.jelliesWarmed)
-    this.upload(this.mantas, this.field.mantaCount, this.field.mantaAt, this.field.mantaPose, this.field.mantaTint, this.mantasWarmed)
+    this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.field.jellyAt, this.field.jellyPose, this.field.jellyTint, this.jelliesWarmed)
+    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.field.mantaAt, this.field.mantaPose, this.field.mantaTint, this.mantasWarmed)
   }
 
-  private upload(mesh: Batch, count: number, at: Float32Array, pose: Float32Array, tint: Float32Array, warmed: boolean): void {
+  private upload(
+    mesh: Batch,
+    attrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute],
+    count: number, at: Float32Array, pose: Float32Array, tint: Float32Array, warmed: boolean,
+  ): void {
     const g = mesh.geometry
     if (count === 0 && g.instanceCount === 0) {
       if (warmed) mesh.visible = false
@@ -759,13 +793,12 @@ export class AbyssalFauna {
     }
     mesh.visible = true
     const n = count * 4
-    this.uploadAttr(g, 'faunaAt', at, n)
-    this.uploadAttr(g, 'faunaPose', pose, n)
-    this.uploadAttr(g, 'faunaTint', tint, n)
+    this.uploadAttr(attrs[0], at, n)
+    this.uploadAttr(attrs[1], pose, n)
+    this.uploadAttr(attrs[2], tint, n)
   }
 
-  private uploadAttr(g: T.InstancedBufferGeometry, id: string, source: Float32Array, n: number): void {
-    const a = g.getAttribute(id) as T.InstancedBufferAttribute
+  private uploadAttr(a: T.InstancedBufferAttribute, source: Float32Array, n: number): void {
     ;(a.array as Float32Array).set(source.subarray(0, n))
     a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true
   }
