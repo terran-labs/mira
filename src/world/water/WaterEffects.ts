@@ -221,7 +221,7 @@ export class WaterEffects implements System {
         const sprayFraction=kind==='water'&&planing?Math.max(fraction,Math.min(0.45,(v.liquidState?.skipping??0)*0.18)*presence):fraction
         ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,sprayFraction,dt,this.shape,touchdown)
         this.wheelSplashes(v,x-p.x,z-p.z)
-        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt)
+        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface)
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
@@ -305,14 +305,21 @@ export class WaterEffects implements System {
    * the faster it spins through the water and the deeper it bites, and works up a little froth
    * where it churns. `water.tyreSpray` drops a second per tyre at full churn, `water.tyreSpraySize`.
    */
-  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number){
+  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number,knownSurface?:number){
     const rate=waterTyreSpray.value,ls=v.liquidState,w=ls?.wheel
     if(!(rate>0)||!w||!(w.radius>0)||v.zorbed||!v.kind.includes('buggy')||!(dt>0))return
     const throttle=Math.abs(v.input.y)
     if(throttle<.05)return
+    const p=v.body.translation()
+    // Early-out when well above water or deeply submerged (skips 4 quaternion transforms + 4 wave queries).
+    if(knownSurface!==undefined&&Number.isFinite(knownSurface)&&Math.abs(knownSurface-p.y)>w.radius*3+2.5){
+      const existing=this.tyreOwed.get(v)
+      if(existing)existing.drops.fill(0)
+      return
+    }
     let owed=this.tyreOwed.get(v)
     if(!owed){owed={drops:new Float32Array(4),foam:new Float32Array(4)};this.tyreOwed.set(v,owed)}
-    const r=v.body.rotation(),p=v.body.translation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
+    const r=v.body.rotation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
     const f=this.tyreF.set(0,0,-1).applyQuaternion(q),u=this.tyreU.set(0,1,0).applyQuaternion(q),side=this.tyreS.set(1,0,0).applyQuaternion(q)
     const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z,rim=ls.wheelSpeed,R=w.radius,bottom=hullBottom(w)
     // How hard the tyres work the water: the motor's effort, more with the rim running through
@@ -385,11 +392,19 @@ export class WaterEffects implements System {
   private sortVehicleAcross(obj:THREE.Object3D){
     const p=obj.position
     const vSurf=this.waterAt(p.x,p.z)
-    // When the vehicle sits well clear of the water surface (> 5 m above or below), every
-    // transparent part shares the same side; skip updateWorldMatrix and per-mesh wave queries.
+    // When the vehicle sits well clear of the water surface (> 5 m above or below), or wholly on
+    // dry land (no water within 4 m of its centre), every transparent part shares the same side;
+    // skip updateWorldMatrix and per-mesh wave queries.
     if(Number.isFinite(vSurf)&&Math.abs(p.y-vSurf)>5){
       this.across.treeFixed(obj,p.y,vSurf)
       return
+    }
+    if(!Number.isFinite(vSurf)){
+      const lk=this.terrain.liquidKindAt
+      if(!lk||(lk(p.x+4,p.z)!=='water'&&lk(p.x-4,p.z)!=='water'&&lk(p.x,p.z+4)!=='water'&&lk(p.x,p.z-4)!=='water')){
+        this.across.treeFixed(obj,p.y,-Infinity)
+        return
+      }
     }
     obj.updateWorldMatrix(false,true)
     this.across.tree(obj)

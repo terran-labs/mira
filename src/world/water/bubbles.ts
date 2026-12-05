@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, float, smoothstep, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
@@ -146,15 +146,32 @@ export class UnderwaterBubbles {
     g.instanceCount=0
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
-    const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r=p.length()
-    const ring=smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r)))
-    const highlight=float(1).sub(smoothstep(.02,.3,p.sub(vec2(-.3,.36)).length()))
+    // Guard both sqrt()s and smoothsteps behind r^2 < 1 to skip ~21.5% outer quad corners.
+    const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r2=p.dot(p)
     const glint=look.z
+    const shade=Fn(()=>{
+      const out=vec4(0,0,0,0).toVar()
+      const d2=r2.toVar()
+      If(d2.lessThan(1),()=>{
+        const r=d2.sqrt()
+        const ring=smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r)))
+        const hlD=p.sub(vec2(-.3,.36))
+        const hlD2=hlD.dot(hlD).toVar()
+        const highlight=float(0).toVar()
+        If(hlD2.lessThan(0.09),()=>{
+          highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
+        })
+        const rgb=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
+        const alpha=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
+        out.assign(vec4(rgb,alpha))
+      })
+      return out
+    })()
     const material=new T.SpriteNodeMaterial({transparent:true,depthWrite:false})
     material.positionNode=attribute('bubblePosition','vec3')
     material.scaleNode=vec2(look.x,look.x)
-    material.colorNode=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
-    material.opacityNode=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
+    material.colorNode=shade.xyz
+    material.opacityNode=shade.w
     this.mesh=new T.Mesh(g,material);this.mesh.name='underwater-bubbles';this.mesh.frustumCulled=false
     this.mesh.onBeforeRender=()=>{this.warmed=true}
     this.scene.add(this.mesh)

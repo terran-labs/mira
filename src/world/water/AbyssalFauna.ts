@@ -134,7 +134,7 @@ export interface Jelly extends Reactive { x: number; y: number; z: number; scale
 export interface Manta extends Reactive {
   cx: number; cz: number; y: number
   /** The circuit: an ellipse of radii a and b, turned by `turn`, travelled at `rate` rad/s (signed). */
-  a: number; b: number; turn: number; rate: number
+  a: number; b: number; turn: number; ct: number; st: number; rate: number
   /** How far it rises and falls along the circuit, metres. */
   heave: number
   scale: number; phase: number; rank: number; hue: number
@@ -200,7 +200,7 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
     const top = ceiling - SURFACE_CLEAR - 1, floor = bed + 3
     if (least >= MANTA_MIN_DEPTH - 3 && top - floor >= 1) {
       const heave = Math.min(1.5, (top - floor) * 0.4)
-      mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
+      mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
     }
   }
   return { jellies, mantas }
@@ -364,8 +364,12 @@ export class AbyssalField {
       for (const it of c.mantas) {
         if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
         if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
-        const th = it.phase * Math.PI * 2 + t * it.rate, ct = Math.cos(it.turn), st = Math.sin(it.turn)
-        const ex = Math.cos(th) * it.a, ez = Math.sin(th) * it.b, tx = -Math.sin(th) * it.a * it.rate, tz = Math.cos(th) * it.b * it.rate
+        const mdx = it.cx + sx - eye.x, mdz = it.cz + sz - eye.z
+        const mReach = FAUNA_REACH + (it.a > it.b ? it.a : it.b)
+        if (mdx * mdx + mdz * mdz >= mReach * mReach) { it.flare = 0; continue }
+        const th = it.phase * Math.PI * 2 + t * it.rate, ct = it.ct, st = it.st
+        const cosTh = Math.cos(th), sinTh = Math.sin(th)
+        const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
         const x = it.cx + sx + ex * ct - ez * st, z = it.cz + sz + ex * st + ez * ct
         const y = it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave
         const fade = this.fade(x, y, z, eye)

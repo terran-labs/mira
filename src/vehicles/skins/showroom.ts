@@ -618,7 +618,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const out = base.toVar()
       If(w.greaterThan(0.001), () => {
         const cell = floor(positionLocal.mul(400))
-        out.assign(normalize(out.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+        out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
       })
       return out
     })(normal, flakeWeight)
@@ -688,7 +688,7 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   // Accent hue, glow gain, level, and night exposure are uniform per draw: hoist out of fragment.
   const vGlowTint: N = varying(glowTint(accentOf(source, accent), .3).mul(level).mul(GLOW_GAIN).mul(hotExposureNode()), 'vGlowTint')
   // Hottest where the view looks straight into it, thinner toward the lip.
-  const core = clamp(abs(dot(normalView, positionViewDirection)), 0, 1).pow(.6).mul(.75).add(.25)
+  const core = clamp(abs(dot(normalView, positionViewDirection)), 1e-5, 1).pow(.6).mul(.75).add(.25)
   material.colorNode = vGlowTint.mul(core)
   return material
 }
