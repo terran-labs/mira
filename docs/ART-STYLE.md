@@ -65,6 +65,16 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - Land and sea seen from above stay crisp and in their own colours under a thin veil that thickens only toward the planet's edge. Haze that hides the island from above is a fault.
 - The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
 
+**The aurora is light in the planet's upper air (owner, 5 December 2026, #345; beta preview `sky.ionosphereAurora`).** "Now that you've made the clouds and the atmosphere aware of planetary altitudes, do the same for the auroras as well. Flying through an ionosphere sounds like a breathtaking experience." With the preview and the planetary atmosphere on:
+
+- The aurora stands in a shell round the planet above the cloud layer (`sky.ionosphereBase` to `sky.ionosphereTop`, 450 m to 830 m; `src/world/sky/ionosphere.ts`). Its curtains are fixed to the ground under them, so flying across or up through them moves through them.
+- From the ground it is curtains arched over the night, behind the clouds.
+- Inside the shell the sheets stand above, beside and below the vehicle, and the aurora's trace of colour on the vehicle and the ground is stronger.
+- From above it is ribbons round a dark planet. The planet hides what is behind it: no aurora shows through the planet's body.
+- A curtain has a crisp lower hem in the planet's lower aurora colour and fades upward into the upper colour. It is never drawn as stacked stripes or as dots.
+- Each `sky.auroraStyle` keeps its character in the shell (curtains, low arc, tall curtains, glow), and `sky.auroraHeight` and `sky.auroraSpeed` still set how tall it stands and how fast it moves.
+- It is drawn in the sky's own shader: no material, texture or draw of its own, and nothing is built when an aurora comes out.
+
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
 - **Underwater focus (owner direction, 5 December 2026, issue #332).** Keep the vehicle and its near headlight cone sharp. Distant kelp, reefs and arches soften before they disappear into fog. At the waterline, air stays sharp and sky colour must never smear into the submerged view.
 - **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.

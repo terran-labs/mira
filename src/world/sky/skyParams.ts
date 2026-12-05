@@ -46,6 +46,12 @@ export const skyAtmoHeight = defineParam({ id: 'sky.atmoHeight', label: 'Atmosph
 export const skyAtmoDensity = defineParam({ id: 'sky.atmoDensity', label: 'Atmosphere density', group: 'Sky', scope: w, default: 1, min: 0.25, max: 6, step: 0.05 })
 /** Steps each sky pixel takes through the air. Set per quality level (src/core/quality.ts). */
 export const skyAtmoRaySteps = defineParam({ id: 'sky.atmoRaySteps', label: 'Atmosphere ray steps', group: 'Graphics', scope: 'client', default: 8, min: 2, max: 12, step: 1 })
+/**
+ * Layers the aurora's shell is cut into (sky.ionosphereAurora, ionosphere.ts): a sky pixel
+ * takes a step for each one its ray crosses, on a night with an aurora only. 0 draws the
+ * dome's auroras instead. Set per quality level.
+ */
+export const skyIonoLayers = defineParam({ id: 'sky.ionoLayers', label: 'Ionosphere aurora layers (0 dome aurora)', group: 'Graphics', scope: 'client', default: 6, min: 0, max: 8, step: 1 })
 
 // Sun ----------------------------------------------------------------------------------
 /**
