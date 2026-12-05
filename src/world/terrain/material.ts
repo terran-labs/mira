@@ -313,6 +313,12 @@ export interface TerrainMaterial {
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
+  /**
+   * The ground's colour and roughness at a point that is not one of its own pixels (a plant's
+   * root, issue #330), from one evaluation of the ground. The roughness is the natural ground's:
+   * soil, rock, cliff and snow, without roads, sparkle or gloss.
+   */
+  groundSurface(at: GroundNode, normalY: GroundNode, rockMask: GroundNode): { col: GroundNode; roughness: GroundNode }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
   setDetail(share: number): void
   drawCoveredMinimal(draw: () => void): void
@@ -1039,6 +1045,14 @@ export function createTerrainMaterial(): TerrainMaterial {
     },
     groundColour(at, normalY, rockMask, rockOnly) {
       return ground(at, normalY, rockMask, rockOnly).col
+    },
+    groundSurface(at, normalY, rockMask) {
+      const g = ground(at, normalY, rockMask)
+      // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
+      let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
+      roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
+      roughness = mix(roughness, float(0.42), g.snow)
+      return { col: g.col, roughness }
     },
     setDetail(share) {
       const next = groundTier(share)

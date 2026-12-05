@@ -14,7 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -33,6 +33,8 @@ import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlo
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
+import type { TerrainMaterial } from './material'
+import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
 import { worldSeaKind } from './settings'
 import { buildSunkenLayout } from './sunkenStructures'
@@ -1756,6 +1758,8 @@ export class SeabedLife implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly world?: RAPIER.World,
+    /** The terrain's material: rooted plants take the bed's colour from it at their feet (terrain.vegBlend). */
+    look: TerrainMaterial | null = null,
   ) {
     this.group.name = 'seabed-life'
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
@@ -1802,6 +1806,31 @@ export class SeabedLife implements System {
       return out
     })()
 
+    /**
+     * Rooted in the bed (issue #330, terrain.vegBlend; vegBlend.ts). A seabed plant's own colour
+     * ran to its foot, so a holdfast was a green stump standing on sand. With the preview on,
+     * the foot is the bed: the bed's own colour (the terrain material's, read at the plant's
+     * foot) and roughness, with the normal turned to the bed's, all gone within `band` metres
+     * above the bed. The bed is taken as level: its colour under water is nine tenths the
+     * shore's whatever the slope.
+     *
+     * Returns one varying, (bed colour, height in metres above the bed). The pixel works out
+     * its own share of the bed from the height: a share worked out per vertex would run from
+     * the foot to the next vertex half a blade up, and the plant would seem to dissolve. The
+     * ground is evaluated only for the vertices of the lowest stretch of a plant, and not at
+     * all while the preview is off.
+     */
+    const bedAt = (ownColour: N, height: N, band: number, footLocal: N, name: string): N => Fn(() => {
+      const out = vec4(ownColour, height).toVar()
+      If(blendU.x.greaterThan(0.5).and(height.lessThan(band + 0.9)), () => {
+        const at = modelWorldMatrix.mul(vec4(footLocal, 1)).xyz
+        const bed: N = look ? look.groundColour(at, float(1), float(0)) : vec3(0.3, 0.28, 0.22)
+        out.assign(vec4(bed, height))
+      })
+      return out
+    })().toVarying(name)
+    const bedUp = vec3(0, 1, 0)
+
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
     // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
     // vertex colour, so the material does not multiply it in again.
@@ -1847,8 +1876,14 @@ export class SeabedLife implements System {
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
-    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)).toVarying('vGrassNormal'))
-    grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
+    // The lowest hand-width of a tuft belongs to the bed.
+    const GRASS_BAND = 0.14
+    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL))).toVarying('vGrassNormal'))
+    const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
+    const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vGrassBed')
+    const grassShare = bedShareNode(grassBed.w, GRASS_BAND)
+    grassMat.colorNode = mix(grassOwn, grassBed.xyz, grassShare)
+    grassMat.roughnessNode = mix(float(0.72), float(BED_ROUGHNESS), grassShare)
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
     // One varying, as for the plants below.
@@ -1879,6 +1914,7 @@ export class SeabedLife implements System {
       })
       return out
     })()
+    grassMat.name = 'seabed-grass'
     applyCurve(grassMat)
     this.grassMat = grassMat
 
@@ -1948,9 +1984,15 @@ export class SeabedLife implements System {
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
-      mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)).toVarying('vFloraNormal'))
+      // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
+      const FLORA_BAND = 0.3
+      mat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL))).toVarying('vFloraNormal'))
       const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)) : attribute('color', 'vec3')
-      mat.colorNode = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
+      const floraOwn = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
+      const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
+      const floraShare = bedShareNode(floraBed.w, FLORA_BAND)
+      mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
+      mat.roughnessNode = mix(float(roughness), float(BED_ROUGHNESS), floraShare)
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
@@ -2006,6 +2048,8 @@ export class SeabedLife implements System {
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
       ribs: 1, nodes: 6, chorus: 1,
     }).mul(0.7))
+
+    this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2432,6 +2476,7 @@ export class SeabedLife implements System {
   }
 
   update(): void {
+    syncVegBlend()
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()

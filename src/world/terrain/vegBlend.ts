@@ -1,0 +1,308 @@
+/**
+ * Plants blended into the ground (issue #330, beta preview `terrain.vegBlend`).
+ *
+ * What made ground cover look stuck on, and what this file gives the cover and seabed
+ * materials to put it right. Everything here is switched by uniforms, so turning the preview
+ * on or off, or moving one of its sliders, never builds a shader.
+ *
+ *  - A root is the ground. At its foot a plant is exactly the terrain's colour and roughness
+ *    there, read at each root vertex's own place, so a wide tuft follows a change in the
+ *    ground across its width. The plant's own colour comes in up the stem along an eased
+ *    curve worked out per pixel (`rootMix`), not along the straight line between two vertices.
+ *  - Shade sits just above the root, not on it (`clumpShade`), and only in growth dense
+ *    enough to shade itself: a lone blade on bright sand has none.
+ *  - Every vertex is seated on the slope under it and sunk a little (`seatDrop`), so the
+ *    outer blades of a wide plant never hover on a steep hillside.
+ *  - A plant standing alone leaves a soft round shade on the ground at its foot (`PuddleField`):
+ *    a small map of the ground round the camera that the terrain's own material darkens itself
+ *    with. No shadow map is involved, and nothing is drawn over the ground.
+ *  - Tips let light through (`PlantLighting`): a blade is lit with the ground's normal so it
+ *    is as dark as its slope, which left grass black under a low sun or a headlight that a
+ *    standing blade would catch. Tips take a wrapped share of each light, and glow warm when
+ *    the light is behind them.
+ *
+ * The numbers a shader uses are mirrored by plain functions so tests can hold them.
+ */
+import * as THREE from 'three/webgpu'
+import {
+  Fn, If, diffuseColor, float, normalView, positionViewDirection, smoothstep, texture, uniform, vec2, vec3,
+} from 'three/tsl'
+import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/**
+ * How quickly a plant's own colour comes in above the root, with `terrain.vegRootBlend` at 1:
+ * the power in `rootMix`. At 3 a blade has half its colour an eighth of the way up its root
+ * fade. Lower (a longer reach) and thin blades on plain sand seem to fade out, not to root.
+ */
+export const ROOT_SHARPNESS = 3
+/** Shade above the root in the densest growth, as a share of the light, at `terrain.vegContactShade` 1. */
+export const CLUMP_SHADE = 0.42
+/** The shade is nothing at the root, deepest this high (metres), and gone by `CLUMP_SHADE_TOP`. */
+export const CLUMP_SHADE_AT = 0.05
+export const CLUMP_SHADE_TOP = 0.3
+/** The ground at the foot of a lone plant loses this share of its light at the centre, at contact shade 1. */
+export const PUDDLE_DEPTH = 0.32
+/** How far a tip's light wraps past the ground's horizon (1 would light a blade facing straight away). */
+export const TIP_WRAP = 0.6
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
+const ease = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t) }
+
+/** The power in `rootMix` for a `terrain.vegRootBlend` value: a longer reach is a gentler curve. */
+export function rootPower(reach: number): number { return ROOT_SHARPNESS / Math.max(0.1, reach) }
+
+/**
+ * How much of the plant's own colour a pixel shows: 0 is the ground's. `own` is the shape's
+ * fade (0 at the root, see Builder in flora.ts) as interpolated to the pixel. Exactly the
+ * ground at the root and the shape's own value where that is 1; in between the plant's colour
+ * arrives early, so the ground's is a thin band at the foot and not half the stem.
+ */
+export function rootMix(own: number, reach = 1): number { return 1 - Math.pow(1 - clamp01(own), rootPower(reach)) }
+
+/**
+ * The light kept `height` metres up a plant in growth of `density` 0..1. Exactly 1 at the
+ * root, whatever the density: the seam the shipped cover had came from shading the root itself.
+ */
+export function clumpShade(height: number, density: number, strength = 1): number {
+  const bump = ease(0, CLUMP_SHADE_AT, height) * (1 - ease(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height))
+  return 1 - Math.min(0.9, CLUMP_SHADE * strength * clamp01(density)) * bump
+}
+
+/**
+ * How far a vertex is moved up (negative: down) to sit on the ground under it: the ground is
+ * the plane through the plant's foot with normal (nx, ny, nz), the vertex is (offX, offZ) from
+ * the foot, and everything is sunk `sink` metres. Moving every vertex by its own place shears
+ * the whole plant onto the slope, so stems stay upright and nothing comes apart.
+ */
+export function seatDrop(offX: number, offZ: number, nx: number, ny: number, nz: number, sink: number): number {
+  return -(offX * nx + offZ * nz) / Math.max(0.5, ny) - sink
+}
+
+/** The radius in metres of the shade a plant of `scale` leaves on the ground. */
+export function puddleRadius(scale: number): number { return 0.14 + 0.3 * Math.min(1.5, Math.max(0, scale)) }
+
+/** The shade's shape: 1 at the foot, 0 at `radius`, soft at both ends. */
+export function puddleFalloff(r: number, radius: number): number {
+  const k = 1 - ease(0, radius, r)
+  return k * k
+}
+
+// ---------------------------------------------------------------------------------------
+// Uniforms: one set for the cover, the seabed and the terrain
+// ---------------------------------------------------------------------------------------
+
+/** x: 1 while the preview is on, y: root power (`rootPower`), z: contact shade, w: light through tips (0 while off). */
+export const blendU = uniform(new THREE.Vector4(0, ROOT_SHARPNESS, 1, 0))
+/** x: 1 while the preview is on (seat on the slope), y: metres sunk (0 while off). */
+export const seatU = uniform(new THREE.Vector2(0, 0))
+
+/** Take up the settings. Called every frame by whatever draws plants; cheap enough to call twice. */
+export function syncVegBlend(): boolean {
+  const on = vegBlend.value > 0
+  blendU.value.set(on ? 1 : 0, rootPower(vegRootBlend.value), on ? vegContactShade.value : 0, on ? vegBacklight.value : 0)
+  seatU.value.set(on ? 1 : 0, on ? vegSeat.value * 0.01 : 0)
+  return on
+}
+
+/** `rootMix` in a shader. */
+export const rootMixNode = (own: N): N => float(1).sub(float(1).sub(own.clamp()).pow(blendU.y))
+
+/** `clumpShade` in a shader: `density` already carries how near the camera the growth is. */
+export const clumpShadeNode = (height: N, density: N): N => {
+  const bump = smoothstep(0, CLUMP_SHADE_AT, height).mul(float(1).sub(smoothstep(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height)))
+  return float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump))
+}
+
+/** `seatDrop` in a shader, for a vertex `off` (x, z) from a foot whose ground normal is `n`. */
+export const seatDropNode = (offX: N, offZ: N, n: N): N =>
+  offX.mul(n.x).add(offZ.mul(n.z)).div(n.y.max(0.5)).mul(seatU.x).negate().sub(seatU.y)
+
+// ---------------------------------------------------------------------------------------
+// The shade on the ground at the foot of a plant
+// ---------------------------------------------------------------------------------------
+
+/** Texels a side, and metres a texel: a 32 m square that repeats, of which the middle is in use. */
+export const PUDDLE_N = 256
+export const PUDDLE_CELL = 0.125
+const PUDDLE_SPAN = PUDDLE_N * PUDDLE_CELL
+/** Plants within this many metres of the map's centre are drawn into it. */
+export const PUDDLE_REACH = 14
+/** The shade fades out between this distance from the centre and PUDDLE_REACH. */
+const PUDDLE_FADE = 9.5
+
+/** x: how deep the shade is (0 while off, or while nothing has been drawn), yz: the map's centre in the world. */
+const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9))
+
+/**
+ * A map of the shade plants leave on the ground round the camera, one byte a texel. It is
+ * indexed by world position and repeats, so nothing is shifted when the camera moves: the
+ * plants near the new centre are drawn again, a few times a second at most. A pixel reads it
+ * only within reach of the centre it was drawn for, so a stale map (a camera faster than the
+ * redraw) shows nothing instead of another place's shade.
+ */
+export class PuddleField {
+  readonly data = new Uint8Array(PUDDLE_N * PUDDLE_N)
+  readonly texture = new THREE.DataTexture(this.data, PUDDLE_N, PUDDLE_N, THREE.RedFormat, THREE.UnsignedByteType)
+  private cx = 1e9
+  private cz = 1e9
+  /** Whether the last pass drew anything, so an empty map is cleared and uploaded once, not every pass. */
+  private drew = true
+
+  constructor() {
+    const t = this.texture
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.magFilter = t.minFilter = THREE.LinearFilter
+    t.generateMipmaps = false
+    t.needsUpdate = true
+  }
+
+  get centreX(): number { return this.cx }
+  get centreZ(): number { return this.cz }
+
+  /** Start a pass centred on (x, z). */
+  begin(x: number, z: number): void {
+    if (this.drew) this.data.fill(0)
+    this.cx = x; this.cz = z
+    this.pending = false
+  }
+
+  private pending = false
+
+  /** Draw one plant's shade. `weight` 0..1 thins it (dense growth already shades its ground). */
+  splat(x: number, z: number, scale: number, weight: number): void {
+    const dx = x - this.cx, dz = z - this.cz
+    if (dx * dx + dz * dz > PUDDLE_REACH * PUDDLE_REACH || !(weight > 0.02)) return
+    const radius = puddleRadius(scale), data = this.data
+    const i0 = Math.floor((x - radius) / PUDDLE_CELL), i1 = Math.floor((x + radius) / PUDDLE_CELL)
+    const j0 = Math.floor((z - radius) / PUDDLE_CELL), j1 = Math.floor((z + radius) / PUDDLE_CELL)
+    for (let j = j0; j <= j1; j++) {
+      const tz = (j + 0.5) * PUDDLE_CELL - z
+      const row = (((j % PUDDLE_N) + PUDDLE_N) % PUDDLE_N) * PUDDLE_N
+      for (let i = i0; i <= i1; i++) {
+        const tx = (i + 0.5) * PUDDLE_CELL - x
+        const v = Math.round(255 * weight * puddleFalloff(Math.sqrt(tx * tx + tz * tz), radius))
+        if (v <= 0) continue
+        const at = row + (((i % PUDDLE_N) + PUDDLE_N) % PUDDLE_N)
+        // The deepest shade wins: two plants side by side do not blacken the ground between them.
+        if (v > data[at]) { data[at] = v; this.pending = true }
+      }
+    }
+  }
+
+  /** Finish the pass: upload if the map changed, and point the shaders at its centre. */
+  end(): void {
+    if (this.pending || this.drew) this.texture.needsUpdate = true
+    this.drew = this.pending
+    puddleU.value.y = this.cx; puddleU.value.z = this.cz
+  }
+
+  /** How deep the shade is from now on: 0 switches every reader off. */
+  setDepth(depth: number): void { puddleU.value.x = depth }
+
+  /** The map's value at a world point, 0..1, nearest texel. For tests and the lab. */
+  valueAt(x: number, z: number): number {
+    const i = ((Math.floor(x / PUDDLE_CELL) % PUDDLE_N) + PUDDLE_N) % PUDDLE_N
+    const j = ((Math.floor(z / PUDDLE_CELL) % PUDDLE_N) + PUDDLE_N) % PUDDLE_N
+    return this.data[j * PUDDLE_N + i] / 255
+  }
+
+  dispose(): void { this.texture.dispose() }
+}
+
+/** How deep the shade on the ground is now: 0 while the preview is off or nothing grows. For tests and the lab. */
+export function puddleDepth(): number { return puddleU.value.x }
+
+/** One map for the module, like the cover's track map: only one ground cover is drawn at a time. */
+export const puddles = new PuddleField()
+
+/**
+ * The share of its light the ground at world point (x, z) loses to the plants standing on it,
+ * for the terrain's pixels and for a root that must match them. One texture read, and none
+ * while the preview is off or beyond the map's reach.
+ */
+export const puddleShadeNode = (x: N, z: N): N => Fn(() => {
+  const out = float(0).toVar()
+  If(puddleU.x.greaterThan(0.001), () => {
+    const d = vec2(x, z).sub(vec2(puddleU.y, puddleU.z))
+    const d2 = d.dot(d)
+    If(d2.lessThan(PUDDLE_REACH * PUDDLE_REACH), () => {
+      const v = texture(puddles.texture, vec2(x, z).div(PUDDLE_SPAN)).level(float(0)).r
+      out.assign(v.mul(float(1).sub(smoothstep(PUDDLE_FADE, PUDDLE_REACH, d2.sqrt()))).mul(puddleU.x))
+    })
+  })
+  return out
+})()
+
+// ---------------------------------------------------------------------------------------
+// Light through the tips
+// ---------------------------------------------------------------------------------------
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DirectInput = any
+
+/** Light that has come through a leaf is warmer and greener than the light that went in. */
+const THROUGH_TINT = vec3(1.12, 1.0, 0.5)
+
+/**
+ * The standard lighting, plus what a thin leaf does with a direct light (the sun, a moon, a
+ * headlight): toward its tip it catches light the ground's normal turns away from, and glows
+ * when the light is behind it. `tip` is 0 at the root and 1 at the tip, so a root is lit
+ * exactly as the ground is. Shadows are already in the light's colour, so a shaded plant
+ * does not glow. Scaled by `terrain.vegBacklight`; with the preview off it adds nothing.
+ */
+export class PlantLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly tip: N) { super() }
+
+  override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
+    super.direct(input, builder)
+    const { lightDirection, lightColor, reflectedLight } = input
+    const tip = this.tip
+    const extra = Fn(() => {
+      const out = vec3(0).toVar()
+      const w = tip.mul(blendU.w).toVar()
+      If(w.greaterThan(0.001), () => {
+        const nl = normalView.dot(lightDirection)
+        const wrap = nl.add(TIP_WRAP).div(1 + TIP_WRAP).clamp().sub(nl.clamp())
+        const behind = lightDirection.dot(positionViewDirection.negate()).clamp()
+        const through = behind.mul(behind).mul(behind)
+        out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
+          .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))
+      })
+      return out
+    })()
+    reflectedLight.directDiffuse.addAssign(extra)
+  }
+}
+
+/** Give a plant material the lighting above. Call before its first build. */
+export function usePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
+  material.setupLightingModel = () => new PlantLighting(tip)
+}
+
+/** What a tip adds to a light's diffuse term, as a multiple of the light times the leaf's colour over pi. For tests. */
+export function tipLight(tip: number, nDotL: number, lightBehind: number, strength = 1): number {
+  const wrap = clamp01((nDotL + TIP_WRAP) / (1 + TIP_WRAP)) - clamp01(nDotL)
+  const b = clamp01(lightBehind)
+  return tip * strength * (wrap * 0.55 + b * b * b * 0.9)
+}
+
+// ---------------------------------------------------------------------------------------
+// Under water: seagrass, kelp, seaweed and plumes rooted in the bed
+// ---------------------------------------------------------------------------------------
+
+/** The seabed's roughness where it is not rock, as the terrain's material zones soil. */
+export const BED_ROUGHNESS = 0.9
+/** How far a root's normal turns to the bed's at the foot: not all the way, so a holdfast keeps some shape. */
+export const BED_NORMAL = 0.85
+
+/**
+ * How much of the bed a point `height` metres up a seabed plant takes: all of it at and below
+ * the bed, none above `band` metres. The plant's colour, roughness and normal follow it.
+ */
+export function bedShare(height: number, band: number): number { return 1 - ease(0, band, height) }
+
+/** `bedShare` in a shader; 0 while the preview is off. */
+export const bedShareNode = (height: N, band: number): N => float(1).sub(smoothstep(0, band, height)).mul(blendU.x)
