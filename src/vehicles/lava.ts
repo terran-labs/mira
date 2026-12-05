@@ -249,7 +249,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const type=liquidKind(terrain,p.x,p.z)
  state.stuck=false;state.skipping=0
  ageWheelSkips(state.wheelSkips,dt)
- state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
+ if(state.heat>0)state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
  state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
  state.wingWasOpen=wingsOpen
  const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'
@@ -297,7 +297,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // (liquidHull.ts STEER), narrowing with speed (water.buggy.keelSpeed): the wheels' own angle is
   // the dry tyres' and their limiter takes it to a fraction of a degree at speed. Slow, the
   // wheels' four-wheel steer is larger and is kept.
-  const sp=Math.hypot(v.x,v.z),wheel=state.wheel
+  const sp=Math.sqrt(v.x*v.x+v.z*v.z),wheel=state.wheel
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
   skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
@@ -308,14 +308,16 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   if(!lava){
    const flatOut=THREE.MathUtils.smoothstep(input.y,.9,1)
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
-   const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
-   forward.set(0,0,-1).applyQuaternion(liquidQ)
-   const fl=Math.hypot(forward.x,forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
-   const fv=v.x*fhx+v.z*fhz
-   const hold=state.skimT>0?flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top):0
-   if(hold>0){const m=body.mass(),pull=m*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
-    scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
-    body.addForce(scratchVec,true)}
+   if(state.skimT>0&&flatOut>0){
+    const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
+    forward.set(0,0,-1).applyQuaternion(liquidQ)
+    const fl=Math.sqrt(forward.x*forward.x+forward.z*forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
+    const fv=v.x*fhx+v.z*fhz
+    const hold=flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top)
+    if(hold>0){const m=body.mass(),pull=m*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
+     scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
+     body.addForce(scratchVec,true)}
+   }
   }
   hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava?1:0
   state.hullWet=applyHull(body,world,terrain,type,profile,state.hull,hullInput,dt)
@@ -342,7 +344,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  }
  if(!immersion||type==='water')return
  const v=body.linvel(),w=body.angvel(),r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
- const fraction=Math.min(1,immersion/.5)
+ const fraction=Math.min(1,immersion*2)
  state.stuck=state.lavaDepth>=lavaSinkDepth.value*.65&&(v.x*v.x+v.z*v.z<2.25)
  if(body.isKinematic())return
  // Replace native drive forces only while immersed. Gravity still belongs to Rapier. The

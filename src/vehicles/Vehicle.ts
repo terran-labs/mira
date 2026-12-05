@@ -321,7 +321,7 @@ export abstract class Vehicle implements System {
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
     if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
-    this.liquidState.entrySpeed = Math.hypot(entryVelocity.x, entryVelocity.z)
+    this.liquidState.entrySpeed = Math.sqrt(entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z)
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
     // Forward means launch thrust while the escape field owns motion. Feeding it
@@ -396,14 +396,14 @@ export abstract class Vehicle implements System {
     const t = b.translation()
     if (t.y < -300) {
       const v = b.linvel()
-      const len = Math.hypot(v.x, v.y, v.z) || 1
+      const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
       b.setLinvel({ x: v.x / len, y: v.y / len, z: v.z / len }, true)
       reportRescue('fell')
       return null
     }
-    const half = this.terrain.size / 2
+    const half = this.terrain.size * 0.5
     let ground = NaN
     if (Math.abs(t.x) < half && Math.abs(t.z) < half) {
       ground = this.terrain.heightAt(t.x, t.z)
