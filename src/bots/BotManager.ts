@@ -72,6 +72,13 @@ export class BotManager implements System {
   /** Changes when the world is rebuilt, so an arrival started on the old one is dropped. */
   private world = 0
   private targets: readonly Vehicle[]
+  private readonly allVehicles: Vehicle[] = []
+  private readonly getAllVehicles = (): readonly Vehicle[] => this.allVehicles
+  private syncAllVehicles(): void {
+    this.allVehicles.length = 0
+    for (let i = 0; i < this.targets.length; i++) this.allVehicles.push(this.targets[i])
+    for (let i = 0; i < this.bots.length; i++) this.allVehicles.push(this.bots[i])
+  }
   private disposed = false
   private isRemote = false
   /** Networking owns inputs and rescue decisions on non-host clients. */
@@ -116,6 +123,7 @@ export class BotManager implements System {
   private readonly places = () => this.sights ??= pointsOfInterest(this.terrain)
   constructor(private readonly game: Game, private readonly terrain: BotTerrain, private player: Vehicle) {
     this.targets = [player]
+    this.syncAllVehicles()
     this.covered = new BotRenderWarm(game, terrain)
     // Owned here so the composition root needs no extra wiring: this manager already holds
     // the player, the terrain and every vehicle a daydreaming driver might tail.
@@ -138,7 +146,7 @@ export class BotManager implements System {
         this.budgetHold.reset()
       }
     })
-    this.daydream = new Daydream(game, terrain, player, { navigator: this.navigator, places: this.places, others: () => [...this.targets, ...this.bots] })
+    this.daydream = new Daydream(game, terrain, player, { navigator: this.navigator, places: this.places, others: this.getAllVehicles })
   }
 
   /** Explain why fewer bots are targeted than requested on the Bots slider, or null if uncapped. */
@@ -273,6 +281,7 @@ export class BotManager implements System {
   }
   setTargets(vehicles: readonly Vehicle[]) {
     this.targets = [...vehicles]
+    this.syncAllVehicles()
     for (const brain of this.brains) brain.setTargets(this.targets)
   }
   private readonly look = new Vector3()
@@ -339,7 +348,7 @@ export class BotManager implements System {
         seed: `${worldSeed.value}:${nextBot.id}`,
         navigator: this.navigator,
         places: this.places,
-        others: () => [...this.targets, ...this.bots],
+        others: this.getAllVehicles,
       })
     }
     if (nextBrain.mind && prevPersonality) {
@@ -352,6 +361,7 @@ export class BotManager implements System {
     nextBrain.remote = this.remote
     nextBrain.setTargets(this.targets)
     this.bots[index] = nextBot; this.brains[index] = nextBrain
+    this.syncAllVehicles()
     this.game.add(nextBrain, 'Bot brain'); this.game.add(nextBot)
     this.effects.set(nextBot, attachVehicleEffects(this.game, this.terrain, nextBot, { local: false }))
     for (const controller of this.brains) controller.setPeers(this.bots)
@@ -376,6 +386,7 @@ export class BotManager implements System {
     shiftOverrides(this.traitOverrides, index)
     shiftOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
+    this.syncAllVehicles()
     for (const controller of this.brains) controller.setPeers(this.bots)
     if (!this.effect) { this.effects.get(bot)?.(); this.effects.delete(bot); this.game.remove(brain); this.removeBotVehicle(bot); return }
     this.leaving.set(bot, brain)
@@ -391,6 +402,7 @@ export class BotManager implements System {
     try {
       longFrames.event('bot.remove')
       const bot = this.bots.pop()!
+      this.syncAllVehicles()
       this.effects.get(bot)?.(); this.effects.delete(bot)
       this.game.remove(this.brains.pop()!); this.removeBotVehicle(bot)
       for (const controller of this.brains) controller.setPeers(this.bots)
@@ -409,6 +421,7 @@ export class BotManager implements System {
       // Out of the count now, so the next decision sees one fewer; gone once its cloud has gathered.
       const index = this.bots.length - 1
       this.bots.splice(index, 1); const brain = this.brains.splice(index, 1)[0]
+      this.syncAllVehicles()
       for (const controller of this.brains) controller.setPeers(this.bots)
       this.leaving.set(bot, brain)
       const gone = () => {
@@ -600,7 +613,7 @@ export class BotManager implements System {
       }
       // Each bot gets a character from the world seed and its own id, and a mind to act on it.
       const pilot = createPilot(bot, this.terrain)
-      if (pilot) brain.mind = new Mind(bot, this.terrain, pilot, { seed: `${worldSeed.value}:${bot.id}`, navigator: this.navigator, places: this.places, others: () => [...this.targets, ...this.bots] })
+      if (pilot) brain.mind = new Mind(bot, this.terrain, pilot, { seed: `${worldSeed.value}:${bot.id}`, navigator: this.navigator, places: this.places, others: this.getAllVehicles })
       // A moderator's overrides for this place in the line-up (the room keeps them across hosts).
       if (brain.mind) { natureOf(brain.mind.personality, this.natures); applyTraits(brain.mind.personality, this.traitOverrides.get(index)) }
       brain.navigator = this.navigator
@@ -610,6 +623,7 @@ export class BotManager implements System {
       brain.setTargets(this.targets)
       // Register brain first so its input reaches the vehicle in the same physics step.
       this.game.add(brain, 'Bot brain'); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
+      this.syncAllVehicles()
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
       if (this.effect) {

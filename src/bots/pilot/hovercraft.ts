@@ -77,11 +77,13 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.hypot(dx, dz)
     const ux = dist > 1e-3 ? dx / dist : fx, uz = dist > 1e-3 ? dz / dist : fz
     const scale = gravityScale(vehicle.worldGravityY)
-    const accel = hoverThrust.value * scale / body.mass()
+    const mass = body.mass()
+    const accel = hoverThrust.value * scale / mass
     const turnRate = hoverTurnRate.value * Math.PI / 180
 
     // Progress bookkeeping first: the back off below depends on it.
-    if (!(Math.hypot(goal.x - goalX, goal.z - goalZ) <= 5)) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0; holding = false; tryBest = dist; tryTime = 0; backOff = 0 }
+    const gdx = goal.x - goalX, gdz = goal.z - goalZ
+    if (!(gdx * gdx + gdz * gdz <= 25)) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0; holding = false; tryBest = dist; tryTime = 0; backOff = 0 }
     const stop = goal.stopWithin
     if (stop !== undefined) {
       // Hysteresis: settle once well inside, go back only when drifting near the edge.
@@ -129,7 +131,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       let speed = Math.max(0, goal.speed)
       if (stop !== undefined) {
         const stopDist = Math.max(0, dist - stop * .3)
-        const brakeDecel = Math.max(1, hoverBrakeForce.value * scale / body.mass() * .7)
+        const brakeDecel = Math.max(1, hoverBrakeForce.value * scale / mass * .7)
         speed = Math.min(speed, Math.max(1.5, Math.min(stopDist * tune.stopGain, Math.sqrt(2 * brakeDecel * stopDist))))
       }
       const ref = speedNow > 2 ? headingError(vx / speedNow, vz / speedNow, ux, uz) : headingError(fx, fz, ux, uz)
@@ -143,7 +145,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     // Aim at 2 * wanted - current: leans against drift, so thrust cancels it.
     // Slow (a stop, or the start of a turn) it simply faces the point, or the lean against
     // drift would swing the nose round while it brakes.
-    const slow = Math.hypot(wantX, wantZ) < 3
+    const wantSpeed = Math.hypot(wantX, wantZ)
+    const slow = wantSpeed < 3
     const aimX = slow ? ux : 2 * wantX - vx, aimZ = slow ? uz : 2 * wantZ - vz
     const aimLen = Math.hypot(aimX, aimZ)
     const err = aimLen > .2 ? headingError(fx, fz, aimX / aimLen, aimZ / aimLen) : 0
@@ -151,9 +154,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
 
     // Thrust along the nose toward the wanted velocity, plus drag feed forward; less when misaligned.
     const along = (wantX - vx) * fx + (wantZ - vz) * fz
-    const wantSpeed = Math.hypot(wantX, wantZ)
     const align = Math.max(0, Math.cos(err))
-    const drag = hoverDragCoefficient() * scale * wantSpeed * wantSpeed / body.mass()
+    const drag = hoverDragCoefficient() * scale * wantSpeed * wantSpeed / mass
     const coast = hoverCoastDecel(wantSpeed, scale)
     input.y = clamp(((along * tune.speedGain + drag + coast) / Math.max(1e-3, accel + coast)) * align * align, 0, 1)
     // Much too fast for what is wanted (a sharp corner or the stop): brake.
