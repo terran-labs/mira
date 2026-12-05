@@ -146,14 +146,27 @@ export class Monument implements System {
     const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72)
     const solid = this.solidMaterial
     const detail = mix(float(1), this.archTuning.x, arch)
-    const deposit = sin(cut.mul(2.7).add(mottle.mul(24))).mul(this.finish.w).mul(arch).mul(matt).mul(0.27)
+    const depositGain = this.finish.w.mul(arch).mul(matt).mul(0.27)
+    const deposit = Fn(() => {
+      const out = float(0).toVar()
+      const g = depositGain.toVar()
+      If(g.greaterThan(0.001), () => { out.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
+      return out
+    })()
     solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
       .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
     solid.roughnessNode = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
     solid.metalnessNode = mix(float(0), float(0.62), polish)
-    const breath = sin(this.clock.mul(0.7)).mul(0.1).add(0.9)
-    const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
-    solid.emissiveNode = mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(surf.x).mul(breath).mul(wave).mul(this.effect.min(1).mul(0.4).add(0.6)).mul(2.1)
+    solid.emissiveNode = Fn(() => {
+      const out = vec3(0).toVar()
+      const glowW = surf.x.toVar()
+      If(glowW.greaterThan(0.001), () => {
+        const breath = sin(this.clock.mul(0.7)).mul(0.1).add(0.9)
+        const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
+        out.assign(mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(glowW).mul(breath).mul(wave).mul(this.effect.min(1).mul(0.4).add(0.6)).mul(2.1))
+      })
+      return out
+    })()
     applyCurve(solid)
 
     const mSeed = attribute('moteSeed', 'vec3')
@@ -167,23 +180,30 @@ export class Monument implements System {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    const column = vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad))
-    // In a ring the motes stay in its opening: each circles the centre at its own distance and
-    // pace, some one way and some the other, wavering as it goes and drifting a little through
-    // the plane, so the light inside the ring dances and nothing rises through it.
-    const way = mSeed.x.sub(0.5).sign()
-    const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
-    const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
-    const inRing = this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
-      .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55)))
-    fxMat.positionNode = mix(column, inRing, this.ringMode)
+    // Uniform-branch between column motes and ring-opening motes so each mode skips the other's trig.
+    const motePos = Fn(() => {
+      const out = vec3(0).toVar()
+      If(this.ringMode.greaterThan(0.5), () => {
+        const way = mSeed.x.sub(0.5).sign()
+        const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
+        const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
+        out.assign(
+          this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
+            .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
+        )
+      }).Else(() => {
+        out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
+      })
+      return out
+    })()
+    fxMat.positionNode = motePos
     // Broad and faint in a ring, so the motes run together into one soft light.
     const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
     fxMat.scaleNode = vec2(sz, sz)
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
-    const clear = mix(float(1), smoothstep(0.3, 2.4, inRing.y).mul(0.5), this.ringMode).toVarying('vMoteClear')
+    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode).toVarying('vMoteClear')
     fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(clear).mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)

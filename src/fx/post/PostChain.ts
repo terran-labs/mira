@@ -326,6 +326,8 @@ export class PostChain {
     meniscusAcross: uniform(new THREE.Vector2(0, -1)),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
     focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
+    /** 1 while contact shadows (SSS) are active above low sun; 0 skips the SSS pass and 4-tap opaque lookup. */
+    contactActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
   }
@@ -544,12 +546,20 @@ export class PostChain {
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     const b = this.built!
     if (b.aoNode) { b.aoNode.radius.value = P.postAORadius.value; b.aoNode.scale.value = P.postAO.value * fade }
-    if (b.giNode) { b.giNode.radius.value = P.postGIRadius.value; b.giNode.giIntensity.value = P.postGI.value * fade }
+    if (b.giNode) {
+      b.giNode.radius.value = P.postGIRadius.value
+      b.giNode.giIntensity.value = P.postGI.value * fade
+      // SSGINode already computes hemisphere AO in the same raymarch pass; drive its aoIntensity
+      // directly instead of running a duplicate GTAONode pass on Cinematic.
+      b.giNode.aoIntensity.value = P.postAO.value * fade
+    }
     // Contact shadows march toward the sun with no surface bias, so a low sun grazing the
     // ground makes the ground shadow itself (noise, then scanlines). Fade them in with the
     // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
-    if (b.sssNode) b.sssNode.shadowIntensity.value = P.postContact.value * fade * sunUp
+    const contactStrength = P.postContact.value * fade * sunUp
+    u.contactActive.value = contactStrength > 0.001 ? 1 : 0
+    if (b.sssNode) b.sssNode.shadowIntensity.value = contactStrength
     // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
     // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
     const kindVal = params.get('terrain.kind')?.value
@@ -1050,10 +1060,10 @@ export class PostChain {
       disposables.push(prePass as never)
     }
     const normals: N = prePass?.getTextureNode(giOn ? 'normal' : 'output')
-    if (aoOn) {
+    if (aoOn && !giOn) {
       aoNode = ao(prePass!.getTextureNode('depth'), normals, camera)
       aoNode.resolutionScale = 0.5
-      aoNode.samples.value = giOn ? 10 : 8
+      aoNode.samples.value = 8
       disposables.push(aoNode)
       scenePass.contextNode = builtinAOContext(aoNode.getTextureNode().sample(screenUV).r)
     }
@@ -1062,6 +1072,8 @@ export class PostChain {
       giNode = ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
       // Fixed sampling and a depth/normal-aware spatial filter work without temporal
       // history. Only visible surfaces contribute; the existing sky/ground fill remains.
+      // SSGINode also outputs AO in the same half-res raymarch pass, so reuse giNode.getAONode()
+      // instead of paying for a separate GTAONode pass.
       giNode.useTemporalFiltering = false
       giNode.resolutionScale = 0.5
       giNode.sliceCount.value = 2
@@ -1070,7 +1082,7 @@ export class PostChain {
       filter.radius.value = 3
       const filtered: N = rtt(filter, null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType })
       disposables.push(giNode, filter, filtered)
-      const occlusion: N = aoNode ? aoNode.getTextureNode().sample(screenUV).r : float(1)
+      const occlusion: N = aoOn ? giNode.getAONode().sample(screenUV).r : float(1)
       scenePass.contextNode = builtinGIContext(occlusion, filtered.sample(screenUV).rgb)
     }
     if (light) {
@@ -1079,19 +1091,32 @@ export class PostChain {
       sssNode.maxDistance.value = 0.5
       sssNode.thickness.value = 0.12
       sssNode.quality.value = 0.5
+      // Skip the half-res SSS raymarch pass at night, dusk, and dawn once warmed up.
+      let sssWarmed = false
+      const origSssUpdate = sssNode.updateBefore.bind(sssNode)
+      sssNode.updateBefore = (frame: N) => {
+        if (sssWarmed && sssNode.shadowIntensity.value <= 0.001) return
+        sssWarmed = true
+        return origSssUpdate(frame)
+      }
       disposables.push(sssNode)
       // The raw march speckles open ground (depth precision where each ray starts). A 4-tap
       // bilinear box on the half-res SSS target covers the same ~6 px footprint as 9 taps with
       // 55% fewer texture fetches inside every full-res opaque fragment shader.
       const raw: N = sssNode.getTextureNode()
       const blurAt = Fn(() => {
-        const p = screenUV
-        const px = vec2(2, 2).div(screenSize)
-        const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
-          .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
-          .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-          .add(raw.sample(p.add(px)).r)
-        return smoothstep(0.45, 0.85, sum.mul(0.25))
+        const out = float(1).toVar()
+        // Uniform branch: at night/dusk/dawn every opaque pixel skips all 4 half-res fetches.
+        If(u.contactActive.greaterThan(0.001), () => {
+          const p = screenUV
+          const px = vec2(2, 2).div(screenSize)
+          const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
+            .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
+            .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
+            .add(raw.sample(p.add(px)).r)
+          out.assign(smoothstep(0.45, 0.85, sum.mul(0.25)))
+        })
+        return out
       })
       const contact = blurAt()
       contactTex = contact
@@ -1371,19 +1396,27 @@ export class PostChain {
       // line out from the sun shares the gap or cloud it passed through. That is a beam.
       const rays = Fn(() => {
         const p = uv().toVar()
-        const step = u.sunUv.sub(p).mul(u.shaftLength).div(taps)
-        p.addAssign(step.mul(interleavedGradientNoise(screenCoordinate)))
+        const delta = p.sub(u.sunUv)
+        const kStep = u.shaftLength.div(taps)
+        const step = delta.mul(kStep.negate())
+        const dither = interleavedGradientNoise(screenCoordinate)
+        p.addAssign(step.mul(dither))
+        // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
+        // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
+        const dist0 = length(delta.mul(vec2(u.aspect, 1)))
+        const invReach = float(1).div(u.shaftReach)
+        const w = exp(dist0.mul(float(1).sub(kStep.mul(dither))).mul(invReach).negate()).toVar()
+        const wMul = exp(dist0.mul(kStep).mul(invReach))
         const sum = float(0).toVar()
         const squares = float(0).toVar()
         const total = float(1e-4).toVar()
         Loop(taps, () => {
-          const fromSun = length(p.sub(u.sunUv).mul(vec2(u.aspect, 1)))
-          const w = exp(fromSun.div(u.shaftReach).negate())
           const a = maskTex.sample(p).a
           sum.addAssign(a.mul(w))
           squares.addAssign(a.mul(a).mul(w))
           total.addAssign(w)
           p.addAssign(step)
+          w.mulAssign(wMul)
         })
         // Squared: a path half blocked passes a quarter, so beams keep their edges; a clear
         // path is still 1, so open sky still balances.
@@ -1510,7 +1543,8 @@ export class PostChain {
     const glass = this.glass && this.preparesGlass() && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables) : undefined
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
-    if (debug === 1 && aoNode) out = vec4(vec3(aoNode.getTextureNode().sample(uv()).r), 1)
+    const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giNode && aoOn ? giNode.getAONode() : null)
+    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoDebugTex.sample(uv()).r), 1)
     if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)

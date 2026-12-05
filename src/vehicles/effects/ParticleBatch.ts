@@ -63,6 +63,7 @@ export class ParticleBatch {
   private readonly detachHalf: () => void
   private next=0
   private maxExpiry = -Infinity
+  private inCoveredWarmup = false
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
   get capacity(): number { return this.buffers.settings.count }
@@ -131,13 +132,22 @@ export class ParticleBatch {
     const baseOrder = additive ? 4 : 3
     this.mesh=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'near', looks));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
     this.beyond=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'far', beyondLooks))
-    const syncInstanceCount = () => {
+    this.mesh.onBeforeRender = () => {
+      const live = this.emitted > 0 && this.clock.value <= this.maxExpiry
+      if (live) {
+        this.buffers.geometry.instanceCount = Math.min(this.emitted, this.capacity)
+      } else {
+        this.buffers.geometry.instanceCount = 1
+        // After rendering one warmup frame (or after all live particles expire), hide the
+        // batch so Three skips both near and beyond-water draw calls until the next emit().
+        if (!this.inCoveredWarmup) this.mesh.visible = false
+      }
+    }
+    this.beyond.onBeforeRender = () => {
       this.buffers.geometry.instanceCount = this.emitted > 0 && this.clock.value <= this.maxExpiry
         ? Math.min(this.emitted, this.capacity)
         : 1
     }
-    this.mesh.onBeforeRender = syncInstanceCount
-    this.beyond.onBeforeRender = syncInstanceCount
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
     this.octaves = octaves
     this.selectLook = count => {
@@ -151,20 +161,28 @@ export class ParticleBatch {
 
   static drawCoveredMinimal(scene: T.Scene, draw: () => void): void {
     const changed = new Map<ParticleBatch, number>()
+    const meshShown = new Map<ParticleBatch, boolean>()
     const beyondShown = new Map<ParticleBatch, boolean>()
     try {
       scene.traverse(object => {
         const batch = batches.get(object)
         if (!batch) return
+        batch.inCoveredWarmup = true
         if (batch.octaves !== 1) {
           changed.set(batch, batch.octaves)
           batch.selectLook(1)
         }
+        meshShown.set(batch, batch.mesh.visible)
         beyondShown.set(batch, batch.beyond.visible)
+        batch.mesh.visible = true
         batch.beyond.visible = true
       })
       draw()
     } finally {
+      for (const [batch, visible] of meshShown) {
+        batch.inCoveredWarmup = false
+        batch.mesh.visible = visible
+      }
       for (const [batch, visible] of beyondShown) batch.beyond.visible = visible
       for (const [batch, count] of changed) batch.selectLook(count)
     }
@@ -187,6 +205,7 @@ export class ParticleBatch {
     const expiry = this.clock.value + delay + life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
     this.buffers.geometry.instanceCount = Math.min(this.emitted, this.capacity)
+    if (!this.mesh.visible) this.mesh.visible = true
     let vx=velocity.x,vz=velocity.z
     if(this.windShare>0&&this.drift){const g=this.gust;g.x=g.y=g.z=0;this.drift(position.x,position.y,position.z,g);if(Number.isFinite(g.x)&&Number.isFinite(g.z)){vx+=g.x*this.windShare;vz+=g.z*this.windShare}}
     const { origin, velocity: motion, settings, tint } = this.buffers

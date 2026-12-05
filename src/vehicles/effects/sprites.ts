@@ -86,29 +86,41 @@ export const glowSprite: Sprite = (p, seed, age, octaves) => {
  */
 export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
   // The pattern gives way to a plain smear from 8 to 30 m away.
-  const near = float(1).sub(smoothstep(8, 30, positionView.length()))
+  const viewDist = positionView.length()
+  const near = float(1).sub(smoothstep(8, 30, viewDist))
   const depth = tread.mul(near)
-  const ribs = 6, wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
-  const ribFade = float(1).sub(smoothstep(.12, .35, fwidth(u).mul(ribs)))
-  const ribDepth = depth.mul(.16).mul(ribFade)
-  const rib = float(1).sub(ribDepth).add(smoothstep(.15, .6, wave).mul(ribDepth))
-  // Lug blocks: three chevrons to a quad, pointing along the mark. A whole number, so the
-  // pattern runs on from one quad into the next.
-  const lugs = 3, chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4)))
-  const lugFade = float(1).sub(smoothstep(.12, .35, fwidth(v).mul(lugs)))
-  const lugDepth = depth.mul(.25).mul(lugFade)
-  const lug = float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth))
+  const ribs = 6, lugs = 3
+  const fwU = fwidth(u).mul(ribs)
+  const fwV = fwidth(v).mul(lugs)
+  const pattern = Fn(() => {
+    const out = float(1).toVar()
+    const d = depth.toVar()
+    If(d.greaterThan(0.001), () => {
+      const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
+      const ribFade = float(1).sub(smoothstep(.12, .35, fwU))
+      const ribDepth = d.mul(.16).mul(ribFade)
+      const rib = float(1).sub(ribDepth).add(smoothstep(.15, .6, wave).mul(ribDepth))
+      // Lug blocks: three chevrons to a quad, pointing along the mark. A whole number, so the
+      // pattern runs on from one quad into the next.
+      const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4)))
+      const lugFade = float(1).sub(smoothstep(.12, .35, fwV))
+      const lugDepth = d.mul(.25).mul(lugFade)
+      const lug = float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth))
+      out.assign(rib.mul(lug))
+    })
+    return out
+  })()
   // World-anchored patchiness: slight on a print, more on a scuff, which comes and goes.
   // Skip 3D Simplex noise past 70 m where RibbonBatch replaces pattern with a constant smear.
   const amount = mix(float(.4), float(.12), tread)
   const patch = Fn(() => {
     const p = float(1).toVar()
-    If(positionView.length().lessThan(70), () => {
+    If(viewDist.lessThan(70), () => {
       p.assign(mx_noise_float(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
     })
     return p
   })()
-  return rib.mul(lug).mul(patch)
+  return pattern.mul(patch)
 }
 
 /** The arithmetic `markEnvelope` and `markOpacity` need, for numbers (tests) or shader nodes. */

@@ -394,10 +394,17 @@ export class SpringCaves implements System {
     mat.colorNode = look
       ? look.groundColour(p, normalGeometry.y, volcanic).mul(ao).mul(grain)
       : attribute<'vec3'>('color', 'vec3').mul(ao).mul(grain)
-    mat.emissiveNode = vec3(1.25, 0.28, 0.03)
-      .mul(attribute<'float'>('caveGlow', 'float'))
-      .mul(this.lavaGlow)
-      .mul(sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94))
+    const caveGlowAttr = attribute<'float'>('caveGlow', 'float')
+    mat.emissiveNode = Fn(() => {
+      const out = vec3(0).toVar()
+      const glow = caveGlowAttr.mul(this.lavaGlow).toVar()
+      // Outer cave hoods and non-volcanic spring caves have caveGlow == 0; skip per-pixel sin().
+      If(glow.greaterThan(0.001), () => {
+        const pulse = sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+        out.assign(vec3(1.25, 0.28, 0.03).mul(glow).mul(pulse))
+      })
+      return out
+    })()
     applyCurve(mat)
     this.material = mat
 

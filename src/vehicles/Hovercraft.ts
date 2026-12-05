@@ -292,16 +292,20 @@ export class Hovercraft extends Vehicle {
     const l0=t.liquidHeightAt?.(p.x,p.z)
     if(l0!==undefined&&Number.isFinite(l0)){
       const over0=p.y<=l0?0:(p.y-l0)/-d.y
-      const lx=p.x+d.x*over0,lz=p.z+d.z*over0
-      const l1=t.liquidHeightAt?.(lx,lz)
-      const validRay=l1!==undefined&&Number.isFinite(l1)
-      const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
-      const over=p.y<=liquid?0:(p.y-liquid)/-d.y
-      if(over<gap){
-        gap=over;n.set(0,1,0);this.hitLiquid=true
-        this.hitSubmergedDepth=Math.max(0,liquid-p.y)
-        this.hitLiquidKind=t.liquidKindAt?.(lvx,lvz)??null
-        this.hitX=lvx;this.hitZ=lvz
+      // Skip the second angled liquid wave sample whenever the pad is well above liquid relative to
+      // both ground gap and pad range (normal overland driving).
+      if(over0<gap+4&&over0<range*2+4){
+        const lx=p.x+d.x*over0,lz=p.z+d.z*over0
+        const l1=t.liquidHeightAt?.(lx,lz)
+        const validRay=l1!==undefined&&Number.isFinite(l1)
+        const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
+        const over=p.y<=liquid?0:(p.y-liquid)/-d.y
+        if(over<gap){
+          gap=over;n.set(0,1,0);this.hitLiquid=true
+          this.hitSubmergedDepth=Math.max(0,liquid-p.y)
+          this.hitLiquidKind=t.liquidKindAt?.(lvx,lvz)??null
+          this.hitX=lvx;this.hitZ=lvz
+        }
       }
     }
     return gap
@@ -379,10 +383,14 @@ export class Hovercraft extends Vehicle {
       this.lastRevEngage=0
     }
     // Airborne height and descent normal-leveling prediction (free cliff tumble high up, normal-aligned landing near impact).
+    // alt is only consumed while airborne (grounded === 0); skip heightAt + liquidHeightAt during grounded driving.
     this.airTime=grounded===0?this.airTime+dt:0
-    const liqBelow=this.terrain.liquidHeightAt?.(pos.x,pos.z)
-    const surfBelow=Math.max(this.terrain.heightAt(pos.x,pos.z),liqBelow!==undefined&&Number.isFinite(liqBelow)?liqBelow:-Infinity)
-    const alt=Math.max(0,pos.y-surfBelow)
+    let alt=0
+    if(grounded===0){
+      const liqBelow=this.terrain.liquidHeightAt?.(pos.x,pos.z)
+      const surfBelow=Math.max(this.terrain.heightAt(pos.x,pos.z),liqBelow!==undefined&&Number.isFinite(liqBelow)?liqBelow:-Infinity)
+      alt=Math.max(0,pos.y-surfBelow)
+    }
     let levelEngage=0,alignAngle=0
     if(grounded===0&&hoverLandingAssist.value>0&&this.airTime>=.25&&v.y<-1.5*rootScale&&alt>.5){
       const lead=hoverLandingLead.value/rootScale

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetPortReach, jetPortGlow, jetPortTravel } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
@@ -260,10 +260,18 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // so it never glows on the hull or outside the petals.
   const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(SHEATH_WIDTH - 1).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
-  const angle: N = atan(mix(radial.y, radial.z, port), radial.x)
-  const wobble: N = sin(along.mul(19).sub(time.mul(13)).add(angle.mul(3)).add(side.mul(5))).mul(.5)
-    .add(sin(along.mul(31).sub(time.mul(21)).sub(angle.mul(2)).add(portSeed.mul(40))).mul(.3))
-  const churn: N = wobble.mul(.22).mul(sub).mul(smoothstep(0, .15, along)).mul(smoothstep(0, .05, beyond))
+  // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
+  const churn: N = Fn(() => {
+    const out = float(0).toVar()
+    const s = sub.toVar()
+    If(s.greaterThan(0.001), () => {
+      const angle = atan(mix(radial.y, radial.z, port), radial.x)
+      const wobble = sin(along.mul(19).sub(time.mul(13)).add(angle.mul(3)).add(side.mul(5))).mul(.5)
+        .add(sin(along.mul(31).sub(time.mul(21)).sub(angle.mul(2)).add(portSeed.mul(40))).mul(.3))
+      out.assign(wobble.mul(.22).mul(s).mul(smoothstep(0, .15, along)).mul(smoothstep(0, .05, beyond)))
+    })
+    return out
+  })()
   const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
   // cones opposite ways for roll. Inside a deflector it follows the deflector's own angle; past
@@ -290,7 +298,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
   const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
   // Sheath: soft violet added light, with saturated daylight backing against bright snow.
-  const sheathLight: N = float(1).sub(along).pow(1.8).mul(facing.pow(2)).mul(power).mul(look2.z).mul(sheath)
+  const sheathLight: N = float(1).sub(along).pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
   const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
   // under.w: thruster.opacity, how solid the body reads against its glow.
   const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
@@ -299,33 +307,41 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   const addedScale: N = float(1).add(dayBoost.mul(.45))
   const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
-  // The propulsor under water. Clear: mostly its rim, where a real jet of water bends the light
-  // behind it most, with fast streaks of turbulence along it.
-  const energy: N = clamp(strength.mul(brightness), 0, 2)
-  const rim: N = float(1).sub(facing).pow(1.5), wake: N = float(1).sub(along).pow(1.3)
-  const accelAlong: N = along.add(.03).pow(.52)
-  const streak: N = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5).pow(4)
-  // Bubbles carried along it: cells round and along the jet, about half holding one bubble
-  // each (more with thruster.underwaterBubbles), drawn as a bright rim round a clear middle.
-  const cells: N = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
-  const cell: N = floor(cells), inCell: N = fract(cells).sub(.5)
-  const seed: N = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
-  const b1: N = fract(sin(seed).mul(43758.5453)), b2: N = fract(sin(seed.add(1.7)).mul(24634.6345)), b3: N = fract(sin(seed.add(3.1)).mul(12345.678))
-  const present: N = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
-  const size: N = b2.mul(.16).add(.14)
-  const offset: N = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-  const bubble: N = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
-    .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
-  // A faint ring of the accent colour round the nozzle, and a trace of it down the jet.
-  const ring: N = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
-  const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
-    .mul(mix(float(1), float(.6), sheath))
-  const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
-    .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
-  const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExp))
+  // The propulsor under water. Guard the entire underwater path (atan, 4 pows, 4 sines, bubble
+  // cell sqrt) behind sub > 0.001 so air plumes skip it completely.
+  const waterShade: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const s = sub.toVar()
+    If(s.greaterThan(0.001), () => {
+      const angle = atan(mix(radial.y, radial.z, port), radial.x)
+      const energy = clamp(strength.mul(brightness), 0, 2)
+      const rim = float(1).sub(facing).pow(1.5), wake = float(1).sub(along).pow(1.3)
+      const accelAlong = along.add(.03).pow(.52)
+      const streak0 = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5)
+      const streak2 = streak0.mul(streak0)
+      const streak = streak2.mul(streak2)
+      const cells = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
+      const cell = floor(cells), inCell = fract(cells).sub(.5)
+      const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
+      const b1 = fract(sin(seed).mul(43758.5453)), b2 = fract(sin(seed.add(1.7)).mul(24634.6345)), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
+      const present = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
+      const size = b2.mul(.16).add(.14)
+      const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
+      const bubble = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
+        .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
+      const ring = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
+      const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
+        .mul(mix(float(1), float(.6), sheath))
+      const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
+        .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
+      const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExp))
+      out.assign(vec4(waterColour, waterAlpha))
+    })
+    return out
+  })()
   const w: N = waterHalfWeight(positionWorld, half)
-  material.colorNode = mix(deepTint.mul(alpha).add(added), waterColour, sub).mul(w)
-  material.opacityNode = mix(alpha, waterAlpha, sub).mul(w)
+  material.colorNode = mix(deepTint.mul(alpha).add(added), waterShade.rgb, sub).mul(w)
+  material.opacityNode = mix(alpha, waterShade.a, sub).mul(w)
   return (shared[half] = material)
 }
 

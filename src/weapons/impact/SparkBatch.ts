@@ -135,13 +135,21 @@ export class SparkBatch {
     }
     this.mesh = new T.Mesh(g, makeMaterial('near')); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
     this.beyond = new T.Mesh(g, makeMaterial('far'))
-    const syncInstanceCount = () => {
+    this.mesh.onBeforeRender = () => {
+      const live = this.emitted > 0 && this.clock.value <= this.maxExpiry
+      if (live) {
+        this.mesh.geometry.instanceCount = Math.min(this.emitted, this.capacity)
+      } else {
+        this.mesh.geometry.instanceCount = 1
+        // Sleep idle spark batches after their first warmup draw until the next emit().
+        this.mesh.visible = false
+      }
+    }
+    this.beyond.onBeforeRender = () => {
       this.mesh.geometry.instanceCount = this.emitted > 0 && this.clock.value <= this.maxExpiry
         ? Math.min(this.emitted, this.capacity)
         : 1
     }
-    this.mesh.onBeforeRender = syncInstanceCount
-    this.beyond.onBeforeRender = syncInstanceCount
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
   }
 
@@ -152,6 +160,7 @@ export class SparkBatch {
     const expiry = birth + spec.life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
     this.mesh.geometry.instanceCount = Math.min(this.emitted, this.capacity)
+    if (!this.mesh.visible) this.mesh.visible = true
     this.origin.setXYZ(i, at.x, at.y, at.z); this.velocity.setXYZ(i, velocity.x, velocity.y, velocity.z)
     this.settings.setXYZW(i, birth, spec.life, spec.width, spec.drag)
     this.plane.setXYZW(i, spec.normal.x, spec.normal.y, spec.normal.z, spec.bounce)

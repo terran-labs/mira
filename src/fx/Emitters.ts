@@ -1,5 +1,5 @@
 import { AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, NormalBlending, PlaneGeometry, Scene, SpriteNodeMaterial, Vector2 } from 'three/webgpu'
-import { attribute, cameraPosition, float, floor, fract, mix, select, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, floor, fract, mix, select, sin, smoothstep, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from './params'
@@ -164,15 +164,26 @@ export class Emitters implements System {
       const size = config.x.mul(2.2).mul(age.add(0.5))
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1)
-      // A veil, not a ball: thin where its slow noise is thin, and gone well inside the quad.
-      const ragged = fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12))))
-      const veil = fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2))))
-      const puff = float(1).sub(smoothstep(0, 0.92, q.length().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3))
       const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34)).mul(L.smoke)
-      // Lit from below by the fire it rises from: warm underneath and when young, cooling to grey.
-      const warm = varying(float(1).sub(smoothstep(0, 0.4, age))).mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
-      sprite.colorNode = mix(uniform(new Color(0x45414a)), vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
-      sprite.opacityNode = puff.mul(fade)
+      const young = varying(float(1).sub(smoothstep(0, 0.4, age)))
+      const smokeGrey = uniform(new Color(0x45414a))
+      // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
+      // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
+      const smokeShade = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const r2 = float(q.dot(q)).toVar()
+        If(r2.lessThan(0.8464), () => {
+          const ragged = float(fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12)))))
+          const veil = float(fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2)))))
+          const puff = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3))
+          const warm = young.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
+          const col = mix(smokeGrey, vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
+          out.assign(vec4(col, puff.mul(fade)))
+        })
+        return out
+      })()
+      sprite.colorNode = smokeShade.rgb
+      sprite.opacityNode = smokeShade.a
       material = sprite
     }
     this.materials.set(kind, material)
