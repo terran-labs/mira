@@ -146,9 +146,9 @@ const FOAM = 0xf4fbff
 const IOR2 = 1.333 * 1.333
 
 /** Metres of water a sight line crosses to reach the bed: deeper, and longer when oblique. */
-function waterPath(depth: THREE.Node<'float'>) {
+function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = bentGrazing(positionWorld, cameraPosition)) {
   // The true angle of the sight line to the surface as it is drawn (round planet included).
-  const up = abs(bentGrazing(positionWorld, cameraPosition)).min(1)
+  const up = abs(grazing).min(1)
   // The refracted ray is never flatter than 41 degrees below the surface, so the path is at
   // most one and a half times the depth however low the camera sits.
   const cosBelow = float(1).sub(float(1).sub(up.mul(up)).div(IOR2)).sqrt()
@@ -167,11 +167,13 @@ function waterPath(depth: THREE.Node<'float'>) {
 export function waterOpacityNode(depth: THREE.Node<'float'>, foam: THREE.Node<'float'>, clarityScale = 1, behindIsAbove: THREE.Node<'float'> = float(0)) {
   const clarity = uniform(waterClarity.value * clarityScale).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value * clarityScale)
   const view = normalize(cameraPosition.sub(positionWorld))
-  const kept = waterPath(depth).mul(-2.3).div(clarity).exp()
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
   const grazing = bentGrazing(positionWorld, cameraPosition)
-  const mirror = float(1).sub(abs(grazing).min(1)).pow(5).mul(0.98).add(0.02)
+  const kept = waterPath(depth, grazing).mul(-2.3).div(clarity).exp()
+  const f1 = float(1).sub(abs(grazing).min(1))
+  const f2 = f1.mul(f1)
+  const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
   // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
   const above = max(max(float(1).sub(float(1).sub(mirror).mul(kept)), foam.mul(0.9)), behindIsAbove)
   // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
@@ -293,9 +295,9 @@ export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial)
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   const level = uniform(0)
-  // Wave i: (kx, kz, phase, geometric amplitude) and the amplitude used for shading.
+  // Wave i: (kx, kz, phase, geometric amplitude) and precomputed (shadeAmp, k, 2*PI / max(k, 1e-4)).
   const wave = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector4()))
-  const shadeAmp = Array.from({ length: WAVE_COUNT }, () => uniform(0))
+  const waveMeta = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector3(0, 0, Math.PI * 2 / 1e-4)))
   /** Depth over which waves grow from nothing to full: a tenth of the dominant wavelength. */
   const shoalDepth = uniform(6)
   const shoalFloor = uniform(0)
@@ -373,12 +375,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const grid = clipmapNodes()
     const w = grid.world
     const bedHere = sampleBedTriangle(w).height
-    let h: Sum = float(0)
-    for (const u of wave) {
-      const length = float(Math.PI * 2).div(vec2(u.x, u.y).length().max(1e-4))
-      const fade = smoothstep(grid.fadeCell.mul(3), grid.fadeCell.mul(5), length)
-      h = h.add(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-    }
+    const h = Fn(() => {
+      const sum = float(0).toVar()
+      for (let i = 0; i < WAVE_COUNT; i++) {
+        const u = wave[i]
+        const len = waveMeta[i].z
+        // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
+        If(u.w.greaterThan(0.0001), () => {
+          const fade = smoothstep(grid.fadeCell.mul(3), grid.fadeCell.mul(5), len)
+          sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+        })
+      }
+      return sum
+    })()
     // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
     // so ripples and noise never lift water mesh above shallow shoreline sandbars.
     const shoal = shoalNode(level.sub(bedHere))
@@ -390,11 +399,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz
     const bedHere = sampleBedTriangle(w).height
-    let h: Sum = float(0)
-    for (const u of wave) {
-      const length = float(Math.PI * 2).div(vec2(u.x, u.y).length().max(1e-4))
-      h = h.add(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), length)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-    }
+    const h = Fn(() => {
+      const sum = float(0).toVar()
+      for (let i = 0; i < WAVE_COUNT; i++) {
+        const u = wave[i]
+        const len = waveMeta[i].z
+        If(u.w.greaterThan(0.0001), () => {
+          sum.addAssign(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), len)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+        })
+      }
+      return sum
+    })()
     const shoal = shoalNode(positionGeometry.y.sub(bedHere))
     // A river's small detail grows to the still water's as it settles into it.
     const lift = h.add(detailHeight(w, spacing).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal)
@@ -454,22 +469,45 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const warpZ = farWarp.w
   const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22)
   {
-    for (let i = 0; i < WAVE_COUNT; i++) {
-      const u = wave[i]
-      const arg = isSea ? u.x.mul(p.x.add(warpX)).add(u.y.mul(p.z.add(warpZ))).add(u.z) : u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z)
-      // Geometric components at full strength, light-only ones fade out with distance.
-      const a = u.w.add(shadeAmp[i].sub(u.w).mul(float(1).sub(smoothstep(150, 900, dist))))
-      const k = vec2(u.x, u.y).length()
-      const w = filtered(float(Math.PI * 2).div(k.max(1e-4)), a.mul(k))
-      if (isSea) {
-        const sw = a.mul(k).mul(w)
-        lost = lost.add(sw.mul(sw).mul(0.5).mul(float(1).sub(swellKeep.mul(swellKeep))))
+    const swellSum = Fn(() => {
+      const sX = float(0).toVar()
+      const sZ = float(0).toVar()
+      const cSum = float(0).toVar()
+      const lSum = float(0).toVar()
+      const shadeDistFade = float(1).sub(smoothstep(150, 900, dist))
+      const pxUse = isSea ? p.x.add(warpX) : p.x
+      const pzUse = isSea ? p.z.add(warpZ) : p.z
+      const keepMul = isSea ? swellKeep : float(1)
+      const lostBreakMul = isSea ? float(1).sub(swellKeep.mul(swellKeep)) : float(0)
+      for (let i = 0; i < WAVE_COUNT; i++) {
+        const u = wave[i]
+        const meta = waveMeta[i]
+        // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
+        // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
+        If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
+          const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z)
+          // Geometric components at full strength, light-only ones fade out with distance.
+          const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade))
+          const k = meta.y
+          const w = resolved(meta.z)
+          const ak = a.mul(k)
+          lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(w.mul(w))))
+          if (isSea) {
+            const sw = ak.mul(w)
+            lSum.addAssign(sw.mul(sw).mul(0.5).mul(lostBreakMul))
+          }
+          const c = cos(arg).mul(a).mul(w).mul(keepMul)
+          sX.addAssign(c.mul(u.x))
+          sZ.addAssign(c.mul(u.y))
+          cSum.addAssign(sin(arg).mul(u.w))
+        })
       }
-      const c = cos(arg).mul(a).mul(w).mul(isSea ? swellKeep : float(1))
-      sx = sx.add(c.mul(u.x))
-      sz = sz.add(c.mul(u.y))
-      crest = crest.add(sin(arg).mul(u.w))
-    }
+      return vec4(sX, sZ, cSum, lSum)
+    })()
+    sx = swellSum.x
+    sz = swellSum.y
+    crest = swellSum.z
+    lost = swellSum.w
     if (isSea) {
       const macroSlope = Fn(() => {
         const out = vec2(0, 0).toVar()
@@ -547,13 +585,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const dz = seaWindDir.y.mul(cOff).add(seaWindDir.x.mul(sOff))
             const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
             const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-            // The shorter the wave, the harder its phase is bent, so short crossings never settle into a grid.
-            const bend = Math.sqrt(CHOP[0][0] / length)
             const ripple = length < RIPPLE_LENGTH
-            let arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
-            if (ripple) arg = arg.add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
-            const c = cos(arg)
-            add(c.mul(dx), c.mul(dz), length, (ripple ? rippleShare : chopShare).mul(steepness).mul(weight), resolved(length).mul(facet).mul(ripple ? rippleSeen.mul(rippleResolved(length)) : float(1)))
+            const slope = (ripple ? rippleShare : chopShare).mul(steepness).mul(weight)
+            const keep = resolved(length).mul(facet).mul(ripple ? rippleSeen.mul(rippleResolved(length)) : float(1)).toVar()
+            lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
+            // Skip cos(arg) for sub-pixel chop and distant fine ripples whose keep weight is zero.
+            If(keep.greaterThan(0.001), () => {
+              const bend = Math.sqrt(CHOP[0][0] / length)
+              let arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
+              if (ripple) arg = arg.add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
+              const c = cos(arg).mul(slope).mul(keep)
+              cx.addAssign(c.mul(dx))
+              cz.addAssign(c.mul(dz))
+            })
           })
           // A little noise in the slope near the camera, scaled down cleanly in calm air.
           add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still), resolved(3))
@@ -612,8 +656,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     rx = mix(rx, lakeDetail.w, settle)
   }
 
-  // Lit as the slope says, flipped when seen from below.
-  const worldNormal = normalize(vec3(sx.negate(), 1, sz.negate())).mul(faceDirection)
+  // Lit as the slope says, flipped when seen from below. Share one normalized wave normal across
+  // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
+  const upNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
+  const worldNormal = upNormal.mul(faceDirection)
   material.normalNode = normalize(cameraViewMatrix.transformDirection(worldNormal))
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
@@ -788,8 +834,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
       const lookUp = normalize(p.sub(cameraPosition))
-      const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
-      const cosUp = lookUp.dot(waveNormal)
+      const cosUp = lookUp.dot(upNormal)
       const win = smoothstep(underTirCos, underWindowCos, cosUp)
       const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
       const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
@@ -817,20 +862,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const crossAlign = abs(H.dot(crossN))
       const crossWidth = float(0.045).add(foam.mul(0.03))
       If(crossAlign.lessThan(crossWidth), () => {
-        const surfUp = normalize(vec3(sx.negate(), 1, sz.negate()))
         const glintFade = float(1).sub(smoothstep(220, 950, dist))
         const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25)))
         const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35)))
-        const facetNormal = normalize(surfUp.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
+        const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
         const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
         const hDotN = max(H.dot(facetNormal), float(0))
         const lowSunBoost = mix(float(1.0), float(2.4), smoothstep(0.55, 0.06, sDir.y))
         const alongExp = mix(float(28), float(9), smoothstep(0.55, 0.06, sDir.y))
         const alongLobe = hDotN.pow(alongExp)
         const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1)
-        const sparkle = sparkleNoise.pow(6).mul(2.8).add(0.32)
+        const sp2 = sparkleNoise.mul(sparkleNoise)
+        const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
         const grazingAbove = abs(bentGrazing(p, cameraPosition)).min(1)
-        const fresnelAbove = float(1).sub(grazingAbove).pow(5).mul(0.98).add(0.02)
+        const fr1 = float(1).sub(grazingAbove)
+        const fr2 = fr1.mul(fr1)
+        const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
         const sunAbove = smoothstep(0.0, 0.04, sDir.y)
         const foamMask = float(1).sub(foam.mul(0.85)).max(0)
         const depthMask = mode === 'sea' ? shoreClear : riverFade
@@ -855,7 +902,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // turns quickly from one pixel to the next, a sharp highlight would alias into rows even though
   // each wave is resolved (the Foreman, on the low-sun frames: "a scanline pattern"). The normal's
   // screen-space variance widens the highlight by exactly what one pixel spans, capped.
-  const upNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
   const nx = dFdx(upNormal), ny = dFdy(upNormal)
   const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
   const glassy = filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)), lost.add(kernel))
@@ -910,9 +956,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       let total = 0
       for (let i = 0; i < WAVE_COUNT; i++) {
         const c = field?.components[i]
+        const kx = c ? c.kx : 0
+        const kz = c ? c.kz : 0
         const geo = c && c.active !== false ? c.amplitude : 0
-        wave[i].value.set(c ? c.kx : 0, c ? c.kz : 0, c ? c.phase : 0, geo)
-        shadeAmp[i].value = c ? c.amplitude : 0
+        const k = Math.hypot(kx, kz)
+        wave[i].value.set(kx, kz, c ? c.phase : 0, geo)
+        waveMeta[i].value.set(c ? c.amplitude : 0, k, (Math.PI * 2) / Math.max(k, 1e-4))
         total += geo
       }
       ampTotal.value = total
