@@ -13,7 +13,7 @@
  * A spark whose life is over (or has not begun) collapses to a point and is never rasterised.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
@@ -104,8 +104,15 @@ export class SparkBatch {
     const plane: N = attribute('sparkPlane', 'vec4') // normal, bounce
     const motion: N = attribute('sparkMotion', 'vec2') // gravity share, streak seconds
     const age: N = this.clock.sub(cfg.x), t: N = age.max(0), life: N = cfg.y.max(0.001)
-    const alive: N = age.greaterThanEqual(0).and(age.lessThan(life)).select(float(1), float(0))
-    const k: N = cfg.w.max(0.01), keep: N = exp(k.negate().mul(t))
+    const aliveBool: N = age.greaterThanEqual(0).and(age.lessThan(life))
+    const alive: N = aliveBool.select(float(1), float(0))
+    const k: N = cfg.w.max(0.01)
+    // Skip exp(-k*t) on expired/unborn spark slots in the ring buffer.
+    const keep: N = Fn(() => {
+      const r = float(1).toVar()
+      If(aliveBool, () => { r.assign(exp(k.negate().mul(t))) })
+      return r
+    })()
     const fall: N = vec3(0, -9.8, 0).mul(motion.x)
     const travel: N = v0.mul(float(1).sub(keep).div(k)).add(fall.mul(t.mul(t).mul(0.5)))
     const n: N = plane.xyz, under: N = dot(travel, n).min(0), rebound: N = plane.w.add(1).max(0)
@@ -131,9 +138,13 @@ export class SparkBatch {
     const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
-      // Evaluate waterHalfWeight once per spark vertex and collapse wrong-side quads to zero size
-      // so the far-side clone pays zero fragment fill for above-water fireworks and sparks.
-      const halfWeight: N = waterHalfWeight(centre, half)
+      // Evaluate waterHalfWeight only on live spark vertices (skipping 10 wave sines on dead ring
+      // slots) and collapse wrong-side quads to zero size so the far-side clone pays zero fill.
+      const halfWeight: N = Fn(() => {
+        const w = float(0).toVar()
+        If(aliveBool, () => { w.assign(waterHalfWeight(centre, half)) })
+        return w
+      })()
       const sideOn: N = halfWeight.greaterThan(0.001).select(float(1), float(0))
       const width: N = baseWidth.mul(sideOn)
       const length: N = baseLength.mul(sideOn)

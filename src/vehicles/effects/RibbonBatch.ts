@@ -98,20 +98,18 @@ export class RibbonBatch {
         m.colorNode=Fn(([s]:[any])=>{
           const out=vec3(.5).toVar()
           If(s.greaterThan(0.001),()=>{
-            const filtered=float(.7).toVar()
-            // Beyond 70 m the tread pattern blends fully to 0.7; skip procedural tread math there.
-            If(viewDist.lessThan(70),()=>{
-              filtered.assign(smoothstep(20,70,viewDist).mix(mark(uv().x,uv().y,tint.w),float(.7)))
-            })
             const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
-            const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
+            const filtered=float(.7).toVar()
             const rim=float(0).toVar()
-            // The displaced rim is gone past 70 m; skip its 4 smoothsteps on distant tyre marks.
+            // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
             If(viewDist.lessThan(70),()=>{
-              rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(smoothstep(20,70,viewDist))).clamp(0,1).mul(s))
+              const fade70=smoothstep(20,70,viewDist).toVar()
+              filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w),float(.7)))
+              rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
             })
+            const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
             out.assign(vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5))
           })
           return out
@@ -130,7 +128,15 @@ export class RibbonBatch {
         m.colorNode=vTrail.xyz
         const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
         const across=across0.mul(across0)
-        m.opacityNode=vTrail.w.mul(across).mul(waterHalfWeight(positionWorld,half))
+        // Skip 10-wave-sine waterHalfWeight on transparent/expired trail pixels.
+        m.opacityNode=Fn(()=>{
+          const out=float(0).toVar()
+          const base=vTrail.w.mul(across).toVar()
+          If(base.greaterThan(0.001),()=>{
+            out.assign(base.mul(waterHalfWeight(positionWorld,half)))
+          })
+          return out
+        })()
       }
       return m
     }
@@ -156,18 +162,18 @@ export class RibbonBatch {
    * Returns an id for `endAt` and `into`, or -1 if the quad was refused.
    */
   mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1):number{
-    const ok=Number.isFinite
-    if(!(ok(a.x)&&ok(a.y)&&ok(a.z)&&ok(b.x)&&ok(b.y)&&ok(b.z)&&ok(width)&&ok(life)&&ok(alphaA)&&ok(alphaB)&&ok(bornA))||a.distanceToSquared(b)>900||!(life>0))return -1
+    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
     // The ground's normal, from the quad's own sides: side = along x normal.
-    const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),nl=Math.hypot(nx,ny,nz)||1
+    const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),invNl=1/(Math.hypot(nx,ny,nz)||1)
+    const nnx=nx*invNl,nny=ny*invNl,nnz=nz*invNl
     for(let j=0;j<4;j++){
       const end=j<2?a:b,s=j%2?-half:half,k=i*4+j
       this.position.setXYZ(k,end.x+side.x*s,end.y+side.y*s,end.z+side.z*s);this.data.setXYZ(k,j<2?bornA:now,life,j<2?alphaA:alphaB);const c=j<2?colorA:colorB;this.tint.setXYZW(k,c.r,c.g,c.b,tread)
-      this.run.setXY(k,j<2?startA:startB,OPEN_END);this.normal.setXYZ(k,nx/nl,ny/nl,nz/nl)
+      this.run.setXY(k,j<2?startA:startB,OPEN_END);this.normal.setXYZ(k,nnx,nny,nnz)
     }
     this.expiry[i]=now+life
     this.position.addUpdateRange(i*12,12);this.position.needsUpdate=true;this.data.addUpdateRange(i*12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(i*16,16);this.tint.needsUpdate=true
@@ -200,8 +206,8 @@ export class RibbonBatch {
    * Returns an id for `into`, or -1 if the quad was refused.
    */
   trail(a:T.Vector3,bornA:number,alphaA:number,b:T.Vector3,alphaB:number,width:number,life:number,color:T.Color,into=-1):number{
-    const ok=Number.isFinite,side=this.side
-    if(!side||!(ok(a.x)&&ok(a.y)&&ok(a.z)&&ok(b.x)&&ok(b.y)&&ok(b.z)&&ok(width)&&ok(life)&&ok(alphaA)&&ok(alphaB)&&ok(bornA))||a.distanceToSquared(b)>900||!(life>0))return -1
+    const side=this.side
+    if(!side||!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial,now=this.clock.value,half=width*.5
