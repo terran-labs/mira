@@ -76,7 +76,7 @@ html .mira-shell .pause-actions button {
 
 /* Phones: one row in portrait, icons with short words. (The stack that holds it stands above the
    minimap: bottom-stack.css.) */
-@media (max-width: 520px) {
+@media (max-width: 1360px), (max-height: 520px) {
   .mira-shell .pause-actions { gap: 8px; }
   html .mira-shell .pause-actions button { height: 44px; min-height: 44px; padding: 0 14px; gap: 7px; font-size: 11px; letter-spacing: .1em; }
   .mira-shell .pause-actions .pause-long { display: none; }
@@ -84,9 +84,9 @@ html .mira-shell .pause-actions button {
 }
 /* Report a bug has no short word: a square icon button on phones, upright (four fit 390 px) and
    on their side (the bar stays clear of the minimap in the lower left; tests/ui/bottom-stack.mjs). */
-@media (max-width: 520px), (max-height: 520px) {
-  html .mira-shell .pause-actions .pause-report { width: 44px; min-width: 44px; padding: 0; }
-  .mira-shell .pause-actions .pause-report .pause-long { display: none; }
+@media (max-width: 1360px), (max-height: 520px) {
+  html .mira-shell .pause-actions :is(.pause-bugshot, .pause-report) { width: 44px; min-width: 44px; padding: 0; }
+  .mira-shell .pause-actions :is(.pause-bugshot, .pause-report) .pause-long { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -94,7 +94,7 @@ html .mira-shell .pause-actions button {
   .mira-shell .pause-veil::before, .mira-shell .pause-veil > *, .mira-shell .pause-actions .pause-shot-keys { transition: none; }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 1360px), (max-height: 520px) {
   .mira-shell .pause-actions { gap: 4px; }
   html .mira-shell .pause-actions button { padding-inline: 7px; gap: 4px; letter-spacing: 0; }
 }
