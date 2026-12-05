@@ -16,7 +16,9 @@ import { BigRed } from '../../src/weapons/BigRed'
 import { BotGear } from '../../src/weapons/BotGear'
 import { Lasers } from '../../src/weapons/Lasers'
 import { Bungee } from '../../src/weapons/bungee/Bungee'
-import { bungeeLength, bungeeSnap } from '../../src/weapons/bungee/params'
+import { bungeeHookSpeed, bungeeLength, bungeeSnap } from '../../src/weapons/bungee/params'
+import { pesterSpeed } from '../../src/weapons/pester/params'
+import { yoinkFling } from '../../src/weapons/yoink/params'
 import { Pesters } from '../../src/weapons/pester/Pesters'
 import { Yoink } from '../../src/weapons/yoink/Yoink'
 
@@ -54,6 +56,48 @@ function setup() {
   const close = () => world.free()
   return { world, game, vehicles, common, close }
 }
+
+describe('gear launch velocity', () => {
+  for (const v of [{ x: 200, y: 0, z: 0 }, { x: 0, y: 0, z: -200 }]) {
+    it(`ignores vehicle motion at (${v.x}, 0, ${v.z}) m/s`, () => {
+      params.set('bungee.allowed', true)
+      params.set('yoink.allowed', true)
+      const s = setup()
+      const control: GearControl = { fire: false, direction: [0, 0, -1] }
+      const hooks = { ...s.common, control: () => control, inHand: () => true }
+      const bungee = new Bungee(s.game, hooks)
+      const yoink = new Yoink(s.game, { ...hooks, owns: () => true, vehicleIds: () => [1, 2, 3] })
+      const pesters = new Pesters(s.game, {
+        self: hooks.self, bodyOf: id => s.vehicles.get(id)?.body, vehicleIds: () => [1, 2, 3],
+        judges: () => false, heightAt: () => 0, wrapSize: () => 0, inHand: () => false,
+        launch: () => {}, onCatch: () => {},
+      })
+      try {
+        const shooter = s.vehicles.get(1)!.body
+        shooter.setLinvel(v, true)
+        expect(bungee.launch(control.direction)).toBe(true)
+        expect(bungee.mine?.hook?.vel.distanceTo(new THREE.Vector3(0, 0, -bungeeHookSpeed.value))).toBeLessThan(1e-6)
+        expect(yoink.press()).toBe('grab')
+        const load = s.vehicles.get(yoink.holding!)!.body
+        load.setLinvel(v, true)
+        yoink.release()
+        expect(load.linvel()).toMatchObject({ x: 0, y: 0, z: -yoinkFling.value })
+        const d = pesters.launchDirection(shooter)
+        pesters.spawn(1, { id: 1, o: [0, 4, 0], d, boost: 0, t: 0, k: 'pester', to: 2 })
+        const velocity = new THREE.Vector3(...pesters.list()[0].velocity)
+        expect(velocity.distanceTo(new THREE.Vector3(...d).multiplyScalar(pesterSpeed.value))).toBeLessThan(1e-6)
+        // Cross the hook with the shooter's collider during the next swept query.
+        const hook = bungee.mine!.hook!
+        const from = hook.pos.clone()
+        shooter.setTranslation(from, true)
+        s.world.step()
+        bungee.fixedUpdate(DT)
+        expect(bungee.attached).toBe(false)
+        expect(bungee.mine?.hook?.pos.distanceTo(from)).toBeCloseTo(bungeeHookSpeed.value * DT)
+      } finally { pesters.dispose(); yoink.dispose(); bungee.dispose(); s.close() }
+    })
+  }
+})
 
 describe('gear reset', () => {
   it('Bungee drops its own ground cord, others\' cords and hooks, reports off, and can fire again', () => {

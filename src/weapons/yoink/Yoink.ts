@@ -202,13 +202,10 @@ export class Yoink implements System {
     const aim = me ? aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control) : null
     if (aim && this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
     const d = aim?.d ?? new THREE.Vector3(0, 0.3, -1).normalize()
-    // A little lift, so a flat aim still sails.
-    const dir = d.clone().add(new THREE.Vector3(0, 0.15, 0)).normalize()
-    const hv = me?.body.linvel()
-    const v: V3 = [dir.x * yoinkFling.value + (hv?.x ?? 0), dir.y * yoinkFling.value + (hv?.y ?? 0), dir.z * yoinkFling.value + (hv?.z ?? 0)]
+    const v: V3 = d.clone().normalize().multiplyScalar(yoinkFling.value).toArray()
     this.endCarry(to)
-    this.applyFling(to, v)
-    this.hooks.send?.({ s: 'fling', to, v: round3(v) })
+    this.applyFling(to, v, true)
+    this.hooks.send?.({ s: 'fling', to, v })
     this.stats.flings++
     this.readyAt = this.game.time + yoinkCooldown.value
     const tv = this.hooks.vehicleOf(to)
@@ -272,8 +269,9 @@ export class Yoink implements System {
     }
     if (y.s === 'grab') this.grab(from, y.to)
     else {
-      if (this.carries.get(y.to)?.holder === from) this.endCarry(y.to)
-      if (y.s === 'fling') this.applyFling(y.to, y.v)
+      const carried = this.carries.get(y.to)?.holder === from
+      if (carried) this.endCarry(y.to)
+      if (y.s === 'fling') this.applyFling(y.to, y.v, carried)
     }
   }
 
@@ -433,7 +431,7 @@ export class Yoink implements System {
    * more than this room's sliders allow: the room bounds it too, but the pushed player's own
    * client is the last line of defence and does not trust the sender.
    */
-  private applyFling(id: number, v: readonly number[]): void {
+  private applyFling(id: number, v: readonly number[], carried = false): void {
     if (!this.hooks.owns(id)) return
     const body = this.hooks.vehicleOf(id)?.body
     if (!body) return
@@ -441,6 +439,10 @@ export class Yoink implements System {
     const n = Math.hypot(v[0], v[1], v[2])
     if (!Number.isFinite(n)) return
     const k = n > most ? most / n : 1
+    if (carried) {
+      body.setLinvel({ x: v[0] * k, y: v[1] * k, z: v[2] * k }, true)
+      return
+    }
     const m = body.mass() * k
     body.applyImpulse({ x: v[0] * m, y: v[1] * m, z: v[2] * m }, true)
   }
