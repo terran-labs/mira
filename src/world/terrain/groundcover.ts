@@ -1062,7 +1062,7 @@ export class GroundCover implements System {
         const spare = slots[i]
         while (i > 0 && slots[i - 1].d2 > d2) { slots[i] = slots[i - 1]; i-- }
         slots[i] = spare
-        spare.x = x; spare.z = z; spare.r = 1.7 + 0.7 * clearance; spare.w = w; spare.d2 = d2; spare.o = o
+        spare.x = x; spare.z = z; spare.r = 1.7 + 0.7 * clearance + (o.userData.repulsorLoad ?? 0); spare.w = w * (1 + .35 * (o.userData.repulsorLoad ?? 0)); spare.d2 = d2; spare.o = o
       }
     }
     for (let i = 0; i < slots.length; i++) benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, slots[i].w)

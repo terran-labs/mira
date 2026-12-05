@@ -252,6 +252,33 @@ it('ships only the approved Mk2: nothing the game jet loads imports the study de
 })
 
 describe('Mk2 thrust plume', () => {
+  it('catches once on flight to hover and releases over the configured interval', async () => {
+    const { nextJetCatch } = await import('../../src/vehicles/Jet')
+    const { jetCatchDuration } = await import('../../shared/params')
+    const duration = jetCatchDuration.value
+    expect(nextJetCatch(0, false, true, .01)).toBe(0)
+    const catchTime = nextJetCatch(0, true, true, .01)
+    expect(catchTime).toBe(duration)
+    expect(nextJetCatch(catchTime, false, true, duration / 2)).toBeCloseTo(duration / 2)
+    expect(nextJetCatch(catchTime, false, true, duration)).toBe(0)
+    expect(nextJetCatch(catchTime, false, false, .01)).toBe(0)
+  })
+  it('extends and brightens the load-bearing ports without lighting the rear engines', () => {
+    const jet = new GameJet()
+    const sample = (load: number) => {
+      jet.update(1, .5, undefined, true, undefined, false, undefined, load)
+      return jet.plume.levels
+    }
+    const idle = sample(.4), climb = sample(1), engagement = sample(2)
+    for (const axis of [2, 3]) {
+      expect(climb[axis]).toBeGreaterThan(idle[axis])
+      expect(engagement[axis]).toBeGreaterThan(climb[axis])
+    }
+    expect(engagement[1]).toBe(0)
+    jet.update(0, .5, undefined, false)
+    expect(jet.plume.levels[3]).toBe(0)
+    jet.dispose()
+  })
   it('starts every cone at a real nozzle or hover port of the built model', () => {
     const jet = new GameJet(), b = new Builder(.6, true, true); jet.design.build(b)
     // Reading the pieces builds the hull, which is when its nozzle is recorded.

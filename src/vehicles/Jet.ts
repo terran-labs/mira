@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER, unityTorque } from '../core/physics'
-import { defineParam } from '../../shared/params'
+import { defineParam, jetRepulsors, jetCatchDuration } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { atmosphereValue } from '../world/weather/params'
 import { Vehicle } from './Vehicle'
@@ -141,6 +141,11 @@ export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new T
   return out.crossVectors(up, WORLD_UP).multiplyScalar(deg * HOVER_RIGHTING_PER_MASS * mass)
 }
 
+export function nextJetCatch(remaining: number, wasFlying: boolean, carrying: boolean, dt: number): number {
+  if (!carrying) return 0
+  return wasFlying ? jetCatchDuration.value : Math.max(0, remaining - dt)
+}
+
 export interface JetGearQuery {
   hoverMode: boolean
   zorbed: boolean
@@ -224,6 +229,8 @@ export class Jet extends Vehicle {
   private readonly gearCollider: RAPIER.Collider
   private readonly smoothed = new THREE.Vector4()
   private readonly invQ = new THREE.Quaternion()
+  private wasFlying = false
+  private catchRemaining = 0
   private readonly qBuf = new THREE.Quaternion()
   private readonly thrustQ = new THREE.Quaternion()
   private readonly vBuf1 = new THREE.Vector3()
@@ -328,7 +335,9 @@ export class Jet extends Vehicle {
     const p=this.body.translation()
     const submerged=waterSinking.value && this.terrain.liquidKindAt?.(p.x,p.z)==='water' && (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.5
     if(!submerged)this.neutralThrottle()
+    this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
+    this.wasFlying = this.wingsOpen
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.
     this.smoothed.lerp(this.inputVecBuf.set(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))
     const input=this.inputCopy.copy(this.smoothed)
@@ -398,7 +407,12 @@ export class Jet extends Vehicle {
       }
       if(!submerged)input.z=Math.max(0,input.z)
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
+      const catchLift = jetRepulsors.value * this.catchRemaining / jetCatchDuration.value
       this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
+      if (catchLift > 0 && up.y > 0) {
+        const cushion = clamp(.08 * weight - velocity.y * mass * 2, 0, weight)
+        this.body.addForce(this.vBuf5.set(0, cushion * catchLift * up.y, 0), true)
+      }
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
       torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4)
       const hoverAir=Math.max(0,atmosphereValue())
@@ -560,7 +574,13 @@ export class Jet extends Vehicle {
     const posNow=this.body.translation()
     const grounded=this.wheelsGrounded>0||(this.hoverMode&&!this.zorbed&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-this.terrain.heightAt(posNow.x,posNow.z)<=1.65*this.size)
     const wash=still?{pitch:0,rollYaw:0,lift:0}:{pitch:clamp(this.smoothed.y,-1,1),rollYaw:clamp(this.smoothed.x+.5*this.smoothed.w,-1,1),lift:clamp(this.smoothed.z,0,1)}
-    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash)
+    const clearance = posNow.y - Math.max(this.terrain.heightAt(posNow.x,posNow.z), this.terrain.liquidHeightAt?.(posNow.x,posNow.z) ?? -Infinity)
+    const burst = this.catchRemaining / jetCatchDuration.value
+    const load = this.hoverMode && !still && (!grounded || wash.lift > .01 || burst > 0)
+      ? jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance / 6, 0, 1) + 1.5 * burst) : 0
+    this.object.userData.repulsorLoad = load
+    this.object.userData.repulsorBurst = burst * jetRepulsors.value
+    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load)
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).

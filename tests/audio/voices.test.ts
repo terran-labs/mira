@@ -1,3 +1,4 @@
+import { repulsorHumGain } from '../../src/audio/Engine'
 import {expect,it} from 'vitest'
 import {voiceProfile,motionMix,motorLevel} from '../../src/audio/Engine'
 import {lavaProximity,type AudioTerrain} from '../../src/audio/WorldAudio'
@@ -44,4 +45,10 @@ it('quiets the jet down to idle when throttle drops to zero or negative Q input'
   expect(vZero.cutoff).toBeLessThan(vCruise.cutoff)
   expect(vZero.pitch).toBeLessThan(vCruise.pitch)
  }
+})
+
+it('ducks the repulsor hum in flight and increases gain under lift load', () => {
+  expect(repulsorHumGain()).toBe(0)
+  expect(repulsorHumGain(.4)).toBeGreaterThan(0)
+  expect(repulsorHumGain(1)).toBeGreaterThan(repulsorHumGain(.4))
 })
