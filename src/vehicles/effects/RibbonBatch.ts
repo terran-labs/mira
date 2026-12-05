@@ -89,17 +89,20 @@ export class RibbonBatch {
         // Evaluate quad view distance in the vertex stage to skip per-fragment sqrt.
         const viewDist=positionView.length().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const far=float(1).sub(smoothstep(70,160,viewDist))
-        const pattern=mark(uv().x,uv().y,tint.w)
-        const filtered=smoothstep(20,70,viewDist).mix(pattern,float(.7))
         // What reaches the camera of anything painted on the ground here: all of it in air; under
         // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
         // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
         const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
         // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
-        // while wrong water-half and >160 m faded quads still skip markAlong/markAcross/markShoulder.
+        // while wrong water-half and >160 m faded quads still skip tread pattern, markAlong/Across/Shoulder.
         m.colorNode=Fn(([s]:[any])=>{
           const out=vec3(.5).toVar()
           If(s.greaterThan(0.001),()=>{
+            const filtered=float(.7).toVar()
+            // Beyond 70 m the tread pattern blends fully to 0.7; skip procedural tread math there.
+            If(viewDist.lessThan(70),()=>{
+              filtered.assign(smoothstep(20,70,viewDist).mix(mark(uv().x,uv().y,tint.w),float(.7)))
+            })
             const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()

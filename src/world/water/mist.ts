@@ -251,7 +251,7 @@ export class WaterfallMist {
     const mistShade = Fn(() => {
       const out = vec4(0, 0, 0, 0).toVar()
       const r2 = qLenSq.toVar()
-      If(r2.lessThan(1.44), () => {
+      If(r2.lessThan(1.44).and(vMistFadeFwd.x.greaterThan(0.001)), () => {
         const noiseCoord = vec3(
           vRq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
           vAge.mul(0.55).add(random.x.mul(19.1)),
