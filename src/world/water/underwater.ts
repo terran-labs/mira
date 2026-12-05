@@ -113,6 +113,8 @@ export class Underwater {
   private seaHue = uniform(new T.Vector3(0.05, 1, 0.93))
   /** Per-metre loss along a sight line through water seen from above: 2.3 / water.clarity. */
   private columnLoss = uniform(0.23)
+  /** CPU-precomputed -(1.25 - seaHue) * columnLoss for water-column absorption seen from above. */
+  private columnAbsorbRate = uniform(new T.Vector3(-0.276, -0.0575, -0.0736))
   /** The water's light transmission, applied per pixel while the medium is decided per pixel; else 1. */
   private pixelTransmission = uniform(1)
   private readonly fogNode: T.Node
@@ -131,12 +133,12 @@ export class Underwater {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
     this.syncTintHue()
-    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.pixelTransmission]) {
+    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss, pixelTransmission } = this
+    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, columnAbsorbRate, pixelTransmission } = this
     const depths = new T.Vector2()
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
       const range = causticDepthRange(waterCausticDepth.value)
@@ -162,26 +164,30 @@ export class Underwater {
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
           If(below.greaterThan(0.05).and(distSq.lessThan(25600)), () => {
             const distance = distSq.sqrt()
-            const flatN = dpx.cross(dpy)
-            const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
             const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
-            If(near.mul(causticGain).greaterThan(0.002), () => {
-              const proj = p.xz.sub(sunDirection.xz.mul(below.div(sunDirection.y.max(0.32)).mul(0.65)))
-              const q = proj.mul(0.55)
-              const t = time.mul(0.9)
-              const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
-              const r = q.add(warp)
-              const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
-              const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
-              // A slow second pattern dims and brightens the network so it never reads as a grid.
-              const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-              const mainC = lines.mul(lines).mul(patch)
-              const shift = r.add(sunDirection.xz.mul(0.09))
-              const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
-              const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
-              const dispC = lines2.mul(lines2).mul(patch)
-              const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
-              caustic.assign(caustRgb.mul(near).mul(causticGain).mul(upFace).mul(1.9))
+            const nearGain = near.mul(causticGain)
+            If(nearGain.greaterThan(0.002), () => {
+              const flatN = dpx.cross(dpy)
+              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
+              // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
+              If(upFace.greaterThan(0.001), () => {
+                const proj = p.xz.sub(sunDirection.xz.mul(below.div(sunDirection.y.max(0.32)).mul(0.65)))
+                const q = proj.mul(0.55)
+                const t = time.mul(0.9)
+                const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
+                const r = q.add(warp)
+                const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
+                const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
+                // A slow second pattern dims and brightens the network so it never reads as a grid.
+                const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+                const mainC = lines.mul(lines).mul(patch)
+                const shift = r.add(sunDirection.xz.mul(0.09))
+                const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
+                const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
+                const dispC = lines2.mul(lines2).mul(patch)
+                const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
+                caustic.assign(caustRgb.mul(nearGain).mul(upFace).mul(1.9))
+              })
             })
           })
         })
@@ -199,25 +205,41 @@ export class Underwater {
       If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
         const sight = normalize(p.sub(cameraPosition))
         const column = below.mul(float(1.3).add(float(1).sub(sight.y.abs()).mul(0.6)))
-        const absorb = exp(column.mul(columnLoss).mul(float(1.25).sub(seaHue)).negate())
+        const absorb = exp(column.mul(columnAbsorbRate))
         seen.assign(mix(lit.mul(absorb), lit, here))
       })
       output.assign(vec4(seen, output.a))
-      const result = vec4(air).toVar()
+      const view = vec3(0, 1, 0).toVar()
+      const waterDist = float(0).toVar()
+      const emergesFlag = float(0).toVar()
+      const airPath = float(0).toVar()
+      // Only evaluate the full air fog graph (weatherFog + heightFog + fogBanks + sunGlow) when
+      // above water, at the split waterline, or looking up through Snell's window into air.
+      // Fully submerged seabed/rock/fauna/vehicle/lava pixels skip air fog completely.
+      const needAir = here.lessThan(0.999).toVar()
       If(here.greaterThan(0.001), () => {
         const distance = distSq.sqrt()
         // Use the drawn ray. Unbent terrain coordinates give the shafts a different
         // direction on each side of a distant ridge on a curved world.
-        const view = cameraWorldMatrix.transformDirection(positionView)
+        view.assign(cameraWorldMatrix.transformDirection(positionView))
         const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
         const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
-        const waterDist = select(exits, distance.min(toSurface), distance)
+        waterDist.assign(select(exits, distance.min(toSurface), distance))
         const emerges = exits.and(distance.greaterThan(toSurface))
+        emergesFlag.assign(select(emerges, float(1), float(0)))
+        airPath.assign(select(exits, distance.sub(toSurface).max(0), float(0)))
+        If(emerges, () => { needAir.assign(true) })
+      })
+      const result = vec4(seen, output.a).toVar()
+      If(needAir, () => {
+        result.assign(air)
+      })
+      If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
-        const airPath = select(exits, distance.sub(toSurface).max(0), float(0))
         const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
         const kept = exp(waterDist.mul(extinction).negate()).mul(window)
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
+        const emerges = emergesFlag.greaterThan(0.5)
         const incident = select(emerges, result.rgb, lit)
         const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
         const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
@@ -363,8 +385,11 @@ export class Underwater {
     this.causticGain.value = this.causticLevel.value > -1e8 ? waterCaustics.value * lighting.direct : 0
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
-    this.seaHue.value.set(r / peak, g / peak, b / peak)
-    this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
+    const hr = r / peak, hg = g / peak, hb = b / peak
+    this.seaHue.value.set(hr, hg, hb)
+    const loss = 2.3 / Math.max(1, waterClarity.value)
+    this.columnLoss.value = loss
+    this.columnAbsorbRate.value.set((hr - 1.25) * loss, (hg - 1.25) * loss, (hb - 1.25) * loss)
     // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
     waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value

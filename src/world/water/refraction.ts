@@ -102,6 +102,9 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
     // Guard refraction math and both full-res texture reads behind `on` (skipping 100% on
     // phones, WebGL 2, and Low) and behind `out.a < 0.998` (skipping both full-res fetches and
     // matrix transforms on opaque grazing/deep ocean pixels where behind weight is zero).
+    // Affine world-space Y of the bent water surface is exact under linear vertex interpolation;
+    // hoist out of the fragment shader to remove a 4x4 matrix multiply from every water pixel.
+    const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y.toVarying('vRefractSurfY')
     return Fn(() => {
       const res = vec4(out).toVar()
       If(on.greaterThan(0.5), () => {
@@ -122,7 +125,10 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
             // as far as a steep wave, and flips the sampled silhouette at each change of slope.
             const viewSlope = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xyz
-            const tilt = select(fromAbove, normalize(viewSlope).xy, viewSlope.xy)
+            const tilt = viewSlope.xy.toVar()
+            If(fromAbove, () => {
+              tilt.assign(normalize(viewSlope).xy)
+            })
             const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
             const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
             const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
@@ -132,7 +138,6 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             const sampleDepth = sceneDepth.sample(bent).level(float(0)).r
             const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
             const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-            const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y
             const behindSurface = view.z.lessThan(positionView.z)
             const validAbove = sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface)
             const isSky = sampleDepth.greaterThanEqual(0.9999)

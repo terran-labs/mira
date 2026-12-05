@@ -131,13 +131,19 @@ export function hoverCoastDecel(speed: number, scale = 1): number {
  * One pad's push, newtons, at `gap` metres opening at `rate` m/s (negative closing), from the
  * registry, for a world whose gravity is `scale` times Earth's (see `gravityScale`).
  */
+let cachedPadRange = NaN, cachedPadExp = NaN, cachedRangePow = 0
 export function padForce(gap: number, rate = 0, scale = 1): number {
   const range = hoverPadRange.value
   if (!(gap < range)) return 0
   const n = hoverPadExponent.value, g = Math.max(gap, .05)
+  if (range !== cachedPadRange || n !== cachedPadExp) {
+    cachedPadRange = range
+    cachedPadExp = n
+    cachedRangePow = range ** -n
+  }
   const max = hoverPadMaxForce.value
   // The spring is capped before damping, so a pad pressed to its limit still damps a rebound.
-  const spring = Math.min(max, hoverPadStrength.value * (g ** -n - range ** -n))
+  const spring = Math.min(max, hoverPadStrength.value * (g ** -n - cachedRangePow))
   // Damping fades out over the last 30% of the range, so the push is continuous at its edge.
   const damping = hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) / (.3 * range), 0, 1)
   return THREE.MathUtils.clamp(spring - damping, 0, max) * scale
@@ -166,6 +172,7 @@ export class Hovercraft extends Vehicle {
   private readonly inertia = new THREE.Vector3()
   private comHeight = NaN
   private lastMass = NaN
+  private cachedMass = 12
   private lastBounce = NaN
   private specialSynced = false
   private lastSpecial = false
@@ -217,6 +224,7 @@ export class Hovercraft extends Vehicle {
     this.inertia.set(m*(1.03**2+3.18**2)/12,m*(2.54**2+3.18**2)/12,m*(2.54**2+1.03**2)/12)
     this.body.setAdditionalMassProperties(m,{x:0,y,z:0},this.inertia,{x:0,y:0,z:0,w:1},true)
     this.body.recomputeMassPropertiesFromColliders()
+    this.cachedMass=this.body.mass()
   }
 
   private syncBounce():void {
@@ -294,14 +302,14 @@ export class Hovercraft extends Vehicle {
       const x=p.x+d.x*gap,z=p.z+d.z*gap,h=t.heightAt(x,z),e=.25
       n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
     }
-    const l0=t.liquidHeightAt?.(p.x,p.z)
+    const l0 = t.liquidKindAt && !t.liquidKindAt(p.x, p.z) ? undefined : t.liquidHeightAt?.(p.x, p.z)
     if(l0!==undefined&&Number.isFinite(l0)){
       const over0=p.y<=l0?0:(p.y-l0)/-d.y
       // Skip the second angled liquid wave sample whenever the pad is well above liquid relative to
       // both ground gap and pad range (normal overland driving).
       if(over0<gap+4&&over0<range*2+4){
         const lx=p.x+d.x*over0,lz=p.z+d.z*over0
-        const l1=t.liquidHeightAt?.(lx,lz)
+        const l1 = t.liquidKindAt && !t.liquidKindAt(lx, lz) ? undefined : t.liquidHeightAt?.(lx, lz)
         const validRay=l1!==undefined&&Number.isFinite(l1)
         const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
         const over=p.y<=liquid?0:(p.y-liquid)/-d.y
@@ -329,7 +337,7 @@ export class Hovercraft extends Vehicle {
       this.specialSynced = true
       this.wasZorbed = false
     }
-    const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=b.mass()
+    const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=this.cachedMass
     const up=this.up.set(0,1,0).applyQuaternion(q),down=this.down.copy(up).negate()
     const forward=this.forward.set(0,0,-1).applyQuaternion(q),right=this.right.set(1,0,0).applyQuaternion(q)
     const v=this.v.copy(b.linvel()),w=this.w.copy(b.angvel())
@@ -394,7 +402,7 @@ export class Hovercraft extends Vehicle {
     this.airTime=grounded===0?this.airTime+dt:0
     let alt=0
     if(grounded===0){
-      const liqBelow=this.terrain.liquidHeightAt?.(pos.x,pos.z)
+      const liqBelow=this.terrain.liquidKindAt&&!this.terrain.liquidKindAt(pos.x,pos.z)?undefined:this.terrain.liquidHeightAt?.(pos.x,pos.z)
       const surfBelow=Math.max(this.terrain.heightAt(pos.x,pos.z),liqBelow!==undefined&&Number.isFinite(liqBelow)?liqBelow:-Infinity)
       alt=Math.max(0,pos.y-surfBelow)
     }
@@ -527,7 +535,7 @@ export class Hovercraft extends Vehicle {
     // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
     // pads pushed on the last step; a remote copy works it out from its drawn pose.
     const scale=gravityScale(this.game.world.gravity.y)
-    const padWeight=this.body.mass()*Math.max(.01,-this.game.world.gravity.y)/4
+    const padWeight=this.cachedMass*Math.max(.01,-this.game.world.gravity.y)/4
     const weight=Math.max(1,padWeight)
     const simulated=!this.body.isKinematic()
     const q=this.object.quaternion,down=this.down.set(0,-1,0).applyQuaternion(q)
@@ -556,7 +564,8 @@ export class Hovercraft extends Vehicle {
       this.remoteSpecialSynced = false
     }
     this.jumpFlare = Math.max(0, this.jumpFlare - dt * 2.5)
-    const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
+    const atLiq=this.terrain.liquidKindAt&&!this.terrain.liquidKindAt(at.x,at.z)?-Infinity:(this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
+    const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),atLiq)
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
