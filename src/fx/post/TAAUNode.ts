@@ -33,7 +33,6 @@ import {
   OnAfterRenderPipeline,
   OnBeforeRenderPipeline,
   clamp,
-  dot,
   float,
   getScreenPositionFromClip,
   ivec2,
@@ -251,14 +250,14 @@ export class TAAUNode extends Node {
       const w3 = f3.mul(0.5).sub(f2.mul(0.5))
       const w2 = vec2(1).sub(w0).sub(w1).sub(w3)
       const w12 = w1.add(w2)
-      const tc0 = tc1.sub(1).mul(this._invOutputSize)
-      const tc3 = tc1.add(2).mul(this._invOutputSize)
-      const tc12 = tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize)
-      const s0 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc0.y), vec2(0), vec2(1))).level(float(0)).rgb
-      const s1 = this._historyTexNode.sample(clamp(vec2(tc0.x, tc12.y), vec2(0), vec2(1))).level(float(0)).rgb
-      const s2 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc12.y), vec2(0), vec2(1))).level(float(0)).rgb
-      const s3 = this._historyTexNode.sample(clamp(vec2(tc3.x, tc12.y), vec2(0), vec2(1))).level(float(0)).rgb
-      const s4 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc3.y), vec2(0), vec2(1))).level(float(0)).rgb
+      const tc0 = clamp(tc1.sub(1).mul(this._invOutputSize), vec2(0), vec2(1))
+      const tc3 = clamp(tc1.add(2).mul(this._invOutputSize), vec2(0), vec2(1))
+      const tc12 = clamp(tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize), vec2(0), vec2(1))
+      const s0 = this._historyTexNode.sample(vec2(tc12.x, tc0.y)).level(float(0)).rgb
+      const s1 = this._historyTexNode.sample(vec2(tc0.x, tc12.y)).level(float(0)).rgb
+      const s2 = this._historyTexNode.sample(tc12).level(float(0)).rgb
+      const s3 = this._historyTexNode.sample(vec2(tc3.x, tc12.y)).level(float(0)).rgb
+      const s4 = this._historyTexNode.sample(vec2(tc12.x, tc3.y)).level(float(0)).rgb
       const cw0 = w12.x.mul(w0.y)
       const cw1 = w0.x.mul(w12.y)
       const cw2 = w12.x.mul(w12.y)
@@ -333,12 +332,10 @@ export class TAAUNode extends Node {
         const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
         const clampedHistRgb = yCoCgToRgb(histYcc)
 
-        // Luminance-weighted anti-flicker blend: responsive under motion, steady when still.
+        // Luminance-weighted anti-flicker blend using already-computed YCoCg luma (avoids 2 extra dot products).
         const alpha = mix(float(0.08), float(0.28), motion)
-        const lCur = dot(currentRgb, vec3(0.2126, 0.7152, 0.0722))
-        const lHist = dot(clampedHistRgb, vec3(0.2126, 0.7152, 0.0722))
-        const wCur = alpha.div(lCur.add(1.0))
-        const wHist = float(1.0).sub(alpha).div(lHist.add(1.0))
+        const wCur = alpha.div(max(curYcc.x, float(0)).add(1.0))
+        const wHist = float(1.0).sub(alpha).div(max(histYcc.x, float(0)).add(1.0))
         blended.assign(currentRgb.mul(wCur).add(clampedHistRgb.mul(wHist)).div(max(wCur.add(wHist), float(1e-5))))
       })
 
