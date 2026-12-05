@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, float, getScreenPosition, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, select, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, getScreenPosition, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -42,22 +42,29 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
       const depth = depthTex.sample(uvN).r
       // Open sky is a smooth analytic gradient; skip 10 full-res texture fetches per sky pixel.
       If(depth.lessThan(0.99995), () => {
-        const view = getViewPosition(uvN, depth, u.projInv)
-        const world = u.camWorld.mul(vec4(view, 1))
-        const prevView = u.prevView.mul(world).xyz
-        const prevUv = getScreenPosition(prevView, u.prevProj)
-        const dist = length(view)
-        const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
-        const depthMotion = uvN.sub(prevUv).mul(near)
-        let motionSource: N = depthMotion
+        const motion = vec2(0).toVar()
+        const assignDepthMotion = () => {
+          const view = getViewPosition(uvN, depth, u.projInv)
+          const world = u.camWorld.mul(vec4(view, 1))
+          const prevView = u.prevView.mul(world).xyz
+          const prevUv = getScreenPosition(prevView, u.prevProj)
+          const dist = length(view)
+          const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
+          motion.assign(uvN.sub(prevUv).mul(near))
+        }
         if (u.velocityTex) {
           const rawVel = u.velocityTex.sample(uvN).xy
-          const velMotion = rawVel.mul(vec2(0.5, -0.5))
-          // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites.
+          // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; skip depth reprojection on valid MRT pixels.
           const velValid = max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5)
-          motionSource = select(velValid, velMotion, depthMotion)
+          If(velValid, () => {
+            motion.assign(rawVel.mul(vec2(0.5, -0.5)))
+          }).Else(() => {
+            assignDepthMotion()
+          })
+        } else {
+          assignDepthMotion()
         }
-        const motion = motionSource.mul(u.amount).toVar()
+        motion.mulAssign(u.amount)
         const len = length(motion)
         motion.mulAssign(min(float(1), u.maxBlur.div(len.max(1e-5))))
         If(len.greaterThan(0.0008), () => {

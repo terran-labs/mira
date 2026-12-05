@@ -6,8 +6,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  sin, smoothstep, step, uniform, uv, vec2, vec3,
+  Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
+  positionView, sin, smoothstep, step, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -104,13 +104,27 @@ export class MaterializationPad implements System {
     })
     const pos = positionLocal
     const r = length(vec2(pos.x, pos.z))
-    const angle = atan(pos.x, pos.z)
-    const grain = mx_noise_float(pos.mul(1.8)).mul(0.08)
+    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel.
+    const grain = Fn(() => {
+      const out = float(0).toVar()
+      const fade = float(1).sub(smoothstep(40, 80, length(positionView)))
+      If(fade.greaterThan(0.001), () => {
+        out.assign(mx_noise_float(pos.mul(1.8)).mul(0.08).mul(fade))
+      })
+      return out
+    })()
 
-    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks.
+    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip atan outside ring band).
     const outerRing = float(1).sub(smoothstep(0.06, 0.16, r.sub(5.15).abs()))
-    const sectorPhase = fract(angle.div(Math.PI * 0.25).add(0.5)).sub(0.5).abs()
-    const sectorGap = smoothstep(0.04, 0.08, sectorPhase)
+    const outerInlay = Fn(() => {
+      const out = float(0).toVar()
+      If(outerRing.greaterThan(0.001), () => {
+        const angle = atan(pos.x, pos.z)
+        const sectorPhase = fract(angle.div(Math.PI * 0.25).add(0.5)).sub(0.5).abs()
+        out.assign(outerRing.mul(smoothstep(0.04, 0.08, sectorPhase)))
+      })
+      return out
+    })()
     // Inner target ring at r = 1.85 m.
     const innerRing = float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs()))
     // Forward exit chevron pointing toward -Z (volcano road direction).
@@ -119,7 +133,7 @@ export class MaterializationPad implements System {
     const chevronSpan = step(pos.z, -2.6).mul(step(abs(pos.x), 1.35))
     const chevron = chevronBand.mul(chevronSpan)
 
-    const inlay = max(max(outerRing.mul(sectorGap), innerRing.mul(0.8)), chevron)
+    const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron)
     const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r)))
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))

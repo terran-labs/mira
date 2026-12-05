@@ -8,7 +8,7 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { atan, attribute, exp, float, mx_noise_float, positionWorld, smoothstep, uniform, uv, vec2 } from 'three/tsl'
+import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionView, positionWorld, smoothstep, uniform, uv, vec2 } from 'three/tsl'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -26,6 +26,7 @@ export class ScorchMarks {
   private readonly state: T.InstancedBufferAttribute
   private readonly glow: T.InstancedBufferAttribute
   private next = 0
+  private used = 0
   private readonly place = new T.Object3D()
   private readonly turn = new T.Quaternion()
   private readonly detachHalf: () => void
@@ -43,7 +44,16 @@ export class ScorchMarks {
     // world-space noise as well as its angular wobble, the edge fades over a wide band, and the
     // inside is patchy, darkest at a few burnt spots rather than an even disc.
     const ground: N = positionWorld.xz.add(s.z.mul(37))
-    const coarse: N = mx_noise_float(ground.mul(1.3)), fine: N = mx_noise_float(ground.mul(5.5))
+    const coarse: N = mx_noise_float(ground.mul(1.3))
+    // Distance-guard fine 5.5/m scorch grain past 40..80 m where it falls below a pixel.
+    const fine: N = Fn(() => {
+      const out = float(0).toVar()
+      const fade = float(1).sub(smoothstep(40, 80, positionView.length()))
+      If(fade.greaterThan(0.001), () => {
+        out.assign(mx_noise_float(ground.mul(5.5)).mul(fade))
+      })
+      return out
+    })()
     const edge: N = float(0.36).add(a.mul(5).add(s.z.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(s.z.mul(17)).sin().mul(0.015))
       .add(coarse.mul(0.09)).add(fine.mul(0.035))
     const soft: N = float(1).sub(smoothstep(edge.sub(0.3), edge.add(0.04), r))
@@ -69,19 +79,23 @@ export class ScorchMarks {
       return m
     }
     this.mesh = new T.InstancedMesh(g, makeMaterial('near'), SCORCH_CAPACITY)
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = 2
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; this.mesh.count = 0
     this.mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     const hidden = new T.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
     this.beyond = new T.InstancedMesh(g, makeMaterial('far'), SCORCH_CAPACITY)
-    this.beyond.instanceMatrix = this.mesh.instanceMatrix
+    this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
   }
 
   /** A scorch at `at`, lying on unit `normal`, `size` m across, lasting `life` s, glowing `glow`. */
   emit(at: T.Vector3, normal: T.Vector3, size: number, life: number, glow: T.Color, darkness: number, seed: number): void {
     if (this.limit <= 0 || !(life > 0)) return
-    const i = this.next % Math.min(this.limit, SCORCH_CAPACITY); this.next = i + 1
+    const cap = Math.min(this.limit, SCORCH_CAPACITY)
+    const i = this.next % cap; this.next = i + 1
+    if (i + 1 > this.used) this.used = i + 1
+    const liveCount = Math.min(this.used, cap)
+    this.mesh.count = liveCount; this.beyond.count = liveCount
     this.place.position.copy(at).addScaledVector(normal, 0.04)
     this.place.quaternion.setFromUnitVectors(UP, normal).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
     this.place.scale.setScalar(size); this.place.updateMatrix()
@@ -92,14 +106,15 @@ export class ScorchMarks {
 
   /** Carry the marks across a world seam. */
   shift(dx: number, dz: number): void {
+    if (this.used === 0) return
     const m = new T.Matrix4()
-    for (let i = 0; i < SCORCH_CAPACITY; i++) {
+    for (let i = 0; i < this.used; i++) {
       this.mesh.getMatrixAt(i, m)
       m.elements[12] += dx; m.elements[14] += dz
       this.mesh.setMatrixAt(i, m)
     }
     this.mesh.instanceMatrix.clearUpdateRanges()
-    this.mesh.instanceMatrix.addUpdateRange(0, this.mesh.instanceMatrix.array.length)
+    this.mesh.instanceMatrix.addUpdateRange(0, this.used * 16)
     this.mesh.instanceMatrix.needsUpdate = true
   }
 

@@ -450,31 +450,34 @@ export class AlienSkyMesh extends Mesh {
         const visibility = smoothstep(-0.015, 0.08, skyY).mul(mix(1, 0.24, smoothstep(-0.1, 0.35, sunDir.y)))
         for (const slot of this.bodies) {
           const disk = slot.disk as N
-          const along = dot(direction, disk.xyz)
-          const tangent = direction.sub(disk.xyz.mul(along))
-          const distance = length(tangent)
-          const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
-          const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
-          If(disk.w.greaterThan(0).and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
-            const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
-            const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
-            // Two scales of a continuous 3D field break up the coastlines and lunar basins.
-            const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
-            const coarse = field(n.mul(4.2))
-            const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7)))
-            const terrain = coarse.add(fine.mul(0.34))
-            const color = slot.color as N
-            const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), smoothstep(-0.8, 0.44, terrain)).mul(fine.mul(0.06).add(1))
-            const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
-            const globe = mix(vec3(0.035, 0.17, 0.34), land, smoothstep(-0.1, 0.12, terrain))
-            const clouds = smoothstep(0.58, 1.42, fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)))
-            const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
-            const lit = max(dot(n, slot.light), 0)
-            const rim = pow(float(1).sub(clamp(dot(n, direction.negate()), 0, 1)), 3).mul(lit).mul(color.w)
-            const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
-            // Air remains in front of the opaque globe. Background stars disappear even on its night side.
-            const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
-            texColor.assign(mix(texColor, throughAir, limb.mul(open)))
+          // Uniform guard skips unused moon slots (dot, length, dFdx/dFdy, smoothstep) on every sky pixel.
+          If(disk.w.greaterThan(0), () => {
+            const along = dot(direction, disk.xyz)
+            const tangent = direction.sub(disk.xyz.mul(along))
+            const distance = length(tangent)
+            const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
+            const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
+            If(along.greaterThan(0).and(limb.greaterThan(0)), () => {
+              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
+              const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
+              // Two scales of a continuous 3D field break up the coastlines and lunar basins.
+              const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
+              const coarse = field(n.mul(4.2))
+              const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7)))
+              const terrain = coarse.add(fine.mul(0.34))
+              const color = slot.color as N
+              const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), smoothstep(-0.8, 0.44, terrain)).mul(fine.mul(0.06).add(1))
+              const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
+              const globe = mix(vec3(0.035, 0.17, 0.34), land, smoothstep(-0.1, 0.12, terrain))
+              const clouds = smoothstep(0.58, 1.42, fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)))
+              const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
+              const lit = max(dot(n, slot.light), 0)
+              const rim = pow(float(1).sub(clamp(dot(n, direction.negate()), 0, 1)), 3).mul(lit).mul(color.w)
+              const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
+              // Air remains in front of the opaque globe. Background stars disappear even on its night side.
+              const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
+              texColor.assign(mix(texColor, throughAir, limb.mul(open)))
+            })
           })
         }
       })
@@ -607,42 +610,45 @@ export class AlienSkyMesh extends Mesh {
 
       const coverage = this.cloudCoverage as N
       const elevationU = this.cloudElevation as N
-      // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
-      const shell = cloudShellNode(direction)
-      If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
-        const field = skyCloudField(direction, { coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU, speed: this.cloudSpeed, offset: this.cloudOffset }, shell)
-        const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
+      // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
+      If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+        // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
+        const shell = cloudShellNode(direction)
+        If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
+          const field = skyCloudField(direction, { coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU, speed: this.cloudSpeed, offset: this.cloudOffset }, shell)
+          const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
 
-        // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
-        const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
-        // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
-        const rawSun = vSunE.mul(Fex).mul(0.22).mul(0.04) as N
-        const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
-        const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
-        const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
-        const sunColor = mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)).toVar() as N
-        const skyAmbient = graded.add(night)
+          // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
+          const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
+          // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
+          const rawSun = vSunE.mul(Fex).mul(0.22).mul(0.04) as N
+          const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
+          const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
+          const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
+          const sunColor = mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)).toVar() as N
+          const skyAmbient = graded.add(night)
 
-        const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
-        const beer = exp(depth.mul(-4.0)).toVar() as N
-        const powder = sub(1.0, beer.mul(beer))
-        const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
-        const silver = float(0.51).div(pow(sub(1.49, cosTheta.mul(1.4)), 1.5)).clamp(0.0, 3.0)
-        const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
+          const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
+          const beer = exp(depth.mul(-4.0)).toVar() as N
+          const powder = sub(1.0, beer.mul(beer))
+          const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
+          const silver = float(0.51).div(pow(sub(1.49, cosTheta.mul(1.4)), 1.5)).clamp(0.0, 3.0)
+          const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
 
-        const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
-        const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
-        const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
-        const moonCos = dot(direction, moonDir)
-        const moonSilver = float(0.45).div(pow(sub(1.45, moonCos.mul(1.35)).max(0.05), 1.5)).clamp(0.0, 2.5)
-        const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
-        const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
-        const cloudColor = mix(dayCloud, nightCloud, nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)))
+          const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
+          const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
+          const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
+          const moonCos = dot(direction, moonDir)
+          const moonSilver = float(0.45).div(pow(sub(1.45, moonCos.mul(1.35)).max(0.05), 1.5)).clamp(0.0, 2.5)
+          const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
+          const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
+          const cloudColor = mix(dayCloud, nightCloud, nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)))
 
-        const alpha = field.opacity
-        texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
-        const cloudAerial = mix(texColor, cloudColor, Fex)
-        texColor.assign(mix(texColor, cloudAerial, alpha))
+          const alpha = field.opacity
+          texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
+          const cloudAerial = mix(texColor, cloudColor, Fex)
+          texColor.assign(mix(texColor, cloudAerial, alpha))
+        })
       })
 
       // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
@@ -657,20 +663,25 @@ export class AlienSkyMesh extends Mesh {
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
-      const pathToAir = this.underwaterShaftState.x.sub(cameraPosition.y).max(0).div(direction.y.max(1e-5))
-      const transmission = exp(pathToAir.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y))
+      // Guard underwater path/transmission/scatter behind medium > 0 so dry-air sky pixels skip exp().
+      const outColor = max(texColor, vec3(0.0)).toVar() as N
       const medium = mediumHere(this.underwaterMix)
-      const shafts = float(0).toVar()
-      If(medium.greaterThan(0).and(this.underwaterShaftState.y.greaterThan(0)), () => {
-        const level = this.underwaterShaftState.x
-        const reach = float(SHAFT_REACH).toVar()
-        If(direction.y.greaterThan(0), () => {
-          reach.assign(level.sub(cameraPosition.y).max(0).div(direction.y).min(SHAFT_REACH))
+      If(medium.greaterThan(0.001), () => {
+        const pathToAir = this.underwaterShaftState.x.sub(cameraPosition.y).max(0).div(direction.y.max(1e-5))
+        const transmission = exp(pathToAir.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y))
+        const shafts = float(0).toVar()
+        If(this.underwaterShaftState.y.greaterThan(0), () => {
+          const level = this.underwaterShaftState.x
+          const reach = float(SHAFT_REACH).toVar()
+          If(direction.y.greaterThan(0), () => {
+            reach.assign(level.sub(cameraPosition.y).max(0).div(direction.y).min(SHAFT_REACH))
+          })
+          shafts.assign(underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y))
         })
-        shafts.assign(underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y))
+        const water = scatteredWater(this.underwaterTint, shafts)
+        outColor.assign(mix(outColor, water, medium.mul(float(1).sub(transmission))))
       })
-      const water = scatteredWater(this.underwaterTint, shafts)
-      return vec4(mix(max(texColor, vec3(0.0)), water, medium.mul(float(1).sub(transmission))), 1.0)
+      return vec4(outColor, 1.0)
     })()
 
     material.side = BackSide
