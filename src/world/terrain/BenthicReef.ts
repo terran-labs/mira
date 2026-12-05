@@ -561,33 +561,39 @@ export class BenthicReef implements System {
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (!this.clusters && this.bending.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
-    for (const c of this.clusters?.candidates(p.x, p.z) ?? []) {
-      const h = p.y - c.y
-      if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
-      const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
-      const reach = 8 + 5 * c.girth
-      if (dx * dx + dz * dz > reach * reach) continue
-      const tube = c.kind === REEF_KIND.tubeCoral
-      const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
-      let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
-      if (tube) {
-        for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
-          if (h > stem.top[1] * c.scale + 1) continue
-          const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
-          const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
-          const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
-          force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
-            dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
-          if (force) break
+    const p = body.translation()
+    // Reefs grow strictly underwater below builtSea: skip linvel + spatial lookup when driving on dry land.
+    const aboveReef = p.y > this.builtSea + 5
+    if (aboveReef && this.bending.size === 0) return
+    if (!aboveReef && this.clusters) {
+      const v = body.linvel(), size = this.sampler.data.size
+      for (const c of this.clusters.candidates(p.x, p.z)) {
+        const h = p.y - c.y
+        if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
+        const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
+        const reach = 8 + 5 * c.girth
+        if (dx * dx + dz * dz > reach * reach) continue
+        const tube = c.kind === REEF_KIND.tubeCoral
+        const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
+        let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
+        if (tube) {
+          for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
+            if (h > stem.top[1] * c.scale + 1) continue
+            const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
+            const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
+            const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
+            force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
+              dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
+            if (force) break
+          }
         }
+        if (!force) continue
+        applyContact(body, force)
+        const lean = this.bending.get(c) ?? newLean()
+        lean.vx += force.bendX
+        lean.vz += force.bendZ
+        this.bending.set(c, lean)
       }
-      if (!force) continue
-      applyContact(body, force)
-      const lean = this.bending.get(c) ?? newLean()
-      lean.vx += force.bendX
-      lean.vz += force.bendZ
-      this.bending.set(c, lean)
     }
     for (const [c, lean] of this.bending) {
       const moving = recover(lean, dt, 16, 4, 0.18)
