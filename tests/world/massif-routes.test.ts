@@ -4,9 +4,16 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain, SPAWN_FLAT_RADIUS } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 
-it.each(PLANETS)('$id has a continuous climb from the deck to an open summit overlook', recipe => {
+// On the smallest Archipelago tile a descending stream crosses the foot road.
+const archipelago = PLANETS.find(recipe => recipe.id === 'archipelago')!
+const cases = [
+  ...PLANETS.map(recipe => ({ recipe, seed: 417, size: undefined })),
+  { recipe: archipelago, seed: 19, size: 1024 },
+]
+
+it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open summit overlook', ({ recipe, seed, size }) => {
   const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1 }
-  const terrain = generateTerrain(417, settings)
+  const terrain = generateTerrain(seed, settings, { size })
   console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))
   const sampler = new HeightSampler(terrain)
   expect(terrain.heights.every(Number.isFinite)).toBe(true)
