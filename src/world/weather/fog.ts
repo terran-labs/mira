@@ -339,10 +339,19 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
   const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
-  const tauRGB = vec3(tau, tau, tau).add((weights as N).mul(tauA)) as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
-  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels.
-  const tHaze = exp(tauRGB.negate())
+  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels,
+  // and compute a single scalar exp() when aerial scattering is inactive.
+  const tHaze = Fn(() => {
+    const out = vec3(1).toVar() as N
+    If((aerialDensity as N).greaterThan(1e-7), () => {
+      out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+    }).Else(() => {
+      const s = exp(tau.negate())
+      out.assign(vec3(s, s, s))
+    })
+    return out
+  })() as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
     const tb = (tauBank as N).toVar() as N

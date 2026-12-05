@@ -220,10 +220,11 @@ export class Jet extends Vehicle {
   private gearHasContact():boolean {
     let touching=false
     this.game.world.contactPairsWith(this.gearCollider,other=>{
+      if(touching)return
       this.game.world.contactPair(this.gearCollider,other,manifold=>{
-        if(Math.abs(manifold.normal().y)<.5)return
+        if(touching||Math.abs(manifold.normal().y)<.5)return
         for(let i=0;i<manifold.numSolverContacts();i++){
-          if(manifold.solverContactDist(i)<=.02)touching=true
+          if(manifold.solverContactDist(i)<=.02){touching=true;break}
         }
       })
     })
@@ -330,13 +331,14 @@ export class Jet extends Vehicle {
     // Keep a newly spawned or just-landed jet planted, including before contact data is ready.
     if(p.y-this.terrain.heightAt(p.x,p.z)<=2.6*this.size)return
     let grounded=false
-    for(let i=0;i<this.body.numColliders();i++){
+    for(let i=0;i<this.body.numColliders()&&!grounded;i++){
       const collider=this.body.collider(i)
       this.game.world.contactPairsWith(collider,other=>{
+        if(grounded)return
         this.game.world.contactPair(collider,other,manifold=>{
-          if(Math.abs(manifold.normal().y)<.5)return
+          if(grounded||Math.abs(manifold.normal().y)<.5)return
           for(let j=0;j<manifold.numSolverContacts();j++){
-            if(manifold.solverContactDist(j)<=.02)grounded=true
+            if(manifold.solverContactDist(j)<=.02){grounded=true;break}
           }
         })
       })

@@ -711,10 +711,12 @@ export class MiraBuggy extends Vehicle {
       const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
       const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
       // Front minus rear: they add when opposed and cancel when the rear steers with the front.
-      const sum = Math.abs(Math.tan(this.steer[0]) - Math.tan(this.steer[2]))
+      const tanF = Math.tan(this.steer[0]), tanR = Math.tan(this.steer[2])
+      const sum = Math.abs(tanF - tanR)
       if (sum > cap) {
         const f = cap / sum
-        for (let w = 0; w < 4; w++) this.steer[w] = Math.atan(Math.tan(this.steer[w]) * f)
+        this.steer[0] = this.steer[1] = Math.atan(tanF * f)
+        this.steer[2] = this.steer[3] = Math.atan(tanR * f)
       }
       // Counter-steer assist (buggy.steerFollow). The limit above is measured from the body, so
       // once the body has slid further than that from its direction of travel no steering
@@ -875,10 +877,12 @@ export class MiraBuggy extends Vehicle {
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
     // Suspension, VB 336-344: skipped while inverted, shocks at 0.8.
-    for (let i = 0; i < 4; i++) {
-      if (this.hitDistance[i] === -1 || this.isInverted) continue
-      const f = this.suspensionForce(i, mass, nextGen)
-      ub.addForceAtPosition(this.v2.copy(this.up).multiplyScalar(f), this.worldOrigins[i])
+    if (!this.isInverted) {
+      for (let i = 0; i < 4; i++) {
+        if (this.hitDistance[i] === -1) continue
+        const f = this.suspensionForce(i, mass, nextGen)
+        ub.addForceAtPosition(this.v2.copy(this.up).multiplyScalar(f), this.worldOrigins[i])
+      }
     }
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, q)
@@ -959,13 +963,16 @@ export class MiraBuggy extends Vehicle {
    */
   private feelBlow(lv: RAPIER.Vector, pos: THREE.Vector3, dt: number, kinematic: boolean): void {
     this.blowWait = Math.max(0, this.blowWait - dt)
-    const dv = this.v1.set(lv.x - this.blowLast.x, lv.y - this.blowLast.y, lv.z - this.blowLast.z)
-    const felt = dv.length()
     // A fast Zorb morph lifting or lowering the car on its ball is not a blow (zorb.ts `carry`).
-    if (this.blowValid && !kinematic && !this.zorb.carried && felt > BLOW_MIN && this.blowWait === 0 && this.skin?.fieldHit) {
-      // The body was pushed along dv, so the blow landed on the side facing against it.
-      this.skin.fieldHit(this.v2.copy(pos).addScaledVector(dv, -1.2 / felt), THREE.MathUtils.clamp(felt / BLOW_FULL, 0.2, 1.2))
-      this.blowWait = BLOW_GAP
+    if (this.blowValid && !kinematic && !this.zorb.carried && this.blowWait === 0 && this.skin?.fieldHit) {
+      const dv = this.v1.set(lv.x - this.blowLast.x, lv.y - this.blowLast.y, lv.z - this.blowLast.z)
+      const feltSq = dv.lengthSq()
+      if (feltSq > BLOW_MIN * BLOW_MIN) {
+        const felt = Math.sqrt(feltSq)
+        // The body was pushed along dv, so the blow landed on the side facing against it.
+        this.skin.fieldHit(this.v2.copy(pos).addScaledVector(dv, -1.2 / felt), THREE.MathUtils.clamp(felt / BLOW_FULL, 0.2, 1.2))
+        this.blowWait = BLOW_GAP
+      }
     }
     this.blowLast.set(lv.x, lv.y, lv.z)
     this.blowValid = !kinematic
@@ -1307,13 +1314,18 @@ export class MiraBuggy extends Vehicle {
    * up. A contact on the roof side of an upright buggy (another vehicle ramming or landing on
    * it) would otherwise switch the suspension and tyres off until a ground contact cleared it.
    */
+  private bodyColliders?: readonly RAPIER.Collider[]
   private selfRight(dt: number, speedSq: number): void {
+    // Upright buggies (up.y >= 0 and not inverted) can neither set nor clear isInverted; skip all 3 Rapier contact queries.
+    if (!this.isInverted && this.up.y >= 0) return
     const world = this.game.world
     const n = this.v1
     const w = this.body.angvel()
     const angSq = w.x * w.x + w.y * w.y + w.z * w.z
     const rightSpeed = buggySelfRightSpeed.value, rightSpin = buggySelfRightSpin.value
-    for (const collider of [this.hull, this.roof, this.skid]) {
+    const colliders = this.bodyColliders ?? (this.bodyColliders = [this.hull, this.roof, this.skid])
+    for (let ci = 0; ci < colliders.length; ci++) {
+      const collider = colliders[ci]
       world.contactPairsWith(collider, (other) => {
         world.contactPair(collider, other, (manifold, flipped) => {
           let count = 0
