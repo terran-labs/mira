@@ -178,8 +178,8 @@ describe('the veil\'s progress', () => {
     expect(body).toMatch(/else w\.textContent = numbers;/)
   })
 
-  it('centers the portrait loading dot (--sun-y: 50%) and tightens progress bar spacing', () => {
-    expect(html).toContain('@media (max-aspect-ratio: 3/4) { :root { --sun-y: 50%; } }')
+  it('centers the loading dot on every viewport and tightens progress bar spacing', () => {
+    expect(html).toContain(':root { --sun-x: 50%; --sun-y: 50%;')
     expect(html).toContain('.boot-bytes')
     expect(html).toContain('top: calc(var(--boot-under) + 2.95em);')
   })
