@@ -36,6 +36,7 @@ import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import type { CloudSky } from '../fx/post/cloudLook'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
@@ -143,6 +144,7 @@ class QualitySunShadow extends CSMShadowNode {
 
   /** Frames this shadow has been asked to update, for ?shadowUpdate=2. */
   private updates = 0
+  stabilizeSun = false
   override updateBefore(frame: THREE.NodeFrame) {
     if (!this.enabled.value) return
     // ?shadowUpdate=once or =2 (core/flashSwitches.ts): which frames draw the cascades' maps.
@@ -151,7 +153,18 @@ class QualitySunShadow extends CSMShadowNode {
     const n = this.updates++
     const redraw = flashSwitches.shadowOnce ? n === 0 : flashSwitches.shadowEvery2 ? n % 2 === 0 : true
     for (const cascade of this.lights) if (cascade.shadow) cascade.shadow.autoUpdate = redraw
-    return super.updateBefore(frame)
+    if (!this.stabilizeSun) return super.updateBefore(frame)
+    // CSM reads local positions synchronously. Only its placeholder lights
+    // receive new world matrices here. Direct lighting keeps its true bearing.
+    const light = this.light as THREE.DirectionalLight
+    const p = light.position, target = light.target.position
+    const y = p.y
+    try {
+      p.y = target.y + casterHeight(y - target.y, Math.hypot(p.x - target.x, p.z - target.z), shadowFloor.value)
+      return super.updateBefore(frame)
+    } finally {
+      p.y = y
+    }
   }
 }
 
@@ -747,14 +760,28 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         const sh = l.shadow
         if (!sh) continue
         const texel = (sh.camera.right - sh.camera.left) / sh.mapSize.width
-        sh.normalBias = Math.max(0.02, texel * 1.5)
+        sh.normalBias = cascadeNormalBias(texel, 0)
       }
     }
-    const horizonFade = Math.max(smoothstep(-0.04, 0.02, sun[1]), moon * brightest)
+    const stabilize = lowSunShadow.value && moon <= 0
+    const restoreBias = csm?.stabilizeSun && !stabilize
+    if (csm) csm.stabilizeSun = stabilize
+    const horizonFade = Math.max(lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1]), moon * brightest)
+    const grazing = stabilize ? 1 - smoothstep(0, Math.sin(THREE.MathUtils.degToRad(shadowFloor.value * 2)), sun[1]) : 0
     light.shadow.radius = shadowSoftness.value
     light.shadow.intensity = shadowStrength.value * horizonFade
     if (csm) for (const l of csm.lights) {
       if (!l.shadow) continue
+      const camera = l.shadow.camera
+      const width = camera.right - camera.left
+      if ((stabilize || restoreBias) && csmAspect !== 0) {
+        l.shadow.normalBias = cascadeNormalBias(width / l.shadow.mapSize.width, grazing)
+        const far = cascadeFar(light.shadow.camera.far, width, csm.lightMargin, grazing)
+        if (camera.far !== far) {
+          camera.far = far
+          camera.updateProjectionMatrix()
+        }
+      }
       l.shadow.radius = shadowSoftness.value
       l.shadow.intensity = shadowStrength.value * horizonFade
     }
