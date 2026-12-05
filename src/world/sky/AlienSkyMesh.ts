@@ -56,15 +56,21 @@ const noise = (p: N): N => {
 }
 // Per octave drift makes clouds billow instead of scrolling as a rigid stamp.
 const fbm = (position: N, drift: N): N => {
-  const p = vec2(position).toVar() as N
-  const result = float(0.0).toVar() as N
-  let amplitude = 1.0
-  for (let o = 0; o < 4; o++) {
-    result.addAssign(noise(p).mul(amplitude))
-    amplitude *= 0.5
-    p.assign(p.mul(2.0).add(drift))
-  }
+  let p: N = vec2(position)
+  let result: N = noise(p)
+  p = p.mul(2.0).add(drift)
+  result = result.add(noise(p).mul(0.5))
+  p = p.mul(2.0).add(drift)
+  result = result.add(noise(p).mul(0.25))
+  p = p.mul(2.0).add(drift)
+  result = result.add(noise(p).mul(0.125))
   return result
+}
+
+const hash3 = (q: N): N => {
+  const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
+  p.addAssign(dot(p, p.yxz.add(33.33)))
+  return fract(p.xxy.add(p.yxx).mul(p.zyx))
 }
 
 
@@ -347,6 +353,103 @@ export class AlienSkyMesh extends Mesh {
       return position
     })()
 
+    // Hoist uniform-only comet and meteor trajectory kinematics from ~1M sky fragments to the
+    // 24 skybox vertices (all inputs depend solely on time, sunDir, and uniform frequencies).
+    const cometFreqV = clamp(this.cometFrequency as N, 0.0, 1.0)
+    const cometStrV = this.cometStrength as N
+    const starsV = this.starBrightness as N
+    const meteorStrV = this.meteorStrength as N
+    const buildCometVertex = (part: 'head' | 'tail') => Fn(() => {
+      const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
+      If(starsV.greaterThan(0.0).and(cometFreqV.greaterThan(0.0)).and(cometStrV.greaterThan(0.0)), () => {
+        const cCycle = time.div(COMET_CYCLE_SECONDS)
+        const cSlot = floor(cCycle)
+        const cU = fract(cCycle)
+        const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
+        const cForce = smoothstep(0.96, 1.0, cometFreqV)
+        const cTrigger = max(float(1.0).sub(smoothstep(cometFreqV.sub(0.01), cometFreqV.add(0.01), cHash)), cForce)
+          .mul(smoothstep(0.0, 0.015, cometFreqV))
+        const cSlotEnv = smoothstep(0.0, 0.14, cU).mul(float(1.0).sub(smoothstep(0.84, 1.0, cU)))
+        const cGate = cTrigger.mul(max(cSlotEnv, cForce))
+        If(cGate.greaterThan(0.001), () => {
+          const cH = hash3(vec3(cSlot.add(31.0), float(5.3), float(17.9)))
+          const cProgress = mix(cU, fract(cU.add(0.35)), cForce)
+          const cAz = cH.y.mul(6.2831853)
+          const cEl = mix(0.28, 0.72, cH.z)
+          const baseDir = normalize(vec3(cos(cAz), cEl, sin(cAz)))
+          const cSide = normalize(cross(vec3(0.0, 1.0, 0.0), baseDir))
+          const cUp = normalize(cross(baseDir, cSide))
+          const driftAng = mix(-0.7, 0.7, fract(cH.y.mul(7.13).add(cH.z)))
+          const driftTan = normalize(cSide.mul(cos(driftAng)).add(cUp.mul(sin(driftAng))))
+          const headDir = normalize(baseDir.add(driftTan.mul(cProgress.sub(0.5).mul(0.22))))
+          if (part === 'head') {
+            out.assign(vec4(headDir, cGate))
+          } else {
+            const antiSun = normalize(sunDir.negate().mul(0.75).sub(driftTan.mul(0.25)).add(vec3(0.0013, 0.0021, 0.0017)))
+            const tailAxis = normalize(antiSun.sub(headDir.mul(dot(antiSun, headDir))).add(vec3(0.0007, 0.0011, 0.0009)))
+            const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
+            out.assign(vec4(tailAxis, tailLen))
+          }
+        })
+      })
+      return out
+    })()
+    const vCometHead = buildCometVertex('head').toVarying('vCometHead') as N
+    const vCometTail = buildCometVertex('tail').toVarying('vCometTail') as N
+
+    const buildMeteorVertex = (lane: number, part: 'head' | 'tan' | 'pack') => Fn(() => {
+      const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
+      If(meteorStrV.greaterThan(0.0), () => {
+        const period = float(lane === 0 ? 7.2 : 10.3)
+        const cycle = time.add(float(lane * 3.15)).div(period)
+        const slot = floor(cycle)
+        const frac = fract(cycle)
+        const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
+        const chance = smoothstep(0.81, 0.91, hB.x)
+        If(chance.greaterThan(0.001), () => {
+          const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
+          const startDelay = mix(0.0, 0.24, hC.z)
+          const span = mix(0.18, 0.44, hB.y)
+          const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
+          const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
+          const active = env.mul(chance)
+          If(active.greaterThan(0.001), () => {
+            if (part === 'pack') {
+              const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
+              const invSizeSq = float(1.0).div(sizeScale.mul(sizeScale))
+              out.assign(vec4(invSizeSq, mix(0.28, 0.65, hC.x).mul(active), mix(0.12, 0.36, hC.y).mul(active), hB.z))
+            } else {
+              const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
+              const sy = mix(0.28, 0.86, hA.x)
+              const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
+              const phi = hA.y.mul(6.283185)
+              const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
+              const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
+              const downTan = normalize(cross(startDir, rightXZ))
+              const tilt = hA.z.sub(0.5).mul(2.2)
+              const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
+              if (part === 'head') {
+                const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
+                const arcDist = mix(0.14, 0.42, hB.z)
+                const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
+                out.assign(vec4(headDir, active))
+              } else {
+                const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
+                const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
+                out.assign(vec4(tanDir, tailLen))
+              }
+            }
+          })
+        })
+      })
+      return out
+    })()
+    const vMeteors = [0, 1].map((lane) => ({
+      head: buildMeteorVertex(lane, 'head').toVarying(`vMeteorHead${lane}`) as N,
+      tan: buildMeteorVertex(lane, 'tan').toVarying(`vMeteorTan${lane}`) as N,
+      pack: buildMeteorVertex(lane, 'pack').toVarying(`vMeteorPack${lane}`) as N,
+    }))
+
     const colorNode = Fn(() => {
       const sunAngularDiameterCos = float(0.9999566769464484)
 
@@ -449,11 +552,6 @@ export class AlienSkyMesh extends Mesh {
 
       // Stars: one candidate per cell of a 3D grid over the view direction. Sinless hash so
       // every GPU agrees; the cell jitter hides the grid. Extinction dims them at the horizon.
-      const hash3 = (q: N): N => {
-        const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
-        p.addAssign(dot(p, p.yxz.add(33.33)))
-        return fract(p.xxy.add(p.yxx).mul(p.zyx))
-      }
       const stars = this.starBrightness as N
       // Uniform guard: skip star-cell screen derivatives and hash math completely during bright daylight.
       const field = this.starFieldGain as N
@@ -562,102 +660,50 @@ export class AlienSkyMesh extends Mesh {
         })
       })
 
-      // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail).
-      const cometFreq = clamp(this.cometFrequency as N, 0.0, 1.0)
+      // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics hoisted to vertex varyings.
       const cometStr = this.cometStrength as N
-      If(skyNeed.and(stars.greaterThan(0.0)).and(cometFreq.greaterThan(0.0)).and(cometStr.greaterThan(0.0)).and(skyY.greaterThan(0.03)), () => {
-        const cCycle = time.div(COMET_CYCLE_SECONDS)
-        const cSlot = floor(cCycle)
-        const cU = fract(cCycle)
-        const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
-        const cForce = smoothstep(0.96, 1.0, cometFreq)
-        const cTrigger = max(float(1.0).sub(smoothstep(cometFreq.sub(0.01), cometFreq.add(0.01), cHash)), cForce)
-          .mul(smoothstep(0.0, 0.015, cometFreq))
-        const cSlotEnv = smoothstep(0.0, 0.14, cU).mul(float(1.0).sub(smoothstep(0.84, 1.0, cU)))
-        const cGate = cTrigger.mul(max(cSlotEnv, cForce))
-        If(cGate.greaterThan(0.001), () => {
-          const cH = hash3(vec3(cSlot.add(31.0), float(5.3), float(17.9)))
-          const cProgress = mix(cU, fract(cU.add(0.35)), cForce)
-          const cAz = cH.y.mul(6.2831853)
-          const cEl = mix(0.28, 0.72, cH.z)
-          const baseDir = normalize(vec3(cos(cAz), cEl, sin(cAz)))
-          const cSide = normalize(cross(vec3(0.0, 1.0, 0.0), baseDir))
-          const cUp = normalize(cross(baseDir, cSide))
-          const driftAng = mix(-0.7, 0.7, fract(cH.y.mul(7.13).add(cH.z)))
-          const driftTan = normalize(cSide.mul(cos(driftAng)).add(cUp.mul(sin(driftAng))))
-          const headDir = normalize(baseDir.add(driftTan.mul(cProgress.sub(0.5).mul(0.22))))
-          const antiSun = normalize(sunDir.negate().mul(0.75).sub(driftTan.mul(0.25)).add(vec3(0.0013, 0.0021, 0.0017)))
-          const tailAxis = normalize(antiSun.sub(headDir.mul(dot(antiSun, headDir))).add(vec3(0.0007, 0.0011, 0.0009)))
-          const rel = direction.sub(headDir)
-          const relSq = dot(rel, rel).toVar()
-          // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
-          If(relSq.lessThan(0.08), () => {
-            const along = dot(rel, tailAxis)
-            const perpSq = max(relSq.sub(along.mul(along)), 0.0)
-            const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
-            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
-            const coma = exp(relSq.mul(-24000.0)).mul(0.55)
-            const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
-            const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
-            const tailMask = smoothstep(-0.002, 0.006, along)
-              .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
-              .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
-            const comaTint = vec3(0.95, 0.97, 1.0)
-            const ionTint = vec3(0.62, 0.86, 1.0)
-            const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
-            texColor.addAssign(cometGlow.mul(cGate).mul(cometStr).mul(stars).mul(Fex))
-          })
+      If(skyNeed.and(vCometHead.w.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
+        const rel = direction.sub(vCometHead.xyz)
+        const relSq = dot(rel, rel).toVar()
+        // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
+        If(relSq.lessThan(0.08), () => {
+          const along = dot(rel, vCometTail.xyz)
+          const perpSq = max(relSq.sub(along.mul(along)), 0.0)
+          const tailLen = vCometTail.w
+          const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
+          const coma = exp(relSq.mul(-24000.0)).mul(0.55)
+          const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
+          const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
+          const tailMask = smoothstep(-0.002, 0.006, along)
+            .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
+            .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
+          const comaTint = vec3(0.95, 0.97, 1.0)
+          const ionTint = vec3(0.62, 0.86, 1.0)
+          const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
+          texColor.addAssign(cometGlow.mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
         })
       })
 
-      // Periodic deterministic shooting stars with randomized duration, speed, and size.
+      // Periodic deterministic shooting stars; kinematics hoisted to vertex varyings (24 skybox vertices vs ~1M px).
       const meteorStr = this.meteorStrength as N
       If(skyNeed.and(meteorStr.greaterThan(0.0)).and(skyY.greaterThan(0.05)), () => {
-        for (let lane = 0; lane < 2; lane++) {
-          const period = float(lane === 0 ? 7.2 : 10.3)
-          const cycle = time.add(float(lane * 3.15)).div(period)
-          const slot = floor(cycle)
-          const frac = fract(cycle)
-          const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
-          const chance = smoothstep(0.81, 0.91, hB.x)
-          If(chance.greaterThan(0.001), () => {
-            const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
-            const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
-            const startDelay = mix(0.0, 0.24, hC.z)
-            const span = mix(0.18, 0.44, hB.y)
-
-            const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
-            const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU))).toVar()
-            // Skip meteor trajectory trig and exp() on ~65% of the cycle while no streak is active.
-            If(env.greaterThan(0.001), () => {
-              const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
-              const sy = mix(0.28, 0.86, hA.x)
-              const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
-              const phi = hA.y.mul(6.283185)
-              const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
-              const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
-              const downTan = normalize(cross(startDir, rightXZ))
-              const tilt = hA.z.sub(0.5).mul(2.2)
-              const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
-              const arcDist = mix(0.14, 0.42, hB.z)
-              const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
-              const rel = direction.sub(headDir)
-              const relSq = dot(rel, rel).toVar()
-              // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
-              If(relSq.lessThan(0.012), () => {
-                const along = dot(rel, tanDir)
-                const perpSq = max(0.0, relSq.sub(along.mul(along)))
-                const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
-                const invSizeSq = float(1.0).div(sizeScale.mul(sizeScale))
-                const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
-                const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
-                const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
-                const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
-                const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
-                const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
-                const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
-                texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
-              })
+        for (const m of vMeteors) {
+          If(m.head.w.greaterThan(0.001), () => {
+            const rel = direction.sub(m.head.xyz)
+            const relSq = dot(rel, rel).toVar()
+            // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
+            If(relSq.lessThan(0.012), () => {
+              const along = dot(rel, m.tan.xyz)
+              const perpSq = max(0.0, relSq.sub(along.mul(along)))
+              const invSizeSq = m.pack.x
+              const tailLen = m.tan.w
+              const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+              const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+              const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
+              const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
+              const streakLum = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).mul(smoothstep(0.05, 0.12, direction.y))
+              const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
+              texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
             })
           })
         }
