@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { FireflyScare, SCARE_PUSH, fireflies, fireflyFlee } from '../../src/world/terrain/fireflies'
+import { FireflyScare, GLADE_SCARE_HEIGHT, SCARE_PUSH, fireflies, fireflyFlee } from '../../src/world/terrain/fireflies'
 
 const flat = () => 0
 const drive = (scare: FireflyScare, car: THREE.Object3D, speed: number, seconds: number) => {
@@ -14,6 +14,16 @@ const drive = (scare: FireflyScare, car: THREE.Object3D, speed: number, seconds:
 }
 
 describe('fireflies and vehicles', () => {
+  it('keeps overhead glade flies outside the influence of both vehicle scares', () => {
+    const { full, calm } = GLADE_SCARE_HEIGHT
+    const response = (height: number) => 1 - THREE.MathUtils.smoothstep(height, full, calm)
+    expect(response(0.7)).toBe(1)
+    expect(response(1.8)).toBeGreaterThan(0)
+    expect(response(1.8)).toBeLessThan(1)
+    expect(response(2.5)).toBe(0)
+    expect(response(5)).toBe(0)
+  })
+
   it('centres the scare on the vehicle and trails a weaker one behind it, never ahead', () => {
     const scare = new FireflyScare(), car = new THREE.Object3D()
     car.position.set(-20, 0.5, 3)

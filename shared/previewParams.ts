@@ -156,3 +156,8 @@ export const buggyCornerDownforce = defineParam({
   id: 'buggy.cornerDownforce', label: 'Downforce while steering (g)', group: 'Buggy', scope: 'world',
   default: 0, betaDefault: 0.2, min: 0, max: 1, step: 0.05,
 })
+
+export const fireflyGlades = defineParam<number>({
+  id: 'terrain.fireflyGlades', label: 'Firefly swarm glades', group: 'Terrain', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

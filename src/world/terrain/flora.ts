@@ -21,6 +21,7 @@
  * To add a planet, add a `Flora` to FLORA under its look (terrain.look). Layers are plain
  * data: a shape, a grid and a `grow` rule that reads the ground at a cell.
  */
+import { fireflyGlades } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 
 // ---------------------------------------------------------------------------------------
@@ -228,11 +229,18 @@ export function motes(): THREE.BufferGeometry {
  * not fireflies: they rise and cool instead of wandering and blinking (fireflies.ts reads
  * the mark from the plant's lean, which a point of light has no other use for).
  */
-function nightLife(chance: (c: Ground) => number, colours: number[], ember = false): LayerSpec {
+function nightLife(chance: (c: Ground) => number, colours: number[], ember = false, glades = false): LayerSpec {
   return {
     n: 80, spacing: 1.6, motes: true, geometry: motes(),
     grow(c, h, out) {
-      if (unit(h, 22) > chance(c)) return
+      const clustered = glades && fireflyGlades.value > 0
+      const density = chance(c)
+      if (clustered) {
+        const pocket = smooth(0.56, 0.66, c.region * 0.4 + c.patch * 0.6)
+        if (unit(h, 22) >= Math.min(0.8, density * 2.6) * pocket) return
+        const lift = unit(h, 11)
+        out.lz = 0.7 + 5.3 * lift * lift + 0.6 * unit(h, 13)
+      } else if (unit(h, 22) > density) return
       out.scale = 0.6 + 1.1 * unit(h, 2)
       out.lx = ember ? 1 : 0
       const rare = unit(h, 4) < 0.06
@@ -765,7 +773,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     // Fireflies along the rivers and pools, below the tree line.
     // Across the open meadow, thicker toward water. Only a share is lit at any moment.
-    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + 0.2 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a]),
+    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + 0.2 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a], false, true),
   ]
 }
 
@@ -916,7 +924,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     // A few fireflies inland, away from the salt.
     // Sea-green, with a rare gold one: the Alpine meadows keep gold for themselves.
-    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a]),
+    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a], false, true),
   ]
 }
 

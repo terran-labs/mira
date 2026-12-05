@@ -52,6 +52,7 @@ import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
 import { retire } from '../../core/retire'
+import { fireflyGlades } from '../../../shared/previewParams'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 export const groundCover = terrainGroundCover
@@ -862,6 +863,7 @@ export class GroundCover implements System {
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
   private plantedSeed = Number.NaN
+  private plantedGlades = Number.NaN
   private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
@@ -1042,6 +1044,7 @@ export class GroundCover implements System {
     this.plantedFlowers = terrainFlowers.value
     this.plantedNight = terrainNightLife.value
     this.plantedSeed = terrainFloraSeed.value
+    this.plantedGlades = fireflyGlades.value
   }
 
   /** The night life's meshes, so every warm-up draw includes their material. */
@@ -1061,6 +1064,7 @@ export class GroundCover implements System {
       || terrainFlowers.value !== this.plantedFlowers
       || terrainNightLife.value !== this.plantedNight
       || terrainFloraSeed.value !== this.plantedSeed
+      || fireflyGlades.value !== this.plantedGlades
   }
 
   update(dt = 1 / 60): void {
