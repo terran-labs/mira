@@ -57,8 +57,10 @@ const HULL = .95
 const CENTRE = 2
 /** Metres over which a strip rises from nothing at its live source. */
 const HEAD_FADE = 1.5
+const INV_HEAD_FADE = 1 / HEAD_FADE
 /** Metres over which a piece of soft trail fades in from where it began and out to where it ended. */
 const SOFT_END = 2.5
+const INV_SOFT_END = 1 / SOFT_END
 /**
  * A skip (src/vehicles/skip.ts) counts as touching down again, for its splash here and its sound
  * (src/audio), only when it lands: falling at least as fast as after a drop of this many metres
@@ -334,13 +336,14 @@ export class SpraySim {
       const dragWisp = Math.exp(-1.15 * dt)
       const dragWispY = Math.exp(-.85 * dt)
       const dragDrop = Math.exp(-.35 * dt)
+      const gMist = .55 * dt, gWisp = GRAVITY * .65 * dt, gDrop = GRAVITY * dt
       for (let i = 0; i < this.dropletCount;) {
         const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
         d[o + DAGE] += dt
         // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
         const drag = mist ? dragMist : wisp ? dragWisp : dragDrop
         d[o + DVX] *= drag; d[o + DVZ] *= drag
-        d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
+        d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? gMist : wisp ? gWisp : gDrop)
         d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
         const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
         if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
@@ -907,12 +910,12 @@ export class SpraySim {
     const fx = s.dirX, fz = s.dirZ, sx = -fz, sz = fx, P = this.cap.points, wet = Math.min(1, .5 + sub)
     const spacing = Math.max(.6, speed * 2.4 / (P - 2)), k = this.wakeStrength * wet, w = scale * this.wakeWidth
     const trailSpacing = Math.max(.6, speed * 2.4 * this.foamLife / (P - 2))
-    if (this.bowSwell) for (const side of [-1, 1]) {
+    if (this.bowSwell) for (let side = -1; side <= 1; side += 2) {
       const ax = x + fx * .4 + sx * side * HULL * 1.6, az = z + fz * .4 + sz * side * HULL * 1.6
-      this.point(s.slot * ARMS + (side < 0 ? 0 : 1), ax, y, az, (1 + speed * .03) * w, Math.min(1, speed / 8) * .3 * k, .7, 1, spacing, fresh, sx * side, sz * side, speed * .12)
+      this.point(s.slot * ARMS + (side < 0 ? 0 : 1), ax, y, az, (1 + speed * .03) * w, Math.min(1, speed * 0.125) * .3 * k, .7, 1, spacing, fresh, sx * side, sz * side, speed * .12)
     } else { this.armHeadActive[s.slot * ARMS] = 0; this.armHeadActive[s.slot * ARMS + 1] = 0 }
     if (!(this.trailStrength > 0)) { this.armHeadActive[s.slot * ARMS + CENTRE] = 0; return }
-    const strength = Math.min(1, .3 + speed / 8) * k * this.trailStrength
+    const strength = Math.min(1, .3 + speed * 0.125) * k * this.trailStrength
     this.point(s.slot * ARMS + CENTRE, x - fx * 1.4, y, z - fz * 1.4, HULL * (1.1 + Math.min(.6, speed * .03)) * w * this.foamWidth, strength, Math.max(1, Math.min(3, 30 / Math.max(1, speed))) * this.foamLife, .5 + Math.min(.6, speed * .03), trailSpacing, fresh)
   }
 
@@ -938,14 +941,16 @@ export class SpraySim {
     n = due(this.throttle * rawMist, dt, s.mist); s.mist = carried
     for (let i = 0; i < n; i++) {
       const a = this.random() * Math.PI * 2, r = beam * (cushion ? 1.2 + this.random() * .4 : this.random() * .6)
-      this.drop(x + Math.cos(a) * r - fx * (cushion ? 0 : 1.5), y + .2, z + Math.sin(a) * r - fz * (cushion ? 0 : 1.5), vx * .3 + Math.cos(a) * 1.2, .3 + this.random() * .6, vz * .3 + Math.sin(a) * 1.2, .5 + this.random() * .4, y, 1, scale)
+      const cx = Math.cos(a), cz = Math.sin(a)
+      this.drop(x + cx * r - fx * (cushion ? 0 : 1.5), y + .2, z + cz * r - fz * (cushion ? 0 : 1.5), vx * .3 + cx * 1.2, .3 + this.random() * .6, vz * .3 + cz * 1.2, .5 + this.random() * .4, y, 1, scale)
     }
     if (speed < .5 && !cushion) { this.off(s); return }
     if (!(this.trailStrength > 0)) { this.off(s); return }
     const w = scale * this.wakeWidth * this.foamWidth, spacing = Math.max(.6, speed * 2.4 * this.foamLife / (this.cap.points - 2)), life = this.foamLife
     const k2 = k * this.trailStrength
-    if (cushion) this.point(s.slot * ARMS + CENTRE, x, y, z, beam * 1.1 * Math.sqrt(near) * w, near * Math.min(1, .45 + speed / 10) * k2, Math.max(1.5, Math.min(4, 30 / Math.max(1, speed))) * life, .4 + Math.min(.5, speed * .02), spacing, fresh)
-    else this.point(s.slot * ARMS + CENTRE, x - fx * 2, y, z - fz * 2, (.8 + speed * .02) * w, near ** 1.5 * Math.min(1, speed / 15) * k2, Math.max(1, Math.min(2.5, 20 / Math.max(1, speed))) * life, .6, spacing, fresh)
+    const sqrtNear = Math.sqrt(near)
+    if (cushion) this.point(s.slot * ARMS + CENTRE, x, y, z, beam * 1.1 * sqrtNear * w, near * Math.min(1, .45 + speed * 0.1) * k2, Math.max(1.5, Math.min(4, 30 / Math.max(1, speed))) * life, .4 + Math.min(.5, speed * .02), spacing, fresh)
+    else this.point(s.slot * ARMS + CENTRE, x - fx * 2, y, z - fz * 2, (.8 + speed * .02) * w, near * sqrtNear * Math.min(1, speed * (1 / 15)) * k2, Math.max(1, Math.min(2.5, 20 / Math.max(1, speed))) * life, .6, spacing, fresh)
   }
 
   /** The world moved by a whole tile under the player: move everything with it. */
@@ -969,24 +974,25 @@ export class SpraySim {
     const d = this.droplets
     const maxC = c ? c.length >> 2 : Infinity
     const n = Math.min(this.dropletCount, a.length >> 2, b.length >> 2, maxC)
+    const invWispIn = 1 / .06, invWispAbove = 1 / .35
     for (let i = 0; i < n; i++) {
-      const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
+      const o = i * D, o4 = i * 4, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
       const ageFrac = Math.min(1, Math.max(0, age / life))
       let alpha: number
       if (mist) alpha = Math.sin(Math.PI * ageFrac) * .38
       else if (wisp) {
         const above = d[o + DY] - d[o + DFLOOR]
-        alpha = Math.min(1, age / .06) * (1 - ageFrac) ** 1.35 * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above / .35)) : 1)
+        alpha = Math.min(1, age * invWispIn) * (1 - ageFrac) ** 1.35 * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1)
       } else {
         // Fade in over the first few frames, out over the last 40 cm of the fall.
         const above = d[o + DY] - d[o + DFLOOR]
-        alpha = Math.min(1, age / .04) * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above / .4)) : 1) * Math.min(1, (life - age) / .2)
+        alpha = Math.min(1, age * 25) * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * 2.5)) : 1) * Math.min(1, (life - age) * 5)
       }
       const size = mist ? d[o + DSIZE] * (1 + ageFrac * .65) : wisp ? d[o + DSIZE] * (1 + ageFrac * .35) : d[o + DSIZE]
-      a[i * 4] = d[o + DX]; a[i * 4 + 1] = d[o + DY]; a[i * 4 + 2] = d[o + DZ]; a[i * 4 + 3] = size
-      b[i * 4] = d[o + DVX]; b[i * 4 + 1] = d[o + DVY]; b[i * 4 + 2] = d[o + DVZ]; b[i * 4 + 3] = mist ? alpha + 2 : wisp ? alpha + 4 : alpha
+      a[o4] = d[o + DX]; a[o4 + 1] = d[o + DY]; a[o4 + 2] = d[o + DZ]; a[o4 + 3] = size
+      b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]; b[o4 + 3] = mist ? alpha + 2 : wisp ? alpha + 4 : alpha
       if (c) {
-        c[i * 4] = d[o + DSEED]; c[i * 4 + 1] = ageFrac; c[i * 4 + 2] = kind; c[i * 4 + 3] = d[o + DSTRETCH]
+        c[o4] = d[o + DSEED]; c[o4 + 1] = ageFrac; c[o4 + 2] = kind; c[o4 + 3] = d[o + DSTRETCH]
       }
     }
     return n
@@ -997,6 +1003,7 @@ export class SpraySim {
    * (x, y, z, half width), sides (start side x, z, end side x, z) and look (alpha start, alpha
    * end, age start, age end). A ring has zero sides, its centre in start and radius in start.w.
    */
+  private nodeCache = new Float32Array(65 * 6)
   packSurface(a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array): number {
     const max = Math.min(a.length, b.length, side.length, look.length) >> 2
     const p = this.points, P = this.cap.points
@@ -1004,10 +1011,19 @@ export class SpraySim {
     for (let arm = 0; arm < this.armCount.length; arm++) {
       const count = this.armCount[arm], start = this.armStart[arm], head = this.armHeadActive[arm] === 1
       const total = count + (head ? 1 : 0)
+      if (total < 2) continue
       this.pieceEnds(arm, head)
+      if (this.nodeCache.length < total * 6) this.nodeCache = new Float32Array((P + 1) * 6)
+      for (let k = 0; k < total; k++) this.node(arm, k, this.nodeCache, k * 6)
+      const base = arm * P
+      const mark = this.armKind[arm] || (arm % ARMS === CENTRE ? 2 : 1)
       for (let k = 1; k < total && n < max; k++) {
-        if (k < count && p[(arm * P + (start + k) % P) * W + WLINK] === 0) continue
-        n = this.segment(arm, k - 1, k, total, n, a, b, side, look)
+        if (k < count) {
+          let idx = start + k
+          if (idx >= P) idx -= P
+          if (p[(base + idx) * W + WLINK] === 0) continue
+        }
+        n = this.segment(k - 1, k, total, mark, n, a, b, side, look)
       }
     }
     n = this.packRings(this.rings, this.ringCount, n, max, a, b, side, look)
@@ -1018,11 +1034,12 @@ export class SpraySim {
   /** Rings as foam instances: zero sides, centre and radius in a, style (0 hard, 1 soft, 2 ripplet) in b.w. */
   private packRings(r: Float32Array, count: number, n: number, max: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
     for (let i = 0; i < count && n < max; i++, n++) {
-      const o = i * R, t = r[o + RAGE] / r[o + RLIFE]
-      a[n * 4] = r[o + RX]; a[n * 4 + 1] = r[o + RY]; a[n * 4 + 2] = r[o + RZ]; a[n * 4 + 3] = r[o + RSIZE] * (.35 + .65 * (1 - (1 - t) ** 2))
-      b.fill(0, n * 4, n * 4 + 4); side.fill(0, n * 4, n * 4 + 4); b[n * 4 + 3] = r[o + RSOFT]
-      const alpha = r[o + RSTRENGTH] * Math.min(1, r[o + RAGE] / .08) * (1 - t) ** 1.5
-      look[n * 4] = alpha; look[n * 4 + 1] = alpha; look[n * 4 + 2] = r[o + RAGE]; look[n * 4 + 3] = t
+      const o = i * R, o4 = n * 4, t = r[o + RAGE] / r[o + RLIFE], om = Math.max(0, 1 - t)
+      a[o4] = r[o + RX]; a[o4 + 1] = r[o + RY]; a[o4 + 2] = r[o + RZ]; a[o4 + 3] = r[o + RSIZE] * (.35 + .65 * (1 - om * om))
+      b[o4] = 0; b[o4 + 1] = 0; b[o4 + 2] = 0; b[o4 + 3] = r[o + RSOFT]
+      side[o4] = 0; side[o4 + 1] = 0; side[o4 + 2] = 0; side[o4 + 3] = 0
+      const alpha = r[o + RSTRENGTH] * Math.min(1, r[o + RAGE] * 12.5) * om * Math.sqrt(om)
+      look[o4] = alpha; look[o4 + 1] = alpha; look[o4 + 2] = r[o + RAGE]; look[o4 + 3] = t
     }
     return n
   }
@@ -1036,23 +1053,34 @@ export class SpraySim {
   private ends = new Float32Array(64)
   private headRun = Infinity
   private pieceEnds(arm: number, head: boolean) {
-    const P = this.cap.points, p = this.points, count = this.armCount[arm], start = this.armStart[arm]
+    const P = this.cap.points, p = this.points, count = this.armCount[arm], start = this.armStart[arm], base = arm * P
     if (this.ends.length < count) { this.starts = new Float32Array(P); this.ends = new Float32Array(P) }
     let startRun = 0
     for (let k = 0; k < count; k++) {
-      const o = (arm * P + (start + k) % P) * W
+      let idx = start + k
+      if (idx >= P) idx -= P
+      const o = (base + idx) * W
       if (k === 0 || p[o + WLINK] === 0) startRun = p[o + WRUN]
       this.starts[k] = startRun
     }
-    let k = count - 1, end = head ? Infinity : count ? p[(arm * P + (start + k) % P) * W + WRUN] : 0
+    let k = count - 1
+    let lastIdx = start + k
+    if (lastIdx >= P) lastIdx -= P
+    let end = head ? Infinity : count ? p[(base + lastIdx) * W + WRUN] : 0
     // Where the live head reaches along the newest piece, for the fade-in from the source.
     this.headRun = Infinity
-    if (head && count) { const o = (arm * P + (start + k) % P) * W, h = arm * 5; const dxh = this.armHead[h] - p[o + WX], dzh = this.armHead[h + 2] - p[o + WZ]; this.headRun = p[o + WRUN] + Math.sqrt(dxh * dxh + dzh * dzh) }
+    if (head && count) { const o = (base + lastIdx) * W, h = arm * 5; const dxh = this.armHead[h] - p[o + WX], dzh = this.armHead[h + 2] - p[o + WZ]; this.headRun = p[o + WRUN] + Math.sqrt(dxh * dxh + dzh * dzh) }
     for (; k >= 0; k--) {
-      const o = (arm * P + (start + k) % P) * W
+      let idx = start + k
+      if (idx >= P) idx -= P
+      const o = (base + idx) * W
       this.ends[k] = end
       // This point began its piece: the piece before it ended at the point before.
-      if (p[o + WLINK] === 0 && k > 0) end = p[(arm * P + (start + k - 1) % P) * W + WRUN]
+      if (p[o + WLINK] === 0 && k > 0) {
+        let prevIdx = start + k - 1
+        if (prevIdx >= P) prevIdx -= P
+        end = p[(base + prevIdx) * W + WRUN]
+      }
     }
   }
 
@@ -1067,7 +1095,10 @@ export class SpraySim {
       out[at + 3] = this.armHead[h + 3]; out[at + 4] = 0; out[at + 5] = 0
       return
     }
-    const p = this.points, o = (arm * this.cap.points + (this.armStart[arm] + k) % this.cap.points) * W
+    const P = this.cap.points
+    let idx = this.armStart[arm] + k
+    if (idx >= P) idx -= P
+    const p = this.points, o = (arm * P + idx) * W
     const t = p[o + WAGE] / p[o + WLIFE]
     out[at] = p[o + WX]; out[at + 1] = p[o + WY]; out[at + 2] = p[o + WZ]
     // The wash spreads fast behind the hull; the crests stay thin.
@@ -1075,29 +1106,29 @@ export class SpraySim {
     // A soft trail holds its strength longer, fades out at the end of its life, and fades in
     // and out over SOFT_END at the ends of each piece (including after old points expire), so no
     // piece starts or stops square.
-    const ends = smoothstep01((p[o + WRUN] - this.starts[k]) / SOFT_END) * smoothstep01((this.ends[k] - p[o + WRUN]) / SOFT_END) * (this.ends[k] === Infinity ? smoothstep01((this.headRun - p[o + WRUN]) / HEAD_FADE) : 1)
+    const run = p[o + WRUN], endRun = this.ends[k]
+    const ends = smoothstep01((run - this.starts[k]) * INV_SOFT_END) * smoothstep01((endRun - run) * INV_SOFT_END) * (endRun === Infinity ? smoothstep01((this.headRun - run) * INV_HEAD_FADE) : 1)
     out[at + 4] = p[o + WSTRENGTH] * Math.max(0, 1 - t) ** .6 * ends
     out[at + 5] = t
   }
-  private scratch = new Float32Array(24)
-  private segment(arm: number, k0: number, k1: number, total: number, n: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
-    const s = this.scratch
+  private segment(k0: number, k1: number, total: number, mark: number, n: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
+    const s = this.nodeCache
+    const i0 = (k0 > 0 ? k0 - 1 : 0) * 6, i1 = k0 * 6, i2 = k1 * 6, i3 = (k1 + 1 < total ? k1 + 1 : total - 1) * 6
+    const o4 = n * 4
     // Previous, start, end and next nodes give each end its own tangent, so joints meet.
-    this.node(arm, Math.max(0, k0 - 1), s, 0); this.node(arm, k0, s, 6); this.node(arm, k1, s, 12); this.node(arm, Math.min(total - 1, k1 + 1), s, 18)
-    sideOf(s[0], s[2], s[12], s[14], side, n * 4)
-    sideOf(s[6], s[8], s[18], s[20], side, n * 4 + 2)
+    sideOf(s[i0], s[i0 + 2], s[i2], s[i2 + 2], side, o4)
+    sideOf(s[i1], s[i1 + 2], s[i3], s[i3 + 2], side, o4 + 2)
     // A strip folds on the inside of a bend tighter than its half width. Estimate the bend
     // radius from the turn between the two end sides and fade the segment as it approaches that.
-    const turn = Math.acos(Math.max(-1, Math.min(1, side[n * 4] * side[n * 4 + 2] + side[n * 4 + 1] * side[n * 4 + 3])))
-    const dxs = s[12] - s[6], dzs = s[14] - s[8]
-    const length = Math.sqrt(dxs * dxs + dzs * dzs), half = Math.max(s[9], s[15])
+    const turn = Math.acos(Math.max(-1, Math.min(1, side[o4] * side[o4 + 2] + side[o4 + 1] * side[o4 + 3])))
+    const dxs = s[i2] - s[i1], dzs = s[i2 + 2] - s[i1 + 2]
+    const length = Math.sqrt(dxs * dxs + dzs * dzs), half = Math.max(s[i1 + 3], s[i2 + 3])
     const fold = turn > 1e-3 ? Math.max(0, Math.min(1, (length / (turn * Math.max(half, 1e-3)) - 1) * 2)) : 1
     // Strips carry side vectors of length three (a soft trail); rings have none.
-    const mark = this.armKind[arm] || (arm % ARMS === CENTRE ? 2 : 1)
-    if (mark > 1) for (let j = 0; j < 4; j++) side[n * 4 + j] *= mark
-    a[n * 4] = s[6]; a[n * 4 + 1] = s[7]; a[n * 4 + 2] = s[8]; a[n * 4 + 3] = s[9]
-    b[n * 4] = s[12]; b[n * 4 + 1] = s[13]; b[n * 4 + 2] = s[14]; b[n * 4 + 3] = s[15]
-    look[n * 4] = s[10] * fold; look[n * 4 + 1] = s[16] * fold; look[n * 4 + 2] = s[11]; look[n * 4 + 3] = s[17]
+    if (mark > 1) { side[o4] *= mark; side[o4 + 1] *= mark; side[o4 + 2] *= mark; side[o4 + 3] *= mark }
+    a[o4] = s[i1]; a[o4 + 1] = s[i1 + 1]; a[o4 + 2] = s[i1 + 2]; a[o4 + 3] = s[i1 + 3]
+    b[o4] = s[i2]; b[o4 + 1] = s[i2 + 1]; b[o4 + 2] = s[i2 + 2]; b[o4 + 3] = s[i2 + 3]
+    look[o4] = s[i1 + 4] * fold; look[o4 + 1] = s[i2 + 4] * fold; look[o4 + 2] = s[i1 + 5]; look[o4 + 3] = s[i2 + 5]
     return n + 1
   }
 }
