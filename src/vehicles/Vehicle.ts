@@ -291,12 +291,32 @@ export abstract class Vehicle implements System {
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.
     const w=this.wind
-    if((w.x!==0||w.y!==0||w.z!==0)&&!this.body.isKinematic()){const m=this.body.mass();this.body.addForce({x:w.x*m,y:w.y*m,z:w.z*m},true)}
-    if(this.terrain.worldForceAt&&!this.body.isKinematic()){const p=this.body.translation();const v=this.body.linvel();this.terrain.worldForceAt(p.x,p.y,p.z,this.worldForce,v.x,v.z);const f=this.worldForce;if(f.x!==0||f.y!==0||f.z!==0){const m=this.body.mass();this.body.addForce({x:f.x*m,y:f.y*m,z:f.z*m},true)}}
+    const hasWind=w.x!==0||w.y!==0||w.z!==0
+    const hasWorldForce=!!this.terrain.worldForceAt
+    if((hasWind||hasWorldForce)&&!this.body.isKinematic()){
+      let mass=-1
+      const fv=this.forceScratch
+      if(hasWind){
+        mass=this.body.mass()
+        fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
+        this.body.addForce(fv,true)
+      }
+      if(hasWorldForce){
+        const p=this.body.translation();const v=this.body.linvel()
+        this.terrain.worldForceAt!(p.x,p.y,p.z,this.worldForce,v.x,v.z)
+        const f=this.worldForce
+        if(f.x!==0||f.y!==0||f.z!==0){
+          if(mass<0)mass=this.body.mass()
+          fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
+          this.body.addForce(fv,true)
+        }
+      }
+    }
     if (this.zorbed) this.zorb.dampMotion(dt)
   }
 
   private readonly worldForce = { x: 0, y: 0, z: 0 }
+  private readonly forceScratch = { x: 0, y: 0, z: 0 }
 
   /**
    * Spawn slot used by `localSafety` when the vehicle falls off the world: it respawns at
@@ -363,10 +383,12 @@ export abstract class Vehicle implements System {
     const b = this.body
     const r = b.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-    const t = b.translation()
+    if (upY >= 0.3) { this.stuckSteps = 0; return }
     const v = b.linvel()
+    if (v.x * v.x + v.y * v.y + v.z * v.z >= 9) { this.stuckSteps = 0; return }
+    const t = b.translation()
     const ground = this.terrain.heightAt(t.x, t.z)
-    const stuck = upY < 0.3 && v.x * v.x + v.y * v.y + v.z * v.z < 9 && t.y - ground < 3 && !this.inOrOverLiquid(t)
+    const stuck = t.y - ground < 3 && !this.inOrOverLiquid(t)
     this.stuckSteps = stuck ? this.stuckSteps + 1 : 0
     if (this.stuckSteps * FIXED_DT < Vehicle.STUCK_SECONDS) return
     this.setUpright()
@@ -425,8 +447,9 @@ export abstract class Vehicle implements System {
   flipPossible(): boolean {
     if (this.zorbed) return false
     const r = this.body.rotation()
+    if (1 - 2 * (r.x * r.x + r.z * r.z) >= Vehicle.FLIP_TILT) return false
     const v = this.body.linvel()
-    return 1 - 2 * (r.x * r.x + r.z * r.z) < Vehicle.FLIP_TILT && v.x * v.x + v.y * v.y + v.z * v.z < Vehicle.FLIP_MAX_SPEED ** 2
+    return v.x * v.x + v.y * v.y + v.z * v.z < Vehicle.FLIP_MAX_SPEED ** 2
   }
 
   /** Whether the controls offer Flip upright: possible, and for FLIP_OFFER_AFTER already. */
@@ -484,39 +507,47 @@ export abstract class Vehicle implements System {
    * centre met the surface, lifted just clear, and loses only the part of its velocity
    * that points into the ground, so it carries on along the surface.
    */
-  private guardGround(): void {
+  private guardGround(to: { x: number; y: number; z: number }): boolean {
     const b = this.body
-    if (!Vehicle.groundGuard || b.isKinematic()) return
-    const from = this.currPos, to = b.translation(), terrain = this.terrain
+    if (!Vehicle.groundGuard || b.isKinematic()) return false
+    const from = this.currPos, terrain = this.terrain
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
     const reach = terrain.size / 2 + GUARD_EDGE
-    if (Math.abs(to.x) > reach || Math.abs(to.z) > reach) return
+    if (Math.abs(to.x) > reach || Math.abs(to.z) > reach) return false
     const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
-    const distance = Math.hypot(dx, dy, dz)
+    const distSq = dx * dx + dy * dy + dz * dz
     // A teleport, respawn or whole tile shift is not motion to sweep.
-    if (distance > GUARD_MAX_STEP) return
-    const clearance = (k: number) => from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k)
-    const slices = Math.max(1, Math.ceil(distance / GUARD_SLICE))
+    if (distSq > GUARD_MAX_STEP * GUARD_MAX_STEP) return false
+    const slices = distSq <= GUARD_SLICE * GUARD_SLICE ? 1 : Math.ceil(Math.sqrt(distSq) / GUARD_SLICE)
     let hit = 0
-    for (let i = 1; i <= slices; i++) if (clearance(i / slices) < -GUARD_DEPTH) { hit = i; break }
-    if (!hit) return
+    for (let i = 1; i <= slices; i++) {
+      const k = i / slices
+      if (from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
+    }
+    if (!hit) return false
     // Bisect the slice for where the centre met the surface.
     let lo = (hit - 1) / slices, hi = hit / slices
-    for (let i = 0; i < 6; i++) { const mid = (lo + hi) / 2; if (clearance(mid) < 0) hi = mid; else lo = mid }
+    for (let i = 0; i < 6; i++) {
+      const mid = (lo + hi) * 0.5
+      if (from.y + dy * mid - terrain.heightAt(from.x + dx * mid, from.z + dz * mid) < 0) hi = mid
+      else lo = mid
+    }
     const x = from.x + dx * lo, z = from.z + dz * lo
     b.setTranslation({ x, y: terrain.heightAt(x, z) + GUARD_LIFT, z }, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z
     if (into < 0) b.setLinvel({ x: v.x - into * n.x, y: v.y - into * n.y, z: v.z - into * n.z }, true)
     this.groundGuardHits++
+    return true
   }
 
   postPhysics(dt: number): void {
-    this.guardGround()
+    const rawT = this.body.translation()
+    const moved = this.guardGround(rawT)
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
-    const t = this.body.translation()
+    const t = moved ? this.body.translation() : rawT
     const r = this.body.rotation()
     this.currPos.set(t.x, t.y, t.z)
     this.currQuat.set(r.x, r.y, r.z, r.w)

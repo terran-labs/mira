@@ -20,7 +20,6 @@ import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../core/physics'
 
 const tmpR = new THREE.Vector3()
-const tmpC = new THREE.Vector3()
 const tmpV = new THREE.Vector3()
 const tmpQ = new THREE.Quaternion()
 const tmpE = new THREE.Euler()
@@ -52,14 +51,22 @@ export class UnityBody {
   drag: number
   angularDrag: number
   maxAngularVelocity = 7
-  /** Current rotation and position, refreshed by `begin`. */
+  /** Current rotation, position, world centre of mass, and velocities refreshed by `begin`. */
   readonly q = new THREE.Quaternion()
+  readonly qInv = new THREE.Quaternion()
   readonly pos = new THREE.Vector3()
+  readonly com = new THREE.Vector3()
+  readonly linvel = new THREE.Vector3()
+  readonly angvel = new THREE.Vector3()
 
   private readonly accF = new THREE.Vector3()
   private readonly accT = new THREE.Vector3()
   private readonly accDV = new THREE.Vector3()
   private readonly accDW = new THREE.Vector3()
+  private readonly flushAv = { x: 0, y: 0, z: 0 }
+  private readonly flushLv = { x: 0, y: 0, z: 0 }
+  private readonly flushF = { x: 0, y: 0, z: 0 }
+  private readonly flushT = { x: 0, y: 0, z: 0 }
 
   constructor(readonly body: RAPIER.RigidBody, readonly world: RAPIER.World, drag: number, angularDrag: number) {
     this.drag = drag
@@ -68,10 +75,37 @@ export class UnityBody {
 
   /** Call at the start of FixedUpdate. */
   begin(): void {
-    const r = this.body.rotation()
-    const t = this.body.translation()
+    const b = this.body
+    const r = b.rotation()
+    const t = b.translation()
+    const c = b.worldCom()
+    const lv = b.linvel()
+    const av = b.angvel()
     this.q.set(r.x, r.y, r.z, r.w)
+    this.qInv.copy(this.q).invert()
     this.pos.set(t.x, t.y, t.z)
+    this.com.set(c.x, c.y, c.z)
+    this.linvel.set(lv.x, lv.y, lv.z)
+    this.angvel.set(av.x, av.y, av.z)
+  }
+
+  /** Refresh cached world centre of mass after mass properties change mid-step. */
+  syncCom(): void {
+    const c = this.body.worldCom()
+    this.com.set(c.x, c.y, c.z)
+  }
+
+  /** World velocity of a point fixed on the body, computed from begin() state without WASM FFI. */
+  velocityAtPoint(p: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
+    const rx = p.x - this.com.x
+    const ry = p.y - this.com.y
+    const rz = p.z - this.com.z
+    const wx = this.angvel.x, wy = this.angvel.y, wz = this.angvel.z
+    return out.set(
+      this.linvel.x + (wy * rz - wz * ry),
+      this.linvel.y + (wz * rx - wx * rz),
+      this.linvel.z + (wx * ry - wy * rx),
+    )
   }
 
   get velocity(): THREE.Vector3 {
@@ -82,12 +116,12 @@ export class UnityBody {
   /** Rigidbody.velocity = v (world). */
   setVelocity(v: THREE.Vector3): void {
     this.body.setLinvel(v, true)
+    this.linvel.copy(v)
   }
 
   /** transform.InverseTransformDirection, returned in Unity components (z forward). */
   inverseTransformDirectionUnity(world: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
-    tmpQ.copy(this.q).invert()
-    out.copy(world).applyQuaternion(tmpQ)
+    out.copy(world).applyQuaternion(this.qInv)
     out.z = -out.z
     return out
   }
@@ -97,25 +131,20 @@ export class UnityBody {
     return out.set(x, y, -z).applyQuaternion(this.q)
   }
 
-  private worldCom(out: THREE.Vector3): THREE.Vector3 {
-    const c = this.body.worldCom()
-    return out.set(c.x, c.y, c.z)
-  }
-
   addForce(f: THREE.Vector3): void {
     this.accF.add(f)
   }
 
   addForceAtPosition(f: THREE.Vector3, p: THREE.Vector3): void {
     this.accF.add(f)
-    tmpR.subVectors(p, this.worldCom(tmpC))
+    tmpR.subVectors(p, this.com)
     this.accT.add(tmpR.cross(f))
   }
 
   /** ForceMode.VelocityChange at a point: dv as is, r x dv straight onto the angular velocity. */
   addVelocityChangeAtPosition(dv: THREE.Vector3, p: THREE.Vector3): void {
     this.accDV.add(dv)
-    tmpR.subVectors(p, this.worldCom(tmpC))
+    tmpR.subVectors(p, this.com)
     this.accDW.add(tmpR.cross(dv))
   }
 
@@ -154,25 +183,37 @@ export class UnityBody {
     const kw = Math.max(0, 1 - this.angularDrag * dt)
     const v = b.linvel()
     const w = b.angvel()
-    const av = { x: (w.x + this.accDW.x) * kw, y: (w.y + this.accDW.y) * kw, z: (w.z + this.accDW.z) * kw }
-    const wl = Math.hypot(av.x, av.y, av.z)
+    const av = this.flushAv
+    av.x = (w.x + this.accDW.x) * kw
+    av.y = (w.y + this.accDW.y) * kw
+    av.z = (w.z + this.accDW.z) * kw
     const cap = this.maxAngularVelocity
-    if (wl > cap) {
+    const wlSq = av.x * av.x + av.y * av.y + av.z * av.z
+    if (wlSq > cap * cap) {
+      const wl = Math.sqrt(wlSq)
       const s = wl > 0 ? cap / wl : 0
       av.x *= s; av.y *= s; av.z *= s
     }
-    b.setLinvel({ x: (v.x + this.accDV.x) * kv, y: (v.y + this.accDV.y) * kv, z: (v.z + this.accDV.z) * kv }, true)
+    const lv = this.flushLv
+    lv.x = (v.x + this.accDV.x) * kv
+    lv.y = (v.y + this.accDV.y) * kv
+    lv.z = (v.z + this.accDV.z) * kv
+    b.setLinvel(lv, true)
     b.setAngvel(av, true)
     const g = this.world.gravity
     const m = b.mass()
-    b.addForce({
-      x: this.accF.x * kv + m * g.x * (kv - 1),
-      y: this.accF.y * kv + m * g.y * (kv - 1),
-      z: this.accF.z * kv + m * g.z * (kv - 1),
-    }, true)
+    const f = this.flushF
+    f.x = this.accF.x * kv + m * g.x * (kv - 1)
+    f.y = this.accF.y * kv + m * g.y * (kv - 1)
+    f.z = this.accF.z * kv + m * g.z * (kv - 1)
+    b.addForce(f, true)
     // A zero cap means no rotation at all this step (Mira parks with maxAngularVelocity 0).
     const tk = cap === 0 ? 0 : kw
-    b.addTorque({ x: this.accT.x * tk, y: this.accT.y * tk, z: this.accT.z * tk }, true)
+    const t = this.flushT
+    t.x = this.accT.x * tk
+    t.y = this.accT.y * tk
+    t.z = this.accT.z * tk
+    b.addTorque(t, true)
     this.accF.set(0, 0, 0)
     this.accT.set(0, 0, 0)
     this.accDV.set(0, 0, 0)

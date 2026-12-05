@@ -338,13 +338,15 @@ export class Hovercraft extends Vehicle {
     // The pads: each pushes off the surface under it, at its own position.
     let total=0,grounded=0
     const avgNormal=this.avgNormal.set(0,0,0)
+    const com=b.worldCom()
     for(let i=0;i<this.pads.length&&i<4;i++){
       const at=this.padPoints[i].copy(this.pads[i]).applyQuaternion(q).add(pos)
       const gap=this.gapAlong(at,down),n=this.hitNormal
-      const vp=b.velocityAtPoint(at)
+      const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
+      const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
       const liquidRise=this.hitLiquid?(this.terrain.liquidVerticalSpeedAt?.(this.hitX,this.hitZ)??0):0
       // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term stays bounded over high-frequency moguls.
-      const rate=THREE.MathUtils.clamp(vp.y*n.y+THREE.MathUtils.clamp(vp.x*n.x+vp.z*n.z,-6,6)-liquidRise,-40,40)
+      const rate=THREE.MathUtils.clamp(vpy*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-6,6)-liquidRise,-40,40)
       let rawForce=padForce(gap,rate,scale)
       if(revEngage>0&&hoverReverseTilt.value>0&&rawForce>0){
         if(i<2)rawForce=Math.min(hoverPadMaxForce.value*scale,rawForce*(1+hoverReverseTilt.value*revEngage))
