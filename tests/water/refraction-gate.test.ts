@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { qualityLevel } from '../../src/core/quality'
 import { refractionOn, refractionState, waterRefraction } from '../../src/world/water/refraction'
-import { depthEffectsState, depthEffectsUnproven as waterRefractionUnproven, midPassCopyAllowed } from '../../src/core/midPassCopy'
+import { depthEffectsState, depthEffectsUnproven as waterRefractionUnproven, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed } from '../../src/core/midPassCopy'
 
 /**
  * Refraction copies the frame in the middle of the scene pass. On WebGL 2 that measured 1.5 ms a
@@ -61,5 +62,38 @@ describe('refraction gate', () => {
     expect(midPassCopyAllowed({ webkit: false, touch: false })).toBe(true)
     waterRefractionUnproven.value = true
     expect(midPassCopyAllowed({ webkit: true, touch: true })).toBe(true)
+  })
+
+  it('deduplicates mid-pass colour and depth copies per render target and renderId', () => {
+    const targetA = new THREE.RenderTarget(64, 64)
+    const targetB = new THREE.RenderTarget(64, 64)
+    let activeTarget = targetA
+    const copyFramebufferToTexture = vi.fn()
+    const renderer = {
+      getRenderTarget: () => activeTarget,
+      getCanvasTarget: () => null,
+      copyFramebufferToTexture,
+    } as unknown as THREE.Renderer
+    const d1 = new GatedViewportDepthTexture(), d2 = new GatedViewportDepthTexture()
+    const c1 = new GatedViewportTexture(), c2 = new GatedViewportTexture()
+    d1.gate = d2.gate = c1.gate = c2.gate = () => true
+
+    // Same render target + same renderId: only 1 depth copy and 1 colour copy across all nodes.
+    d1.updateBefore({ renderer, renderId: 10 } as THREE.NodeFrame)
+    d2.updateBefore({ renderer, renderId: 10 } as THREE.NodeFrame)
+    c1.updateBefore({ renderer, renderId: 10 } as THREE.NodeFrame)
+    c2.updateBefore({ renderer, renderId: 10 } as THREE.NodeFrame)
+    expect(copyFramebufferToTexture).toHaveBeenCalledTimes(2)
+    expect(d1.getTextureForReference(targetA)).toBe(d2.getTextureForReference(targetA))
+    expect(c1.getTextureForReference(targetA)).toBe(c2.getTextureForReference(targetA))
+
+    // Next renderId copies fresh; a second render target keeps its own texture and copies once.
+    d1.updateBefore({ renderer, renderId: 11 } as THREE.NodeFrame)
+    expect(copyFramebufferToTexture).toHaveBeenCalledTimes(3)
+    activeTarget = targetB
+    d2.updateBefore({ renderer, renderId: 11 } as THREE.NodeFrame)
+    expect(copyFramebufferToTexture).toHaveBeenCalledTimes(4)
+    expect(d1.getTextureForReference(targetA)).not.toBe(d2.getTextureForReference(targetB))
+    targetA.dispose(); targetB.dispose()
   })
 })

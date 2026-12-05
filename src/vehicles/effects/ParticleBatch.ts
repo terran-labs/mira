@@ -62,6 +62,7 @@ export class ParticleBatch {
   private readonly beyondLooks: Map<number, T.SpriteNodeMaterial>
   private readonly detachHalf: () => void
   private next=0
+  private maxExpiry = -Infinity
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
   get capacity(): number { return this.buffers.settings.count }
@@ -130,6 +131,13 @@ export class ParticleBatch {
     const baseOrder = additive ? 4 : 3
     this.mesh=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'near', looks));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
     this.beyond=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'far', beyondLooks))
+    const syncInstanceCount = () => {
+      this.buffers.geometry.instanceCount = this.emitted > 0 && this.clock.value <= this.maxExpiry
+        ? Math.min(this.emitted, this.capacity)
+        : 1
+    }
+    this.mesh.onBeforeRender = syncInstanceCount
+    this.beyond.onBeforeRender = syncInstanceCount
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
     this.octaves = octaves
     this.selectLook = count => {
@@ -170,11 +178,15 @@ export class ParticleBatch {
     this.beyond.geometry = this.buffers.geometry
     this.next = 0
     this.emitted = 0
+    this.maxExpiry = -Infinity
     previous.dispose()
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
   emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0){
     const i=this.next;this.next=(i+1)%this.capacity;this.emitted++
+    const expiry = this.clock.value + delay + life
+    if (expiry > this.maxExpiry) this.maxExpiry = expiry
+    this.buffers.geometry.instanceCount = Math.min(this.emitted, this.capacity)
     let vx=velocity.x,vz=velocity.z
     if(this.windShare>0&&this.drift){const g=this.gust;g.x=g.y=g.z=0;this.drift(position.x,position.y,position.z,g);if(Number.isFinite(g.x)&&Number.isFinite(g.z)){vx+=g.x*this.windShare;vz+=g.z*this.windShare}}
     const { origin, velocity: motion, settings, tint } = this.buffers

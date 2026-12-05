@@ -18,6 +18,7 @@ import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
+import { waterClarity } from '../water/params'
 import { mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -196,7 +197,7 @@ export class BenthicReef implements System {
   private shapeLook = -1
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
-  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnFamily }[] = []
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnFamily; maxY: number }[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private syncX = NaN
   private syncZ = NaN
@@ -360,6 +361,7 @@ export class BenthicReef implements System {
       const solidCount = list.filter(solid).length
       const mesh = new THREE.InstancedMesh(this.geometryFor(kindIdx), this.materials[family], list.length)
       const box = new THREE.Box3()
+      let maxY = -Infinity
       list.forEach((i, slot) => {
         const x = inst[i * BENTHIC_STRIDE]
         const y = inst[i * BENTHIC_STRIDE + 1]
@@ -376,6 +378,8 @@ export class BenthicReef implements System {
         else tint.setRGB(shade * (0.9 + 0.2 * (((h >>> 16) & 255) / 255)), shade, shade * (0.92 + 0.18 * (((h >>> 24) & 255) / 255)))
         mesh.setColorAt(slot, tint)
         box.expandByPoint(p.set(x, y, z))
+        const topY = y + s * 2.5
+        if (topY > maxY) maxY = topY
       })
       box.expandByScalar(22)
       mesh.instanceMatrix.needsUpdate = true
@@ -386,7 +390,7 @@ export class BenthicReef implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
-      this.patches.push({ mesh, fullCount: list.length, solidCount, family })
+      this.patches.push({ mesh, fullCount: list.length, solidCount, family, maxY })
       this.group.add(mesh)
     })
 
@@ -482,7 +486,17 @@ export class BenthicReef implements System {
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     const size = this.sampler.data.size
-    for (const { mesh: p } of this.patches) {
+    // From above the sea surface, Beer-Lambert absorption + grazing Fresnel make deep abyss
+    // formations (> 1.8x water clarity below the surface) < 1% visible. Skip them until the
+    // camera approaches or enters the water.
+    const aboveSea = c.y > sea + 1.5
+    const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
+    const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    for (const { mesh: p, maxY } of this.patches) {
+      if (aboveSea && maxY < deepCutoffY) {
+        p.visible = false
+        continue
+      }
       const s = p.boundingSphere!
       const ox = size * Math.round((c.x - s.center.x) / size)
       const oz = size * Math.round((c.z - s.center.z) / size)
@@ -491,7 +505,7 @@ export class BenthicReef implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      p.visible = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < this.drawDistance &&
+      p.visible = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < maxDist &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
     }
   }

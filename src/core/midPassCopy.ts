@@ -80,15 +80,80 @@ export const midPassCopyNode = uniform(1).setGroup(renderGroup).onRenderUpdate((
 type Gate = (renderer: THREE.Renderer) => boolean
 const allowed: Gate = () => midPassCopyAllowed()
 
-/** The frame's colour, copied only when `gate` says so. The gate survives a clone. */
+// Share one colour copy and one depth copy per (render target, renderId) across all water
+// refraction, force-field, and headlight-cone materials. Every transparent pass after opaque
+// geometry has depthWrite=false, so opaque depth is identical across the entire transparent pass,
+// and sharing avoids 6+ mid-pass WebGPU render-pass breaks and empty 0-draw passes per frame.
+const sharedColorTextures = new WeakMap<object, THREE.Texture>()
+const sharedColorRenderId = new WeakMap<object, number>()
+const sharedDepthTextures = new WeakMap<object, THREE.Texture>()
+const sharedDepthRenderId = new WeakMap<object, number>()
+
+function renderReference(renderer: THREE.Renderer): { reference: THREE.RenderTarget | null; key: object } {
+  const target = renderer.getRenderTarget()
+  const canvasTarget = (renderer as unknown as { getCanvasTarget?(): THREE.RenderTarget | null }).getCanvasTarget?.() ?? null
+  const reference = target ?? canvasTarget
+  return { reference, key: (reference ?? renderer) as object }
+}
+
+/** The frame's colour, copied at most once per (render target, renderId) when `gate` says so. */
 export class GatedViewportTexture extends THREE.ViewportTextureNode {
   gate: Gate = allowed
-  updateBefore(frame: THREE.NodeFrame): boolean | undefined { return this.gate(frame.renderer!) ? super.updateBefore(frame) : undefined }
-  clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
+
+  override getTextureForReference(reference: THREE.RenderTarget | null = null): THREE.Texture {
+    if (reference === null) return super.getTextureForReference(null)
+    let tex = sharedColorTextures.get(reference)
+    if (!tex) {
+      tex = super.getTextureForReference(reference)
+      sharedColorTextures.set(reference, tex)
+    }
+    return tex
+  }
+
+  override updateBefore(frame: THREE.NodeFrame): boolean | undefined {
+    const renderer = frame.renderer!
+    if (!this.gate(renderer)) return undefined
+    const { reference, key } = renderReference(renderer)
+    if (typeof frame.renderId === 'number') {
+      if (sharedColorRenderId.get(key) === frame.renderId) {
+        this.value = this.getTextureForReference(reference)
+        return undefined
+      }
+      sharedColorRenderId.set(key, frame.renderId)
+    }
+    return super.updateBefore(frame)
+  }
+
+  override clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
 }
-/** The frame's depth, likewise. */
+
+/** The frame's depth, copied at most once per (render target, renderId) when `gate` says so. */
 export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
   gate: Gate = allowed
-  updateBefore(frame: THREE.NodeFrame): boolean | undefined { return this.gate(frame.renderer!) ? super.updateBefore(frame) : undefined }
-  clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
+
+  override getTextureForReference(reference: THREE.RenderTarget | null = null): THREE.Texture {
+    if (reference === null) return super.getTextureForReference(null)
+    let tex = sharedDepthTextures.get(reference)
+    if (!tex) {
+      tex = super.getTextureForReference(reference)
+      sharedDepthTextures.set(reference, tex)
+    }
+    return tex
+  }
+
+  override updateBefore(frame: THREE.NodeFrame): boolean | undefined {
+    const renderer = frame.renderer!
+    if (!this.gate(renderer)) return undefined
+    const { reference, key } = renderReference(renderer)
+    if (typeof frame.renderId === 'number') {
+      if (sharedDepthRenderId.get(key) === frame.renderId) {
+        this.value = this.getTextureForReference(reference)
+        return undefined
+      }
+      sharedDepthRenderId.set(key, frame.renderId)
+    }
+    return super.updateBefore(frame)
+  }
+
+  override clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
 }
