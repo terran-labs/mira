@@ -835,7 +835,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
       this.hitPoint.copy(this.down).multiplyScalar(hit.timeOfImpact).add(this.origin)
 
-      const pv = this.mountVelocity(i, q, ub.velocityAtPoint(this.origin, this.v3))
+      const pv = this.mountVelocity(i, q, b.velocityAtPoint(this.origin))
       const hitVel = this.hitVelocity[i]
       eff.grounded = true
       eff.point.copy(this.hitPoint)
