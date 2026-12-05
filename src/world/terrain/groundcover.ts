@@ -34,7 +34,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
@@ -52,7 +52,7 @@ import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
 import { retire } from '../../core/retire'
-import { fireflyGlades } from '../../../shared/previewParams'
+import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 export const groundCover = terrainGroundCover
@@ -83,24 +83,34 @@ export function plantTop(geometry: THREE.BufferGeometry): number {
 export function coverHeights(look: number, treeLine = 100): { top: number; tallest: number; capped: number }[] {
   const layers = (FLORA[look] ?? FLORA[0]).layers(treeLine)
   return layers.map((spec) => {
-    const top = plantTop(spec.geometry)
-    const cap = MAX_PLANT_HEIGHT / top
-    let most = 0
-    const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0 }
+    // A layer of several shapes reports its tallest: each shape is capped by its own top.
+    const tops = layerShapes(spec).map((shape) => plantTop(shape.geometry))
+    let top = 0, tallest = 0, capped = 0
+    const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
     for (let h = 0; h < 30000; h++) {
       for (const patch of [0.2, 0.5, 0.7, 0.9]) {
-        out.scale = 0
+        out.scale = 0; out.shape = 0
         spec.grow({
           x: 0, z: 0, y: 1, patch, region: patch, rock: 0, flow: patch > 0.6 ? 1 : 0,
-          clumpD: 0.2, clump: patch, outX: 1, outZ: 0, treeLine,
+          clumpD: 0.2, clump: patch, outX: 1, outZ: 0, treeLine, pocket: patch,
         }, (h * 2654435761) >>> 0, out)
-        most = Math.max(most, out.scale)
+        const t = tops[out.shape] ?? tops[0]
+        if (t * out.scale > tallest) { tallest = t * out.scale; top = t }
+        // The soft cap in Layer.plantCell never exceeds the hard one used here.
+        capped = Math.max(capped, t * Math.min(out.scale, MAX_PLANT_HEIGHT / t))
       }
     }
-    // The soft cap in Layer.plantCell never exceeds the hard one used here.
-    return { top, tallest: top * most, capped: top * Math.min(most, cap) }
+    return { top: top || tops[0], tallest, capped }
   })
 }
+
+/** A layer's shapes: its own, or the several a `grow` rule picks between (LayerSpec.shapes). */
+export function layerShapes(spec: LayerSpec): PlantShape[] {
+  return spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
+}
+
+/** Flower pockets: the wavelength in metres of the noise that gathers a meadow's flowers (Ground.pocket). */
+export const POCKET = 18
 
 /** Nothing grows within this height of the sea level: the largest wave crest plus 0.3 m. */
 const SHORE_MARGIN = 1.8
@@ -139,7 +149,7 @@ function roadDistAt(data: HeightSampler['data'], wx: number, wz: number): number
 const FLOW_REACH = 35
 
 /** Grass clumps: one per cell of this size, its centre jittered inside the cell. Divides every tile size. */
-const CLUMP = 3.2
+export const CLUMP = 3.2
 
 /**
  * The coverage map: one texel per cell of the shading layer (the main grass), indexed the
@@ -309,7 +319,8 @@ class Batch {
   /** Plants written so far in this pass. */
   private k = 0
 
-  constructor(shape: THREE.BufferGeometry, count: number, material: THREE.Material) {
+  constructor(shape: THREE.BufferGeometry, private readonly room: number, material: THREE.Material) {
+    const count = room
     const g = shape as THREE.InstancedBufferGeometry
     g.instanceCount = 0
     this.geometry = g
@@ -330,6 +341,8 @@ class Batch {
 
   /** Add the plant in slot `s` of the layer's slot arrays. */
   add(sO: Float32Array, sP: Float32Array, sT: Float32Array, sG: Float32Array, s: number): void {
+    // A shape given a share of the layer's cells (LayerSpec.share) draws no more than that.
+    if (this.k >= this.room) return
     const k = this.k++
     const O = this.origin.array as Float32Array, P = this.param.array as Float32Array
     const T = this.tint.array as Float32Array, G = this.ground.array as Float32Array
@@ -355,9 +368,15 @@ class Batch {
 }
 
 class Layer {
-  /** The full shape, and the cheaper one for distant plants where the layer has one. */
-  private readonly near: Batch
-  private readonly far: Batch | null
+  /**
+   * One pair per shape the layer grows: the full shape, and the cheaper one for distant plants
+   * where it has one. Most layers have one shape; a meadow's flowers have several, and the
+   * cell's `grow` picks between them (Plant.shape).
+   */
+  private readonly batches: { near: Batch; far: Batch | null; maxScale: number }[]
+  /** Which shape each slot grows. */
+  private readonly slotShape: Uint8Array
+  private readonly hasFar: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -366,9 +385,9 @@ class Layer {
   private readonly slotGround: Float32Array
   private readonly cellX: Int32Array
   private readonly cellZ: Int32Array
-  private readonly plant: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0 }
+  private readonly plant: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
   private readonly ground: Ground = {
-    x: 0, z: 0, y: 0, patch: 0, region: 0, rock: 0, flow: 0, clumpD: 0, clump: 0, outX: 0, outZ: 0, treeLine: 0,
+    x: 0, z: 0, y: 0, patch: 0, region: 0, rock: 0, flow: 0, clumpD: 0, clump: 0, outX: 0, outZ: 0, treeLine: 0, pocket: 0,
   }
   private filled = false
   /** The block-snapped corner of the cells the slots stand for now. */
@@ -382,9 +401,6 @@ class Layer {
   /** Where the camera was when the instances were last written. */
   private drawnX = 0
   private drawnZ = 0
-  /** The largest scale this layer's shape may take and stay under MAX_PLANT_HEIGHT. */
-  private readonly maxScale: number
-
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
     material: THREE.Material,
@@ -395,18 +411,26 @@ class Layer {
     private readonly mushrooms?: SceneryOccupancy,
   ) {
     const count = spec.n * spec.n
-    this.maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(spec.geometry))
     this.slotOrigin = new Float32Array(count * 3)
     this.slotParam = new Float32Array(count * 4)
     this.slotTint = new Float32Array(count * 3)
     this.slotGround = new Float32Array(count * 4)
-    this.near = new Batch(spec.geometry, count, material)
-    this.far = spec.far ? new Batch(spec.far, count, material) : null
+    // A layer of several shapes holds each in a share of its cells (LayerSpec.share), so
+    // five kinds of flower take about the instance memory one kind did.
+    const room = spec.shapes ? Math.ceil(count * Math.min(1, spec.share ?? 1)) : count
+    this.batches = layerShapes(spec).map((shape) => ({
+      near: new Batch(shape.geometry, room, material),
+      far: shape.far ? new Batch(shape.far, room, material) : null,
+      // The largest scale the shape may take and stay under MAX_PLANT_HEIGHT.
+      maxScale: MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry)),
+    }))
+    this.hasFar = this.batches.some((b) => b.far)
+    this.slotShape = new Uint8Array(count)
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
   }
 
-  get meshes(): THREE.Mesh[] { return this.far ? [this.near.mesh, this.far.mesh] : [this.near.mesh] }
+  get meshes(): THREE.Mesh[] { return this.batches.flatMap((b) => (b.far ? [b.near.mesh, b.far.mesh] : [b.near.mesh])) }
 
   /**
    * Bring the slots toward the cells nearest the camera that they stand for, replanting
@@ -452,7 +476,7 @@ class Layer {
     const moved = Math.hypot(camX - this.drawnX, camZ - this.drawnZ)
     // A layer with a far shape rewrites twice as often, so plants change shape close to
     // their own distance and not a block late.
-    if (!(done && this.dirty) && moved < (this.far ? this.margin * 0.5 : this.margin)) return false
+    if (!(done && this.dirty) && moved < (this.hasFar ? this.margin * 0.5 : this.margin)) return false
     const changed = this.dirty
     this.dirty = false
     this.compact(camX, camZ)
@@ -478,14 +502,14 @@ class Layer {
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround
-    const { near, far: distant } = this
-    near.begin()
-    distant?.begin()
+    const batches = this.batches, shapeOf = this.slotShape
+    for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
     for (let s = 0, n = sP.length / 4; s < n; s++) {
       if (!(sP[s * 4 + 1] > 0)) continue
       const dx = sO[s * 3] - camX, dz = sO[s * 3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
+      const { near, far: distant } = batches[shapeOf[s]]
       if (distant) {
         // Each plant changes shape at its own distance, picked by its random turn.
         const at = lodNear * (0.8 + 0.4 * ((sP[s * 4] * 2.17) % 1))
@@ -493,8 +517,7 @@ class Layer {
       }
       near.add(sO, sP, sT, sG, s)
     }
-    near.end()
-    distant?.end()
+    for (let b = 0; b < batches.length; b++) { batches[b].near.end(); batches[b].far?.end() }
   }
 
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
@@ -503,10 +526,13 @@ class Layer {
   set visible(on: boolean) { for (const m of this.meshes) m.visible = on }
 
   /** How many plants this layer draws now. */
-  get drawn(): number { return this.near.drawn + (this.far?.drawn ?? 0) }
+  get drawn(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.far?.drawn ?? 0); return n }
 
   /** How many of them are drawn with the full shape. */
-  get drawnNear(): number { return this.near.drawn }
+  get drawnNear(): number { let n = 0; for (const b of this.batches) n += b.near.drawn; return n }
+
+  /** How many plants of each shape this layer draws now, full and far shapes together. */
+  get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
 
   private plantCell(s: number, cx: number, cz: number, amount: number, treeLine: number): void {
     const data = this.sampler.data
@@ -614,14 +640,20 @@ class Layer {
     g.region = 0.5 + 0.5 * pperlin((x / data.size) * rc, (z / data.size) * rc, 4242, rc, rc)
     g.flow = flowAt(this.sampler, wx, wz, y - sea)
     clumpAt(g, x, z, Math.round(data.size / CLUMP), (data.seed * 7 + 5) | 0)
+    if (this.spec.pockets) {
+      const kc = Math.max(1, Math.round(data.size / POCKET))
+      g.pocket = 0.5 + 0.5 * pperlin((x / data.size) * kc, (z / data.size) * kc, this.seed + 21, kc, kc)
+    }
     const p = this.plant
-    p.scale = 0; p.lx = 0; p.lz = 0
+    p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
     this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return
     p.scale *= roadScale
+    const batch = this.batches[p.shape] ?? this.batches[0]
+    this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
-    P[s * 4 + 1] = this.maxScale * Math.tanh(p.scale / this.maxScale)
+    P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale / batch.maxScale)
     P[s * 4 + 2] = p.lx
     P[s * 4 + 3] = p.lz
     const T = this.slotTint
@@ -632,8 +664,7 @@ class Layer {
   }
 
   dispose(): void {
-    this.near.dispose()
-    this.far?.dispose()
+    for (const b of this.batches) { b.near.dispose(); b.far?.dispose() }
   }
 }
 
@@ -664,7 +695,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
  * direction from its centre. Clumps sit one per CLUMP cell, jittered, and repeat with the
  * world (`period` clump cells across it).
  */
-function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
+export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const ix = Math.floor(x / CLUMP), iz = Math.floor(z / CLUMP)
   let best = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
@@ -864,6 +895,7 @@ export class GroundCover implements System {
   private plantedNight = Number.NaN
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
+  private plantedWildflowers = Number.NaN
   private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
@@ -990,9 +1022,10 @@ export class GroundCover implements System {
   }
 
   /** How many plants each layer draws now, and whether every layer has caught up with the camera. */
-  stats(): { drawn: number[]; near: number[]; settled: boolean } {
+  stats(): { drawn: number[]; near: number[]; shapes: number[][]; settled: boolean } {
     return {
       drawn: this.layers.map((l) => l.drawn), near: this.layers.map((l) => l.drawnNear),
+      shapes: this.layers.map((l) => l.drawnByShape),
       settled: this.layers.every((l) => l.settled),
     }
   }
@@ -1045,6 +1078,7 @@ export class GroundCover implements System {
     this.plantedNight = terrainNightLife.value
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
+    this.plantedWildflowers = wildflowers.value
   }
 
   /** The night life's meshes, so every warm-up draw includes their material. */
@@ -1065,6 +1099,7 @@ export class GroundCover implements System {
       || terrainNightLife.value !== this.plantedNight
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
+      || wildflowers.value !== this.plantedWildflowers
   }
 
   update(dt = 1 / 60): void {

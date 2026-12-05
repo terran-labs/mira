@@ -18,12 +18,12 @@ const KIND_VOLCANIC = 0
 
 function ground(over: Partial<Ground> = {}): Ground {
   return {
-    x: 10, z: 20, y: 30, patch: 0.7, region: 0.6, rock: 0.1, flow: 0, clumpD: 0.3, clump: 0.5, outX: 1, outZ: 0, treeLine: 100,
+    x: 10, z: 20, y: 30, patch: 0.7, region: 0.6, rock: 0.1, flow: 0, clumpD: 0.3, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket: 0.5,
     ...over,
   }
 }
 
-const plant = (): Plant => ({ scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0 })
+const plant = (): Plant => ({ scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 })
 
 describe('vegetation', () => {
   it('leaves ice and the moon bare', () => {
