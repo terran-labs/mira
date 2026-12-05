@@ -5,10 +5,15 @@
  * the larger boulders, tables, tube stands and domes) convex colliders wrapped round the
  * same rings their skin is drawn on. The shapes are built at run time by reefShapes.ts from
  * the world's seed: no models, no bitmaps.
+ *
+ * With the `water.crystalTranslucency` preview on (issue #314) a crystal cluster is drawn in two
+ * halves from the one shape: its host rock, solid as before, and its spires in a fourth
+ * material that is slightly translucent and carries a slow light inside (`crystalGlow`).
+ * With it off nothing here differs from the three materials above.
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorldGeometry, positionGeometry,
+  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorld, normalWorldGeometry, positionGeometry,
   positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -19,14 +24,15 @@ import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { waterClarity } from '../water/params'
-import { mineralGlow, polypGlow, wakeFlare } from './bioGlow'
+import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, REEF_KIND_HEIGHT, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
-import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { crystalTranslucency, scenerySpringPhysics } from '../../../shared/previewParams'
 import { SceneryCatalog } from './sceneryCatalog'
 import { SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
@@ -34,6 +40,16 @@ import { applyContact, vehicleContact, newLean, recover, type Lean } from './sce
 const PATCHES = 8
 /** The families the reef draws. */
 type DrawnFamily = Exclude<ReefFamily, 'fungal'>
+/** What a patch is drawn in: a family's material, or the translucent crystal's (#314). */
+type DrawnIn = DrawnFamily | 'crystal'
+/**
+ * Translucent crystal spires draw straight after the water and before every other transparent
+ * thing, and they write depth: a jelly or a mote behind a spire is hidden by it as by any
+ * stone, and one in front is drawn over it. The spires are far below the surface, so from the
+ * air they are lowered below the water's order with the rest of the seabed's transparent
+ * things (`registerAcrossWater`, 'below').
+ */
+export const CRYSTAL_RENDER_ORDER = -1
 /** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
 const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
 
@@ -232,6 +248,36 @@ export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeo
   return g
 }
 
+/**
+ * The closed solids of `shape` that `pick` keeps, as a shape of their own: the same vertices in
+ * the same order, nothing moved. `pick` is given a solid's first vertex. The wraps for the
+ * physics stay with the whole shape.
+ */
+export function solidParts(shape: SolidMesh, pick: (firstVertex: number) => boolean): SolidMesh {
+  const ranges: [number, number][] = []
+  for (let i = 0; i < shape.parts.length; i += 2) if (pick(shape.parts[i])) ranges.push([shape.parts[i], shape.parts[i + 1]])
+  const count = ranges.reduce((sum, [a, b]) => sum + b - a, 0)
+  const take = (from: Float32Array, width: number): Float32Array => {
+    const out = new Float32Array(count * width)
+    let at = 0
+    for (const [a, b] of ranges) { out.set(from.subarray(a * width, b * width), at); at += (b - a) * width }
+    return out
+  }
+  const parts = new Uint32Array(ranges.length * 2)
+  let at = 0
+  ranges.forEach(([a, b], i) => { parts[i * 2] = at; at += b - a; parts[i * 2 + 1] = at })
+  return {
+    position: take(shape.position, 3), normal: take(shape.normal, 3), color: take(shape.color, 3),
+    surf: take(shape.surf, 2), bio: take(shape.bio, 4), parts, hulls: [], top: shape.top,
+  }
+}
+
+/** Whether the solid starting at `firstVertex` is bare stone (`Ring.gloss` 1): a crystal cluster's host rock, not a spire. */
+export const bareSolid = (shape: SolidMesh, firstVertex: number): boolean => shape.surf[firstVertex * 2 + 1] > 0.5
+
+/** Keys in the reef's geometry cache for the two halves of a kind drawn split. */
+const ROCK_HALF = 100, CLEAR_HALF = 200
+
 interface BrushCluster extends Footprint {
   mesh: THREE.InstancedMesh; slot: number; kind: number; x: number; y: number; z: number
   yaw: number; scale: number; girth: number
@@ -251,19 +297,30 @@ export class BenthicReef implements System {
   private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
   private readonly mineralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.1 })
   /**
+   * Translucent crystal spires (#314), used only with `water.crystalTranslucency` on. One side
+   * and depth written: the nearest face of the nearest spire is what is seen, with the rock,
+   * the bed and the water behind showing faintly through it. No back faces, so no hollow shell,
+   * and overlapping spires never draw through one another in the wrong order.
+   */
+  private readonly crystalMaterial = new THREE.MeshStandardNodeMaterial({
+    vertexColors: true, roughness: 0.26, metalness: 0.1, transparent: true, depthWrite: true, side: THREE.FrontSide,
+  })
+  /**
    * No `fungal`: mushrooms do not grow under water (#186), so the reef builds no material for
    * them. The layout never places one; `rebuild` skips the kind if a layout ever did.
    */
-  private readonly materials: Record<DrawnFamily, THREE.MeshStandardNodeMaterial> = {
-    rock: this.rockMaterial, polyp: this.polypMaterial, mineral: this.mineralMaterial,
+  private readonly materials: Record<DrawnIn, THREE.MeshStandardNodeMaterial> = {
+    rock: this.rockMaterial, polyp: this.polypMaterial, mineral: this.mineralMaterial, crystal: this.crystalMaterial,
   }
+  /** `water.crystalTranslucency` as this reef was built. */
+  private translucent = false
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly shapes = new Map<number, SolidMesh>()
   private shapeSeed = -1
   private shapeLook = -1
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
-  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnFamily; maxY: number }[] = []
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnIn; maxY: number }[] = []
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly cullSphere = new THREE.Sphere()
@@ -327,10 +384,22 @@ export class BenthicReef implements System {
       color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
       along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
     })
+    const sight = positionWorld.sub(cameraPosition).normalize()
+    const facing = normalView.dot(positionViewDirection)
     this.mineralMaterial.emissiveNode = mineralGlow({
-      color: tint.mul(1.1), mask: glow, world: positionWorld, sight: positionWorld.sub(cameraPosition).normalize(),
-      along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing: normalView.dot(positionViewDirection),
+      color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
+      along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
     })
+    // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
+    // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
+    // near the eye only; the fade is worked out a vertex at a time.
+    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, positionView.length())).toVarying('vCrystalNear')
+    this.crystalMaterial.colorNode = vec3(mottle)
+    this.crystalMaterial.emissiveNode = crystalGlow({
+      color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
+      along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
+    })
+    this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
     for (const m of Object.values(this.materials)) applyCurve(m)
     scene.add(this.group)
     this.rebuild()
@@ -355,6 +424,17 @@ export class BenthicReef implements System {
     return g
   }
 
+  /** One half of a kind drawn split (#314): its bare rock, or everything else of it. */
+  private halfFor(kind: number, half: typeof ROCK_HALF | typeof CLEAR_HALF): THREE.BufferGeometry {
+    let g = this.geometries.get(kind + half)
+    if (!g) {
+      const shape = this.shapeFor(kind)
+      const rock = half === ROCK_HALF
+      this.geometries.set(kind + half, (g = solidGeometry(solidParts(shape, v => bareSolid(shape, v) === rock), true)))
+    }
+    return g
+  }
+
   /** Another world grows other corals: drop the shapes built for the last seed or biome look. */
   private useShapeSeed(seed: number, look: number): void {
     if (seed === this.shapeSeed && look === this.shapeLook) return
@@ -367,6 +447,7 @@ export class BenthicReef implements System {
 
   private clear(): void {
     for (const p of this.patches) {
+      if (p.family === 'crystal') unregisterAcrossWater(p.mesh)
       this.group.remove(p.mesh)
       p.mesh.dispose()
       retire(p.mesh)
@@ -385,6 +466,7 @@ export class BenthicReef implements System {
   rebuild(): void {
     this.clear()
     this.brushEnabled = scenerySpringPhysics.value > 0
+    this.translucent = crystalTranslucency.value > 0
     this.clusters = this.brushEnabled ? new SceneryOccupancy(this.sampler.data.size) : undefined
     this.bending.clear()
     const data = this.sampler.data
@@ -441,7 +523,9 @@ export class BenthicReef implements System {
       const solid = (i: number): boolean => benthicSolid(kindIdx, inst[i * BENTHIC_STRIDE + 3])
       list.sort((a, c) => Number(solid(c)) - Number(solid(a)) || a - c)
       const solidCount = list.filter(solid).length
-      const mesh = new THREE.InstancedMesh(this.geometryFor(kindIdx), this.materials[family], list.length)
+      // A crystal cluster with the preview on: this mesh is its host rock, the spires follow.
+      const split = this.translucent && kindIdx === REEF_KIND.crystalCluster
+      const mesh = new THREE.InstancedMesh(split ? this.halfFor(kindIdx, ROCK_HALF) : this.geometryFor(kindIdx), this.materials[family], list.length)
       const box = new THREE.Box3()
       let maxY = -Infinity
       list.forEach((i, slot) => {
@@ -478,6 +562,27 @@ export class BenthicReef implements System {
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
       this.patches.push({ mesh, fullCount: list.length, solidCount, family, maxY })
       this.group.add(mesh)
+      if (split) {
+        // The spires: the same instances, placed and tinted exactly as the rock they stand in.
+        const spires = new THREE.InstancedMesh(this.halfFor(kindIdx, CLEAR_HALF), this.crystalMaterial, list.length)
+        spires.instanceMatrix.copy(mesh.instanceMatrix)
+        spires.instanceMatrix.needsUpdate = true
+        if (mesh.instanceColor) {
+          const colours = new THREE.InstancedBufferAttribute((mesh.instanceColor.array as Float32Array).slice(), 3)
+          colours.needsUpdate = true
+          spires.instanceColor = colours
+        }
+        spires.boundingBox = box.clone()
+        spires.boundingSphere = mesh.boundingSphere!.clone()
+        spires.castShadow = false
+        spires.receiveShadow = true
+        spires.matrixAutoUpdate = false
+        spires.name = 'benthic-crystal'
+        spires.renderOrder = CRYSTAL_RENDER_ORDER
+        registerAcrossWater(spires, 'below')
+        this.patches.push({ mesh: spires, fullCount: list.length, solidCount, family: 'crystal', maxY })
+        this.group.add(spires)
+      }
     })
 
     // Solid formations: each of the shape's convex wraps, scaled and turned as the instance is
@@ -527,7 +632,7 @@ export class BenthicReef implements System {
 
   /** One mesh of each material this world drew. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    const warmed = new Set<DrawnFamily>()
+    const warmed = new Set<DrawnIn>()
     for (const p of this.patches) {
       if (warmed.has(p.family)) continue
       warmed.add(p.family)
@@ -613,6 +718,7 @@ export class BenthicReef implements System {
     const kind = worldSeaKind.value as number
     if (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
+      this.translucent !== (crystalTranslucency.value > 0) ||
       kind !== this.builtSeaKind ||
       (sea !== this.builtSea && seaSettled())
     ) {

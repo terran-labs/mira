@@ -25,6 +25,14 @@ import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
 import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
 import { GLARE_ORDER, HeadlampBatch } from '../../src/vehicles/effects/headlampOptics'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { crystalTranslucency } from '../../shared/previewParams'
+import { applyPlanet } from '../../src/world/planets'
+import { BenthicReef, CRYSTAL_RENDER_ORDER } from '../../src/world/terrain/BenthicReef'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {
@@ -47,6 +55,72 @@ describe('underwater grapple drape and transparent effect water splits', () => {
       motes.dispose()
     }
     for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('draws translucent crystal spires as underwater batches, and none with the preview off (#314)', async () => {
+    // Bugs this catches: a translucent spire painted on top of the sea from the air (drawn after
+    // the water), one left registered after its reef is rebuilt or freed, and the production
+    // reef changing because the preview exists.
+    await initPhysics()
+    applyPlanet('archipelago', 17)
+    const data = sharedTerrain(17, currentTerrainSettings())
+    const scene = new THREE.Scene()
+    const world = createWorld(9.81)
+    const meshesOf = (): THREE.InstancedMesh[] => {
+      const out: THREE.InstancedMesh[] = []
+      scene.traverse(o => { if ((o as THREE.InstancedMesh).isInstancedMesh) out.push(o as THREE.InstancedMesh) })
+      return out
+    }
+    const see = (m: THREE.Mesh): THREE.Material => m.material as THREE.Material
+    const tracked = trackedAcrossWater().size
+    params.set(crystalTranslucency.def.id, 0)
+    const reef = new BenthicReef(scene, world, new HeightSampler(data))
+    try {
+      // Off, as production ships: every reef mesh opaque, nothing registered, no spire batch.
+      const shipped = meshesOf()
+      expect(shipped.length).toBeGreaterThan(0)
+      expect(shipped.filter(m => see(m).transparent)).toHaveLength(0)
+      expect(shipped.filter(m => m.name === 'benthic-crystal')).toHaveLength(0)
+      expect(trackedAcrossWater().size).toBe(tracked)
+      const colliders = world.colliders.len()
+
+      params.set(crystalTranslucency.def.id, 1)
+      reef.update()
+      const spires = meshesOf().filter(m => see(m).transparent)
+      expect(spires.length).toBeGreaterThan(0)
+      // Nothing else in the reef turned transparent, and each spire batch stands in an opaque rock batch.
+      expect(spires.every(m => m.name === 'benthic-crystal')).toBe(true)
+      expect(meshesOf().length).toBe(shipped.length + spires.length)
+      // The physics never hears of the preview: the same colliders, so every player meets the same reef.
+      expect(world.colliders.len()).toBe(colliders)
+      for (const mesh of spires) {
+        expect(trackedAcrossWater().get(mesh)).toBe('below')
+        expect(mesh.renderOrder).toBe(CRYSTAL_RENDER_ORDER)
+        expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+        expect(orderFor(mesh.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+        // One side and depth written: no hollow shell, and spires never draw through one another out of order.
+        expect(see(mesh).depthWrite).toBe(true)
+        expect(see(mesh).side).toBe(THREE.FrontSide)
+        const rock = meshesOf().find(m => !see(m).transparent && m.instanceMatrix.count === mesh.instanceMatrix.count &&
+          m.instanceMatrix.array.every((v, i) => v === mesh.instanceMatrix.array[i]))
+        expect(rock, 'the host rock under these spires').toBeDefined()
+      }
+
+      // Off again in the same world: the spires go and take their registrations with them.
+      params.set(crystalTranslucency.def.id, 0)
+      reef.update()
+      expect(meshesOf().filter(m => see(m).transparent)).toHaveLength(0)
+      expect(meshesOf().length).toBe(shipped.length)
+      expect(trackedAcrossWater().size).toBe(tracked)
+
+      params.set(crystalTranslucency.def.id, 1)
+      reef.update()
+      expect(trackedAcrossWater().size).toBeGreaterThan(tracked)
+    } finally {
+      reef.dispose()
+      params.set(crystalTranslucency.def.id, crystalTranslucency.def.default)
+    }
+    expect(trackedAcrossWater().size).toBe(tracked)
   })
 
   it('keeps grapple ground drape on seabed under transparent water, but on top of lava and ice', () => {

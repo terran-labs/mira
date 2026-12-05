@@ -7,6 +7,7 @@
  *                 water wears it now (#186); it is kept for the land grottos (#37)
  *   polypGlow     corals and anemones: polyps that open and close, ripples that run a colony
  *   mineralGlow   crystals and chimneys: light held inside, seen through fractures and cracks
+ *   crystalGlow   translucent crystals (#314): the mineral light, drifting slowly inside the stone
  *   veinGlow      kelp, seaweed and plumes: a fine vein with nodes, and droplets that glint
  *   shoalGlow     fish: a row of photophores that blink when it is that fish's turn
  *   conduitGlow   sunken structures: segmented inlays that step, never fade
@@ -26,8 +27,9 @@
  */
 import { Vector4 } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, cos, dot, float, floor, fract, length, min, mix, mx_noise_float, renderGroup, sin, smoothstep, time, uniform, vec3,
+  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
+import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylightNode } from '../water/daylight'
 import { waterBioPulse, waterBioWake, waterNightGlow } from '../water/params'
 
@@ -449,6 +451,200 @@ export function mineralGlow(o: MineralInputs): N {
         glowLevel.assign(mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55)))
       })
       out.assign(swellTint(o.color, rise).mul(m).mul(glowLevel).mul(nightBloomNode))
+    })
+    return out
+  })()
+}
+
+// ---------------------------------------------------------------------------------------
+// Translucent crystals (issue #314, preview `water.crystalTranslucency`)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * The numbers of a translucent crystal, shared by the shader below and the plain functions
+ * beside it (which the tests read, and which say in one place what the shader computes).
+ */
+export const CRYSTAL = {
+  /** How far the line of sight bends on its way into the stone (`refract`'s ratio; 1 is no bend). */
+  eta: 0.76,
+  /** Metres into the stone the drifting veins lie, and the slow waves behind them. */
+  veinDepth: 0.32,
+  waveDepth: 0.95,
+  /** Metres a second the veins climb at `water.crystalDrift` 1: about a spire's height a minute. */
+  rise: 0.12,
+  /** The deeper sheet climbs this many times as fast, so the two slide against each other. */
+  deepRise: 1.7,
+  /**
+   * How much brighter than `mineralGlow`'s the light is by day, falling to nothing after dark
+   * (when the night's own bloom carries it): in daylight the lit facets outshine the shipped
+   * glow, and light that moves has to be seen to move.
+   */
+  dayLift: 0.9,
+  /** The veins lean as they climb: metres sideways (x, z) for each metre up. */
+  lean: [0.22, -0.14] as const,
+  /**
+   * `along` (0 foot, 1 tip) over which a spire goes from solid to clear. The foot stands inside
+   * its host rock to about a quarter of the way along, and rock seen inside a spire reads as a
+   * fault; so a spire is milky stone below and clear quartz above, as a real point is.
+   */
+  footSolid: 0.2,
+  footClear: 0.36,
+  /** Metres from the eye inside which the deep sheet, the waves and the ridges are drawn at full, and past which they are not drawn. */
+  lightNear: 30,
+  lightFar: 58,
+  /** A spire is a six-sided prism (`crystalCluster` in reefShapes.ts). */
+  sides: 6,
+} as const
+
+/** Clear share of a flat face (`water.crystalClarity`). */
+export const crystalClarityNode = uniform(0.3).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(0.7, crystalClarity.value)))
+/** Brightness of a translucent crystal's light (`water.crystalLight`). */
+export const crystalLightNode = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2.5, crystalLight.value)))
+/** Metres a second the inner light climbs: 0 with `water.crystalDrift` or `water.bioPulse` at 0. */
+export const crystalRiseNode = uniform(CRYSTAL.rise).setGroup(renderGroup)
+  .onRenderUpdate(() => crystalRiseRate(crystalDrift.value, waterBioPulse.value))
+
+/** Metres a second the inner light climbs for the two settings that move it. */
+export function crystalRiseRate(drift: number, pulse = 1): number {
+  return CRYSTAL.rise * Math.max(0, Math.min(4, drift)) * Math.max(0, Math.min(1, pulse))
+}
+
+const step01 = (lo: number, hi: number, x: number): number => {
+  const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * 0..1: how near a point of a spire's skin is to one of its ridges: the six edges between its
+ * faces (`around`, 0..1 round the spire) and the two creases across it where the shaft turns
+ * into the tip (`along` a third and two thirds).
+ */
+export function crystalRidge(around: number, along: number): number {
+  const f = around * CRYSTAL.sides - Math.floor(around * CRYSTAL.sides)
+  const edge = 1 - step01(0.02, 0.13, Math.min(f, 1 - f))
+  const a = along * 3
+  const crease = 1 - step01(0.01, 0.05, Math.abs(a - Math.round(a)))
+  return Math.max(edge, crease * 0.7)
+}
+
+/**
+ * How solid a point of a crystal is drawn, 1 hiding everything behind it. The middle of a flat
+ * face seen straight on lets `clarity` of what is behind it through; a face seen at a glancing
+ * angle, a ridge and the foot where the spire leaves its rock are solid. `facing` is the
+ * surface normal against the line of sight (1 straight into it).
+ */
+export function crystalOpacity(facing: number, ridge: number, along: number, clarity: number): number {
+  const g = 1 - Math.max(0, Math.min(1, facing))
+  const clear = (1 - g * g) * (1 - ridge) * step01(CRYSTAL.footSolid, CRYSTAL.footClear, along)
+  return 1 - Math.max(0, Math.min(0.7, clarity)) * clear
+}
+
+type V3 = readonly [number, number, number]
+
+/** GLSL's `refract`: `sight` and `normal` unit vectors, the normal facing the eye. */
+export function crystalRefract(sight: V3, normal: V3, eta = CRYSTAL.eta): [number, number, number] {
+  const d = sight[0] * normal[0] + sight[1] * normal[1] + sight[2] * normal[2]
+  const k = 1 - eta * eta * (1 - d * d)
+  if (k < 0) return [0, 0, 0]
+  const s = eta * d + Math.sqrt(k)
+  return [eta * sight[0] - s * normal[0], eta * sight[1] - s * normal[1], eta * sight[2] - s * normal[2]]
+}
+
+/**
+ * Where the inner light seen at a point of a crystal's skin is read from: `depth` metres along
+ * the bent line of sight into the stone, then down by what the light has climbed in `seconds`
+ * (and a little sideways: it leans). Two eyes looking at the same point of the skin read two
+ * different places inside, which is what makes the light sit in the stone and not on it.
+ */
+export function crystalInteriorPoint(at: V3, sight: V3, normal: V3, depth: number, seconds = 0, rate: number = CRYSTAL.rise): [number, number, number] {
+  const ray = crystalRefract(sight, normal)
+  const climbed = seconds * rate
+  return [
+    at[0] + ray[0] * depth + climbed * CRYSTAL.lean[0],
+    at[1] + ray[1] * depth - climbed,
+    at[2] + ray[2] * depth + climbed * CRYSTAL.lean[1],
+  ]
+}
+
+export interface CrystalInputs {
+  color: N
+  mask: N
+  /** World position, metres. */
+  world: N
+  /** Unit vector from the eye to the surface, world. */
+  sight: N
+  /** The surface's unit normal, world, facing the eye. */
+  normal: N
+  /** 0..1 foot to tip. */
+  along: N
+  /** 0..1, different for every spire. */
+  organ: N
+  /** The surface's normal against the line of sight: 1 looking straight into it. */
+  facing: N
+  /** 1 within `CRYSTAL.lightNear` metres of the eye, 0 past `CRYSTAL.lightFar`. A vertex's worth of work: carry it in a varying. */
+  near: N
+}
+
+/** `crystalRidge` and `crystalOpacity` as nodes. `near` fades the ridges out before they are thinner than a pixel. */
+export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N }): N {
+  const f = fract(o.around.mul(CRYSTAL.sides))
+  const edge = fall(0.02, 0.13, min(f, float(1).sub(f)))
+  const a = o.along.mul(3)
+  const crease = fall(0.01, 0.05, abs(a.sub(floor(a.add(0.5)))))
+  const ridge = max(edge, crease.mul(0.7)).mul(o.near)
+  const g = float(1).sub(o.facing.clamp(0, 1))
+  const clear = float(1).sub(g.mul(g)).mul(float(1).sub(ridge)).mul(smoothstep(CRYSTAL.footSolid, CRYSTAL.footClear, o.along))
+  return float(1).sub(crystalClarityNode.mul(clear))
+}
+
+/**
+ * The light of a translucent crystal: `mineralGlow`'s crystal, with its light moving. The same
+ * two sheets of fractures, the same charge that fills each spire from foot to tip on its own
+ * periods and the same colours, but the sheets are read along the line of sight as it bends
+ * into the stone (`crystalInteriorPoint`) and they climb: the near sheet slowly and leaning,
+ * the deep one faster. They slide against each other and against the facets as they rise and
+ * as the eye moves, and broad slow waves a metre in brighten the veins they pass. A face
+ * turned away from the eye carries a thin rim of the stone's own light.
+ *
+ * It costs what `mineralGlow` costs (two noises) and a few sines, and the deep sheet is read
+ * inside `near` only: a crystal further off than `CRYSTAL.lightFar` pays for one noise.
+ */
+export function crystalGlow(o: CrystalInputs): N {
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    const m = o.mask.toVar()
+    If(m.greaterThan(0.001), () => {
+      const ray = refract(o.sight, o.normal, float(CRYSTAL.eta))
+      const climbed = time.mul(crystalRiseNode)
+      const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1]))
+      // Thin sheets where the noise crosses zero, a third of a metre in.
+      const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))))
+      // The spire's own charge, as `mineralGlow` works it out.
+      const a = hash1(o.organ), b = hash1(o.organ.add(0.371))
+      const fa = a.mul(0.09).add(0.09), pa = a.mul(TAU * 7)
+      const fb = b.mul(0.04).add(0.04), pb = b.mul(TAU * 11)
+      const t0 = time.sub(o.along.mul(3))
+      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
+      const charge = swellLevel(rise)
+      // The deeper sheet and the waves behind the veins: near the eye only.
+      const deepLight = float(0).toVar()
+      const surge = float(0.5).toVar()
+      const near = o.near.toVar()
+      If(near.greaterThan(0.001), () => {
+        const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth))
+        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1)))))
+        const t1 = t0.sub(1.1)
+        const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
+        deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
+        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(o.organ.mul(TAU))))
+        surge.assign(mix(float(0.5), wave.mul(wave), near))
+      })
+      const into = o.facing.clamp(0, 1)
+      const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
+      const g = float(1).sub(into)
+      const level = seam.mul(0.75).mul(charge).mul(surge.mul(0.9).add(0.55)).add(deepLight).add(core.mul(0.2).mul(charge)).add(g.mul(g).mul(0.1).mul(charge)).add(0.03)
+      const bloom = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRYSTAL.dayLift))
+      out.assign(swellTint(o.color, rise).mul(m).mul(level).mul(crystalLightNode).mul(bloom))
     })
     return out
   })()

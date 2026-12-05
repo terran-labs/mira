@@ -117,6 +117,32 @@ export const sceneryBrushStrength = defineParam<number>({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * Issue 314. The seabed's crystal spires as slightly translucent stone with light drifting slowly
+ * inside them (`crystalGlow` in src/world/terrain/bioGlow.ts, drawn by BenthicReef.ts).
+ * Their shape, colliders and colours do not change, and the host rock stays solid. 0 is the
+ * opaque crystal as shipped. A world setting: everyone in a room sees the same reef.
+ */
+export const crystalTranslucency = defineParam<number>({
+  id: 'water.crystalTranslucency', label: 'Translucent seabed crystals with drifting inner light (preview)',
+  group: 'Water', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Share of what is behind a crystal that shows through the middle of a flat face. Edges, ridges and the foot stay solid. Read only with the preview on. */
+export const crystalClarity = defineParam<number>({
+  id: 'water.crystalClarity', label: 'Crystal see-through on flat faces', group: 'Water', scope: 'client',
+  default: 0.3, min: 0, max: 0.7, step: 0.01,
+})
+/** Brightness of the light inside a translucent crystal. Read only with the preview on. */
+export const crystalLight = defineParam<number>({
+  id: 'water.crystalLight', label: 'Crystal inner light brightness', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+/** How fast the inner light climbs a crystal, as a multiple of its slow default. 0 holds it still. Read only with the preview on. */
+export const crystalDrift = defineParam<number>({
+  id: 'water.crystalDrift', label: 'Crystal inner light drift speed', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 4, step: 0.05,
+})
+
 export const waterKelpMorph = defineParam<number>({
   id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)',
   group: 'Water', scope: 'client', default: 0, betaDefault: 14, min: 0, max: 40, step: 1,
