@@ -15,11 +15,19 @@
  * lobes on the rim, so one level swapped for the next moves the outline by a pixel or two.
  * Only the finest ripple of the rim is left out where there are too few segments to carry it.
  *
+ * The three shapes of a style are three builds (#283), not three throws of the same dice: one
+ * broad and low with a rim that wanders widely, one as the style is drawn, one narrow and
+ * tall with a near-even rim. Which is which turns with the seed.
+ *
+ * A shape carries no colour of its own. Its vertex colour is a shade (the stalk darker toward
+ * the ground); the paint is its species', which the grotto's material lays on by zone
+ * (`grottoSpecies.ts`), so one shape serves every species.
+ *
  * A shape is 3 m tall as built, its foot sunk 0.7 m so it stands on a slope, and is scaled
  * where it is planted.
  */
 import {
-  SolidBuilder, add, dice, dot, frameFor, lathe, lerp3, mixc, mul, pathRings, reefPaletteFor, sub, unit,
+  SolidBuilder, add, dice, dot, frameFor, lathe, lerp3, mul, pathRings, sub, unit,
   type LathePoint, type RGB, type SolidMesh, type V3,
 } from './reefShapes'
 import { hash2 } from './noise'
@@ -46,23 +54,33 @@ export const GROTTO_BUILD: readonly { cap: number; stem: number; high: number; l
   { cap: 2.25, stem: 0.42, high: 0.3, lip: 0.05, under: 0.07, fill: 0.62 },
 ]
 
+/** The three builds of a style: the cap's radius, its height, the stalk's girth and how far the rim wanders, each as a share of the style's own. */
+const BUILDS: readonly { cap: number; high: number; stem: number; wave: number }[] = [
+  { cap: 1.12, high: 0.84, stem: 1.14, wave: 1.5 },
+  { cap: 1, high: 1, stem: 1, wave: 1 },
+  { cap: 0.87, high: 1.2, stem: 0.86, wave: 0.55 },
+]
+/** A table cap is already wide and thin: it wanders less, so its outline holds at the lightest level. */
+const WAVE_BY_STYLE = [1, 1.1, 0.75] as const
+
 const TAU = Math.PI * 2
 const ease = (t: number): number => t * t * (3 - 2 * t)
 
 /**
- * The mushroom of `style` and `variant` for a world's grotto `seed` and biome `look`.
+ * The mushroom of `style` and `variant` for a world's grotto `seed`.
  * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
-export function buildGrottoShroom(style: number, variant: number, seed: number, look: number, detail = GROTTO_LODS - 1): SolidMesh {
+export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1): SolidMesh {
   const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0)), L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
   const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0))
-  const [stemC, capC, rimC, gillC] = reefPaletteFor(look).mushroom
   const B = GROTTO_BUILD[s]
+  const V = BUILDS[(((variant | 0) + (seed >>> 0)) % BUILDS.length + BUILDS.length) % BUILDS.length]
+  const wave = V.wave * WAVE_BY_STYLE[s]
   const b = new SolidBuilder()
-  const capR = B.cap * d.f(0.92, 1.08), stemR = B.stem * d.f(0.92, 1.08)
-  const lean = d.f(0.12, s === 1 ? 0.5 : 0.32), turn = d.f(0, TAU), sway = d.f(0.1, 0.22) * (d.f(0, 1) < 0.5 ? -1 : 1)
+  const capR = B.cap * V.cap * d.f(0.95, 1.05), stemR = B.stem * V.stem * d.f(0.94, 1.06)
+  const lean = d.f(0.1, s === 1 ? 0.5 : s === 2 ? 0.24 : 0.34), turn = d.f(0, TAU), sway = d.f(0.1, 0.22) * (d.f(0, 1) < 0.5 ? -1 : 1)
   const leanX = Math.cos(turn) * lean, leanZ = Math.sin(turn) * lean
-  const capHigh = B.high * capR
+  const capHigh = B.high * V.high * capR
   const foot: V3 = [0, -GROTTO_SUNK, 0]
   const neck: V3 = [leanX, GROTTO_HEIGHT - capHigh * 0.9, leanZ]
 
@@ -74,12 +92,12 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
     const t = i / stemN
     path.push(add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06)))
   }
-  const dark: RGB = [stemC[0] * 0.5, stemC[1] * 0.5, stemC[2] * 0.5]
+  const shade = (v: number): RGB => [v, v, v]
   const stemRings = pathRings(path, t => ({
     // A skirt where it enters the ground, a waist, and an opening under the cap.
     r: stemR * (1 + 1.5 * Math.exp(-t * 8) - 0.2 * Math.sin(Math.PI * t) + 0.24 * t * t * t),
     // Darker toward the ground, where the cap's shade and the damp are.
-    c: mixc(mixc(dark, stemC, ease(Math.min(1, t * 2.2))), gillC, t * t * 0.3),
+    c: shade(0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
   }))
   const flutes = d.i(5, 7), fp = d.f(0, TAU)
   // Zone 0 at the foot, rising short of the gills' 1 at the neck.
@@ -108,16 +126,11 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
     const t = i / nTop, th = t * Math.PI * 0.485
     rings.push({ r: edge * Math.cos(th) ** B.fill, y: 2 * lip + (capHigh - 2 * lip) * Math.sin(th) ** (s === 2 ? 1.3 : 1), zone: 3.3 + 1.7 * t })
   }
-  const tone = (zone: number): RGB =>
-    zone < 2 ? mixc(gillC, mixc(gillC, rimC, 0.5), zone - 1)
-      : zone < 3 ? mixc(mixc(gillC, rimC, 0.5), rimC, zone - 2)
-        : zone < 3.8 ? mixc(rimC, capC, (zone - 3) / 0.8)
-          : mixc(capC, mixc(capC, rimC, 0.3), (zone - 3.8) / 1.2)
   const capAxis = unit([leanX * 0.35, 1, leanZ * 0.35])
   const f = frameFor(capAxis, [0, 0, 1])
   // Sunk a little onto the neck so stalk and cap meet solidly.
   const origin: V3 = add(neck, mul(capAxis, -0.06 * capR - B.under * capR * 0.5))
-  const profile: LathePoint[] = rings.map(g => ({ r: g.r, y: g.y, c: tone(g.zone), glow: g.zone > 3.6 ? 0.06 : undefined }))
+  const profile: LathePoint[] = rings.map(g => ({ r: g.r, y: g.y, c: shade(1), glow: g.zone > 3.6 ? 0.06 : undefined }))
   const capRings = lathe(profile, origin, f.u, f.v)
   // The rim wanders: two or three broad lobes and a finer one, in and out and up and down,
   // fading to nothing toward the stalk and the crown so both stay round.
@@ -126,10 +139,10 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   const wander = (i: number): number => { const k = rings[i].r / capR; return k * k * (1 - 0.6 * Math.max(0, (rings[i].zone - 3.6) / 1.4)) }
   const seg = L.cap
   b.loft(capRings, seg, {
-    radial: (a, i) => 1 + wander(i) * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (seg >= 28 ? 0.012 : 0) * Math.cos(7 * a + p3)),
+    radial: (a, i) => 1 + wander(i) * wave * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (seg >= 28 ? 0.012 : 0) * Math.cos(7 * a + p3)),
     warp: (q, i) => {
       const rel = sub(q, origin), a = Math.atan2(dot(rel, f.v), dot(rel, f.u))
-      return add(q, mul(capAxis, wander(i) * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))))
+      return add(q, mul(capAxis, wander(i) * wave * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))))
     },
     bio: { along: i => rings[i].zone, organ: 0, plane: { o: origin, u: f.u, v: f.v } },
   })
