@@ -1697,6 +1697,9 @@ export class SeabedLife implements System {
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   private readonly grassMat: THREE.MeshStandardNodeMaterial
   private readonly kelpMat: THREE.MeshStandardNodeMaterial
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private kelpFadeOpacity: any = null
+  private kelpFadeActive = false
   private readonly seaweedMat: THREE.MeshStandardNodeMaterial
   private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
@@ -1870,9 +1873,23 @@ export class SeabedLife implements System {
       // beyond, 0 once the camera is the morph band nearer. Decided once a plant, from its
       // middle, exactly as `sortDetail` measures it, so a plant changes form when it is wholly
       // plain in shape. The plain form's own way is all zeros: it never moves.
-      const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
-      const toPlain: N = morphs ? smoothstep(kelpMorphU.x, kelpMorphU.y, middle.sub(cameraPosition).length()).mul(kelpMorphU.z) : float(0)
-      const local: N = morphs ? positionLocal.add(attribute('floraMorphPos', 'vec3').mul(toPlain)) : positionLocal
+      // Uniform-guard behind kelpMorphU.z > 0.5 so default kelp (water.kelpMorph == 0) skips
+      // modelWorldMatrix*vec4, length(), smoothstep(), and all 3 morph blend attribute adds.
+      const toPlain: N = morphs ? Fn(() => {
+        const w = float(0).toVar()
+        If(kelpMorphU.z.greaterThan(0.5), () => {
+          const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
+          w.assign(smoothstep(kelpMorphU.x, kelpMorphU.y, middle.sub(cameraPosition).length()))
+        })
+        return w
+      })() : float(0)
+      const local: N = morphs ? Fn(() => {
+        const out = vec3(positionLocal).toVar()
+        If(kelpMorphU.z.greaterThan(0.5), () => {
+          out.addAssign(attribute('floraMorphPos', 'vec3').mul(toPlain))
+        })
+        return out
+      })() : positionLocal
       const sx = local.x.mul(fSpin.z)
       const syL = local.y.mul(fOrig.w)
       const sz = local.z.mul(fSpin.z)
@@ -1921,8 +1938,10 @@ export class SeabedLife implements System {
         // sides of it, so every pixel is drawn by exactly one form. The pattern does not
         // move with time, so it does not crawl under the night's temporal upscaling. The
         // material stays opaque: pixels are dropped by the alpha test, never blended.
+        // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
+        // keep full hardware Early-Z across overlapping kelp fronds.
         const share = fSpin.w.toVarying('vFloraFade')
-        mat.opacityNode = Fn(() => {
+        this.kelpFadeOpacity = Fn(() => {
           const out = float(1).toVar()
           const s = share.toVar()
           If(s.notEqual(0), () => {
@@ -1933,7 +1952,9 @@ export class SeabedLife implements System {
           })
           return out
         })()
-        mat.alphaTest = 0.5
+        this.kelpFadeActive = waterKelpFade.value > 0 && waterKelpMorph.value <= 0
+        mat.opacityNode = this.kelpFadeActive ? this.kelpFadeOpacity : null
+        mat.alphaTest = this.kelpFadeActive ? 0.5 : 0
       }
       applyCurve(mat)
       return mat
@@ -2385,6 +2406,13 @@ export class SeabedLife implements System {
     const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
     const kelpBand = kelpHold > 0 ? kelpHold : kelpReach > 0 ? Math.max(0, waterKelpFade.value) : 0
+    const wantKelpFade = !morphOn && kelpBand > 0
+    if (wantKelpFade !== this.kelpFadeActive) {
+      this.kelpFadeActive = wantKelpFade
+      this.kelpMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
+      this.kelpMat.alphaTest = wantKelpFade ? 0.5 : 0
+      this.kelpMat.needsUpdate = true
+    }
     for (let pi = 0; pi < this.patches.length; pi++) {
       const entry = this.patches[pi]
       const shown = Math.max(0, Math.round(entry.fullCount * density))

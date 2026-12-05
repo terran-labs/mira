@@ -16,35 +16,60 @@ export const bubbleRiseSpeed = (radius:number) => .18+Math.min(.5,radius*9)
 /** Bounded CPU lifecycle; water queries pop each bubble at the actual moving surface. */
 export class BubbleField {
   readonly particles:Bubble[]=[]
+  private readonly pool:Bubble[]=[]
   private carry=0
   private seed=731
+  private stepCount=0
   private last={x:Infinity,y:Infinity,z:Infinity}
   private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/4294967296}
-  clear(){this.particles.length=0;this.carry=0;this.last={x:Infinity,y:Infinity,z:Infinity}}
+  private alloc(x:number,y:number,z:number,radius:number,life:number,speed:number,phase:number,drift:number,top?:number):Bubble{
+    const b=this.pool.pop()
+    if(b){
+      b.x=x;b.y=y;b.z=z;b.radius=radius;b.age=0;b.life=life;b.speed=speed;b.phase=phase;b.drift=drift;b.top=top
+      b.vx=b.vy=b.vz=b.ax=b.ay=b.az=b.jetTime=undefined
+      return b
+    }
+    return {x,y,z,radius,age:0,life,speed,phase,drift,top}
+  }
+  clear(){
+    for(let i=0;i<this.particles.length;i++)this.pool.push(this.particles[i])
+    this.particles.length=0;this.carry=0;this.last.x=this.last.y=this.last.z=Infinity
+  }
   /** Spawn up to `count` bubbles round a point (a submerged, moving vehicle), within capacity. */
   emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number){
     for(let i=0;i<count&&this.particles.length<capacity;i++){
       const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
-      if(water.liquidKindAt?.(px,pz)!=='water'||py-radius<=water.heightAt(px,pz)||py+radius>=(water.liquidHeightAt?.(px,pz)??-Infinity))continue
-      this.particles.push({x:px,y:py,z:pz,radius,age:0,life:2+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.04+this.random()*.08})
+      if(water.liquidKindAt?.(px,pz)!=='water')continue
+      const top=water.liquidHeightAt?.(px,pz)??-Infinity
+      if(py-radius<=water.heightAt(px,pz)||py+radius>=top)continue
+      this.particles.push(this.alloc(px,py,pz,radius,2+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top))
     }
   }
   /** Spawn slipstream bubbles near a thruster nozzle that accelerate along `(dx, dy, dz)`. */
   emitJet(x:number,y:number,z:number,dx:number,dy:number,dz:number,power:number,spread:number,water:Water,capacity:number){
     if(this.particles.length>=capacity)return
     const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
-    if(water.liquidKindAt?.(px,pz)!=='water'||py-radius<=water.heightAt(px,pz)||py+radius>=(water.liquidHeightAt?.(px,pz)??-Infinity))return
+    if(water.liquidKindAt?.(px,pz)!=='water')return
+    const top=water.liquidHeightAt?.(px,pz)??-Infinity
+    if(py-radius<=water.heightAt(px,pz)||py+radius>=top)return
     const v0=.55,acc=5.5+3.5*Math.min(2,Math.max(0,power))
-    this.particles.push({x:px,y:py,z:pz,radius,age:0,life:2+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.04+this.random()*.08,vx:dx*v0,vy:dy*v0,vz:dz*v0,ax:dx*acc,ay:dy*acc,az:dz*acc,jetTime:.55})
+    const b=this.alloc(px,py,pz,radius,2+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top)
+    b.vx=dx*v0;b.vy=dy*v0;b.vz=dz*v0;b.ax=dx*acc;b.ay=dy*acc;b.az=dz*acc;b.jetTime=.55
+    this.particles.push(b)
   }
   step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false){
     const surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
     if(!enabled||water.liquidKindAt?.(eye.x,eye.z)!=='water'||(!split&&!(eye.y<surface))){this.clear();return}
-    if(Math.hypot(eye.x-this.last.x,eye.y-this.last.y,eye.z-this.last.z)>20)this.clear()
-    Object.assign(this.last,eye)
+    const ldx=eye.x-this.last.x,ldy=eye.y-this.last.y,ldz=eye.z-this.last.z
+    if(ldx*ldx+ldy*ldy+ldz*ldz>400)this.clear()
+    this.last.x=eye.x;this.last.y=eye.y;this.last.z=eye.z
     dt=Math.max(0,Math.min(.1,dt))
+    const drag=dt>0?Math.exp(-dt*4.5):1
+    const stepIdx=++this.stepCount
+    const particles=this.particles
     let used=0
-    for(const p of this.particles){
+    for(let i=0;i<particles.length;i++){
+      const p=particles[i]
       // Rise with a helical wobble: real bubbles of this size zigzag as they climb.
       p.age+=dt;p.y+=p.speed*dt
       if(p.vx!==undefined&&p.vy!==undefined&&p.vz!==undefined){
@@ -53,29 +78,38 @@ export class BubbleField {
           p.vx+=(p.ax??0)*accelStep;p.vy+=(p.ay??0)*accelStep;p.vz+=(p.az??0)*accelStep
           p.jetTime-=accelStep
         }else{
-          const drag=Math.exp(-dt*4.5)
           p.vx*=drag;p.vy*=drag;p.vz*=drag
         }
         p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt
       }
       const w=p.phase+p.age*(5+p.radius*40)
       p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
-      const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
-      if(p.age>=p.life||p.y+p.radius>=top||water.liquidKindAt?.(p.x,p.z)!=='water'||Math.hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z)>12)continue
-      p.top=top
-      if(used<capacity)this.particles[used++]=p
+      const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
+      if(p.age>=p.life||ex*ex+ey*ey+ez*ez>144){this.pool.push(p);continue}
+      // Refresh wave surface every step within 2.5 m of the surface (or when dt === 0),
+      // and stagger deep-bubble refreshes 1-in-4 frames to cut CPU wave/Perlin lookups by ~75%.
+      const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-2.5||((stepIdx+i)&3)===0
+      if(needSurface){
+        if(water.liquidKindAt?.(p.x,p.z)!=='water'){this.pool.push(p);continue}
+        const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
+        if(p.y+p.radius>=top){this.pool.push(p);continue}
+        p.top=top
+      }
+      if(used<capacity)particles[used++]=p
+      else this.pool.push(p)
     }
-    this.particles.length=used
+    particles.length=used
     // Ambient bubbles are sparse: most of the budget is for trails behind moving vehicles.
     this.carry+=dt*capacity/12
     while(this.carry>=1){
       this.carry--
-      if(this.particles.length>=capacity)continue
+      if(particles.length>=capacity)continue
       const x=eye.x+(this.random()-.5)*12,z=eye.z+(this.random()-.5)*12
       const y=eye.y-.3-this.random()*3,radius=.01+this.random()*this.random()*.035
+      if(water.liquidKindAt?.(x,z)!=='water')continue
       const top=water.liquidHeightAt?.(x,z)??-Infinity
-      if(water.liquidKindAt?.(x,z)!=='water'||y-radius<=water.heightAt(x,z)||y+radius>=top)continue
-      this.particles.push({x,y,z,radius,age:0,life:3+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.03+this.random()*.06,top})
+      if(y-radius<=water.heightAt(x,z)||y+radius>=top)continue
+      particles.push(this.alloc(x,y,z,radius,3+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.03+this.random()*.06,top))
     }
   }
 }
@@ -90,13 +124,17 @@ export class UnderwaterBubbles {
   readonly field=new BubbleField()
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   readonly capacity=bubbleBatchCapacity
+  private readonly posAttr:T.InstancedBufferAttribute
+  private readonly lookAttr:T.InstancedBufferAttribute
   private unsubscribe: (()=>void)|undefined
   private warmed = false
   constructor(private scene:T.Scene,private terrain:Terrain,private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()
-    g.setAttribute('bubblePosition',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage))
-    g.setAttribute('bubbleLook',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage))
+    this.posAttr=new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage)
+    this.lookAttr=new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage)
+    g.setAttribute('bubblePosition',this.posAttr)
+    g.setAttribute('bubbleLook',this.lookAttr)
     g.instanceCount=0
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
@@ -143,7 +181,7 @@ export class UnderwaterBubbles {
   update(dt:number,enabled=true,split=false){
     const capacity=bubbleCapacity(graphicsLevel.value)
     this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split)
-    const g=this.mesh.geometry,pos=g.getAttribute('bubblePosition') as T.InstancedBufferAttribute,look=g.getAttribute('bubbleLook') as T.InstancedBufferAttribute
+    const g=this.mesh.geometry,pos=this.posAttr,look=this.lookAttr
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
     g.instanceCount=n
