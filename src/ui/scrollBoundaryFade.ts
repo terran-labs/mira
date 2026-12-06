@@ -142,6 +142,11 @@ function boundaryMask(element: HTMLElement): string | null {
   return [gutter, ...ink].join(', ')
 }
 
+function hasElementNode(nodes: NodeList): boolean {
+  for (let i = 0; i < nodes.length; i++) if (nodes[i] instanceof Element) return true
+  return false
+}
+
 export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal): void {
   const masks = new Map<HTMLElement, string | null>()
   const ruleValues = new Map<HTMLElement, string>()
@@ -152,36 +157,48 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
   const refresh = () => {
     frame = 0
     // Read every dirty scrollport and header before setting any inline styles.
-    const maskUpdates = [...dirtyMasks].map(element => ({
-      element,
-      mask: root.contains(element) ? boundaryMask(element) : null,
-    }))
-    const ruleUpdates = [...dirtyHeaders].map(header => ({
-      header,
-      value: root.contains(header) ? formatRuleOpacity(scrollHeaderRuleOpacity(headerRuleOffset(header))) : '',
-    }))
-    dirtyMasks.clear()
-    dirtyHeaders.clear()
-    for (const { element, mask } of maskUpdates) {
-      const prev = masks.get(element) ?? null
-      if (prev !== mask) {
-        if (mask) {
-          element.style.setProperty('--scroll-boundary-mask', mask)
-          masks.set(element, mask)
-        } else {
-          element.style.removeProperty('--scroll-boundary-mask')
-          masks.delete(element)
+    let maskUpdates: { element: HTMLElement; mask: string | null }[] | null = null
+    if (dirtyMasks.size > 0) {
+      maskUpdates = []
+      for (const element of dirtyMasks) {
+        maskUpdates.push({ element, mask: root.contains(element) ? boundaryMask(element) : null })
+      }
+      dirtyMasks.clear()
+    }
+    let ruleUpdates: { header: HTMLElement; value: string }[] | null = null
+    if (dirtyHeaders.size > 0) {
+      ruleUpdates = []
+      for (const header of dirtyHeaders) {
+        ruleUpdates.push({ header, value: root.contains(header) ? formatRuleOpacity(scrollHeaderRuleOpacity(headerRuleOffset(header))) : '' })
+      }
+      dirtyHeaders.clear()
+    }
+    if (maskUpdates) {
+      for (let i = 0; i < maskUpdates.length; i++) {
+        const { element, mask } = maskUpdates[i]
+        const prev = masks.get(element) ?? null
+        if (prev !== mask) {
+          if (mask) {
+            element.style.setProperty('--scroll-boundary-mask', mask)
+            masks.set(element, mask)
+          } else {
+            element.style.removeProperty('--scroll-boundary-mask')
+            masks.delete(element)
+          }
         }
       }
     }
-    for (const { header, value } of ruleUpdates) {
-      if ((ruleValues.get(header) ?? '') !== value) {
-        if (value) {
-          header.style.setProperty('--scroll-rule-opacity', value)
-          ruleValues.set(header, value)
-        } else {
-          header.style.removeProperty('--scroll-rule-opacity')
-          ruleValues.delete(header)
+    if (ruleUpdates) {
+      for (let i = 0; i < ruleUpdates.length; i++) {
+        const { header, value } = ruleUpdates[i]
+        if ((ruleValues.get(header) ?? '') !== value) {
+          if (value) {
+            header.style.setProperty('--scroll-rule-opacity', value)
+            ruleValues.set(header, value)
+          } else {
+            header.style.removeProperty('--scroll-rule-opacity')
+            ruleValues.delete(header)
+          }
         }
       }
     }
@@ -206,13 +223,16 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
 
   const schedule = (target: Element) => {
     markHeaderForCardOrNode(target)
-    let cur: Element | null = target
-    while (cur && root.contains(cur)) {
-      if (cur instanceof HTMLElement) {
-        if (cur.matches(targets)) dirtyMasks.add(cur)
-        if (isRuleScroller(cur)) headersForScroller(cur, dirtyHeaders)
+    if (root.contains(target)) {
+      let cur: Element | null = target
+      while (cur) {
+        if (cur instanceof HTMLElement) {
+          if (cur.matches(targets)) dirtyMasks.add(cur)
+          if (isRuleScroller(cur)) headersForScroller(cur, dirtyHeaders)
+        }
+        if (cur === root) break
+        cur = cur.parentElement
       }
-      cur = cur.parentElement
     }
     queueFrame()
   }
@@ -273,8 +293,7 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
       const direct = target.matches(targets) || isRuleScroller(target)
       // Changes to text inside a child are covered by its size observer. Ignore ordinary
       // HUD text replacements here, since they can happen on each rendered frame.
-      if (!direct && !Array.from(addedNodes).some(node => node instanceof Element)
-        && !Array.from(removedNodes).some(node => node instanceof Element)) continue
+      if (!direct && !hasElementNode(addedNodes) && !hasElementNode(removedNodes)) continue
       for (const node of removedNodes) {
         if (!(node instanceof Element)) continue
         if (!root.contains(node)) visit(node, unobserve, true)
