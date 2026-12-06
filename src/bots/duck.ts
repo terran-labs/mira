@@ -62,7 +62,10 @@ export interface DuckAim {
 const lines = new WeakMap<Vehicle, Set<DuckFollower>>()
 
 export class DuckFollower {
-  private readonly crumbs: { x: number; z: number }[] = []
+  private readonly crumbX = new Float64Array(CRUMBS)
+  private readonly crumbZ = new Float64Array(CRUMBS)
+  private crumbHead = 0
+  private crumbCount = 0
   private leader: Vehicle | null = null
   private stoppedFor = 0
   private arrived = false
@@ -86,7 +89,7 @@ export class DuckFollower {
   follow(leader: Vehicle | null): void {
     if (leader === this.leader) return
     if (this.leader) lines.get(this.leader)?.delete(this)
-    this.leader = leader; this.crumbs.length = 0; this.stoppedFor = 0; this.arrived = false; this.flourish = null
+    this.leader = leader; this.crumbHead = 0; this.crumbCount = 0; this.stoppedFor = 0; this.arrived = false; this.flourish = null
     if (leader) { let set = lines.get(leader); if (!set) lines.set(leader, set = new Set()); set.add(this) }
   }
 
@@ -106,20 +109,40 @@ export class DuckFollower {
    * Where to head and how fast, this step. `leaderAt` is the leader's position as seen from
    * here (the nearest image on a wrapping world); `ok` says whether a bot may stand somewhere.
    */
-  step(dt: number, here: { x: number; z: number }, leaderAt: { x: number; z: number }, playfulness: number, ok: (x: number, z: number) => boolean): DuckAim {
+  step(
+    dt: number,
+    here: { x: number; z: number },
+    leaderAt: { x: number; z: number },
+    playfulness: number,
+    ok: (x: number, z: number) => boolean,
+    knownVel?: { x: number; y: number; z: number },
+    knownOwnSpeed?: number,
+  ): DuckAim {
     const leader = this.leader!
-    const v = leader.body.linvel(), q = leader.body.rotation()
+    const v = knownVel ?? leader.body.linvel(), q = leader.body.rotation()
     // The leader's nose: three's (0, 0, -1) turned by its rotation, flattened.
     const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const invFl = 1 / (Math.sqrt(fx * fx + fz * fz) || 1), nx = fx * invFl, nz = fz * invFl
     const speed = Math.sqrt(v.x * v.x + v.z * v.z), forwardSpeed = v.x * nx + v.z * nz
-    // Breadcrumbs, newest last. A jump (a teleport, the seam of a wrapping world) starts afresh.
-    const last = this.crumbs[this.crumbs.length - 1]
-    const ldx = last ? leaderAt.x - last.x : 0, ldz = last ? leaderAt.z - last.z : 0
-    const lastDistSq = last ? ldx * ldx + ldz * ldz : Infinity
-    if (last && lastDistSq > 900) this.crumbs.length = 0
-    if (!last || this.crumbs.length === 0 || lastDistSq >= CRUMB * CRUMB) {
-      this.crumbs.push({ x: leaderAt.x, z: leaderAt.z }); if (this.crumbs.length > CRUMBS) this.crumbs.shift()
+    // Breadcrumbs, newest last, stored in a fixed ring buffer (zero allocations, no shift()).
+    let lastDistSq = Infinity
+    if (this.crumbCount > 0) {
+      const lastIdx = (this.crumbHead + this.crumbCount - 1) % CRUMBS
+      const ldx = leaderAt.x - this.crumbX[lastIdx], ldz = leaderAt.z - this.crumbZ[lastIdx]
+      lastDistSq = ldx * ldx + ldz * ldz
+      if (lastDistSq > 900) { this.crumbHead = 0; this.crumbCount = 0 }
+    }
+    if (this.crumbCount === 0 || lastDistSq >= CRUMB * CRUMB) {
+      let writeIdx: number
+      if (this.crumbCount < CRUMBS) {
+        writeIdx = (this.crumbHead + this.crumbCount) % CRUMBS
+        this.crumbCount++
+      } else {
+        writeIdx = this.crumbHead
+        this.crumbHead = (this.crumbHead + 1) % CRUMBS
+      }
+      this.crumbX[writeIdx] = leaderAt.x
+      this.crumbZ[writeIdx] = leaderAt.z
     }
     this.stoppedFor = speed < STOPPED_SPEED ? this.stoppedFor + dt : 0
     const rank = this.rank(), a = this.aim
@@ -169,12 +192,15 @@ export class DuckFollower {
 
     // In line: walk back along the leader's track to this follower's place.
     const want = LINE_START + rank * LINE_SPACING
-    let x = leaderAt.x - nx * want, z = leaderAt.z - nz * want, walked = 0, placeAt = this.crumbs.length - 1
-    for (let i = this.crumbs.length - 1; i > 0; i--) {
-      const p = this.crumbs[i], o = this.crumbs[i - 1], sdx = p.x - o.x, sdz = p.z - o.z, step = Math.sqrt(sdx * sdx + sdz * sdz)
-      if (walked + step >= want) { const t = (want - walked) / (step || 1); x = p.x + (o.x - p.x) * t; z = p.z + (o.z - p.z) * t; placeAt = i; walked = want; break }
+    const count = this.crumbCount, head = this.crumbHead
+    let x = leaderAt.x - nx * want, z = leaderAt.z - nz * want, walked = 0, placeAt = count - 1
+    for (let i = count - 1; i > 0; i--) {
+      const pi = (head + i) % CRUMBS, oi = (head + i - 1) % CRUMBS
+      const px = this.crumbX[pi], pz = this.crumbZ[pi], ox = this.crumbX[oi], oz = this.crumbZ[oi]
+      const sdx = px - ox, sdz = pz - oz, step = Math.sqrt(sdx * sdx + sdz * sdz)
+      if (walked + step >= want) { const t = (want - walked) / (step || 1); x = px + (ox - px) * t; z = pz + (oz - pz) * t; placeAt = i; walked = want; break }
       walked += step
-      if (i === 1) { x = o.x; z = o.z; placeAt = 0 }
+      if (i === 1) { x = ox; z = oz; placeAt = 0 }
     }
     const dlx = x - here.x, dlz = z - here.z, d = Math.sqrt(dlx * dlx + dlz * dlz)
     a.mode = 'line'; a.far = d > 25
@@ -184,10 +210,23 @@ export class DuckFollower {
     // metres on round a switchback cuts the corner and goes over the edge. Aim a short look
     // ahead of the nearest breadcrumb, never past the place itself.
     let near = -1, nearD2 = Infinity
-    for (let i = 0; i < this.crumbs.length; i++) { const c = this.crumbs[i], cdx = c.x - here.x, cdz = c.z - here.z, e2 = cdx * cdx + cdz * cdz; if (e2 < nearD2) { nearD2 = e2; near = i } }
-    const own = this.vehicle.body.linvel(), look = Math.max(8, Math.min(16, Math.sqrt(own.x * own.x + own.z * own.z) * 1.2))
+    for (let i = 0; i < count; i++) {
+      const idx = (head + i) % CRUMBS
+      const cdx = this.crumbX[idx] - here.x, cdz = this.crumbZ[idx] - here.z, e2 = cdx * cdx + cdz * cdz
+      if (e2 < nearD2) { nearD2 = e2; near = i }
+    }
+    let ownSpeed = knownOwnSpeed
+    if (ownSpeed === undefined) {
+      const own = this.vehicle.body.linvel()
+      ownSpeed = Math.sqrt(own.x * own.x + own.z * own.z)
+    }
+    const look = Math.max(8, Math.min(16, ownSpeed * 1.2))
     const ahead = near + Math.ceil(look / CRUMB)
-    if (near >= 0 && nearD2 < 144 && ahead < placeAt) { a.x = this.crumbs[ahead].x; a.z = this.crumbs[ahead].z; return this.flourishing(dt, a) }
+    if (near >= 0 && nearD2 < 144 && ahead < placeAt) {
+      const aIdx = (head + ahead) % CRUMBS
+      a.x = this.crumbX[aIdx]; a.z = this.crumbZ[aIdx]
+      return this.flourishing(dt, a)
+    }
     // At its place: loose, not regimented. Alternate a step to either side, more for a
     // playful one, where the ground there will take it. On a narrow road that falls back to
     // single file.

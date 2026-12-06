@@ -185,6 +185,7 @@ export class BotBrain implements System {
   private readonly wrapTo = { x: 0, y: 0, z: 0 }
   private readonly passNormal = new Vector3()
   private readonly aimScratch = { x: 0, z: 0 }
+  private peerCache = new Float64Array(0)
   private hoverSubModeParam = params.get('hover.subMode')
   private readonly isStandable = (x: number, z: number) => this.standable(x, z)
   private zorbUntil = 0
@@ -298,9 +299,13 @@ export class BotBrain implements System {
     // Being over liquid is trouble only for wheels: a hovercraft rides on it and a jet is above it.
     const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
     let afloat = false
+    let groundY: number | undefined
     if (wheeled) {
       const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
-      afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+      if (liquid != null && Number.isFinite(liquid)) {
+        groundY = this.terrain.heightAt(here.x, here.z)
+        afloat = groundY <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+      }
     }
     // In liquid counts as trouble only while it is trying to drive and getting nowhere: a buggy
     // paddling, or driving along the bed, is fine, and one that stops in water by choice (it
@@ -314,8 +319,8 @@ export class BotBrain implements System {
     this.liquidTime = afloat && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
     this.flippedTime = status.flipped && !this.vehicle.zorbed ? this.flippedTime + dt : 0
     // A rescue holds the bot's own recovery, but never for a bot that is lost.
-    if (this.holdRecovery) { if (this.lost(here)) { this.rescue(); this.mind!.reset() } return }
-    if (this.liquidTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2 || this.mind!.troubleFor >= p.recoveryTime.value || this.lost(here)) {
+    if (this.holdRecovery) { if (this.lost(here, groundY)) { this.rescue(); this.mind!.reset() } return }
+    if (this.liquidTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2 || this.mind!.troubleFor >= p.recoveryTime.value || this.lost(here, groundY)) {
       this.rescue(); this.mind!.reset()
     }
   }
@@ -388,8 +393,10 @@ export class BotBrain implements System {
     return v.x * v.x + v.z * v.z < 2.25
   }
   /** Somewhere no tow can reach: below the world, or not a number at all. Recovered at once. */
-  private lost(here: { x: number; y: number; z: number }): boolean {
-    return !Number.isFinite(here.x) || !Number.isFinite(here.y) || !Number.isFinite(here.z) || here.y < this.terrain.heightAt(here.x, here.z) - 10
+  private lost(here: { x: number; y: number; z: number }, knownGroundY?: number): boolean {
+    if (!Number.isFinite(here.x) || !Number.isFinite(here.y) || !Number.isFinite(here.z)) return true
+    const groundY = knownGroundY ?? this.terrain.heightAt(here.x, here.z)
+    return here.y < groundY - 10
   }
   /**
    * Hop back to a landing pad now: the old self-rescue, when a rescue has given up (its line
@@ -708,7 +715,8 @@ export class BotBrain implements System {
     const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && p.canDrive.value
     if (ducking) this.duck.follow(this.target)
     this.duck.active = ducking
-    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, this.isStandable) : null
+    let targetVelocity: { x: number; y: number; z: number } | undefined
+    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, this.isStandable, targetVelocity = this.target.body.linvel(), speed) : null
     // On a road the duckling steers as the pursuit does: the road waypoints are tuned for
     // switchbacks and banks. The duck then only sets its speed, which is what keeps the line.
     // Off road it heads for its place on the leader's track (the pursuit would aim ahead of
@@ -746,7 +754,7 @@ export class BotBrain implements System {
         this.roam(dt, input, here); return
       }
     }
-    const targetVelocity = this.target.body.linvel()
+    targetVelocity ??= this.target.body.linvel()
     const lead = Math.min(0.8, distance * (1 / 45)) * p.aggression.value
     let aimX = duck ? duck.x : there.x + targetVelocity.x * lead, aimZ = duck ? duck.z : there.z + targetVelocity.z * lead
     if (this.hunting) {
@@ -759,7 +767,12 @@ export class BotBrain implements System {
       aimX = meet.x + tz * invTl; aimZ = meet.z - tx * invTl
     }
     const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
-    const afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+    let groundY: number | undefined
+    let afloat = false
+    if (liquid != null && Number.isFinite(liquid)) {
+      groundY = this.terrain.heightAt(here.x, here.z)
+      afloat = groundY <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+    }
     // Chasing, a bot in liquid always heads for the shore (below): trouble only while slow.
     this.liquidTime = afloat && p.canDrive.value && velocity.x * velocity.x + velocity.z * velocity.z < 2.25 ? this.liquidTime + dt : 0
     if (afloat) {
@@ -793,11 +806,22 @@ export class BotBrain implements System {
       aimX += az * offset; aimZ -= ax * offset
     }
     // Repel nearby allies, never the selected target. This prevents a single-file pileup.
+    // Cache wrapped peer positions when a waypoint is active so the road-traffic pass reuses them without a second WASM FFI sweep.
     const peers = this.peers
+    const cachePeers = waypoint !== null && peers.length > 0
+    if (cachePeers && this.peerCache.length < peers.length * 4) this.peerCache = new Float64Array(peers.length * 4)
+    const pc = this.peerCache
     for (let i = 0; i < peers.length; i++) {
       const peer = peers[i]
-      if (peer === this.vehicle || peer === this.target || !peer.body.isValid()) continue
-      const pos = this.imageOf(peer.body.translation(), here, this.peerImage), px = here.x - pos.x, pz = here.z - pos.z
+      if (peer === this.vehicle) { if (cachePeers) pc[i * 4] = 0; continue }
+      if (peer === this.target) {
+        if (cachePeers) { pc[i * 4] = 1; pc[i * 4 + 1] = there.x; pc[i * 4 + 2] = there.y; pc[i * 4 + 3] = there.z }
+        continue
+      }
+      if (!peer.body.isValid()) { if (cachePeers) pc[i * 4] = 0; continue }
+      const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
+      if (cachePeers) { pc[i * 4] = 1; pc[i * 4 + 1] = pos.x; pc[i * 4 + 2] = pos.y; pc[i * 4 + 3] = pos.z }
+      const px = here.x - pos.x, pz = here.z - pos.z
       const sepSq = px * px + pz * pz
       if (sepSq > 0.01 && sepSq < 49) {
         const separation = Math.sqrt(sepSq), push = (7 - separation) * (waypoint ? 0.25 : 2) / separation
@@ -816,13 +840,20 @@ export class BotBrain implements System {
         const peer: Vehicle | null = i < peers.length ? peers[i]! : (!seenTarget ? this.target : null)
         if (!peer) break
         if (peer === this.target) seenTarget = true
-        if (peer === this.vehicle || !peer.body.isValid()) continue
-        const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
-        const px = pos.x - here.x, pz = pos.z - here.z
+        let posX: number, posY: number, posZ: number
+        if (i < peers.length && cachePeers) {
+          if (pc[i * 4] === 0) continue
+          posX = pc[i * 4 + 1]; posY = pc[i * 4 + 2]; posZ = pc[i * 4 + 3]
+        } else {
+          if (peer === this.vehicle || !peer.body.isValid()) continue
+          const pos = peer === this.target ? there : this.imageOf(peer.body.translation(), here, this.peerImage)
+          posX = pos.x; posY = pos.y; posZ = pos.z
+        }
+        const px = posX - here.x, pz = posZ - here.z
         const ahead = px * fx + pz * fz
         const side = Math.abs(px * fz - pz * fx)
-        if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(pos.y - here.y) > 6) continue
-        const v = peer.body.linvel(), along = Math.max(0, v.x * fx + v.z * fz)
+        if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(posY - here.y) > 6) continue
+        const v = peer === this.target ? targetVelocity : peer.body.linvel(), along = Math.max(0, v.x * fx + v.z * fz)
         trafficLimit = Math.min(trafficLimit, Math.max(0, along + (ahead - 6 - speed * 0.7) * 0.8))
       }
     }
@@ -934,7 +965,7 @@ export class BotBrain implements System {
       // quick when crawling, slower at speed. The original snapped lock to lock every step.
       const rate = (speed < 20 ? 3.6 - speed * 0.09 : 1.8) * dt
       this.steer += Math.max(-rate, Math.min(rate, input.x - this.steer)); input.x = this.steer
-      if (this.lost(here) || (!this.holdRecovery && (this.liquidTime >= p.recoveryTime.value || this.immobileTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2))) this.rescue()
+      if (this.lost(here, groundY) || (!this.holdRecovery && (this.liquidTime >= p.recoveryTime.value || this.immobileTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2))) this.rescue()
     } else {
       // VehicleBot.js:118-120 disables driving. Pausing must not trigger a rescue.
       input.brakes = true; this.strategyTime = this.immobileTime = this.liquidTime = this.flippedTime = 0; this.lastPosition.copy(here)
