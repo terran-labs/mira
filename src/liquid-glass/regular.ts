@@ -110,16 +110,21 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     const resp = regularResponse(detail, wide, dark, panel, tuning)
     const tone = resp.tone.toVar()
     const chroma = resp.chroma
-    // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors.
+    // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors
+    // and skip axis-orthogonal exp() calls along flat horizontal/vertical card edges.
     const rim = float(0).toVar()
-    If(depth.lessThan(35), () => {
+    const rimActive = tuning ? depth.lessThan(35).and(tuning.edges.x.greaterThan(0.001)) : depth.lessThan(35)
+    If(rimActive, () => {
       const vertical = normal.y.abs().toVar()
       const v2 = vertical.mul(vertical).toVar()
       const v4 = v2.mul(v2).toVar()
       const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
         mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
-      const acc = depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)).toVar()
-      If(depth.lessThan(18.5), () => {
+      const acc = float(0).toVar()
+      If(v2.lessThan(0.999), () => {
+        acc.assign(depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)))
+      })
+      If(depth.lessThan(18.5).and(v4.greaterThan(0.001)), () => {
         acc.addAssign(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
       })
       If(depth.lessThan(1.2), () => {
