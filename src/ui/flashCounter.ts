@@ -86,34 +86,60 @@ export function startFlashCounter(recorder: () => BlankFrameRecorder | null, inP
     return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
   }
   // The bottom stack's shown items, as boxes (bottom-stack.css owns that strip).
-  const stackItems = () => [...document.querySelectorAll<HTMLElement>('.bottom-stack > *')].filter(el => {
-    if (el.hidden) return false
-    const s = getComputedStyle(el)
-    return s.display !== 'none' && s.visibility !== 'hidden'
-  }).map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0)
+  const stackRects: DOMRect[] = []
+  let cachedStack: Element | null = null
+  const getStack = () => {
+    if (cachedStack && cachedStack.isConnected) return cachedStack
+    cachedStack = document.querySelector('.bottom-stack')
+    return cachedStack
+  }
+  const fillStackItems = () => {
+    stackRects.length = 0
+    const stack = getStack()
+    if (!stack) return 0
+    const children = stack.children
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i] as HTMLElement
+      if (el.hidden) continue
+      const s = getComputedStyle(el)
+      if (s.display === 'none' || s.visibility === 'hidden') continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) stackRects.push(r)
+    }
+    return stackRects.length
+  }
   const meets = (a: { left: number; right: number; top: number; bottom: number }, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+  const linesRect = { left: 0, right: 0, top: 0, bottom: 0 }
   /** Whole, without its test controls, or hidden: whatever keeps it clear of the bottom stack. Measured whole, in this task, so nothing flickers. */
   const giveWay = () => {
-    tests.style.display = 'flex'
-    const items = stackItems()
-    if (!items.length) return
+    if (tests.style.display !== 'flex') tests.style.display = 'flex'
+    const count = fillStackItems()
+    if (!count) return
     const whole = box.getBoundingClientRect()
-    if (!items.some(item => meets(whole, item))) return
-    const lines = { left: whole.left, right: whole.right, top: whole.top, bottom: text.getBoundingClientRect().bottom + 4 }
-    if (items.some(item => meets(lines, item))) box.hidden = true
-    else tests.style.display = 'none'
+    let hitsWhole = false
+    for (let i = 0; i < count; i++) {
+      if (meets(whole, stackRects[i])) { hitsWhole = true; break }
+    }
+    if (!hitsWhole) return
+    linesRect.left = whole.left
+    linesRect.right = whole.right
+    linesRect.top = whole.top
+    linesRect.bottom = text.getBoundingClientRect().bottom + 4
+    for (let i = 0; i < count; i++) {
+      if (meets(linesRect, stackRects[i])) { box.hidden = true; return }
+    }
+    tests.style.display = 'none'
   }
   const update = () => {
     const r = withRecorder ? recorder() : null, c = canary(), p = probe(), play = inPlay() && !overPanels()
     if (box.hidden === play) box.hidden = !play
     if ((!r && !c && !p) || !play) return
-    const lines: string[] = []
+    let line = ''
     // Once a test flash has gone unseen, a zero would be a false all-clear.
     // At most 22 characters a line, as the canary's and the probe's (see place()).
-    if (r) lines.push(`${r.testsAsked > 0 && r.testsSeen === 0 ? 'Recorder blind here:\nit cannot see frames' : `Blank ${formatInt(r.blank)}  partly ${formatInt(r.partly)}`}\nTest seen ${formatInt(r.testsSeen)} of ${formatInt(r.testsAsked)}`)
-    if (c) lines.push(c.counterLines())
-    if (p) lines.push(p.counterLines())
-    const line = lines.join('\n')
+    if (r) line = `${r.testsAsked > 0 && r.testsSeen === 0 ? 'Recorder blind here:\nit cannot see frames' : `Blank ${formatInt(r.blank)}  partly ${formatInt(r.partly)}`}\nTest seen ${formatInt(r.testsSeen)} of ${formatInt(r.testsAsked)}`
+    if (c) line = line ? `${line}\n${c.counterLines()}` : c.counterLines()
+    if (p) line = line ? `${line}\n${p.counterLines()}` : p.counterLines()
     // The kept text node is edited, not replaced, so the counter does not itself restyle the page
     // it is there to watch (Chrome re-checks the shell's :has() rules on a replaced node).
     if (line !== shown) setLiveText(text, shown = line)
@@ -125,10 +151,11 @@ export function startFlashCounter(recorder: () => BlankFrameRecorder | null, inP
   // tick, so it follows rotation and the readouts coming and going.
   const place = () => {
     const b = box.getBoundingClientRect()
+    const halfH = innerHeight * 0.5
     let top = 8
     for (const el of document.querySelectorAll('.gear-selector, .fh-read, .shell-toast:not([hidden])')) {
       const r = el.getBoundingClientRect()
-      if (!r.width || !r.height || r.top > innerHeight / 2) continue
+      if (!r.width || !r.height || r.top > halfH) continue
       if (r.left < b.right && r.right > b.left) top = Math.max(top, r.bottom + 6)
     }
     const px = `${Math.round(top)}px`
@@ -142,10 +169,14 @@ export function startFlashCounter(recorder: () => BlankFrameRecorder | null, inP
   // Only an item arriving or leaving, or one of its own attributes: not text changing inside an item
   // (the race status rewrites its text often).
   const stackWatch = new MutationObserver(records => {
-    const stack = document.querySelector('.bottom-stack')
-    if (records.some(m => m.target === stack || m.target.parentElement === stack)) update()
+    const stack = getStack()
+    if (!stack) return
+    for (let i = 0; i < records.length; i++) {
+      const target = records[i].target
+      if (target === stack || target.parentElement === stack) { update(); return }
+    }
   })
-  const watchStack = () => { const stack = document.querySelector('.bottom-stack'); if (stack) stackWatch.observe(stack, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] }); return !!stack }
+  const watchStack = () => { const stack = getStack(); if (stack) stackWatch.observe(stack, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] }); return !!stack }
   let stackWatched = watchStack()
   const timer2 = stackWatched ? undefined : setInterval(() => { if (!stackWatched && (stackWatched = watchStack())) clearInterval(timer2) }, 250)
   update()
