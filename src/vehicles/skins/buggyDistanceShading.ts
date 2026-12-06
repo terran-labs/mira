@@ -65,8 +65,8 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
       hasEmission = true
       emission = emission.add(read('emissive').mul(surface.emissiveIntensity).mul(mask))
     }
-    roughness = roughness.add(mask.mul(surface.roughness))
-    metalness = metalness.add(mask.mul(surface.metalness))
+    if (surface.roughness !== 0) roughness = roughness.add(mask.mul(surface.roughness))
+    if (surface.metalness !== 0) metalness = metalness.add(mask.mul(surface.metalness))
   }
   const vRM = vec2(roughness, metalness).toVarying('vNearRM')
   const graph = { color: color.toVarying('vNearColor'), emission: hasEmission ? emission.toVarying('vNearEmit') : emission, roughness: vRM.x, metalness: vRM.y }
@@ -98,8 +98,8 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
       hasEmission = true
       emission = emission.add(vec3(...surface.emissive).mul(surface.intensity).mul(mask))
     }
-    roughness = roughness.add(mask.mul(surface.roughness))
-    metalness = metalness.add(mask.mul(surface.metalness))
+    if (surface.roughness !== 0) roughness = roughness.add(mask.mul(surface.roughness))
+    if (surface.metalness !== 0) metalness = metalness.add(mask.mul(surface.metalness))
   }
   const vRM = vec2(roughness, metalness).toVarying('vDistRM')
   const graph = { color: color.toVarying('vDistColor'), emission: hasEmission ? emission.toVarying('vDistEmit') : emission, roughness: vRM.x, metalness: vRM.y }
@@ -112,12 +112,16 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
 export function decorateBuggyDistance(roots: readonly THREE.Object3D[], colors: Paint, near: readonly THREE.Object3D[] = []): Decorate {
   const entries: { mesh: THREE.Mesh; plain: StandardNode; sources: readonly Standard[] }[] = []
   const liveSources = new Set<StandardNode>()
-  for (const root of [...roots, ...near]) root.traverse(mesh => {
-    if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardNodeMaterial)) return
-    const sources = mergedSurfaces.get(mesh.material)
-    if (near.includes(root)) liveSources.add(mesh.material)
-    if (sources) entries.push({ mesh, plain: mesh.material, sources })
-  })
+  const collect = (list: readonly THREE.Object3D[], isNear: boolean) => {
+    for (let i = 0; i < list.length; i++) list[i].traverse(mesh => {
+      if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardNodeMaterial)) return
+      const sources = mergedSurfaces.get(mesh.material)
+      if (isNear) liveSources.add(mesh.material)
+      if (sources) entries.push({ mesh, plain: mesh.material, sources })
+    })
+  }
+  collect(roots, false)
+  collect(near, true)
 
   return Object.assign((root: THREE.Object3D) => {
     const applied: [StandardNode, DistanceGraph][] = []

@@ -82,22 +82,25 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   let lattice: N = float(0)
   if (options.cell) {
     const invCell = 1 / options.cell
+    const maxFootprintSq = (0.7 * options.cell) * (0.7 * options.cell)
     // Fade the lines out before they are finer than a pixel, so the field does not shimmer.
-    // Guard triplanar hexCell evaluations behind latticeFade > 0.001 and per-axis weight > 0.001
-    // so distant fields skip all 3 calls and flat surfaces (like wings) skip the 2 unused axes.
-    const footprint = length(fwidth(positionLocal)).mul(invCell)
-    const latticeFade = smoothstep(.7, .3, footprint)
+    // Check squared footprint before sqrt/smoothstep so distant fields skip sqrt + triplanar hexCell,
+    // and flat surfaces (like wings) skip the 2 unused axes.
+    const fw = fwidth(positionLocal)
     lattice = Fn(() => {
       const out = float(0).toVar()
-      const lf = latticeFade.toVar()
-      If(lf.greaterThan(0.001), () => {
-        const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
-        const p = positionLocal.mul(invCell).toVar()
-        const edge = float(0).toVar()
-        If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
-        If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
-        If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-        out.assign(float(1).sub(smoothstep(0, .07, edge)).mul(lf))
+      const fpSq = dot(fw, fw).toVar()
+      If(fpSq.lessThan(maxFootprintSq), () => {
+        const lf = smoothstep(.7, .3, fpSq.sqrt().mul(invCell)).toVar()
+        If(lf.greaterThan(0.001), () => {
+          const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+          const p = positionLocal.mul(invCell).toVar()
+          const edge = float(0).toVar()
+          If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
+          If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
+          If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
+          out.assign(float(1).sub(smoothstep(0, .07, edge)).mul(lf))
+        })
       })
       return out
     })().toVar()
@@ -113,9 +116,12 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const c = float(0).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
         const behind = positionView.z.sub(perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar)).toVar()
-        const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind)).toVar()
-        // Nothing in front of the field counts (that part of it is hidden anyway).
-        c.assign(near.mul(near).mul(smoothstep(-.05, 0, behind)))
+        // Skip both smoothsteps and squaring on the 95%+ of field pixels away from solid intersections.
+        If(behind.greaterThan(-0.05).and(behind.lessThan(CONTACT_DEPTH)), () => {
+          const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind)).toVar()
+          // Nothing in front of the field counts (that part of it is hidden anyway).
+          c.assign(near.mul(near).mul(smoothstep(-.05, 0, behind)))
+        })
       })
       return c
     })().toVar()
@@ -136,13 +142,15 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
         If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
           const reach: N = length(positionLocal.sub(impact.xyz)).toVar()
           const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH).toVar()
-          const df: N = reach.mul(1 / FLASH_REACH).toVar()
           const ringArg: N = dr.mul(dr).add(age.mul(1 / RING_FADE)).toVar()
-          const flashArg: N = df.mul(df).add(age.mul(1 / FLASH_FADE)).toVar()
-          // exp(-12) < 6.2e-6: skip exp() outside the narrow ring and after the 0.14 s flash decays.
+          // exp(-12) < 6.2e-6: skip exp() outside the narrow ring and skip flash math once age >= 1.68 s.
           const hitLight = float(0).toVar()
           If(ringArg.lessThan(12.0), () => { hitLight.addAssign(exp(ringArg.negate())) })
-          If(flashArg.lessThan(12.0), () => { hitLight.addAssign(exp(flashArg.negate()).mul(1.8)) })
+          If(age.lessThan(12.0 * FLASH_FADE), () => {
+            const df: N = reach.mul(1 / FLASH_REACH).toVar()
+            const flashArg: N = df.mul(df).add(age.mul(1 / FLASH_FADE)).toVar()
+            If(flashArg.lessThan(12.0), () => { hitLight.addAssign(exp(flashArg.negate()).mul(1.8)) })
+          })
           sum.addAssign(hitLight.mul(strength))
         })
       }
