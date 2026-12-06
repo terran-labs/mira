@@ -5,7 +5,8 @@ import { Jet, JET_LIFT_KEYS, jetFlightThrust, jetHoverHold, jetHoverYaw, shouldD
 import { jetScale } from '../../src/vehicles/jetgen/size'
 import type { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { harness } from './harness'
-import { flightSpeedAfter, vectorRate } from './jetScenarios'
+import { brakeTurn, flightSpeedAfter, vectorRate } from './jetScenarios'
+import { jetHoverBrakeTurn } from '../../shared/previewParams'
 
 // Invariants only. Thrust, climb, vectoring rates and the like are tuned by feel and measured by
 // tools/handling-report.ts from ./jetScenarios.ts; here they only have to point the right way.
@@ -14,6 +15,26 @@ beforeAll(initPhysics)
 /** With the hover hold on, as the owner may set it (jet.hoverHold; off by default since issue 74). */
 const holdOn=(fn:()=>void)=>()=>{const old=jetHoverHold.value;jetHoverHold.value=1;try{fn()}finally{jetHoverHold.value=old}}
 describe('Jet hover and flight',()=>{
+ it.each(['x', 'w'] as const)('turns faster with beta hover brakes on axis %s and settles on release', axis => {
+   const previous = jetHoverBrakeTurn.value
+   try {
+     for (const hz of [50, 60]) {
+       jetHoverBrakeTurn.value = jetHoverBrakeTurn.def.default
+       const normal = brakeTurn(axis, false, hz)
+       expect(brakeTurn(axis, true, hz).rate).toBeLessThan(normal.rate)
+       const flight = brakeTurn(axis, true, hz, true)
+       jetHoverBrakeTurn.value = jetHoverBrakeTurn.def.betaDefault!
+       const held = brakeTurn(axis, true, hz)
+       expect(held.rate).toBeGreaterThan(normal.rate)
+       expect(held.minUp).toBeGreaterThan(0)
+       // The bank settles under the righting torque. Any residual yaw must be below 0.2% of the turn.
+       const residual = held.rate * 0.002
+       expect(Math.abs(held.released)).toBeLessThan(residual)
+       expect(held.minReleased).toBeGreaterThan(-residual)
+       expect(brakeTurn(axis, true, hz, true)).toEqual(flight)
+     }
+   } finally { jetHoverBrakeTurn.value = previous }
+ })
  it('smooths its controls: full lift takes a moment to stop a fall',()=>{const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,30,0));v.isLocal=false;v.input.z=1;h.step(v);expect(v.body.linvel().y).toBeLessThan(0);h.step(v,30);expect(v.body.linvel().y).toBeGreaterThan(0);v.dispose();h.world.free()})
  it('starts in hover mode and half throttle balances its weight',()=>{
   const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,30,0));v.isLocal=false;v.input.z=.5

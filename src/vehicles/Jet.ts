@@ -1,4 +1,5 @@
 import { waterSinking } from './buoyancy'
+import { jetHoverBrakeTurn } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
@@ -480,7 +481,15 @@ export class Jet extends Vehicle {
       }
       this.body.addForce(this.vBuf5.set(fx, fy, fz), true)
       const righting = hoverRightingTorque(up, mass, RIGHTING_SCRATCH)
-      const st = unityTorque(input.y * mass * 4, clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value, -input.x * mass * 4)
+      const hoverAngularDrag = 2
+      angularDrag = this.input.brakes ? 10 : hoverAngularDrag
+      let yaw = clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value
+      if (this.input.brakes && yaw !== 0 && jetHoverBrakeTurn.value > 0) {
+        const surface = this.terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
+        // Offset brake damping on the yaw command alone. An immersed hull keeps its liquid handling.
+        if (position.y >= surface + 0.25) yaw *= angularDrag / hoverAngularDrag * jetHoverBrakeTurn.value
+      }
+      const st = unityTorque(input.y * mass * 4, yaw, -input.x * mass * 4)
       const steerWorld = this.torqueScratch.set(
         r00 * st.x + r01 * st.y + r02 * st.z + righting.x,
         r10 * st.x + r11 * st.y + r12 * st.z + righting.y,
@@ -489,7 +498,6 @@ export class Jet extends Vehicle {
       this.body.addTorque(steerWorld, true)
       const hoverAir=Math.max(0,atmosphereValue())
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
-      angularDrag=this.input.brakes?10:2
     }else{
       // VhiclJet.cs 151-159 preserves the original clamped two-piece atmosphere and stall curves.
       // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)

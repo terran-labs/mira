@@ -37,6 +37,9 @@ it.each([
     const def = params.get(id)!.def
     expect(guest.welcome.params[id]).toBe(enabled ? def.betaDefault : def.default)
   }
+  const turn = params.get('jet.hoverBrakeTurn')!.def
+  expect(turn.scope).toBe('world')
+  expect(guest.welcome.params[turn.id]).toBe(enabled ? turn.betaDefault : turn.default)
   expect(room.channel).toBe(hostChannel)
   expect(host.welcome.params['sky.lobbyCelestial']).toBe(enabled)
   expect(guest.welcome.params['sky.lobbyCelestial']).toBe(enabled)
