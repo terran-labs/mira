@@ -19,15 +19,16 @@ export class CameraGestures {
   claimed(id: number): boolean { return this.contacts.get(id)?.claimed === true }
 
   down(id: number, x: number, y: number, time: number, free: boolean): boolean {
-    const [first] = this.contacts.values()
+    const first = this.contacts.size > 0 ? this.contacts.values().next().value : undefined
     const p = { id, x, y, startX: x, startY: y, time, eligible: free, claimed: false }
     this.contacts.set(id, p)
     if (!free || first) this.lastTap = undefined
     if (!first) return false
-    const spread = Math.hypot(x - first.x, y - first.y)
-    if (this.contacts.size === 2 && first.eligible && !first.claimed && free && spread <= 160) {
+    const dx = x - first.x, dy = y - first.y
+    const spreadSq = dx * dx + dy * dy
+    if (this.contacts.size === 2 && first.eligible && !first.claimed && free && spreadSq <= 25600) {
       first.claimed = p.claimed = true
-      this.pair = { a: first, b: p, spread, tap: true, previousSpread: 0, previousTravel: 0 }
+      this.pair = { a: first, b: p, spread: Math.sqrt(spreadSq), tap: true, previousSpread: 0, previousTravel: 0 }
       return true
     }
     for (const contact of this.contacts.values()) contact.eligible = false
@@ -39,25 +40,36 @@ export class CameraGestures {
     const p = this.contacts.get(id)
     if (!p) return
     p.x = x; p.y = y
-    if (Math.hypot(x - p.startX, y - p.startY) >= 8) {
-      p.eligible = false; this.lastTap = undefined
+    if (p.eligible) {
+      const mdx = x - p.startX, mdy = y - p.startY
+      if (mdx * mdx + mdy * mdy >= 64) {
+        p.eligible = false; this.lastTap = undefined
+      }
     }
     const pair = this.pair
     if (!pair || !p.claimed) return
     if (!p.eligible) pair.tap = false
     const { a, b } = pair
     if (!this.contacts.has(a.id) || !this.contacts.has(b.id)) return
-    const spread = Math.hypot(a.x - b.x, a.y - b.y) - pair.spread
-    if (Math.abs(spread) >= 8) pair.tap = false
+    const sdx = a.x - b.x, sdy = a.y - b.y
+    const spread = Math.sqrt(sdx * sdx + sdy * sdy) - pair.spread
+    const absSpread = spread < 0 ? -spread : spread
+    if (absSpread >= 8) pair.tap = false
     if (pair.tap) return
     const ay = a.y - a.startY, by = b.y - b.startY
     // Only vertical travel shared by both fingers counts. Up zooms in (negative wheel delta).
-    const together = ay * by > 0 ? Math.sign(ay) * Math.min(Math.abs(ay), Math.abs(by)) : 0
+    let together = 0
+    if (ay * by > 0) {
+      const absAy = ay < 0 ? -ay : ay, absBy = by < 0 ? -by : by
+      const mag = absAy < absBy ? absAy : absBy
+      together = ay > 0 ? mag : -mag
+    }
     // Pointer moves arrive one finger at a time. A vertical move by the first finger
     // alone can be either a pinch or the first half of a parallel swipe.
     if (!pair.mode) {
-      if (Math.abs(together) >= 8) pair.mode = Math.abs(together) >= Math.abs(spread) ? 'swipe' : 'pinch'
-      else if (Math.abs(spread) >= 8 && (Math.abs(a.x - a.startX) >= 8 || Math.abs(b.x - b.startX) >= 8 || ay * by < 0)) pair.mode = 'pinch'
+      const absTogether = together < 0 ? -together : together
+      if (absTogether >= 8) pair.mode = absTogether >= absSpread ? 'swipe' : 'pinch'
+      else if (absSpread >= 8 && (Math.abs(a.x - a.startX) >= 8 || Math.abs(b.x - b.startX) >= 8 || ay * by < 0)) pair.mode = 'pinch'
     }
     // While ambiguous, preserve pinch response. When a swipe becomes clear, apply only
     // its new travel so changing axes cannot replay the distance already covered.
@@ -80,9 +92,14 @@ export class CameraGestures {
       }
     } else if (!cancelled && p.eligible && time - p.time <= 300) {
       const last = this.lastTap
-      if (last && time - last.time <= 300 && Math.hypot(p.startX - last.x, p.startY - last.y) <= 36) {
-        this.lastTap = undefined; this.toggle()
-      } else this.lastTap = { x: p.startX, y: p.startY, time: p.time }
+      if (last && time - last.time <= 300) {
+        const dx = p.startX - last.x, dy = p.startY - last.y
+        if (dx * dx + dy * dy <= 1296) {
+          this.lastTap = undefined; this.toggle()
+          return
+        }
+      }
+      this.lastTap = { x: p.startX, y: p.startY, time: p.time }
     } else this.lastTap = undefined
   }
 
