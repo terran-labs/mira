@@ -146,8 +146,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     const activeHalf = half === 'far' ? hasAirHaze.and(cameraInWaterNode.lessThan(0.999)) : hasAirHaze
     If(activeHalf, () => {
       // The sea surface here: whether one is live, and how far above it this fragment is.
-      const side = surfaceOffsetNode(positionWorld, haze.sea) as N
-      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
+      const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
+      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)).toVar() as N
       // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
       const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
       // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
@@ -160,13 +160,13 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
         const kept = mix(float(1), ownSide, side.x.mul(water.y)).toVar() as N
         If(kept.greaterThan(0.001), () => {
           // How far along the cone (0 at the lamp, 1 at its end).
-          const along = clamp(positionGeometry.z.negate(), 0, 1) as N
+          const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
           // Brightest through the middle of the beam, nothing at its rim.
           // On the unit cone (radius == -z == along), radial.y === positionGeometry.y / along, and |vec3(radial, eye.w)| === sqrt(1 + eye.w^2).
-          const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12))))
+          const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12)))).toVar()
           const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
           const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
-          const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
+          const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
           const up = smoothstep(-0.2, 1.0, radial.y)
           const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
           const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))

@@ -196,13 +196,13 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number)=>{
     const res = vec4(0.55, 0.75, 1, 0).toVar()
     const d2 = p.dot(p).toVar()
     If(d2.lessThan(1.5625), () => {
-      const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5)
-      const r=d2.sqrt().add(n.mul(.25)).clamp(0,1)
-      const bodyBase=float(1).sub(r),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
+      const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
+      const r=d2.sqrt().add(n.mul(.25)).clamp(0,1).toVar()
+      const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
       res.assign(vec4(mix(vec3(.55,.75,1),vec3(1,1,1),core),body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)))
     })
     return res
-  })()
+  })().toVar()
   return {rgb:out.xyz,alpha:out.w}
 }
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
