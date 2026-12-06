@@ -71,7 +71,12 @@ export class WordmarkCrisp {
   private field: WordmarkField | null = null
   private readonly locations: Record<string, WebGLUniformLocation | null> = {}
   private shown = false
-  private lastLayout = ''
+  private lastLeft = NaN
+  private lastTop = NaN
+  private lastWidth = NaN
+  private lastHeight = NaN
+  private readonly lookupLocation = (name: string) => this.locations[name] ?? null
+  private readonly bindField = () => { this.field!.bind(this.lookupLocation); this.gl!.useProgram(this.program) }
 
   /** The pass's canvas and context, made ahead so its programs can compile in the background (programWarm.ts). */
   static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
@@ -121,9 +126,10 @@ export class WordmarkCrisp {
       this.canvas.width = rect.width
       this.canvas.height = rect.height
     }
-    const layoutKey = `${rect.cssLeft.toFixed(2)},${rect.cssTop.toFixed(2)},${rect.cssWidth.toFixed(2)},${rect.cssHeight.toFixed(2)}`
-    if (layoutKey !== this.lastLayout) {
-      this.lastLayout = layoutKey
+    const leftQ = Math.round(rect.cssLeft * 100), topQ = Math.round(rect.cssTop * 100)
+    const widthQ = Math.round(rect.cssWidth * 100), heightQ = Math.round(rect.cssHeight * 100)
+    if (leftQ !== this.lastLeft || topQ !== this.lastTop || widthQ !== this.lastWidth || heightQ !== this.lastHeight) {
+      this.lastLeft = leftQ; this.lastTop = topQ; this.lastWidth = widthQ; this.lastHeight = heightQ
       this.canvas.style.transform = `translate(${rect.cssLeft}px, ${rect.cssTop}px)`
       this.canvas.style.width = `${rect.cssWidth}px`
       this.canvas.style.height = `${rect.cssHeight}px`
@@ -133,7 +139,7 @@ export class WordmarkCrisp {
     gl.viewport(0, 0, rect.width, rect.height)
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
     gl.useProgram(this.program)
-    set(gl, this.locations, rect.fullWidth, rect.fullHeight, () => { this.field!.bind(name => this.locations[name] ?? null); gl.useProgram(this.program) })
+    set(gl, this.locations, rect.fullWidth, rect.fullHeight, this.bindField)
     gl.uniform2f(this.locations.uMarkOrigin, rect.originX, rect.originY)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (!this.shown) { this.canvas.style.visibility = 'visible'; this.shown = true }
