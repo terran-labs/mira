@@ -135,24 +135,27 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
         // at the edge, gently enough that flies never cross over one another even where a vehicle's
         // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
-        // Uniform-guard each scare slot so unused slots skip length/div/smoothstep.
-        const calm = mix(float(1), float(1).sub(smoothstep(GLADE_SCARE_HEIGHT.full, GLADE_SCARE_HEIGHT.calm, up)).mul(0.65), clustered).toVar()
-        const radiusScale = mix(float(1), float(0.72), clustered).toVar()
+        // Uniform-guard the entire 6-vehicle scare block when no vehicle scare is active.
         const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
-        for (const s of f.scare) {
-          If(s.w.greaterThan(0.001), () => {
-            const d = at.sub(vec2(s.x, s.y)).toVar()
-            const radius = s.z.mul(radiusScale).toVar()
-            const d2 = d.dot(d).toVar()
-            If(d2.lessThan(radius.mul(radius)), () => {
-              const invLen = inverseSqrt(d2.max(1e-6)).toVar()
-              const len = d2.mul(invLen)
-              const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm).toVar()
-              push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).mul(invLen.min(5))))
-              If(w.greaterThan(fear), () => { fear.assign(w) })
+        const anyScare: Node = f.scare[0].w.add(f.scare[1].w).add(f.scare[2].w).add(f.scare[3].w).add(f.scare[4].w).add(f.scare[5].w)
+        If(anyScare.greaterThan(0.001), () => {
+          const calm = mix(float(1), float(1).sub(smoothstep(GLADE_SCARE_HEIGHT.full, GLADE_SCARE_HEIGHT.calm, up)).mul(0.65), clustered).toVar()
+          const radiusScale = mix(float(1), float(0.72), clustered).toVar()
+          for (const s of f.scare) {
+            If(s.w.greaterThan(0.001), () => {
+              const d = at.sub(vec2(s.x, s.y)).toVar()
+              const radius = s.z.mul(radiusScale).toVar()
+              const d2 = d.dot(d).toVar()
+              If(d2.lessThan(radius.mul(radius)), () => {
+                const invLen = inverseSqrt(d2.max(1e-6)).toVar()
+                const len = d2.mul(invLen)
+                const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm).toVar()
+                push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).mul(invLen.min(5))))
+                If(w.greaterThan(fear), () => { fear.assign(w) })
+              })
             })
-          })
-        }
+          }
+        })
         at = at.add(push).toVar()
         up = up.add(fear.mul(0.7))
         out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
@@ -184,8 +187,11 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
           If(ember.lessThan(0.5), () => {
             const fear = flyState.w
             const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017)))).toVar()
-            const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
-            const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
+            const inStep = float(0).toVar()
+            If(f.sync.greaterThan(0.001).and(fear.lessThan(0.999)), () => {
+              const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
+              inStep.assign(smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear)))
+            })
             const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
             const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94))))).toVar()
             const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
@@ -217,7 +223,11 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     const r2 = pUv.dot(pUv).toVar()
     If(r2.lessThan(1.0), () => {
       const r = r2.sqrt().toVar()
-      const body = smoothstep(0.24, 0.05, r).toVar()
+      const body = float(0).toVar()
+      // Core disc is r < 0.24 (~5.8% of unit disc): skip core smoothstep on outer halo pixels.
+      If(r2.lessThan(0.0576), () => {
+        body.assign(smoothstep(0.24, 0.05, r))
+      })
       const h = float(1).sub(r).toVar()
       const halo = h.mul(h).mul(h).mul(0.22)
       out.assign(vec2(body, body.add(halo)))
