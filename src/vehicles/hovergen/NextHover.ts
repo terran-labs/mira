@@ -31,6 +31,11 @@ export class NextHover {
   private readonly head: THREE.MeshStandardMaterial
   private readonly tail: THREE.MeshStandardMaterial
   private readonly geometries: THREE.BufferGeometry[] = []
+  private lastYaw = NaN
+  private lastOpacity = NaN
+  private lastHeadOn = false
+  private lastBraking = false
+  private lightsInit = false
 
   /** @param detail 1 is full detail, lower values cut the triangle count (see Builder). */
   constructor(readonly design: HoverDesign, readonly detail = 1) {
@@ -61,9 +66,19 @@ export class NextHover {
     const b = new Builder(detail, design.hard ?? false); design.build(b)
     this.nozzles = b.nozzles; this.ports = b.hover
     const merge = (pieces: Builder['pieces'], parent: THREE.Object3D, prefix: string) => {
+      const byMat = new Map<string, THREE.BufferGeometry[]>()
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i]
+        let list = byMat.get(p.mat)
+        if (!list) byMat.set(p.mat, list = [])
+        list.push(p.geometry)
+      }
       for (const mat of Object.keys(this.materials)) {
-        const parts = pieces.filter(p => p.mat === mat).map(p => p.geometry); if (!parts.length) continue
-        const merged = mergeGeometries(parts); parts.forEach(g => g.dispose()); this.geometries.push(merged)
+        const parts = byMat.get(mat)
+        if (!parts?.length) continue
+        const merged = mergeGeometries(parts)
+        for (let i = 0; i < parts.length; i++) parts[i].dispose()
+        this.geometries.push(merged)
         const mesh = new THREE.Mesh(merged, this.materials[mat]); mesh.name = `${prefix}-${mat}`; mesh.castShadow = mesh.receiveShadow = mat !== 'glow'
         parent.add(mesh)
       }
@@ -94,13 +109,26 @@ export class NextHover {
   }
 
   /** Steer the thrust, in radians: positive turns the exhaust to the right, seen from behind. */
-  setVector(yaw: number): void { this.thruster.rotation.y = -yaw }
+  setVector(yaw: number): void {
+    if (yaw === this.lastYaw) return
+    this.lastYaw = yaw
+    this.thruster.rotation.y = -yaw
+  }
 
   /** Glow strength for the thruster and lift ports, 0..1. */
-  setThrottle(amount: number): void { this.glow.opacity = .25 + .6 * clamp01(amount) }
+  setThrottle(amount: number): void {
+    const opacity = .25 + .6 * clamp01(amount)
+    if (opacity === this.lastOpacity) return
+    this.lastOpacity = opacity
+    this.glow.opacity = opacity
+  }
 
   /** Tail lamps glow with the headlights and brighten on braking. */
   setLights(headlights: boolean, braking: boolean): void {
+    if (this.lightsInit && headlights === this.lastHeadOn && braking === this.lastBraking) return
+    this.lightsInit = true
+    this.lastHeadOn = headlights
+    this.lastBraking = braking
     this.head.emissiveIntensity = headlights ? LAMP.headOn : LAMP.headOff
     this.tail.emissiveIntensity = braking ? LAMP.brake : headlights ? LAMP.tailOn : LAMP.tailOff
   }
