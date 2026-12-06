@@ -18,23 +18,30 @@ interface Active {
 const up = new THREE.Vector3(0, 1, 0)
 const axis = new THREE.Vector3(), tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
+const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
 const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
 
 /** Root-pivoted compound shapes. Only the nearest tile image has a physics body. */
 export class SpringFlora {
   private index: SceneryOccupancy<Plant & { clearance: number; category: string }>
   private active = new Map<Plant, Active>()
+  private hasPlants = false
   constructor(private world: RAPIER.World, private size: number) {
     this.index = new SceneryOccupancy(size)
   }
   register(plant: Plant) {
+    this.hasPlants = true
     this.index.register(Object.assign(plant, { clearance: 65, category: 'flora' }))
   }
   step(body: RAPIER.RigidBody, dt: number) {
+    if (!this.hasPlants && this.active.size === 0) return
     const p = body.translation(pos), v = body.linvel(velocity)
+    const size = this.size
     for (const plant of this.index.candidates(p.x, p.z)) {
-      const x = nearestImage(plant.x, p.x, this.size), z = nearestImage(plant.z, p.z, this.size)
-      if (Math.abs(p.y-plant.y) > 65 || (p.x-x)**2 + (p.z-z)**2 > 65**2 || !plant.visible()) continue
+      if (Math.abs(p.y - plant.y) > 65) continue
+      const x = nearestImage(plant.x, p.x, size), z = nearestImage(plant.z, p.z, size)
+      const dx = p.x - x, dz = p.z - z
+      if (dx * dx + dz * dz > 4225 || !plant.visible()) continue
       const existing = this.active.get(plant)
       if (existing && existing.x === x && existing.z === z) continue
       if (existing) this.remove(existing)
@@ -44,37 +51,51 @@ export class SpringFlora {
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       this.active.set(plant, { plant, hinge, x, z, lean: newLean(), touching: false })
     }
+    if (this.active.size === 0) return
     let liftBudget = Math.max(0, 10 - v.y)
+    let speed = -1
+    let bodyNumColliders = -1
+    let bodyMass = -1
+    const stemK = 17 * sceneryStemStrength.value + 1
+    const maxBend = floraBend.value
     for (const entry of this.active.values()) {
       const { plant, hinge, x, z, lean } = entry
-      const d2 = (p.x-x)**2 + (p.z-z)**2
-      if (d2 > 65**2 || Math.abs(p.y-plant.y) > 65 || !plant.visible()) { this.remove(entry); continue }
+      const dx = p.x - x, dz = p.z - z
+      const d2 = dx * dx + dz * dz
+      if (d2 > 4225 || Math.abs(p.y - plant.y) > 65 || !plant.visible()) { this.remove(entry); continue }
       let touching = false
-      if (d2 < (plant.radius + 8)**2) {
-        for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const reach = plant.radius + 8
+      if (d2 < reach * reach) {
+        if (bodyNumColliders < 0) bodyNumColliders = body.numColliders()
+        const hingeColliders = hinge.numColliders()
+        for (let i = 0; i < bodyNumColliders && !touching; i++) {
           const chassis = body.collider(i)
           if (chassis.isSensor()) continue
-          for (let j = 0; j < hinge.numColliders(); j++) {
+          for (let j = 0; j < hingeColliders; j++) {
             if (chassis.contactCollider(hinge.collider(j), 0.12, hit)) { touching = true; break }
           }
         }
       }
-      const speed = Math.hypot(v.x, v.z)
-      if (touching && speed > 0.1) {
-        const impact = Math.min(16, speed)
-        const rate = entry.touching ? Math.min(1, 10 * dt) : 1
-        lean.vx += (v.x / speed * impact - lean.vx) * rate
-        lean.vz += (v.z / speed * impact - lean.vz) * rate
-        if (!entry.touching && liftBudget > 0) {
-          const lift = Math.min(liftBudget, impact * floraLaunch.value)
-          liftBudget -= lift
-          point.copy(hit.point1).sub(pos).clampLength(0, 3).multiplyScalar(floraFlip.value).add(pos)
-          body.applyImpulseAtPoint(impulse.set(0, lift * body.mass(), 0), point, true)
+      if (touching) {
+        if (speed < 0) speed = Math.hypot(v.x, v.z)
+        if (speed > 0.1) {
+          const impact = Math.min(16, speed)
+          const rate = entry.touching ? Math.min(1, 10 * dt) : 1
+          const invSpeed = 1 / speed
+          lean.vx += (v.x * invSpeed * impact - lean.vx) * rate
+          lean.vz += (v.z * invSpeed * impact - lean.vz) * rate
+          if (!entry.touching && liftBudget > 0) {
+            const lift = Math.min(liftBudget, impact * floraLaunch.value)
+            liftBudget -= lift
+            if (bodyMass < 0) bodyMass = body.mass()
+            point.copy(hit.point1).sub(pos).clampLength(0, 3).multiplyScalar(floraFlip.value).add(pos)
+            body.applyImpulseAtPoint(impulse.set(0, lift * bodyMass, 0), point, true)
+          }
         }
       }
       entry.touching = touching
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
-      recover(lean, dt, 17 * sceneryStemStrength.value + 1, 4, floraBend.value)
+      recover(lean, dt, stemK, 4, maxBend)
       const angle = Math.hypot(lean.x, lean.z)
       tilt.identity()
       if (angle) tilt.setFromAxisAngle(axis.set(lean.z / angle, 0, -lean.x / angle), angle)
@@ -96,9 +117,8 @@ export class SpringFlora {
 export function instanceTilt(mesh: THREE.InstancedMesh, slot: number, rest: THREE.Matrix4) {
   const root = new THREE.Vector3(), yaw = new THREE.Quaternion(), scale = new THREE.Vector3()
   rest.decompose(root, yaw, scale)
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion()
   return (bend: THREE.Quaternion) => {
-    mesh.setMatrixAt(slot, m.compose(root, q.copy(bend).multiply(yaw), scale))
+    mesh.setMatrixAt(slot, tiltMat.compose(root, tiltQuat.copy(bend).multiply(yaw), scale))
     mesh.instanceMatrix.needsUpdate = true
   }
 }
