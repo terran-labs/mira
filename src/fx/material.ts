@@ -5,7 +5,7 @@ import {
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
-import { fireNoise, fireRamp } from '../vehicles/effects/sprites'
+import { fireNoise, fireRamp, valueNoiseGraph } from '../vehicles/effects/sprites'
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
@@ -14,13 +14,9 @@ import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 
 /** Smooth value noise keeps both backends on ordinary arithmetic and interpolation. */
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
-// Shared Fn vectorizes the 4-corner hash into one vec4 sin/mul/fract instead of 4 dots + inlined copies.
-const noise = Fn(([v]: [Node<'vec2'>]) => {
-  const i = floor(v), f = fract(v).toVar(), u = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
-  const d0 = i.dot(vec2(127.1, 311.7)).toVar()
-  const h = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453)).toVar()
-  return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
-}) as (v: Node<'vec2'>) => Node<'float'>
+// The lava's own shader function over the graph it shares with fire (sprites.ts valueNoiseGraph,
+// which says why each corner is hashed from its own coordinates: issue 362).
+const noise = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v)) as (v: Node<'vec2'>) => Node<'float'>
 
 /** Maximum simultaneous vehicle-lava contact collars driven in shader uniforms (WebGPU + WebGL 2 safe). */
 export const LAVA_CONTACTS = 8
