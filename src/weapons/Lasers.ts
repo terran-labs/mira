@@ -243,7 +243,7 @@ export class Lasers implements System {
       name, color: new THREE.Color(...rgb), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     })
     // Facing the camera at the middle, edge on at the rim: a soft disc in every direction.
-    const d = normalView.dot(positionViewDirection).max(0)
+    const d = normalView.dot(positionViewDirection).max(0).toVar()
     m.opacityNode = d.mul(d).mul(d).mul(d.sqrt()).mul(0.75)
     return m
   }

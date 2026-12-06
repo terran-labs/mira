@@ -126,23 +126,23 @@ export class SparkBatch {
       const r = float(1).toVar()
       If(aliveBool, () => { r.assign(exp(k.negate().mul(t))) })
       return r
-    })()
+    })().toVar()
     const fall: N = vec3(0, -9.8, 0).mul(motion.x)
-    const travel: N = v0.mul(float(1).sub(keep).div(k)).add(fall.mul(t.mul(t).mul(0.5)))
-    const n: N = plane.xyz, under: N = dot(travel, n).min(0), rebound: N = plane.w.add(1).max(0)
-    const centre: N = o.add(travel).sub(n.mul(under.mul(rebound)))
-    const v: N = v0.mul(keep).add(fall.mul(t))
-    const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
-    const velSq: N = dot(vel, vel)
-    const invSpeed: N = inverseSqrt(max(velSq, 1e-6))
+    const travel: N = v0.mul(float(1).sub(keep).div(k)).add(fall.mul(t.mul(t).mul(0.5))).toVar()
+    const n: N = plane.xyz, under: N = dot(travel, n).min(0).toVar(), rebound: N = plane.w.add(1).max(0).toVar()
+    const centre: N = o.add(travel).sub(n.mul(under.mul(rebound))).toVar()
+    const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
+    const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v).toVar()
+    const velSq: N = dot(vel, vel).toVar()
+    const invSpeed: N = inverseSqrt(max(velSq, 1e-6)).toVar()
     const speed: N = velSq.mul(invSpeed)
-    const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0))
-    const toCam: N = cameraPosition.sub(centre)
-    const away: N = toCam.length()
+    const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0)).toVar()
+    const toCam: N = cameraPosition.sub(centre).toVar()
+    const away: N = toCam.length().toVar()
     const side: N = normalize(cross(along, toCam))
-    const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive)
+    const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive).toVar()
     const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
-    const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive)
+    const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive).toVar()
     const corner: N = positionGeometry
     const u: N = t.div(life).clamp(0, 1)
     const tint: N = attribute('sparkTint', 'vec3')
@@ -161,8 +161,8 @@ export class SparkBatch {
         const w = float(0).toVar()
         If(aliveBool, () => { w.assign(waterHalfWeight(centre, half)) })
         return w
-      })()
-      const sideOn: N = halfWeight.greaterThan(0.001).select(float(1), float(0))
+      })().toVar()
+      const sideOn: N = halfWeight.greaterThan(0.001).select(float(1), float(0)).toVar()
       const width: N = baseWidth.mul(sideOn)
       const length: N = baseLength.mul(sideOn)
       m.positionNode = centre.add(along.mul(corner.y.mul(length))).add(side.mul(corner.x.mul(width)))
@@ -174,9 +174,9 @@ export class SparkBatch {
         // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
         // the distance is about a pixel and a half): the core is a share of the width, but never
         // under a pixel or so, or a far star would be too thin to light anything.
-        const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1)
+        const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
         const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
-        const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55)
+        const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
         const id: N = instanceIndex.toFloat()
         // Its own shimmer, and a sputter as it dies: no two stars burn alike.
         const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
@@ -208,20 +208,20 @@ export class SparkBatch {
         const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
           const res = vec3(0, 0, 0).toVar()
           If(q2v.lessThan(1.0), () => {
-            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv))
+            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
             const cooled: N = mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv)
-            const edge: N = float(1).sub(q2v), window: N = edge.mul(edge)
+            const edge: N = float(1).sub(q2v).toVar(), window: N = edge.mul(edge).toVar()
             const invNarrow2: N = float(1).div(narrow.mul(narrow))
-            const negQ2InvN2: N = q2v.negate().mul(invNarrow2)
-            const cw: N = cooled.mul(window)
+            const negQ2InvN2: N = q2v.negate().mul(invNarrow2).toVar()
+            const cw: N = cooled.mul(window).toVar()
             const pin: N = exp(negQ2InvN2.mul(invCore2v)).mul(cw)
             const halo: N = exp(negQ2InvN2.mul(4)).mul(cw)
-            const about: N = backv.sub(0.5).mul(2)
+            const about: N = backv.sub(0.5).mul(2).toVar()
             const bloom: N = exp(xv.mul(xv).add(about.mul(about)).negate().mul(1 / 0.3)).mul(window)
             res.assign(vec3(pin, halo, bloom))
           })
           return res
-        })(q2, back, trail, invCore2, x, streaked)
+        })(q2, back, trail, invCore2, x, streaked).toVar()
         const vHotGain: N = (solid ? float(1) : hotExposureNode().mul(this.glow)).toVarying(half === 'far' ? 'vSparkFarHg' : 'vSparkNearHg')
         const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
         // Skip emberTint/whiteHot/mix ALU on outer quad corners when incandescent look is active and phb == 0.
@@ -258,7 +258,7 @@ export class SparkBatch {
             }
           })
           return out
-        })(pin, halo, bloom)
+        })(pin, halo, bloom).toVar()
         m.colorNode = shaded.xyz
         m.opacityNode = shaded.w.mul(varying(halfWeight))
       }
