@@ -83,6 +83,10 @@ const DIRS_16: readonly [number, number][] = Array.from({ length: 16 }, (_, k) =
 const LAUNCH_RUNWAY_BACK = [10, 18, 28, 40, 54, 70] as const
 const LAUNCH_CORRIDOR_FWD = [22, 32, 44, 58, 74, 92, 112, 134, 158, 184, 210] as const
 const TWO_WAY_RUNWAY = [12, 24, 38, 56, 78] as const
+const RELIEF8_COS = Float64Array.from({ length: 8 }, (_, k) => Math.cos((k / 8) * Math.PI * 2))
+const RELIEF8_SIN = Float64Array.from({ length: 8 }, (_, k) => Math.sin((k / 8) * Math.PI * 2))
+const runwayHeightsScratch = new Float64Array(LAUNCH_RUNWAY_BACK.length)
+const corridorHeightsScratch = new Float64Array(LAUNCH_CORRIDOR_FWD.length)
 
 const nScratch = { x: 0, y: 0, z: 0 }
 
@@ -105,15 +109,25 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
 }
 
 function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
+  const size = data.size
   const v = data.layout.volcano
   const lake = data.lava.lake
-  if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + pad + 18) return false
-  if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.calderaRadius * 1.45 + pad + 12) return false
-  for (const p of data.lava.pools) {
-    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return false
+  if (lake) {
+    const dx = wrapDelta(x, lake.x, size), dz = wrapDelta(z, lake.z, size), lim = lake.radius + pad + 18
+    if (dx * dx + dz * dz < lim * lim) return false
   }
-  for (const r of data.lava.rivers) {
-    const b = r.bounds
+  {
+    const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.45 + pad + 12
+    if (dx * dx + dz * dz < lim * lim) return false
+  }
+  const pools = data.lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i], dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size), lim = p.radius + pad
+    if (dx * dx + dz * dz < lim * lim) return false
+  }
+  const rivers = data.lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i], b = r.bounds
     if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
     if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
   }
@@ -121,12 +135,21 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
 }
 
 function poolOrCalderaBlocked(data: TerrainData, x: number, z: number, pad: number): boolean {
+  const size = data.size
   const v = data.layout.volcano
   const lake = data.lava.lake
-  if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + pad) return true
-  if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.calderaRadius * 1.35 + pad) return true
-  for (const p of data.lava.pools) {
-    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return true
+  if (lake) {
+    const dx = wrapDelta(x, lake.x, size), dz = wrapDelta(z, lake.z, size), lim = lake.radius + pad
+    if (dx * dx + dz * dz < lim * lim) return true
+  }
+  {
+    const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.35 + pad
+    if (dx * dx + dz * dz < lim * lim) return true
+  }
+  const pools = data.lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i], dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size), lim = p.radius + pad
+    if (dx * dx + dz * dz < lim * lim) return true
   }
   return false
 }
@@ -139,19 +162,21 @@ function obstacleInCorridor(
   margin: number,
 ): boolean {
   const size = data.size
-  if (data.monument) {
-    const mr = data.monument.radius + margin
-    if (Math.hypot(wrapDelta(px, data.monument.x, size), wrapDelta(pz, data.monument.z, size)) < mr) return true
+  const mon = data.monument
+  if (mon) {
+    const mr = mon.radius + margin, dx = wrapDelta(px, mon.x, size), dz = wrapDelta(pz, mon.z, size)
+    if (dx * dx + dz * dz < mr * mr) return true
   }
-  if (data.caves) {
-    for (const c of data.caves) {
-      const cr = c.clearRadius + margin
-      if (Math.hypot(wrapDelta(px, c.x, size), wrapDelta(pz, c.z, size)) < cr) return true
+  const caves = data.caves
+  if (caves) {
+    for (let i = 0; i < caves.length; i++) {
+      const c = caves[i], cr = c.clearRadius + margin, dx = wrapDelta(px, c.x, size), dz = wrapDelta(pz, c.z, size)
+      if (dx * dx + dz * dz < cr * cr) return true
     }
   }
-  for (const prev of placed) {
-    const pr = prev.radius + margin
-    if (Math.hypot(wrapDelta(px, prev.x, size), wrapDelta(pz, prev.z, size)) < pr) return true
+  for (let i = 0; i < placed.length; i++) {
+    const prev = placed[i], pr = prev.radius + margin, dx = wrapDelta(px, prev.x, size), dz = wrapDelta(pz, prev.z, size)
+    if (dx * dx + dz * dz < pr * pr) return true
   }
   return false
 }
@@ -159,10 +184,10 @@ function obstacleInCorridor(
 function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: number, wet: boolean): number {
   let worst = 0
   for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * Math.PI * 2
-    const h = s.heightAt(x + Math.cos(a) * r, z + Math.sin(a) * r)
+    const h = s.heightAt(x + RELIEF8_COS[k] * r, z + RELIEF8_SIN[k] * r)
     if (wet && h < 1.2) return Infinity
-    worst = Math.max(worst, Math.abs(h - y))
+    const diff = Math.abs(h - y)
+    if (diff > worst) worst = diff
   }
   return worst
 }
@@ -187,7 +212,7 @@ function scoreApproachRunway(
   let prevH = y
   let sumDev = 0
   let count = 0
-  const heights = new Float64Array(LAUNCH_RUNWAY_BACK.length)
+  const heights = runwayHeightsScratch
 
   // Fast height & grade pass before touching normals or lateral checks.
   for (let i = 0; i < LAUNCH_RUNWAY_BACK.length; i++) {
@@ -251,7 +276,7 @@ function evaluateLaunchForward(
   let farDryCount = 0
   let landFarSum = 0
   let landFarN = 0
-  const centerHeights = new Float64Array(LAUNCH_CORRIDOR_FWD.length)
+  const centerHeights = corridorHeightsScratch
 
   for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
     const d = LAUNCH_CORRIDOR_FWD[i]
