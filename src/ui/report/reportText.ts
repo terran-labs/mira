@@ -36,7 +36,15 @@ export interface ReportSecrets {
   chat?: readonly string[]
 }
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
+const URL_QUERY_RE = /\b((?:https?|wss?):\/\/[^\s?#]*)[?#]\S*/gi
+const ROOM_PARAM_RE = /([?&]room=)[^\s&#]*/gi
+const WS_RE = /\s+/g
+const FENCE_RE = /```/g
+const PLAY_LINE_RE = /^Play: ([^,]+), (\d+) bots(?: \((.*)\))?$/
+const BUGGY_KIND_RE = /^buggy(-|$)/
+
+const escape = (text: string) => text.replace(ESCAPE_RE, '\\$&')
 /** Every whole-word occurrence, ignoring case. */
 const word = (text: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${escape(text)}(?![\\p{L}\\p{N}_-])`, 'giu')
 
@@ -44,31 +52,51 @@ const word = (text: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${escape(text)}(
 export function sanitizeReport(report: string, secrets: ReportSecrets = {}): string {
   let text = report
     // Any address keeps its origin and path only.
-    .replace(/\b((?:https?|wss?):\/\/[^\s?#]*)[?#]\S*/gi, '$1')
+    .replace(URL_QUERY_RE, '$1')
     // A room named in a bare query fragment, wherever it appears.
-    .replace(/([?&]room=)[^\s&#]*/gi, '$1[room]')
-  for (const line of secrets.chat ?? []) {
-    const said = line.trim()
-    if (said.length >= 2) text = text.split(said).join('[chat]')
+    .replace(ROOM_PARAM_RE, '$1[room]')
+  if (secrets.chat) {
+    for (let i = 0; i < secrets.chat.length; i++) {
+      const said = secrets.chat[i].trim()
+      if (said.length >= 2) text = text.split(said).join('[chat]')
+    }
   }
   const room = secrets.room?.trim()
   if (room && room.toLowerCase() !== 'lobby') text = text.replace(word(room), '[room]')
   // Longest first, so "Ada Lovelace" goes before "Ada" can split it.
-  for (const name of [...(secrets.names ?? [])].map(n => n.trim()).filter(Boolean).sort((a, b) => b.length - a.length)) text = text.replace(word(name), '[player]')
+  if (secrets.names && secrets.names.length > 0) {
+    const names: string[] = []
+    for (let i = 0; i < secrets.names.length; i++) {
+      const n = secrets.names[i].trim()
+      if (n) names.push(n)
+    }
+    names.sort((a, b) => b.length - a.length)
+    for (let i = 0; i < names.length; i++) text = text.replace(word(names[i]), '[player]')
+  }
   return text
 }
 
 /** One line of the player's own words, at most SENTENCE_LIMIT characters. */
 export function oneLine(sentence: string): string {
-  const line = sentence.replace(/\s+/g, ' ').trim()
+  const line = sentence.replace(WS_RE, ' ').trim()
   return line.length > SENTENCE_LIMIT ? line.slice(0, SENTENCE_LIMIT - 1).trimEnd() + '…' : line
 }
 
 /** The value of a "Name: value" line of the report, or ''. */
 export function reportField(report: string, name: string): string {
-  const line = report.split('\n').find(l => l.startsWith(name + ': '))
-  const value = line?.slice(name.length + 2).trim() ?? ''
-  return value === 'Unavailable' ? '' : value
+  const prefix = name + ': '
+  let start = 0
+  while (start <= report.length) {
+    const nl = report.indexOf('\n', start)
+    const end = nl < 0 ? report.length : nl
+    if (end - start >= prefix.length && report.startsWith(prefix, start)) {
+      const value = report.slice(start + prefix.length, end).trim()
+      return value === 'Unavailable' ? '' : value
+    }
+    if (nl < 0) break
+    start = nl + 1
+  }
+  return ''
 }
 
 /** The lines that answer "which build, which device, where", first whenever space is short. */
@@ -80,28 +108,47 @@ export const TRIMMED = '(trimmed; the full report is in Performance, Diagnostics
  * the report has them. A fence of three backticks would close the code block, so none survives.
  */
 function orderedLines(report: string): string[] {
-  const lines = report.replace(/```/g, "'''").split('\n').map(l => l.trimEnd()).filter(Boolean)
-  const first = FIRST.flatMap(prefix => lines.filter(l => l.startsWith(prefix)))
-  return [...first, ...lines.filter(l => !first.includes(l))]
+  const raw = report.replace(FENCE_RE, "'''").split('\n')
+  const lines: string[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const trimmed = raw[i].trimEnd()
+    if (trimmed) lines.push(trimmed)
+  }
+  const first: string[] = []
+  const firstSet = new Set<string>()
+  for (let p = 0; p < FIRST.length; p++) {
+    const prefix = FIRST[p]
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i]
+      if (l.startsWith(prefix)) { first.push(l); firstSet.add(l) }
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]
+    if (!firstSet.has(l)) first.push(l)
+  }
+  return first
 }
 
 /** The report cut by whole lines to `fits`, with TRIMMED at the end when anything was left out. */
 export function compactReport(report: string, fits: (text: string) => boolean): string {
   const lines = orderedLines(report)
-  if (fits(lines.join('\n'))) return lines.join('\n')
+  const full = lines.join('\n')
+  if (fits(full)) return full
   let low = 0, high = lines.length
   // The most whole lines that fit with the trimmed note.
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (fits([...lines.slice(0, mid), TRIMMED].join('\n'))) low = mid; else high = mid - 1
+    if (fits(lines.slice(0, mid).join('\n') + '\n' + TRIMMED)) low = mid; else high = mid - 1
   }
   // A single line longer than the whole budget: cut it.
   if (low === 0 && lines.length) {
     let line = lines[0]
-    while (line.length > 1 && !fits([line + '…', TRIMMED].join('\n'))) line = line.slice(0, Math.floor(line.length * 0.8))
-    return fits([line + '…', TRIMMED].join('\n')) ? [line + '…', TRIMMED].join('\n') : ''
+    while (line.length > 1 && !fits(line + '…\n' + TRIMMED)) line = line.slice(0, Math.floor(line.length * 0.8))
+    const candidate = line + '…\n' + TRIMMED
+    return fits(candidate) ? candidate : ''
   }
-  return [...lines.slice(0, low), TRIMMED].join('\n')
+  return low > 0 ? lines.slice(0, low).join('\n') + '\n' + TRIMMED : TRIMMED
 }
 
 export interface ReportInput {
@@ -129,9 +176,9 @@ export function isBetaHost(hostname: string): boolean {
  * so the buggy family always reads "Buggy".
  */
 export function displayVehicles(report: string, names: Readonly<Record<string, string>>): string {
-  const name = (kind: string) => names[kind] ?? (/^buggy(-|$)/.test(kind) ? 'Buggy' : kind)
+  const name = (kind: string) => names[kind] ?? (BUGGY_KIND_RE.test(kind) ? 'Buggy' : kind)
   return report.split('\n').map(line => {
-    const play = /^Play: ([^,]+), (\d+) bots(?: \((.*)\))?$/.exec(line)
+    const play = PLAY_LINE_RE.exec(line)
     if (!play) return line
     const counts = new Map<string, number>()
     for (const part of (play[3] ?? '').split(', ').filter(Boolean)) {
