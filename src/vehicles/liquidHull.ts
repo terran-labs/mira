@@ -309,7 +309,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) * 10) * bulk)
     f.x = -vx * drag * share
     f.z = -vz * drag * share
-    const rise = terrain.liquidVerticalSpeedAt?.(cx, cz) ?? 0
+    const rise = heave > 0 ? (terrain.liquidVerticalSpeedAt?.(cx, cz) ?? 0) : 0
     f.y = buoyancy * g * share * s.wet[i] - (vpy - (Number.isFinite(rise) ? rise : 0)) * heave * share
     // Turned wheels moving through the liquid act as a rudder too, a little, even coasting.
     if (front && steerSin !== 0) {

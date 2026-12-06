@@ -350,10 +350,15 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // The submarine controller owns water forces; the contact and heat state above still applies.
  if(type==='water' && kind==='hovercraft' && wingsOpen && hoverSubMode.value)return
  if(type==='water'&&waterSinking.value){
+  // Airborne jets/hovercraft well above the water cannot touch any 0.8x1.2 hull corner: skip FFI and wave queries.
+  if(!Number.isFinite(surface)||p.y>surface+4)return
+  const isKin = knownKinematic ?? body.isKinematic()
+  if(isKin)return
+  liquidKnown.pos=p;liquidKnown.rot=cachedRot??body.rotation();liquidKnown.lin=body.linvel();liquidKnown.mass=body.mass();liquidKnown.kinematic=false
   // Skipping and planing: the shared planing contact, first, so the bulk drag and heave give way
   // to it by its share. No reserve buoyancy, no planing (the tank).
-  state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind),undefined,undefined,undefined,kind==='jet'?waterJetSkipPitch.value:0)
-  applyWaterForces(body,world,terrain,kind,dt,0,undefined,1-hullGiveWay(state.skipping))
+  state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind),undefined,undefined,undefined,kind==='jet'?waterJetSkipPitch.value:0,undefined,liquidKnown)
+  applyWaterForces(body,world,terrain,kind,dt,0,undefined,1-hullGiveWay(state.skipping),liquidKnown)
   return
  }
  if(!immersion||type==='water')return

@@ -35,14 +35,20 @@ export function skipFactors(kind:string):{friction:number;keep:number}{
 }
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?p.planing.value:1}
-const point=new THREE.Vector3(),q=new THREE.Quaternion(),flow={x:0,z:0},slope={x:0,z:0}
+const flow={x:0,z:0},slope={x:0,z:0}
 /** Match the four hull columns used by the force pass, including pitched contact. */
 export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain,pos?:{x:number;y:number;z:number},rot?:{x:number;y:number;z:number;w:number}):boolean {
- const p=pos??body.translation(),r=rot??body.rotation();q.set(r.x,r.y,r.z,r.w)
+ const p=pos??body.translation(),r=rot??body.rotation()
+ // Extract X (scaled by 0.8) and Z (scaled by 1.2) rotation columns once instead of 4x applyQuaternion.
+ const x2=r.x+r.x,y2=r.y+r.y,z2=r.z+r.z
+ const xx=r.x*x2,xy=r.x*y2,xz=r.x*z2,yy=r.y*y2,yz=r.y*z2,zz=r.z*z2,wx=r.w*x2,wy=r.w*y2,wz=r.w*z2
+ const rxX=(1-(yy+zz))*.8,rxY=(xy+wz)*.8,rxZ=(xz-wy)*.8
+ const rzX=(xz+wy)*1.2,rzY=(yz-wx)*1.2,rzZ=(1-(xx+yy))*1.2
  for(let i=0;i<4;i++){
-  point.set(i&1?.8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
-  if(terrain.liquidKindAt?.(point.x,point.z)==='water' &&
-     (terrain.liquidHeightAt?.(point.x,point.z)??-Infinity)>point.y-.5)return true
+  const sx=i&1?1:-1,sz=i&2?1:-1
+  const px=p.x+rxX*sx+rzX*sz,py=p.y+rxY*sx+rzY*sz,pz=p.z+rxZ*sx+rzZ*sz
+  if(terrain.liquidKindAt?.(px,pz)==='water' &&
+     (terrain.liquidHeightAt?.(px,pz)??-Infinity)>py-.5)return true
  }
  return false
 }
@@ -57,41 +63,57 @@ const ZORB_SUPPORT_DEPTH=.4
 const buoyForce={x:0,y:0,z:0}
 const buoyTorque={x:0,y:0,z:0}
 const INV_ZORB_SPAN = 1 / (2 * ZORB_SUPPORT_DEPTH)
-export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1):void {
- if(body.isKinematic())return
+export interface WaterKnown {
+  pos?: { x: number; y: number; z: number }
+  rot?: { x: number; y: number; z: number; w: number }
+  lin?: { x: number; y: number; z: number }
+  mass?: number
+  kinematic?: boolean
+}
+export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1,known?:WaterKnown):void {
+ if(known?.kinematic ?? body.isKinematic())return
  const profile=waterProfileOf(kind)
- const p=centre??body.translation(),r=body.rotation();q.set(r.x,r.y,r.z,r.w)
- const mass=body.mass(),g=-world.gravity.y,n=radius?1:4,share=mass/n
+ const p=centre??known?.pos??body.translation()
+ let rxX=0,rxY=0,rxZ=0,rzX=0,rzY=0,rzZ=0
+ if(!radius){
+  const r=known?.rot??body.rotation()
+  const x2=r.x+r.x,y2=r.y+r.y,z2=r.z+r.z
+  const xx=r.x*x2,xy=r.x*y2,xz=r.x*z2,yy=r.y*y2,yz=r.y*z2,zz=r.z*z2,wx=r.w*x2,wy=r.w*y2,wz=r.w*z2
+  rxX=(1-(yy+zz))*.8;rxY=(xy+wz)*.8;rxZ=(xz-wy)*.8
+  rzX=(xz+wy)*1.2;rzY=(yz-wx)*1.2;rzZ=(1-(xx+yy))*1.2
+ }
+ const mass=known?.mass??body.mass(),g=-world.gravity.y,n=radius?1:4,share=mass/n
  const buoyCoeff=profile.buoyancy.value,buoyScale=buoyCoeff*share*g,bulkShare=bulk*share
  const maxDrag=.8/Math.max(dt,.001),linDrag=waterLinearDrag.value,quadDrag=waterQuadraticDrag.value
- let lin:RAPIER.Vector|null=null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
+ let lin:{x:number;y:number;z:number}|null=known?.lin??null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
  let netFx=0,netFy=0,netFz=0,netTx=0,netTy=0,netTz=0,hasForce=false
  for(let i=0;i<n;i++){
-  if(radius)point.copy(p)
-  else point.set(i&1? .8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
-  if(terrain.liquidKindAt?.(point.x,point.z)!=='water')continue
-  const surface=terrain.liquidHeightAt?.(point.x,point.z)??-Infinity
+  let px:number,py:number,pz:number
+  if(radius){px=p.x;py=p.y;pz=p.z}
+  else{const sx=i&1?1:-1,sz=i&2?1:-1;px=p.x+rxX*sx+rzX*sz;py=p.y+rxY*sx+rzY*sz;pz=p.z+rxZ*sx+rzZ*sz}
+  if(terrain.liquidKindAt?.(px,pz)!=='water')continue
+  const surface=terrain.liquidHeightAt?.(px,pz)??-Infinity
   if(!Number.isFinite(surface))continue
-  const depth=surface-point.y
+  const depth=surface-py
   const fraction=radius?THREE.MathUtils.clamp((depth+radius)*INV_ZORB_SPAN,0,1):THREE.MathUtils.clamp(depth+.5,0,1)
   if(fraction<=0)continue
-  flow.x=0;flow.z=0;terrain.liquidFlowAt?.(point.x,point.z,flow)
+  flow.x=0;flow.z=0;terrain.liquidFlowAt?.(px,pz,flow)
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
-  const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(point.x,point.z)??0
+  const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(px,pz)??0
   // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
   if (buoyCoeff !== 0) {
-    const hx=terrain.liquidHeightAt?.(point.x+.25,point.z)??surface
-    const hz=terrain.liquidHeightAt?.(point.x,point.z+.25)??surface
+    const hx=terrain.liquidHeightAt?.(px+.25,pz)??surface
+    const hz=terrain.liquidHeightAt?.(px,pz+.25)??surface
     slope.x=Number.isFinite(hx)?(hx-surface)*4:0
     slope.z=Number.isFinite(hz)?(hz-surface)*4:0
   } else {
     slope.x = 0; slope.z = 0
   }
-  if(!lin){lin=body.linvel();ang=body.angvel();com=body.worldCom()}
-  const rx=point.x-com!.x,ry=point.y-com!.y,rz=point.z-com!.z
-  const vx=lin.x+(ang!.y*rz-ang!.z*ry)-flow.x
-  const vy=lin.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
-  const vz=lin.z+(ang!.x*ry-ang!.y*rx)-flow.z
+  if(!ang){if(!lin)lin=body.linvel();ang=body.angvel();com=body.worldCom()}
+  const rx=px-com!.x,ry=py-com!.y,rz=pz-com!.z
+  const vx=lin!.x+(ang!.y*rz-ang!.z*ry)-flow.x
+  const vy=lin!.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
+  const vz=lin!.z+(ang!.x*ry-ang!.y*rx)-flow.z
   const speed=Math.sqrt(vx*vx+vy*vy+vz*vz)
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
   const drag=Math.min(maxDrag,linDrag+quadDrag*speed)*fraction*bulkShare

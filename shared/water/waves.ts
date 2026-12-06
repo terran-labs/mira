@@ -160,9 +160,10 @@ export function shoalFactor(depth: number, dominantLength: number): number {
  */
 export function waveOffset(set: WaveSet, phases: readonly number[], x: number, z: number): number {
   let h = 0
-  for (let i = 0; i < set.components.length; i++) {
-    const c = set.components[i]
-    if (c.lightOnly) continue
+  const comps = set.components
+  for (let i = 0, n = comps.length; i < n; i++) {
+    const c = comps[i]
+    if (c.lightOnly || c.amplitude === 0) continue
     h += c.amplitude * Math.sin(c.kx * x + c.kz * z + phases[i])
   }
   return h
@@ -170,23 +171,28 @@ export function waveOffset(set: WaveSet, phases: readonly number[], x: number, z
 
 /** Slope of the deep water displacement, dh/dx and dh/dz, all components (as the shading sees it). */
 export function waveSlope(set: WaveSet, phases: readonly number[], x: number, z: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-  out.x = 0
-  out.z = 0
-  for (let i = 0; i < set.components.length; i++) {
-    const c = set.components[i]
+  let sx = 0
+  let sz = 0
+  const comps = set.components
+  for (let i = 0, n = comps.length; i < n; i++) {
+    const c = comps[i]
+    if (c.amplitude === 0) continue
     const d = c.amplitude * Math.cos(c.kx * x + c.kz * z + phases[i])
-    out.x += d * c.kx
-    out.z += d * c.kz
+    sx += d * c.kx
+    sz += d * c.kz
   }
+  out.x = sx
+  out.z = sz
   return out
 }
 
 /** Vertical velocity of the surface at (x, z): what a floating thing is pushed with. */
 export function waveVerticalSpeed(set: WaveSet, phases: readonly number[], x: number, z: number): number {
   let v = 0
-  for (let i = 0; i < set.components.length; i++) {
-    const c = set.components[i]
-    if (c.lightOnly) continue
+  const comps = set.components
+  for (let i = 0, n = comps.length; i < n; i++) {
+    const c = comps[i]
+    if (c.lightOnly || c.amplitude === 0) continue
     v -= c.amplitude * c.omega * Math.cos(c.kx * x + c.kz * z + phases[i])
   }
   return v

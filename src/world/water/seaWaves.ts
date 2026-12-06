@@ -205,9 +205,8 @@ class SeaWaves {
     return this.merged
   }
 
-  /** Phases at the shared time now. Recomputed once per distinct time. */
-  phasesNow(): readonly number[] {
-    const set = this.waves
+  /** Phases at the shared time now for an already-fetched wave set (avoids re-running `this.waves` getter). */
+  private phasesFor(set: WaveSet): readonly number[] {
     const t = waterTime()
     if (t !== this.phaseTime) {
       wavePhases(set, t, this.phases)
@@ -216,25 +215,36 @@ class SeaWaves {
     return this.phases
   }
 
+  /** Phases at the shared time now. Recomputed once per distinct time. */
+  phasesNow(): readonly number[] {
+    return this.phasesFor(this.waves)
+  }
+
   /**
    * Height of the sea surface above `level` at (x, z), given the ground height there: the
    * deep water displacement scaled down in the shallows. 0 when the waves are off.
    */
   offsetAt(x: number, z: number, ground: number, level: number): number {
+    const depth = level - ground
+    if (!(depth > 0)) return 0
     const set = this.waves
     if (set.amplitude <= 0) return 0
-    return waveScale() * shoalFactor(level - ground, set.dominantLength) * waveOffset(set, this.phasesNow(), x, z)
+    return waveScale() * shoalFactor(depth, set.dominantLength) * waveOffset(set, this.phasesFor(set), x, z)
   }
 
   /** Vertical speed of the surface at (x, z), m/s, shoaled like the height. */
   verticalSpeedAt(x: number, z: number, ground: number, level: number): number {
+    const depth = level - ground
+    if (!(depth > 0)) return 0
     const set = this.waves
-    return waveScale() * shoalFactor(level - ground, set.dominantLength) * waveVerticalSpeed(set, this.phasesNow(), x, z)
+    if (set.amplitude <= 0) return 0
+    return waveScale() * shoalFactor(depth, set.dominantLength) * waveVerticalSpeed(set, this.phasesFor(set), x, z)
   }
 
   /** Surface slope in deep water (dh/dx, dh/dz), every component. */
   slopeAt(x: number, z: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-    waveSlope(this.waves, this.phasesNow(), x, z, out)
+    const set = this.waves
+    waveSlope(set, this.phasesFor(set), x, z, out)
     const k = waveScale()
     out.x *= k
     out.z *= k
