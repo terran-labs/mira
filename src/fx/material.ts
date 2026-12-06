@@ -14,10 +14,13 @@ import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 
 /** Smooth value noise keeps both backends on ordinary arithmetic and interpolation. */
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
-const noise = (v: Node<'vec2'>) => {
+// Shared Fn vectorizes the 4-corner hash into one vec4 sin/mul/fract instead of 4 dots + inlined copies.
+const noise = Fn(([v]: [Node<'vec2'>]) => {
   const i = floor(v), f = fract(v), u = f.mul(f).mul(float(3).sub(f.mul(2)))
-  return mix(mix(hash(i), hash(i.add(vec2(1, 0))), u.x), mix(hash(i.add(vec2(0, 1))), hash(i.add(vec2(1, 1))), u.x), u.y)
-}
+  const d0 = i.dot(vec2(127.1, 311.7))
+  const h = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453))
+  return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
+}) as (v: Node<'vec2'>) => Node<'float'>
 
 /** Maximum simultaneous vehicle-lava contact collars driven in shader uniforms (WebGPU + WebGL 2 safe). */
 export const LAVA_CONTACTS = 8

@@ -967,6 +967,7 @@ export class PostChain {
    * Camera matrices for rebuilding positions from depth, and last frame's for motion blur.
    * A jump (teleport, seam crossing, respawn) or a pause skips one frame of blur.
    */
+  private cameraModeParam: Param<ParamValue> | undefined
   private updateCamera(camera: THREE.PerspectiveCamera, blur: number): void {
     const u = this.u
     camera.updateMatrixWorld()
@@ -980,7 +981,8 @@ export class PostChain {
     const rotDot = Math.abs(this.prevOrientation.dot(camera.quaternion))
     // Changing seats invalidates the previous image even at rest. The resolve shader
     // and its render targets can be reused for the new view.
-    const cameraMode = params.get('camera.mode')?.value
+    if (!this.cameraModeParam) this.cameraModeParam = params.get('camera.mode')
+    const cameraMode = this.cameraModeParam?.value
     const seatChanged = Boolean(hoverSubMode.value) && cameraMode !== this.prevCameraMode
     const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
@@ -1030,7 +1032,16 @@ export class PostChain {
     this.u.rayFill.value = P.postRayFill.value
     const sky = this.sky
     if (sky) {
-      writeBurstFrame(sky.rays.burst, sun, seed, this.burstClock, P.postShaftContrast.value, reach)
+      const dst = sky.rays.burst, src = this.burst
+      ;(dst.sun.value as THREE.Vector3).copy(src.sun.value)
+      ;(dst.across.value as THREE.Vector3).copy(src.across.value)
+      ;(dst.up.value as THREE.Vector3).copy(src.up.value)
+      dst.time.value = src.time.value
+      dst.phase.value = src.phase.value
+      dst.contrast.value = src.contrast.value
+      dst.reach.value = src.reach.value
+      dst.negInvReach.value = src.negInvReach.value
+      dst.cosCutoff.value = src.cosCutoff.value
       sky.rays.share.value = share
       sky.rays.fill.value = P.postRayFill.value
       sky.rays.strength.value = skyStrength

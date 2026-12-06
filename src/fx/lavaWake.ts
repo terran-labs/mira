@@ -22,12 +22,20 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
  * Advance one vehicle's wake by `dt` seconds from its horizontal velocity and write it to its
  * contact. Sideways drift counts as much as driving: it is the hull moving through the skin.
  */
+const CRACK_REST_SPEED_SQ = CRACK_REST_SPEED * CRACK_REST_SPEED
+
 export function stepLavaWake(state: LavaWakeState, vx: number, vz: number, dt: number, out: LavaContact): void {
   if (!Number.isFinite(vx) || !Number.isFinite(vz)) { vx = 0; vz = 0 }
+  if (vx === 0 && vz === 0 && state.vx === 0 && state.vz === 0) {
+    out.wx = 0; out.wz = 0; out.motion = 0
+    return
+  }
   const k = dt > 0 ? 1 - Math.exp(-dt / Math.max(1e-3, p.crackSettle.value)) : 0
   state.vx += (vx - state.vx) * k
   state.vz += (vz - state.vz) * k
-  const speed = Math.sqrt(state.vx * state.vx + state.vz * state.vz)
+  const speedSq = state.vx * state.vx + state.vz * state.vz
+  if (speedSq <= CRACK_REST_SPEED_SQ) { out.wx = 0; out.wz = 0; out.motion = 0; return }
+  const speed = Math.sqrt(speedSq)
   const motion = smooth(CRACK_REST_SPEED, Math.max(CRACK_REST_SPEED + 0.1, p.crackSpeed.value), speed)
   if (!(motion > 0)) { out.wx = 0; out.wz = 0; out.motion = 0; return }
   const reach = Math.min(CRACK_WAKE_MAX, speed * p.crackWake.value) / speed
