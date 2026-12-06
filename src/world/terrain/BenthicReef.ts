@@ -328,14 +328,21 @@ export class BenthicReef implements System {
   private shapeLook = -1
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
-  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnIn; maxY: number }[] = []
-  private patchTopAngles: number[] = []
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnIn; maxY: number; sx: number; sy: number; sz: number; sr: number }[] = []
+  private patchHorizonBase: number[] = []
   private patchTopAngleR = 0
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly cullSphere = new THREE.Sphere()
   private readonly colliderPos = { x: 0, y: 0, z: 0 }
   private readonly lastCamMat = new Float32Array(16)
+  private lastCamPosX = NaN
+  private lastCamPosY = NaN
+  private lastCamPosZ = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
   private lastProj0 = NaN
   private lastCullSea = NaN
   private lastCullClarity = NaN
@@ -491,7 +498,7 @@ export class BenthicReef implements System {
       retire(p.mesh)
     }
     this.patches = []
-    this.patchTopAngles = []
+    this.patchHorizonBase = []
     this.patchTopAngleR = 0
     for (const c of this.colliders) {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
@@ -597,12 +604,13 @@ export class BenthicReef implements System {
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
-      mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+      const sphere = box.getBoundingSphere(new THREE.Sphere())
+      mesh.boundingSphere = sphere
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
-      this.patches.push({ mesh, fullCount: list.length, solidCount, family, maxY })
+      this.patches.push({ mesh, fullCount: list.length, solidCount, family, maxY, sx: sphere.center.x, sy: sphere.center.y, sz: sphere.center.z, sr: sphere.radius })
       this.group.add(mesh)
       if (split) {
         // The spires: the same instances, placed and tinted exactly as the rock they stand in.
@@ -615,14 +623,14 @@ export class BenthicReef implements System {
           spires.instanceColor = colours
         }
         spires.boundingBox = box.clone()
-        spires.boundingSphere = mesh.boundingSphere!.clone()
+        spires.boundingSphere = sphere.clone()
         spires.castShadow = false
         spires.receiveShadow = true
         spires.matrixAutoUpdate = false
         spires.name = 'benthic-crystal'
         spires.renderOrder = CRYSTAL_RENDER_ORDER
         registerAcrossWater(spires, 'below')
-        this.patches.push({ mesh: spires, fullCount: list.length, solidCount, family: 'crystal', maxY })
+        this.patches.push({ mesh: spires, fullCount: list.length, solidCount, family: 'crystal', maxY, sx: sphere.center.x, sy: sphere.center.y, sz: sphere.center.z, sr: sphere.radius })
         this.group.add(spires)
       }
     })
@@ -729,7 +737,9 @@ export class BenthicReef implements System {
     if (qLevel !== this.activeQuality) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
+    const q = this.camera.quaternion
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const invSize = 1 / size
     // From above the sea surface, Beer-Lambert absorption + grazing Fresnel make deep abyss
     // formations (> 1.8x water clarity below the surface) < 1% visible. Skip them until the
@@ -740,7 +750,13 @@ export class BenthicReef implements System {
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
     const proj0 = this.camera.projectionMatrix.elements[0]
     const hasFrustum = aboveSea && Math.abs(proj0) > 1e-6
-    if (hasFrustum) this.camera.updateMatrixWorld()
+    const camPoseMoved = c.x !== this.lastCamPosX || c.y !== this.lastCamPosY || c.z !== this.lastCamPosZ
+      || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
+    if (hasFrustum && (camPoseMoved || this.cullDirty)) {
+      this.camera.updateMatrixWorld()
+      this.lastCamPosX = c.x; this.lastCamPosY = c.y; this.lastCamPosZ = c.z
+      this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
+    }
     const hs = horizonState()
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
@@ -771,42 +787,44 @@ export class BenthicReef implements System {
       this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
       this.frustum.setFromProjectionMatrix(this.projScreen)
     }
-    const angles = this.patchTopAngles
+    const hBase = this.patchHorizonBase
     if (curved && this.patchTopAngleR !== hR) {
       this.patchTopAngleR = hR
-      angles.length = this.patches.length
+      hBase.length = this.patches.length
       for (let pi = 0; pi < this.patches.length; pi++) {
-        const s = this.patches[pi].mesh.boundingSphere!
-        const top = s.center.y + s.radius
-        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+        const pe = this.patches[pi]
+        const top = pe.sy + pe.sr
+        hBase[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2)) * hR + pe.sr
       }
     }
+    const eyeDist = curved ? eyeMargin * hR : 0
     for (let pi = 0; pi < this.patches.length; pi++) {
-      const { mesh: p, maxY } = this.patches[pi]
-      if (aboveSea && maxY < deepCutoffY) {
+      const pe = this.patches[pi]
+      const p = pe.mesh
+      if (aboveSea && pe.maxY < deepCutoffY) {
         p.visible = false
         continue
       }
-      const s = p.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) * invSize)
-      const oz = size * Math.round((c.z - s.center.z) * invSize)
+      const rawDx = c.x - pe.sx, rawDz = c.z - pe.sz
+      const ox = rawDx > halfSize || rawDx < -halfSize ? size * Math.round(rawDx * invSize) : 0
+      const oz = rawDz > halfSize || rawDz < -halfSize ? size * Math.round(rawDz * invSize) : 0
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
-      const cx = s.center.x + ox, cz = s.center.z + oz
-      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
-      const maxR = maxDist + s.radius
+      const cx = pe.sx + ox, cz = pe.sz + oz
+      const dx = cx - c.x, dy = pe.sy - c.y, dz = cz - c.z
+      const maxR = maxDist + pe.sr
       let inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR
       if (inRange && curved) {
         const hdx = cx - hx, hdz = cz - hz
-        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        const hDist = eyeDist + hBase[pi]
         inRange = hdx * hdx + hdz * hdz <= hDist * hDist
       }
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {
-        this.cullSphere.center.set(cx, s.center.y, cz)
-        this.cullSphere.radius = s.radius + 16
+        this.cullSphere.center.set(cx, pe.sy, cz)
+        this.cullSphere.radius = pe.sr + 16
         p.visible = this.frustum.intersectsSphere(this.cullSphere)
       } else {
         p.visible = true
