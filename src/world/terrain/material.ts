@@ -1195,9 +1195,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
     .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(sunDaylight)).mul(0.22))
 
-  // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
-  const pDx = p.dFdx(), pDy = p.dFdy()
-  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
   const spark = Fn(() => {
     const s = float(0).toVar()
     const dCam = camDist.toVar()
