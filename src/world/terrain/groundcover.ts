@@ -295,6 +295,8 @@ const hueOn = uniform(0)
  */
 const BENDERS = 6
 const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
+/** 1 when at least one hover/jet wash bender has w > 0.001; skips all 6 bender checks on wheeled scenes. */
+const anyBender = uniform(0)
 const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
@@ -1409,33 +1411,39 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const lying = float(0).toVar()
       const laid = vec3(0, 0, 0).toVar()
       If(up.greaterThan(0.0001), () => {
-        const foot = vec2(origin.x, origin.z).toVar()
-        for (const b of benders) {
-          If(b.w.greaterThan(0.001), () => {
-            const d = foot.sub(vec2(b.x, b.y)).toVar()
-            const d2 = d.dot(d).toVar()
-            If(d2.lessThan(b.z.mul(b.z)), () => {
-              const invLen = inverseSqrt(d2.max(0.0025)).toVar()
-              const len = d2.mul(invLen)
-              const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w).toVar()
-              If(w.greaterThan(press), () => { press.assign(w) })
-              push.addAssign(d.mul(w.mul(invLen)))
-            })
+        const hasWash = anyBender.greaterThan(0.5)
+        const hasSwish = swishTop.greaterThan(0.001).and(swishBend.greaterThan(0.001))
+        If(hasWash.or(hasSwish), () => {
+          const foot = vec2(origin.x, origin.z).toVar()
+          If(hasWash, () => {
+            for (const b of benders) {
+              If(b.w.greaterThan(0.001), () => {
+                const d = foot.sub(vec2(b.x, b.y)).toVar()
+                const d2 = d.dot(d).toVar()
+                If(d2.lessThan(b.z.mul(b.z)), () => {
+                  const invLen = inverseSqrt(d2.max(0.0025)).toVar()
+                  const len = d2.mul(invLen)
+                  const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w).toVar()
+                  If(w.greaterThan(press), () => { press.assign(w) })
+                  push.addAssign(d.mul(w.mul(invLen)))
+                })
+              })
+            }
           })
-        }
-        // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
-        If(swishTop.greaterThan(0.001).and(swishBend.greaterThan(0.001)), () => {
-          const edge = foot.sub(swishCentre).abs().toVar()
-          const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y)).toVar()
-          If(inMap.greaterThan(0.001), () => {
-            const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
-            lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
-            If(lying.greaterThan(0.001), () => {
-              const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
-              const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
-              const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
-              const sA = sin(angle).toVar()
-              laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+          // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
+          If(hasSwish, () => {
+            const edge = foot.sub(swishCentre).abs().toVar()
+            const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y)).toVar()
+            If(inMap.greaterThan(0.001), () => {
+              const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
+              lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+              If(lying.greaterThan(0.001), () => {
+                const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
+                const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
+                const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
+                const sA = sin(angle).toVar()
+                laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+              })
             })
           })
         })
@@ -1762,7 +1770,7 @@ export class GroundCover implements System {
     reachScale.value = reach || 1
     lodNear = detailNear
     this.group.visible = density > 0
-    if (!bend) { for (const b of benders) b.value.w = 0; swishBend.value = 0 }
+    if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
     if (replant) this.rebuild()
     else for (const l of this.layers) l.redraw()
   }
@@ -2005,9 +2013,14 @@ export class GroundCover implements System {
         spare.x = x; spare.z = z; spare.r = 1.7 + 0.7 * clearance + (o.userData.repulsorLoad ?? 0); spare.w = w * (1 + .35 * (o.userData.repulsorLoad ?? 0)); spare.d2 = d2; spare.o = o
       }
     }
-    for (let i = 0; i < slots.length; i++) benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, slots[i].w)
+    let activeBenders = false
+    for (let i = 0; i < slots.length; i++) {
+      const w = slots[i].w
+      benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, w)
+      if (w > 0.001) activeBenders = true
+    }
     swish.update(dt, cam.x, cam.z, this.prints, prints, coverSwishRise.value)
-    swishCentre.value.copy(swish.centre); swishTop.value = swish.top; swishBend.value = coverSwishBend.value
+    swishCentre.value.copy(swish.centre); swishTop.value = swish.hasActive ? swish.top : 0; swishBend.value = coverSwishBend.value
     // The trail: where the nearest vehicle was about a quarter and a half second ago.
     const lead = slots[0], trail = this.trail
     if (lead.o !== this.trailOf) {
@@ -2030,10 +2043,14 @@ export class GroundCover implements System {
       const age = TRAIL_TAPS[ti][0], share = TRAIL_TAPS[ti][1]
       let at = null
       for (let i = trail.length - 1; i >= 0; i--) if (this.clock - trail[i].t >= age) { at = trail[i]; break }
-      if (at) benders[k].value.set(at.x, at.z, at.r * 0.9, at.w * share)
-      else benders[k].value.w = 0
+      if (at) {
+        const w = at.w * share
+        benders[k].value.set(at.x, at.z, at.r * 0.9, w)
+        if (w > 0.001) activeBenders = true
+      } else benders[k].value.w = 0
       k++
     }
+    anyBender.value = activeBenders ? 1 : 0
   }
 
   /** Footprints of ground vehicles this frame, reused; and where each was last frame. */

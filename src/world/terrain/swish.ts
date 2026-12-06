@@ -82,6 +82,9 @@ export class SwishField {
   /** The window's centre in world metres, for the shader's edge fade. */
   readonly centre = new THREE.Vector2()
 
+  /** True while at least one cell in the track map has non-zero bend. */
+  get hasActive(): boolean { return this.activeCount > 0 }
+
   private addActive(i: number): void {
     if (this.activePos[i] !== -1) return
     const pos = this.activeCount++
