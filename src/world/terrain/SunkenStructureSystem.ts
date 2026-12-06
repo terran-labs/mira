@@ -240,23 +240,24 @@ export class SunkenStructures implements System {
       })
       return out
     })().toVar()
-    const base = attribute('color', 'vec3').mul(mottle.add(1))
     const mat = this.material
     mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
     mat.roughnessNode = mix(vSurf.y, float(0.95), growth)
     mat.metalnessNode = vSurf.z.mul(float(1).sub(growth))
     // Made light, not living light: segmented inlays that change in steps (`conduitGlow`), in the
     // structure's own metres so the segments stay put on it. A vehicle within 16 m wakes them.
-    const conduit = conduitGlow({
-      color: base,
-      mask: surf.x,
-      pos: positionGeometry,
-      site: modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract(),
-      near: wakeFlare(positionWorld, 16).toVarying('vSunkenNear'),
-    })
+    const vSunkenNear = wakeFlare(positionWorld, 16).toVarying('vSunkenNear')
+    const vSunkenSite = modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract().toVarying('vSunkenSite')
     mat.emissiveNode = Fn(() => {
       const out = vec3(0, 0, 0).toVar()
       If(this.glowScale.greaterThan(0.001), () => {
+        const conduit = conduitGlow({
+          color: attribute('color', 'vec3').mul(mottle.add(1)),
+          mask: surf.x,
+          pos: positionGeometry,
+          site: vSunkenSite,
+          near: vSunkenNear,
+        })
         out.assign(conduit.mul(6.8).mul(this.glowScale))
       })
       return out
