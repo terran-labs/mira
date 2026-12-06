@@ -33,25 +33,33 @@ function hexMix(a: number, b: number, t: number, out: RGB): RGB {
 export function luminance(c: readonly number[]): number { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
 
 const cache = new Map<number, RGB>()
-const kindIndex = new Map<SurfaceKind, number>(SURFACE_KINDS.map((k, i) => [k, i]))
+const groundFast: (RGB | undefined)[] = new Array(256)
+const kindIndexMap: Record<string, number> = Object.create(null)
+for (let i = 0; i < SURFACE_KINDS.length; i++) kindIndexMap[SURFACE_KINDS[i]] = i
 
 /** Linear colour of the bare ground of `kind` on planet look `look`, from that look's palette. */
 export function groundColour(look: number, kind: SurfaceKind): Readonly<RGB> {
-  const key = look * 16 + (kindIndex.get(kind) ?? -1)
+  const ki = kindIndexMap[kind] ?? -1
+  const key = look * 16 + ki
+  if (key >= 0 && key < 256) {
+    const hit = groundFast[key]
+    if (hit) return hit
+  }
   let c = cache.get(key)
   if (c) return c
-  const p = paletteFor(look), mid = (a: number, b: number) => hexMix(a, b, 0.5, [0, 0, 0])
+  const p = paletteFor(look)
   switch (kind) {
     case 'snow': c = hexMix(p.snow, p.snow, 0, [0, 0, 0]); break
-    case 'rock': c = mid(p.rockDark, p.rockLight); break
-    case 'road': case 'track': c = mid(p.roadDark, p.roadLight); break
+    case 'rock': c = hexMix(p.rockDark, p.rockLight, 0.5, [0, 0, 0]); break
+    case 'road': case 'track': c = hexMix(p.roadDark, p.roadLight, 0.5, [0, 0, 0]); break
     // Sand is the ground itself on the desert, a beach anywhere else.
-    case 'sand': c = look === DESERT ? mid(p.groundDark, p.groundLight) : mid(p.shore, p.groundLight); break
+    case 'sand': c = look === DESERT ? hexMix(p.groundDark, p.groundLight, 0.5, [0, 0, 0]) : hexMix(p.shore, p.groundLight, 0.5, [0, 0, 0]); break
     // Alpine tundra and scree above the meadow: part ground, part granite.
-    case 'dust': c = look === ALPINE ? hexMix(p.groundDark, p.rockLight, 0.6, [0, 0, 0]) : mid(p.groundDark, p.groundLight); break
-    default: c = mid(p.groundDark, p.groundLight)
+    case 'dust': c = look === ALPINE ? hexMix(p.groundDark, p.rockLight, 0.6, [0, 0, 0]) : hexMix(p.groundDark, p.groundLight, 0.5, [0, 0, 0]); break
+    default: c = hexMix(p.groundDark, p.groundLight, 0.5, [0, 0, 0])
   }
-  cache.set(key, c)
+  if (key >= 0 && key < 256) groundFast[key] = c
+  else cache.set(key, c)
   return c
 }
 
@@ -76,29 +84,45 @@ const EARTH: RGB = [0.16, 0.1, 0.05]
 /** The ground colour toned: desaturated, darkened or lightened, frosted. Writes into `out`. */
 export function tone(ground: Readonly<RGB>, t: Tone, out: RGB): RGB {
   const l = luminance(ground)
-  for (let i = 0; i < 3; i++) {
-    let c = (l + (ground[i] - l) * t.sat) * t.shade
-    if (t.earth) c += (EARTH[i] - c) * t.earth
-    c += (FROST[i] - c) * t.frost
-    out[i] = Math.min(1, Math.max(0, c))
+  const sat = t.sat, shade = t.shade, earth = t.earth, frost = t.frost
+  let c0 = (l + (ground[0] - l) * sat) * shade
+  let c1 = (l + (ground[1] - l) * sat) * shade
+  let c2 = (l + (ground[2] - l) * sat) * shade
+  if (earth) {
+    c0 += (EARTH[0] - c0) * earth
+    c1 += (EARTH[1] - c1) * earth
+    c2 += (EARTH[2] - c2) * earth
   }
+  c0 += (FROST[0] - c0) * frost
+  c1 += (FROST[1] - c1) * frost
+  c2 += (FROST[2] - c2) * frost
+  out[0] = c0 < 0 ? 0 : c0 > 1 ? 1 : c0
+  out[1] = c1 < 0 ? 0 : c1 > 1 ? 1 : c1
+  out[2] = c2 < 0 ? 0 : c2 > 1 ? 1 : c2
   return out
 }
 
 const toned = new Map<number, RGB>()
+const tonedFast: (RGB | undefined)[] = new Array(2048)
 
 /**
  * `tone` of the ground colour of `kind` on `look`, cached, so a wheel's lookup allocates
  * nothing. `table` tells apart tones from different tables (0 marks, 1 dust).
  */
 export function surfaceTone(look: number, kind: SurfaceKind, t: Tone, table: number): Readonly<RGB> {
-  const k = (table * 64 + look) * 16 + (kindIndex.get(kind) ?? -1)
+  const k = (table * 64 + look) * 16 + (kindIndexMap[kind] ?? -1)
+  if (k >= 0 && k < 2048) {
+    let c = tonedFast[k]
+    if (!c) { c = tone(groundColour(look, kind), t, [0, 0, 0]); tonedFast[k] = c }
+    return c
+  }
   let c = toned.get(k)
   if (!c) { c = tone(groundColour(look, kind), t, [0, 0, 0]); toned.set(k, c) }
   return c
 }
 
 const ratios = new Map<number, RGB>()
+const ratiosFast: (RGB | undefined)[] = new Array(256)
 
 /**
  * A tyre mark's tone relative to the ground it is on, per channel: below 1 darker, above 1
@@ -107,7 +131,11 @@ const ratios = new Map<number, RGB>()
  * does not read as a black stripe. Cached per planet and surface, so a wheel allocates nothing.
  */
 export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RGB> {
-  const k = look * 16 + (kindIndex.get(kind) ?? -1)
+  const k = look * 16 + (kindIndexMap[kind] ?? -1)
+  if (k >= 0 && k < 256) {
+    const hit = ratiosFast[k]
+    if (hit) return hit
+  }
   let r = ratios.get(k)
   if (r) return r
   const ground = groundColour(look, kind), mark = tone(ground, t, [0, 0, 0]), l = luminance(ground)
@@ -118,7 +146,8 @@ export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RG
     const q = Math.min(MAX_RATIO, Math.max(0, mark[i] / Math.max(1e-4, ground[i])))
     r[i] = q < 1 ? 1 - (1 - q) * keep : q
   }
-  ratios.set(k, r)
+  if (k >= 0 && k < 256) ratiosFast[k] = r
+  else ratios.set(k, r)
   return r
 }
 /** Share of a mark's darkening kept on near-black ground. */

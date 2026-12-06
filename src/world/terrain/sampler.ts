@@ -158,11 +158,36 @@ export class HeightSampler {
 
   /** Grid sample by index, clamped. */
   sample(ix: number, iz: number): number {
-    const n = this.data.resolution
+    const data = this.data
+    if (data !== this._data) this._sync(data)
+    const n = this._n
     ix = ix < 0 ? 0 : ix >= n ? n - 1 : ix
     iz = iz < 0 ? 0 : iz >= n ? n - 1 : iz
-    return this.data.heights[iz * n + ix]
+    return this._heights[iz * n + ix]
   }
+}
+
+function sealGrid(h: Float32Array, n: number): number {
+  let worst = 0
+  const last = n - 1
+  for (let i = 0; i < n; i++) {
+    const a = i * n, b = a + last
+    const ha = h[a], m = (ha + h[b]) * 0.5
+    const diff = ha > m ? ha - m : m - ha
+    if (diff > worst) worst = diff
+    h[a] = m
+    h[b] = m
+  }
+  const bottom = last * n
+  for (let i = 0; i < n; i++) {
+    const b = bottom + i
+    const ha = h[i], m = (ha + h[b]) * 0.5
+    const diff = ha > m ? ha - m : m - ha
+    if (diff > worst) worst = diff
+    h[i] = m
+    h[b] = m
+  }
+  return worst
 }
 
 /**
@@ -173,19 +198,7 @@ export class HeightSampler {
  */
 export function sealSeam(data: TerrainData): number {
   const n = data.resolution
-  const seal = (h: Float32Array): number => {
-    let worst = 0
-    const pair = (a: number, b: number) => {
-      const m = (h[a] + h[b]) / 2
-      worst = Math.max(worst, Math.abs(h[a] - m))
-      h[a] = m
-      h[b] = m
-    }
-    for (let i = 0; i < n; i++) pair(i * n, i * n + n - 1)
-    for (let i = 0; i < n; i++) pair(i, (n - 1) * n + i)
-    return worst
-  }
-  seal(data.volcanic)
-  seal(data.roadDist)
-  return seal(data.heights)
+  sealGrid(data.volcanic, n)
+  sealGrid(data.roadDist, n)
+  return sealGrid(data.heights, n)
 }
