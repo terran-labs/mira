@@ -213,7 +213,7 @@ export class Input {
   releaseAll(preserveHeld = false): void {
     this.clearThrottle()
     if (preserveHeld) {
-      for (const code of [...this.keys]) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
+      for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
     } else {
       this.keys.clear()
     }

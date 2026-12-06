@@ -45,8 +45,9 @@ export class FrameProfiler {
 
   begin(): void {
     const slot = this.sequence++ % profileLength
-    for (const samples of this.history) samples[slot] = 0
-    this.history[Phase.GPU][slot] = this.latestGpu
+    const history = this.history
+    for (let i = 0; i < history.length; i++) history[i][slot] = 0
+    history[Phase.GPU][slot] = this.latestGpu
   }
 
   latest(index: number): number {
@@ -58,12 +59,16 @@ export class FrameProfiler {
   }
 
   run(systems: readonly System[], hook: Hook, dt: number, alpha = 0): void {
-    for (const system of systems) {
+    const slot = (this.sequence - 1) % profileLength
+    const history = this.history
+    const groupsMap = this.groups
+    for (let i = 0; i < systems.length; i++) {
+      const system = systems[i]
       const callback = system[hook]
       if (!callback) continue
       const start = performance.now()
       callback.call(system, dt, alpha)
-      this.add(this.groups.get(system) ?? Phase.Other, performance.now() - start)
+      history[groupsMap.get(system) ?? Phase.Other][slot] += performance.now() - start
     }
   }
 
