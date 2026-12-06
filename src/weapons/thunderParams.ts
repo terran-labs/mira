@@ -51,10 +51,10 @@ export const thunderMapPing = defineParam({ id: 'thunder.mapPing', label: 'Minim
 export const thunderPlasmaLook = defineParam({ id: 'thunder.plasmaLook', label: 'Plasma look: incandescent sparks and aimed charge', group, scope, default: false, betaDefault: true })
 /** How bright the charge funnel draws. */
 export const thunderChargeGlow = defineParam({ id: 'thunder.chargeGlow', label: 'Charge funnel brightness', group, scope, default: 1, min: 0, max: 3, step: 0.05 })
-/** How far ahead of the cockpit the charge funnel reaches at full charge, m. */
-export const thunderChargeLength = defineParam({ id: 'thunder.chargeLength', label: 'Charge funnel length (m)', group, scope, default: 5, min: 2, max: 9, step: 0.1 })
-/** From the charging driver's own seat, no plasma comes nearer the line of sight than this: the reticle stays clear. */
-export const thunderChargeFocus = defineParam({ id: 'thunder.chargeFocus', label: 'Charge funnel keeps clear of the aim by (°)', group, scope, default: 6, min: 3, max: 20, step: 0.5 })
+/** Distance from the cockpit to the centre of the orb at full charge, m. */
+export const thunderChargeLength = defineParam({ id: 'thunder.chargeLength', label: 'Charge orb distance (m)', group, scope, default: 1.6, min: 1.2, max: 9, step: 0.1 })
+/** Angle at which the incoming motes meet the orb around the driver's reticle. */
+export const thunderChargeFocus = defineParam({ id: 'thunder.chargeFocus', label: 'Charge mote convergence angle (°)', group, scope, default: 6, min: 3, max: 20, step: 0.5 })
 /** How fast the plasma runs along the funnel at full charge, lengths a second. */
 export const thunderChargeRush = defineParam({ id: 'thunder.chargeRush', label: 'Charge funnel rush at full charge', group, scope, default: 1.5, min: 0.2, max: 4, step: 0.05 })
 /** Firework stars' halo: how many times wider than its bright core a star's soft glow draws (plasma look). */
