@@ -242,13 +242,27 @@ export function unlitShadeNode(): N {
  * daytime sky where added light alone washes out.
  */
 
-/** Value noise, 0 to 1: vectorized 4-corner hash in a shared Fn, cheap enough for heavy overdraw. */
-export const fireNoise = Fn(([v]: [N]) => {
-  const i: N = floor(v), f: N = fract(v).toVar(), u: N = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
-  const d0: N = i.dot(vec2(127.1, 311.7)).toVar()
-  const h: N = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453)).toVar()
+/**
+ * The value noise's graph, 0 to 1, with the four corner hashes in one vec4 sin.
+ *
+ * Each corner's hash comes from that corner's own integer coordinates, through one expression
+ * for all four lanes. A corner is shared by four cells, and every one of them must reach the
+ * same float: the hash multiplies its argument's rounding error by 43758, so a last-bit
+ * difference is a different random number. Issue 362: deriving the far corners as the near
+ * corner's dot product plus 127.1, 311.7 and 438.8 rounded differently from each cell, the
+ * cells stopped agreeing at their shared corners, and lava and fire broke into hard-edged
+ * squares, on a phone and on a desktop. tests/fx/value-noise-continuity.test.ts evaluates this graph in
+ * float32 and holds the cells to agreement.
+ */
+export const valueNoiseGraph = (v: N): N => {
+  const i: N = floor(v).toVar(), f: N = fract(v).toVar(), u: N = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
+  const cornerX: N = i.xxxx.add(vec4(0, 1, 0, 1)), cornerY: N = i.yyyy.add(vec4(0, 0, 1, 1))
+  const h: N = fract(sin(cornerX.mul(127.1).add(cornerY.mul(311.7))).mul(43758.5453)).toVar()
   return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
-}) as (v: N) => N
+}
+
+/** Value noise, 0 to 1, as one shared shader function: cheap enough for heavy overdraw. */
+export const fireNoise = Fn(([v]: [N]) => valueNoiseGraph(v)) as (v: N) => N
 
 /**
  * The colour of fire at a temperature, 0 (soot red, about to go out) to 1 (white hot), in
