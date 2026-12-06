@@ -624,7 +624,8 @@ export class Hovercraft extends Vehicle {
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
     // (higher, it trims the nose well above its path and flips it backward off a cliff).
     // Full thrust balances it at the top speed.
-    const speed=v.length()
+    const speedSq=v.x*v.x+v.y*v.y+v.z*v.z
+    const speed=speedSq>0?Math.sqrt(speedSq):0
     // Stay stable over short crests. Clearance opens up stunt authority over a cliff.
     const freeAir = stunt
       ? THREE.MathUtils.smoothstep(alt, 3, 6) * (1 - Math.min(1, levelEngage))
@@ -640,10 +641,16 @@ export class Hovercraft extends Vehicle {
       sumTx+=dry*dfz-drz*dfy;sumTy+=drz*dfx-drx*dfz;sumTz+=drx*dfy-dry*dfx
     }
     // Gentle horizontal eddy/skirt drag when coasting off-throttle with active pad cushion.
-    const throttle=THREE.MathUtils.clamp(this.input.y,0,1),hs=Math.sqrt(v.x*v.x+v.z*v.z)
+    const throttle=THREE.MathUtils.clamp(this.input.y,0,1)
     const drive=Math.max(throttle,revEngage)
-    const decel=total>0&&drive<1?hoverCoastDecel(hs,scale)*(1-drive):0
-    if(decel>0&&hs>1e-4){const k=-mass*decel/hs;sumFx+=v.x*k;sumFz+=v.z*k}
+    if(total>0&&drive<1){
+      const hsSq=v.x*v.x+v.z*v.z
+      if(hsSq>1e-8){
+        const hs=Math.sqrt(hsSq)
+        const decel=hoverCoastDecel(hs,scale)*(1-drive)
+        if(decel>0){const k=-mass*decel/hs;sumFx+=v.x*k;sumFz+=v.z*k}
+      }
+    }
     // The rear duct: thrust along the hull, or braking at the duct (trimmed down to CoM when airborne).
     const padDenom=Math.max(1,2*padWeight*.45)
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)
