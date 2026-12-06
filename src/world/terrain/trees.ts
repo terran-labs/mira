@@ -319,37 +319,42 @@ export class Trees implements System {
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
-    const up = new THREE.Vector3(0, 1, 0)
     const p = new THREE.Vector3()
     const sc = new THREE.Vector3()
     const tint = new THREE.Color()
-    buckets.forEach((list, b) => {
-      if (!list.length) return
+    const inv255 = 1 / 255
+    const piOver255 = Math.PI / 255
+    for (let b = 0; b < buckets.length; b++) {
+      const list = buckets[b]
+      if (!list.length) continue
       const species = b % SPECIES_COUNT
       const material = species === SPECIES.crystal ? this.glow : this.material
       const mesh = new THREE.InstancedMesh(this.geometryFor(species), material, list.length)
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
-      list.forEach((i, k) => {
-        const x = trees[i * TREE_STRIDE], y = trees[i * TREE_STRIDE + 1], z = trees[i * TREE_STRIDE + 2]
-        const s = trees[i * TREE_STRIDE + 3]
+      for (let k = 0; k < list.length; k++) {
+        const i = list[k]
+        const base = i * TREE_STRIDE
+        const x = trees[base], y = trees[base + 1], z = trees[base + 2]
+        const s = trees[base + 3]
         const h = hash2(i, 7, data.seed)
-        q.setFromAxisAngle(up, ((h & 255) / 255) * Math.PI * 2)
-        const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+        const halfYaw = (h & 255) * piOver255
+        q.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
+        const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) * inv255))
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(k, m)
         if (this.springs && (species === SPECIES.bush || (species === SPECIES.cactus && s < 1))) {
           const isBush = species === SPECIES.bush
           const height = (isBush ? 1.5 : 5.4) * s
           const radius = (isBush ? 1.1 : 0.42) * girth
-          this.springs.register({ x, y: p.y, z, yaw: ((h & 255) / 255) * Math.PI * 2, radius: height + radius,
+          this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius,
             visible: () => true, draw: instanceTilt(mesh, k, m),
             shapes: () => shrubShapes(height, radius) })
         }
-        const v = 0.78 + 0.4 * (((h >>> 16) & 255) / 255)
-        mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) / 255)), v * 0.92))
+        const v = 0.78 + 0.4 * (((h >>> 16) & 255) * inv255)
+        mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
         box.expandByPoint(p.set(x, y, z))
-      })
+      }
       box.expandByScalar(20)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
@@ -360,7 +365,7 @@ export class Trees implements System {
       mesh.matrixAutoUpdate = false
       this.patches.push(mesh)
       this.group.add(mesh)
-    })
+    }
     const nPatches = this.patches.length
     this.patchCX = new Float64Array(nPatches)
     this.patchCY = new Float64Array(nPatches)
@@ -386,10 +391,14 @@ export class Trees implements System {
     this.lastX = px
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
+    const half = size * 0.5
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
     for (const [i, existing] of this.capsules) {
       const k = i * TREE_STRIDE
-      const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
+      const tx = trees[k], tz = trees[k + 2]
+      const rdx = tx - px, rdz = tz - pz
+      const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
+      const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
       const dx = x - px, dz = z - pz
       if (dx * dx + dz * dz > 4225) {
         this.world.removeCollider(existing.collider, true)
@@ -398,7 +407,6 @@ export class Trees implements System {
     }
     if (!this.stemBuckets.length) return
     const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
-    const half = size * 0.5
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -420,7 +428,10 @@ export class Trees implements System {
           const species = trees[k + 4]
           const stem = stems[species]
           if (!stem) continue
-          const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
+          const tx = trees[k], tz = trees[k + 2]
+          const rdx = tx - px, rdz = tz - pz
+          const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
+          const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
           const dx = x - px, dz = z - pz
           if (dx * dx + dz * dz > 4225) continue
           const existing = this.capsules.get(i)
