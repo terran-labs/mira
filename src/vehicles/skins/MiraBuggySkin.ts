@@ -421,14 +421,14 @@ export class MiraBuggySkin implements BuggySkin {
     const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
       const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
       If(w.greaterThan(0.001), () => {
-        const er = outlineRim()
+        const er = outlineRim().toVar()
         const edge = er.x
         const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
-        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
-        const fb2 = fb.mul(fb)
-        const flow = fb2.mul(fb2).mul(fb2)
+        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5).toVar()
+        const fb2 = fb.mul(fb).toVar()
+        const flow = fb2.mul(fb2).mul(fb2).toVar()
         const absb = field.absorb
         const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
         const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
@@ -437,16 +437,16 @@ export class MiraBuggySkin implements BuggySkin {
         const afterOut = float(0).toVar()
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
+          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble).toVar()
           cover.assign(smoothstep(-.018, .018, behind))
           const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
-          const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen))
+          const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen)).toVar()
           const fresh = float(1).sub(smoothstep(0, .09, behind))
           const trail = float(1).sub(smoothstep(0, .24, behind))
           hotOut.assign(hot.mul(fade))
           afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
         })
-        const eg = glow.add(hotOut).add(afterOut)
+        const eg = glow.add(hotOut).add(afterOut).toVar()
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const alpha: any = clamp(eg, 0, 1).mul(cover).mul(w)
         out.assign(vec3(eg, hotOut, alpha))
@@ -457,13 +457,13 @@ export class MiraBuggySkin implements BuggySkin {
     const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
       const out = float(0).toVar()
       If(w.greaterThan(0.001), () => {
-        const er = outlineRim()
+        const er = outlineRim().toVar()
         const edge = er.x
         const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
-        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
-        const fb2 = fb.mul(fb)
+        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5).toVar()
+        const fb2 = fb.mul(fb).toVar()
         const flow = fb2.mul(fb2).mul(fb2)
         const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
         const cover = float(1).toVar()
