@@ -37,7 +37,6 @@ export class Chimneys {
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
   private lastEye = new T.Vector2(Infinity,Infinity)
-  private readonly pose = new T.Object3D()
   private readonly endPrepassSkip: () => void
   constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
     const profile = [[1.35,-0.25],[1.2,0.02],[0.77,0.16],[0.62,0.36],[0.7,0.48],[0.57,0.56],[0.49,0.79],[0.53,0.95],[0.47,1],[0.32,0.985],[0.26,0.87],[0.21,0.65]]
@@ -49,7 +48,8 @@ export class Chimneys {
       const angle = Math.atan2(z,x)
       const rib = 1 + 0.09 * Math.cos(7*angle + y) + 0.05 * Math.sin(3*angle - 2*y)
       const mineral = 0.12 + 0.025 * Math.sin(17*y + 2*angle) + 0.07 * Math.max(0,y)**3
-      colors.set([mineral*0.97, mineral*0.89, mineral*0.77], i*3)
+      const ci = i * 3
+      colors[ci] = mineral * 0.97; colors[ci + 1] = mineral * 0.89; colors[ci + 2] = mineral * 0.77
       pos.setXYZ(i, x*rib + 0.22*y*y, y + 0.018*Math.sin(3*angle), z*rib)
     }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
@@ -83,6 +83,7 @@ export class Chimneys {
     const size = sampler.data.size
     const halfSize = size * 0.5
     let count = 0
+    const matArr = this.mesh.instanceMatrix.array as Float32Array
     if (enabled) for (let si = 0; si < sites.length; si++) {
       const site = sites[si]
       const dsx = site.x - eye.x, dsz = site.z - eye.z
@@ -97,11 +98,15 @@ export class Chimneys {
         const px = x + cosA * offset, pz = z + sinA * offset
         const side = offset !== 0
         const radius = side ? 0.5 : 1
-        this.pose.position.set(px, side ? sampler.heightAt(px, pz) : site.y, pz)
-        this.pose.scale.set(radius, site.height * (side ? 0.38 : 1), radius)
-        this.pose.rotation.y = angle + offset
-        this.pose.updateMatrix()
-        this.mesh.setMatrixAt(count++, this.pose.matrix)
+        const py = side ? sampler.heightAt(px, pz) : site.y
+        const sy = site.height * (side ? 0.38 : 1)
+        const yaw = angle + offset
+        const cy = Math.cos(yaw) * radius, sya = Math.sin(yaw) * radius
+        const o = (count++) * 16
+        matArr[o] = cy; matArr[o + 1] = 0; matArr[o + 2] = -sya; matArr[o + 3] = 0
+        matArr[o + 4] = 0; matArr[o + 5] = sy; matArr[o + 6] = 0; matArr[o + 7] = 0
+        matArr[o + 8] = sya; matArr[o + 9] = 0; matArr[o + 10] = cy; matArr[o + 11] = 0
+        matArr[o + 12] = px; matArr[o + 13] = py; matArr[o + 14] = pz; matArr[o + 15] = 1
       }
     }
     this.mesh.count = Math.max(1,count)
