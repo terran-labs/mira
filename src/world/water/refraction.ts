@@ -105,10 +105,10 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
     // Affine world-space Y of the bent water surface is exact under linear vertex interpolation;
     // hoist out of the fragment shader to remove a 4x4 matrix multiply from every water pixel.
     const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y.toVarying('vRefractSurfY')
-    return Fn(() => {
-      const res = vec4(out).toVar()
+    const applyRefract = Fn(([inOut]: [N]) => {
+      const res = vec4(inOut).toVar()
       If(on.greaterThan(0.5), () => {
-        const fromAbove = faceDirection.greaterThan(0)
+        const fromAbove = faceDirection.greaterThan(0).toVar()
         // Skip drawn-sea mediumHere wave evaluation on 100% of above-water ocean pixels.
         const inWater = float(0).toVar()
         const useRefract = float(1).toVar()
@@ -161,13 +161,14 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             })
             const behind = colour.sample(sampleUv).level(float(0)).rgb
             // What blending did, done here with the bent sample instead, and drawn whole.
-            res.assign(vec4(mix(behind, out.rgb, out.a), 1))
+            res.assign(vec4(mix(behind, res.rgb, res.a), 1))
           }).Else(() => {
-            res.assign(vec4(out.rgb, 1))
+            res.assign(vec4(res.rgb, 1))
           })
         })
       })
       return res
-    })()
+    })
+    return applyRefract(out)
   }
 }

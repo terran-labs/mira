@@ -80,9 +80,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
     const b = rc.mul(mu).toVar() as N
     const rootTop = sqrt(discTop).toVar() as N
     const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
-    const t1Base = rootTop.sub(b)
-    const t1 = t1Base.toVar() as N
-    If(ground, () => { t1.assign(min(t1Base, b.negate().sub(sqrt(max(discGround, 0.0))))) })
+    const t1 = rootTop.sub(b).toVar() as N
+    If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
       const cosTheta = dot(direction, sunDir).toVar() as N
       const c = cosTheta.mul(0.5).add(0.5).toVar() as N
@@ -178,7 +177,7 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
           const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0).toVar() as N
           const s2 = float(1.0).sub(up.mul(up)).toVar() as N
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
-          const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
+          const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL).toVar()
           const grazing = abs(t.add(b)).mul(invShell) as N
           out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
         })
