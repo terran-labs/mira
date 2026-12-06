@@ -77,6 +77,7 @@ const GUARD_MAX_STEP = 25
 const GUARD_EDGE = 120
 const UP_AXIS = new THREE.Vector3(0, 1, 0)
 const ZERO_VEC = { x: 0, y: 0, z: 0 }
+const SHIFT_SCRATCH = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 
@@ -622,7 +623,7 @@ export abstract class Vehicle implements System {
    */
   shiftBy(dx: number, dz: number): void {
     const t = this.body.translation()
-    const fv = this.forceScratch
+    const fv = this.forceScratch ?? SHIFT_SCRATCH
     fv.x = t.x + dx; fv.y = t.y; fv.z = t.z + dz
     this.body.setTranslation(fv, true)
     this.prevPos.x += dx; this.prevPos.z += dz
