@@ -146,17 +146,24 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const tune = jetPilotTuning
     const here = groundHere
     const lead = tune.leadTime
-    const near = surface(pos.x + vel.x * lead, pos.z + vel.z * lead)
+    const vx = vel.x, vz = vel.z
+    const moving = vx * vx + vz * vz > 0.04
+    const near = moving ? surface(pos.x + vx * lead, pos.z + vz * lead) : here
     let target = Math.max(here, near) + altitude
     // Surface rate of change under the jet, for feed forward on the climb.
     surfaceRate = (near - here) / lead
+    if (!moving) return target
     const floor = altitude * .6
+    const dtStep = tune.lookAheadTime * 0.1
+    const climbRate = tune.maxClimb * .7
+    const sideX = -vz * .2, sideZ = vx * .2
     for (let i = 1; i <= 10; i++) {
-      const t = tune.lookAheadTime * i / 10
-      const x = pos.x + vel.x * t, z = pos.z + vel.z * t
-      const h = Math.max(surface(x, z), surface(x - vel.z * .2, z + vel.x * .2), surface(x + vel.z * .2, z - vel.x * .2))
+      const t = dtStep * i
+      const x = pos.x + vx * t, z = pos.z + vz * t
+      const h = Math.max(surface(x, z), surface(x + sideX, z + sideZ), surface(x - sideX, z - sideZ))
       // Height needed now so that climbing at 70 percent of the limit still clears h + floor at time t.
-      target = Math.max(target, h + floor - tune.maxClimb * .7 * t)
+      const need = h + floor - climbRate * t
+      if (need > target) target = need
     }
     return target
   }

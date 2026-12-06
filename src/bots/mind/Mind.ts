@@ -236,6 +236,7 @@ export class Mind {
       // Expiring the plan alone still reaches the follow read below in this step.
       a.until = 0; a.leader = null
     }
+    let followPx = 0, followPz = 0, followPy = 0, followVx = 0, followVz = 0, followSpeed = 0, followCached = false
     if (a.kind === 'follow' && a.leader) {
       // Sit a few lengths behind the leader, on a side that is stable for this driver.
       // On a wrapping world, tail the nearest image of the leader: it may be just over the seam.
@@ -243,6 +244,7 @@ export class Mind {
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
       const lv = a.leader.body.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
+      followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true
       const side = this.personality.mischief > 0.5 ? 4 : -4
       const fd = this.followDest
       if (this.contact) {
@@ -311,9 +313,13 @@ export class Mind {
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
     // one, and forbid reversing onto anything this vehicle cannot stand on.
-    const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
-    const bx = -this.forward.x * invFlatF, bz = -this.forward.z * invFlatF
-    goal.noReverse = !this.pilot.profile.flies && (!this.standable(here.x + bx * 5, here.z + bz * 5) || !this.standable(here.x + bx * 10, here.z + bz * 10))
+    if (this.pilot.profile.flies) {
+      goal.noReverse = false
+    } else {
+      const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
+      const bx = -this.forward.x * invFlatF, bz = -this.forward.z * invFlatF
+      goal.noReverse = !this.standable(here.x + bx * 5, here.z + bz * 5) || !this.standable(here.x + bx * 10, here.z + bz * 10)
+    }
     const act = this.activity
     if (act.kind === 'pause') {
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
@@ -395,15 +401,23 @@ export class Mind {
     // Wings for straight legs, overhead passes, and Explore aerial dogfighting.
     if (this.pilot.profile.flies && jetForwardFlight.value) {
       if (act.kind === 'follow' && !this.contact && freeSpirit.value > 0 && act.leader?.body.isValid()) {
-        const wrap = this.terrain.wrapSize
-        const rawP = act.leader.body.translation()
-        const lpX = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
-        const lpZ = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
-        const lv = act.leader.body.linvel()
-        const leaderSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
-        const leaderAgl = rawP.y - this.surface(lpX, lpZ)
+        const reuse = followCached && act === a
+        let lpX: number, lpY: number, lpZ: number, lvx: number, lvz: number, leaderSpeed: number
+        if (reuse) {
+          lpX = followPx; lpY = followPy; lpZ = followPz; lvx = followVx; lvz = followVz; leaderSpeed = followSpeed
+        } else {
+          const wrap = this.terrain.wrapSize
+          const rawP = act.leader.body.translation()
+          lpX = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
+          lpY = rawP.y
+          lpZ = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
+          const lv = act.leader.body.linvel()
+          lvx = lv.x; lvz = lv.z
+          leaderSpeed = Math.sqrt(lvx * lvx + lvz * lvz)
+        }
+        const leaderAgl = lpY - this.surface(lpX, lpZ)
         if (act.leader.kind === 'jet' && leaderAgl > 8 && leaderSpeed > 16) {
-          const tx = lpX + lv.x, tz = lpZ + lv.z
+          const tx = lpX + lvx, tz = lpZ + lvz
           const dx = tx - here.x, dz = tz - here.z, invD = 1 / (Math.sqrt(dx * dx + dz * dz) || 1)
           const sideScale = (this.personality.mischief >= 0.5 ? 18 : -18) * invD
           goal.x = tx - dz * sideScale
@@ -412,7 +426,7 @@ export class Mind {
           goal.special = true
           goal.keepWings = true
           goal.altitude = Math.max(26, leaderAgl)
-          goal.targetAltitudeY = rawP.y + 4
+          goal.targetAltitudeY = lpY + 4
           goal.matchSpeed = Math.max(34, Math.min(85, Math.max(jetCruiseSpeed.value, leaderSpeed + 6)))
         } else {
           const ldx = lpX - here.x, ldz = lpZ - here.z, ld = Math.sqrt(ldx * ldx + ldz * ldz) || 1
@@ -704,24 +718,53 @@ export class Mind {
     return speed
   }
 
+  private readonly parkedBuf: { px: number; pz: number }[] = []
+  private readonly parkedPool: { px: number; pz: number }[] = []
+
   /**
    * Check the ground toward the aim point and, if it is not drivable, the nearest heading
    * that is. Returns null when every direction ahead is blocked.
    */
   private steerClear(here: { x: number; y: number; z: number }, aimX: number, aimZ: number, speed: number): { x: number; z: number; swerved: boolean } | null {
     const profile = this.pilot.profile
-    const dx = aimX - here.x, dz = aimZ - here.z, d = Math.hypot(dx, dz) || 1
+    const dx = aimX - here.x, dz = aimZ - here.z, d = Math.sqrt(dx * dx + dz * dz) || 1
+    const invD = 1 / d
     // An aircraft looks much further: what matters is a wall it cannot out-climb.
     // A driver who turns the wheel smoothly has to see trouble earlier: about two seconds ahead.
-    const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2)), base = Math.atan2(dz, dx)
-    for (const swerve of SWERVES) {
+    const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2))
+    const qReach = reach * 0.25, hReach = reach * 0.5
+    const hereSurf = profile.flies ? 0 : this.surface(here.x, here.z)
+    let base = NaN
+    let parkedReady = false
+    for (let si = 0; si < SWERVES.length; si++) {
+      const swerve = SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
-      const angle = base + swerve * this.swerveSide, cx = Math.cos(angle), cz = Math.sin(angle)
-      const midX = here.x + cx * reach * 0.5, midZ = here.z + cz * reach * 0.5
+      let cx: number, cz: number
+      if (swerve === 0) {
+        cx = dx * invD; cz = dz * invD
+      } else {
+        if (Number.isNaN(base)) base = Math.atan2(dz, dx)
+        const angle = base + swerve * this.swerveSide
+        cx = Math.cos(angle); cz = Math.sin(angle)
+      }
+      const nearX = here.x + cx * qReach, nearZ = here.z + cz * qReach
+      const midX = here.x + cx * hReach, midZ = here.z + cz * hReach
       const endX = here.x + cx * reach, endZ = here.z + cz * reach
-      const nearX = here.x + cx * reach * 0.25, nearZ = here.z + cz * reach * 0.25
-      if (!this.crossable(here.x, here.z, nearX, nearZ, here.y) || !this.crossable(nearX, nearZ, midX, midZ, here.y) || !this.crossable(midX, midZ, endX, endZ, here.y)) continue
-      if (this.parkedInWay(here, endX, endZ)) continue
+      if (profile.flies) {
+        if (!this.crossable(here.x, here.z, nearX, nearZ, here.y) || !this.crossable(nearX, nearZ, midX, midZ, here.y) || !this.crossable(midX, midZ, endX, endZ, here.y)) continue
+      } else {
+        // Chain surface heights across the three sub-legs (3 lookups/swerve instead of 6, reusing hereSurf across all swerves).
+        const nearSurf = this.groundStepCrossable(hereSurf, nearX, nearZ, qReach)
+        if (Number.isNaN(nearSurf)) continue
+        const midSurf = this.groundStepCrossable(nearSurf, midX, midZ, qReach)
+        if (Number.isNaN(midSurf)) continue
+        if (Number.isNaN(this.groundStepCrossable(midSurf, endX, endZ, hReach))) continue
+        if (!parkedReady) {
+          this.collectParked(here, reach)
+          parkedReady = true
+        }
+        if (this.parkedInWayCached(cx * reach, cz * reach, reach)) continue
+      }
       if (swerve === 0) {
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = false
         return this.clearOut
@@ -734,32 +777,75 @@ export class Mind {
     return null
   }
 
-  /**
-   * Is a vehicle that is standing still (or nearly) on the line from here to (bx, bz)?
-   * Moving traffic sorts itself out; a parked one has to be driven round. The vehicle being
-   * tailed and anything on a hill this mind is trying to hold do not count.
-   */
-  private parkedInWay(here: { x: number; z: number }, bx: number, bz: number): boolean {
+  /** Snapshot stationary obstacles within `reach + 4` m once per steerClear instead of per swerve. */
+  private collectParked(here: { x: number; z: number }, reach: number): void {
+    const buf = this.parkedBuf
+    buf.length = 0
     const others = this.options.others?.()
-    if (!others || this.pilot.profile.flies) return false
-    const dx = bx - here.x, dz = bz - here.z, length = Math.hypot(dx, dz) || 1
+    if (!others) return
     const a = this.activity, hill = a.kind === 'hold' ? a.destination : null
     const holdRadiusSq = this.holdRadius * this.holdRadius
+    const maxDistSq = (reach + 4) * (reach + 4)
     for (let i = 0; i < others.length; i++) {
       const other = others[i]
       if (other === this.vehicle || other === a.leader || !other.body.isValid()) continue
       const v = other.body.linvel()
       if (v.x * v.x + v.z * v.z > 9) continue
       const p = other.body.translation(), px = p.x - here.x, pz = p.z - here.z
+      if (px * px + pz * pz > maxDistSq) continue
       if (hill) {
         const hdx = p.x - hill.x, hdz = p.z - hill.z
         if (hdx * hdx + hdz * hdz < holdRadiusSq) continue
       }
-      const along = (px * dx + pz * dz) / length
+      const idx = buf.length
+      let slot = this.parkedPool[idx]
+      if (!slot) { slot = { px, pz }; this.parkedPool[idx] = slot }
+      else { slot.px = px; slot.pz = pz }
+      buf.push(slot)
+    }
+  }
+
+  /**
+   * Is a vehicle that is standing still (or nearly) on the line from here to here + (dx, dz)?
+   * Moving traffic sorts itself out; a parked one has to be driven round. The vehicle being
+   * tailed and anything on a hill this mind is trying to hold do not count.
+   */
+  private parkedInWayCached(dx: number, dz: number, length: number): boolean {
+    const buf = this.parkedBuf
+    if (buf.length === 0) return false
+    const invLen = 1 / (length || 1)
+    const ux = dx * invLen, uz = dz * invLen
+    for (let i = 0; i < buf.length; i++) {
+      const { px, pz } = buf[i]
+      const along = px * ux + pz * uz
       if (along < 0 || along > length) continue
-      if (Math.abs(px * dz - pz * dx) / length < 4) return true
+      if (Math.abs(px * uz - pz * ux) < 4) return true
     }
     return false
+  }
+
+  /** Ground-vehicle single-segment crossability returning `surface(bx, bz)` on pass or `NaN` on reject. */
+  private groundStepCrossable(aSurf: number, bx: number, bz: number, run: number): number {
+    const profile = this.pilot.profile
+    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile)) return NaN }
+    else if (profile.liquid === 'blocked' ? !isSafeGround(this.terrain, bx, bz) : Math.abs(bx) > this.terrain.size * 0.5 - 3 || Math.abs(bz) > this.terrain.size * 0.5 - 3) return NaN
+    const bSurf = this.surface(bx, bz)
+    const grade = (bSurf - aSurf) / (run || 1)
+    if (grade > profile.maxGrade || grade < -profile.maxGrade * 1.5) return NaN
+    // Gentle along the line of travel can still be a steep side slope: a traverse across a
+    // flank rolls a wheeled vehicle. Reject ground tilted past the descent limit any way.
+    if (profile.liquid === 'blocked' && this.terrain.normalAt(bx, bz, this.normal).y < this.minNormalY) return NaN
+    return bSurf
+  }
+
+  /** True if terrain or liquid surface at (x, z) exceeds `ceiling`, short-circuiting on ground height. */
+  private surfaceAbove(x: number, z: number, ceiling: number): boolean {
+    const ground = this.terrain.heightAt(x, z)
+    if (ground > ceiling) return true
+    if (this.pilot.profile.liquid === 'blocked') return false
+    if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) return false
+    const liquid = this.terrain.liquidHeightAt?.(x, z)
+    return liquid != null && Number.isFinite(liquid) && liquid > ceiling
   }
 
   /** May this vehicle travel from a to b: dry (or floating), inside the world, not too steep. */
@@ -771,23 +857,17 @@ export class Mind {
       // the whole leg, and a wing's width to each side: a shard of glass a few metres wide
       // slips between two samples taken thirty metres apart.
       // An aircraft cannot stop in three metres: turn back well before the world's edge.
-      if (!this.terrain.wrapSize && (Math.abs(bx) > this.terrain.size / 2 - 40 || Math.abs(bz) > this.terrain.size / 2 - 40)) return false
-      const ceiling = (hereY ?? this.vehicle.body.translation().y) + 22, dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz) || 1
-      const sx = -dz / length * 5, sz = dx / length * 5
+      if (!this.terrain.wrapSize && (Math.abs(bx) > this.terrain.size * 0.5 - 40 || Math.abs(bz) > this.terrain.size * 0.5 - 40)) return false
+      const ceiling = (hereY ?? this.vehicle.body.translation().y) + 22, dx = bx - ax, dz = bz - az, length = Math.sqrt(dx * dx + dz * dz) || 1
+      const invLen = 1 / length, ux = dx * invLen, uz = dz * invLen
+      const sx = -uz * 5, sz = ux * 5
       for (let t = 6; t <= length; t += 6) {
-        const x = ax + dx / length * t, z = az + dz / length * t
-        if (this.surface(x, z) > ceiling || this.surface(x + sx, z + sz) > ceiling || this.surface(x - sx, z - sz) > ceiling) return false
+        const x = ax + ux * t, z = az + uz * t
+        if (this.surfaceAbove(x, z, ceiling) || this.surfaceAbove(x + sx, z + sz, ceiling) || this.surfaceAbove(x - sx, z - sz, ceiling)) return false
       }
       return true
     }
-    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile)) return false }
-    else if (profile.liquid === 'blocked' ? !isSafeGround(this.terrain, bx, bz) : Math.abs(bx) > this.terrain.size / 2 - 3 || Math.abs(bz) > this.terrain.size / 2 - 3) return false
-    const run = Math.hypot(bx - ax, bz - az) || 1
-    const grade = (this.surface(bx, bz) - this.surface(ax, az)) / run
-    if (grade > profile.maxGrade || grade < -profile.maxGrade * 1.5) return false
-    // Gentle along the line of travel can still be a steep side slope: a traverse across a
-    // flank rolls a wheeled vehicle. Reject ground tilted past the descent limit any way.
-    return profile.liquid !== 'blocked' || this.terrain.normalAt(bx, bz, this.normal).y >= this.minNormalY
+    return !Number.isNaN(this.groundStepCrossable(this.surface(ax, az), bx, bz, Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az))))
   }
 
   private standable(x: number, z: number): boolean {
@@ -796,19 +876,20 @@ export class Mind {
       // An aircraft can hover anywhere, but a place on top of a tower (a spire, a shard, a
       // butte) can only be reached by climbing its face, and that is how jets crash. Somewhere
       // is a destination only if the ground round it is not far below it.
-      if (!this.terrain.wrapSize && (Math.abs(x) > this.terrain.size / 2 - 40 || Math.abs(z) > this.terrain.size / 2 - 40)) return false
+      if (!this.terrain.wrapSize && (Math.abs(x) > this.terrain.size * 0.5 - 40 || Math.abs(z) > this.terrain.size * 0.5 - 40)) return false
       const top = this.surface(x, z)
       for (let a = 0; a < 8; a++) if (top - this.surface(x + Math.cos(a * Math.PI / 4) * 50, z + Math.sin(a * Math.PI / 4) * 50) > 40) return false
       return true
     }
     if (this.options.navigator) return this.options.navigator.passable(x, z, profile)
-    if (profile.liquid !== 'blocked') return Math.abs(x) < this.terrain.size / 2 - 3 && Math.abs(z) < this.terrain.size / 2 - 3
+    if (profile.liquid !== 'blocked') return Math.abs(x) < this.terrain.size * 0.5 - 3 && Math.abs(z) < this.terrain.size * 0.5 - 3
     return isSafeGround(this.terrain, x, z) && this.terrain.normalAt(x, z, this.normal).y > 0.85
   }
 
   private surface(x: number, z: number): number {
     const ground = this.terrain.heightAt(x, z)
     if (this.pilot.profile.liquid === 'blocked') return ground
+    if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) return ground
     const liquid = this.terrain.liquidHeightAt?.(x, z)
     return liquid != null && Number.isFinite(liquid) ? Math.max(ground, liquid) : ground
   }

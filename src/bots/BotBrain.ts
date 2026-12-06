@@ -465,10 +465,9 @@ export class BotBrain implements System {
       this.terrain.normalAt(here.x, here.z, this.zorbNormal)
       const slopeTrigger = this.zorbNormal.y < 0.94
       const isWaterAt = (px: number, pz: number) => {
+        if (this.terrain.liquidKindAt && this.terrain.liquidKindAt(px, pz) !== 'water') return false
         const lh = this.terrain.liquidHeightAt?.(px, pz)
         if (lh == null || !Number.isFinite(lh)) return false
-        const kind = this.terrain.liquidKindAt?.(px, pz)
-        if (kind && kind !== 'water') return false
         return this.terrain.heightAt(px, pz) <= lh + 0.3
       }
       const invFl = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
@@ -661,7 +660,8 @@ export class BotBrain implements System {
           const fdx = tp.x - here.x, fdz = tp.z - here.z
           const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.sqrt(fdx * fdx + fdz * fdz)
           if (d > bestDist) continue
-          const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
+          const liq = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(tp.x, tp.z) ? -Infinity : (this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
+          const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), liq)
           if (tp.y - ground <= 10) continue
           bestDist = d; flyLeader = cand
         }
