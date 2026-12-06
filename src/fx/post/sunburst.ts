@@ -206,6 +206,9 @@ export function burstReach(sunY: number, lengthRad: number): number {
 let lastBurstReach = NaN
 let lastBurstNegInv = -1 / 0.6
 let lastBurstCos = -1
+let lastBurstSeed = NaN
+let lastBurstPhase = 0
+const burstBasisCache = new WeakMap<BurstUniforms, { x: number; y: number; z: number }>()
 
 export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, nowSeconds: number, contrast: number, reach: number): void {
   ;(b.sun.value as Vector3).copy(sun)
@@ -219,9 +222,17 @@ export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, no
   }
   b.negInvReach.value = lastBurstNegInv
   b.cosCutoff.value = lastBurstCos
-  b.phase.value = ((Math.abs(seed) * 0.6180339887) % 1) * 50
+  if (seed !== lastBurstSeed) {
+    lastBurstSeed = seed
+    lastBurstPhase = ((Math.abs(seed) * 0.6180339887) % 1) * 50
+  }
+  b.phase.value = lastBurstPhase
   b.time.value = nowSeconds % 86400
   if (contrast <= 0.001) return
+  const prev = burstBasisCache.get(b)
+  if (prev && prev.x === sun.x && prev.y === sun.y && prev.z === sun.z) return
+  if (prev) { prev.x = sun.x; prev.y = sun.y; prev.z = sun.z }
+  else burstBasisCache.set(b, { x: sun.x, y: sun.y, z: sun.z })
   // Rotate the horizontal frame from zenith onto the sun. The singularity is
   // below the horizon, where the burst is invisible.
   const across = b.across.value as Vector3
