@@ -193,15 +193,39 @@ export function readNavigationTiming(): StartupTiming['navigation'] {
   return startupTiming.navigation
 }
 
+let lastStartupTimingRef: StartupTiming | null = null
+let lastStartupPhaseLen = -1
+let lastStartupNav: StartupTiming['navigation'] | undefined
+let lastStartupPipes: StartupTiming['pipelines'] | undefined
+let lastStartupFallback: string | undefined
+let lastStartupLost: string | undefined
+let lastStartupFormatted = ''
+
 /** One line per phase for the overlay: start, duration and name. */
 export function formatStartup(timing: StartupTiming = startupTiming): string {
+  if (
+    timing === lastStartupTimingRef
+    && timing.phases.length === lastStartupPhaseLen
+    && timing.navigation === lastStartupNav
+    && timing.pipelines === lastStartupPipes
+    && timing.fallbackReason === lastStartupFallback
+    && timing.deviceLost === lastStartupLost
+  ) return lastStartupFormatted
   const nav = timing.navigation
   const lines = timing.phases.map(p => `${p.startMs.toFixed(0).padStart(6)} +${p.ms.toFixed(0).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
   if (nav) lines.unshift(`html ${nav.responseEndMs.toFixed(0)}, ${nav.scripts} scripts ${(nav.scriptBytes / 1024).toFixed(0)} KB, last script ${nav.lastScriptEndMs.toFixed(0)}, DOMContentLoaded ${nav.domContentLoadedMs.toFixed(0)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
   if (timing.deviceLost) lines.push(`lost: ${timing.deviceLost}`)
-  return lines.join('\n')
+  const out = lines.join('\n')
+  lastStartupTimingRef = timing
+  lastStartupPhaseLen = timing.phases.length
+  lastStartupNav = timing.navigation
+  lastStartupPipes = timing.pipelines
+  lastStartupFallback = timing.fallbackReason
+  lastStartupLost = timing.deviceLost
+  lastStartupFormatted = out
+  return out
 }
 
 /** The part of `document` the notices need, so tests can pass a fake. */
@@ -286,11 +310,35 @@ export function showRendererLost(info?: { api?: string; message?: string; reason
 interface GLIdentity {
   readonly vendor: string | null
   readonly family: string | null
+  readonly label: string | null
   readonly maxTextureSize: number | null
 }
 
+// Fixed labels only. Give the software renderers priority over ANGLE's vendor prefix.
+const GL_FAMILIES: readonly (readonly [RegExp, string, string | null])[] = [
+  [/\bswiftshader\b/i, 'google', 'swiftshader'],
+  [/\bllvmpipe\b/i, 'mesa', 'llvmpipe'],
+  [/\bsoftpipe\b/i, 'mesa', 'softpipe'],
+  [/\b(?:warp|microsoft basic render driver)\b/i, 'microsoft', 'warp'],
+  [/\bgeforce\b/i, 'nvidia', 'geforce'],
+  [/\bquadro\b/i, 'nvidia', 'quadro'],
+  [/\bradeon\b/i, 'amd', 'radeon'],
+  [/\bintel\b.*\barc\b/i, 'intel', 'arc'],
+  [/\biris\b/i, 'intel', 'iris'],
+  [/\buhd graphics\b/i, 'intel', 'uhd'],
+  [/\badreno\b/i, 'qualcomm', 'adreno'],
+  [/\bmali\b/i, 'arm', 'mali'],
+  [/\bpowervr\b/i, 'imagination', 'powervr'],
+  [/\bapple\b/i, 'apple', 'apple-gpu'],
+  [/\bnvidia\b/i, 'nvidia', null],
+  [/\b(?:amd|ati)\b/i, 'amd', null],
+  [/\bintel\b/i, 'intel', null],
+  [/\bqualcomm\b/i, 'qualcomm', null],
+]
+
 // Query the existing context once. Keep only the recognized family and vendor, plus the limit.
 const glIdentities = new WeakMap<WebGL2RenderingContext, GLIdentity>()
+const gpuAdapterLabels = new WeakMap<object, string | null>()
 function glIdentity(gl: WebGL2RenderingContext): GLIdentity {
   const cached = glIdentities.get(gl)
   if (cached) return cached
@@ -313,29 +361,17 @@ function glIdentity(gl: WebGL2RenderingContext): GLIdentity {
     if (typeof size === 'number' && Number.isFinite(size) && size > 0) maxTextureSize = size
   } catch { /* A lost context may withhold these values. */ }
 
-  // Fixed labels only. Give the software renderers priority over ANGLE's vendor prefix.
-  const families: readonly (readonly [RegExp, string, string | null])[] = [
-    [/\bswiftshader\b/i, 'google', 'swiftshader'],
-    [/\bllvmpipe\b/i, 'mesa', 'llvmpipe'],
-    [/\bsoftpipe\b/i, 'mesa', 'softpipe'],
-    [/\b(?:warp|microsoft basic render driver)\b/i, 'microsoft', 'warp'],
-    [/\bgeforce\b/i, 'nvidia', 'geforce'],
-    [/\bquadro\b/i, 'nvidia', 'quadro'],
-    [/\bradeon\b/i, 'amd', 'radeon'],
-    [/\bintel\b.*\barc\b/i, 'intel', 'arc'],
-    [/\biris\b/i, 'intel', 'iris'],
-    [/\buhd graphics\b/i, 'intel', 'uhd'],
-    [/\badreno\b/i, 'qualcomm', 'adreno'],
-    [/\bmali\b/i, 'arm', 'mali'],
-    [/\bpowervr\b/i, 'imagination', 'powervr'],
-    [/\bapple\b/i, 'apple', 'apple-gpu'],
-    [/\bnvidia\b/i, 'nvidia', null],
-    [/\b(?:amd|ati)\b/i, 'amd', null],
-    [/\bintel\b/i, 'intel', null],
-    [/\bqualcomm\b/i, 'qualcomm', null],
-  ]
-  const match = families.find(([pattern]) => pattern.test(renderer))
-  const identity = { vendor: match?.[1] ?? null, family: match?.[2] ?? null, maxTextureSize }
+  let vendor: string | null = null
+  let family: string | null = null
+  for (let i = 0; i < GL_FAMILIES.length; i++) {
+    if (GL_FAMILIES[i][0].test(renderer)) {
+      vendor = GL_FAMILIES[i][1]
+      family = GL_FAMILIES[i][2]
+      break
+    }
+  }
+  const label = vendor && family ? `${vendor} / ${family}` : vendor || family || null
+  const identity = { vendor, family, label, maxTextureSize }
   glIdentities.set(gl, identity)
   return identity
 }
@@ -346,12 +382,23 @@ export function readPerformanceEnvironment(game: Game): PerformanceEnvironment {
   const backend = renderer?.backend as unknown as { device?: GPUDevice; gl?: WebGL2RenderingContext } | undefined
   const device = backend?.device, info = device?.adapterInfo
   const gl = !device && backend?.gl ? glIdentity(backend.gl) : null
+  let adapter: string | null
+  if (info) {
+    const cachedLabel = gpuAdapterLabels.get(info)
+    if (cachedLabel !== undefined) {
+      adapter = cachedLabel
+    } else {
+      adapter = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ') || null
+      gpuAdapterLabels.set(info, adapter)
+    }
+  } else {
+    adapter = gl?.label ?? null
+  }
   const nav = typeof navigator === 'undefined' ? undefined : navigator as Navigator & { deviceMemory?: number }
   return {
     backend: startupTiming.backend ?? (renderer ? game.backend : 'initializing'),
     backendReason: renderer ? rendererBackendReason(renderer) : null,
-    adapter: info ? [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ') || null
-      : [gl?.vendor, gl?.family].filter(Boolean).join(' / ') || null,
+    adapter,
     adapterVendor: info?.vendor ?? gl?.vendor ?? null,
     adapterArchitecture: info?.architecture ?? gl?.family ?? null,
     memoryGB: nav?.deviceMemory ?? null,
