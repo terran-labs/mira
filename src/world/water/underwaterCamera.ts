@@ -47,8 +47,6 @@ export interface LensState {
 }
 export const newLensState = (): LensState => ({ side: 1, t: -1, from: 0, y: NaN, desired: NaN, offset: 0, envelope: NaN })
 
-const smooth = (t: number) => t * t * (3 - 2 * t)
-
 /** Reset to the chase camera's height on the side it is actually on. */
 export function resetLens(state: LensState, desired: number, surface: number, o: LensOptions = lensDefaults): number {
   state.side = desired >= surface ? 1 : -1
@@ -63,42 +61,61 @@ export function resetLens(state: LensState, desired: number, surface: number, o:
  * lens then returns to the chase camera immediately and the state resets to above.
  */
 export function stepLens(state: LensState, desired: number, surface: number, dt: number, o: LensOptions = lensDefaults): number {
-  dt = Math.max(0, Math.min(.25, dt))
+  dt = dt < 0 ? 0 : dt > .25 ? .25 : dt
   if (!Number.isFinite(surface)) { state.side = 1; state.t = -1; state.offset = 0; state.y = state.desired = desired; state.envelope = NaN; return desired }
   if (!Number.isFinite(state.y) || !Number.isFinite(state.envelope) || Math.abs(desired - state.desired) > o.teleport) return resetLens(state, desired, surface, o)
   state.desired = desired
   // The envelope jumps to a crest on the held side at once and relaxes slowly afterwards,
   // so the held lens rides the swell instead of bobbing with every wave.
   const relax = o.relax * dt
-  state.envelope = state.side > 0
-    ? Math.max(surface, Math.min(state.envelope, surface + o.band) - relax)
-    : Math.min(surface, Math.max(state.envelope, surface - o.band) + relax)
+  const band = o.band
+  if (state.side > 0) {
+    const capped = (state.envelope < surface + band ? state.envelope : surface + band) - relax
+    state.envelope = surface > capped ? surface : capped
+  } else {
+    const capped = (state.envelope > surface - band ? state.envelope : surface - band) + relax
+    state.envelope = surface < capped ? surface : capped
+  }
   const relative = desired - surface
-  if (state.t < 0) {
-    // Settled: start a crossing only when the target is clearly on the other side.
-    if (state.side * relative < -o.band) { state.t = 0; state.from = state.y - surface; state.side = state.side > 0 ? -1 : 1 }
-  } else if (state.side * relative < -o.band) {
-    // Target came back mid crossing: ease back from where the lens is now.
+  if (state.side * relative < -band) {
+    // Settled -> start crossing, or target came back mid crossing -> ease back from here.
     state.side = state.side > 0 ? -1 : 1; state.t = 0; state.from = state.y - surface
   }
   const previous = state.y, limit = o.maxSpeed * dt
   let y: number
   if (state.t >= 0) {
-    state.t = Math.min(1, state.t + dt / o.duration)
-    const start = surface + state.from, s = smooth(state.t)
-    y = start + (desired - start) * s
+    const nt = state.t + dt / o.duration
+    state.t = nt > 1 ? 1 : nt
+    const t = state.t
+    const start = surface + state.from
+    y = start + (desired - start) * (t * t * (3 - 2 * t))
     // Monotonic and bounded: never back up against the crossing, never faster than the
     // limit. A target that runs ahead is caught by the settled offset decay afterwards.
-    y = state.side < 0 ? Math.max(Math.min(y, previous), previous - limit) : Math.min(Math.max(y, previous), previous + limit)
-    if (state.t >= 1) { state.t = -1; state.offset = y - desired }
+    if (state.side < 0) {
+      const clamped = y < previous ? y : previous
+      y = clamped > previous - limit ? clamped : previous - limit
+    } else {
+      const clamped = y > previous ? y : previous
+      y = clamped < previous + limit ? clamped : previous + limit
+    }
+    if (t >= 1) { state.t = -1; state.offset = y - desired }
   } else {
     // Settled: decay any leftover offset, then hold clear of the surface on our side.
-    const decay = Math.min(Math.abs(state.offset), limit)
-    state.offset -= Math.sign(state.offset) * decay
-    if (Math.abs(state.offset) < 1e-4) state.offset = 0
-    y = desired + state.offset
-    y = state.side > 0 ? Math.max(y, state.envelope + o.hold) : Math.min(y, state.envelope - o.hold)
-    if (Math.abs(desired - surface) > o.band + o.hold && state.offset === 0) y = desired
+    let offset = state.offset
+    if (offset !== 0) {
+      const absOff = offset < 0 ? -offset : offset
+      const decay = absOff < limit ? absOff : limit
+      offset = offset > 0 ? offset - decay : offset + decay
+      if (offset > -1e-4 && offset < 1e-4) offset = 0
+      state.offset = offset
+    }
+    if (offset === 0 && (relative > band + o.hold || relative < -(band + o.hold))) {
+      y = desired
+    } else {
+      y = desired + offset
+      const holdEdge = state.side > 0 ? state.envelope + o.hold : state.envelope - o.hold
+      y = state.side > 0 ? (y > holdEdge ? y : holdEdge) : (y < holdEdge ? y : holdEdge)
+    }
   }
   state.y = y
   return y
