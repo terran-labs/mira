@@ -98,20 +98,20 @@ export class Emitters implements System {
     let material: VentMaterial
     if (kind === 'flame') {
       const standing = random.y.lessThan(0.34)
-      const lifetime = select(standing, float(2.2).add(random.x.mul(1.4)), float(1.1).add(random.x.mul(0.9)))
-      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7))
-      const age = fract(phase), turn = floor(phase)
+      const lifetime = select(standing, float(2.2).add(random.x.mul(1.4)), float(1.1).add(random.x.mul(0.9))).toVar()
+      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7)).toVar()
+      const age = fract(phase).toVar(), turn = floor(phase).toVar()
       // A new place on the vent each life.
-      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
-      const angle = own.x.mul(Math.PI * 2), reach = config.x.mul(own.y.sqrt()).mul(select(standing, float(0.75), float(0.55)))
-      const tall = this.tall.mul(config.y).mul(L.height)
+      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453)).toVar()
+      const angle = own.x.mul(Math.PI * 2).toVar(), reach = config.x.mul(own.y.sqrt()).mul(select(standing, float(0.75), float(0.55))).toVar()
+      const tall = this.tall.mul(config.y).mul(L.height).toVar()
       // Licks leave the body of the fire fast and slow as they cool.
-      const rem = float(1).sub(age)
+      const rem = float(1).sub(age).toVar()
       const climb = select(standing, float(0), float(1).sub(rem.mul(rem)).mul(tall).mul(0.62).add(tall.mul(0.12)))
-      const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16)))
-      const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y)))
-      const grow = smoothstep(0, select(standing, float(0.2), float(0.12)), age), die = float(1).sub(smoothstep(select(standing, float(0.7), float(0.45)), 1, age))
-      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6))
+      const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16))).toVar()
+      const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y))).toVar()
+      const grow = smoothstep(0, select(standing, float(0.2), float(0.12)), age).toVar(), die = float(1).sub(smoothstep(select(standing, float(0.7), float(0.45)), 1, age)).toVar()
+      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6)).toVar()
       // Skip standing breathe sin() on the ~66% rising lick particles.
       const height = Fn(() => {
         const out = float(0).toVar()
@@ -122,7 +122,7 @@ export class Emitters implements System {
           out.assign(width.mul(float(1.5).sub(age.mul(0.3))).mul(L.height.div(L.width).max(0.6)))
         })
         return out
-      })()
+      })().toVar()
       const lean = this.wind.mul(height).mul(0.035).add(vec2(sin(this.clock.mul(1.3).add(random.x.mul(50))), sin(this.clock.mul(1.1).add(random.y.mul(50)))).mul(height.mul(0.05)))
       const flame = new MeshBasicNodeMaterial({ side: DoubleSide })
       applyFireBlend(flame)
@@ -146,11 +146,11 @@ export class Emitters implements System {
       material = flame
     } else if (kind === 'embers') {
       const thrown = random.y.lessThan(0.6)
-      const lifetime = select(thrown, float(1.2).add(random.x.mul(1.2)), float(3).add(random.x.mul(2)))
-      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7))
-      const age = fract(phase), turn = floor(phase), seconds = age.mul(lifetime)
-      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
-      const angle = own.x.mul(Math.PI * 2)
+      const lifetime = select(thrown, float(1.2).add(random.x.mul(1.2)), float(3).add(random.x.mul(2))).toVar()
+      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7)).toVar()
+      const age = fract(phase).toVar(), turn = floor(phase).toVar(), seconds = age.mul(lifetime).toVar()
+      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453)).toVar()
+      const angle = own.x.mul(Math.PI * 2).toVar()
       const tall = this.tall.mul(config.y)
       // Thrown (60%) vs floating (40%) embers: branch so thrown skips pow(1.7) + 2x sin wander,
       // and floating skips launch sqrt + parabolic arc.
@@ -169,27 +169,27 @@ export class Emitters implements System {
           driftScale.assign(0.9)
           wander.assign(vec2(sin(this.clock.mul(1.7).add(random.x.mul(40))), sin(this.clock.mul(1.3).add(random.y.mul(40)))).mul(age))
         })
-        const drift = this.wind.mul(seconds).mul(driftScale)
-        const reach = config.x.mul(own.y.sqrt()).mul(0.6).add(out)
+        const drift = this.wind.mul(seconds).mul(driftScale).toVar()
+        const reach = config.x.mul(own.y.sqrt()).mul(0.6).add(out).toVar()
         return origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), yOff, angle.sin().mul(reach).add(drift.y).add(wander.y)))
       })()
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending })
       sprite.fog = false
       sprite.positionNode = emberPos
-      const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize)
+      const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize).toVar()
       sprite.scaleNode = vec2(size, size)
       // Hoist per-ember lifetime/age/flicker sin(), opacity, and 5-stop fireRamp() into one vec4 varying.
       const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
       const emberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5)
       const emberOp = smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5))
       const vEmber = vec4(emberCol, emberOp).toVarying('vVentEmber')
-      const ep = uv().mul(2).sub(1)
+      const ep = uv().mul(2).sub(1).toVar()
       const emberShape = Fn(() => {
         const out = float(0).toVar()
         const r2 = ep.dot(ep).toVar()
         If(r2.lessThan(1.0), () => {
           const core = float(1).sub(smoothstep(0.08, 0.5, ep.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, ep.y.abs())))
-          const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt()))
+          const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
         })
         return out
@@ -199,15 +199,15 @@ export class Emitters implements System {
       material = sprite
     } else {
       const lifetime = 8
-      const age = fract(this.clock.sub(config.w).mul(0.125).add(random.x))
-      const angle = random.y.mul(Math.PI * 2)
-      const radius = config.x.mul(age.mul(2).add(0.5)).mul(random.x.sqrt())
-      const drift = this.wind.mul(age).mul(lifetime)
+      const age = fract(this.clock.sub(config.w).mul(0.125).add(random.x)).toVar()
+      const angle = random.y.mul(Math.PI * 2).toVar()
+      const radius = config.x.mul(age.mul(2).add(0.5)).mul(random.x.sqrt()).toVar()
+      const drift = this.wind.mul(age).mul(lifetime).toVar()
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: NormalBlending })
       sprite.positionNode = origin.add(vec3(angle.cos().mul(radius).add(drift.x), age.mul(config.y), angle.sin().mul(radius).add(drift.y)))
-      const size = config.x.mul(2.2).mul(age.add(0.5))
+      const size = config.x.mul(2.2).mul(age.add(0.5)).toVar()
       sprite.scaleNode = vec2(size, size)
-      const q = uv().mul(2).sub(1)
+      const q = uv().mul(2).sub(1).toVar()
       // Pack per-puff fade*smoke and young into one vec2 varying, and hoist per-puff noise offsets + warm colour to vertex stage.
       const vSmokeMeta = vec2(
         smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34).mul(L.smoke),
@@ -225,7 +225,7 @@ export class Emitters implements System {
         const out = vec4(0, 0, 0, 0).toVar()
         const r2 = float(q.dot(q)).toVar()
         If(r2.lessThan(0.8464), () => {
-          const ragged = float(fireNoise(q.mul(1.8).add(vSmokeOff.xy)))
+          const ragged = float(fireNoise(q.mul(1.8).add(vSmokeOff.xy))).toVar()
           const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
           If(puffBase.greaterThan(0.001), () => {
             const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
@@ -236,7 +236,7 @@ export class Emitters implements System {
           })
         })
         return out
-      })()
+      })().toVar()
       sprite.colorNode = smokeShade.rgb
       sprite.opacityNode = smokeShade.a
       material = sprite
