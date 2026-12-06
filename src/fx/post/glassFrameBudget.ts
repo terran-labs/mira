@@ -5,6 +5,7 @@ const windowMs = 2000
 const dwellMs = 5000
 const minimumGain = .08
 const minimumBlurMs = 2
+const ascending = (a: number, b: number) => a - b
 
 export class GlassFrameBudget {
   enabled = true
@@ -46,9 +47,12 @@ export class GlassFrameBudget {
 
   sample(now: number, cost: number | null = null, stamp = -Infinity, targetMs = 1000 / 60) {
     const dt = now - this.last
-    if (dt <= 0 || dt > 250) this.interrupt()
+    if (!(dt > 0 && dt <= 250)) {
+      if (dt <= 0 || dt > 250) this.interrupt()
+      this.last = now
+      return
+    }
     this.last = now
-    if (!(dt > 0 && dt <= 250)) return
     this.sinceChange += dt
     if (this.settled < windowMs) { this.settled += dt; return }
     if (this.enabled && cost !== null && stamp > this.lastStamp && stamp >= now - this.duration - dt) {
@@ -58,7 +62,7 @@ export class GlassFrameBudget {
       this.leastBlurMs = Math.min(this.leastBlurMs, cost)
     }
 
-    this.intervals.push(dt)
+    if (this.trial === undefined && !this.ineffective.has('GPU cost')) this.intervals.push(dt)
     this.duration += dt
     this.frames++
     if (dt > this.previous * 1.35 && dt - this.previous > 5) this.jumps++
@@ -87,7 +91,7 @@ export class GlassFrameBudget {
     } else if (this.sinceChange >= dwellMs) {
       // Calculate the nearest-rank p90 only for a window with sustained costly blur.
       const costly = this.gpuSamples >= 2 && this.leastBlurMs >= Math.max(minimumBlurMs, minimumGain * mean)
-      const p90 = costly ? this.intervals.sort((a, b) => a - b)[Math.ceil(.9 * this.frames) - 1] : 0
+      const p90 = costly && !this.ineffective.has('GPU cost') ? this.intervals.sort(ascending)[Math.ceil(.9 * this.frames) - 1] : 0
       const cause = costly && p90 > 1.25 * targetMs ? 'GPU cost' :
         !this.gpuSamples && now - this.lastStamp > windowMs && uneven ? 'uneven frames' : undefined
       if (cause && !this.ineffective.has(cause)) {
