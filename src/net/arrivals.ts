@@ -47,11 +47,16 @@ export class RemoteArrivals {
 
   /** Remotes still waiting to be shown. */
   get pending(): number { return this.waiting.length }
-  isWaiting(id: number): boolean { return this.waiting.some(w => w.id === id) }
+  isWaiting(id: number): boolean {
+    const list = this.waiting
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return true
+    return false
+  }
 
   /** A new remote: park its vehicle; it is shown by `update` when its turn comes. */
   admit(id: number, vehicle: ParkableVehicle, person: boolean): void {
-    const ahead = (() => { try { return this.compile(vehicle, person) } catch { return null } })()
+    let ahead: Promise<void> | null = null
+    try { ahead = this.compile(vehicle, person) } catch { ahead = null }
     // A person, or no running game: show it at once.
     if (!ahead) return
     vehicle.setParked(true)
@@ -66,30 +71,44 @@ export class RemoteArrivals {
    * True when the remote was waiting (the caller then shows nothing itself).
    */
   replace(id: number, vehicle: ParkableVehicle): boolean {
-    const w = this.waiting.find(e => e.id === id)
-    if (!w) return false
-    w.vehicle = vehicle
-    vehicle.setParked(true)
-    return true
+    const list = this.waiting
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        list[i].vehicle = vehicle
+        vehicle.setParked(true)
+        return true
+      }
+    }
+    return false
   }
 
   /** The remote left. If it was still waiting it is forgotten; the caller disposes its vehicle. */
   drop(id: number): void {
-    const at = this.waiting.findIndex(w => w.id === id)
-    if (at >= 0) this.waiting.splice(at, 1)
+    const list = this.waiting
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === id) { list.splice(i, 1); return }
+    }
   }
 
   /** Each frame: show every ready person, and at most one ready bot per interval. */
-  update(now = performance.now()): void {
-    for (let i = 0; i < this.waiting.length; i++) {
-      const w = this.waiting[i]
+  update(now?: number): void {
+    const list = this.waiting
+    if (list.length === 0) return
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i]
       if (!w.person || !w.ready) continue
-      this.waiting.splice(i--, 1); this.show(w)
+      list.splice(i--, 1); this.show(w)
     }
-    if (now - this.last < Math.max(0, this.interval()) * 1000) return
-    const bot = this.waiting.find(w => w.ready)
-    if (!bot) return
-    this.waiting.splice(this.waiting.indexOf(bot), 1); this.last = now; this.show(bot)
+    if (list.length === 0) return
+    const t = now ?? performance.now()
+    const waitMs = this.interval()
+    if (t - this.last < (waitMs > 0 ? waitMs : 0) * 1000) return
+    for (let i = 0; i < list.length; i++) {
+      const bot = list[i]
+      if (!bot.ready) continue
+      list.splice(i, 1); this.last = t; this.show(bot)
+      return
+    }
   }
 
   private show(w: Waiting): void {
