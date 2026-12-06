@@ -15,6 +15,7 @@ const RING_COS = Array.from({ length: 8 }, (_, i) => Math.cos((i * Math.PI) / 4)
 const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4))
 
 export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number}):number {
+  if(terrain.hasLava&&!terrain.hasLava())return 0
   let near=0
   const px=p.x,py=p.y,pz=p.z
   // Sparse rings find nearby rivers and coastlines without scanning the terrain mesh.
