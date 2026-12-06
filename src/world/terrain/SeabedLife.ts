@@ -1947,7 +1947,7 @@ export class SeabedLife implements System {
     // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
     // The lowest hand-width of a tuft belongs to the bed.
     const GRASS_BAND = 0.14
-    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL))).toVarying('vGrassNormal'))
+    grassMat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vGrassNormal'))
     const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
     const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vGrassBed')
     const grassShare = bedShareNode(grassBed.w, GRASS_BAND).toVar()
@@ -2083,7 +2083,7 @@ export class SeabedLife implements System {
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
       // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
       const FLORA_BAND = 0.3
-      mat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL))).toVarying('vFloraNormal'))
+      mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
       const painted: N = morphs ? Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
@@ -2231,7 +2231,7 @@ export class SeabedLife implements System {
     fishMat.positionNode = vec3(swimX, swimY, swimZ).add(right.mul(flx)).add(up.mul(fly)).add(fwd.mul(flz))
     const fnAttr = attribute('normal', 'vec3')
     // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
-    fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))).toVarying('vFishNormal'))
+    fishMat.normalNode = normalize(cameraViewMatrix.mul(vec4(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z)), 0)).xyz.toVarying('vFishNormal'))
     const fishTintCol = vec3(fTint.x, fTint.y, fTint.z)
     fishMat.colorNode = attribute('color', 'vec3').mul(fishTintCol).toVarying('vFishCol')
     // Its place in the school and how stirred its water is, in one varying.
@@ -2883,9 +2883,19 @@ export class SeabedLife implements System {
           const distSq = x * x + y * y + z * z
           const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
           if ((full ? 1 : 0) !== d.full[i]) { changed = true; break }
-          const dist = Math.sqrt(distSq)
-          const margin = full ? reachHold - dist : dist - reach
-          if (margin < minEdge) minEdge = margin
+          if (full) {
+            const thresh = reachHold - minEdge
+            if (thresh <= 0 || distSq > thresh * thresh) {
+              const margin = reachHold - Math.sqrt(distSq)
+              if (margin < minEdge) minEdge = margin
+            }
+          } else {
+            const thresh = reach + minEdge
+            if (distSq < thresh * thresh) {
+              const margin = Math.sqrt(distSq) - reach
+              if (margin < minEdge) minEdge = margin
+            }
+          }
         }
         if (!changed) {
           d.lastCx = cx; d.lastCy = cy; d.lastCz = cz
@@ -2930,10 +2940,21 @@ export class SeabedLife implements System {
         // `hold` metres beyond. Out there the full form is drawn in the plain form's shape.
         const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
         d.full[i] = full ? 1 : 0
-        const dist = Math.sqrt(distSq)
-        const margin = full ? reachHold - dist : dist - reach
-        if (margin < minEdge) minEdge = margin
-        if (full) copyFloraPlant(src, d.near, n++, i, 0); else copyFloraPlant(src, d.far, f++, i, 0)
+        if (full) {
+          const thresh = reachHold - minEdge
+          if (thresh <= 0 || distSq > thresh * thresh) {
+            const margin = reachHold - Math.sqrt(distSq)
+            if (margin < minEdge) minEdge = margin
+          }
+          copyFloraPlant(src, d.near, n++, i, 0)
+        } else {
+          const thresh = reach + minEdge
+          if (distSq < thresh * thresh) {
+            const margin = Math.sqrt(distSq) - reach
+            if (margin < minEdge) minEdge = margin
+          }
+          copyFloraPlant(src, d.far, f++, i, 0)
+        }
       } else if (distSq < reachSq) {
         copyFloraPlant(src, d.near, n++, i, 0)
       } else if (band > 0 && distSq < reachBandSq) {
