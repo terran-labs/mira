@@ -167,8 +167,8 @@ export class GroundPools {
       const o = s.object
       const distSq = camera.distanceToSquared(o.position)
       if (distSq > POOL_RANGE * POOL_RANGE) continue
-      const distance = Math.sqrt(distSq)
-      const strength = s.strength * Math.min(1, (POOL_RANGE - distance) * (1 / FADE_FAR))
+      const fade = distSq <= (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR) ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * (1 / FADE_FAR)
+      const strength = s.strength * fade
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose.
       const pose = s.pose
@@ -195,7 +195,7 @@ export class GroundPools {
       const minX = Math.min(lamp.x, endX - rx), maxX = Math.max(lamp.x, endX + rx)
       const minZ = Math.min(lamp.z, endZ - rz), maxZ = Math.max(lamp.z, endZ + rz)
       const minPitch = Math.max(maxX - minX, maxZ - minZ) * (1 / (MAX_CELLS - 1))
-      const pitch = cell * 2 ** Math.max(0, Math.ceil(Math.log2(minPitch / cell)))
+      const pitch = minPitch <= cell ? cell : cell * 2 ** Math.ceil(Math.log2(minPitch / cell))
       const invPitch = 1 / pitch
       const left = origin + pitch * Math.floor((minX - origin) * invPitch)
       const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
