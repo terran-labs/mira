@@ -128,7 +128,11 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
 }
 
 /** The sky's scattering terms, as nodes. AlienSkyMesh passes its uniforms. */
-export interface SkyScatterInputs { sunDirection: N; betaR: N; betaM: N; sunE: N; mieDirectionalG: N; glowTint: N }
+export interface SkyScatterInputs {
+  sunDirection: N; betaR: N; betaM: N; sunE: N; mieDirectionalG: N; glowTint: N
+  /** Optional CPU-precomputed per-frame uniforms (1/max(betaR+betaM, eps), (g^2, (1-g^2)/(4*pi)), clamp((1-sunDir.y)^5,0,1)). */
+  invBeta?: N; mieParams?: N; scatterHorizon?: N
+}
 
 /**
  * Preetham single scattering toward a unit world direction with the low-sun grade
@@ -159,17 +163,19 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true, p
   const c = cosTheta.mul(0.5).add(0.5).toVar()
   const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(c.mul(c)))
   const betaRTheta = vBetaR.mul(rPhase).toVar()
-  const g2 = g.mul(g).toVar()
-  const mieScale = ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).toVar()
+  const g2 = (s.mieParams ? s.mieParams.x : g.mul(g).toVar()) as N
+  const mieScale = (s.mieParams ? s.mieParams.y : ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).toVar()) as N
   const mie = (cosT: N) => {
     const denom = max(1e-6, float(1.0).sub(float(2.0).mul(g).mul(cosT)).add(g2))
     const invSqrtD = inverseSqrt(denom).toVar()
     return mieScale.mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
   }
-  const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))).toVar()
-  const h1 = sub(1.0, sunDir.y).toVar()
-  const h2 = h1.mul(h1).toVar()
-  const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0).toVar()
+  const invBeta = (s.invBeta ?? vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))).toVar()) as N
+  const horizon = (s.scatterHorizon ?? (() => {
+    const h1 = sub(1.0, sunDir.y).toVar()
+    const h2 = h1.mul(h1).toVar()
+    return clamp(h2.mul(h2).mul(h1), 0.0, 1.0).toVar()
+  })()) as N
   const L0 = vec3(0.1).mul(Fex).toVar()
   const grade = (preGrade ?? float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)).toVar()) as N
   const sky = (mPhase: N): N => {
@@ -263,6 +269,26 @@ export class AlienSkyMesh extends Mesh {
   readonly mieDirectionalG = uniform(0.8)
   /** What the low sun's glow leans toward, luminance 1 (skyMath.glowTint). */
   readonly glowTint = uniform(new Vector3(1.229, 0.958, 0.737))
+  /** Precomputed per-frame scattering uniforms shared with skyScatter (avoid per-pixel div/pow5). */
+  private readonly invBetaVec = new Vector3(1, 1, 1)
+  readonly invBeta = uniform(this.invBetaVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const r = this.betaR.value, m = this.betaM.value
+    return this.invBetaVec.set(
+      1 / Math.max(r.x + m.x, BETA_EPSILON),
+      1 / Math.max(r.y + m.y, BETA_EPSILON),
+      1 / Math.max(r.z + m.z, BETA_EPSILON),
+    )
+  })
+  private readonly mieParamsVec = new Vector2(0.64, 0.07957747154594767 * 0.36)
+  readonly mieParams = uniform(this.mieParamsVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const g = this.mieDirectionalG.value, g2 = g * g
+    return this.mieParamsVec.set(g2, 0.07957747154594767 * (1 - g2))
+  })
+  readonly scatterHorizon = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
+    const h1 = 1 - this.sunDirection.value.y
+    const h2 = h1 * h1
+    return Math.max(0, Math.min(1, h2 * h2 * h1))
+  })
   readonly showSunDisc = uniform(1)
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
@@ -357,13 +383,18 @@ export class AlienSkyMesh extends Mesh {
     this.mapKey = key
     const { width, height } = this.orbitMap.image
     const data = this.orbitMap.image.data!
-    for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
-      const color = terrain.mapColourAt(((i + 0.5) / width - 0.5) * terrain.size, ((j + 0.5) / height - 0.5) * terrain.size)
-      const offset = 4 * (j * width + i)
-      data[offset] = color >> 16
-      data[offset + 1] = color >> 8
-      data[offset + 2] = color
-      data[offset + 3] = 255
+    const size = terrain.size, invW = 1 / width, invH = 1 / height
+    for (let j = 0; j < height; j++) {
+      const z = ((j + 0.5) * invH - 0.5) * size
+      const row = j * width
+      for (let i = 0; i < width; i++) {
+        const color = terrain.mapColourAt(((i + 0.5) * invW - 0.5) * size, z)
+        const offset = 4 * (row + i)
+        data[offset] = color >> 16
+        data[offset + 1] = color >> 8
+        data[offset + 2] = color
+        data[offset + 3] = 255
+      }
     }
     this.orbitMap.needsUpdate = true
   }
@@ -885,7 +916,7 @@ export class AlienSkyMesh extends Mesh {
               const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
               const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
 
-              const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02)).toVar()
+              const dayCloud = skyAmbient.add(sunColor.mul(shade.add(silver.mul(edge).mul(0.6)))).mul(max(dayFactor, 0.02)).toVar()
               const nightGlow = sunTerms.z
               const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
               const cloudColor = vec3(dayCloud).toVar() as N
@@ -897,7 +928,7 @@ export class AlienSkyMesh extends Mesh {
                 const invSqrtMd = inverseSqrt(md).toVar()
                 const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
                 const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
-                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
+                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25).add(moonSilver.mul(edge).mul(0.55))))
                 cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
               })
 
