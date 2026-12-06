@@ -145,6 +145,11 @@ export class Game {
 
   readonly profiler = new FrameProfiler()
   private readonly systems: System[] = []
+  private readonly fixedSystems: System[] = []
+  private readonly postPhysicsSystems: System[] = []
+  private readonly updateSystems: System[] = []
+  private readonly renderUpdateSystems: System[] = []
+  private readonly prepareWorldDrawSystems: System[] = []
   private accumulator = 0
   private last = 0
   private averageFrameMs = 1000 / 60
@@ -310,12 +315,29 @@ export class Game {
     if (loadingProgress.phase !== 'ready' && loadingProgress.phase !== 'terrain') reportLoading('terrain', 0.85)
   }
 
+  private rebuildHookLists(): void {
+    if (!this.fixedSystems) return
+    this.fixedSystems.length = 0
+    this.postPhysicsSystems.length = 0
+    this.updateSystems.length = 0
+    this.renderUpdateSystems.length = 0
+    this.prepareWorldDrawSystems.length = 0
+    for (const s of this.systems) {
+      if (s.fixedUpdate) this.fixedSystems.push(s)
+      if (s.postPhysics) this.postPhysicsSystems.push(s)
+      if (s.update) this.updateSystems.push(s)
+      if (s.renderUpdate) this.renderUpdateSystems.push(s)
+      if (s.prepareWorldDraw) this.prepareWorldDrawSystems.push(s)
+    }
+  }
+
   /** Insert before an existing system, or append if the anchor is absent. */
   add<T extends System>(system: T, before?: System | string): T {
     this.profiler.register(system, before)
     const at = before && typeof before !== 'string' ? this.systems.indexOf(before) : -1
     if (at < 0) this.systems.push(system)
     else this.systems.splice(at, 0, system)
+    this.rebuildHookLists()
     // Before the loop starts, each add closes the phase that built the system. In order,
     // main adds environment and sky, the player vehicle, bots, the chase camera, then the
     // HUD after the shell and lobby are built.
@@ -325,7 +347,10 @@ export class Game {
 
   remove(system: System, dispose = true): void {
     const i = this.systems.indexOf(system)
-    if (i >= 0) this.systems.splice(i, 1)
+    if (i >= 0) {
+      this.systems.splice(i, 1)
+      this.rebuildHookLists()
+    }
     if (dispose) system.dispose?.()
   }
 
@@ -539,15 +564,15 @@ export class Game {
     this.accumulator += frameDt
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-      if (profile) profile.run(this.systems, 'fixedUpdate', FIXED_DT)
-      else for (const s of this.systems) s.fixedUpdate?.(FIXED_DT)
+      if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
+      else for (const s of this.fixedSystems) s.fixedUpdate?.(FIXED_DT)
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
       this.world.step()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
-      if (profile) profile.run(this.systems, 'postPhysics', FIXED_DT)
-      else for (const s of this.systems) s.postPhysics?.(FIXED_DT)
+      if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
+      else for (const s of this.postPhysicsSystems) s.postPhysics?.(FIXED_DT)
       this.accumulator -= FIXED_DT
       this.time += FIXED_DT
       this.tick++
@@ -560,8 +585,8 @@ export class Game {
     this.performance.physicsMs = afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const updateStart = afterPhysics
-    if (profile) profile.run(this.systems, 'update', frameDt, alpha)
-    else for (const s of this.systems) s.update?.(frameDt, alpha)
+    if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
+    else for (const s of this.updateSystems) s.update?.(frameDt, alpha)
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
@@ -605,8 +630,8 @@ export class Game {
     if (draw) {
       const drawDt = Math.min(0.1, this.renderDt)
       this.renderDt = 0
-      if (profile) profile.run(this.systems, 'renderUpdate', drawDt, alpha)
-      else for (const s of this.systems) s.renderUpdate?.(drawDt, alpha)
+      if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
+      else for (const s of this.renderUpdateSystems) s.renderUpdate?.(drawDt, alpha)
       // Before drawing: a size that changed without a usable resize event is applied here, and a
       // render scale the governor chose last frame (QualityController.deferPixelRatio).
       this.quality.takePixelRatio()
@@ -614,7 +639,7 @@ export class Game {
       const watchingDraw = startupTiming.firstWorldFrameMs === undefined ||
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
-      for (const system of this.systems) system.prepareWorldDraw?.()
+      for (const system of this.prepareWorldDrawSystems) system.prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (profile) {

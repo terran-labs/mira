@@ -12,11 +12,12 @@ import { rigidCurve } from '../../shared/previewParams'
 export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, radius: number): void {
   if (!Number.isFinite(radius)) return
   const dx = eye.x - target.x, dz = eye.z - target.z
-  const distance = Math.hypot(dx, dz)
-  if (!distance) return
+  const distSq = dx * dx + dz * dz
+  if (!distSq) return
+  const distance = Math.sqrt(distSq)
   const radial = radius + eye.y
   const scale = radius * Math.atan2(distance, radial) / distance
-  eye.set(target.x + dx * scale, Math.hypot(radial, distance) - radius, target.z + dz * scale)
+  eye.set(target.x + dx * scale, Math.sqrt(radial * radial + distSq) - radius, target.z + dz * scale)
 }
 import { waterUnderwater } from '../world/water/underwater'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
@@ -103,21 +104,24 @@ type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick
 function cameraIgnoresLiquid(terrain: CameraTerrain): boolean {
   return Boolean(waterUnderwater.value && terrain.hasLava && !terrain.hasLava())
 }
-function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
-  if (cameraIgnoresLiquid(terrain)) return -Infinity
+function liquidHeightKnown(terrain: CameraTerrain, x: number, z: number, underwater: boolean): number {
   if (terrain.liquidKindAt) {
     const kind = terrain.liquidKindAt(x, z)
     // Dry land has ground >= sea level so ground clearance dominates; underwater camera may enter water.
-    if (!kind || (kind === 'water' && waterUnderwater.value)) return -Infinity
+    if (!kind || (kind === 'water' && underwater)) return -Infinity
   }
   const height = terrain.liquidHeightAt?.(x, z)
   return height != null && Number.isFinite(height) ? height : -Infinity
+}
+function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
+  if (cameraIgnoresLiquid(terrain)) return -Infinity
+  return liquidHeightKnown(terrain, x, z, Boolean(waterUnderwater.value))
 }
 /** `y`, where the caller has one, is the lens's height: over a cavern it picks the roof or the floor. */
 function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number): number {
   const ground = y !== undefined && terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
   if (cameraIgnoresLiquid(terrain)) return ground
-  return Math.max(ground, liquidHeight(terrain, x, z))
+  return Math.max(ground, liquidHeightKnown(terrain, x, z, Boolean(waterUnderwater.value)))
 }
 
 const constrainStart = new THREE.Vector3()
@@ -127,12 +131,13 @@ const RING6_SIN = [0, 0.8660254037844386, 0.8660254037844386, 0, -0.866025403784
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
 export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3()): THREE.Vector3 {
   const start = constrainStart.copy(pivot), result = out.copy(desired)
-  const skipLiquid = cameraIgnoresLiquid(terrain)
+  const underwater = Boolean(waterUnderwater.value)
+  const skipLiquid = Boolean(underwater && terrain.hasLava && !terrain.hasLava())
   // Lift a submerged arm instead of collapsing it onto the vehicle at the shore.
   // Existing rotation easing still controls the chase; the surface is a hard lower bound.
   if (!skipLiquid) {
-    start.y = Math.max(start.y, liquidHeight(terrain, start.x, start.z) + clearance)
-    result.y = Math.max(result.y, liquidHeight(terrain, result.x, result.z) + clearance)
+    start.y = Math.max(start.y, liquidHeightKnown(terrain, start.x, start.z, underwater) + clearance)
+    result.y = Math.max(result.y, liquidHeightKnown(terrain, result.x, result.z, underwater) + clearance)
   }
   const dx = result.x - start.x, dy = result.y - start.y, dz = result.z - start.z
   const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -145,10 +150,12 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
     const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
     const minY = y - clearance
     const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
-    if (ground > minY || (!skipLiquid && liquidHeight(terrain, x, z) > minY)) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
+    if (ground > minY || (!skipLiquid && liquidHeightKnown(terrain, x, z, underwater) > minY)) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
   }
   // Essential after collision shortening, teleports and interpolation.
-  result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z, result.y) + clearance)
+  const endGround = viewHeight ? viewHeight.call(terrain, result.x, result.z, result.y) : terrain.heightAt(result.x, result.z)
+  const endSurface = skipLiquid ? endGround : Math.max(endGround, liquidHeightKnown(terrain, result.x, result.z, underwater))
+  result.y = Math.max(result.y, endSurface + clearance)
   return result
 }
 
@@ -164,12 +171,14 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length * (4 / 3))))
   const invSteps = 1 / steps
-  const skipLiquid = cameraIgnoresLiquid(terrain)
+  const underwater = Boolean(waterUnderwater.value)
+  const skipLiquid = Boolean(underwater && terrain.hasLava && !terrain.hasLava())
   let lift = 0
   for (let i = Math.ceil(steps * from); i <= steps; i++) {
     const t = i * invSteps
     const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
-    const h = skipLiquid ? terrain.heightAt(x, z) : surfaceHeight(terrain, x, z)
+    const ground = terrain.heightAt(x, z)
+    const h = skipLiquid ? ground : Math.max(ground, liquidHeightKnown(terrain, x, z, underwater))
     const need = h + clearance - y
     if (need > lift * t) {
       lift = need / t
@@ -181,7 +190,8 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
 
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
 function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number): number {
-  if (cameraIgnoresLiquid(terrain)) {
+  const underwater = Boolean(waterUnderwater.value)
+  if (underwater && terrain.hasLava && !terrain.hasLava()) {
     let top = terrain.heightAt(x, z)
     for (let a = 0; a < 6; a++) {
       const h = terrain.heightAt(x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius)
@@ -189,8 +199,12 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
     }
     return top
   }
-  let top = surfaceHeight(terrain, x, z)
-  for (let a = 0; a < 6; a++) top = Math.max(top, surfaceHeight(terrain, x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius))
+  let top = Math.max(terrain.heightAt(x, z), liquidHeightKnown(terrain, x, z, underwater))
+  for (let a = 0; a < 6; a++) {
+    const px = x + RING6_COS[a] * radius, pz = z + RING6_SIN[a] * radius
+    const h = Math.max(terrain.heightAt(px, pz), liquidHeightKnown(terrain, px, pz, underwater))
+    if (h > top) top = h
+  }
   return top
 }
 
@@ -405,9 +419,19 @@ export class ChaseCamera implements System {
 
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
-    for (const v of [this.previousPosition, this.pivot, this.desired, this.game.camera.position]) { v.x += dx; v.z += dz }
-    if (this.cinematic) for (const v of [this.cinematic.position, this.cinematic.target, this.cinematic.look]) { v.x += dx; v.z += dz }
-    if (this.blend) for (const v of [this.blend.from, this.blend.own?.position]) if (v) { v.x += dx; v.z += dz }
+    this.previousPosition.x += dx; this.previousPosition.z += dz
+    this.pivot.x += dx; this.pivot.z += dz
+    this.desired.x += dx; this.desired.z += dz
+    this.game.camera.position.x += dx; this.game.camera.position.z += dz
+    if (this.cinematic) {
+      this.cinematic.position.x += dx; this.cinematic.position.z += dz
+      this.cinematic.target.x += dx; this.cinematic.target.z += dz
+      this.cinematic.look.x += dx; this.cinematic.look.z += dz
+    }
+    if (this.blend) {
+      this.blend.from.x += dx; this.blend.from.z += dz
+      if (this.blend.own) { this.blend.own.position.x += dx; this.blend.own.position.z += dz }
+    }
     this.director.shift(dx, dz)
   }
 
@@ -481,21 +505,27 @@ export class ChaseCamera implements System {
     // about, and the view should not twitch with it. At walking pace the car's own nose is
     // a better guide than a velocity that is mostly noise.
     if (reset) { this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.turn[0] = this.turn[1] = 0 }
-    else this.steady.lerp(this.velocity, ease(dt, 5))
+    else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = Math.round(camMode.value), first = mode === 1 || this.scopeHeld
     const flight = camFlight.value && Boolean(vehicle?.wingsOpen || vehicle?.wingOpen || vehicle?.kind === 'jet')
-    this.speed = THREE.MathUtils.lerp(this.speed, speed, ease(dt, camVelocitySmoothing.value))
+    if (this.speed !== speed) this.speed = THREE.MathUtils.lerp(this.speed, speed, ease(dt, camVelocitySmoothing.value))
     // Within this vehicle's limits: a far jet distance becomes the buggy's furthest, and comes back for the jet.
     const kind = vehicle?.kind
     const nearLimit = kind === 'jet' ? 3 : kind === 'tank' ? 2.5 : 1.5
     const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
-    const distEase = ease(dt, camDistanceSmoothing.value)
-    this.distance = THREE.MathUtils.lerp(this.distance, clamp(camDistance.value, nearLimit, farLimit), distEase)
-    this.pivot.copy(target.position)
+    const targetDistance = clamp(camDistance.value, nearLimit, farLimit)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
     const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
-    this.offset = reset || !Number.isFinite(this.offset) ? wantedOffset : THREE.MathUtils.lerp(this.offset, wantedOffset, distEase)
+    const needOffsetEase = !reset && Number.isFinite(this.offset) && this.offset !== wantedOffset
+    if (this.distance !== targetDistance || needOffsetEase) {
+      const distEase = ease(dt, camDistanceSmoothing.value)
+      if (this.distance !== targetDistance) this.distance = THREE.MathUtils.lerp(this.distance, targetDistance, distEase)
+      this.offset = needOffsetEase ? THREE.MathUtils.lerp(this.offset, wantedOffset, distEase) : wantedOffset
+    } else if (reset || !Number.isFinite(this.offset)) {
+      this.offset = wantedOffset
+    }
+    this.pivot.copy(target.position)
     let distance = this.offset + this.distance * (1 + (camSpeedDistance.value ? this.speed * camSpeedMultiplier.value : 0))
     if (first) {
       const ride = vehicle?.ridePosition ?? vehicle?.ridePos
@@ -505,7 +535,8 @@ export class ChaseCamera implements System {
     } else {
       // Follow the car's height through a soft spring: the body bounces on its suspension
       // several times a second and the camera should ride over that, not with it.
-      this.pivotY = Number.isFinite(this.pivotY) ? THREE.MathUtils.lerp(this.pivotY, target.position.y, ease(dt, 7)) : target.position.y
+      if (!Number.isFinite(this.pivotY)) this.pivotY = target.position.y
+      else if (this.pivotY !== target.position.y) this.pivotY = THREE.MathUtils.lerp(this.pivotY, target.position.y, ease(dt, 7))
       // Never let the spring leave the car far out of frame on a big drop or climb.
       this.pivotY = clamp(this.pivotY, target.position.y - 2.5, target.position.y + 2.5)
       this.pivot.y = this.pivotY + distance * camHeight.value
@@ -553,13 +584,15 @@ export class ChaseCamera implements System {
       this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * 2, dt, false), -Math.PI * 0.49, Math.PI * 0.49)
     } else if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value) {
       // Bleed off remaining spring velocity smoothly when slowing below 1 m/s so the view settles without snapping.
-      const decay = Math.exp(-dt * 4.5)
-      this.yaw += this.turn[0] * dt
-      this.pitch = clamp(this.pitch + this.turn[1] * dt, -Math.PI * 0.49, Math.PI * 0.49)
-      this.turn[0] *= decay
-      this.turn[1] *= decay
-      if (Math.abs(this.turn[0]) < 1e-4) this.turn[0] = 0
-      if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
+      if (this.turn[0] !== 0 || this.turn[1] !== 0) {
+        const decay = Math.exp(-dt * 4.5)
+        this.yaw += this.turn[0] * dt
+        this.pitch = clamp(this.pitch + this.turn[1] * dt, -Math.PI * 0.49, Math.PI * 0.49)
+        this.turn[0] *= decay
+        this.turn[1] *= decay
+        if (Math.abs(this.turn[0]) < 1e-4) this.turn[0] = 0
+        if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
+      }
     } else this.turn[0] = this.turn[1] = 0
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
@@ -568,9 +601,11 @@ export class ChaseCamera implements System {
       this.shownPitch = this.pitch
       this.shownRoll = wantedRoll
     } else {
-      const turnEase = ease(dt, rate)
-      this.shownYaw = THREE.MathUtils.lerp(this.shownYaw, this.yaw, turnEase)
-      this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, this.pitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
+      if (this.shownYaw !== this.yaw || this.shownPitch !== this.pitch) {
+        const turnEase = ease(dt, rate)
+        this.shownYaw = THREE.MathUtils.lerp(this.shownYaw, this.yaw, turnEase)
+        this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, this.pitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
+      }
       if (wantedRoll !== 0 || this.shownRoll !== 0) {
         const rollDiff = wantedRoll - this.shownRoll
         const rollDelta = rollDiff >= Math.PI || rollDiff <= -Math.PI ? Math.atan2(Math.sin(rollDiff), Math.cos(rollDiff)) : rollDiff
@@ -600,14 +635,20 @@ export class ChaseCamera implements System {
       ? 1 - THREE.MathUtils.smoothstep(this.distance, 3.5, 6.25) : 0
     const from = 0.2 + 0.4 * close
     const horizon = 0.35 - 0.23 * close
+    const steadySq = this.steady.lengthSq()
     if (mode !== 4 && !first) {
       // Rise over what is in the way. Up quickly, because the ground will not wait; back
       // down slowly, so cresting a hill does not make the view bob.
       // Look where the arm will be in a third of a second as well as where it is: the lift
       // then starts before the bank or crest arrives, instead of the arm being caught by it.
-      this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
-      const wanted = Math.max(armLift(this.terrain, this.pivot, this.desired, clearance, 10, from), armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from))
-      this.lift = reset ? wanted : THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
+      let wanted = armLift(this.terrain, this.pivot, this.desired, clearance, 10, from)
+      if (steadySq * horizon * horizon > 1e-6) {
+        this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
+        const aheadWanted = armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from)
+        if (aheadWanted > wanted) wanted = aheadWanted
+      }
+      if (reset) this.lift = wanted
+      else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
       this.desired.y += this.lift
     }
     camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 || first ? 0 : from, this.constrained))
@@ -615,7 +656,9 @@ export class ChaseCamera implements System {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters.
       const full = this.pivot.distanceTo(this.desired), ratio = full > 1e-3 ? camera.position.distanceTo(this.pivot) / full : 1
-      this.arm = reset ? ratio : THREE.MathUtils.lerp(this.arm, Math.min(1, ratio), ease(dt, ratio < this.arm ? 10 : 2))
+      const targetArm = Math.min(1, ratio)
+      if (reset) this.arm = ratio
+      else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : 2))
       camera.position.lerpVectors(this.pivot, this.desired, this.arm)
     }
     // The hard floor: clear of the highest ground in a ring round the lens, and of where the
@@ -624,23 +667,29 @@ export class ChaseCamera implements System {
     if (!first) {
       const lookahead = 0.25 * (1 - close)
       const { x, z } = camera.position
-      const floor = Math.max(
-        ringHeight(this.terrain, x, z, 1.2 - close * 0.5),
-        surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead),
-      ) + clearance
+      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5)
+      if ((this.steady.x * this.steady.x + this.steady.z * this.steady.z) * lookahead * lookahead > 1e-6) {
+        const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead)
+        if (aheadSurface > floorSurface) floorSurface = aheadSurface
+      }
+      const floor = floorSurface + clearance
       if (camera.position.y < floor) { this.lift += (1 - close) * (floor - camera.position.y); camera.position.y = floor }
     }
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else camera.quaternion.copy(this.rotation)
     if (Number.isFinite(armRadius)) {
       const dx = target.position.x - camera.position.x, dz = target.position.z - camera.position.z
-      const arc = Math.hypot(dx, dz)
-      if (arc > 0) camera.quaternion.premultiply(this.armTilt.setFromAxisAngle(
-        this.direction.set(dz / arc, 0, -dx / arc), arc / armRadius))
+      const arcSq = dx * dx + dz * dz
+      if (arcSq > 0) {
+        const arc = Math.sqrt(arcSq)
+        camera.quaternion.premultiply(this.armTilt.setFromAxisAngle(
+          this.direction.set(dz / arc, 0, -dx / arc), arc / armRadius))
+      }
     }
     // CoreCamera.cs:409,525,529,773: fixed mode FOV, no speed-based FOV change.
     const fov = first ? (this.scopeHeld ? opticalFov(opticalZoom(camRideFov.value) * camScope.value) : camRideFov.value) : camFov.value
-    camera.fov = reset ? fov : THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
+    if (reset) camera.fov = fov
+    else if (camera.fov !== fov) camera.fov = THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
     if (close > 0) {
       // Sample the actual near plane after pitch, zoom and aspect have been applied.
