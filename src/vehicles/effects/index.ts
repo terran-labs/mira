@@ -107,6 +107,8 @@ const HOVER_THRUSTERS:readonly (readonly [number,number])[]=[[-1.544781,1.170159
 
 class EffectWorld implements System {
   readonly vehicles=new Map<Vehicle,VehicleEffects>()
+  readonly vehicleList:VehicleEffects[]=[]
+  readonly vehicleKeys:Vehicle[]=[]
   private references=0
   private level=-1
   private serial=0
@@ -132,7 +134,7 @@ class EffectWorld implements System {
     applyCurve(this.lamps.material, 'vehicle')
     this.lamps.setColorAt(0,new T.Color(0,0,0))
     this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;const list=this.vehicleList;for(let i=0;i<list.length;i++)index=list[i].writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -168,7 +170,7 @@ class EffectWorld implements System {
     // With the preview off nothing is written, whoever draws the batch: the gear warm-up shows
     // hidden batches for its draws (weapons/warm.ts exposeBatch), and on WebGL 2 that drew the
     // lamps with the preview off. Hiding the meshes only saves their draw calls.
-    if(opticsOn){this.lampsWritten=true;for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)}
+    if(opticsOn){this.lampsWritten=true;const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].writeHeadlamps(this.headlamps,switched?night:0,switched)}
     else this.lampsWritten=false
     this.headlamps.end()
   }
@@ -198,11 +200,12 @@ class EffectWorld implements System {
       c.hazeD.value=h.density;c.hazeH.value=h.height;c.hazeInvH.value=1/Math.max(1e-4,h.height);c.sea.value=h.sea
       // The fog banks are looked up each frame: the Environment that owns them may start after this world.
       const banks=activeFogBanks()?.input as unknown as {map:{value:T.Texture},weights:{value:T.Vector2},invSize:{value:number}}|undefined
-      if(banks){for(const m of c.bankMaps)m.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
+      if(banks){const maps=c.bankMaps;for(let i=0;i<maps.length;i++)maps[i].value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
       else c.bankWeights.value.set(0,0)
       const waterSplit=mayHaveWaterSplit()
       let index=0
-      for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye,waterSplit)
+      const list=this.vehicleList
+      for(let i=0;i<list.length;i++)index=list[i].writeCones(this.cones,index,night,eye,waterSplit)
       hideUnusedCones(this.cones,index)
       if(index===0&&!this.conesActive)return
       this.conesActive=index>0
@@ -311,7 +314,7 @@ class EffectWorld implements System {
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
   shift(dx:number,dz:number){this.dust.shift(dx,dz);this.energy.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
-  postPhysics(){for(const e of this.vehicles.values())e.captureLanding()}
+  postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
     const start=performance.now();dt=Math.min(.1,dt);this.clock+=dt
     this.coneFrame=-1;this.lampFrame=-1
@@ -326,14 +329,15 @@ class EffectWorld implements System {
     const rateScale = lvl === 0 ? .25 : lvl === 1 ? .5 : 1
     const lavaRateScale = lvl === 0 ? .3 : lvl === 1 ? .55 : 1
     const nightRamp=headlightLevel(this.game.scene)
-    for(const e of this.vehicles.values())e.update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
+    const list=this.vehicleList
+    for(let i=0;i<list.length;i++)list[i].update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
     const enabled=headlightsEnabled.value
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
-    if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
+    if(night>0)for(let i=0;i<list.length;i++){const pool=list[i].poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
     if(enabled&&terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
     const poolsOn=enabled && this.pools.drawn>0
@@ -346,7 +350,7 @@ class EffectWorld implements System {
     // The new lamps draw only with the preview on; the pods only while a jet is in the world.
     const optics=Number(headlampOptics.value)>0
     let jets=false
-    if(optics)for(const v of this.vehicles.keys())if(v.kind==='jet'){jets=true;break}
+    if(optics){const keys=this.vehicleKeys;for(let i=0;i<keys.length;i++)if(keys[i].kind==='jet'){jets=true;break}}
     // The preview just went off: empty the batch once, so nothing stale is left to be drawn.
     if(!optics&&this.lampsWritten){this.lampsWritten=false;this.headlamps.begin(this.game.camera);this.headlamps.end()}
     this.headlamps.housing.visible=optics
@@ -358,7 +362,7 @@ class EffectWorld implements System {
     this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -372,19 +376,23 @@ export interface PlanktonSource {
 export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]) {
   const world=worlds.get(game), eye=game.camera.position
   const light=(headlightsEnabled.value||headlightCones.value>0)?headlightLevel(game.scene)*headlightBrightness.value:0
-  let previous:Vehicle|undefined
-  for(const slot of slots){
+  let previousIdx=-1
+  const keys=world?.vehicleKeys
+  const list=world?.vehicleList
+  for(let s=0;s<slots.length;s++){
+    const slot=slots[s]
     slot.velocity.set(0,0,0,0)
-    for(const lamp of slot.lamps)lamp.w=0
-    if(!world)continue
-    let nearest:Vehicle|undefined, distance=48*48
-    for(const v of world.vehicles.keys()){
-      const d=v.object.position.distanceToSquared(eye)
-      if(v!==previous&&d<distance){nearest=v;distance=d}
+    for(let l=0;l<slot.lamps.length;l++)slot.lamps[l].w=0
+    if(!keys||!list)continue
+    let nearestIdx=-1, distance=48*48
+    for(let i=0;i<keys.length;i++){
+      if(i===previousIdx)continue
+      const d=keys[i].object.position.distanceToSquared(eye)
+      if(d<distance){nearestIdx=i;distance=d}
     }
-    if(!nearest)continue
-    previous=nearest
-    world.vehicles.get(nearest)!.samplePlankton(slot,light)
+    if(nearestIdx<0)continue
+    previousIdx=nearestIdx
+    list[nearestIdx].samplePlankton(slot,light)
   }
 }
 /** Keep the existing road lights in the scene when ride view hides their vehicle.
@@ -935,6 +943,35 @@ class VehicleEffects {
    * and lava.contactSparks (flecks and embers); the rest of the lava.contactGas and lava.fleck
    * settings shape them.
    */
+  private placeLavaPoint(
+    out:T.Vector3,t:Terrain & {liquidKindAt?(x:number,z:number):string|null},
+    p:T.Vector3,surface:number,halfW:number,halfL:number,flat:number,dirX:number,dirZ:number,
+    wheels:readonly WheelEffectContact[]|undefined,lead:number,
+  ){
+    const w=this.world
+    if(wheels?.length){
+      const c=wheels[Math.floor(w.noise()*wheels.length)%wheels.length]
+      if(c.grounded&&c.point.y<surface+.6){
+        const a=w.noise()*Math.PI*2,r=.15+w.noise()*.45
+        fireOut.set(Math.cos(a),0,Math.sin(a))
+        out.set(c.point.x+fireOut.x*r,0,c.point.z+fireOut.z*r)
+        const h=t.liquidHeightAt?.(out.x,out.z)??surface
+        out.y=(Number.isFinite(h)?h:surface)+.06
+        return out
+      }
+    }
+    let a=w.noise()*Math.PI*2
+    if(flat>.5&&w.noise()<Math.abs(lead)){
+      const toward=Math.atan2(dirX*fireForward.x+dirZ*fireForward.z,dirX*fireRight.x+dirZ*fireRight.z)+(lead<0?Math.PI:0)
+      a=toward+(w.noise()-.5)*1.9
+    }
+    const c=Math.cos(a),s=Math.sin(a)
+    fireOut.set(fireRight.x*c+fireForward.x*s,0,fireRight.z*c+fireForward.z*s)
+    out.set(p.x+fireRight.x*c*halfW+fireForward.x*s*halfL,0,p.z+fireRight.z*c*halfW+fireForward.z*s*halfL)
+    const h=t.liquidHeightAt?.(out.x,out.z)??surface
+    out.y=(Number.isFinite(h)?h:surface)+.06
+    return out
+  }
   private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
@@ -956,63 +993,60 @@ class VehicleEffects {
     const flat=Math.sqrt(raw.x*raw.x+raw.z*raw.z)
     let dirX=0,dirZ=0
     if(flat>.5){const invFlat=1/flat;dirX=raw.x*invFlat;dirZ=raw.z*invFlat}
-    // A point on the hull's rim at the surface, `lead` -1 to 1 biasing it toward the direction of travel.
-    const rim=(out:T.Vector3,lead:number)=>{
-      let a=w.noise()*Math.PI*2
-      if(flat>.5&&w.noise()<Math.abs(lead)){const toward=Math.atan2(dirX*fireForward.x+dirZ*fireForward.z,dirX*fireRight.x+dirZ*fireRight.z)+(lead<0?Math.PI:0);a=toward+(w.noise()-.5)*1.9}
-      const c=Math.cos(a),s=Math.sin(a)
-      fireOut.set(fireRight.x*c+fireForward.x*s,0,fireRight.z*c+fireForward.z*s)
-      return out.set(p.x+fireRight.x*c*halfW+fireForward.x*s*halfL,0,p.z+fireRight.z*c*halfW+fireForward.z*s*halfL)
-    }
-    const surfaceAt=(at:T.Vector3)=>{const h=t.liquidHeightAt?.(at.x,at.z)??surface;at.y=(Number.isFinite(h)?h:surface)+.06;return at}
     // A buggy burns at each wheel that is in the lava; everything else, and a buggy sunk past its wheels, round the hull.
     const wheels=!zorb&&this.buggy&&depth<.7?v.getWheelEffects?.():undefined
-    const place=(out:T.Vector3,lead:number)=>{
-      if(wheels?.length){
-        const c=wheels[Math.floor(w.noise()*wheels.length)%wheels.length]
-        if(c.grounded&&c.point.y<surface+.6){const a=w.noise()*Math.PI*2,r=.15+w.noise()*.45;fireOut.set(Math.cos(a),0,Math.sin(a));return surfaceAt(out.set(c.point.x+fireOut.x*r,0,c.point.z+fireOut.z*r))}
-      }
-      return surfaceAt(rim(out,lead))
-    }
     // How hard the vehicle is going through the lava for flecks: lava is thick, so 7 m/s is a hard drive.
     const churn=clamp(speed*(1/7),0,2)
     const gasWidth=contactGasSize.value,gasLife=contactGasLife.value,gasLight=contactGasLight.value,creep=contactGasDrift.value
-    const gas=(lead:number,push:number)=>{
-      place(fireAt,lead)
-      // It stays on the surface where it was born: a little of the vehicle's motion, a slow creep outward, no rise.
-      const carry=.06+w.noise()*.08,out=(creep+push)*(.4+w.noise()*.9)
-      velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
-      // Mostly modest with now and then a wide one, as the wisps over open lava vary.
-      const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*(zorb?1.2:1))
-      // The wisp's root sits just under the surface, so the swell never shows a gap beneath it.
-      fireAt.y+=wispCentre(quad)-.06
-      fireTint.copy(FIRE_WHITE).multiplyScalar(gasLight*(.75+w.noise()*.5))
-      w.fire.emit(fireAt,velocity,gasLife*(.75+w.noise()*.6),quad,0,fireTint)
-    }
     const hurl=fleckThrow.value,fleck=fleckSize.value,glow=fleckLife.value
-    const spark=(lead:number,throwUp:number,throwOut:number)=>{
-      place(fireAt,lead)
-      velocity.set(raw.x*.45+fireOut.x*throwOut*hurl*(.4+w.noise()),throwUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*hurl*(.4+w.noise()))
-      w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
-    }
+    const zorbGasScale=zorb?1.2:1
     if(!this.inLava){
       // The moment of contact: a burst of flecks as big as the blow, and a breath of gas.
       this.inLava=true
       const blow=clamp((Math.max(0,-this.lastVertical)+flat*.5)/9,0.25,2.2)
-      for(let i=Math.ceil(3*blow*amount*rateScale);i>0;i--)gas(0,.3+blow*.5)
-      for(let i=Math.round(28*blow*sparks*rateScale);i>0;i--)spark(.5,3+blow*4.5,1.5+blow*3.5)
+      const push=.3+blow*.5
+      for(let i=Math.ceil(3*blow*amount*rateScale);i>0;i--){
+        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,0)
+        const carry=.06+w.noise()*.08,out=(creep+push)*(.4+w.noise()*.9)
+        velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
+        const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*zorbGasScale)
+        fireAt.y+=wispCentre(quad)-.06
+        fireTint.copy(FIRE_WHITE).multiplyScalar(gasLight*(.75+w.noise()*.5))
+        w.fire.emit(fireAt,velocity,gasLife*(.75+w.noise()*.6),quad,0,fireTint)
+      }
+      const burstUp=3+blow*4.5,burstOut=1.5+blow*3.5
+      for(let i=Math.round(28*blow*sparks*rateScale);i>0;i--){
+        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,.5)
+        velocity.set(raw.x*.45+fireOut.x*burstOut*hurl*(.4+w.noise()),burstUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*burstOut*hurl*(.4+w.noise()))
+        w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
+      }
     }
     // Steady state. Rates are per second; the fractions carry over so a slow frame owes more.
     this.fireDue+=dt*(3+3*Math.min(1,churn))*(.5+.5*depth)*amount*rateScale
-    for(let n=Math.min(3,Math.floor(this.fireDue));n>0;n--){this.fireDue--;gas(-.55,0)}
+    for(let n=Math.min(3,Math.floor(this.fireDue));n>0;n--){
+      this.fireDue--
+      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.55)
+      const carry=.06+w.noise()*.08,out=creep*(.4+w.noise()*.9)
+      velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
+      const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*zorbGasScale)
+      fireAt.y+=wispCentre(quad)-.06
+      fireTint.copy(FIRE_WHITE).multiplyScalar(gasLight*(.75+w.noise()*.5))
+      w.fire.emit(fireAt,velocity,gasLife*(.75+w.noise()*.6),quad,0,fireTint)
+    }
     this.fireDue=Math.min(this.fireDue,1)
     // Flecks: a still vehicle sheds a few, a fast one many.
     this.sparkDue+=dt*(2+110*churn+40*churn*churn)*sparks*rateScale
-    for(let n=Math.min(12,Math.floor(this.sparkDue));n>0;n--){this.sparkDue--;spark(.85,2.2+churn*3,1+churn*2.5)}
+    const throwUp=2.2+churn*3,throwOut=1+churn*2.5
+    for(let n=Math.min(12,Math.floor(this.sparkDue));n>0;n--){
+      this.sparkDue--
+      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,.85)
+      velocity.set(raw.x*.45+fireOut.x*throwOut*hurl*(.4+w.noise()),throwUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*hurl*(.4+w.noise()))
+      w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
+    }
     this.sparkDue=Math.min(this.sparkDue,1)
     this.emberDue+=dt*(3+10*churn)*sparks*rateScale
     for(let n=Math.min(4,Math.floor(this.emberDue));n>0;n--){
-      this.emberDue--;place(fireAt,-.8)
+      this.emberDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.8)
       velocity.set(raw.x*.25+fireOut.x*.5,(.9+w.noise()*1.6)*tall,raw.z*.25+fireOut.z*.5)
       w.embers.emit(fireAt,velocity,1.6+w.noise()*1.8,.045+w.noise()*.06,0,FIRE_WHITE)
     }
@@ -1020,7 +1054,7 @@ class VehicleEffects {
     // Dark smoke only off a vehicle that is moving: at rest it stood round the hull as a dirty ring.
     this.sootDue+=dt*3*Math.min(1,churn)*amount*rateScale
     for(let n=Math.min(2,Math.floor(this.sootDue));n>0;n--){
-      this.sootDue--;place(fireAt,-.7);fireAt.y+=.9*tall
+      this.sootDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.7);fireAt.y+=.9*tall
       velocity.set(raw.x*.2,1.6+w.noise()*1.2,raw.z*.2)
       w.dust.emit(fireAt,velocity,1.5+w.noise()*.8,.8+w.noise()*.6,1.5,SOOT)
     }
@@ -1057,9 +1091,9 @@ export function attachVehicleEffects(game:Game,terrain:Terrain,vehicle:Vehicle,o
   const world=worldFor(game)
   if(world.vehicles.has(vehicle))throw new Error('Vehicle effects already attached')
   world.terrain=terrain
-  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.retain()
+  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.vehicleList.push(effects);world.vehicleKeys.push(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.retain()
   let disposed=false
-  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.release()}
+  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);const idx=world.vehicleList.indexOf(effects);if(idx>=0){const last=world.vehicleList.length-1;if(idx!==last){world.vehicleList[idx]=world.vehicleList[last];world.vehicleKeys[idx]=world.vehicleKeys[last]}world.vehicleList.pop();world.vehicleKeys.pop()}world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.release()}
 }
 
 /** Visual hooks only. Networking retains projectile authority and audio ownership. */
