@@ -741,9 +741,9 @@ export class AbyssalFauna {
 
     const glow = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterAbyssalGlow.value)))
     // 0 in daylight to 1 from dusk, as the seabed's own glow reads it (terrain/bioGlow.ts).
-    const night = smoothstep(float(0.65), float(0.08), liquidDaylightNode)
+    const night = smoothstep(float(0.65), float(0.08), liquidDaylightNode).toVar()
     const at = attribute('faunaAt', 'vec4'), pose = attribute('faunaPose', 'vec4'), tint = attribute('faunaTint', 'vec4'), part = attribute('faunaPart', 'vec4')
-    const hue = tint.xyz, flare = pose.w, phase = pose.z.mul(Math.PI * 2)
+    const hue = tint.xyz, flare = pose.w, phase = pose.z.mul(Math.PI * 2).toVar()
     // Two numbers that are the creature's own (0..1), for its tempo and for how often it pulses.
     const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
     /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
@@ -764,8 +764,8 @@ export class AbyssalFauna {
     // And they thin to nothing in the last metres before the lens, so one drifting past the
     // camera never fills the view. A flared creature can be brighter than white, which bloom
     // turns into a starburst: its light is capped, and dimmed near the lens with its opacity.
-    const range = positionWorld.sub(cameraPosition).length()
-    const close = smoothstep(float(1), float(4), range)
+    const range = positionWorld.sub(cameraPosition).length().toVar()
+    const close = smoothstep(float(1), float(4), range).toVar()
     const through = range.div(night.mul(26).add(14)).negate().exp().mul(close)
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
@@ -783,7 +783,7 @@ export class AbyssalFauna {
         const out = vec3(0, 0, 0).toVar()
         If(isRibbon.lessThan(0.5), () => {
           // The rim closes most; the crown lifts as the water is driven out below.
-          const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along))))
+          const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along)))).toVar()
           const bellY = positionLocal.y.mul(squeeze.mul(0.14).add(1))
           out.assign(vec3(bellXZ.x, bellY, bellXZ.y))
         }).Else(() => {
@@ -886,7 +886,7 @@ export class AbyssalFauna {
     // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
     // manta at its own tempo.
     {
-      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase)
+      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase).toVar()
       // Branch wing vs tail vertex deformation so wing vertices (~90%) skip tail whip sin()
       // and tail vertices skip wing flap sin().
       const mantaLocal = Fn(() => {
