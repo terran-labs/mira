@@ -259,6 +259,15 @@ export function volumetricFog(
       const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0))
       const skyTerm = skylight.mul(fill)
       const radius = float(1).div(invR.max(1e-6))
+      const originYPlusR = origin.y.add(radius).toVar()
+      // Hoist ray-horizontal invariants out of the march loop so curved-world inverse projection
+      // skips radial.xz.length() (sqrt) and 2 divisions on every step.
+      const dirHorizLen = direction.xz.length().toVar()
+      const dirHorizUnit = direction.xz.div(dirHorizLen.max(1e-5)).toVar()
+      const hasVolume = density.greaterThan(1e-7).toVar()
+      const hasHaze = hazeDensity.greaterThan(1e-7).toVar()
+      const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
+      const invBankHeight = banks ? float(1).div(banks.height.max(1)).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
       const distance = step.mul(marchOffset()).toVar()
       Loop(marchSteps, () => {
@@ -268,57 +277,73 @@ export function volumetricFog(
         // its distance from the sphere, its ground distance the arc under it.
         const world = origin.add(direction.mul(distance)).toVar()
         If(invR.greaterThan(0), () => {
-          const radial = vec3(world.x.sub(origin.x), world.y.add(radius), world.z.sub(origin.z))
-          const length = radial.length().max(1e-4)
-          const across = radial.xz.length()
-          const arc = acos(radial.y.div(length).clamp(-1, 1)).mul(radius)
+          const across = dirHorizLen.mul(distance)
+          const radialY = originYPlusR.add(direction.y.mul(distance))
+          const length = across.mul(across).add(radialY.mul(radialY)).sqrt().max(1e-4)
+          const arc = acos(radialY.div(length).clamp(-1, 1)).mul(radius)
           world.assign(vec3(
-            origin.x.add(radial.x.div(across.max(1e-5)).mul(arc)),
+            origin.x.add(dirHorizUnit.x.mul(arc)),
             length.sub(radius),
-            origin.z.add(radial.z.div(across.max(1e-5)).mul(arc)),
+            origin.z.add(dirHorizUnit.y.mul(arc)),
           ))
         })
-        const h = max(world.y.sub(sea), 0).mul(invFalloff)
-        const sigma = density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(h.negate()).mul(1 - FOG_ALTITUDE_FLOOR)))
+        const above = max(world.y.sub(sea), 0).toVar()
+        const sigma = float(0).toVar()
+        If(hasVolume, () => {
+          sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(above.mul(invFalloff).negate()).mul(1 - FOG_ALTITUDE_FLOOR))))
+        })
         const lit = float(1).toVar()
         If(hasShadow, () => {
           if (shade) {
             const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r
             lit.assign(smoothstep(ceiling.sub(TERRAIN_SHADE_SOFT), ceiling.add(TERRAIN_SHADE_SOFT), world.y))
           }
-          const found = float(0).toVar()
-          for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
-            If(found.lessThan(0.5).and(count.greaterThan(i + 0.5)), () => {
-              const c = matrices[i].mul(vec4(world, 1)).xyz
-              const inside = c.x.greaterThan(CASCADE_EDGE).and(c.x.lessThan(1 - CASCADE_EDGE))
-                .and(c.y.greaterThan(CASCADE_EDGE)).and(c.y.lessThan(1 - CASCADE_EDGE))
-                .and(c.z.greaterThan(0)).and(c.z.lessThan(1))
-              If(inside, () => {
-                // The same lookup three's ShadowNode makes: y flipped, bias toward the light.
-                const z = inputs.reversedDepth ? c.z.sub(biases[i]) : c.z.add(biases[i])
-                lit.mulAssign(slots[i].map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
-                found.assign(1)
+          // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
+          If(lit.greaterThan(0.001), () => {
+            const found = float(0).toVar()
+            for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
+              If(found.lessThan(0.5).and(count.greaterThan(i + 0.5)), () => {
+                const c = matrices[i].mul(vec4(world, 1)).xyz
+                const inside = c.x.greaterThan(CASCADE_EDGE).and(c.x.lessThan(1 - CASCADE_EDGE))
+                  .and(c.y.greaterThan(CASCADE_EDGE)).and(c.y.lessThan(1 - CASCADE_EDGE))
+                  .and(c.z.greaterThan(0)).and(c.z.lessThan(1))
+                If(inside, () => {
+                  // The same lookup three's ShadowNode makes: y flipped, bias toward the light.
+                  const z = inputs.reversedDepth ? c.z.sub(biases[i]) : c.z.add(biases[i])
+                  lit.mulAssign(slots[i].map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
+                  found.assign(1)
+                })
               })
-            })
-          }
+            }
+          })
         })
-        const alpha = float(1).sub(exp(sigma.mul(step).negate()))
-        radiance.addAssign(sunTerm.mul(lit).add(skyTerm).mul(alpha).mul(transmission))
+        If(hasVolume, () => {
+          const alpha = float(1).sub(exp(sigma.mul(step).negate()))
+          radiance.addAssign(sunTerm.mul(lit).add(skyTerm).mul(alpha).mul(transmission))
+          transmission.mulAssign(float(1).sub(alpha))
+        })
         // The haze the scene drew here, by the same profiles its fog node integrates: the height
         // haze and, where a bank lies, the bank. Only what is in shadow counts.
         If(lit.lessThan(0.999), () => {
-          const above = max(world.y.sub(sea), 0)
-          const drawn = hazeDensity.mul(exp(above.mul(hazeInvHeight).negate())).add(sigma).toVar()
-          if (banks) {
-            If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
+          const drawn = sigma.toVar()
+          If(hasHaze, () => {
+            drawn.addAssign(hazeDensity.mul(exp(above.mul(hazeInvHeight).negate())))
+          })
+          if (banks && banksActive && invBankHeight) {
+            If(banksActive, () => {
               const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0))
-              drawn.addAssign(banks.weights.x.mul(bank.r).mul(exp(above.div(banks.height.max(1)).negate())))
-              drawn.addAssign(banks.weights.y.mul(bank.g).mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
+              const w1 = banks.weights.x.mul(bank.r).toVar()
+              If(w1.greaterThan(1e-5), () => {
+                drawn.addAssign(w1.mul(exp(above.mul(invBankHeight).negate())))
+              })
+              const w2 = banks.weights.y.mul(bank.g).toVar()
+              If(w2.greaterThan(1e-5), () => {
+                drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
+              })
             })
           }
           shaded.addAssign(lit.oneMinus().mul(drawn).mul(step))
         })
-        transmission.mulAssign(float(1).sub(alpha))
         distance.addAssign(step)
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
