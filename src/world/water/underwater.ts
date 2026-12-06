@@ -240,7 +240,11 @@ export class Underwater {
       }
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
-      const lit = output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here)).toVar()
+      // Guard caustic + pixelTransmission modulation so dry-land pixels on non-water worlds skip them.
+      const lit = vec3(output.rgb).toVar()
+      If(causticGain.greaterThan(0.002).or(here.greaterThan(0.001)), () => {
+        lit.assign(output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here)))
+      })
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
@@ -390,6 +394,13 @@ export class Underwater {
 
   private seaKindParam = params.get('world.seaKind')
   private seaFrozenParam = params.get('world.seaFrozen')
+  private lastSunX = NaN
+  private lastSunY = NaN
+  private lastSunZ = NaN
+  private lastShallowR = NaN
+  private lastShallowG = NaN
+  private lastShallowB = NaN
+  private lastClarity = NaN
   /**
    * `wash` (0..1) is the lens rule's waterline moment: it briefly thickens the water fog
    * round the crossing so the surface reads as a soft pass, not a cut.
@@ -423,9 +434,13 @@ export class Underwater {
     const sunY = sky?.sunDirection?.value?.y ?? 1
     const lighting = underwaterLighting(sunY, waterNightLight.value, this.lightingOut)
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
-    const causticProjScale = 0.65 / Math.max(0.32, this.sunDirection.value.y)
-    this.causticSunShift.value.set(this.sunDirection.value.x * causticProjScale, this.sunDirection.value.z * causticProjScale)
-    this.causticSunDisp.value.set(this.sunDirection.value.x * 0.09, this.sunDirection.value.z * 0.09)
+    const sd = this.sunDirection.value
+    if (sd.x !== this.lastSunX || sd.y !== this.lastSunY || sd.z !== this.lastSunZ) {
+      this.lastSunX = sd.x; this.lastSunY = sd.y; this.lastSunZ = sd.z
+      const causticProjScale = 0.65 / Math.max(0.32, sd.y)
+      this.causticSunShift.value.set(sd.x * causticProjScale, sd.z * causticProjScale)
+      this.causticSunDisp.value.set(sd.x * 0.09, sd.z * 0.09)
+    }
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
     this.settings.visibility = waterUnderVisibility.value
@@ -467,12 +482,17 @@ export class Underwater {
     // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon skip dFdx/dFdy on all opaque pixels.
     this.causticGain.value = this.causticLevel.value > -1e8 ? waterCaustics.value * lighting.direct : 0
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
-    const [r, g, b] = this.settings.shallow, invPeak = 1 / Math.max(r, g, b, 1e-4)
-    const hr = r * invPeak, hg = g * invPeak, hb = b * invPeak
-    this.seaHue.value.set(hr, hg, hb)
-    const loss = 2.3 / Math.max(1, waterClarity.value)
-    this.columnLoss.value = loss
-    this.columnAbsorbRate.value.set((hr - 1.25) * loss, (hg - 1.25) * loss, (hb - 1.25) * loss)
+    const [r, g, b] = this.settings.shallow
+    const clarity = waterClarity.value
+    if (r !== this.lastShallowR || g !== this.lastShallowG || b !== this.lastShallowB || clarity !== this.lastClarity) {
+      this.lastShallowR = r; this.lastShallowG = g; this.lastShallowB = b; this.lastClarity = clarity
+      const invPeak = 1 / Math.max(r, g, b, 1e-4)
+      const hr = r * invPeak, hg = g * invPeak, hb = b * invPeak
+      this.seaHue.value.set(hr, hg, hb)
+      const loss = 2.3 / Math.max(1, clarity)
+      this.columnLoss.value = loss
+      this.columnAbsorbRate.value.set((hr - 1.25) * loss, (hg - 1.25) * loss, (hb - 1.25) * loss)
+    }
     // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
     waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
@@ -523,11 +543,12 @@ export class Underwater {
    * this liquid is not the sea). True while it does.
    */
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
+    if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
     const camera = this.game.camera, p = camera.position
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360)
     const aspect = camera.aspect || 1
     const reach = (camera.near ?? 0.1) * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
-    let on = waterSplitView.value && !!kind && Number.isFinite(surface) && Math.abs(p.y - surface) < LENS_BAND + reach
+    let on = Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && kind === 'water' && drawnSeaNearNow()) {
       // The drawn sea decides the lens over the sea itself; a lake above sea level is its own.
       on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
