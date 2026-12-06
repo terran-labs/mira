@@ -69,12 +69,22 @@ export function wordmarkContours(d = WORDMARK_PATH): Contour[] {
     return points
   })
   const contours: Contour[] = loops.map(points => ({ points, area: signedArea(points), depth: 0, parent: -1 }))
-  for (const [i, contour] of contours.entries()) {
+  for (let i = 0; i < contours.length; i++) {
+    const contour = contours[i]
+    const p0 = contour.points[0]
     // A vertex of one traced loop never lies on another, so one vertex settles nesting.
-    const enclosing = contours.map((other, j) => j !== i && insidePolygon(contour.points[0], other.points) ? j : -1).filter(j => j >= 0)
-    contour.depth = enclosing.length
+    let depth = 0, parent = -1, bestArea = Infinity
+    for (let j = 0; j < contours.length; j++) {
+      if (j === i) continue
+      if (insidePolygon(p0, contours[j].points)) {
+        depth++
+        const absArea = Math.abs(contours[j].area)
+        if (absArea < bestArea) { bestArea = absArea; parent = j }
+      }
+    }
+    contour.depth = depth
     // The innermost encloser is the one with the smallest area.
-    contour.parent = enclosing.sort((a, b) => Math.abs(contours[a].area) - Math.abs(contours[b].area))[0] ?? -1
+    contour.parent = parent
   }
   return contours
 }
@@ -113,25 +123,49 @@ export const GLOW_FLOATS_PER_VERTEX = 6
  */
 export function buildGlowBand(contours = wordmarkContours()): GlowBand {
   const out: number[] = []
-  const push = (p: Point, o: Point, u: number, length: number) => out.push(p[0], p[1], o[0], o[1], u, length)
-  for (const contour of contours) {
+  for (let ci = 0; ci < contours.length; ci++) {
+    const contour = contours[ci]
     const normals = edgeNormals(contour), points = contour.points, count = points.length
-    const along: number[] = []; let length = 0
-    for (let i = 0; i < count; i++) { along.push(length); const q = points[(i + 1) % count]; length += Math.hypot(q[0] - points[i][0], q[1] - points[i][1]) }
-    const zero: Point = [0, 0]
+    const along = new Float64Array(count)
+    let length = 0
     for (let i = 0; i < count; i++) {
-      const j = (i + 1) % count, p = points[i], q = points[j], n = normals[i], u0 = along[i] / length, u1 = j === 0 ? 1 : along[j] / length
-      push(p, zero, u0, length); push(q, zero, u1, length); push(q, n, u1, length)
-      push(p, zero, u0, length); push(q, n, u1, length); push(p, n, u0, length)
+      along[i] = length
+      const q = points[(i + 1) % count]
+      length += Math.hypot(q[0] - points[i][0], q[1] - points[i][1])
+    }
+    const invLen = 1 / length
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count, p = points[i], q = points[j], n = normals[i]
+      const u0 = along[i] * invLen, u1 = j === 0 ? 1 : along[j] * invLen
+      const px = p[0], py = p[1], qx = q[0], qy = q[1], nx = n[0], ny = n[1]
+      out.push(
+        px, py, 0, 0, u0, length,
+        qx, qy, 0, 0, u1, length,
+        qx, qy, nx, ny, u1, length,
+        px, py, 0, 0, u0, length,
+        qx, qy, nx, ny, u1, length,
+        px, py, nx, ny, u0, length,
+      )
       // The corner at q: a fan from this edge's normal round to the next one's, the short way.
-      const m = normals[j], from = Math.atan2(n[1], n[0])
+      const m = normals[j], from = Math.atan2(ny, nx)
       let turn = Math.atan2(m[1], m[0]) - from
       while (turn > Math.PI) turn -= 2 * Math.PI
       while (turn < -Math.PI) turn += 2 * Math.PI
       const steps = Math.ceil(Math.abs(turn) / (Math.PI / 6))
-      for (let k = 0; k < steps; k++) {
-        const a = from + turn * k / steps, b = from + turn * (k + 1) / steps
-        push(q, zero, u1 % 1, length); push(q, [Math.cos(a), Math.sin(a)], u1 % 1, length); push(q, [Math.cos(b), Math.sin(b)], u1 % 1, length)
+      if (steps > 0) {
+        const u1Mod = u1 % 1
+        let prevCos = Math.cos(from), prevSin = Math.sin(from)
+        for (let k = 0; k < steps; k++) {
+          const b = from + turn * (k + 1) / steps
+          const nextCos = Math.cos(b), nextSin = Math.sin(b)
+          out.push(
+            qx, qy, 0, 0, u1Mod, length,
+            qx, qy, prevCos, prevSin, u1Mod, length,
+            qx, qy, nextCos, nextSin, u1Mod, length,
+          )
+          prevCos = nextCos
+          prevSin = nextSin
+        }
       }
     }
   }
@@ -171,15 +205,27 @@ export function sampleOutline(count: number, seed = 1, contours = wordmarkContou
   let edge = 0
   // Visit the strata in a shuffled order so that any prefix of the buffer still covers the
   // whole outline: a smaller budget can draw only the first n particles.
-  const order = Array.from({ length: count }, (_, i) => i)
-  for (let i = count - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
-  const along = order.map(k => (k + rand()) / count * total)
-  const sorted = along.map((s, i) => [s, i] as const).sort((a, b) => a[0] - b[0])
-  for (const [s, i] of sorted) {
+  const order = new Int32Array(count)
+  for (let i = 0; i < count; i++) order[i] = i
+  for (let i = count - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const tmp = order[i]; order[i] = order[j]; order[j] = tmp }
+  const along = new Float64Array(count)
+  const indices = new Int32Array(count)
+  const scale = total / count
+  for (let i = 0; i < count; i++) { along[i] = (order[i] + rand()) * scale; indices[i] = i }
+  indices.sort((a, b) => along[a] - along[b])
+  for (let idx = 0; idx < count; idx++) {
+    const i = indices[idx], s = along[i]
     while (edge < edges.length - 1 && edges[edge].start + edges[edge].length < s) edge++
     const e = edges[edge], t = e.length > 0 ? Math.min(1, Math.max(0, (s - e.start) / e.length)) : 0
-    points.set([e.p[0] + (e.q[0] - e.p[0]) * t, e.p[1] + (e.q[1] - e.p[1]) * t, e.n[0], e.n[1]], i * 4)
-    seeds.set([rand(), rand(), rand(), rand()], i * 4)
+    const off = i * 4
+    points[off] = e.p[0] + (e.q[0] - e.p[0]) * t
+    points[off + 1] = e.p[1] + (e.q[1] - e.p[1]) * t
+    points[off + 2] = e.n[0]
+    points[off + 3] = e.n[1]
+    seeds[off] = rand()
+    seeds[off + 1] = rand()
+    seeds[off + 2] = rand()
+    seeds[off + 3] = rand()
   }
   return { points, seeds, count }
 }
