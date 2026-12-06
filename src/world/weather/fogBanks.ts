@@ -46,7 +46,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   let lastSunY = NaN
   let lastAir = NaN
   let lastBanks = NaN
-  let lastAllDay = false
+  let lastAllDay = NaN
   let lastCoast = NaN
   let lastValley = NaN
   let lastHVal = NaN
