@@ -90,37 +90,81 @@ export const waist = (cz: number, rz: number, k: number): Sculpt => (x, y, z) =>
 /** Lean the sides inward above a belt line. */
 export const tumble = (belt: number, k: number): Sculpt => (x, y) => [y > belt ? x * (1 - k * Math.min(1, (y - belt) / .4)) : x, y]
 
+const _rodUp = new THREE.Vector3(0, 1, 0)
+const _rodDir = new THREE.Vector3()
+const _podX = new THREE.Vector3(1, 0, 0)
+const _podY = new THREE.Vector3()
+const _podZ = new THREE.Vector3()
+const _podM = new THREE.Matrix4()
+const _podR = new THREE.Matrix4()
+
 export function loftGeometry(stations: Station[], spans0 = 9, segs0 = 44, sculpt?: Sculpt): THREE.BufferGeometry {
   const spans = dense(spans0, 2), segs = dense(segs0, 10)
   const full = stations.map(s => [s[0], s[1], s[2], s[3], s[4] ?? 0, s[5] ?? 2.4, s[6] ?? 0])
   const rings: number[][] = []
   for (let i = 0; i < full.length - 1; i++) {
     const p0 = full[Math.max(0, i - 1)], p1 = full[i], p2 = full[i + 1], p3 = full[Math.min(full.length - 1, i + 2)]
-    for (let k = 0; k < spans; k++) rings.push(p1.map((_, f) => cr(p0[f], p1[f], p2[f], p3[f], k / spans)))
-  }
-  rings.push(full[full.length - 1])
-  const pos: number[] = [], idx: number[] = []
-  for (const [z, w0, t0, b0, cy, n, cx] of rings) {
-    const w = Math.max(w0, .002), top = Math.max(t0, .002), bot = Math.max(b0, 0), e = 2 / Math.max(n, 1.2)
-    for (let j = 0; j < segs; j++) {
-      const a = j / segs * Math.PI * 2, c = Math.cos(a), s = Math.sin(a)
-      let x = cx + w * Math.sign(c) * Math.abs(c) ** e, y = cy + (s >= 0 ? top : bot) * Math.sign(s) * Math.abs(s) ** e
-      if (sculpt) [x, y] = sculpt(x, y, z)
-      pos.push(x, y, z)
+    for (let k = 0; k < spans; k++) {
+      const t = k / spans
+      rings.push([
+        cr(p0[0], p1[0], p2[0], p3[0], t),
+        cr(p0[1], p1[1], p2[1], p3[1], t),
+        cr(p0[2], p1[2], p2[2], p3[2], t),
+        cr(p0[3], p1[3], p2[3], p3[3], t),
+        cr(p0[4], p1[4], p2[4], p3[4], t),
+        cr(p0[5], p1[5], p2[5], p3[5], t),
+        cr(p0[6], p1[6], p2[6], p3[6], t),
+      ])
     }
   }
-  for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < segs; j++) {
-    const a = i * segs + j, b = i * segs + (j + 1) % segs, c = a + segs, d = b + segs
-    idx.push(a, c, b, b, c, d)
+  rings.push(full[full.length - 1])
+  const ringCount = rings.length
+  const absCos = new Float64Array(segs), absSin = new Float64Array(segs)
+  const sgnCos = new Int8Array(segs), sgnSin = new Int8Array(segs)
+  const step = Math.PI * 2 / segs
+  for (let j = 0; j < segs; j++) {
+    const a = j * step, c = Math.cos(a), s = Math.sin(a)
+    absCos[j] = Math.abs(c); absSin[j] = Math.abs(s)
+    sgnCos[j] = c > 0 ? 1 : c < 0 ? -1 : 0
+    sgnSin[j] = s > 0 ? 1 : s < 0 ? -1 : 0
+  }
+  const vertCount = ringCount * segs + 2
+  const pos = new Float32Array(vertCount * 3)
+  let pOff = 0
+  for (let i = 0; i < ringCount; i++) {
+    const r = rings[i]
+    const z = r[0], w = Math.max(r[1], .002), top = Math.max(r[2], .002), bot = Math.max(r[3], 0), cy = r[4], e = 2 / Math.max(r[5], 1.2), cx = r[6]
+    for (let j = 0; j < segs; j++) {
+      const ss = sgnSin[j]
+      let x = cx + w * sgnCos[j] * absCos[j] ** e, y = cy + (ss >= 0 ? top : bot) * ss * absSin[j] ** e
+      if (sculpt) [x, y] = sculpt(x, y, z)
+      pos[pOff++] = x; pos[pOff++] = y; pos[pOff++] = z
+    }
+  }
+  const idxCount = ((ringCount - 1) * segs * 6) + (2 * segs * 3)
+  const idx = vertCount > 65535 ? new Uint32Array(idxCount) : new Uint16Array(idxCount)
+  let iOff = 0
+  for (let i = 0; i < ringCount - 1; i++) {
+    const row = i * segs
+    for (let j = 0; j < segs; j++) {
+      const a = row + j, b = row + (j + 1 === segs ? 0 : j + 1), c = a + segs, d = b + segs
+      idx[iOff++] = a; idx[iOff++] = c; idx[iOff++] = b
+      idx[iOff++] = b; idx[iOff++] = c; idx[iOff++] = d
+    }
   }
   // Close both ends with a fan so a blunt end (an exhaust, a tail) is not open.
-  for (const end of [0, rings.length - 1]) {
-    const r = rings[end], centre = pos.length / 3
-    pos.push(r[6], r[4] + (Math.max(r[2], .002) - Math.max(r[3], 0)) / 2, r[0])
-    for (let j = 0; j < segs; j++) idx.push(centre, end * segs + j, end * segs + (j + 1) % segs)
+  const end0 = 0, end1 = ringCount - 1
+  for (let eIdx = 0; eIdx < 2; eIdx++) {
+    const end = eIdx === 0 ? end0 : end1
+    const r = rings[end], centre = pOff / 3
+    pos[pOff++] = r[6]; pos[pOff++] = r[4] + (Math.max(r[2], .002) - Math.max(r[3], 0)) / 2; pos[pOff++] = r[0]
+    const row = end * segs
+    for (let j = 0; j < segs; j++) {
+      idx[iOff++] = centre; idx[iOff++] = row + j; idx[iOff++] = row + (j + 1 === segs ? 0 : j + 1)
+    }
   }
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals()
   return g
 }
 
@@ -155,8 +199,12 @@ export function port(m: Mats, rx: number, ry: number, tube = .035, fill: THREE.M
 
 /** Tapered rod between two points: stub axles, suspension arms, struts. */
 export function rod(mat: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, ra: number, rb = ra) {
-  const d = b.clone().sub(a), mesh = new THREE.Mesh(new THREE.CylinderGeometry(rb, ra, d.length(), 24), mat)
-  mesh.position.copy(a).addScaledVector(d, .5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())
+  _rodDir.subVectors(b, a)
+  const len = _rodDir.length()
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rb, ra, len, 24), mat)
+  mesh.position.copy(a).addScaledVector(_rodDir, .5)
+  if (len > 0) _rodDir.multiplyScalar(1 / len)
+  mesh.quaternion.setFromUnitVectors(_rodUp, _rodDir)
   return shadow(mesh)
 }
 
@@ -173,24 +221,41 @@ export function fin(m: Mats, height: number, chord: number, sweep: number, thick
 
 export interface Circle { z: number; y: number; r: number }
 
-/** Outline of a belt stretched round a set of wheels, resampled to n evenly spaced points. */
-function beltOutline(circles: Circle[], n: number) {
-  const raw: [number, number][] = []
-  for (let k = 0; k < 900; k++) {
-    const a = k / 900 * Math.PI * 2, dz = Math.cos(a), dy = Math.sin(a)
+/** Support hull of a belt stretched round a set of wheels, sampled 900 times with cumulative arc length. */
+function rawBeltHull(circles: Circle[]) {
+  const N = 900
+  const rawZ = new Float64Array(N), rawY = new Float64Array(N)
+  const step = Math.PI * 2 / N
+  for (let k = 0; k < N; k++) {
+    const a = k * step, dz = Math.cos(a), dy = Math.sin(a)
     let best = circles[0], score = -Infinity
-    for (const c of circles) { const s = c.z * dz + c.y * dy + c.r; if (s > score) { score = s; best = c } }
-    raw.push([best.z + best.r * dz, best.y + best.r * dy])
+    for (let c = 0; c < circles.length; c++) {
+      const ci = circles[c], s = ci.z * dz + ci.y * dy + ci.r
+      if (s > score) { score = s; best = ci }
+    }
+    rawZ[k] = best.z + best.r * dz
+    rawY[k] = best.y + best.r * dy
   }
-  const len = [0]
-  for (let k = 0; k < raw.length; k++) { const a = raw[k], b = raw[(k + 1) % raw.length]; len.push(len[k] + Math.hypot(b[0] - a[0], b[1] - a[1])) }
-  const total = len[raw.length], pts: { z: number; y: number; nz: number; ny: number }[] = []
+  const len = new Float64Array(N + 1)
+  for (let k = 0; k < N; k++) {
+    const nk = k + 1 === N ? 0 : k + 1
+    len[k + 1] = len[k] + Math.hypot(rawZ[nk] - rawZ[k], rawY[nk] - rawY[k])
+  }
+  return { rawZ, rawY, len, total: len[N] }
+}
+
+/** Resample a support hull to n evenly spaced points with outward unit normals. */
+function resampleBelt(hull: ReturnType<typeof rawBeltHull>, n: number) {
+  const { rawZ, rawY, len, total } = hull
+  const N = rawZ.length
+  const pts: { z: number; y: number; nz: number; ny: number }[] = new Array(n)
   let k = 0
   for (let i = 0; i < n; i++) {
     const target = i / n * total
-    while (len[k + 1] < target) k++
-    const a = raw[k], b = raw[(k + 1) % raw.length], t = (target - len[k]) / Math.max(1e-9, len[k + 1] - len[k])
-    pts.push({ z: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, nz: 0, ny: 0 })
+    while (k + 1 < N && len[k + 1] < target) k++
+    const nk = k + 1 === N ? 0 : k + 1
+    const t = (target - len[k]) / Math.max(1e-9, len[k + 1] - len[k])
+    pts[i] = { z: rawZ[k] + (rawZ[nk] - rawZ[k]) * t, y: rawY[k] + (rawY[nk] - rawY[k]) * t, nz: 0, ny: 0 }
   }
   for (let i = 0; i < n; i++) {
     const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], tz = b.z - a.z, ty = b.y - a.y, l = Math.hypot(tz, ty)
@@ -200,10 +265,18 @@ function beltOutline(circles: Circle[], n: number) {
 }
 
 function strip(a: THREE.Vector3[], b: THREE.Vector3[]) {
-  const pos: number[] = [], idx: number[] = [], n = a.length
-  for (let i = 0; i < n; i++) pos.push(a[i].x, a[i].y, a[i].z, b[i].x, b[i].y, b[i].z)
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(i * 2, j * 2, i * 2 + 1, i * 2 + 1, j * 2, j * 2 + 1) }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals()
+  const n = a.length
+  const pos = new Float32Array(n * 6)
+  const idx = n * 2 > 65535 ? new Uint32Array(n * 6) : new Uint16Array(n * 6)
+  for (let i = 0; i < n; i++) {
+    const p = i * 6
+    pos[p] = a[i].x; pos[p + 1] = a[i].y; pos[p + 2] = a[i].z
+    pos[p + 3] = b[i].x; pos[p + 4] = b[i].y; pos[p + 5] = b[i].z
+    const j = (i + 1 === n ? 0 : i + 1) * 2, i2 = i * 2
+    idx[p] = i2; idx[p + 1] = j; idx[p + 2] = i2 + 1
+    idx[p + 3] = i2 + 1; idx[p + 4] = j; idx[p + 5] = j + 1
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals()
   return g
 }
 
@@ -229,25 +302,28 @@ export function wheel(m: Mats, r: number, hw: number) {
  */
 export function trackPod(m: Mats, circles: Circle[], width: number, lugEvery = 3) {
   const g = new THREE.Group(), thick = .07, hw = width / 2
-  let perimeter = 0
-  const probe = beltOutline(circles, 240)
-  for (let i = 0; i < probe.length; i++) { const a = probe[i], b = probe[(i + 1) % probe.length]; perimeter += Math.hypot(b.z - a.z, b.y - a.y) }
-  const n = Math.max(48, Math.round(perimeter / (detail >= 1 ? .07 : .14) / lugEvery) * lugEvery), pts = beltOutline(circles, n)
+  const hull = rawBeltHull(circles)
+  const n = Math.max(48, Math.round(hull.total / (detail >= 1 ? .07 : .14) / lugEvery) * lugEvery), pts = resampleBelt(hull, n)
   const P = (x: number, off: number) => pts.map(p => new THREE.Vector3(x, p.y - p.ny * off, p.z - p.nz * off))
   const oL = P(-hw, 0), oR = P(hw, 0), iL = P(-hw, thick), iR = P(hw, thick)
   g.add(new THREE.Mesh(mergeGeometries([strip(oL, oR), strip(iL, iR), strip(oL, iL), strip(oR, iR)])!, m.rubber))
   // Chevron lugs: two half width blocks per station, toed in opposite ways.
-  const lugH = .055, count = n / lugEvery, lugs = new THREE.InstancedMesh(new THREE.BoxGeometry(hw * 1.06, lugH, .1), m.rubber, count * 2)
-  const X = new THREE.Vector3(1, 0, 0), M = new THREE.Matrix4(), R = new THREE.Matrix4()
-  for (let i = 0; i < count; i++) {
-    const p = pts[i * lugEvery], Y = new THREE.Vector3(0, p.ny, p.nz), Z = new THREE.Vector3().crossVectors(X, Y)
-    for (const side of [-1, 1]) {
-      M.makeBasis(X, Y, Z).multiply(R.makeRotationY(side * .42))
-      M.setPosition(side * hw * .5, p.y + p.ny * lugH * .45, p.z + p.nz * lugH * .45)
-      lugs.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), M)
+  if (detail >= 1) {
+    const lugH = .055, count = n / lugEvery, lugs = new THREE.InstancedMesh(new THREE.BoxGeometry(hw * 1.06, lugH, .1), m.rubber, count * 2)
+    for (let i = 0; i < count; i++) {
+      const p = pts[i * lugEvery]
+      _podY.set(0, p.ny, p.nz)
+      _podZ.crossVectors(_podX, _podY)
+      for (let s = 0; s < 2; s++) {
+        const side = s === 0 ? -1 : 1
+        _podM.makeBasis(_podX, _podY, _podZ).multiply(_podR.makeRotationY(side * .42))
+        _podM.setPosition(side * hw * .5, p.y + p.ny * lugH * .45, p.z + p.nz * lugH * .45)
+        lugs.setMatrixAt(i * 2 + s, _podM)
+      }
     }
+    lugs.instanceMatrix.needsUpdate = true
+    g.add(lugs)
   }
-  lugs.instanceMatrix.needsUpdate = true; if (detail >= 1) g.add(lugs)
   // Dark core so the pod is solid between the wheels.
   const shape = new THREE.Shape(); pts.forEach((p, i) => { const z = p.z - p.nz * (thick + .05), y = p.y - p.ny * (thick + .05); if (i) shape.lineTo(z, y); else shape.moveTo(z, y) })
   const coreDepth = width * .62, core = new THREE.ExtrudeGeometry(shape, { depth: coreDepth, bevelEnabled: false }); core.translate(0, 0, -coreDepth / 2); core.rotateY(-Math.PI / 2)
@@ -285,24 +361,51 @@ export const plan = (u: number, q = 4) => Math.max(0, 1 - Math.min(1, Math.abs(u
 export interface BodySpec { z0: number; z1: number; W(z: number): number; C(x: number, z: number): number; T(x: number, z: number): number; B(x: number, z: number): number; rim?: number; rings?: number; segs?: number }
 
 export function bodyGeometry(b: BodySpec): THREE.BufferGeometry {
-  const rings = dense(b.rings ?? 120, 24), segs = dense(b.segs ?? 160, 40), p = b.rim ?? 5, pos: number[] = [], idx: number[] = []
+  const rings = dense(b.rings ?? 120, 24), segs = dense(b.segs ?? 160, 40), p = b.rim ?? 5
+  const uTab = new Float64Array(segs), rTab = new Float64Array(segs), topTab = new Uint8Array(segs)
+  const invP = 1 / p, step = Math.PI * 2 / segs
+  for (let j = 0; j < segs; j++) {
+    const a = j * step, u = Math.cos(a)
+    uTab[j] = u
+    rTab[j] = Math.max(0, 1 - Math.abs(u) ** p) ** invP
+    topTab[j] = Math.sin(a) >= 0 ? 1 : 0
+  }
+  const vertCount = (rings + 1) * segs
+  const pos = new Float32Array(vertCount * 3)
+  let pOff = 0
+  const dz = b.z1 - b.z0
   for (let i = 0; i <= rings; i++) {
     // Cosine spacing puts more rings where the nose and tail curve in.
-    const z = b.z0 + (b.z1 - b.z0) * (.5 - .5 * Math.cos(Math.PI * i / rings)), W = Math.max(.004, b.W(z))
+    const z = b.z0 + dz * (.5 - .5 * Math.cos(Math.PI * i / rings)), W = Math.max(.004, b.W(z))
     for (let j = 0; j < segs; j++) {
-      const a = j / segs * Math.PI * 2, u = Math.cos(a), x = W * u, r = Math.max(0, 1 - Math.abs(u) ** p) ** (1 / p)
-      pos.push(x, b.C(x, z) + (Math.sin(a) >= 0 ? b.T(x, z) : -b.B(x, z)) * r, z)
+      const x = W * uTab[j], r = rTab[j]
+      pos[pOff++] = x
+      pos[pOff++] = b.C(x, z) + (topTab[j] ? b.T(x, z) : -b.B(x, z)) * r
+      pos[pOff++] = z
     }
   }
   // Wound so normals point outward: skin() tells the underside from the top by normal.
-  for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
-    const a = i * segs + j, c = i * segs + (j + 1) % segs, d = a + segs, e = c + segs
-    idx.push(a, c, d, c, e, d)
+  const idx = vertCount > 65535 ? new Uint32Array(rings * segs * 6) : new Uint16Array(rings * segs * 6)
+  let iOff = 0
+  for (let i = 0; i < rings; i++) {
+    const row = i * segs
+    for (let j = 0; j < segs; j++) {
+      const a = row + j, c = row + (j + 1 === segs ? 0 : j + 1), d = a + segs, e = c + segs
+      idx[iOff++] = a; idx[iOff++] = c; idx[iOff++] = d
+      idx[iOff++] = c; idx[iOff++] = e; idx[iOff++] = d
+    }
   }
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals()
+  const idxAttr = new THREE.BufferAttribute(idx, 1)
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idxAttr); g.computeVertexNormals()
   const top = (Math.floor(rings / 2) * segs + Math.floor(segs / 4)) * 3 + 1
-  if (g.getAttribute('normal').array[top] < 0) { g.setIndex(idx.map((_, k) => idx[k - k % 3 + [0, 2, 1][k % 3]])); g.computeVertexNormals() }
+  if (g.getAttribute('normal').array[top] < 0) {
+    for (let k = 0; k < idx.length; k += 3) {
+      const tmp = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = tmp
+    }
+    idxAttr.needsUpdate = true
+    g.computeVertexNormals()
+  }
   return g
 }
 
