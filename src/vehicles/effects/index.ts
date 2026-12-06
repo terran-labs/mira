@@ -200,8 +200,9 @@ class EffectWorld implements System {
       const banks=activeFogBanks()?.input as unknown as {map:{value:T.Texture},weights:{value:T.Vector2},invSize:{value:number}}|undefined
       if(banks){for(const m of c.bankMaps)m.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
       else c.bankWeights.value.set(0,0)
+      const waterSplit=mayHaveWaterSplit()
       let index=0
-      for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye)
+      for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye,waterSplit)
       hideUnusedCones(this.cones,index)
       if(index===0&&!this.conesActive)return
       this.conesActive=index>0
@@ -589,7 +590,7 @@ class VehicleEffects {
     this.pool.pose=lampPoseFor(this.vehicle.kind)
     return this.pool
   }
-  writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3):number {
+  writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3,waterSplit=true):number {
     // Each kind's beam has its own shape (lamps.ts). Every buggy, hovercraft, jet and tank draws
     // cones for the player, bots and remote vehicles. Same batch and material: nothing is built
     // when one appears.
@@ -617,7 +618,9 @@ class VehicleEffects {
       // for one under water.
       const run=this.coneLengths[k]
       let sea=false
-      for(let s=0;s<=2&&!sea;s++){const d=run*(s*0.5);sea=this.seaAt(coneOrigin.x+coneAxis.x*d,coneOrigin.z+coneAxis.z*d)}
+      if(waterSplit){
+        for(let s=0;s<=2&&!sea;s++){const d=run*(s*0.5);sea=this.seaAt(coneOrigin.x+coneAxis.x*d,coneOrigin.z+coneAxis.z*d)}
+      }
       this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
@@ -684,11 +687,17 @@ class VehicleEffects {
     const r=i*RECENT+n;this.recentId[r]=id;this.recentStart[r*2]=start;this.recentStart[r*2+1]=end;this.recentCount[i]=n+1
   }
   /** Ground within a little of the water's surface: wet. Lava shores are scorched rock instead. */
-  private wet(p:T.Vector3,ground:number,kind:SurfaceKind){return kind!=='rock'&&(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6}
+  private wet(p:T.Vector3,ground:number,kind:SurfaceKind){
+    if(kind==='rock')return false
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
+    return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
+  }
   /** The dust colour of the ground at `p`, into `out`. */
   private dustAt(p:T.Vector3,out:T.Color):number {
     const kind=(this.terrain.surfaceAt?.(p.x,p.z)??'dust') as SurfaceKind,style=DUSTS[kind]
-    if(this.wet(p,this.terrain.heightAt(p.x,p.z),kind)){out.copy(SPRAY);return WET_DUST}
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    if(kind!=='rock'&&(!t.liquidKindAt||t.liquidKindAt(p.x,p.z))&&(t.liquidHeightAt?.(p.x,p.z)??-Infinity)>t.heightAt(p.x,p.z)-.6){out.copy(SPRAY);return WET_DUST}
     const c=surfaceTone(this.terrain.lookIndex?.()??0,kind,style,1);out.setRGB(c[0],c[1],c[2])
     return style.amount
   }
@@ -732,8 +741,10 @@ class VehicleEffects {
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
-    // Share one liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks.
-    const liquid=far?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
+    // Share one liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;
+    // check liquidKindAt first so dry-ground vehicles skip wave-height evaluation.
+    const wt=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const liquid=far||(wt.liquidKindAt&&!wt.liquidKindAt(p.x,p.z))?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
     // Lava burns a sealed zorb as it burns anything else, so this runs before the zorb's early out.
     if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
