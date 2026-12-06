@@ -32,19 +32,25 @@ out vec4 colour;
 void main() {
   for (int i = 0; i < uCount; i++) {
     vec4 body = uForeground[i];
-    if (body.w < vDisc.w && distance(vPixel, body.xy) < body.z) discard;
+    if (body.w < vDisc.w) {
+      vec2 d = vPixel - body.xy;
+      if (dot(d, d) < body.z) discard;
+    }
   }
   vec2 at = vPixel - vDisc.xy;
   float radius = vDisc.z;
   float bandEnd = vDisc.x + sign(vRimX - vDisc.x) * radius;
   float inBand = step(min(vRimX, bandEnd), vPixel.x) * step(vPixel.x, max(vRimX, bandEnd));
   float band = inBand * (1.0 - smoothstep(0.25, 1.6, abs(at.y)));
-  vec2 radial = at / max(0.001, length(at));
+  float dist = length(at);
+  vec2 radial = at / max(0.001, dist);
   float arc = 0.90 * (radial.x * radial.x - radial.y * radial.y) - 0.87 * radial.x * radial.y;
   float broken = smoothstep(0.02, 0.24, abs(arc));
-  float rim = broken * (1.0 - smoothstep(0.35, 1.5, abs(length(at) - radius)));
+  float rim = broken * (1.0 - smoothstep(0.35, 1.5, abs(dist - radius)));
   colour = vec4(0.69, 0.84, 1.0, max(rim * 0.76, band * 0.38));
 }`
+
+const byDepthDesc = (a: TwinPlace, b: TwinPlace): number => b.depth - a.depth
 
 /** A texture-free batch with one screen-space quad per twin. */
 export class TwinRenderer {
@@ -55,7 +61,6 @@ export class TwinRenderer {
   private readonly foreground: WebGLUniformLocation | null
   private readonly count: WebGLUniformLocation | null
   private readonly shownScratch: TwinPlace[] = []
-  private readonly occluderScratch: ScreenDisc[] = []
   private vertexBuf = new Float32Array(64)
   private foregroundBuf = new Float32Array(13 * 4)
 
@@ -88,28 +93,32 @@ export class TwinRenderer {
     shown.length = 0
     for (let i = 0; i < twins.length; i++) if (twins[i].visible) shown.push(twins[i])
     if (!shown.length) return
-    shown.sort((a, b) => b.depth - a.depth)
-    const occluders = this.occluderScratch
-    occluders.length = 0
-    for (let i = 0; i < places.length; i++) if (places[i].visible) occluders.push(places[i])
-    occluders.push(sun)
+    if (shown.length > 1) shown.sort(byDepthDesc)
     const needVert = shown.length * 5
     if (this.vertexBuf.length < needVert) this.vertexBuf = new Float32Array(Math.max(needVert, this.vertexBuf.length * 2))
     for (let i = 0, o = 0; i < shown.length; i++, o += 5) {
       const twin = shown[i]
       this.vertexBuf[o] = twin.x; this.vertexBuf[o + 1] = twin.y; this.vertexBuf[o + 2] = twin.radius; this.vertexBuf[o + 3] = twin.depth; this.vertexBuf[o + 4] = twin.rimX
     }
-    const maxOcc = Math.min(13, occluders.length)
-    for (let i = 0, o = 0; i < maxOcc; i++, o += 4) {
-      const disc = occluders[i]
-      this.foregroundBuf[o] = disc.x; this.foregroundBuf[o + 1] = disc.y; this.foregroundBuf[o + 2] = disc.radius; this.foregroundBuf[o + 3] = disc.depth ?? 1e6
+    const fg = this.foregroundBuf
+    let occCount = 0
+    let o = 0
+    for (let i = 0; i < places.length && occCount < 13; i++) {
+      const disc = places[i]
+      if (!disc.visible) continue
+      fg[o] = disc.x; fg[o + 1] = disc.y; fg[o + 2] = disc.radius * disc.radius; fg[o + 3] = disc.depth ?? 1e6
+      occCount++; o += 4
+    }
+    if (occCount < 13) {
+      fg[o] = sun.x; fg[o + 1] = sun.y; fg[o + 2] = sun.radius * sun.radius; fg[o + 3] = sun.depth ?? 1e6
+      occCount++
     }
     const gl = this.gl
     gl.useProgram(this.program); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, this.vertexBuf.subarray(0, needVert), gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, this.vertexBuf, gl.DYNAMIC_DRAW, 0, needVert)
     gl.uniform2f(this.size, width, height)
-    gl.uniform4fv(this.foreground, this.foregroundBuf.subarray(0, maxOcc * 4))
-    gl.uniform1i(this.count, maxOcc)
+    gl.uniform4fv(this.foreground, fg, 0, occCount * 4)
+    gl.uniform1i(this.count, occCount)
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, shown.length)
     gl.disable(gl.BLEND); gl.bindVertexArray(restoreVao); gl.bindBuffer(gl.ARRAY_BUFFER, null)
