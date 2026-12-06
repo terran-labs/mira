@@ -38,6 +38,8 @@ export function planingFactor(kind:string):number{const p=kind.includes('buggy')
 const flow={x:0,z:0},slope={x:0,z:0}
 /** Match the four hull columns used by the force pass, including pitched contact. */
 export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain,pos?:{x:number;y:number;z:number},rot?:{x:number;y:number;z:number;w:number}):boolean {
+ const liquidKindAt = terrain.liquidKindAt, liquidHeightAt = terrain.liquidHeightAt
+ if (!liquidKindAt || !liquidHeightAt) return false
  const p=pos??body.translation(),r=rot??body.rotation()
  // Extract X (scaled by 0.8) and Z (scaled by 1.2) rotation columns once instead of 4x applyQuaternion.
  const x2=r.x+r.x,y2=r.y+r.y,z2=r.z+r.z
@@ -47,8 +49,8 @@ export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain,pos?:{x:nu
  for(let i=0;i<4;i++){
   const sx=i&1?1:-1,sz=i&2?1:-1
   const px=p.x+rxX*sx+rzX*sz,py=p.y+rxY*sx+rzY*sz,pz=p.z+rxZ*sx+rzZ*sz
-  if(terrain.liquidKindAt?.(px,pz)==='water' &&
-     (terrain.liquidHeightAt?.(px,pz)??-Infinity)>py-.5)return true
+  if(liquidKindAt.call(terrain,px,pz)==='water' &&
+     liquidHeightAt.call(terrain,px,pz)>py-.5)return true
  }
  return false
 }
@@ -71,7 +73,8 @@ export interface WaterKnown {
   kinematic?: boolean
 }
 export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1,known?:WaterKnown):void {
- if(known?.kinematic ?? body.isKinematic())return
+ const liquidKindAt = terrain.liquidKindAt, liquidHeightAt = terrain.liquidHeightAt
+ if(!liquidKindAt || !liquidHeightAt || (known?.kinematic ?? body.isKinematic()))return
  const p=centre??known?.pos??body.translation()
  let rxX=0,rxY=0,rxZ=0,rzX=0,rzY=0,rzZ=0
  if(!radius){
@@ -87,16 +90,18 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
  let buoyCoeff=0,buoyScale=0,bulkShare=0,maxDrag=0,linDrag=0,quadDrag=0
  let lin:{x:number;y:number;z:number}|null=known?.lin??null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
  let netFx=0,netFy=0,netFz=0,netTx=0,netTy=0,netTz=0,hasForce=false
+ const liquidFlowAt = terrain.liquidFlowAt, liquidVerticalSpeedAt = terrain.liquidVerticalSpeedAt
  for(let i=0;i<n;i++){
   let px:number,py:number,pz:number
   if(radius){px=p.x;py=p.y;pz=p.z}
   else{const sx=i&1?1:-1,sz=i&2?1:-1;px=p.x+rxX*sx+rzX*sz;py=p.y+rxY*sx+rzY*sz;pz=p.z+rxZ*sx+rzZ*sz}
-  if(terrain.liquidKindAt?.(px,pz)!=='water')continue
-  const surface=terrain.liquidHeightAt?.(px,pz)??-Infinity
+  if(liquidKindAt.call(terrain,px,pz)!=='water')continue
+  const surface=liquidHeightAt.call(terrain,px,pz)
   if(!Number.isFinite(surface))continue
   const depth=surface-py
-  const fraction=radius?THREE.MathUtils.clamp((depth+radius)*INV_ZORB_SPAN,0,1):THREE.MathUtils.clamp(depth+.5,0,1)
-  if(fraction<=0)continue
+  const rawFrac=radius?(depth+radius)*INV_ZORB_SPAN:depth+.5
+  if(rawFrac<=0)continue
+  const fraction=rawFrac>1?1:rawFrac
   if(!wetInit){
    wetInit=true
    const profile=waterProfileOf(kind)
@@ -104,13 +109,14 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
    buoyCoeff=profile.buoyancy.value;buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
    maxDrag=.8/Math.max(dt,.001);linDrag=waterLinearDrag.value;quadDrag=waterQuadraticDrag.value
   }
-  flow.x=0;flow.z=0;terrain.liquidFlowAt?.(px,pz,flow)
+  flow.x=0;flow.z=0
+  if(liquidFlowAt) liquidFlowAt.call(terrain,px,pz,flow)
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
-  const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(px,pz)??0
+  const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : (liquidVerticalSpeedAt ? liquidVerticalSpeedAt.call(terrain,px,pz) : 0)
   // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
   if (buoyCoeff !== 0) {
-    const hx=terrain.liquidHeightAt?.(px+.25,pz)??surface
-    const hz=terrain.liquidHeightAt?.(px,pz+.25)??surface
+    const hx=liquidHeightAt.call(terrain,px+.25,pz)
+    const hz=liquidHeightAt.call(terrain,px,pz+.25)
     slope.x=Number.isFinite(hx)?(hx-surface)*4:0
     slope.z=Number.isFinite(hz)?(hz-surface)*4:0
   } else {
