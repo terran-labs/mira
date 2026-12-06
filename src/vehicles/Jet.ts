@@ -417,11 +417,20 @@ export class Jet extends Vehicle {
       return
     }
     const q=this.qBuf.copy(this.stepPreReady ? this.stepRot : this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
-    const inv=this.invQ.set(-qx,-qy,-qz,qw)
+    // Precompute the 3x3 body rotation matrix once to replace 6 applyQuaternion calls and setFromEuler.
+    const x2=qx+qx,y2=qy+qy,z2=qz+qz
+    const xx=qx*x2,xy=qx*y2,xz=qx*z2,yy=qy*y2,yz=qy*z2,zz=qz*z2,wx=qw*x2,wy=qw*y2,wz=qw*z2
+    const r00=1-(yy+zz),r10=xy+wz,r20=xz-wy
+    const r01=xy-wz,r11=1-(xx+zz),r21=yz+wx
+    const r02=xz+wy,r12=yz-wx,r22=1-(xx+yy)
     const velocity=this.vBuf1.copy(velNow), speed=velocity.length()
     const rawW=this.stepPreReady ? this.liquidState.preW : this.body.angvel()
-    const local=this.vBuf2.copy(velocity).applyQuaternion(inv)
-    const up=this.vBuf3.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
+    const local=this.vBuf2.set(
+      r00*velocity.x+r10*velocity.y+r20*velocity.z,
+      r01*velocity.x+r11*velocity.y+r21*velocity.z,
+      r02*velocity.x+r12*velocity.y+r22*velocity.z,
+    )
+    const up=this.vBuf3.set(r01,r11,r21)
     const position=this.vBuf4.copy(posNow), mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
     let drag=0,angularDrag=3
@@ -468,8 +477,13 @@ export class Jet extends Vehicle {
       }
       this.body.addForce(this.vBuf5.set(fx, fy, fz), true)
       const righting = hoverRightingTorque(up, mass, RIGHTING_SCRATCH)
-      const steerWorld = this.torqueScratch.copy(unityTorque(input.y * mass * 4, clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value, -input.x * mass * 4)).applyQuaternion(q)
-      this.body.addTorque(steerWorld.add(righting), true)
+      const st = unityTorque(input.y * mass * 4, clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value, -input.x * mass * 4)
+      const steerWorld = this.torqueScratch.set(
+        r00 * st.x + r01 * st.y + r02 * st.z + righting.x,
+        r10 * st.x + r11 * st.y + r12 * st.z + righting.y,
+        r20 * st.x + r21 * st.y + r22 * st.z + righting.z,
+      )
+      this.body.addTorque(steerWorld, true)
       const hoverAir=Math.max(0,atmosphereValue())
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
       angularDrag=this.input.brakes?10:2
@@ -482,20 +496,25 @@ export class Jet extends Vehicle {
       const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
       const aoa=speed>1e-8?local.y/speed:0
       this.stallFactor=speed<effStall?lerp(1,0,((speed-effStall*.8)/effStall)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
-      const thrustPitch=-vector.y*lerp(20,5,speed/(jetStall.value*5))*Math.PI/180
-      const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*Math.PI/180
-      // Mirror Unity's local quaternion: axial X and Y signs reverse in our frame.
-      const thrustRotation=this.thrustQ.setFromEuler(this.eulerBuf.set(-thrustPitch,-thrustYaw,0,'YXZ'))
-      // Flight throttle is 0 to 1, as in the original (VhiclMe.cs 18-21, InputThrottle on the jet
-      // prefab: (axis + 1) / 2). Q is idle, never reverse thrust: reversed, the jet slewed round
-      // and flew on tail-first.
       const throttle=this.input.brakes?0:clamp(input.z,0,1)
-      const thrust=this.vBuf5.set(0,0,-1).applyQuaternion(thrustRotation).applyQuaternion(q).multiplyScalar(throttle*jetFlightThrust.value*weight*.99)
-      const nozzle=this.vBuf6.copy(this.nozzlePosition).applyQuaternion(q).add(position)
-      const com=this.body.worldCom()
-      let sumFx=thrust.x,sumFy=thrust.y,sumFz=thrust.z
-      const nrx=nozzle.x-com.x,nry=nozzle.y-com.y,nrz=nozzle.z-com.z
-      let sumTx=nry*thrust.z-nrz*thrust.y,sumTy=nrz*thrust.x-nrx*thrust.z,sumTz=nrx*thrust.y-nry*thrust.x
+      let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
+      if(throttle>0){
+        const thrustPitch=-vector.y*lerp(20,5,speed/(jetStall.value*5))*Math.PI/180
+        const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*Math.PI/180
+        // Direct YXZ(-thrustPitch, -thrustYaw, 0) applied to (0, 0, -1) then body rotation R.
+        const cp=Math.cos(thrustPitch),sp=Math.sin(thrustPitch),cy=Math.cos(thrustYaw),sy=Math.sin(thrustYaw)
+        const lx=cp*sy,ly=-sp,lz=-cp*cy
+        const mag=throttle*jetFlightThrust.value*weight*.99
+        sumFx=(r00*lx+r01*ly+r02*lz)*mag
+        sumFy=(r10*lx+r11*ly+r12*lz)*mag
+        sumFz=(r20*lx+r21*ly+r22*lz)*mag
+        const np=this.nozzlePosition
+        const com=this.body.worldCom()
+        const nrx=position.x+r00*np.x+r01*np.y+r02*np.z-com.x
+        const nry=position.y+r10*np.x+r11*np.y+r12*np.z-com.y
+        const nrz=position.z+r20*np.x+r21*np.y+r22*np.z-com.z
+        sumTx=nry*sumFz-nrz*sumFy;sumTy=nrz*sumFx-nrx*sumFz;sumTz=nrx*sumFy-nry*sumFx
+      }
       // Control surfaces need air; reaction thrusters take over as it thins, so the jet still
       // pitches and rolls in a vacuum. They are off at full atmosphere: Earthlike flight is unchanged.
       // The original reversed the control surfaces when moving backwards (locvel.z > 0 ? 1 : -1);
@@ -504,7 +523,11 @@ export class Jet extends Vehicle {
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       const steerLocal=unityTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
       let localTx=steerLocal.x,localTy=steerLocal.y,localTz=steerLocal.z
-      const angVelLocal=this.vBuf6.copy(rawW).applyQuaternion(inv)
+      const angVelLocal=this.vBuf6.set(
+        r00*rawW.x+r10*rawW.y+r20*rawW.z,
+        r01*rawW.x+r11*rawW.y+r21*rawW.z,
+        r02*rawW.x+r12*rawW.y+r22*rawW.z,
+      )
       const stick=this.smoothed.y
       if(stick!==0&&throttle>0&&jetVectorPitch.value>0){
         const rate=angVelLocal.x*-Math.sign(stick)
@@ -516,8 +539,9 @@ export class Jet extends Vehicle {
       localTx+=stab.x
       localTy+=stab.y-input.x*mass*jetSteer.value*.2*jetTurnYaw.value*airAuthority
       localTz+=stab.z
-      const worldT=this.torqueScratch.set(localTx,localTy,localTz).applyQuaternion(q)
-      sumTx+=worldT.x;sumTy+=worldT.y;sumTz+=worldT.z
+      sumTx+=r00*localTx+r01*localTy+r02*localTz
+      sumTy+=r10*localTx+r11*localTy+r12*localTz
+      sumTz+=r20*localTx+r21*localTy+r22*localTz
       // Handover: below flying speed (forward airspeed against jet.handover x stall speed) hover
       // lift carries the weight, vertical speed is damped and the jet is held level, fading out as
       // the wings take over.
@@ -542,7 +566,7 @@ export class Jet extends Vehicle {
       this.body.addForce(this.vBuf5.set(sumFx,sumFy,sumFz),true)
       this.body.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz),true)
       if(this.stallFactor>=.5){
-        const forward=this.vBuf5.set(-2*(qx*qz+qw*qy),-2*(qy*qz-qw*qx),-(1-2*(qx*qx+qy*qy)))
+        const forward=this.vBuf5.set(-r02,-r12,-r22)
         const angle=speed>1e-8?velocity.angleTo(forward)*(180/Math.PI):0
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle*(1/90))*this.atmosDensity
       }else{
@@ -550,8 +574,12 @@ export class Jet extends Vehicle {
         const k=jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)
         const lat=Math.min(.85,k*3)
         const fwd=Math.min(.85,k)
-        const dv=this.vBuf5.set(-local.x*lat,-local.y*lat,-local.z*fwd).applyQuaternion(q)
-        this.body.applyImpulse(dv.multiplyScalar(mass),true)
+        const dlx=-local.x*lat*mass,dly=-local.y*lat*mass,dlz=-local.z*fwd*mass
+        this.body.applyImpulse(this.vBuf5.set(
+          r00*dlx+r01*dly+r02*dlz,
+          r10*dlx+r11*dly+r12*dlz,
+          r20*dlx+r21*dly+r22*dlz,
+        ),true)
       }
     }
     if(drag>0)this.body.setLinvel(this.vBuf5.copy(velNow).multiplyScalar(Math.max(0,1-drag*dt)),true)

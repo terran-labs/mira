@@ -349,4 +349,11 @@ export const BED_NORMAL = 0.85
 export function bedShare(height: number, band: number): number { return 1 - ease(0, band, height) }
 
 /** `bedShare` in a shader; 0 while the preview is off. */
-export const bedShareNode = (height: N, band: number): N => float(1).sub(smoothstep(0, band, height)).mul(blendU.x)
+export const bedShareNode = (height: N, band: number): N => Fn(() => {
+  const out = float(0).toVar()
+  // Uniform guard skips smoothstep() on every seagrass, kelp, seaweed, and plume fragment when vegBlend is off.
+  If(blendU.x.greaterThan(0.5), () => {
+    out.assign(float(1).sub(smoothstep(0, band, height)).mul(blendU.x))
+  })
+  return out
+})()

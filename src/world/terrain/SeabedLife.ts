@@ -1900,8 +1900,18 @@ export class SeabedLife implements System {
     const rx = lx.mul(cy).sub(lz.mul(sy))
     const rz = lx.mul(sy).add(lz.mul(cy))
     const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y)
-    const sway = sin(swayAngle).mul(gSurf.x).mul(gSurf.x).mul(0.28).mul(gOrig.w)
-    const swayZ = cos(swayAngle.mul(0.73).add(1.1)).mul(gSurf.x).mul(gSurf.x).mul(0.14).mul(gOrig.w)
+    // Skip sin/cos sway on blade root vertices where gSurf.x == 0.
+    const grassSway = Fn(() => {
+      const out = vec2(0).toVar()
+      const sx = gSurf.x.toVar()
+      If(sx.greaterThan(0.001), () => {
+        const amp = sx.mul(sx).mul(gOrig.w)
+        out.assign(vec2(sin(swayAngle).mul(0.28), cos(swayAngle.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
+      })
+      return out
+    })()
+    const sway = grassSway.x
+    const swayZ = grassSway.y
     // A vehicle close by lays the meadow over, away from itself, more toward the tips, and the
     // blades come down a little as they go so they keep their length. One lean a tuft.
     const gHeight = gOrig.w.mul(1.1)
@@ -2020,11 +2030,19 @@ export class SeabedLife implements System {
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
       const u = fSurf.x.clamp(0.0, 1.0)
-      const u2 = u.mul(u)
       const phase = time.mul(swaySpeed).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(waveTravel)).add(fSurf.y)
-      const amp = fOrig.w.mul(swayAmp).add(fSpin.z.mul(0.16)).mul(u2)
-      const swayX = sin(phase).mul(amp)
-      const swayZ = cos(phase.mul(0.76).add(1.3)).mul(amp).mul(0.68)
+      // Skip sin/cos sway on holdfast/root vertices where u == 0.
+      const floraSway = Fn(() => {
+        const out = vec2(0).toVar()
+        const uv = u.toVar()
+        If(uv.greaterThan(0.001), () => {
+          const amp = fOrig.w.mul(swayAmp).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
+          out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
+        })
+        return out
+      })()
+      const swayX = floraSway.x
+      const swayZ = floraSway.y
 
       // A vehicle close by parts the plant away from itself. Linear up the plant, and further
       // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
@@ -2132,16 +2150,25 @@ export class SeabedLife implements System {
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale
     const fSurf = attribute('fishSurf', 'vec4') // see FISH_SURF
     const school = fCenter.x.mul(0.37).add(fCenter.z.mul(0.21))
-    /** Where a fish is at time `t`, from its school's centre. It never leaves 1.24 of its radius or its `bobAmp`. */
-    const swimAt = (t: N): N => {
-      const theta = fOrbit.z.add(t.mul(fOrbit.y)).add(sin(t.mul(0.23).add(fOrbit.z.mul(3.1))).mul(0.3))
-      const r = fOrbit.x.mul(float(1).add(sin(theta.mul(2).add(school)).mul(0.16)).add(sin(t.mul(0.31).add(fOrbit.z.mul(7))).mul(0.08)))
-      const y = sin(theta.add(school.mul(1.7))).mul(0.6).add(sin(t.mul(0.9).add(fOrbit.z.mul(2.3))).mul(0.4)).mul(fOrbit.w)
-      return vec3(cos(theta).mul(r), y, sin(theta).mul(r).mul(0.75))
-    }
     const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
-    const here: N = swimAt(clock)
-    const fwd: N = normalize(swimAt(clock.add(0.08)).sub(here))
+    // Compute fish orbit position and its exact analytical tangent in one pass, saving 2 trig
+    // calls and all duplicate phase arithmetic compared to finite-differencing swimAt(clock+0.08).
+    const a1 = clock.mul(0.23).add(fOrbit.z.mul(3.1))
+    const theta = fOrbit.z.add(clock.mul(fOrbit.y)).add(sin(a1).mul(0.3))
+    const dTheta = fOrbit.y.add(cos(a1).mul(0.069))
+    const a2 = theta.mul(2).add(school)
+    const a3 = clock.mul(0.31).add(fOrbit.z.mul(7))
+    const r = fOrbit.x.mul(float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08)))
+    const dr = fOrbit.x.mul(cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248)))
+    const a4 = theta.add(school.mul(1.7))
+    const a5 = clock.mul(0.9).add(fOrbit.z.mul(2.3))
+    const hereY = sin(a4).mul(0.6).add(sin(a5).mul(0.4)).mul(fOrbit.w)
+    const dy = cos(a4).mul(dTheta.mul(0.6)).add(cos(a5).mul(0.36)).mul(fOrbit.w)
+    const cTh = cos(theta), sTh = sin(theta)
+    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75))
+    const dX = cTh.mul(dr).sub(sTh.mul(r).mul(dTheta))
+    const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(0.75)
+    const fwd: N = normalize(vec3(dX, dy, dZ))
     const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()))
     const up: N = cross(fwd, right)
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
