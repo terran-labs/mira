@@ -181,18 +181,13 @@ export function windHeading(f: WindFrame, t: number, gust = 0): number {
  */
 const heading = { seed: Number.NaN, direction: Number.NaN, t: Number.NaN, gust: Number.NaN, cos: 1, sin: 0 }
 
-/**
- * Wind velocity in m/s at a world position and shared time, written into `out`. Horizontal.
- */
-export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z: number, t: number, out: T): T {
-  const mean = meanSpeed(f)
-  const gust = gustAmount(f)
-  out.y = 0
-  if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
+let lastWindWrap = NaN, lastWindInvWrap = 0
+
+function windSpeedAt(f: WindFrame, x: number, y: number, z: number, t: number, mean: number, gust: number): number {
   if (f.seed !== anglesSeed) seedAngle(f.seed, 0)
-  const invWrap = TAU / f.wrap
-  const kx = x * invWrap
-  const kz = z * invWrap
+  if (f.wrap !== lastWindWrap) { lastWindWrap = f.wrap; lastWindInvWrap = TAU / f.wrap }
+  const kx = x * lastWindInvWrap
+  const kz = z * lastWindInvWrap
   // Skip 2 sin() calls and 3 gust noise octaves when gustiness is 0 (gust multiplier is identically 1).
   let g = 1
   if (gust !== 0) {
@@ -203,7 +198,18 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
   }
   // A gentle, tile-periodic pattern of sheltered and exposed ground.
   const patch = 1 + 0.15 * Math.sin(kx + angles[4]) * Math.sin(kz + angles[5])
-  const speed = mean * heightShare(f, y) * g * patch
+  return mean * heightShare(f, y) * g * patch
+}
+
+/**
+ * Wind velocity in m/s at a world position and shared time, written into `out`. Horizontal.
+ */
+export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z: number, t: number, out: T): T {
+  const mean = meanSpeed(f)
+  const gust = gustAmount(f)
+  out.y = 0
+  if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
+  const speed = windSpeedAt(f, x, y, z, t, mean, gust)
   const m = heading
   if (m.t !== t || m.gust !== gust || m.seed !== f.seed || m.direction !== f.direction) {
     const a = windHeading(f, t, gust)
@@ -217,10 +223,10 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
 
 /** Wind speed at a place as 0..1 of a strong gale, for the score and other mixers. */
 export function windStrength01(f: WindFrame, x: number, y: number, z: number, t: number): number {
-  const v = windAt(f, x, y, z, t, scratch)
-  return Math.min(1, Math.sqrt(v.x * v.x + v.z * v.z) * (1 / FULL_STRENGTH))
+  const mean = meanSpeed(f)
+  if (mean <= 0 || f.wrap <= 0) return 0
+  return Math.min(1, windSpeedAt(f, x, y, z, t, mean, gustAmount(f)) * (1 / FULL_STRENGTH))
 }
-const scratch = { x: 0, y: 0, z: 0 }
 
 // ---------------------------------------------------------------------------------------
 // Frame from the live world

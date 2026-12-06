@@ -96,6 +96,17 @@ export function thermalAcceleration(strength: number, cap: number, verticalSpeed
   return strength * support * (gravity + 2 * Math.min(cap, Math.max(0, error)))
 }
 
+const plumeRadialCache = new Map<number, Float32Array>()
+function plumeRadialTable(count: number): Float32Array {
+  let tbl = plumeRadialCache.get(count)
+  if (!tbl) {
+    tbl = new Float32Array(count)
+    for (let i = 0; i < count; i++) tbl[i] = Math.sqrt((i + 0.5) / count)
+    plumeRadialCache.set(count, tbl)
+  }
+  return tbl
+}
+
 /**
  * Distribute what marks a thermal through the same volume sampled by the vehicle. In a
  * localized pocket each mote keeps its own distance from the axis and turns slowly round it as
@@ -103,7 +114,7 @@ export function thermalAcceleration(strength: number, cap: number, verticalSpeed
  */
 export function plumePosition(c: ThermalColumn, i: number, count: number, angle: number,
   phase: number, localized: boolean, out: Vec3Like): void {
-  const radius = localized ? c.radius * Math.sqrt((i + 0.5) / count) : 1 + i % 6
+  const radius = localized ? c.radius * (i >= 0 && i < count ? plumeRadialTable(count)[i] : Math.sqrt((i + 0.5) / count)) : 1 + i % 6
   const drift = Math.sin(angle + phase * 5) * phase
   const heading = localized ? angle + phase * 2.1 + drift * 0.15 : angle
   out.x = c.x + Math.cos(heading) * radius + (localized ? 0 : drift)
