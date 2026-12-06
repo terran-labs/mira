@@ -223,8 +223,8 @@ export class SunkenStructures implements System {
       const w = vSurf.w.toVar()
       If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
       return out
-    })()
-    const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
+    })().toVar()
+    const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine).toVar()
     const submerged = float(1).sub(smoothstep(this.seaUniform.sub(0.8), this.seaUniform.add(0.4), positionWorld.y))
     const growthMask = vSurf.x.mul(submerged)
     const growth = Fn(() => {
@@ -236,7 +236,7 @@ export class SunkenStructures implements System {
         out.assign(smoothstep(0.35, 0.95, settled).mul(gm))
       })
       return out
-    })()
+    })().toVar()
     const base = attribute('color', 'vec3').mul(mottle.add(1))
     const mat = this.material
     mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
@@ -321,7 +321,7 @@ export class SunkenStructures implements System {
         })
       })
       return res
-    })()
+    })().toVar()
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), auraOut.x)
     auraMat.opacityNode = auraOut.y.mul(vAuraGain)
@@ -428,6 +428,8 @@ export class SunkenStructures implements System {
     this.place()
   }
 
+  private readonly colPos = { x: 0, y: 0, z: 0 }
+
   /** Shift each wreck's colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     if (!this.placed.length) return
@@ -435,13 +437,14 @@ export class SunkenStructures implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const pos = this.colPos
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, px, size)
       const wz = nearestImage(p.site.z, pz, size)
       if (wx === p.tileX && wz === p.tileZ) continue
       p.tileX = wx
       p.tileZ = wz
-      for (const c of p.colliders) if (c.collider.isValid()) c.collider.setTranslation({ x: wx, y: p.site.y, z: wz })
+      for (const c of p.colliders) if (c.collider.isValid()) { pos.x = wx; pos.y = p.site.y; pos.z = wz; c.collider.setTranslation(pos) }
     }
   }
 
@@ -536,8 +539,9 @@ export class SunkenStructures implements System {
     const kind = worldSeaKind.value as number
     if (!this.built || kind !== this.builtSeaKind || (sea !== this.builtSea && seaSettled())) this.rebuild()
     this.clock.value += dt
-    this.auraBreath.value = Math.sin(this.clock.value * 0.37) * 0.14 + 0.86
-    this.glowScale.value = Math.max(0, Math.min(2, worldSunkenGlow.value))
+    const glow = Math.max(0, Math.min(2, worldSunkenGlow.value))
+    this.glowScale.value = glow
+    if (this.placed.length && glow > 0.001) this.auraBreath.value = Math.sin(this.clock.value * 0.37) * 0.14 + 0.86
     if (Number.isFinite(sea)) this.seaUniform.value = sea
     this.place()
   }

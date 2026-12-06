@@ -148,14 +148,14 @@ export class Monument implements System {
       const w = fineFade.toVar()
       If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(3.7)).mul(0.045).mul(w)) })
       return out
-    })()
-    const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mottleFine)
+    })().toVar()
+    const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mottleFine).toVar()
     const streak = Fn(() => {
       const out = float(0).toVar()
       const m = matt.toVar()
       If(m.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(m)) })
       return out
-    })()
+    })().toVar()
     const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
     const jointAndBand = Fn(() => {
       const out = vec2(0, 0).toVar()
@@ -166,7 +166,7 @@ export class Monument implements System {
         out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs())).mul(c).mul(0.22))
       })
       return out
-    })()
+    })().toVar()
     const joint = jointAndBand.x
     const band = jointAndBand.y
     const solid = this.solidMaterial
@@ -177,7 +177,7 @@ export class Monument implements System {
       const g = depositGain.toVar()
       If(g.greaterThan(0.001), () => { out.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
       return out
-    })()
+    })().toVar()
     solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
       .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
     solid.roughnessNode = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
@@ -565,6 +565,8 @@ export class Monument implements System {
     return enabled
   }
 
+  private readonly colPos = { x: 0, y: 0, z: 0 }
+
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     this.syncArchEnabled()
@@ -572,6 +574,7 @@ export class Monument implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const pos = this.colPos
     const m = this.placement
     if (m && this.colliders.length) {
       const wx = nearestImage(m.x, px, size)
@@ -580,7 +583,7 @@ export class Monument implements System {
         this.colTileX = wx
         this.colTileZ = wz
         for (const c of this.colliders) {
-          if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+          if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
         }
       }
     }
@@ -592,7 +595,7 @@ export class Monument implements System {
       entry.colTileX = wx
       entry.colTileZ = wz
       for (const c of entry.colliders) {
-        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: a.y + c.oy, z: wz + c.oz })
+        if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = a.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
       }
     }
   }

@@ -349,13 +349,13 @@ export class Grottos implements System {
         out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
       })
       return out
-    })()
+    })().toVar()
     const marked = domeDetail.x
     const paint = mix(mix(stalkPaint, domePaint, step(0.9, zone)), markC, marked)
     // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
     // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
     // shade lighter, where a thin cap lets the sky through.
-    const mottle = mx_noise_float(positionLocal.mul(1.3)).mul(0.12).add(1)
+    const mottle = mx_noise_float(positionLocal.mul(1.3)).mul(0.12).add(1).toVar()
     const fibre = Fn(() => {
       const out = float(0).toVar()
       const s = onStalk.toVar()
@@ -363,7 +363,7 @@ export class Grottos implements System {
         out.assign(mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(s))
       })
       return out
-    })()
+    })().toVar()
     const streak = domeDetail.y
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
@@ -553,16 +553,19 @@ export class Grottos implements System {
   }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private readonly colPos = { x: 0, y: 0, z: 0 }
+
   /** Keep each collider on the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     if (!this.colliders.length || (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)) return
     this.syncX = px; this.syncZ = pz
     const size = this.sampler.data.size
+    const pos = this.colPos
     for (const c of this.colliders) {
       const wx = nearestImage(c.x, px, size), wz = nearestImage(c.z, pz, size)
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx; c.wz = wz
-      if (c.collider.isValid()) c.collider.setTranslation({ x: wx, y: c.y, z: wz })
+      if (c.collider.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
     }
   }
 
