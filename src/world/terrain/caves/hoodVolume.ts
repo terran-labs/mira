@@ -50,16 +50,16 @@ function hoodField(c: SpringCavePlacement, lx: number, lz: number, y: number, hi
   // The vault: an arch over the stream, closed with a round end inside the hill, open downstream.
   const rear = -c.depthBack * 0.45
   const behind = lz < rear ? rear - lz : 0
-  const across = Math.sqrt(lx * lx + behind * behind)
+  const across2 = lx * lx + behind * behind
   const half = c.halfWidth * (0.9 + 0.12 * smoothstep(0, c.depthFront, lz))
   let vault: number
   if (y >= 0) {
-    const ea = across / half, ey = y / c.archHeight
-    vault = (Math.sqrt(ea * ea + ey * ey) - 1) * Math.min(half, c.archHeight)
+    const ey = y / c.archHeight
+    vault = (Math.sqrt(across2 / (half * half) + ey * ey) - 1) * Math.min(half, c.archHeight)
   } else {
     // Below the floor the walls run straight down, however far the ground is under them: a
     // hood on a steep bank stands on its own buttresses and has no underside to show.
-    vault = across - half
+    vault = Math.sqrt(across2) - half
   }
   // The shell of rock round it: walls thinner than the roof, ending in a rounded brow.
   const up = y <= 0 ? 0 : y >= c.archHeight ? 1 : y / c.archHeight
@@ -154,17 +154,27 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   // Keep what is hood; the triangles that are only hill are the terrain's to draw.
   const remap = new Int32Array(count).fill(-1)
   const order: number[] = [], kept: number[] = []
-  for (let i = 0; i < net.indices.length; i += 3) {
-    const a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
+  const indices = net.indices
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], d = indices[i + 2]
     if (skin[a] > 0.999 && skin[b] > 0.999 && skin[d] > 0.999) continue
-    for (const v of [a, b, d]) {
-      if (remap[v] < 0) { remap[v] = order.length; order.push(v) }
-      kept.push(remap[v])
-    }
+    if (remap[a] < 0) { remap[a] = order.length; order.push(a) }
+    kept.push(remap[a])
+    if (remap[b] < 0) { remap[b] = order.length; order.push(b) }
+    kept.push(remap[b])
+    if (remap[d] < 0) { remap[d] = order.length; order.push(d) }
+    kept.push(remap[d])
   }
   const take = (src: Float32Array, size: number) => {
     const out = new Float32Array(order.length * size)
-    order.forEach((v, i) => { for (let k = 0; k < size; k++) out[i * size + k] = src[v * size + k] })
+    if (size === 1) {
+      for (let i = 0; i < order.length; i++) out[i] = src[order[i]]
+    } else {
+      for (let i = 0; i < order.length; i++) {
+        const dst = i * size, srcOff = order[i] * size
+        for (let k = 0; k < size; k++) out[dst + k] = src[srcOff + k]
+      }
+    }
     return out
   }
   const mesh: HoodMesh = {
