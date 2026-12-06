@@ -59,10 +59,16 @@ export class RibbonBatch {
   get used(){return this.live}
   /** Quads refused because every one was still visible (keepLive). */
   refused=0
+  private readonly invCapacity:number
   constructor(readonly capacity:number,mark?:MarkAlpha,additive=false,endFade=1,o:{facing?:boolean;keepLive?:boolean}={}){
+    this.invCapacity=1/capacity
     this.keepLive=o.keepLive??false
     const g=new T.BufferGeometry(),positions=new Float32Array(capacity*12),uvs=new Float32Array(capacity*8),indices=new Uint32Array(capacity*6)
-    for(let i=0;i<capacity;i++){uvs.set([0,0,1,0,0,1,1,1],i*8);indices.set([i*4,i*4+2,i*4+1,i*4+1,i*4+2,i*4+3],i*6)}
+    for(let i=0;i<capacity;i++){
+      const u=i*8,k=i*6,v=i*4
+      uvs[u]=0;uvs[u+1]=0;uvs[u+2]=1;uvs[u+3]=0;uvs[u+4]=0;uvs[u+5]=1;uvs[u+6]=1;uvs[u+7]=1
+      indices[k]=v;indices[k+1]=v+2;indices[k+2]=v+1;indices[k+3]=v+1;indices[k+4]=v+2;indices[k+5]=v+3
+    }
     this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
     // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
     this.position=new T.BufferAttribute(positions,3).setUsage(T.StreamDrawUsage)
@@ -220,10 +226,13 @@ export class RibbonBatch {
   private take(into:number):number{
     const own=this.slotOf(into)
     if(own>=0){this.takenSerial=this.serials[own];return own}
-    if(this.live===this.capacity&&this.keepLive){this.refused++;return -1}
-    const i=this.cursor;this.cursor=(i+1)%this.capacity
-    if(this.count<this.capacity)this.count++
-    if(this.live===this.capacity)this.oldest=(this.oldest+1)%this.capacity
+    const cap=this.capacity
+    if(this.live===cap&&this.keepLive){this.refused++;return -1}
+    const i=this.cursor
+    let next=i+1;if(next===cap)next=0
+    this.cursor=next
+    if(this.count<cap)this.count++
+    if(this.live===cap){let o=this.oldest+1;if(o===cap)o=0;this.oldest=o}
     else this.live++
     this.takenSerial=this.serials[i]=++this.serial
     return i
@@ -276,7 +285,7 @@ export class RibbonBatch {
   private slotOf(id:number){
     if(id<0)return -1
     const i=id%this.capacity
-    return this.serials[i]===(id-i)/this.capacity&&this.expiry[i]>this.clock.value?i:-1
+    return this.serials[i]===(id-i)*this.invCapacity&&this.expiry[i]>this.clock.value?i:-1
   }
   /**
    * A mark ended: give quad `id` its distance to the end at each end, `endA` and `endB` metres,
@@ -297,7 +306,7 @@ export class RibbonBatch {
    */
   expire(){
     if(this.live===0){if(this.count>0)this.clear();return}
-    const now=this.clock.value,a=this.position.array as Float32Array
+    const now=this.clock.value,a=this.position.array as Float32Array,cap=this.capacity
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
       const i=this.oldest,base=i*12
@@ -306,7 +315,8 @@ export class RibbonBatch {
       a[base+6]=x0;a[base+7]=y0;a[base+8]=z0
       a[base+9]=x0;a[base+10]=y0;a[base+11]=z0
       this.position.addUpdateRange(base,12);changed=true
-      this.oldest=(i+1)%this.capacity;this.live--
+      let next=i+1;if(next===cap)next=0
+      this.oldest=next;this.live--
     }
     if(changed&&this.live>0)this.position.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
@@ -317,11 +327,13 @@ export class RibbonBatch {
    * uploads the buffer once.
    */
   shift(dx:number,dz:number){
+    const len=this.count*12
+    if(len===0)return
     const a=this.position.array as Float32Array
-    for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}
-    // One range over the whole buffer. Emits later this frame add their own small ranges, which
+    for(let i=0;i<len;i+=3){a[i]+=dx;a[i+2]+=dz}
+    // One range over the active slice. Emits later this frame add their own small ranges, which
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
-    this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
+    this.position.clearUpdateRanges();this.position.addUpdateRange(0,len);this.position.needsUpdate=true
   }
   clear(){
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
