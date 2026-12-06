@@ -68,6 +68,7 @@ export class VoiceControl {
   private readonly join = document.createElement('button')
   private readonly mic = document.createElement('button')
   private readonly channels = document.createElement('div')
+  private readonly channelButtons: HTMLButtonElement[] = []
   private readonly roster = document.createElement('ul')
   private readonly room = document.createElement('button')
   private readonly chip = document.createElement('button')
@@ -84,7 +85,8 @@ export class VoiceControl {
   private starting = false
   private epoch = 0
   private message = ''
-  private lastKey = ''
+  private lastKey = -1
+  private lastRosterKey: string | null = null
   private sentMutes = ''
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
@@ -121,6 +123,7 @@ export class VoiceControl {
       button.textContent = channel === 'spatial' ? 'Nearby' : 'Everyone'
       button.dataset.channel = channel
       button.onclick = () => { if (this.live) host.send({ type: 'voice-channel', channel }) }
+      this.channelButtons.push(button)
       this.channels.append(button)
     }
     this.roster.className = 'voice-roster'
@@ -252,7 +255,7 @@ export class VoiceControl {
     this.driving = driving
     this.readout.frame(driving, this.live)
     this.positionSpeakers()
-    const key = `${this.host.isHost()}|${voiceOn.value}|${driving}|${this.host.panelsOpen?.() === true}`
+    const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     if (key !== this.lastKey) this.render()
   }
 
@@ -292,6 +295,7 @@ export class VoiceControl {
   }
 
   private positionSpeakers(): void {
+    if (this.speakers.size === 0) return
     for (const [id, speaker] of this.speakers) speaker.position(this.host.position(id), this.remoteChannels.get(id), this.host.muted(id))
   }
 
@@ -322,7 +326,7 @@ export class VoiceControl {
   }
 
   private render(): void {
-    this.lastKey = `${this.host.isHost()}|${voiceOn.value}|${this.driving}|${this.host.panelsOpen?.() === true}`
+    this.lastKey = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     const s = this.session?.state
     const live = s?.status === 'live'
     const listen = this.host.switches.listenOnly
@@ -330,16 +334,18 @@ export class VoiceControl {
     setText(this.join, live || this.starting ? 'Turn voice off' : listen ? 'Listen to voice' : 'Turn voice on')
     this.join.disabled = !this.connected || (!live && (!allowed || !this.driving))
     this.join.classList.toggle('is-on', live)
-    this.join.setAttribute('aria-pressed', String(live))
+    setAttr(this.join, 'aria-pressed', live ? 'true' : 'false')
     this.mic.hidden = !live || listen
     setText(this.mic, s?.muted ? 'Unmute mic' : 'Mute mic')
-    this.mic.title = s?.muted ? 'Unmute mic (M)' : 'Mute mic (M)'
-    this.mic.setAttribute('aria-pressed', String(!!s?.muted))
+    const micTitle = s?.muted ? 'Unmute mic (M)' : 'Mute mic (M)'
+    if (this.mic.title !== micTitle) this.mic.title = micTitle
+    setAttr(this.mic, 'aria-pressed', s?.muted ? 'true' : 'false')
     this.channels.hidden = !live || listen
-    for (const button of this.channels.querySelectorAll('button')) {
+    for (let i = 0; i < this.channelButtons.length; i++) {
+      const button = this.channelButtons[i]
       const on = button.dataset.channel === this.channel
       button.classList.toggle('is-on', on)
-      button.setAttribute('aria-pressed', String(on))
+      setAttr(button, 'aria-pressed', on ? 'true' : 'false')
     }
     let line = this.message
     if (!this.connected) line = 'Voice is available once you are in a room.'
@@ -357,18 +363,33 @@ export class VoiceControl {
     this.chip.hidden = !chipShown
     if (chipShown) {
       setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
-      this.chip.setAttribute('aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
-      this.chip.dataset.state = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
+      setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
+      const chipState = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
+      if (this.chip.dataset.state !== chipState) this.chip.dataset.state = chipState
     }
     this.onVoiceChange?.()
   }
 
   private renderRoster(live: boolean): void {
-    const ids = live ? [...this.members].sort((a, b) => a - b) : []
-    const key = ids.map(id => `${id}:${this.host.name(id)}:${this.host.muted(id)}:${this.remoteChannels.get(id) ?? ''}:${this.speakers.has(id)}`).join('|')
-    if (this.roster.dataset.key === key) return
+    if (!live || this.members.size === 0) {
+      if (this.lastRosterKey === '') return
+      this.lastRosterKey = ''
+      this.roster.dataset.key = ''
+      this.roster.hidden = true
+      this.roster.replaceChildren()
+      return
+    }
+    const ids = [...this.members].sort((a, b) => a - b)
+    let key = ''
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
+      if (i > 0) key += '|'
+      key += `${id}:${this.host.name(id)}:${this.host.muted(id)}:${this.remoteChannels.get(id) ?? ''}:${this.speakers.has(id)}`
+    }
+    if (this.lastRosterKey === key) return
+    this.lastRosterKey = key
     this.roster.dataset.key = key
-    this.roster.hidden = !ids.length
+    this.roster.hidden = false
     this.roster.replaceChildren(...ids.map(id => {
       const row = document.createElement('li')
       const name = document.createElement('span')
@@ -429,4 +450,8 @@ export class VoiceControl {
 
 function setText(element: HTMLElement, text: string): void {
   if (element.textContent !== text) element.textContent = text
+}
+
+function setAttr(element: HTMLElement, name: string, value: string): void {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value)
 }
