@@ -9,7 +9,7 @@
  * Lakes and rivers inland stay liquid; only the sea freezes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, color, float, length, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, color, float, length, mix, mx_noise_float, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -73,7 +73,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   const at = (scale: number, salt: number) => mx_noise_float(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
   // How far away: fine detail fades out by 160 m, before it is smaller than a pixel; evaluate per vertex.
   const near = smoothstep(float(160), float(40), length(positionWorld.sub(cameraPosition))).toVarying('vIceNear')
-  const floes = at(0.006, 0.5).mul(0.5).add(0.5)
+  const floeMix = smoothstep(-0.4, 0.4, at(0.006, 0.5))
   // Exact range bounds for secondary noise octaves (mx_noise_float in [-1, 1]):
   // skip fine warp/detail octaves where the coarse octave alone determines 0 or 1.
   const scour = Fn(() => {
@@ -92,29 +92,43 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     })
     return out
   })()
-  const crack = (scale: number, salt: number, width: number) => Fn(() => {
-    const a = at(scale, salt).toVar()
-    const out = float(0).toVar()
-    If(abs(a).lessThan(width + 0.2), () => {
-      out.assign(smoothstep(width, 0.0, abs(a.add(at(scale * 5, salt + 1).mul(0.18)))))
+  // Pack all three crack scales and near grain into one Fn so saturated primary/secondary cracks
+  // short-circuit finer crack scales that cannot win max().
+  const cracksAndGrain = Fn(() => {
+    const c = float(0).toVar()
+    const g = float(0).toVar()
+    const a1 = at(0.009, 3.7).toVar()
+    If(abs(a1).lessThan(0.23), () => {
+      c.assign(smoothstep(0.03, 0.0, abs(a1.add(at(0.045, 4.7).mul(0.18)))))
     })
-    return out
-  })()
-  const nearCracksAndGrain = Fn(() => {
-    const c = float(0).toVar(), g = float(0).toVar()
+    If(c.lessThan(0.8), () => {
+      const a2 = at(0.045, 8.3).toVar()
+      If(abs(a2).lessThan(0.225), () => {
+        const c2 = smoothstep(0.025, 0.0, abs(a2.add(at(0.225, 9.3).mul(0.18)))).mul(0.8).toVar()
+        If(c2.greaterThan(c), () => {
+          c.assign(c2)
+        })
+      })
+    })
     const n = near.toVar()
     If(n.greaterThan(0.001), () => {
-      const a = at(0.16, 11.9).toVar()
-      If(abs(a).lessThan(0.23), () => {
-        c.assign(smoothstep(0.03, 0.0, abs(a.add(at(0.8, 12.9).mul(0.18)))).mul(n).mul(0.7))
+      const maxNearCrack = n.mul(0.7)
+      If(c.lessThan(maxNearCrack), () => {
+        const a3 = at(0.16, 11.9).toVar()
+        If(abs(a3).lessThan(0.23), () => {
+          const c3 = smoothstep(0.03, 0.0, abs(a3.add(at(0.8, 12.9).mul(0.18)))).mul(maxNearCrack).toVar()
+          If(c3.greaterThan(c), () => {
+            c.assign(c3)
+          })
+        })
       })
       g.assign(at(0.9, 1.3).mul(0.035).mul(n))
     })
-    return vec3(c, g, 0)
+    return vec2(c, g)
   })()
-  const cracks = crack(0.009, 3.7, 0.03).max(crack(0.045, 8.3, 0.025).mul(0.8)).max(nearCracksAndGrain.x)
-  const grain = nearCracksAndGrain.y
-  let ice = mix(color(SEA_ICE.old), color(SEA_ICE.floe), smoothstep(0.3, 0.7, floes))
+  const cracks = cracksAndGrain.x
+  const grain = cracksAndGrain.y
+  let ice = mix(color(SEA_ICE.old), color(SEA_ICE.floe), floeMix)
   ice = mix(ice, color(SEA_ICE.scour), scour.mul(0.75))
   ice = mix(ice, color(SEA_ICE.floe).mul(1.06), ridge)
   material.colorNode = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))

@@ -125,31 +125,6 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding)
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
-  // Guard all 5 bedding sin() calls behind bedSeen > 0.001 so distant reef, cobble, and arch pixels skip them.
-  const bedData: N = Fn(() => {
-    const out = vec4(0.5, 0, 0, 0).toVar()
-    const bs = bedSeen.toVar()
-    If(bs.greaterThan(0.001), () => {
-      const hard: N = hardOf(bed)
-      // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
-      // that has healed leaves a soft change of tone and never a stair of pixels.
-      const beside: N = bed.add(through.sub(0.5).sign())
-      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
-      const tone: N = mix(hard, hardOf(beside), into)
-      const cast: N = mix(castOf(bed), castOf(beside), into)
-      // A parting is as open as its own number says, and breaks off where the stone has healed.
-      const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-      const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
-      const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
-      out.assign(vec4(tone, cast, open, nose))
-    })
-    return out
-  })()
-  const tone: N = bedData.x
-  const cast: N = bedData.y
-  const open: N = bedData.z
-  const nose: N = bedData.w
-
   const broad: N = mx_noise_float(q.mul(0.21))
   // Skip sub-pixel high-frequency 3D Simplex noise octaves hierarchically: since resolved(f) is
   // strictly decreasing in frequency (1.7 < 3.1 < 6.5 < 21), a pixel past the lump cutoff skips
@@ -178,7 +153,32 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const pit: N = fineNoise.y
   const grit: N = fineNoise.z
   const sand: N = fineNoise.w
-  const parting: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bedSeen)
+  // Guard all 5 bedding sin() calls and parting smoothsteps behind bedSeen > 0.001 so distant
+  // reef, cobble, arch, and cave pixels skip them (derivatives above run unconditionally).
+  const bedData: N = Fn(() => {
+    const out = vec4(0.5, 0, 0, 0).toVar()
+    const bs = bedSeen.toVar()
+    If(bs.greaterThan(0.001), () => {
+      const hard: N = hardOf(bed)
+      // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
+      // that has healed leaves a soft change of tone and never a stair of pixels.
+      const beside: N = bed.add(through.sub(0.5).sign())
+      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
+      const tone: N = mix(hard, hardOf(beside), into)
+      const cast: N = mix(castOf(bed), castOf(beside), into)
+      // A parting is as open as its own number says, and breaks off where the stone has healed.
+      const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+      const part: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bs)
+      const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
+      const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
+      out.assign(vec4(tone, cast, part, nose))
+    })
+    return out
+  })()
+  const tone: N = bedData.x
+  const cast: N = bedData.y
+  const parting: N = bedData.z
+  const nose: N = bedData.w
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
@@ -193,7 +193,9 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     return out
   })()
   const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25)))
-  const silt: N = smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare)
+  const silt: N = siltShare > 0
+    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare)
+    : float(0)
 
   const shade: N = float(1).add(tone.sub(0.5).mul(0.42).mul(bedSeen)).add(laminae.mul(0.04)).add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
     // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
@@ -378,8 +380,18 @@ export class BenthicReef implements System {
     this.rockMaterial.normalNode = stone.normal()
     // A crystal's host rock and a chimney's crust are the same stone, by the share each vertex
     // says is bare (`Ring.gloss`); quartz and the open throat keep their polish.
+    // Skip mottle's two 3D Simplex noise calls on bare host rock (`bare >= 0.999`) while keeping
+    // `stone.gain` unconditional so stoneLook's screen derivatives stay in uniform control flow.
     const bare = surf.y
-    this.mineralMaterial.colorNode = mix(vec3(mottle), stone.gain, bare)
+    this.mineralMaterial.colorNode = Fn(() => {
+      const b = bare.toVar()
+      const gain = stone.gain.toVar()
+      const out = vec3(gain).toVar()
+      If(b.lessThan(0.999), () => {
+        out.assign(mix(vec3(mottle), gain, b))
+      })
+      return out
+    })()
     this.mineralMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
     this.mineralMaterial.normalNode = stone.normal(bare)
 

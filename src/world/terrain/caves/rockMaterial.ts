@@ -29,10 +29,12 @@ export interface CaveRock {
 export function createCaveRock(look: TerrainMaterial): CaveRock {
   const lavaGlow = uniform(1), clock = uniform(0)
   const p = positionWorld
-  const skin = attribute<'float'>('cavernSkin', 'float')
-  const light = attribute<'float'>('cavernLight', 'float')
-  const glow = attribute<'float'>('cavernGlow', 'float')
-  const volcanic = attribute<'float'>('volcanic', 'float')
+  // Pack skin, light, glow, and volcanic into one vec4 attribute to save 3 vertex inputs and 3 varyings.
+  const cavernData = attribute('cavernData', 'vec4')
+  const skin = cavernData.x
+  const light = cavernData.y
+  const glow = cavernData.z
+  const volcanic = cavernData.w
   // The reef's stone at the size of a cave wall. Relief and bedding fade out toward the join,
   // where the rock becomes the hill and takes the ground's own colour.
   const stone = stoneLook(p, { scale: 0.45, relief: 1.25, silt: 0.15 })
@@ -82,12 +84,18 @@ export function caveRockGeometry(name: string, a: {
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
+  const count = a.skin.length
+  const cavernData = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    const o = i * 4
+    cavernData[o] = a.skin[i]
+    cavernData[o + 1] = a.light[i]
+    cavernData[o + 2] = a.glow[i]
+    cavernData[o + 3] = a.volcanic[i]
+  }
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
-  g.setAttribute('volcanic', new THREE.BufferAttribute(a.volcanic, 1))
-  g.setAttribute('cavernSkin', new THREE.BufferAttribute(a.skin, 1))
-  g.setAttribute('cavernLight', new THREE.BufferAttribute(a.light, 1))
-  g.setAttribute('cavernGlow', new THREE.BufferAttribute(a.glow, 1))
+  g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
   g.setIndex(new THREE.BufferAttribute(a.indices, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()

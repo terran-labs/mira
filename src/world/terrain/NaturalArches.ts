@@ -79,9 +79,7 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
   for (let i = 0; i <= SEG_U; i++) centers.push(centerAt(i / SEG_U))
 
   const pos: number[] = []
-  const aoArr: number[] = []
-  const volArr: number[] = []
-  const iceArr: number[] = []
+  const archData: number[] = []
   const indices: number[] = []
   const tangent = new THREE.Vector3()
   const sideB = new THREE.Vector3(0, 0, 1)
@@ -138,9 +136,7 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
       ] ?? centerSample
 
       pos.push(vx, vy, vz)
-      aoArr.push(ao)
-      volArr.push(localVol)
-      iceArr.push(a.ice ? 1 : 0)
+      archData.push(ao, localVol, a.ice ? 1 : 0)
     }
   }
 
@@ -157,11 +153,10 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
   }
 
   // Indexed, so every vertex takes the mean of the faces round it: a smooth eroded skin.
+  // Pack ao, volcanic, and iceLook into one vec3 attribute to save 2 vertex inputs and 2 varyings.
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('archAO', new THREE.Float32BufferAttribute(aoArr, 1))
-  g.setAttribute('volcanic', new THREE.Float32BufferAttribute(volArr, 1))
-  g.setAttribute('iceLook', new THREE.Float32BufferAttribute(iceArr, 1))
+  g.setAttribute('archData', new THREE.Float32BufferAttribute(archData, 3))
   g.setIndex(indices)
   g.name = 'natural-arch-mesh'
   g.computeVertexNormals()
@@ -192,9 +187,10 @@ export class NaturalArches implements System {
     // Bedding, grain, crevices and relief from the reef's stone, at the size of an arch. Ice
     // keeps a third of the relief: glacier ice is scalloped, not bedded and pitted.
     const stone = stoneLook(p, { scale: 0.6, relief: 1.3, silt: 0.35 })
-    const ao = attribute<'float'>('archAO', 'float')
-    const volcanic = attribute<'float'>('volcanic', 'float')
-    const iceLook = attribute<'float'>('iceLook', 'float')
+    const archData = attribute('archData', 'vec3')
+    const ao = archData.x
+    const volcanic = archData.y
+    const iceLook = archData.z
 
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
     const rocky = float(1).sub(iceLook.mul(0.67))
