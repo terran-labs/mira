@@ -194,26 +194,27 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
 }
 
 /** The low sun grade, as skyMath.gradeGlow: a shoulder on the glow and a warm lean. */
-function lowSunGraded(base: N, grade: N, glowTint: N): N {
-  const compute = Fn(([b, g, tint]: [N, N, N]) => {
-    const out = vec3(b).toVar()
-    // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
-    If(g.greaterThan(0.001), () => {
-      const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9).toVar() as N
-      const lumRatio = lum.mul(1 / GLOW_KNEE).toVar()
-      const above = max(lumRatio, 1.0)
-      const gradedLum = float(GLOW_KNEE).mul(min(lumRatio, 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
-      const hi = max(b.x, max(b.y, b.z)).toVar(), lo = min(b.x, min(b.y, b.z))
-      const invHi = float(1.0).div(max(hi, 1e-9)).toVar()
-      const sat = hi.sub(lo).mul(invHi)
-      // skyMath.coolness: only cold hues (green or blue over red) take the saturation lean.
-      const cool = smoothstep(0.0, 0.25, max(b.y, b.z).sub(b.x).mul(invHi))
-      const lean = min(g.mul(1.5), 1.0).mul(max(float(GLOW_DESAT).mul(smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, lum)), smoothstep(0.15, 0.6, sat).mul(SAT_LEAN).mul(cool)))
-      out.assign(mix(b.mul(float(1.0).div(lum)), tint, lean).mul(gradedLum))
-    })
-    return out
+const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
+  const out = vec3(b).toVar()
+  // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
+  If(g.greaterThan(0.001), () => {
+    const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9).toVar() as N
+    const lumRatio = lum.mul(1 / GLOW_KNEE).toVar()
+    const above = max(lumRatio, 1.0)
+    const gradedLum = float(GLOW_KNEE).mul(min(lumRatio, 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
+    const hi = max(b.x, max(b.y, b.z)).toVar(), lo = min(b.x, min(b.y, b.z))
+    const invHi = float(1.0).div(max(hi, 1e-9)).toVar()
+    const sat = hi.sub(lo).mul(invHi)
+    // skyMath.coolness: only cold hues (green or blue over red) take the saturation lean.
+    const cool = smoothstep(0.0, 0.25, max(b.y, b.z).sub(b.x).mul(invHi))
+    const lean = min(g.mul(1.5), 1.0).mul(max(float(GLOW_DESAT).mul(smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, lum)), smoothstep(0.15, 0.6, sat).mul(SAT_LEAN).mul(cool)))
+    out.assign(mix(b.mul(float(1.0).div(lum)), tint, lean).mul(gradedLum))
   })
-  return compute(base, grade, glowTint)
+  return out
+})
+
+function lowSunGraded(base: N, grade: N, glowTint: N): N {
+  return lowSunGradedFn(base, grade, glowTint)
 }
 
 /**
@@ -567,7 +568,8 @@ export class AlienSkyMesh extends Mesh {
           const scattered = rayPow.mul(atmoU.light.x).mul(warm).toVar() as N
           // Deep air glows pale: the light scattered more than once that single scattering leaves out.
           const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column).toVar()
-          const lit = mix(scattered, vec3(dot(scattered, vec3(0.2126, 0.7152, 0.0722))), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
+          const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722)).toVar()
+          const lit = mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
           const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
           graded.assign(lowSunGraded(base, grade, this.glowTint as N))
           Fex.assign(ray.through)
