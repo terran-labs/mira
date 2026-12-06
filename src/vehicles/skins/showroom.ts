@@ -284,7 +284,14 @@ const paintOf = new WeakMap<T.Object3D, Paint>()
  */
 const paintOfGeometry = new WeakMap<object, Paint>()
 let warnedUnpainted = false
+let lastPaintObject: T.Object3D | null = null
+let lastPaintValue: Paint | undefined = undefined
+function setPaintOf(object: T.Object3D, paint: Paint): void {
+  paintOf.set(object, paint)
+  if (lastPaintObject === object) lastPaintValue = paint
+}
 function paintFor(object: T.Object3D): Paint | undefined {
+  if (object === lastPaintObject) return lastPaintValue
   let paint = paintOf.get(object)
   if (!paint) { const geometry = (object as Partial<T.Mesh>).geometry; paint = geometry ? paintOfGeometry.get(geometry) : undefined; if (paint) paintOf.set(object, paint) }
   // No game path reaches this: a mesh that applyShowroom never saw, drawing a shared material,
@@ -293,6 +300,8 @@ function paintFor(object: T.Object3D): Paint | undefined {
     warnedUnpainted = true
     console.warn(`Showroom: mesh "${object.name}" draws a shared vehicle material but was never registered by applyShowroom; it shows the colours of the vehicle that built the material.`)
   }
+  lastPaintObject = object
+  lastPaintValue = paint
   return paint
 }
 /** A colour read from the mesh being drawn, or `fallback` (a copy) for a mesh with no paint of its own. */
@@ -555,7 +564,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   const hasScale = roles.some(r => LOOK[r].cell > 0)
   const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)).toVar() : null
-  let color: N = vec3(0), emission: N = vec3(0), baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
+  let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
   let lit: N = float(1)
@@ -575,7 +584,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     const own_colour: N = perObject(source.color, paint => paint.sources[i]?.color)
     color = color.add((role === 'paint' && source.userData.accentMask === true && accent
       ? mix(own_colour, perObject(accent, paint => paint.accent), clamp(attribute<'float'>('accentMask', 'float'), 0, 1)) : own_colour).mul(mask))
-    emission = emission.add(perObject(source.emissive, paint => paint.sources[i]?.emissive).mul(source.emissiveIntensity).mul(mask))
+    if (source.emissiveIntensity !== 0) {
+      hasEmission = true
+      emission = emission.add(perObject(source.emissive, paint => paint.sources[i]?.emissive).mul(source.emissiveIntensity).mul(mask))
+    }
     baseRoughness = baseRoughness.add(mask.mul(own ? source.roughness : look.roughness))
     metalness = metalness.add(mask.mul(own ? source.metalness : look.metalness))
     coat = coat.add(mask.mul(own ? authoredCoat : look.coat))
@@ -623,7 +635,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     color = vCF.xyz
     flake = vCF.w
     flip = flake
-    emission = emission.toVarying('vShowEmit')
+    if (hasEmission) emission = emission.toVarying('vShowEmit')
     const vMat: N = vec4(baseRoughness, metalness, coat, coatRoughness).toVarying('vShowMat')
     roughness = roughnessAdd ? vMat.x.add(roughnessAdd) : vMat.x
     metalness = vMat.y
@@ -858,16 +870,19 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
   if (!(source instanceof T.MeshStandardNodeMaterial)) throw new TypeError('Expected packed surface material')
   const material = source.clone()
   const id = attribute<'float'>('surfaceId', 'float').round()
-  let color: N = vec3(0), emission: N = vec3(0), roughness: N = float(0), metalness: N = float(0)
+  let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, roughness: N = float(0), metalness: N = float(0)
   surfaces.forEach((surface, i) => {
     const mask = id.equal(i).select(1, 0)
     color = color.add(perObject(surface.color, paint => paint.sources[i]?.color).mul(mask))
-    emission = emission.add(perObject(surface.emissive, paint => paint.sources[i]?.emissive).mul(surface.emissiveIntensity).mul(mask))
+    if (surface.emissiveIntensity !== 0) {
+      hasEmission = true
+      emission = emission.add(perObject(surface.emissive, paint => paint.sources[i]?.emissive).mul(surface.emissiveIntensity).mul(mask))
+    }
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   })
   const vColor: N = color.toVarying('vPlainColor')
-  const vEmit: N = emission.toVarying('vPlainEmit')
+  const vEmit: N = hasEmission ? emission.toVarying('vPlainEmit') : emission
   const vRM: N = vec2(roughness, metalness).toVarying('vPlainRM')
   material.colorNode = vColor
   material.emissiveNode = stator ? vEmit.add(stator.glow) : vEmit
@@ -922,7 +937,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   for (let o: T.Object3D | null = root; o; o = o.parent) { const c = o.userData.vehicleColors as { accent?: T.Color } | undefined; if (c?.accent) { accent = c.accent; break } }
   // Lava glow coats a vehicle that can be heated; a model with no vehicle (a viewer) is left plain.
   const heated = Boolean(heatOwner(root))
-  for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent }; paintOf.set(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
+  for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
   // Read before anything is decorated: tier 0 decoration wraps these nodes in place.
   const authored = new Map<T.Material, N | null>()
   for (const e of entries) authored.set(e.source, (e.source as unknown as T.MeshStandardNodeMaterial).emissiveNode ?? null)
@@ -1062,7 +1077,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           if (seen.has(pair)) continue
           seen.add(pair)
           const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) paintOf.set(proxy, paint)
+          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
           proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
           // Only frames that really draw count: the world is not rendered behind the lobby.
           proxy.onBeforeRender = () => { job.drawn = true }
@@ -1166,7 +1181,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           if (seen.has(pair)) continue
           seen.add(pair)
           const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) paintOf.set(proxy, paint)
+          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
           proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
           made.push(proxy)
         }
