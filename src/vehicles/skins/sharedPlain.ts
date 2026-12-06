@@ -24,6 +24,16 @@ interface PackedGraph {
 const packedSources = new WeakMap<T.Object3D, readonly Standard[]>()
 const packedGraphs = new Map<string, PackedGraph>()
 let plainEmission: Emission | undefined
+// 1-entry hot cache: Three.js runs all 3*N uniform onObjectUpdate callbacks back-to-back for the same mesh.
+let cachedPackedObj: T.Object3D | null = null
+let cachedPackedList: readonly Standard[] | undefined
+function getPackedSources(object: T.Object3D | null | undefined): readonly Standard[] | undefined {
+  if (!object) return undefined
+  if (object === cachedPackedObj) return cachedPackedList
+  cachedPackedObj = object
+  cachedPackedList = packedSources.get(object)
+  return cachedPackedList
+}
 
 function packedGraph(sources: readonly Standard[]): PackedGraph {
   const key = sources.map(source => `${source.roughness}/${source.metalness}`).join(',')
@@ -35,7 +45,7 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
   let roughnessNode: Node<'float'> = float(0), metalnessNode: Node<'float'> = float(0)
   for (const [i, source] of sources.entries()) {
     const mask = idx.equal(i).select(1, 0).toVar()
-    const own = (object: T.Object3D | null | undefined) => object ? packedSources.get(object)?.[i] : undefined
+    const own = (object: T.Object3D | null | undefined) => getPackedSources(object)?.[i]
     const fallbackColor = source.color.clone(), fallbackEmission = source.emissive.clone()
     const fallbackIntensity = source.emissiveIntensity
     const color = uniform(fallbackColor).onObjectUpdate(({ object }) => own(object)?.color ?? fallbackColor)
@@ -76,6 +86,7 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
       const surfaces = mergedSurfaces.get(source)
       if (source instanceof T.MeshStandardNodeMaterial && surfaces) {
         packedSources.set(object, surfaces)
+        if (object === cachedPackedObj) cachedPackedList = surfaces
         const graph = packedGraph(surfaces)
         source.colorNode = graph.colorNode
         source.roughnessNode = graph.roughnessNode
