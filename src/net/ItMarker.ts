@@ -166,6 +166,20 @@ export class ItMarker implements System {
   /** How much of the beam shows: none while your own gem is under the middle of the view (beamShows). */
   private readonly beam: ReturnType<typeof buildItMarkerMaterial>['beam']
   private readonly probe = new THREE.Vector3()
+  private readonly probeOut: [number, number] = [0, 0]
+  private probePosX = 0
+  private probePosY = 0
+  private probePosZ = 0
+  private probeAspectHalf = 0.5
+  private readonly ownProbe = (l: number): [number, number] | null => {
+    const camera = this.game.camera
+    const q = this.probe.set(this.probePosX, this.probePosY + l, this.probePosZ).applyMatrix4(camera.matrixWorldInverse)
+    if (q.z > -0.05) return null
+    q.applyMatrix4(camera.projectionMatrix)
+    this.probeOut[0] = q.x * this.probeAspectHalf
+    this.probeOut[1] = q.y * 0.5
+    return this.probeOut
+  }
   /** Your own marker last frame (stepOwnMarker); null when not shown. */
   private own: OwnMarker | null = null
   readonly mesh: THREE.Mesh
@@ -209,13 +223,10 @@ export class ItMarker implements System {
       // view, where you aim (clearOfCentre). Measured on this frame's camera.
       camera.updateMatrixWorld()
       const el = this.game.renderer.domElement
-      const p = v.object.position, h = Math.max(1, el.height || el.clientHeight), w = Math.max(1, el.width || el.clientWidth)
-      const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, l => {
-        const q = this.probe.set(p.x, p.y + l, p.z).applyMatrix4(camera.matrixWorldInverse)
-        if (q.z > -0.05) return null
-        q.applyMatrix4(camera.projectionMatrix)
-        return [q.x * w / (2 * h), q.y / 2]
-      }, dt)
+      const h = Math.max(1, el.height || el.clientHeight), w = Math.max(1, el.width || el.clientWidth)
+      this.probePosX = p.x; this.probePosY = p.y; this.probePosZ = p.z
+      this.probeAspectHalf = w / (2 * h)
+      const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, this.ownProbe, dt)
       lift = clear.lift; opacity = clear.opacity; beam = clear.beam
     } else this.own = null
     this.fade.value = opacity; this.beam.value = beam
