@@ -19,10 +19,13 @@ export class RaceHud {
   private role: Readonly<RaceRole> = { id: 0, host: false, connected: false }
   private roomNow = () => 0
   private collapsed = false
+  private lastCollapsed: boolean | null = null
   private wasHidden = true
   private hasRaceClass = false
   private lastCaptured = false
   private lastArrowDeg = NaN
+  private lastDetailRole = ''
+  private lastDetailDist = -1
   private readonly status = document.createElement('strong')
   private readonly destination = document.createElement('span')
   private readonly detail = document.createElement('span')
@@ -62,9 +65,12 @@ export class RaceHud {
     text(this.status, view.status)
     text(this.destination, this.snapshot.destination.label)
     hide(this.leave, this.collapsed || !view.leave); hide(this.cancel, this.collapsed || !view.cancel)
-    text(this.hide, this.collapsed ? 'Show race' : 'Hide')
-    attribute(this.hide, 'aria-expanded', String(!this.collapsed))
-    this.element.classList.toggle('is-collapsed', this.collapsed)
+    if (this.lastCollapsed !== this.collapsed) {
+      this.lastCollapsed = this.collapsed
+      text(this.hide, this.collapsed ? 'Show race' : 'Hide')
+      attribute(this.hide, 'aria-expanded', this.collapsed ? 'false' : 'true')
+      this.element.classList.toggle('is-collapsed', this.collapsed)
+    }
   }
   update(visible: boolean, captured: boolean, self?: RacePosition, size = 0): void {
     // Written only on a change: Chrome counts a same-value write as an attribute change, and the
@@ -106,7 +112,12 @@ export class RaceHud {
     } else {
       this.lastArrowDeg = NaN
     }
-    text(this.detail, `${view.role}${direction ? ` · ${distanceText(direction.metres)}` : ''}`)
+    const distKey = direction ? Math.round(direction.metres * 10) : -1
+    if (view.role !== this.lastDetailRole || distKey !== this.lastDetailDist) {
+      this.lastDetailRole = view.role
+      this.lastDetailDist = distKey
+      text(this.detail, direction ? `${view.role} · ${distanceText(direction.metres)}` : view.role)
+    }
   }
   dispose(): void { this.abort.abort(); this.parent.classList.remove('has-landmark-race'); this.element.remove() }
 }
