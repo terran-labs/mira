@@ -24,8 +24,8 @@ it.each([false, true])('replicates actual hovercraft mode independently of the p
     let time = 0
     const net = Object.assign(Object.create(NetClient.prototype), {
       ctx: { player: vehicle }, clock: { now: () => time }, canonical: (p: number[]) => p,
-      connected: true, botKinds: new Map(), stats: {}, send: () => {},
-      conn: { send: (bytes: Uint8Array) => {
+      welcomed: true, botKinds: new Map(), stats: {}, send: () => {},
+      conn: { state: 'open', send: (bytes: Uint8Array) => {
         expect(bytes).toHaveLength(STATE_BYTES)
         const state = decodeState(bytes)!
         expect(state.bot).toBe(bot)
