@@ -36,21 +36,25 @@ function getPackedSources(object: T.Object3D | null | undefined): readonly Stand
 }
 
 function packedGraph(sources: readonly Standard[]): PackedGraph {
-  const key = sources.map(source => `${source.roughness}/${source.metalness}`).join(',')
+  let key = ''
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i]
+    key += i === 0 ? `${s.roughness}/${s.metalness}` : `,${s.roughness}/${s.metalness}`
+  }
   const cached = packedGraphs.get(key)
   if (cached) return cached
 
   const idx = attribute('surfaceId', 'float').round().toVar()
   let colorNode: Node<'vec3'> = vec3(0), emissiveNode: Node<'vec3'> = vec3(0)
   let roughnessNode: Node<'float'> = float(0), metalnessNode: Node<'float'> = float(0)
-  for (const [i, source] of sources.entries()) {
+  for (let i = 0; i < sources.length; i++) {
+    const source = sources[i]
     const mask = idx.equal(i).select(1, 0).toVar()
-    const own = (object: T.Object3D | null | undefined) => getPackedSources(object)?.[i]
     const fallbackColor = source.color.clone(), fallbackEmission = source.emissive.clone()
     const fallbackIntensity = source.emissiveIntensity
-    const color = uniform(fallbackColor).onObjectUpdate(({ object }) => own(object)?.color ?? fallbackColor)
-    const emissive = uniform(fallbackEmission).onObjectUpdate(({ object }) => own(object)?.emissive ?? fallbackEmission)
-    const intensity = uniform(fallbackIntensity).onObjectUpdate(({ object }) => own(object)?.emissiveIntensity ?? fallbackIntensity)
+    const color = uniform(fallbackColor).onObjectUpdate(({ object }) => getPackedSources(object)?.[i]?.color ?? fallbackColor)
+    const emissive = uniform(fallbackEmission).onObjectUpdate(({ object }) => getPackedSources(object)?.[i]?.emissive ?? fallbackEmission)
+    const intensity = uniform(fallbackIntensity).onObjectUpdate(({ object }) => getPackedSources(object)?.[i]?.emissiveIntensity ?? fallbackIntensity)
     colorNode = colorNode.add(color.mul(mask))
     emissiveNode = emissiveNode.add(emissive.mul(intensity).mul(mask))
     roughnessNode = roughnessNode.add(mask.mul(source.roughness))
