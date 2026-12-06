@@ -103,6 +103,7 @@ import { ChatRow } from './ChatRow'
 import { bootLoading } from './LoadingScreen'
 import { tapToBegin } from './TapToBegin'
 import { fillHelpLine, renderHelp, touchHelp } from './VehicleHelp'
+import { PilotingHints } from './PilotingHints'
 import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
@@ -3359,6 +3360,7 @@ export class Shell implements System {
   private readonly gearSelector: GearSelector
   private readonly accessories: AccessoryControls
   private readonly help: ContextHelp
+  private readonly pilotingHints = new PilotingHints()
   /** Touch: the jet's first-use list of thumb buttons, once per device. */
   private readonly jetIntro = new FirstUse()
   /** What floats a sunk vehicle out (PlayHints.sunk); set every frame by the bridge. */
@@ -3425,7 +3427,13 @@ export class Shell implements System {
   private hasSeveralGear = false
   /** The vehicle being driven, read by the accessory controls each frame. */
   setDrivenVehicle(vehicle: Vehicle | null): void { this.drivenVehicle = vehicle }
-  setVehicleKind(kind: VehicleKind): void { this.activeVehicleKind = kind; this.touch.setVehicleKind(kind); if (this.started) this.showHelp(false) }
+  setVehicleKind(kind: VehicleKind): void {
+    this.pilotingHints.reset()
+    this.helpStateCache.init = false
+    this.activeVehicleKind = kind
+    this.touch.setVehicleKind(kind)
+    if (this.started) this.showHelp(false)
+  }
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
    * short version: it leaves after five seconds or on the first key, click or touch, but stays
@@ -3625,6 +3633,8 @@ export class Shell implements System {
     nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
     subMode: null,
   }
+  private learnedCount = 0
+  private wasMaterializing = false
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private hoverSubMode: 'dive' | 'sub' | null = null
   private updateContextHelp(dt: number, knownNow?: number): void {
@@ -3643,13 +3653,21 @@ export class Shell implements System {
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
     const subMode = this.hoverSubMode
+    const materializing = vehicle?.object.userData.materializing === true
+    if (materializing && !this.wasMaterializing) this.pilotingHints.reset()
+    this.wasMaterializing = materializing
+    if (on && !this.transitioning && !zorbed && !vehicle.object.userData.autopilot &&
+        !materializing && !this.game.input.suspended && !this.game.input.typing) {
+      this.pilotingHints.observe(vehicle.kind, vehicle.input, vehicle.throttleLatchState, subMode === 'sub')
+    } else this.pilotingHints.suspend()
+    const performed = this.pilotingHints.performed
     const sunk = subMode === 'sub' ? null : this.sunk
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
     const c = this.helpStateCache
     if (
-      !c.init || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
+      !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
       c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
@@ -3657,7 +3675,8 @@ export class Shell implements System {
       c.flight = flight; c.nearPad = nearPad; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
       c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode
-      this.cachedHelpEntries = helpEntries(c)
+      this.learnedCount = performed.size
+      this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
     this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
   }
