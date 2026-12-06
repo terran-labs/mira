@@ -21,6 +21,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
 import { alpineRoadLook } from '../../../shared/previewParams'
+import { daylightAt } from '../sky/terminatorNodes'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -1228,7 +1229,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
-    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(sunDaylight)).mul(0.22))
+    // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
+    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
 
   const spark = Fn(() => {
     const s = float(0).toVar()

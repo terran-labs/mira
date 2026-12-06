@@ -122,6 +122,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.gi` | 0 | 0 | 0 | 0 | 0 | default |
 <!-- /generated:presets -->
 
+Round-planet day and night (beta preview `sky.orbitalTerminator`, issue #358, 5 December 2026) adds no draw, pass, material or texture, and switching it in play builds no shader: every part of it sits behind one uniform test in shaders that are built either way (`src/world/sky/terminatorNodes.ts`). Off, each lit fragment pays that test in the sun light, the sky light, the shadow lookup and the fog. On, each lit fragment works out its place on the planet (a sine, a cosine and an inverse square root) three times, once each for the sun's direction, its colour and the sky light, and the fog once more; the sky's march reads a channel of the table it already samples; a cloud ray works out its light once; and the sun's look costs three noise lookups on sky pixels within a right angle of the sun. Its frame cost has not been measured on the reference phone or on desktop: measure it with `tools/device-bench.mjs` and `tools/quality-frame-cost.mjs` before it leaves preview.
+
 The ionosphere aurora (`sky.ionoLayers`, beta preview `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
 The surfacing preview draws its beads from Medium upward, using the waterline sheet for the

@@ -45,6 +45,7 @@ import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
 import { useWaterLighting } from './headlightGlint'
+import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
@@ -1062,7 +1063,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const foamMask = float(1).sub(foam.mul(0.85)).max(0)
           const depthMask = mode === 'sea' ? shoreClear : riverFade
           const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
-          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
+          // No sun path on water that lies in the planet's night (sky.orbitalTerminator): 1 with it off and round the camera.
+          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))))
         })
       })
     })
