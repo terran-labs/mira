@@ -67,7 +67,7 @@ export function logoBox(width: number, height: number, layout: LogoLayout = 'fit
   return { x: (width - w) / 2, y: cy - h / 2, width: w, height: h }
 }
 
-const reducedMotion = (): boolean => { try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false } }
+const _pixelBoxOut: PixelRect = { x: 0, y: 0, width: 0, height: 0 }
 
 export class LogoMark {
   readonly canvas: HTMLCanvasElement
@@ -84,6 +84,8 @@ export class LogoMark {
   private lastNow: number | null = null
   private box: PixelRect | null = null
   private observer: ResizeObserver | null = null
+  private cachedMatchMedia: typeof matchMedia | null = null
+  private reducedMotionQuery: MediaQueryList | null = null
   private disposed = false
 
   /** Mounts on a canvas, or makes one and appends it to an element. */
@@ -112,7 +114,17 @@ export class LogoMark {
   /** True when the logo is being drawn; false means show the SVG wordmark instead. */
   get generated(): boolean { return this.renderer !== null }
   get stats() { return this.renderer?.stats ?? { drawCalls: 0, particles: 0, triangles: 0 } }
-  private get motionless(): boolean { return this.options.still || this.options.fps <= 0 || reducedMotion() }
+  private isReducedMotion(): boolean {
+    try {
+      if (typeof matchMedia !== 'function') return false
+      if (this.cachedMatchMedia !== matchMedia) {
+        this.cachedMatchMedia = matchMedia
+        this.reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)')
+      }
+      return this.reducedMotionQuery?.matches ?? false
+    } catch { return false }
+  }
+  private get motionless(): boolean { return this.options.still || this.options.fps <= 0 || this.isReducedMotion() }
 
   private acquire(): void {
     const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true, depth: false, stencil: false, preserveDrawingBuffer: this.options.preserve, powerPreference: 'low-power' }) as WebGL2RenderingContext | null
@@ -172,17 +184,32 @@ export class LogoMark {
 
   /** The box in drawing-buffer pixels. */
   private pixelBox(): PixelRect {
-    const ratio = this.canvas.width / Math.max(1, this.canvas.clientWidth || this.canvas.width)
-    if (this.box) return { x: this.box.x * ratio, y: this.box.y * ratio, width: this.box.width * ratio, height: this.box.height * ratio }
-    return logoBox(this.canvas.width, this.canvas.height, 'fit')
+    const cw = this.canvas.width, ch = this.canvas.height
+    if (this.box) {
+      const ratio = cw / Math.max(1, this.canvas.clientWidth || cw)
+      _pixelBoxOut.x = this.box.x * ratio
+      _pixelBoxOut.y = this.box.y * ratio
+      _pixelBoxOut.width = this.box.width * ratio
+      _pixelBoxOut.height = this.box.height * ratio
+      return _pixelBoxOut
+    }
+    const w = Math.min(cw * 0.8, ch * 0.42 * ASPECT)
+    const h = w / ASPECT
+    _pixelBoxOut.x = (cw - w) * 0.5
+    _pixelBoxOut.y = (ch - h) * 0.5
+    _pixelBoxOut.width = w
+    _pixelBoxOut.height = h
+    return _pixelBoxOut
   }
-  private draw(seconds = this.motionless ? STILL_SECONDS : this.clock): void {
+  private draw(seconds?: number): void {
     const gl = this.gl, renderer = this.renderer
     if (!gl || !renderer) return
-    if (this.motionless) renderer.skipIntro()
+    const motionless = this.motionless
+    const t = seconds ?? (motionless ? STILL_SECONDS : this.clock)
+    if (motionless) renderer.skipIntro()
     gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true)
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
-    renderer.draw(seconds, this.pixelBox())
+    renderer.draw(t, this.pixelBox())
     this.frames++
   }
   /** Draws one representative settled frame (or the frame at `seconds`) and stops. */
