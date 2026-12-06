@@ -233,17 +233,17 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
     const out = vec4(0, 0, 0, 0).toVar() as N
     If(lens.greaterThan(0.5), () => {
       // turn(unitVec, unitQuat) preserves unit length: skip redundant outer normalize().
-      const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
+      const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)).toVar() as N
       const glass = normalize(normalGeometry) as N
-      const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
-      const back = aim.negate() as N
-      const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))) as N
-      const qx = dot(hit, uBasis) as N, qy = dot(hit, vBasis) as N
+      const inward = refract(view.negate(), glass, float(1 / 1.45)).toVar() as N
+      const back = aim.negate().toVar() as N
+      const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))).toVar() as N
+      const qx = dot(hit, uBasis).toVar() as N, qy = dot(hit, vBasis).toVar() as N
       const r = length(vec2(qx, qy)) as N
       out.assign(vec4(qx, qy, r, max(dot(view, aim), float(0))))
     })
     return out
-  })() as N
+  })().toVar() as N
   const r = lensRay.z as N
   const inCore = float(1).sub(smoothstep(CORE - .03, CORE + .03, r)) as N
   const inBowl = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))) as N
@@ -252,7 +252,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
     const isLit = vHotLight.w.greaterThan(0.001)
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
-      const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))) as N
+      const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))).toVar() as N
       const inB = inBowl.toVar() as N
       const inC = inCore.toVar() as N
       const rest = max(float(1).sub(inB).sub(inC), float(0)) as N
@@ -264,14 +264,14 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
         const flute = sin(atan(qy, qx).mul(FLUTES)) as N
         const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
           .add(tangent.mul(flute.mul(.55).mul(sparkle)))
-          .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
+          .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))).toVar() as N
         innerSum.addAssign(bowlNormal.mul(inB))
         // Skip duplicate view quaternion transform and s^8 spark when headlamps are off.
         If(isLit, () => {
           const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
-          const s1 = abs(dot(bowlNormal, view)) as N
-          const s2 = s1.mul(s1) as N
-          const s4 = s2.mul(s2) as N
+          const s1 = abs(dot(bowlNormal, view)).toVar() as N
+          const s2 = s1.mul(s1).toVar() as N
+          const s4 = s2.mul(s2).toVar() as N
           const spark = s4.mul(s4) as N
           bowlLit.assign(inB.mul(float(.25).add(spark.mul(1.6))))
         })
@@ -290,7 +290,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
         const onAxis = lensRay.w.mul(lensRay.w) as N
         const core = float(0).toVar() as N
         If(r.lessThan(0.9), () => {
-          const rCore = r.mul(1 / .24) as N
+          const rCore = r.mul(1 / .24).toVar() as N
           core.assign(exp(rCore.mul(rCore).negate()).mul(9))
         })
         lit.assign(core.add(bowlLit).mul(mix(float(.3), float(1), onAxis)))
@@ -302,7 +302,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
       })
     })
     return out
-  })() as N
+  })().toVar() as N
   m.normalNode = lensShade.xyz
   // The glass dome over it all.
   m.clearcoatNode = lens
@@ -320,7 +320,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
       out.assign(vec4(interior, rough))
     })
     return out
-  })() as N
+  })().toVar() as N
   m.colorNode = surfaceCR.xyz
   m.metalnessNode = float(1)
   m.roughnessNode = surfaceCR.w
@@ -336,25 +336,25 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
   const depthTex = new GatedViewportDepthTexture()
   // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
   // hotExposure once per vertex, pack into one vec4 varying, and collapse inactive-half quads to zero area.
-  const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
+  const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVar() as N
   const vGlare = vec4((attribute('glareLight', 'vec4') as N).xyz.mul(hotExposureNode()).mul(sideVert), sideVert)
     .toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
   m.positionNode = positionGeometry.mul(sideVert.greaterThan(0.001).select(float(1), float(0)))
   m.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
-    const r2 = dot(p, p) as N
+    const r2 = dot(p, p).toVar() as N
     // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
     If(r2.lessThan(1).and(vGlare.w.greaterThan(0.001)), () => {
       const core = exp(r2.mul(-60)) as N
       const halo = exp(r2.mul(-7)).mul(.16) as N
       // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
       const streak = float(0).toVar() as N
-      const py2 = p.y.mul(p.y) as N
+      const py2 = p.y.mul(p.y).toVar() as N
       If(py2.lessThan(0.01), () => {
         streak.addAssign(exp(py2.mul(-1400).sub(abs(p.x).mul(4.5))).mul(.3))
       })
-      const px2 = p.x.mul(p.x) as N
+      const px2 = p.x.mul(p.x).toVar() as N
       If(px2.lessThan(0.01), () => {
         streak.addAssign(exp(px2.mul(-1400).sub(abs(p.y).mul(7))).mul(.1))
       })
