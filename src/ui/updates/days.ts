@@ -39,9 +39,14 @@ export interface Release {
  * The channel a page is served on, from its hostname alone. Copied from feat/beta-channel
  * (shared/channel.ts, channelOf), which is not on main yet: when it lands, import it from there.
  */
+const TRAILING_DOT_RE = /\.$/
+const BAD_URL_RE = /[\s"'<>]/
+const RELEASE_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/
+const OLDER_PATH_RE = /^\/[a-z0-9][a-z0-9._/-]*\.json$/i
+
 export type Channel = 'beta' | 'production'
 export function channelOf(hostname: string): Channel {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, '')
+  const host = hostname.trim().toLowerCase().replace(TRAILING_DOT_RE, '')
   return host.startsWith('beta.') || host.endsWith('.workers.dev') ? 'beta' : 'production'
 }
 
@@ -56,7 +61,7 @@ export const releaseHref = (version: string): string => `${RELEASES_URL}/tag/v${
  */
 export function betaHref(version: string, url?: string): string {
   const bare = bareVersion(version) ?? version
-  if (url && url.startsWith(`${REPO_URL}/`) && url.includes(`v${bare}`) && !/[\s"'<>]/.test(url)) return url
+  if (url && url.startsWith(`${REPO_URL}/`) && url.includes(`v${bare}`) && !BAD_URL_RE.test(url)) return url
   return `${REPO_URL}/blob/main/release-notes/releases/v${bare}.md`
 }
 const COMMIT = /^[0-9a-f]{7,40}$/i
@@ -115,9 +120,13 @@ export function parseFeed(body: unknown, hostname = ''): Release[] {
   if (!Array.isArray(list)) return []
   const build = bareVersion(feed.build), host = channelOf(hostname)
   const seen = new Set<string>()
-  return list.map(r => parseRelease(r, false, build, host))
-    .filter((r): r is Release => r !== null && !seen.has(r.version) && (seen.add(r.version), true))
-    .sort((a, b) => compareVersions(b.version, a.version))
+  const out: Release[] = []
+  for (let i = 0; i < list.length; i++) {
+    const r = parseRelease(list[i], false, build, host)
+    if (r !== null && !seen.has(r.version)) { seen.add(r.version); out.push(r) }
+  }
+  out.sort((a, b) => compareVersions(b.version, a.version))
+  return out
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -134,7 +143,7 @@ export function versionDay(version: string): { year: number; month: number; day:
 
 /** The feed's Pacific clock text, "2026-11-25 13:27 PST", to "1:27pm"; prefixed with the date when it is not `dayKey`. */
 export function releaseTime(date: string, dayKey?: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/.exec(date)
+  const m = RELEASE_DATE_RE.exec(date)
   if (!m) return date
   const time = m[4] === undefined ? '' : `${Number(m[4]) % 12 || 12}:${m[5]}${Number(m[4]) < 12 ? 'am' : 'pm'}`
   // A beta promoted on a later day keeps its version's day; say when it actually went out.
@@ -178,7 +187,15 @@ export const EMPTY_LINE = 'No release notes yet.'
 
 /** Each distinct player-facing headline appears once in the daily overview. */
 export function daySummary(releases: readonly Release[]): string {
-  return [...new Set(releases.map(r => r.summary).filter(Boolean))].join(' · ')
+  const seen = new Set<string>()
+  let out = ''
+  for (let i = 0; i < releases.length; i++) {
+    const s = releases[i].summary
+    if (!s || seen.has(s)) continue
+    seen.add(s)
+    out = out ? `${out} · ${s}` : s
+  }
+  return out
 }
 
 function entry(release: Release, dayKey: string, running: string | null, open: boolean): ReleaseEntry {
@@ -239,7 +256,7 @@ export function planUpdates(releases: readonly Release[], running: string | null
  */
 export function olderUrl(body: unknown): string | null {
   const value = typeof body === 'object' && body !== null ? (body as { older?: unknown }).older : undefined
-  return typeof value === 'string' && /^\/[a-z0-9][a-z0-9._/-]*\.json$/i.test(value) && !value.includes('..') ? value : null
+  return typeof value === 'string' && OLDER_PATH_RE.test(value) && !value.includes('..') ? value : null
 }
 
 /** How many more days each press of Show more reveals. */
@@ -260,6 +277,7 @@ export function completeDays(days: readonly DayEntry[], more: boolean): DayEntry
  */
 export class DayPager {
   private releases: Release[]
+  private cachedDays: DayEntry[] | null = null
   /** The older history file still to fetch, or null once fetched (or when there is none). */
   older: string | null
   shown: number
@@ -268,12 +286,15 @@ export class DayPager {
     this.shown = this.days().length
   }
   /** Every day that may be shown now, newest first (complete days only while more history waits). */
-  days(): DayEntry[] { return completeDays(planUpdates(this.releases, this.running).days, this.older !== null) }
+  days(): DayEntry[] {
+    if (!this.cachedDays) this.cachedDays = completeDays(planUpdates(this.releases, this.running).days, this.older !== null)
+    return this.cachedDays
+  }
   /** The next press needs the older file first. */
   get needsOlder(): boolean { return this.shown >= this.days().length && this.older !== null }
   /** The older releases arrived: merge them; the file is not fetched again. */
   addOlder(past: readonly Release[]): void {
-    this.releases = parseFeed({ releases: [...this.releases, ...past] }); this.older = null
+    this.releases = parseFeed({ releases: [...this.releases, ...past] }); this.older = null; this.cachedDays = null
   }
   /** The next DAY_STEP days, closed, and marks them shown. */
   next(): DayEntry[] {
