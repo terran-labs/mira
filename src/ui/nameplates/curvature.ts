@@ -11,9 +11,10 @@ export function bendPoint(point: Point, bend: Vector3, out: Vector3): Vector3 {
 }
 /** Inverse on the visible sphere branch. The collapsed far pole has no unique inverse. */
 export function unbendPoint(point: Point, bend: Vector3, out: Point): boolean {
-  if (!(bend.z > 0)) { Object.assign(out, point); return true }
+  if (!(bend.z > 0)) { out.x = point.x; out.y = point.y; out.z = point.z; return true }
   const R = 1 / bend.z, x = point.x - bend.x, z = point.z - bend.y, y = point.y + R
-  const along = Math.hypot(x, z), radial = Math.hypot(along, y)
+  const alongSq = x * x + z * z
+  const along = Math.sqrt(alongSq), radial = Math.sqrt(alongSq + y * y)
   if (radial < 1e-7 || along < 1e-7 && y < 0) return false
   const angle = Math.atan2(along, y)
   if (angle >= Math.PI - 1e-6) return false
@@ -31,8 +32,8 @@ export class CurvedProjection {
   project(point: Point, bend: Vector3, camera: PerspectiveCamera, width: number, height: number, out: Point): Point {
     bendPoint(point, bend, this.point)
     this.view.copy(this.point).applyMatrix4(camera.matrixWorldInverse)
-    this.projected.copy(this.point).project(camera)
-    out.x = (this.projected.x + 1) * width / 2; out.y = (1 - this.projected.y) * height / 2; out.z = -this.view.z
+    this.projected.copy(this.view).applyMatrix4(camera.projectionMatrix)
+    out.x = (this.projected.x + 1) * (width * 0.5); out.y = (1 - this.projected.y) * (height * 0.5); out.z = -this.view.z
     return out
   }
 }
@@ -55,9 +56,9 @@ export function curvedTerrainOccluded(from: Point, to: Point, bend: Vector3, siz
   const trace = (a: Point, b: Point, fa: Point, fb: Point, level: number): boolean => {
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }, fm = { x: 0, y: 0, z: 0 }
     if (!unbendPoint(mid, bend, fm)) return true
-    const error = Math.hypot(fm.x - (fa.x + fb.x) / 2, fm.y - (fa.y + fb.y) / 2, fm.z - (fa.z + fb.z) / 2)
-    const length = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
-    if (error > .10 || length > 32) {
+    const ex = fm.x - (fa.x + fb.x) * 0.5, ey = fm.y - (fa.y + fb.y) * 0.5, ez = fm.z - (fa.z + fb.z) * 0.5
+    const lx = b.x - a.x, ly = b.y - a.y, lz = b.z - a.z
+    if (ex * ex + ey * ey + ez * ez > 0.01 || lx * lx + ly * ly + lz * lz > 1024) {
       if (level >= 7) return true
       return trace(a, mid, fa, fm, level + 1) || trace(mid, b, fm, fb, level + 1)
     }

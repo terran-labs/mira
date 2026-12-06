@@ -40,8 +40,8 @@ export class SavedMoons {
         const radius = parent.radius + 32 + Math.floor(attempt / 12) * 48
         const x = parent.x + Math.cos(angle) * radius, y = parent.y + Math.sin(angle) * radius
         if (x < 24 || x > bounds.width - 24 || y < bounds.top + 24 || y > bounds.bottom - 24) continue
-        if (occupied.some(p => Math.hypot(p.x - x, p.y - y) < 48)) continue
-        if (places.some(p => p.visible && p.id !== parent.id && Math.hypot(p.x - x, p.y - y) < p.radius + 24)) continue
+        if (occupied.some(p => { const dx = p.x - x, dy = p.y - y; return dx * dx + dy * dy < 2304 })) continue
+        if (places.some(p => { if (!p.visible || p.id === parent.id) return false; const dx = p.x - x, dy = p.y - y, r = p.radius + 24; return dx * dx + dy * dy < r * r })) continue
         // Recipe captions generally sit above or below the globe. Leave their central band clear.
         if (places.some(p => p.visible && Math.abs(p.x - x) < 100 && Math.abs(p.y - y) > p.radius && Math.abs(p.y - y) < p.radius + 65)) continue
         button.style.left = `${x - 22}px`; button.style.top = `${y - 22}px`; button.hidden = false

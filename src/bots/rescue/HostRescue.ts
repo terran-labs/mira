@@ -233,7 +233,7 @@ export class HostRescue {
       const p = v.body.translation()
       const list = this.tracks.get(id) ?? []
       const last = list[list.length - 1]
-      if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 1.5) list.push({ t: this.time, x: p.x, z: p.z })
+      if (!last || (p.x - last.x) * (p.x - last.x) + (p.z - last.z) * (p.z - last.z) > 2.25) list.push({ t: this.time, x: p.x, z: p.z })
       while (list.length && this.time - list[0].t > TRACK * 3) list.shift()
       this.tracks.set(id, list)
     }
@@ -323,7 +323,8 @@ export class HostRescue {
     if (!r.person && !r.rescuers.size && !stuckKind(brain?.trouble ?? { stuck: 0, flipped: 0, bog: 0 })) { this.finish(r, true); return }
     // Progress: the stuck vehicle got farther from where it was stuck than ever before.
     const s = stuckVehicle.body.translation()
-    const moved = Math.hypot(s.x - r.from.x, s.z - r.from.z)
+    const mdx = s.x - r.from.x, mdz = s.z - r.from.z
+    const moved = Math.sqrt(mdx * mdx + mdz * mdz)
     if (moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
     // Out, judged here when no bot's tow is judging it (a person pulled it, or it crawled out
     // while the rescuers were still on their way): upright, out of the liquid, off the spot.
@@ -380,7 +381,8 @@ export class HostRescue {
       const pv = this.vehicle(pid)
       if (!pv || r.playersNear.has(pid)) continue
       const q = pv.body.translation()
-      if (Math.hypot(q.x - s.x, q.z - s.z) < 10) { r.playersNear.add(pid); this.onEvent({ kind: 'player.came', player: pid, stuck: r.stuck }) }
+      const qdx = q.x - s.x, qdz = q.z - s.z
+      if (qdx * qdx + qdz * qdz < 100) { r.playersNear.add(pid); this.onEvent({ kind: 'player.came', player: pid, stuck: r.stuck }) }
     }
     // Send help: one at first, a second after the first pull fails, a third after several.
     const wanted = Math.min(MAX_RESCUERS, r.attempts === 0 ? 1 : r.attempts < 4 ? 2 : 3)
@@ -412,7 +414,8 @@ export class HostRescue {
       const pv = this.vehicle(pid)
       if (!pv) continue
       const q = pv.body.translation()
-      if (Math.hypot(q.x - s.x, q.z - s.z) > ASK_RANGE) continue
+      const qdx = q.x - s.x, qdz = q.z - s.z
+      if (qdx * qdx + qdz * qdz > ASK_RANGE * ASK_RANGE) continue
       r.asked = true; this.askedAt.set(pid, this.time)
       this.onEvent({ kind: 'player.ask', player: pid, stuck: r.stuck })
       return true
@@ -435,7 +438,8 @@ export class HostRescue {
       // Loyalty binds fully to a player who asked for this bot; merely trailing the host, half.
       // (In a room with one person every bot trails the host, and with full loyalty nobody went.)
       const asked = this.escorting(id) !== null
-      candidates.push({ id, distance: Math.hypot(p.x - s.x, p.z - s.z), loyalty: asked ? voice.loyalty : voice.loyalty * 0.5, withPlayer: this.withPlayer(id) !== null, able: Boolean(free), eager: voice.id === 'intern', floats: v.kind === 'jet' || (v.kind === 'hovercraft' && v.body.mass() >= stuckVehicle.body.mass() * 0.8) })
+      const cdx = p.x - s.x, cdz = p.z - s.z
+      candidates.push({ id, distance: Math.sqrt(cdx * cdx + cdz * cdz), loyalty: asked ? voice.loyalty : voice.loyalty * 0.5, withPlayer: this.withPlayer(id) !== null, able: Boolean(free), eager: voice.id === 'intern', floats: v.kind === 'jet' || (v.kind === 'hovercraft' && v.body.mass() >= stuckVehicle.body.mass() * 0.8) })
     }
     const situation = { stuckFor: this.time - r.since, helpers: r.rescuers.size, tag: this.net.mode === MODE_TAG, enabled: Boolean(botRescue.value), liquid: r.kind === 'bogged' }
     const going = chooseRescuers(candidates, situation, undefined, max)

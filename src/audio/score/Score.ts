@@ -267,8 +267,11 @@ export class Score {
     this.nextWeather = now + (4 + this.chance() * 10) / (0.6 + 1.5 * lift + unit(input.wind ?? 0))
   }
 
-  update(input: ScoreInput): void {
-    this.pollUnderruns(this.context.currentTime)
+  private readonly levelScratch = levels({ intensity: 0, lift: 0, darkness: 0, triumph: 0 })
+
+  update(input: ScoreInput, knownNow?: number): void {
+    const now = knownNow ?? this.context.currentTime
+    this.pollUnderruns(now)
     if (scoreLite.value !== this.synth.lite || (scoreLite.value || scoreNetworkHall.value) !== this.synth.network) {
       // Swap the instruments: fade the old set out and let the new one take the next sixteenth.
       const old = this.synth
@@ -276,15 +279,15 @@ export class Score {
       this.synth = new ScoreSynth(this.context, this.output, scoreLite.value, scoreLite.value || scoreNetworkHall.value)
       this.synth.setLevel(this.active ? 1 : 0, 0.6)
     }
-    const now = this.context.currentTime, dt = Math.min(0.25, Math.max(0, now - this.last))
+    const dt = Math.min(0.25, Math.max(0, now - this.last))
     this.last = now
     const m = this.mood, scale = scoreEnergy.value
-    const speed = unit(input.speed / 60)
+    const speed = unit(input.speed * (1 / 60))
     m.energy = follow(m.energy, unit(speed * 0.85 + unit(Math.abs(input.throttle)) * 0.15), speed > m.energy ? 1.2 : 5, dt)
-    m.heat *= Math.exp(-dt / 9)
+    m.heat *= Math.exp(-dt * (1 / 9))
     this.tension = follow(this.tension, this.match.contested ? 1 : 0, 1.5, dt)
-    const lift = input.airborne ? unit(input.clearance / 80) * 0.7 + unit(input.altitude / 400) * 0.3 : unit(input.altitude / 600) * 0.3
-    const depth = unit(input.submerged / 0.6)
+    const lift = input.airborne ? unit(input.clearance * 0.0125) * 0.7 + unit(input.altitude * 0.0025) * 0.3 : unit(input.altitude * (1 / 600)) * 0.3
+    const depth = unit(input.submerged * (1 / 0.6))
     m.lift = follow(m.lift, input.playing ? lift : 0.25, 2.5, dt)
     m.depth = follow(m.depth, input.playing ? depth : 0, 0.25, dt)
     m.triumph = follow(m.triumph, input.playing ? unit((this.match.holding ? 0.6 : 0) + this.match.progress * 0.5) : 0, 3, dt)
@@ -334,7 +337,7 @@ export class Score {
       this.synthConvoy.length = n
       for (let i = 0; i < n; i++) {
         const v = this.convoy[i]
-        const level = unit(1 - (v.distance - 30) / 270)
+        const level = unit(1 - (v.distance - 30) * (1 / 270))
         const pan = Math.max(-1, Math.min(1, v.pan)) * 0.8
         const slot = this.synthConvoy[i]
         if (slot) { slot.level = level; slot.pan = pan }
@@ -346,7 +349,7 @@ export class Score {
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
     this.weather(input, now)
 
-    const level = levels(m)
+    const level = levels(m, this.levelScratch)
     this.bpm = follow(this.bpm, level.bpm * scoreTempo.value, 4, dt)
     // The release arrives at once and fades over the section that follows it.
     this.release = follow(this.release, this.composer.role === 'release' && this.active ? 1 : 0, this.composer.role === 'release' ? 0.4 : 5, dt)

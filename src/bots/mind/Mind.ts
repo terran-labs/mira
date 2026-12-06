@@ -193,7 +193,7 @@ export class Mind {
     if (!body.isValid()) return this.idle
     this.time += dt
     this.budget?.enter(this)
-    const here = body.translation(), v = body.linvel(), speed = Math.hypot(v.x, v.z)
+    const here = body.translation(), v = body.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
     this.q.copy(body.rotation()); this.forward.set(0, 0, -1).applyQuaternion(this.q)
     // A jump in one step is a teleport. Across the seam of a wrapping world it is a whole
     // tile, and the plan is still good once it is moved the same way; otherwise start afresh.
@@ -230,16 +230,18 @@ export class Mind {
       const raw = a.leader.body.translation(), wrap = this.terrain.wrapSize
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
-      const lv = a.leader.body.linvel(), lvSpeed = Math.hypot(lv.x, lv.z), ls = lvSpeed || 1
+      const lv = a.leader.body.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
       const side = this.personality.mischief > 0.5 ? 4 : -4
       const fd = this.followDest
       if (this.contact) {
         // For contact: where it will be a moment from now, not a few lengths behind it.
-        const lead = Math.min(1.2, Math.hypot(px - here.x, pz - here.z) / 20)
+        const fdx = px - here.x, fdz = pz - here.z
+        const lead = Math.min(1.2, Math.sqrt(fdx * fdx + fdz * fdz) * 0.05)
         fd.x = px + lv.x * lead; fd.z = pz + lv.z * lead
       } else {
-        fd.x = px - lv.x / ls * 9 + lv.z / ls * side
-        fd.z = pz - lv.z / ls * 9 - lv.x / ls * side
+        const lvx = lv.x * invLs, lvz = lv.z * invLs
+        fd.x = px - lvx * 9 + lvz * side
+        fd.z = pz - lvz * 9 - lvx * side
       }
       a.destination = fd
       // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
@@ -265,7 +267,11 @@ export class Mind {
       }
     }
     const destination = a.destination
-    const distance = destination ? Math.hypot(destination.x - here.x, destination.z - here.z) : Infinity
+    let distance = Infinity
+    if (destination) {
+      const ddx = destination.x - here.x, ddz = destination.z - here.z
+      distance = Math.sqrt(ddx * ddx + ddz * ddz)
+    }
     // A shore is admired from a little way back, not from the waterline.
     const near = a.kind === 'visit' && this.sight?.kind === 'shore' ? 28 : 10
     const arrived = destination !== null && a.kind !== 'follow' && a.kind !== 'hold' && a.kind !== 'flee' && distance < near
@@ -293,7 +299,8 @@ export class Mind {
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
     // one, and forbid reversing onto anything this vehicle cannot stand on.
-    const flatF = Math.hypot(this.forward.x, this.forward.z) || 1, bx = -this.forward.x / flatF, bz = -this.forward.z / flatF
+    const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
+    const bx = -this.forward.x * invFlatF, bz = -this.forward.z * invFlatF
     goal.noReverse = !this.pilot.profile.flies && (!this.standable(here.x + bx * 5, here.z + bz * 5) || !this.standable(here.x + bx * 10, here.z + bz * 10))
     const act = this.activity
     if (act.kind === 'pause') {
@@ -312,8 +319,8 @@ export class Mind {
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
       if (act.kind === 'weave') {
-        const dx = aimX - here.x, dz = aimZ - here.z, d = Math.hypot(dx, dz) || 1, swing = Math.sin(this.time * 1.6) * 7
-        aimX += dz / d * swing; aimZ -= dx / d * swing
+        const dx = aimX - here.x, dz = aimZ - here.z, scale = Math.sin(this.time * 1.6) * 7 / (Math.sqrt(dx * dx + dz * dz) || 1)
+        aimX += dz * scale; aimZ -= dx * scale
       }
       goal.speed = this.cruiseSpeed(act, distance)
       let clear: { x: number; z: number; swerved: boolean } | null
@@ -345,11 +352,11 @@ export class Mind {
       // An aircraft must be above the ground ahead before it gets there. Look along the way
       // it is going: hold a height that clears the highest ground within reach, and slow
       // down in proportion to how fast that ground rises, because it can only climb so quickly.
-      const dx = goal.x - here.x, dz = goal.z - here.z, d = Math.hypot(dx, dz) || 1, base = this.surface(here.x, here.z)
+      const dx = goal.x - here.x, dz = goal.z - here.z, invD = 1 / (Math.sqrt(dx * dx + dz * dz) || 1), ux = dx * invD, uz = dz * invD, base = this.surface(here.x, here.z)
       let top = base, grade = 0
       for (let i = 0; i < FLIGHT_LOOK_REACHES.length; i++) {
         const reach = FLIGHT_LOOK_REACHES[i]
-        const h = this.surface(here.x + dx / d * reach, here.z + dz / d * reach)
+        const h = this.surface(here.x + ux * reach, here.z + uz * reach)
         top = Math.max(top, h); grade = Math.max(grade, (h - base) / reach)
       }
       // Enough to clear a steep cone ahead. Towers are kept out of it by never being a destination and by the wall check.
@@ -381,14 +388,14 @@ export class Mind {
         const lpX = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
         const lpZ = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
         const lv = act.leader.body.linvel()
-        const leaderSpeed = Math.hypot(lv.x, lv.z)
+        const leaderSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
         const leaderAgl = rawP.y - this.surface(lpX, lpZ)
         if (act.leader.kind === 'jet' && leaderAgl > 8 && leaderSpeed > 16) {
           const tx = lpX + lv.x, tz = lpZ + lv.z
-          const dx = tx - here.x, dz = tz - here.z, d = Math.hypot(dx, dz) || 1
-          const sideSign = this.personality.mischief >= 0.5 ? 1 : -1
-          goal.x = tx - (dz / d) * 18 * sideSign
-          goal.z = tz + (dx / d) * 18 * sideSign
+          const dx = tx - here.x, dz = tz - here.z, invD = 1 / (Math.sqrt(dx * dx + dz * dz) || 1)
+          const sideScale = (this.personality.mischief >= 0.5 ? 18 : -18) * invD
+          goal.x = tx - dz * sideScale
+          goal.z = tz + dx * sideScale
           goal.stopWithin = undefined
           goal.special = true
           goal.keepWings = true
@@ -396,12 +403,13 @@ export class Mind {
           goal.targetAltitudeY = rawP.y + 4
           goal.matchSpeed = Math.max(34, Math.min(85, Math.max(jetCruiseSpeed.value, leaderSpeed + 6)))
         } else {
-          const ldx = lpX - here.x, ldz = lpZ - here.z, ld = Math.hypot(ldx, ldz) || 1
+          const ldx = lpX - here.x, ldz = lpZ - here.z, ld = Math.sqrt(ldx * ldx + ldz * ldz) || 1
           const speedNow = Math.max(speed, 1)
           const passed = (v.x * ldx + v.z * ldz) < -0.5 * ld * speedNow && ld > 150
           if (passed) this.passSide = -this.passSide
-          let dirX = ldx / ld, dirZ = ldz / ld
-          if (ld < 55 && speed > 8) { dirX = v.x / speed; dirZ = v.z / speed }
+          let dirX: number, dirZ: number
+          if (ld < 55 && speed > 8) { const invSp = 1 / speed; dirX = v.x * invSp; dirZ = v.z * invSp }
+          else { const invLd = 1 / ld; dirX = ldx * invLd; dirZ = ldz * invLd }
           const tx = lpX + dirX * 170 - dirZ * (this.passSide * 22)
           const tz = lpZ + dirZ * 170 + dirX * (this.passSide * 22)
           goal.x = tx; goal.z = tz
@@ -415,10 +423,10 @@ export class Mind {
         const threshold = act.kind === 'hold' ? 400 : 180
         if (distance > threshold) {
           // Offer a long aim only when the corridor is clear and the nose is roughly aligned.
-          const dx = destination.x - here.x, dz = destination.z - here.z, d = Math.hypot(dx, dz) || 1
-          const reach = Math.min(d, 260), x = here.x + dx / d * reach, z = here.z + dz / d * reach
+          const dx = destination.x - here.x, dz = destination.z - here.z, d = Math.sqrt(dx * dx + dz * dz) || 1, invD = 1 / d
+          const reach = Math.min(d, 260), x = here.x + dx * invD * reach, z = here.z + dz * invD * reach
           const alignMin = act.kind === 'hold' ? 0.85 : 0.72
-          const aligned = (this.forward.x * dx + this.forward.z * dz) / d > alignMin
+          const aligned = (this.forward.x * dx + this.forward.z * dz) * invD > alignMin
           if (aligned && this.crossable(here.x, here.z, x, z, here.y)) {
             goal.x = x; goal.z = z; goal.altitude = Math.max(32, goal.altitude ?? 0); goal.special = true
             if (act.kind !== 'hold') {
@@ -454,8 +462,8 @@ export class Mind {
   /** A point about 40 m back along its own trail, or null if it has barely moved. */
   private wayBack(here: { x: number; z: number }): NavPoint | null {
     for (let i = this.trail.length - 1; i >= 0; i--) {
-      const c = this.trail[i]
-      if (Math.hypot(c.x - here.x, c.z - here.z) > 40) { this.trail.length = i + 1; return c }
+      const c = this.trail[i], dx = c.x - here.x, dz = c.z - here.z
+      if (dx * dx + dz * dz > 1600) { this.trail.length = i + 1; return c }
     }
     return null
   }
@@ -472,7 +480,8 @@ export class Mind {
       return this.commit('pause', null, null, 1.5 + r() * 2.5)
     }
     const flat = this.terrain.normalAt(here.x, here.z, this.normal).y > 0.96
-    const roomy = flat && [0, 1, 2, 3, 4, 5].every(i => this.standable(here.x + Math.cos(i * Math.PI / 3) * 28, here.z + Math.sin(i * Math.PI / 3) * 28))
+    let roomy = flat
+    if (roomy) for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 28, here.z + HEX_SIN[i] * 28)) { roomy = false; break }
     const leader = this.pickLeader(here)
     const road = this.pickRoadPoint(here)
     const summit = this.pickSummit()
@@ -594,6 +603,11 @@ export class Mind {
   private pickSummit(): NavPoint | null {
     const s = this.terrain.summit?.()
     if (!s) return null
+    if (s.landing) {
+      const rim = this.terrain.roadPaths?.().find(road => road.kind === 'rim')
+      const point = rim?.points.length ? rim.points[Math.floor(this.random() * rim.points.length)] : s.landing
+      return (this.visits.get(this.cellOf(point.x, point.z)) ?? 0) > 20 ? null : point
+    }
     const angle = this.random() * Math.PI * 2
     const point = { x: s.x + Math.cos(angle) * s.rimRadius, z: s.z + Math.sin(angle) * s.rimRadius, y: s.rimHeight }
     return (this.visits.get(this.cellOf(point.x, point.z)) ?? 0) > 20 ? null : point

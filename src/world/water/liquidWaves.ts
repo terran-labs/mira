@@ -95,11 +95,15 @@ export function configureLiquidWaves(size: number): void {
 const usedM = new Int32Array(COUNT)
 const usedN = new Int32Array(COUNT)
 
+const RATIO_SUM = RATIO.reduce((a, r) => a + r, 0)
+const INV_RATIO_SUM = 1 / RATIO_SUM
+
 function addFanComponents(
   b: BodyWaves, out: LiquidWaveField, offset: number, heading: number, angles: readonly number[], scale: number, hashBias: number, t: number,
 ): void {
-  const sum = RATIO.reduce((a, r) => a + r, 0)
   const g = worldGravity.value
+  const tauOverTile = TAU / tileSize
+  const ampBase = (b.height * 0.5) * INV_RATIO_SUM * scale
   let usedLen = 0
   for (let i = 0; i < COUNT; i++) {
     const c = (out.components[offset + i] ??= { kx: 0, kz: 0, amplitude: 0, omega: 0, phase: 0 })
@@ -107,8 +111,9 @@ function addFanComponents(
     const angle = heading + angles[i]
     const ca = Math.cos(angle), sa = Math.sin(angle)
     // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
-    let m = Math.round((tileSize / wanted) * ca)
-    let n = Math.round((tileSize / wanted) * sa)
+    const tileOverWanted = tileSize / wanted
+    let m = Math.round(tileOverWanted * ca)
+    let n = Math.round(tileOverWanted * sa)
     if (m === 0 && n === 0) m = 1
     for (;;) {
       let dup = false
@@ -120,10 +125,10 @@ function addFanComponents(
     usedM[usedLen] = m
     usedN[usedLen] = n
     usedLen++
-    c.kx = (TAU * m) / tileSize
-    c.kz = (TAU * n) / tileSize
-    c.amplitude = (b.height / 2) * (RATIO[i] / sum) * scale
-    c.omega = Math.sqrt(g * Math.hypot(c.kx, c.kz)) * b.timeScale
+    c.kx = tauOverTile * m
+    c.kz = tauOverTile * n
+    c.amplitude = ampBase * RATIO[i]
+    c.omega = Math.sqrt(g * Math.sqrt(c.kx * c.kx + c.kz * c.kz)) * b.timeScale
     const p = (TAU * hash(i + hashBias) - c.omega * t) % TAU
     c.phase = p < 0 ? p + TAU : p
   }

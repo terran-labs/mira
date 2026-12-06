@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cos, cross, float, fract, mix, mx_fractal_noise_float, normalize, renderGroup,
+  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, mx_fractal_noise_float, normalize, renderGroup,
   select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -208,11 +208,13 @@ export class WaterfallMist {
     )
 
     const toCamera = cameraPosition.sub(centre)
-    const dist = toCamera.length().max(1e-4)
-    const view = toCamera.div(dist)
+    const distSq = max(toCamera.dot(toCamera), 1e-8)
+    const invDist = inverseSqrt(distSq)
+    const dist = distSq.mul(invDist)
+    const view = toCamera.mul(invDist)
     const rawRight = cross(vec3(0, 1, 0), view)
-    const right = normalize(select(rawRight.length().greaterThan(1e-4), rawRight, cross(vec3(0, 0, 1), view)))
-    const up = normalize(cross(view, right))
+    const right = normalize(select(rawRight.dot(rawRight).greaterThan(1e-8), rawRight, cross(vec3(0, 0, 1), view)))
+    const up = cross(view, right)
 
     const q = uv().mul(2).sub(1)
     const spinDir = random.z.sub(0.5).sign()

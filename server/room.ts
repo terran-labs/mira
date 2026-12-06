@@ -83,6 +83,7 @@ import {
 import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat,
 } from '../shared/chat'
+import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -219,6 +220,9 @@ interface Player {
   lastFireAt: number
   /** Server ms of the last Big Red (Weapons lane), rate limited on its own. */
   lastRedAt: number
+  /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
+  charging?: boolean
+  chargeAt?: number
   /** Live Pesters (Weapons lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
   /** Who each live Pester chases. */
@@ -248,6 +252,8 @@ const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
 /** A player whose state is older than this cannot ram or be rammed (the original's isResponding). */
 const RESPONDING_MS = 1500
+/** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
+const CHARGE_RELAY_MS = 80
 /** Seconds a `held` stuck report keeps a player off the hill if its `freed` never arrives. */
 const HELD_STUCK_S = 600
 /**
@@ -671,6 +677,11 @@ export class Room {
       case 'yoink': {
         const actor = this.gearActor(player, msg.bot)
         if (actor) this.onYoink(peer, actor, msg.y)
+        break
+      }
+      case 'charge': {
+        const actor = this.gearActor(player, msg.bot)
+        if (actor) this.onCharge(peer, actor, msg.c)
         break
       }
       case 'voice-join':
@@ -1265,6 +1276,7 @@ export class Room {
       serverTime: this.now() / 1000,
       race: this.raceView(),
       botRams: true,
+      chargeAim: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1897,6 +1909,29 @@ export class Room {
       const gone = !other || !other.lastState || !holder.lastState || holder.lastState.paused || now - holder.lastStateAt > RESPONDING_MS
       if (!on || gone || now - carry.at > most || this.dist(other.lastState!.p, holder.lastState!.p) > this.yoinkReach()) this.endCarry(holder)
     }
+  }
+
+  /**
+   * Plasma Thunder's charge and where it is aimed (shared/chargeAim.ts). Only what others draw:
+   * nothing in the room depends on it, and the shot itself is still checked by onFire. Refused
+   * with Thunder switched off or from a vehicle that is not reporting; an end is always passed on.
+   */
+  private onCharge(peer: Peer, player: Player, raw: unknown): void {
+    const c = cleanChargeAim(raw)
+    if (c === null) return
+    const now = this.now()
+    if (c === CHARGE_OFF) {
+      if (!player.charging) return
+      player.charging = false
+    } else {
+      if (!this.paramBool(bigRedAllowed.def)) return
+      const st = player.lastState
+      if (!st || st.paused || now - player.lastStateAt > RESPONDING_MS) return
+      if (player.charging && now - (player.chargeAt ?? -Infinity) < CHARGE_RELAY_MS) return
+      player.charging = true
+      player.chargeAt = now
+    }
+    this.broadcast({ type: 'charge', from: player.info.id, c }, peer)
   }
 
   /** Tell everyone a player's cord is gone: it stretched out of reach, or its owner dropped out. */

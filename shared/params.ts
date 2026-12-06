@@ -122,6 +122,7 @@ export const voiceOn = defineParam({
 })
 
 export const params = {
+  get count(): number { return registry.size },
   get worldCount(): number { return worldParamCount },
   all(): Param<ParamValue>[] {
     return [...registry.values()]

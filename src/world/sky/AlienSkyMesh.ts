@@ -25,11 +25,12 @@ import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
-  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
+  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
+import { skyAuroraConfluence } from '../../../shared/previewParams'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
@@ -88,7 +89,7 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const elevation = mix(1.0, 0.1, c.elevation)
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
   const toward = select(atmoOn, shell.dir, direction) as N
-  const cloudUV = toward.xz.div(max(toward.y, 1e-4).mul(elevation)).mul(c.scale).add(c.offset).toVar() as N
+  const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
   const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
   const cloudNoise = float(0.0).toVar() as N
   const threshold = float(1.0).toVar() as N
@@ -146,16 +147,17 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
   const g2 = g.mul(g)
   const mie = (cosT: N) => {
     const denom = max(1e-6, float(1.0).sub(float(2.0).mul(g).mul(cosT)).add(g2))
-    return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).div(denom.mul(sqrt(denom)))
+    const invSqrtD = inverseSqrt(denom)
+    return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
   }
-  const beta = max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))
+  const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON)))
   const h1 = sub(1.0, sunDir.y)
   const h2 = h1.mul(h1)
   const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0)
   const L0 = vec3(0.1).mul(Fex)
   const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
   const sky = (mPhase: N): N => {
-    const ratio = add(betaRTheta, vBetaM.mul(mPhase)).div(beta) as N
+    const ratio = add(betaRTheta, vBetaM.mul(mPhase)).mul(invBeta) as N
     const sr = vSunE.mul(ratio)
     const term1 = max(sr.mul(sub(1.0, Fex)), vec3(0.0))
     const term2 = max(sr.mul(Fex), vec3(0.0))
@@ -256,8 +258,10 @@ export class AlienSkyMesh extends Mesh {
   readonly starSize = uniform(1.8)
   /** Night polar aurora curtain strength (sky.aurora). */
   readonly auroraStrength = uniform(0)
+  /** Negative selects the shipped dome animation clock. */
+  readonly curtainClock = uniform(-1)
   /** Weather-controlled rare aurora probability (weather.auroraFrequency). */
-  readonly auroraFrequency = uniform(auroraFrequency.value).setGroup(renderGroup).onRenderUpdate(() => auroraFrequency.value)
+  readonly auroraFrequency = uniform(auroraFrequency.value).setGroup(renderGroup).onRenderUpdate(() => skyAuroraConfluence.value > 0 ? 1 : auroraFrequency.value)
   /** Lower horizon aurora ribbon tint. */
   readonly auroraColorA = uniform(new Vector3(0.12, 0.98, 0.56))
   /** Upper altitude aurora crest tint. */
@@ -370,7 +374,7 @@ export class AlienSkyMesh extends Mesh {
     const buildCometVertex = (part: 'head' | 'tail') => Fn(() => {
       const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
       If(starsV.greaterThan(0.0).and(cometFreqV.greaterThan(0.0)).and(cometStrV.greaterThan(0.0)), () => {
-        const cCycle = time.div(COMET_CYCLE_SECONDS)
+        const cCycle = time.mul(1 / COMET_CYCLE_SECONDS)
         const cSlot = floor(cCycle)
         const cU = fract(cCycle)
         const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
@@ -533,12 +537,12 @@ export class AlienSkyMesh extends Mesh {
         const impact = centerDistance.mul(length(direction.xz))
         const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
         const hit = direction.y.negate().mul(centerDistance).sub(chord)
-        const normal = normalize(direction.mul(hit).add(vec3(0, centerDistance, 0))) as N
+        const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius) as N
         // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
         const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
         const tile = this.orbitTile as N
-        const offset = normal.xz.mul(arc.div(max(length(normal.xz), 0.000001)))
-        const uv = tile.xy.add(offset).div(max(1, tile.z)).add(0.5)
+        const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
+        const uv = tile.xy.add(offset).mul(float(1.0).div(max(1, tile.z))).add(0.5)
         const surface = orbitTexture.sample(uv).level(float(0)).rgb
         const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
         const blend = smoothstep(0.1, 1, altitude.div(atmoU.shape.y))
@@ -612,12 +616,12 @@ export class AlienSkyMesh extends Mesh {
           // Uniform guard skips unused moon slots (dot, length, dFdx/dFdy, smoothstep) on every sky pixel.
           If(disk.w.greaterThan(0), () => {
             const along = dot(direction, disk.xyz)
-            const tangent = direction.sub(disk.xyz.mul(along))
-            const distance = length(tangent)
+            const tanSq = max(0.0, float(1.0).sub(along.mul(along)))
+            const distance = sqrt(tanSq)
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
-              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
+              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
               const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
               const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
@@ -664,8 +668,9 @@ export class AlienSkyMesh extends Mesh {
       If(skyNeed.and(dome).and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
         const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
-          const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
-          const t1 = time.mul(0.032)
+          const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
+          const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+          const t1 = curtainTime.mul(0.032)
           const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
           const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
           const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
@@ -677,8 +682,8 @@ export class AlienSkyMesh extends Mesh {
           const r2_2 = r2.mul(r2)
           const ridge2 = r2_2.mul(r2_2).mul(r2)
           const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
-          const rays1 = sin(az.add(warp1.mul(6.0)).add(time.mul(0.45))).mul(0.32).add(0.68)
-          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(time.mul(0.35))).mul(0.28).add(0.72)
+          const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
           const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
           const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
           const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
@@ -767,7 +772,8 @@ export class AlienSkyMesh extends Mesh {
             const powder = sub(1.0, beer.mul(beer))
             const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
             const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-            const silver = float(0.51).div(sd.mul(sqrt(sd))).clamp(0.0, 3.0)
+            const invSqrtSd = inverseSqrt(sd)
+            const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
             const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
 
             const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
@@ -779,7 +785,8 @@ export class AlienSkyMesh extends Mesh {
               const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
               const moonCos = dot(direction, moonDir)
               const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-              const moonSilver = float(0.45).div(md.mul(sqrt(md))).clamp(0.0, 2.5)
+              const invSqrtMd = inverseSqrt(md)
+              const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
               const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
               const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
               cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))

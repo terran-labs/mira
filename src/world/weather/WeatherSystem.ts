@@ -68,20 +68,18 @@ export class WeatherSystem implements System {
     const linvel = b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), b.mass(), f.atmosphere, this.a)
-    if (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
-      const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
-      if (lift > 0) {
-        const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
-        if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
-          const scale = lift * Math.min(1, clearance / 8) * f.atmosphere * thermals.value * thermalLift.value
-          const ambientY = this.a.y
-          addThermalWind(thermalColumns(terrain, f.seed), terrain.wrapSize, p, scale, this.a)
-          if (localizedThermals.value) {
-            const strength = Math.min(1, (this.a.y - ambientY) / lift)
-            const cap = thermalClimb.value * (0.6 + 0.4 * lift / 20)
-            this.a.y = ambientY + thermalAcceleration(strength, cap, linvel.y, worldGravity.value)
-          } else if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
-        }
+    const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
+    if (lift > 0 && terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
+      const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
+      if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
+        const scale = lift * Math.min(1, clearance * 0.125) * f.atmosphere * thermals.value * thermalLift.value
+        const ambientY = this.a.y
+        addThermalWind(thermalColumns(terrain, f.seed), terrain.wrapSize, p, scale, this.a)
+        if (localizedThermals.value) {
+          const strength = Math.min(1, (this.a.y - ambientY) / lift)
+          const cap = thermalClimb.value * (0.6 + 0.02 * lift)
+          this.a.y = ambientY + thermalAcceleration(strength, cap, linvel.y, worldGravity.value)
+        } else if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
       }
     }
     v.wind.set(this.a.x, this.a.y, this.a.z)

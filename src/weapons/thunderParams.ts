@@ -40,3 +40,22 @@ export const thunderFuseArm = defineParam({ id: 'thunder.fuseArm', label: 'Fuse 
 export const thunderFlareHeight = defineParam({ id: 'thunder.flareHeight', label: 'Flare height (m)', group, scope, default: 120, min: 0, max: 150, step: 1 })
 /** Seconds a flare shows on the minimap; 0 for none. */
 export const thunderMapPing = defineParam({ id: 'thunder.mapPing', label: 'Minimap ping (s)', group, scope, default: 8, min: 0, max: 30, step: 0.5 })
+
+/**
+ * The plasma look (the owner, 4 December 2026, #294): fireworks drawn as incandescent sparks
+ * (a pinpoint hot core, a tapered trail and a soft halo) in place of flat streaks, and the charge
+ * as a funnel of plasma along the aim in place of a few flecks. In preview: on in beta, off in
+ * production until the owner signs it off (AGENTS.md, betaDefault). It changes only what is
+ * drawn. The room imports this module, so the room can tell a guest the default.
+ */
+export const thunderPlasmaLook = defineParam({ id: 'thunder.plasmaLook', label: 'Plasma look: incandescent sparks and aimed charge', group, scope, default: false, betaDefault: true })
+/** How bright the charge funnel draws. */
+export const thunderChargeGlow = defineParam({ id: 'thunder.chargeGlow', label: 'Charge funnel brightness', group, scope, default: 1, min: 0, max: 3, step: 0.05 })
+/** How far ahead of the cockpit the charge funnel reaches at full charge, m. */
+export const thunderChargeLength = defineParam({ id: 'thunder.chargeLength', label: 'Charge funnel length (m)', group, scope, default: 5, min: 2, max: 9, step: 0.1 })
+/** From the charging driver's own seat, no plasma comes nearer the line of sight than this: the reticle stays clear. */
+export const thunderChargeFocus = defineParam({ id: 'thunder.chargeFocus', label: 'Charge funnel keeps clear of the aim by (°)', group, scope, default: 6, min: 3, max: 20, step: 0.5 })
+/** How fast the plasma runs along the funnel at full charge, lengths a second. */
+export const thunderChargeRush = defineParam({ id: 'thunder.chargeRush', label: 'Charge funnel rush at full charge', group, scope, default: 1.5, min: 0.2, max: 4, step: 0.05 })
+/** Firework stars' halo: how many times wider than its bright core a star's soft glow draws (plasma look). */
+export const fireworkHalo = defineParam({ id: 'fx.fireworks.halo', label: 'Firework star halo (times the core)', group: 'Gear effects', scope, default: 2.2, min: 1, max: 4, step: 0.1 })

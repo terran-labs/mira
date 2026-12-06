@@ -439,28 +439,52 @@ export class Inspector {
 
   setPlayerName(name: string): void { this.nameInput.value = name }
 
+  private lastClockHour = NaN
+  private lastColorBody = ''
+  private lastColorAccent = ''
+  private lastVehicleCurrent = ''
+  private lastVehiclePending: string | null | undefined = undefined
+  private lastVehicleNote: string | undefined = undefined
+  private readonly cardSumCache = new WeakMap<HTMLElement, HTMLElement>()
+  private readonly sectionFallbackSum = new Map<string, string>()
+
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
   update(): void {
-    if (params.all().length !== this.known) this.build()
+    if (params.count !== this.known) this.build()
     const editable = canEditWorld()
     if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable; this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets() }
     // Live collections, held once: the browser keeps them current as cards are built, so the
     // per-frame refresh below queries nothing.
-    for (const card of this.live.cards) {
-      const id = card.dataset.section!, extra = this.extras.get(id), sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
-      const text = extra ? extra.summary() : this.options.summary(id) || `${formatInt(this.tree.find(s => s.id === id)?.count ?? 0)} properties`
+    const cards = this.live.cards
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i]
+      const id = card.dataset.section!
+      const extra = this.extras.get(id)
+      let sum = this.cardSumCache.get(card)
+      if (!sum) {
+        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
+        if (sum) this.cardSumCache.set(card, sum)
+      }
+      const text = extra ? extra.summary() : this.options.summary(id) || this.sectionFallbackSum.get(id) || '0 properties'
       setLiveText(sum, text)
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
     const clock = this.rows.get(sunTimeOfDay.def.id)
-    if (clock) clock.sync(Math.round(currentHour() * 100) / 100)
+    if (clock) {
+      const hourQ = Math.round(currentHour() * 100) / 100
+      if (hourQ !== this.lastClockHour) { this.lastClockHour = hourQ; clock.sync(hourQ) }
+    }
     this.syncVehicles()
     const name = this.options.playerName?.() ?? ''
-    if (this.nameInput && document.activeElement !== this.nameInput && this.nameInput.value !== name) this.nameInput.value = name
+    if (this.nameInput && this.nameInput.value !== name && document.activeElement !== this.nameInput) this.nameInput.value = name
     const colors = this.options.colors?.()
     // Written on a change only: this runs every frame while the panels are open.
-    if (colors) for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) { const colour = colors[dot.dataset.colour as 'body' | 'accent']; if (dot.dataset.shown !== colour) { dot.dataset.shown = colour; dot.style.backgroundColor = colour } }
-    if (colors) for (const input of this.tintInputs) { const value = colors[input.dataset.tint as 'body' | 'accent']; if (input.value !== value && document.activeElement !== input) input.value = value }
+    if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent)) {
+      this.lastColorBody = colors.body
+      this.lastColorAccent = colors.accent
+      for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) { const colour = colors[dot.dataset.colour as 'body' | 'accent']; if (dot.dataset.shown !== colour) { dot.dataset.shown = colour; dot.style.backgroundColor = colour } }
+      for (const input of this.tintInputs) { const value = colors[input.dataset.tint as 'body' | 'accent']; if (input.value !== value && document.activeElement !== input) input.value = value }
+    }
   }
   private build(): void {
     // Rows are rebuilt: their search text with them, and the next search runs in full.
@@ -474,6 +498,11 @@ export class Inspector {
     const owned = new Set([...this.extras.values()].flatMap(extra => extra.owns?.() ?? []))
     const shown = this.options.sections
     this.tree = buildTree(all.map(p => p.def as PropertyDef).filter(def => !owned.has(def.id) && !def.hidden)).filter(section => !shown || shown.includes(section.id))
+    this.sectionFallbackSum.clear()
+    for (const s of this.tree) this.sectionFallbackSum.set(s.id, `${formatInt(s.count)} properties`)
+    this.lastClockHour = NaN
+    this.lastColorBody = ''; this.lastColorAccent = ''
+    this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined
     this.rows.clear(); this.presetSyncs.length = 0; this.editing = null; this.settle()
     const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
     for (const section of this.tree) {
@@ -723,6 +752,10 @@ export class Inspector {
   /** Keep the picker's checked, pending and unavailable states in step with the game. */
   private syncVehicles(): void {
     const vehicles = this.options.vehicles()
+    if (vehicles.current === this.lastVehicleCurrent && vehicles.pending === this.lastVehiclePending && vehicles.note === this.lastVehicleNote) return
+    this.lastVehicleCurrent = vehicles.current
+    this.lastVehiclePending = vehicles.pending
+    this.lastVehicleNote = vehicles.note
     for (const button of this.live.vehicleOptions) {
       const id = button.dataset.segVehicle!, checked = id === vehicles.current, pending = id === vehicles.pending
       if (button.getAttribute('aria-checked') !== String(checked)) button.setAttribute('aria-checked', String(checked))
@@ -730,12 +763,13 @@ export class Inspector {
       const tab = checked ? 0 : -1
       if (button.tabIndex !== tab) button.tabIndex = tab
       button.classList.toggle('is-pending', pending)
-      if (pending) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy')
+      if (pending) button.setAttribute('aria-busy', 'true'); else if (button.hasAttribute('aria-busy')) button.removeAttribute('aria-busy')
       // The shared tooltip (tooltip.ts) on each vehicle that is not the current one.
       const tip = checked ? undefined : 'Switch to this vehicle'
       if (button.dataset.tip !== tip) { if (tip) button.dataset.tip = tip; else delete button.dataset.tip }
       const blocked = Boolean(vehicles.note) && !checked
-      if (button.matches('[aria-disabled=true]') !== blocked) { if (blocked) button.setAttribute('aria-disabled', 'true'); else button.removeAttribute('aria-disabled') }
+      const isDisabled = button.getAttribute('aria-disabled') === 'true'
+      if (isDisabled !== blocked) { if (blocked) button.setAttribute('aria-disabled', 'true'); else button.removeAttribute('aria-disabled') }
     }
     const note = this.live.vehicleNotes[0], text = vehicles.pending ? 'Switching…' : vehicles.note ?? ''
     if (note.textContent !== text) note.textContent = text

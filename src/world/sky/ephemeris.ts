@@ -32,18 +32,20 @@ export function projectCelestials(model: ReturnType<typeof celestialSystem>, id:
   return model.paths.flatMap((path, i) => {
     if (path.parent !== index && observer.parent !== i) return []
     const at = path.positionAt(time)
-    const offset: Vec3 = [position[0] - at[0], position[1] - at[1], position[2] - at[2]]
-    const centerDistance = Math.hypot(...offset)
+    const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
+    const offset: Vec3 = [ox, oy, oz]
+    const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
     const direction = local(offset)
     // Move the eye from the planet centre onto the surface directly below the observer.
     direction[1] -= observer.radius / centerDistance
-    const length = Math.hypot(...direction)
-    for (let axis = 0; axis < 3; axis++) direction[axis] /= length
+    const length = Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+    const invLength = 1 / length
+    direction[0] *= invLength; direction[1] *= invLength; direction[2] *= invLength
     const orbitalRadius = Math.asin(Math.min(1, path.radius / (length * centerDistance)))
     const parent = observer.parent === i
     const radius = orbitalRadius * celestialScale.value * (parent ? PARENT_MAGNIFICATION : 1)
     const light = local(at)
-    const phase = (1 - direction.reduce((sum, n, axis) => sum + n * light[axis], 0)) / 2
+    const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
     return [{ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, light, phase, color: model.bodies[i].color }]
   }).slice(0, MAX_CELESTIAL_BODIES)
 }

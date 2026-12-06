@@ -11,9 +11,17 @@
  * lies below the plane is mirrored above it, scaled by the bounce.
  *
  * A spark whose life is over (or has not begun) collapses to a point and is never rasterised.
+ *
+ * An incandescent batch (Plasma Thunder's fireworks; the owner, 4 December 2026, #294: the stars
+ * read as "chunky little confetti ribbons") draws each spark as a hot thing instead of a bar of
+ * colour: a pinpoint white-hot core at its head, a trail that narrows and cools to an ember red
+ * behind it, a soft halo round both that is gone before the quad's edge, and its own flicker. A
+ * spark with no speed is a round glow. Where a spark goes, how long it lives and how many there
+ * are do not change: only what is drawn in its quad. `look` blends from the flat streak (0) to
+ * that (1), so the look is a switch and never a rebuild.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
@@ -49,6 +57,8 @@ export class SparkBatch {
   readonly maxLength = uniform(3)
   /** How much of the white-hot birth and red cooling a spark shows: 1 for impact sparks; a firework star keeps its own colour. */
   readonly heat = uniform(1)
+  /** An incandescent batch only: 0 draws the flat streak, 1 the hot core, tapered trail and halo. */
+  readonly look = uniform(1)
   private origin!: T.InstancedBufferAttribute
   private velocity!: T.InstancedBufferAttribute
   private settings!: T.InstancedBufferAttribute
@@ -96,7 +106,11 @@ export class SparkBatch {
     previous.dispose()
   }
 
-  constructor(public capacity: number, name: string, solid = false) {
+  /**
+   * `solid`: blended normally in the spark's own colour (a firework's daytime twin).
+   * `incandescent`: built with the hot look as well as the flat one (see the file's header).
+   */
+  constructor(public capacity: number, name: string, solid = false, readonly incandescent = false) {
     const g = this.buffers(capacity)
 
     const o: N = attribute('sparkOrigin', 'vec3'), v0: N = attribute('sparkVelocity', 'vec3')
@@ -119,13 +133,16 @@ export class SparkBatch {
     const centre: N = o.add(travel).sub(n.mul(under.mul(rebound)))
     const v: N = v0.mul(keep).add(fall.mul(t))
     const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
-    const speed: N = vel.length()
-    const along: N = speed.greaterThan(1e-3).select(vel.div(speed.max(1e-3)), vec3(0, 1, 0))
+    const velSq: N = dot(vel, vel)
+    const invSpeed: N = inverseSqrt(max(velSq, 1e-6))
+    const speed: N = velSq.mul(invSpeed)
+    const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0))
     const toCam: N = cameraPosition.sub(centre)
     const away: N = toCam.length()
-    const side: N = normalize(cross(along, toCam.div(away.max(1e-4))))
+    const side: N = normalize(cross(along, toCam))
     const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive)
-    const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(2)).min(this.maxLength).mul(alive)
+    const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
+    const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive)
     const corner: N = positionGeometry
     const u: N = t.div(life).clamp(0, 1)
     const tint: N = attribute('sparkTint', 'vec3')
@@ -153,6 +170,78 @@ export class SparkBatch {
       const vColFade: N = vec4(vertColor, vertFade.mul(halfWeight)).toVarying(half === 'far' ? 'vSparkFarCF' : 'vSparkNearCF')
       m.colorNode = vColFade.xyz
       m.opacityNode = quadShape.mul(vColFade.w)
+      if (incandescent) {
+        // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
+        // the distance is about a pixel and a half): the core is a share of the width, but never
+        // under a pixel or so, or a far star would be too thin to light anything.
+        const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1)
+        const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
+        const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55)
+        const id: N = instanceIndex.toFloat()
+        // Its own shimmer, and a sputter as it dies: no two stars burn alike.
+        const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
+        const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
+        const vFlicker: N = shimmer.mul(mix(float(1), gutter, smoothstep(0.7, 1, u).mul(0.6)))
+        const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
+        // Pack per-spark shape/fade scalars into two vec4 varyings to avoid per-fragment pow/div/smoothstep.
+        const vShape: N = vec4(
+          vAspect,
+          float(1).div(vAspect.sub(0.5).max(0.5)),
+          float(1).div(vCore.mul(vCore)),
+          smoothstep(1.2, 3, vAspect),
+        ).toVarying(half === 'far' ? 'vSparkFarSh' : 'vSparkNearSh')
+        const vLife: N = vec4(
+          vFlicker,
+          vFade,
+          smoothstep(0.5, 1, u),
+          smoothstep(0.35, 0.95, u),
+        ).toVarying(half === 'far' ? 'vSparkFarLf' : 'vSparkNearLf')
+        const aspect: N = vShape.x, invTrailSpan: N = vShape.y, invCore2: N = vShape.z, streaked: N = vShape.w
+        const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
+        // Distance back from the quad's leading edge, in widths. The head is a round cap half a
+        // width in; behind it the trail runs to the tail.
+        const back: N = float(1).sub(head).mul(aspect)
+        const cap: N = back.min(0.5).sub(0.5).mul(2)
+        const x: N = corner.x.mul(2), q2: N = x.mul(x).add(cap.mul(cap))
+        const trail: N = back.sub(0.5).max(0).mul(invTrailSpan).clamp(0, 1)
+        // Skip 3 exp() + pow() on outer quad corners where window == (1 - min(q2, 1))^2 == 0.
+        const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
+          const res = vec3(0, 0, 0).toVar()
+          If(q2v.lessThan(1.0), () => {
+            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv))
+            const cooled: N = mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv)
+            const edge: N = float(1).sub(q2v), window: N = edge.mul(edge)
+            const invNarrow2: N = float(1).div(narrow.mul(narrow))
+            const negQ2InvN2: N = q2v.negate().mul(invNarrow2)
+            const cw: N = cooled.mul(window)
+            const pin: N = exp(negQ2InvN2.mul(invCore2v)).mul(cw)
+            const halo: N = exp(negQ2InvN2.mul(4)).mul(cw)
+            const about: N = backv.sub(0.5).mul(2)
+            const bloom: N = exp(xv.mul(xv).add(about.mul(about)).negate().mul(1 / 0.3)).mul(window)
+            res.assign(vec3(pin, halo, bloom))
+          })
+          return res
+        })(q2, back, trail, invCore2, x, streaked)
+        const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
+        const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
+        const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
+        const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+        const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+        let lit: N, shown: N
+        if (solid) {
+          // By day: the same tapered shape in the spark's own saturated paint, opaque down its
+          // middle and soft at its edge. Additive light adds nothing to a noon sky and a white
+          // core is lost against it, so here the colour itself is what shows (measured on the
+          // first daylight frames, 4 December 2026: a pale core left a burst barely visible).
+          lit = mix(tint, tint.mul(mix(float(1), float(0.82), pin)), this.look)
+          shown = mix(quadShape.mul(vertFade), this.opacity.mul(halo.mul(1.5).add(pin.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker), this.look)
+        } else {
+          lit = mix(colour, hot.mul(pin).add(body.mul(halo.mul(0.16).add(bloom.mul(0.3)))), this.look)
+          shown = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
+        }
+        m.colorNode = solid ? lit : lit.mul(hotExposureNode()).mul(this.glow)
+        m.opacityNode = shown.mul(varying(halfWeight))
+      }
       m.fog = false
       return m
     }

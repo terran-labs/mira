@@ -33,10 +33,11 @@ export const SHOVE_MARGIN = 0.1
 export function shoveFor(posA: Vec3, posB: Vec3, velA: Vec3, velB: Vec3): [number, number, number] | null {
   let nx = posB[0] - posA[0]
   let nz = posB[2] - posA[2]
-  const d = Math.hypot(nx, nz)
-  if (d < 1e-3) return null
-  nx /= d
-  nz /= d
+  const dSq = nx * nx + nz * nz
+  if (dSq < 1e-6) return null
+  const invD = 1 / Math.sqrt(dSq)
+  nx *= invD
+  nz *= invD
   const closing = (velA[0] - velB[0]) * nx + (velA[2] - velB[2]) * nz
   if (closing < MIN_CLOSING) return null
   const dv = Math.min(MAX_SHOVE, closing * SHOVE_SHARE)
@@ -47,9 +48,9 @@ export function shoveFor(posA: Vec3, posB: Vec3, velA: Vec3, velB: Vec3): [numbe
 export function cleanShove(raw: unknown): [number, number, number] | null {
   if (!Array.isArray(raw) || raw.length !== 3 || !raw.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
   const [x, y, z] = raw as number[]
-  const len = Math.hypot(x, y, z)
-  if (len < 1e-3) return null
-  const k = len > MAX_SHOVE ? MAX_SHOVE / len : 1
+  const lenSq = x * x + y * y + z * z
+  if (lenSq < 1e-6) return null
+  const k = lenSq > MAX_SHOVE * MAX_SHOVE ? MAX_SHOVE / Math.sqrt(lenSq) : 1
   return [x * k, y * k, z * k]
 }
 
@@ -100,14 +101,16 @@ export class ShoveQueue {
       const p = this.pending[i]
       if (now < p.due) continue
       this.pending.splice(i, 1)
-      const len = Math.hypot(...p.push)
-      const n = [p.push[0] / len, p.push[1] / len, p.push[2] / len]
-      const touchedBefore = lastContact(p.from) >= p.arrived - FELT_WINDOW && lastContact(p.from) <= p.arrived
+      const len = Math.sqrt(p.push[0] * p.push[0] + p.push[1] * p.push[1] + p.push[2] * p.push[2])
+      const invLen = 1 / len
+      const nx = p.push[0] * invLen, ny = p.push[1] * invLen, nz = p.push[2] * invLen
+      const lc = lastContact(p.from)
+      const touchedBefore = lc >= p.arrived - FELT_WINDOW && lc <= p.arrived
       const ref = touchedBefore ? p.velBefore : p.velAtArrival
-      const gained = (velNow[0] - ref[0]) * n[0] + (velNow[1] - ref[1]) * n[1] + (velNow[2] - ref[2]) * n[2]
+      const gained = (velNow[0] - ref[0]) * nx + (velNow[1] - ref[1]) * ny + (velNow[2] - ref[2]) * nz
       const rest = Math.min(len, len - gained)
       if (rest < MIN_REMAINDER) continue
-      out.push({ from: p.from, push: [n[0] * rest, n[1] * rest, n[2] * rest] })
+      out.push({ from: p.from, push: [nx * rest, ny * rest, nz * rest] })
     }
     return out
   }

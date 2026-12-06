@@ -98,10 +98,12 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 <!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
+| `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 1 | 0.5 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
+| `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
@@ -117,6 +119,10 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 <!-- /generated:presets -->
 
 The ionosphere aurora (`sky.ionoLayers`, beta preview `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
+
+The surfacing preview draws its beads from Medium upward, using the waterline sheet for the
+duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
+copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 5 December 2026).
 
 Underwater focus uses the channel default from High upward. The beta enables it and production keeps it opt-in. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
@@ -178,7 +184,9 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 
 ## 6. Shaders, materials and assets
 
-- **Nothing is built in view.** Enforced by `tools/gl-error-probe.mjs`, one of the release
+- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
+  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
+  Enforced by `tools/gl-error-probe.mjs`, one of the release
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. Materials are built during the covered entry preparation

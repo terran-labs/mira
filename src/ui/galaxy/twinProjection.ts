@@ -31,7 +31,7 @@ export function pickTwin(
   const shown = (place: LabelPlace) => place.visible && place.depth < cutoff
   const pub = (id: string) => ({ id, action: 'public' as const })
   const priv = (id: string) => ({ id, action: 'private' as const })
-  const edge = (place: ScreenDisc) => Math.hypot(place.x - x, place.y - y) - place.radius
+  const edge = (place: ScreenDisc) => { const dx = place.x - x, dy = place.y - y; return Math.sqrt(dx * dx + dy * dy) - place.radius }
   const hits = [
     ...places.filter(shown).map(place => ({ place, target: pub(place.id), edge: edge(place) })),
     ...twins.filter(shown).map(place => ({ place, target: priv(place.id), edge: edge(place) })),

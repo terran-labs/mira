@@ -21,7 +21,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -321,6 +321,8 @@ export class BenthicReef implements System {
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
   private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnIn; maxY: number }[] = []
+  private patchTopAngles: number[] = []
+  private patchTopAngleR = 0
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly cullSphere = new THREE.Sphere()
@@ -347,7 +349,8 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel; evaluate fade per vertex to skip per-fragment length().
-    const fineMottleW = float(1).sub(smoothstep(35, 75, positionView.length())).toVarying('vReefFineW')
+    const viewDist = positionView.length()
+    const fineMottleW = float(1).sub(smoothstep(35, 75, viewDist)).toVarying('vReefFineW')
     const fineMottle = Fn(() => {
       const out = float(0).toVar()
       const w = fineMottleW.toVar()
@@ -393,14 +396,14 @@ export class BenthicReef implements System {
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
     // near the eye only; the fade is worked out a vertex at a time.
-    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, positionView.length())).toVarying('vCrystalNear')
+    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.colorNode = vec3(mottle)
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
       along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
     })
     this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
-    for (const m of Object.values(this.materials)) applyCurve(m)
+    for (const m of Object.values(this.materials)) applyCurve(m, 'instance')
     scene.add(this.group)
     this.rebuild()
   }
@@ -453,6 +456,8 @@ export class BenthicReef implements System {
       retire(p.mesh)
     }
     this.patches = []
+    this.patchTopAngles = []
+    this.patchTopAngleR = 0
     for (const c of this.colliders) {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
@@ -680,14 +685,20 @@ export class BenthicReef implements System {
         const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
         let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
         if (tube) {
-          for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
-            if (h > stem.top[1] * c.scale + 1) continue
-            const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
-            const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
-            const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
-            force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
-              dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
-            if (force) break
+          const stems = this.shapeFor(c.kind).brushStems
+          if (stems && stems.length > 0) {
+            const cosY = Math.cos(c.yaw), sinY = Math.sin(c.yaw)
+            const invScale = 1 / c.scale
+            for (let si = 0; si < stems.length; si++) {
+              const stem = stems[si]
+              if (h > stem.top[1] * c.scale + 1) continue
+              const t = Math.max(0, Math.min(1, (h * invScale - stem.base[1]) / (stem.top[1] - stem.base[1])))
+              const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
+              const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
+              force = vehicleContact(body, part, c.scale, dx - x * cosY - z * sinY,
+                dz + x * sinY - z * cosY, stem.radius * c.girth, v.x, v.z, dt)
+              if (force) break
+            }
           }
         }
         if (!force) continue
@@ -701,7 +712,7 @@ export class BenthicReef implements System {
     for (const [c, lean] of this.bending) {
       const moving = recover(lean, dt, 16, 4, 0.18)
       const o = this.pose
-      o.position.set(c.x, c.y - Math.hypot(lean.x, lean.z) * c.scale * 0.12, c.z)
+      o.position.set(c.x, c.y - Math.sqrt(lean.x * lean.x + lean.z * lean.z) * c.scale * 0.12, c.z)
       o.rotation.set(0, c.yaw, 0)
       o.quaternion.premultiply(this.tilt.setFromEuler(this.angles.set(lean.z, 0, -lean.x)))
       o.scale.set(c.girth, c.scale, c.girth)
@@ -742,7 +753,21 @@ export class BenthicReef implements System {
       this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
       this.frustum.setFromProjectionMatrix(this.projScreen)
     }
-    for (const { mesh: p, maxY } of this.patches) {
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const angles = this.patchTopAngles
+    if (curved && this.patchTopAngleR !== hR) {
+      this.patchTopAngleR = hR
+      angles.length = this.patches.length
+      for (let pi = 0; pi < this.patches.length; pi++) {
+        const s = this.patches[pi].mesh.boundingSphere!
+        const top = s.center.y + s.radius
+        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+      }
+    }
+    for (let pi = 0; pi < this.patches.length; pi++) {
+      const { mesh: p, maxY } = this.patches[pi]
       if (aboveSea && maxY < deepCutoffY) {
         p.visible = false
         continue
@@ -757,8 +782,12 @@ export class BenthicReef implements System {
       const cx = s.center.x + ox, cz = s.center.z + oz
       const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const maxR = maxDist + s.radius
-      const inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+      let inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR
+      if (inRange && curved) {
+        const hdx = cx - hx, hdz = cz - hz
+        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        inRange = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {
         this.cullSphere.center.set(cx, s.center.y, cz)

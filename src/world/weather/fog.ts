@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, length, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
@@ -76,8 +76,9 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
   if (!rayleighGParam) rayleighGParam = params.get('sky.rayleighG')
   if (!rayleighBParam) rayleighBParam = params.get('sky.rayleighB')
   const r = Number(rayleighRParam?.value ?? 1), g = Number(rayleighGParam?.value ?? 1), b = Number(rayleighBParam?.value ?? 1)
-  const mean = (r + g + b) / 3 || 1
-  return out.set(0.5 + 0.5 * r / mean, 0.5 + 0.5 * g / mean, 0.5 + 0.5 * b / mean)
+  const mean = (r + g + b) * (1 / 3) || 1
+  const halfInvMean = 0.5 / mean
+  return out.set(0.5 + r * halfInvMean, 0.5 + g * halfInvMean, 0.5 + b * halfInvMean)
 }
 
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
@@ -112,11 +113,13 @@ export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: nu
  * wants to know how hidden something is. Same formula as the shader.
  */
 export function hazeDepth(h: { density: number; height: number; sea: number }, from: THREE.Vector3Like, to: THREE.Vector3Like): number {
-  const L = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
-  const ac = Math.max(from.y - h.sea, -5) / h.height
-  const ap = Math.max(to.y - h.sea, -5) / h.height
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
+  const L = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const invH = 1 / h.height
+  const ac = Math.max(from.y - h.sea, -5) * invH
+  const ap = Math.max(to.y - h.sea, -5) * invH
   const d = ap - ac
-  const mean = Math.abs(d) < 1e-3 ? Math.exp(-ac) * (1 - d / 2) : (Math.exp(-ac) - Math.exp(-ap)) / d
+  const mean = Math.abs(d) < 1e-3 ? Math.exp(-ac) * (1 - d * 0.5) : (Math.exp(-ac) - Math.exp(-ap)) / d
   return h.density * L * mean
 }
 
@@ -193,6 +196,8 @@ export interface FogBanksInput {
   /** 1 / the map's world size. */
   invSize: N
   height: N
+  /** Optional precomputed 1 / height uniform. */
+  invHeight?: N
   detail: N
   /** The map's (coast, valley, valley fog top) at the camera's ground position. */
   atCamera: N
@@ -204,8 +209,10 @@ export interface FogBanksInput {
 // so rotating it by cameraWorldMatrix recovers the curved world sight ray and length(positionView)
 // recovers its exact length without running curveWorldOffset (sqrt, sin, cos, 2x div) per fragment.
 export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as N
-export const fogLength = length(positionView) as N
-export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
+const fogLenSq = max(dot(positionView, positionView), 1e-8) as N
+const invFogLen = inverseSqrt(fogLenSq) as N
+export const fogLength = fogLenSq.mul(invFogLen) as N
+export const fogDir = (fogRay as N).mul(invFogLen) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
@@ -322,7 +329,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         })
         const coast = float(0).toVar() as N
         If(hasCoast.and(coastSum.greaterThan(0.0001)), () => {
-          coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, float(1).div(banks.height))))
+          coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, banks.invHeight ?? float(1).div(banks.height))))
         })
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).toVar() as N
@@ -409,7 +416,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       const skyC = sun.sky!()
       const sunD = sun.direction()
       const sunC = sun.color()
-      const t = Math.max(0, Math.min(1, sunD.y / 0.18))
+      const t = Math.max(0, Math.min(1, sunD.y * (1 / 0.18)))
       const onTop = Math.max(sunD.y, 0) + t * t * (3 - 2 * t) * FOG_BANK_SUN_FLOOR
       const lr = (skyC.r + sunC.r * onTop) * FOG_BANK_ALBEDO
       const lg = (skyC.g + sunC.g * onTop) * FOG_BANK_ALBEDO

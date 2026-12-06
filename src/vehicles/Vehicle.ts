@@ -191,19 +191,35 @@ export abstract class Vehicle implements System {
 
   private stepSanctuary(dt: number) {
     const monument = landmarkResonance
-    const pos = this.body.translation()
-    const velocity = this.body.linvel()
-    const inside = monument.active && Math.hypot(pos.x - monument.x, pos.z - monument.z) < monument.radius * 0.75
-      && Math.abs(pos.y - monument.y) < monument.radius
-    sanctuaryVisit.step(dt, inside, Math.hypot(velocity.x, velocity.z) < 3, phenomenaDelay.value, phenomenaSelector.value)
+    let inside = false
+    let pos: { x: number; y: number; z: number } | null = null
+    if (monument.active) {
+      pos = this.body.translation()
+      const dx = pos.x - monument.x, dz = pos.z - monument.z, reach = monument.radius * 0.75
+      inside = dx * dx + dz * dz < reach * reach && Math.abs(pos.y - monument.y) < monument.radius
+    }
+    let velocity: { x: number; y: number; z: number } | null = null
+    let slow = false
+    if (inside) {
+      velocity = this.body.linvel()
+      slow = velocity.x * velocity.x + velocity.z * velocity.z < 9
+    }
+    sanctuaryVisit.step(dt, inside, slow, phenomenaDelay.value, phenomenaSelector.value)
     const { effect, strength, elapsed } = sanctuaryVisit
     if (effect === 0 || effect === 4) {
+      if (!pos) pos = this.body.translation()
+      if (!velocity) velocity = this.body.linvel()
       const gravity = -this.game.world.gravity.y * this.body.gravityScale()
       const acceleration = effect === 4 ? gravity * 0.75
         : gravity + Math.max(-gravity, Math.min(12, 2 * (monument.y + 4 - pos.y) - 3 * velocity.y))
       const mass = this.body.mass()
-      this.body.addForce({ x: 0, y: acceleration * mass * strength, z: 0 }, true)
-      if (effect === 0) this.body.addTorque({ x: 0, y: mass * strength * (0.2 - this.body.angvel().y), z: 0 }, true)
+      const fv = this.forceScratch
+      fv.x = 0; fv.y = acceleration * mass * strength; fv.z = 0
+      this.body.addForce(fv, true)
+      if (effect === 0) {
+        fv.x = 0; fv.y = mass * strength * (0.2 - this.body.angvel().y); fv.z = 0
+        this.body.addTorque(fv, true)
+      }
     }
     if (effect === 1) {
       const { body, accent } = this.colors
@@ -247,6 +263,7 @@ export abstract class Vehicle implements System {
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
+    this.object.userData.rigidCurveRoot = true
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
@@ -276,6 +293,9 @@ export abstract class Vehicle implements System {
 
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
+  /** True while inside fixedUpdate after preV/preW and kinematic flag are populated for this step. */
+  protected stepPreReady = false
+  protected stepKinematic = false
 
   fixedUpdate(dt: number): void {
     // Ignore all new input while held, including rescue and mechanism toggles. The current
@@ -291,13 +311,14 @@ export abstract class Vehicle implements System {
       return
     }
     let entryVelocity: { x: number; y: number; z: number } | null = null
+    const kinematic = this.body.isKinematic()
     if (this.isLocal) {
       const controls = this.game.input
       const st = controls.state
       const inp = this.input
       inp.x = st.x; inp.y = st.y; inp.z = st.z; inp.w = st.w
       inp.brakes = st.brakes; inp.special = st.special; inp.fire = st.fire; inp.zorb = st.zorb
-      if (controls.suspended || controls.typing || inp.zorb || this.object.userData.autopilot || this.body.isKinematic()) {
+      if (controls.suspended || controls.typing || inp.zorb || this.object.userData.autopilot || kinematic) {
         controls.takeThrottlePresses?.()
         this.throttleGesture.reset()
       }
@@ -321,7 +342,7 @@ export abstract class Vehicle implements System {
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
     if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
-    this.liquidState.entrySpeed = Math.hypot(entryVelocity.x, entryVelocity.z)
+    this.liquidState.entrySpeed = Math.sqrt(entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z)
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
     // Forward means launch thrust while the escape field owns motion. Feeding it
@@ -330,7 +351,9 @@ export abstract class Vehicle implements System {
     if(Number.isFinite(this.liquidState.wingLiftSurface))this.input.y=0
     // Zorb mode: the controller sees its mechanisms at rest (zorb.ts hold); Space leaves the ball (Input.pressSpecial).
     this.zorb.hold(this.input, this.isLocal ? this.game.input.state : null, dt)
-    try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
+    this.stepPreReady = true
+    this.stepKinematic = kinematic
+    try {this.applyForces(dt)} finally {this.stepPreReady = false; this.zorb.release(this.input);this.input.y=escapeThrottle}
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
@@ -346,7 +369,7 @@ export abstract class Vehicle implements System {
     const w=this.wind
     const hasWind=w.x!==0||w.y!==0||w.z!==0
     const hasWorldForce=!!this.terrain.worldForceAt
-    if((hasWind||hasWorldForce)&&!this.body.isKinematic()){
+    if((hasWind||hasWorldForce)&&!kinematic){
       let mass=-1
       const fv=this.forceScratch
       if(hasWind){
@@ -396,14 +419,14 @@ export abstract class Vehicle implements System {
     const t = b.translation()
     if (t.y < -300) {
       const v = b.linvel()
-      const len = Math.hypot(v.x, v.y, v.z) || 1
+      const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
       b.setLinvel({ x: v.x / len, y: v.y / len, z: v.z / len }, true)
       reportRescue('fell')
       return null
     }
-    const half = this.terrain.size / 2
+    const half = this.terrain.size * 0.5
     let ground = NaN
     if (Math.abs(t.x) < half && Math.abs(t.z) < half) {
       ground = this.terrain.heightAt(t.x, t.z)
@@ -488,8 +511,9 @@ export abstract class Vehicle implements System {
    */
   protected inOrOverLiquid(t: { x: number; y: number; z: number }): boolean {
     const r = Vehicle.LIQUID_UPRIGHT_REACH
-    for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-      const x = t.x + dx, z = t.z + dz
+    for (let i = 0; i < 5; i++) {
+      const x = t.x + (i === 1 ? r : i === 2 ? -r : 0)
+      const z = t.z + (i === 3 ? r : i === 4 ? -r : 0)
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
       const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
@@ -594,7 +618,7 @@ export abstract class Vehicle implements System {
     const from = this.currPos, terrain = this.terrain
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
-    const reach = terrain.size / 2 + GUARD_EDGE
+    const reach = terrain.size * 0.5 + GUARD_EDGE
     if (Math.abs(to.x) > reach || Math.abs(to.z) > reach) return false
     const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
     const distSq = dx * dx + dy * dy + dz * dz

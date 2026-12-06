@@ -51,6 +51,9 @@ export function smoothstep(e0: number, e1: number, x: number): number {
 }
 
 const DEG = Math.PI / 180
+const INV_DEG = 180 / Math.PI
+const INV_STEEPNESS = 1 / STEEPNESS
+const INV_24_TWO_PI = (Math.PI * 2) / 24
 
 /**
  * Unit vector from the ground toward the sun. Y is up, -Z is north, +X is east.
@@ -61,7 +64,7 @@ const DEG = Math.PI / 180
  * volcano without changing the hour.
  */
 export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out: Vec3 = [0, 0, 0], declination = 0): Vec3 {
-  const h = ((hour - 12) / 24) * Math.PI * 2
+  const h = (hour - 12) * INV_24_TWO_PI
   const lat = tiltDeg * DEG
   const meridian = Math.cos(declination) * Math.cos(h)
   const polar = Math.sin(declination)
@@ -96,9 +99,10 @@ export function wrapHour(hour: number): number {
 /** Preetham's sun intensity, including the earth shadow cutoff just below the horizon. */
 export function sunE(sunY: number): number {
   const zenithAngle = Math.acos(clamp(sunY, -1, 1))
-  return SUN_E_MAX * Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - zenithAngle) / STEEPNESS))
+  return SUN_E_MAX * Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - zenithAngle) * INV_STEEPNESS))
 }
 const SUN_E_NOON = sunE(1)
+const INV_SUN_E_NOON = 1 / SUN_E_NOON
 
 /** 0 by day, 1 in full night. Twilight runs from the horizon to about 11 degrees below. */
 export function nightAmount(sunY: number): number {
@@ -126,8 +130,9 @@ export function betaM(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
 
 /** Optical air mass toward a direction (Preetham's approximation), clamped at the horizon. */
 export function opticalInverse(dirY: number): number {
-  const zenithAngle = Math.acos(clamp(dirY, 0, 1))
-  return 1 / (Math.cos(zenithAngle) + 0.15 * Math.pow(93.885 - zenithAngle / DEG, -1.253))
+  const c = clamp(dirY, 0, 1)
+  const zenithAngle = Math.acos(c)
+  return 1 / (c + 0.15 * Math.pow(93.885 - zenithAngle * INV_DEG, -1.253))
 }
 
 /**
@@ -174,8 +179,10 @@ export function twilightShape(dir: Vec3, sun: Vec3): number {
  * sun. That horizon alone takes the colour the air passes, not scatters: a green twilight
  * ringing the whole horizon of a violet world.
  */
+const _twDir: Vec3 = [0.9995, 0.03, 0]
+const _twSun: Vec3 = [0.99875, 0.05, 0]
 export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
-  skyRadianceBase([0.9995, 0.03, 0], [0.99875, 0.05, 0], p, out)
+  skyRadianceBase(_twDir, _twSun, p, out)
   const scatter = nightTint(p, _scatter)
   const rawLum = Math.max(luminance(out), BETA_EPSILON), scatterLum = Math.max(luminance(scatter), BETA_EPSILON)
   for (let i = 0; i < 3; i++) {
@@ -210,6 +217,7 @@ const _scatter: RGB = [0, 0, 0]
  * rather than a flat plateau of white.
  */
 export const GLOW_KNEE = 1.5, GLOW_POWER = 0.55
+const INV_GLOW_KNEE = 1 / GLOW_KNEE
 /** Warm white, luminance 1: what the brightest glow and low sunlight lean toward. */
 export const GLOW_WARM: RGB = [1.229, 0.958, 0.737]
 /** How far the brightest glow leans to GLOW_WARM; dim sky keeps its own colour. */
@@ -248,12 +256,15 @@ export function gradeGlow(c: RGB, w: number, tint: RGB = GLOW_WARM): RGB {
   if (!(w > 0)) return c
   const L = luminance(c)
   if (!(L > 1e-9) || !Number.isFinite(L)) return c
-  const above = Math.max(1, L / GLOW_KNEE)
-  const graded = GLOW_KNEE * Math.min(1, L / GLOW_KNEE) * Math.pow(above, 1 - w * (1 - GLOW_POWER))
+  const lOverKnee = L * INV_GLOW_KNEE
+  const above = Math.max(1, lOverKnee)
+  const graded = GLOW_KNEE * Math.min(1, lOverKnee) * Math.pow(above, 1 - w * (1 - GLOW_POWER))
   const hi = Math.max(c[0], c[1], c[2]), lo = Math.min(c[0], c[1], c[2])
   const sat = hi > 0 ? (hi - lo) / hi : 0
   const lean = Math.min(1, 1.5 * w) * Math.max(GLOW_DESAT * smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, L), SAT_LEAN * smoothstep(0.15, 0.6, sat) * coolness(c))
-  for (let i = 0; i < 3; i++) c[i] = ((c[i] / L) * (1 - lean) + tint[i] * lean) * graded
+  const invL = (1 - lean) / L
+  const tintScaled = lean * graded
+  for (let i = 0; i < 3; i++) c[i] = c[i] * invL * graded + tint[i] * tintScaled
   return c
 }
 
@@ -330,7 +341,8 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
     const l0 = 0.1 * fex
     out[i] = (lin + l0) * SKY_SCALE + SKY_FLOOR[i]
   }
-  return gradeGlow(out, lowSunGrade(sun[1]), glowTint(p, _glow))
+  const w = lowSunGrade(sun[1])
+  return w > 0 ? gradeGlow(out, w, glowTint(p, _glow)) : out
 }
 
 /**
@@ -365,7 +377,7 @@ export function sunlightColor(sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RG
   const inv = opticalInverse(sun[1])
   const sR = RAYLEIGH_ZENITH_LENGTH * inv
   const sM = MIE_ZENITH_LENGTH * inv
-  const fade = sunE(sun[1]) / SUN_E_NOON
+  const fade = sunE(sun[1]) * INV_SUN_E_NOON
   for (let i = 0; i < 3; i++) out[i] = Math.exp(-(bR[i] * sR + bM[i] * sM)) * fade
   // Low sun: keep the light's brightness, give most of its colour to the planet's glow tint.
   const w = lowSunGrade(sun[1]) * SUN_DESAT * coolness(out), L = luminance(out)
@@ -396,6 +408,12 @@ export interface HorizonColors {
 /** Elevation of the sample just above the horizon, where Preetham's formula is well behaved. */
 const HORIZON_Y = 0.03
 
+const HORIZON_K = Math.sqrt(1 - HORIZON_Y * HORIZON_Y)
+const _dirToward: Vec3 = [HORIZON_K, HORIZON_Y, 0]
+const _dirAway: Vec3 = [-HORIZON_K, HORIZON_Y, 0]
+const _dirSide: Vec3 = [0, HORIZON_Y, HORIZON_K]
+const _dirZenith: Vec3 = [0, 1, 0]
+
 /**
  * Sample the sky at the horizon and zenith. The fog node interpolates between these.
  * `radiance` is the sky to sample: Preetham's, or the planetary atmosphere's from the ground.
@@ -404,14 +422,19 @@ export function horizonColors(sun: Vec3, p: SkyParams, out?: HorizonColors, radi
   const o = out ?? { toward: [0, 0, 0], away: [0, 0, 0], side: [0, 0, 0], mean: [0, 0, 0], zenith: [0, 0, 0] }
   let hx = sun[0]
   let hz = sun[2]
-  const len = Math.hypot(hx, hz)
-  if (len < 1e-6) { hx = 1; hz = 0 } else { hx /= len; hz /= len }
-  const k = Math.sqrt(1 - HORIZON_Y * HORIZON_Y)
-  radiance([hx * k, HORIZON_Y, hz * k], sun, p, o.toward)
-  radiance([-hx * k, HORIZON_Y, -hz * k], sun, p, o.away)
-  radiance([-hz * k, HORIZON_Y, hx * k], sun, p, o.side)
-  radiance([0, 1, 0], sun, p, o.zenith)
-  for (let i = 0; i < 3; i++) o.mean[i] = (o.toward[i] + o.away[i] + 2 * o.side[i]) / 4
+  const len = Math.sqrt(hx * hx + hz * hz)
+  if (len < 1e-6) { hx = 1; hz = 0 } else { const invLen = 1 / len; hx *= invLen; hz *= invLen }
+  const hxk = hx * HORIZON_K, hzk = hz * HORIZON_K
+  _dirToward[0] = hxk; _dirToward[2] = hzk
+  _dirAway[0] = -hxk; _dirAway[2] = -hzk
+  _dirSide[0] = -hzk; _dirSide[2] = hxk
+  radiance(_dirToward, sun, p, o.toward)
+  radiance(_dirAway, sun, p, o.away)
+  radiance(_dirSide, sun, p, o.side)
+  radiance(_dirZenith, sun, p, o.zenith)
+  o.mean[0] = (o.toward[0] + o.away[0] + 2 * o.side[0]) * 0.25
+  o.mean[1] = (o.toward[1] + o.away[1] + 2 * o.side[1]) * 0.25
+  o.mean[2] = (o.toward[2] + o.away[2] + 2 * o.side[2]) * 0.25
   return o
 }
 

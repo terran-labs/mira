@@ -1,6 +1,29 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const waterDepthZones = defineParam<number>({
+  id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+export const underwaterAmbience = defineParam<number>({
+  id: 'audio.underwaterAmbience', label: 'Underwater ambience gain', group: 'Audio', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+
+export const terrainClipmap = defineParam<number>({
+  id: 'terrain.clipmap', label: 'Camera-centred terrain rings', group: 'Terrain', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+})
+export const clipmapSpacing = defineParam<number>({
+  id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
+  default: 2, min: 0.5, max: 4, step: 0.5,
+})
+
+export const rigidCurve = defineParam<number>({
+  id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',
+  scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const monumentPhenomena = defineParam<number>({
   id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
@@ -68,6 +91,15 @@ export const skyIonosphereTop = defineParam<number>({
   default: 830, min: 300, max: 4000, step: 10,
 })
 
+export const skyAuroraConfluence = defineParam<number>({
+  id: 'sky.auroraConfluence', label: 'Planetary aurora substorms', group: 'Sky', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const skyAuroraActivity = defineParam<number>({
+  id: 'sky.auroraActivity', label: 'Aurora storm activity (-1 natural, 0 quiet, 1 extreme)', group: 'Sky', scope: 'world',
+  default: -1, min: -1, max: 1, step: 0.01,
+})
+
 export const auroraFrequency = defineParam<number>({
   id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
   group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,
@@ -92,6 +124,11 @@ export const zorbMorphTime = defineParam<number>({
 export const macroShapes = defineParam<number>({
   id: 'terrain.macroShapes', label: 'Rounded terrain and shallow summit outlets',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const massifStyle = defineParam<number>({
+  id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
 })
 
 /**
@@ -122,6 +159,21 @@ export const terrainCaves = defineParam<number>({
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+})
+
+export const reactiveFauna = defineParam<number>({
+  id: 'water.reactiveFauna', label: 'Parting shoals and luminous wakes', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const thermalVents = defineParam<number>({
+  id: 'water.thermalVents', label: 'Hydrothermal chimneys and rising water', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const surfacingDrops = defineParam<number>({
+  id: 'water.surfacingDrops', label: 'Water beads after surfacing', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
 export const scenerySpringPhysics = defineParam<number>({
@@ -230,6 +282,18 @@ export const buggyCornerDownforce = defineParam({
   default: 0, betaDefault: 0.2, min: 0, max: 1, step: 0.05,
 })
 
+/**
+ * Issue 311. The lava sea seen from far off (src/fx/material.ts): past the distance where its
+ * near pattern is smaller than a pixel it was one flat orange. 1 to 3 give it a pattern hundreds
+ * of metres across instead: 1 dark plates parted by glowing rifts, 2 slow convection bands and
+ * upwellings, 3 a dark crust laced with thin bright veins. 0 is the flat glow as shipped. A world
+ * setting like the other lava looks: everyone in a room sees the same sea.
+ */
+export const lavaFarTexture = defineParam<number>({
+  id: 'lava.farTexture', label: 'Distant lava (preview): 0 flat glow, 1 tectonic rifts, 2 convection swirls, 3 ash-veined crust',
+  group: 'Lava', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
 export const fireflyGlades = defineParam<number>({
   id: 'terrain.fireflyGlades', label: 'Firefly swarm glades', group: 'Terrain', scope: 'world',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
@@ -325,7 +389,32 @@ export const jetTailFoldTime = defineParam<number>({
   default: 1.2, min: 0.3, max: 4, step: 0.05,
 })
 
+export const planktonWake = defineParam<number>({
+  id: 'water.planktonWake', label: 'Headlight plankton and wake', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const voronoiCaustics = defineParam<number>({
+  id: 'water.voronoiCaustics', label: 'Cellular sun caustics', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const underwaterOptics = defineParam<number>({
+  id: 'post.underwaterOptics', label: 'Underwater lens dispersion and vignette', group: 'Post', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Lava round a vehicle (issue 335, the owner's choice of 5 December 2026). On: no glowing
+ * collar round the hull; a vehicle moving through lava parts the crust along the surface's own
+ * seams in its wake, and at rest nothing marks it. Off: the shipped collar (lava.contactGlow).
+ */
+export const lavaCrustCracks = defineParam<number>({
+  id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })

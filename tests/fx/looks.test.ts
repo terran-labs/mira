@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { FIRE_LOOKS, SURFACE_LOOKS, fireLook, fireStyle, surfaceLook, surfaceStyle } from '../../src/fx/params'
 import { createLavaMaterial } from '../../src/fx/material'
+import { lavaFarTexture } from '../../shared/previewParams'
 
 describe('fire and lava looks', () => {
   afterEach(() => { params.set(fireStyle.def.id, fireStyle.def.default); params.set(surfaceStyle.def.id, surfaceStyle.def.default) })
@@ -33,5 +34,14 @@ describe('fire and lava looks', () => {
       params.set(surfaceStyle.def.id, i)
       expect(() => surface.update(0.016, 0, 1, 1)).not.toThrow()
     }
+  })
+
+  it('updates the lava sea under any stored distant look (lava.farTexture), in range or not', () => {
+    const surface = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
+    for (const raw of [-3, 0, 1, 1.6, 2, 3, 7, Number.NaN, Number.POSITIVE_INFINITY]) {
+      lavaFarTexture.value = raw
+      expect(() => surface.update(0.016, 0, 1, 1)).not.toThrow()
+    }
+    params.set(lavaFarTexture.def.id, lavaFarTexture.def.default)
   })
 })

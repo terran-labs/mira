@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, If, Loop, abs, clamp, dot, exp, float, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -89,7 +89,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
       const g2 = g.mul(g)
       const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
-      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(mDen.mul(sqrt(mDen))).toVar() as N
+      const invSqrtM = inverseSqrt(mDen)
+      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
       // Hoist loop-invariant reciprocals, negated optical depths, and LUT coordinate scales out of the 8-12 step sky march.
       const invH = float(1.0).div(H).toVar() as N
@@ -114,7 +115,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
         const q = t.mul(t.add(b2)).toVar() as N
-        const pr = sqrt(rc2.add(q)).toVar() as N
+        const prSq = rc2.add(q).toVar() as N
+        const invPr = inverseSqrt(prSq).toVar() as N
+        const pr = prSq.mul(invPr)
         const h = max(0.0, h0.add(q.div(pr.add(rc)))).toVar() as N
         const eR = exp(h.mul(negInvHr)).toVar() as N
         const dR = eR.mul(dsOverHr).toVar() as N
@@ -122,7 +125,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const eR2 = eR.mul(eR)
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
-        const sunCos = rcSunY.add(t.mul(cosTheta)).div(pr)
+        const sunCos = rcSunY.add(t.mul(cosTheta)).mul(invPr)
         const lutU = clamp(h.mul(hLutScale), 0.0, LUT_SCALE).add(LUT_HALF_TEXEL)
         const lutV = clamp(sunCos, -1.0, 1.0).mul(LUT_SUN_SCALE).add(0.5)
         const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N

@@ -122,6 +122,8 @@ export interface BurstUniforms {
   contrast: N
   /** Radians over which the streaks fade with angle from the sun. */
   reach: N
+  /** Precomputed -1 / reach to avoid a per-pixel division in the sky and shaft passes. */
+  negInvReach: N
 }
 
 /**
@@ -148,7 +150,7 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
       // Inside the sun core (angle < BURST_CORE = 0.012 => cosA > 0.999928), smoothstep is 0.
       If(cosA.lessThan(0.99993), () => {
         const angle = acos(cosA)
-        const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
+        const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.mul(b.negInvReach))).toVar()
         // Skip all 24 3D hashes on the far hemisphere.
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up))
@@ -166,7 +168,7 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
 export function createBurstUniforms(): BurstUniforms {
   return {
     sun: uniform(new Vector3(0, 1, 0)), across: uniform(new Vector3(1, 0, 0)), up: uniform(new Vector3(0, 0, 1)),
-    time: uniform(0), phase: uniform(0), contrast: uniform(1), reach: uniform(0.6),
+    time: uniform(0), phase: uniform(0), contrast: uniform(1), reach: uniform(0.6), negInvReach: uniform(-1 / 0.6),
   }
 }
 
@@ -196,6 +198,7 @@ export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, no
   b.time.value = nowSeconds % 86400
   b.contrast.value = contrast
   b.reach.value = reach
+  b.negInvReach.value = -1 / Math.max(1e-5, reach)
 }
 
 function smoothCpu(e0: number, e1: number, x: number): number {

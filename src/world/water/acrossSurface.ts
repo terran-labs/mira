@@ -81,6 +81,7 @@ export class AcrossSurface {
   private cameraSurface = -Infinity
   private originY = 0
   private originSurface = -Infinity
+  private fixedFar = false
   private readonly centre = { x: 0, y: 0, z: 0 }
 
   /** Start a frame: where the camera is, and the liquid height (water only; -Infinity for none). */
@@ -99,8 +100,24 @@ export class AcrossSurface {
     this.place(mesh, this.originY, this.originSurface)
   }
 
+  private readonly placeFixed = (object: THREE.Object3D): void => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
+    let part = parts.get(mesh)
+    if (!part) { part = { base: mesh.renderOrder, applied: mesh.renderOrder, far: false }; parts.set(mesh, part) }
+    else if (mesh.renderOrder !== part.applied) part.base = mesh.renderOrder
+    part.far = this.fixedFar
+    mesh.renderOrder = part.applied = this.fixedFar ? part.base - BELOW_WATER_SHIFT : part.base
+  }
+
   /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
   treeFixed(root: THREE.Object3D, y: number, surface: number): void {
+    const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
+    if (!Number.isFinite(refSurface) || Math.abs(y - refSurface) > SIDE_HYSTERESIS) {
+      this.fixedFar = Number.isFinite(refSurface) && (this.cameraBelow ? y - refSurface > SIDE_HYSTERESIS : y - refSurface < -SIDE_HYSTERESIS)
+      root.traverseVisible(this.placeFixed)
+      return
+    }
     this.originY = y
     this.originSurface = surface
     root.traverseVisible(this.placeOrigin)

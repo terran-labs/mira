@@ -11,10 +11,13 @@ import { structuralOccupancy } from './sceneryOccupancy'
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
  * Ultra). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
-import { waterKelpMorph } from '../../../shared/previewParams'
+import { headlightsEnabled } from '../../vehicles/effects/headlights'
+import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
+import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
+import { reactiveFauna, thermalVents, waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -24,7 +27,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
@@ -173,6 +176,7 @@ export interface SeabedFishItem {
 }
 
 export interface SeabedLifeLayout {
+  vents: ThermalVent[]
   cobbles: SeabedCobbleItem[]
   grass: SeabedGrassItem[]
   fish: SeabedFishItem[]
@@ -335,6 +339,7 @@ export function buildSeabedLifeLayout(
   sea: number,
   seaKind: number,
   frozen: boolean,
+  ventsOn = false,
 ): SeabedLifeLayout {
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
@@ -343,7 +348,7 @@ export function buildSeabedLifeLayout(
   const seaweed: SeabedSeaweedItem[] = []
   const lanterns: SeabedSeaweedItem[] = []
   if (data.settings.dry > 0 || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
-    return { cobbles, grass, fish, kelp, seaweed, lanterns }
+    return { cobbles, grass, fish, kelp, seaweed, lanterns, vents: [] }
   }
 
   const s = new HeightSampler(data)
@@ -607,6 +612,7 @@ export function buildSeabedLifeLayout(
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
     lanterns: lanterns.filter(p => reserve(p.x, p.z, p.scaleXZ, 'lantern')),
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
+    vents: ventsOn ? placeThermalVents(data, s, sea, occupancy) : [],
   }
 }
 
@@ -1558,6 +1564,7 @@ interface PatchEntry {
   isCobble: boolean
   maxY: number
   /** Kelp only: the same plants drawn in full detail when near the camera. See `sortDetail`. */
+  shoal?: { fish: SeabedFishItem[]; offsets: THREE.InstancedBufferAttribute; displaced: boolean }
   detail?: PatchDetail
 }
 
@@ -1612,7 +1619,7 @@ interface PatchDetail {
 
 /** Transform the radial XZ offset into a forward sweep with its lateral component intact. */
 export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): void {
-  const speed = Math.hypot(vx, vz)
+  const speed = Math.sqrt(vx * vx + vz * vz)
   const strength = Math.min(1, speed)
   const x = speed > 0 ? vx / speed : 0, z = speed > 0 ? vz / speed : 0
   // Remove the along-travel part of the radial push and replace it with forward motion.
@@ -1622,6 +1629,23 @@ export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): 
 }
 
 export class SeabedLife implements System {
+  sites: ThermalVent[] = []
+  private readonly chimneys: Chimneys
+  private fishSpeed = 0
+  private swimClock = 0
+  private readonly schoolBeam = new THREE.Vector4()
+  private readonly separation = new THREE.Vector2()
+
+  ventAcceleration(x: number, y: number, z: number): number {
+    if (!thermalVents.value || y >= this.builtSea) return 0
+    const size = this.sampler.data.size
+    for (const site of this.sites) {
+      const lift = ventLift(wrapDelta(site.x,x,size), wrapDelta(site.z,z,size), y-site.y, this.builtSea-y)
+      if (lift) return lift
+    }
+    return 0
+  }
+
   private kelp: SeabedKelpItem[] = []
   private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
@@ -1740,6 +1764,8 @@ export class SeabedLife implements System {
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
+  private patchTopAngles: number[] = []
+  private patchTopAngleR = 0
   private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
@@ -1796,13 +1822,14 @@ export class SeabedLife implements System {
         const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
         const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
         If(hDistSq.lessThan(64.0), () => {
-          const hDist = hDistSq.sqrt()
+          const invHDist = inverseSqrt(max(hDistSq, 0.0625))
+          const hDist = hDistSq.mul(invHDist)
           const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
           const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
           const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-          const radial = vec2(dx, dz).div(max(hDist, 0.25))
+          const radial = vec2(dx, dz).mul(invHDist)
           const sweep = travel.mul(vec3(radial, 1)).xy
-          out.assign(sweep.div(max(sweep.length(), 1)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
+          out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
         })
       })
       return out
@@ -1851,8 +1878,9 @@ export class SeabedLife implements System {
     cobbleMat.colorNode = pebble.paint(attribute('color', 'vec3').mul(variety))
     cobbleMat.roughnessNode = pebble.roughness.sub(0.06)
     cobbleMat.normalNode = pebble.normal()
-    applyCurve(cobbleMat)
+    applyCurve(cobbleMat, 'instance')
     this.cobbleMat = cobbleMat
+    this.chimneys = new Chimneys(scene, cobbleMat)
 
     const grassMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.72, metalness: 0.02, side: THREE.DoubleSide,
@@ -2078,8 +2106,9 @@ export class SeabedLife implements System {
       const y = sin(theta.add(school.mul(1.7))).mul(0.6).add(sin(t.mul(0.9).add(fOrbit.z.mul(2.3))).mul(0.4)).mul(fOrbit.w)
       return vec3(cos(theta).mul(r), y, sin(theta).mul(r).mul(0.75))
     }
-    const here: N = swimAt(time)
-    const fwd: N = normalize(swimAt(time.add(0.08)).sub(here))
+    const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
+    const here: N = swimAt(clock)
+    const fwd: N = normalize(swimAt(clock.add(0.08)).sub(here))
     const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()))
     const up: N = cross(fwd, right)
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
@@ -2093,16 +2122,17 @@ export class SeabedLife implements System {
         const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
         const distSq = levelSq.add(awayY.mul(awayY)).toVar()
         If(distSq.lessThan(49.0), () => {
-          const level = levelSq.sqrt()
-          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).div(max(level, 0.3))
+          const invLevel = inverseSqrt(max(levelSq, 0.09))
+          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel)
           out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
         })
       })
       return out
     })()
-    const swimX = fCenter.x.add(here.x).add(fishShy.x)
+    const separation = attribute('fishSeparation','vec2')
+    const swimX = fCenter.x.add(here.x).add(fishShy.x).add(separation.x)
     const swimY = fCenter.y.add(here.y)
-    const swimZ = fCenter.z.add(here.z).add(fishShy.y)
+    const swimZ = fCenter.z.add(here.z).add(fishShy.y).add(separation.y)
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
     const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5))
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
@@ -2136,6 +2166,7 @@ export class SeabedLife implements System {
 
   /** Update the canonical tile coordinates of the active player vehicle for interactive parting swish. */
   setVehicle(x: number, y: number, z: number, speed = 0, vx = 0, vz = 0): void {
+    this.fishSpeed = speed
     setFrondParting(this.vehicleTravel, vx, vz)
     const push = 0.85 + Math.min(0.65, speed * 0.03)
     this.vehicleVec.set(x, y, z, push * Math.max(0, Math.min(2, waterFrondBend.value)))
@@ -2163,6 +2194,8 @@ export class SeabedLife implements System {
       }
     }
     this.patches = []
+    this.patchTopAngles = []
+    this.patchTopAngleR = 0
     this.cobbleCount = 0
     this.grassCount = 0
     this.kelpCount = 0
@@ -2299,7 +2332,8 @@ export class SeabedLife implements System {
     this.builtSeaKind = seaKind
     this.builtFrozen = frozen
 
-    const layout = buildSeabedLifeLayout(data, sea, seaKind, frozen)
+    const layout = buildSeabedLifeLayout(data, sea, seaKind, frozen, true)
+    this.sites = layout.vents
     this.cobbleCount = layout.cobbles.length
     this.grassCount = layout.grass.length
     this.kelp = layout.kelp
@@ -2465,7 +2499,9 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-fish'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY })
+      const offsets = new THREE.InstancedBufferAttribute(new Float32Array(list.length*2),2).setUsage(THREE.StreamDrawUsage)
+      geom.setAttribute('fishSeparation',offsets)
+      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} })
       this.group.add(mesh)
     }
 
@@ -2474,6 +2510,7 @@ export class SeabedLife implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    yield this.chimneys.mesh
     const seen = new Set<string>()
     for (const entry of this.patches) {
       if (seen.has(entry.mesh.name)) continue
@@ -2489,7 +2526,57 @@ export class SeabedLife implements System {
     return this.precompileMeshes()
   }
 
-  update(): void {
+  private partShoal(shoal: NonNullable<PatchEntry['shoal']>, dt: number, size: number) {
+    if (!reactiveFauna.value && !shoal.displaced) return
+    const p=this.vehicleVec, t=this.swimClock, ease=1-Math.exp(-6*dt), a=shoal.offsets
+    let displaced=false
+    let centerX=Infinity, centerZ=Infinity, sourceX=p.x, sourceY=p.y, sourceZ=p.z, speed=this.fishSpeed
+    const beam=this.schoolBeam.copy(fishLamp)
+    for (let i=0;i<shoal.fish.length;i++) {
+      const f=shoal.fish[i]
+      if (f.cx!==centerX || f.cz!==centerZ) {
+        centerX=f.cx
+        centerZ=f.cz
+        sourceX=p.x; sourceY=p.y; sourceZ=p.z
+        speed=this.fishSpeed
+        beam.copy(fishLamp)
+        let nearest=wrapDelta(p.x,f.cx,size)**2+(p.y-f.cy)**2+wrapDelta(p.z,f.cz,size)**2
+        for (const v of shoalTraffic.vehicles) {
+          const d=wrapDelta(v.x,f.cx,size)**2+(v.y-f.cy)**2+wrapDelta(v.z,f.cz,size)**2
+          if (d+0.1>=nearest) continue
+          nearest=d
+          sourceX=v.x; sourceY=v.y; sourceZ=v.z
+          speed=Math.hypot(v.vx,v.vy,v.vz)
+          beam.set(v.fx,v.fy,v.fz,headlightsEnabled.value ? v.beam : 0)
+        }
+      }
+      const dx=wrapDelta(sourceX,f.cx,size), dz=wrapDelta(sourceZ,f.cz,size)
+      const out=this.separation.set(0,0)
+      // Reject the whole orbit before evaluating it. The school's course is the same loop
+      // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
+      if (reactiveFauna.value && dx*dx+dz*dz < (20+1.24*f.radius)**2) {
+        const turn=f.phase+t*f.speed+Math.sin(t*0.23+f.phase*3.1)*0.3
+        const school=f.cx*0.37+f.cz*0.21
+        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t*0.31+f.phase*7)*0.08)
+        const y=(Math.sin(turn+school*1.7)*0.6+Math.sin(t*0.9+f.phase*2.3)*0.4)*f.bobAmp
+        fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
+      }
+      let x=a.getX(i),z=a.getY(i)
+      x+=(out.x-x)*ease
+      z+=(out.y-z)*ease
+      if (Math.abs(x)+Math.abs(z)<0.001) { x=0; z=0 }
+      if (x || z) displaced=true
+      a.setXY(i,x,z)
+    }
+    if (displaced || shoal.displaced) {
+      a.clearUpdateRanges()
+      a.addUpdateRange(0,shoal.fish.length*2)
+      a.needsUpdate=true
+    }
+    shoal.displaced=displaced
+  }
+
+  update(dt = 0): void {
     syncVegBlend()
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
@@ -2499,6 +2586,7 @@ export class SeabedLife implements System {
       return
     }
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
+    if (this.camera) this.chimneys.update(this.sites, this.camera.position, this.sampler, thermalVents.value > 0)
     if (!(density > 0) || !this.patches.length) {
       this.group.visible = false
       return
@@ -2522,6 +2610,20 @@ export class SeabedLife implements System {
       this.kelpMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
       this.kelpMat.alphaTest = wantKelpFade ? 0.5 : 0
       this.kelpMat.needsUpdate = true
+    }
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const angles = this.patchTopAngles
+    if (curved && this.patchTopAngleR !== hR) {
+      this.patchTopAngleR = hR
+      angles.length = this.patches.length
+      for (let pi = 0; pi < this.patches.length; pi++) {
+        const entry = this.patches[pi]
+        const s = entry.isCobble ? (entry.mesh as THREE.InstancedMesh).boundingSphere! : entry.mesh.geometry.boundingSphere!
+        const top = s.center.y + s.radius
+        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+      }
     }
     for (let pi = 0; pi < this.patches.length; pi++) {
       const entry = this.patches[pi]
@@ -2554,13 +2656,18 @@ export class SeabedLife implements System {
       const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const distSq = dx * dx + dy * dy + dz * dz
       const maxR = maxDist + s.radius
-      const visible = distSq < maxR * maxR &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+      let visible = distSq < maxR * maxR
+      if (visible && curved) {
+        const hdx = cx - hx, hdz = cz - hz
+        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        visible = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
       entry.mesh.visible = visible
+      if (entry.shoal && visible) this.partShoal(entry.shoal, dt, size)
       if (entry.detail) {
         const detailMax = kelpLimit + s.radius
-        const gap = visible && kelpReach > 0 && distSq <= detailMax * detailMax ? Math.sqrt(distSq) - s.radius : Infinity
-        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap, kelpReach, kelpHold, kelpBand)
+        const inDetail = visible && kelpReach > 0 && distSq <= detailMax * detailMax
+        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, inDetail, kelpReach, kelpHold, kelpBand)
       }
     }
   }
@@ -2576,13 +2683,13 @@ export class SeabedLife implements System {
    * material, so a plant changing form builds nothing.
    */
   private sortDetail(
-    entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number,
+    entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, inDetail: boolean,
     reach: number, hold: number, band: number,
   ): void {
     // With water.kelpMorph on, the detail distance follows the graphics level, a plant in its
     // full form keeps it `hold` metres past that distance, and there is no stippled fade.
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
-    if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
+    if (!inDetail) {
       d.mesh.visible = false
       if (!d.dealt) {
         farGeom.instanceCount = shown
@@ -2696,6 +2803,7 @@ export class SeabedLife implements System {
     this.clear()
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
+    this.chimneys.dispose()
     this.cobbleGeo.dispose()
     this.cobbleMat.dispose()
     this.grassMat.dispose()

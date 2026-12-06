@@ -13,12 +13,14 @@ export const GROUND_PROFILE: NavProfile = { maxGrade: 0.45, liquid: 'blocked', f
 const clamp = (x: number, max = 1) => Math.max(-max, Math.min(max, x))
 /** Heading error that asks for full lock, radians (the originals used 20 degrees). */
 const FULL_LOCK = 0.35
+const INV_FULL_LOCK = 1 / FULL_LOCK
 /** Seconds between progress checks, and metres that count as progress (VhiclBot.cs 63-74). */
 const CHECK = 1.5
 const PROGRESS = 1
 
 /** Turning radius the buggy holds at full lock and low speed, metres: curvature times this is the wheel. */
 const TURN_RADIUS = 7
+const INV_TURN_RADIUS = 1 / TURN_RADIUS
 /** Move `value` toward `target` by at most `step`. */
 const approach = (value: number, target: number, step: number) => value + Math.max(-step, Math.min(step, target - value))
 
@@ -40,9 +42,9 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       const here = vehicle.body.translation(), v = vehicle.body.linvel()
       q.copy(vehicle.body.rotation())
       forward.set(0, 0, -1).applyQuaternion(q); up.set(0, 1, 0).applyQuaternion(q)
-      const flat = Math.hypot(forward.x, forward.z) || 1
-      const forwardSpeed = (v.x * forward.x + v.z * forward.z) / flat, speed = Math.hypot(v.x, v.z)
-      const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.hypot(dx, dz)
+      const flat = Math.sqrt(forward.x * forward.x + forward.z * forward.z) || 1
+      const forwardSpeed = (v.x * forward.x + v.z * forward.z) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
+      const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
       const error = Math.atan2(forward.x * dz - forward.z * dx, forward.x * dx + forward.z * dz)
       status.flipped = up.y < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
@@ -66,8 +68,8 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
 
       checkTime += dt
       if (checkTime >= CHECK) {
-        const moved = Math.hypot(here.x - lastX, here.z - lastZ)
-        if (moved < PROGRESS && !status.flipped) {
+        const mdx = here.x - lastX, mdz = here.z - lastZ
+        if (mdx * mdx + mdz * mdz < PROGRESS * PROGRESS && !status.flipped) {
           status.stuckFor += checkTime
           // Back out with the wheels turned the other way, braking first so the drivetrain
           // is not asked to reverse against spinning wheels.
@@ -79,7 +81,7 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       if (goal.noReverse) reverseTime = 0
       if (reverseTime > 0) {
         reverseTime -= dt
-        steer = approach(steer, clamp(-error / FULL_LOCK), 3 * dt); throttle = 0
+        steer = approach(steer, clamp(-error * INV_FULL_LOCK), 3 * dt); throttle = 0
         input.y = -0.8; input.x = steer
         if (brakeTime > 0) { brakeTime -= dt; input.brakes = true }
         return status
@@ -94,7 +96,7 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       // destination itself: the arc that reaches something 150 m away barely turns at all,
       // and the car would drift wide of its line for the whole way there.
       const reach = Math.max(6, Math.min(distance, Math.max(10, speed * 1.2)))
-      const curvature = Math.abs(error) > Math.PI / 2 ? Math.sign(error) / TURN_RADIUS : 2 * Math.sin(error) / reach
+      const curvature = Math.abs(error) > Math.PI * 0.5 ? Math.sign(error) * INV_TURN_RADIUS : 2 * Math.sin(error) / reach
       // Less lock at speed: full lock at 20 m/s spins the buggy.
       const lock = speed < 8 ? 1 : Math.max(0.35, 8 / speed)
       const wanted = Math.abs(error) < 0.02 ? 0 : clamp(curvature * TURN_RADIUS, lock)

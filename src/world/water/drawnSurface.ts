@@ -243,7 +243,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
 
   const tanHalf = Math.tan(((cam.fov ?? 60) * Math.PI) / 360)
   const aspect = cam.aspect || 1
-  const r = nearDist * Math.hypot(1, tanHalf, tanHalf * aspect)
+  const r = nearDist * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
   const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
   const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) * invCell) - ox)
   const bMinZ = Math.max(0, Math.floor((camZ - r) * invCell) - oz)

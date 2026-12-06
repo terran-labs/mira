@@ -80,6 +80,6 @@ export class BoundsGuard implements System {
       return
     }
     const v = b.linvel()
-    if (Math.hypot(v.x, v.y, v.z) > 500) b.setLinvel({ x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }, true)
+    if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) b.setLinvel({ x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }, true)
   }
 }

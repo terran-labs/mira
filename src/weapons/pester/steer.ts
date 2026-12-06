@@ -9,11 +9,17 @@ export type V3 = [number, number, number]
 
 /** One step: new velocity, in place, toward `to` (target minus Pester position). */
 export function steer(vel: V3, to: V3, speed: number, turn: number, dt: number): void {
-  const d = Math.hypot(to[0], to[1], to[2])
-  if (d > 1e-6) {
+  const dSq = to[0] * to[0] + to[1] * to[1] + to[2] * to[2]
+  if (dSq > 1e-12) {
     const k = Math.min(1, turn * dt)
-    for (let i = 0; i < 3; i++) vel[i] += ((to[i] / d) * speed - vel[i]) * k
+    const invDSpeed = speed / Math.sqrt(dSq)
+    vel[0] += (to[0] * invDSpeed - vel[0]) * k
+    vel[1] += (to[1] * invDSpeed - vel[1]) * k
+    vel[2] += (to[2] * invDSpeed - vel[2]) * k
   }
-  const v = Math.hypot(vel[0], vel[1], vel[2])
-  if (v > 1e-6) for (let i = 0; i < 3; i++) vel[i] *= speed / v
+  const vSq = vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]
+  if (vSq > 1e-12) {
+    const scale = speed / Math.sqrt(vSq)
+    vel[0] *= scale; vel[1] *= scale; vel[2] *= scale
+  }
 }

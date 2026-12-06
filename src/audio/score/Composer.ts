@@ -134,27 +134,42 @@ export function seeded(seed: number): () => number {
   }
 }
 
-/** Continuous layer levels for a mood. The synthesiser smooths toward these every frame. */
-export function levels(mood: Mood) {
-  const i = unit(mood.intensity), lift = unit(mood.lift), dark = unit(mood.darkness), triumph = unit(mood.triumph)
-  return {
-    bpm: 60 + 40 * i,
-    pad: 0.95 - 0.3 * i,
-    drone: 0.9 - 0.35 * smooth(0.4, 1, i),
-    arp: smooth(0.1, 0.3, i),
-    bass: smooth(0.3, 0.45, i),
-    drums: smooth(0.28, 0.45, i),
-    /** Wind in the void and the telemetry beeps: strongest when little else is playing. */
-    air: 1 - 0.7 * i,
-    lead: unit(Math.max(1 - smooth(0.15, 0.45, i), lift * 0.9, triumph)),
-    choir: unit(Math.max(lift, triumph * 0.8)),
-    /** Filter openness of the pads and arpeggio. */
-    brightness: unit(0.25 + 0.4 * i + 0.25 * lift + 0.1 * triumph - 0.1 * dark),
-    /** Bass distortion: only a dark, intense mood growls. */
-    drive: unit(dark * i * 1.5),
-  }
+export interface Levels {
+  bpm: number
+  pad: number
+  drone: number
+  arp: number
+  bass: number
+  drums: number
+  /** Wind in the void and the telemetry beeps: strongest when little else is playing. */
+  air: number
+  lead: number
+  choir: number
+  /** Filter openness of the pads and arpeggio. */
+  brightness: number
+  /** Bass distortion: only a dark, intense mood growls. */
+  drive: number
 }
-export type Levels = ReturnType<typeof levels>
+
+/** Continuous layer levels for a mood. The synthesiser smooths toward these every frame. */
+export function levels(mood: Mood, out?: Levels): Levels {
+  const i = unit(mood.intensity), lift = unit(mood.lift), dark = unit(mood.darkness), triumph = unit(mood.triumph)
+  const target: Levels = out ?? {
+    bpm: 0, pad: 0, drone: 0, arp: 0, bass: 0, drums: 0, air: 0, lead: 0, choir: 0, brightness: 0, drive: 0,
+  }
+  target.bpm = 60 + 40 * i
+  target.pad = 0.95 - 0.3 * i
+  target.drone = 0.9 - 0.35 * smooth(0.4, 1, i)
+  target.arp = smooth(0.1, 0.3, i)
+  target.bass = smooth(0.3, 0.45, i)
+  target.drums = smooth(0.28, 0.45, i)
+  target.air = 1 - 0.7 * i
+  target.lead = unit(Math.max(1 - smooth(0.15, 0.45, i), lift * 0.9, triumph))
+  target.choir = unit(Math.max(lift, triumph * 0.8))
+  target.brightness = unit(0.25 + 0.4 * i + 0.25 * lift + 0.1 * triumph - 0.1 * dark)
+  target.drive = unit(dark * i * 1.5)
+  return target
+}
 
 const MODE_EDGES = [0.22, 0.5, 0.75]
 /** The mode for a darkness, with a margin so a mood hovering on an edge does not flap. */

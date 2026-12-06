@@ -34,10 +34,16 @@ export const UNDERWATER_DEFAULTS: UnderwaterSettings = { brightness: 1, visibili
  * planet's shallow colour near the top, leaning to its deep colour lower down, lit by however
  * much light gets there.
  */
+export function depthRamp(depth: number, start: number, end: number): number {
+  const t = Number.isFinite(depth) ? Math.max(0, Math.min(1, (depth - start) / (end - start))) : 0
+  return t * t * (3 - 2 * t)
+}
+
 export function underwaterLook(
   depth: number,
   s: UnderwaterSettings = UNDERWATER_DEFAULTS,
   out: { transmission: number; extinction: number; red: number; green: number; blue: number } = { transmission: 0, extinction: 0, red: 0, green: 0, blue: 0 },
+  zones = 0,
 ) {
   const d = Math.max(0, depth)
   // Light comes down roughly along the vertical: lose it at a third of the sight-line rate.
@@ -52,6 +58,17 @@ export function underwaterLook(
   out.red = (s.shallow[0] + (s.deep[0] * 3 - s.shallow[0]) * halfDeep) * gain
   out.green = (s.shallow[1] + (s.deep[1] * 3 - s.shallow[1]) * halfDeep) * gain
   out.blue = (s.shallow[2] + (s.deep[2] * 3 - s.shallow[2]) * halfDeep) * gain
+  if (zones > 0) {
+    const twilight = depthRamp(d, 5, 17), abyss = depthRamp(d, 18, 32)
+    const shallow = 1 - twilight, middle = twilight - abyss
+    out.transmission *= 1 - zones * (.42 * twilight + .34 * abyss)
+    // Linear scattered light. Keep some of the planet's own hue at every depth.
+    const mix = 0.88 * zones
+    out.red += mix * (gain * (.045 * shallow + .016 * middle + .025 * abyss) - out.red)
+    out.green += mix * (gain * (.76 * shallow + .18 * middle + .031 * abyss) - out.green)
+    out.blue += mix * (gain * (.66 * shallow + .66 * middle + .17 * abyss) - out.blue)
+    out.extinction *= 1 + zones * (-.18 * shallow + .14 * middle + .3 * abyss)
+  }
   return out
 }
 

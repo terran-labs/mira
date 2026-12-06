@@ -255,8 +255,10 @@ export class Pesters implements System {
       let energy = 0.3
       const t = o.to !== null ? this.hooks.bodyOf(o.to)?.translation() : undefined
       if (t) {
-        const dx = size > 0 ? wrapDelta(x, t.x, size) : t.x - x, dz = size > 0 ? wrapDelta(z, t.z, size) : t.z - z
-        energy = Math.max(0.3, 1 - Math.hypot(dx, t.y - y, dz) / FAR)
+        const dx = size > 0 ? wrapDelta(x, t.x, size) : t.x - x
+        const dy = t.y - y
+        const dz = size > 0 ? wrapDelta(z, t.z, size) : t.z - z
+        energy = Math.max(0.3, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) * (1 / FAR))
       }
       this.cloud.set(o.slot, x, y, z, o.vel[0], o.vel[1], o.vel[2], energy, 0)
       this.outline(o.slot, x, y, z, 0, day)
@@ -286,6 +288,8 @@ export class Pesters implements System {
 
   // ---------------------------------------------------------------------------------------
 
+  private readonly steerScratch: V3 = [0, 0, 0]
+
   private step(o: Orb, dt: number): void {
     o.age += dt
     if (o.age > o.life) { this.pop(o); return }
@@ -297,12 +301,16 @@ export class Pesters implements System {
       o.pos.x = x; o.pos.z = z
     }
     const target = o.to !== null ? this.hooks.bodyOf(o.to) : undefined
+    let tx = 0, ty = 0, tz = 0
     if (target) {
       const t = target.translation()
-      const to = this.offset(o.pos, t)
+      tx = t.x; ty = t.y; tz = t.z
+      const dx = size > 0 ? wrapDelta(o.pos.x, tx, size) : tx - o.pos.x
+      const dz = size > 0 ? wrapDelta(o.pos.z, tz, size) : tz - o.pos.z
       // Aim a little above the centre, at the cabin, and arrive by the side if it can.
-      to.y += 0.4
-      steer(o.vel, [to.x, to.y, to.z], pesterSpeed.value, pesterTurn.value, dt)
+      const to = this.steerScratch
+      to[0] = dx; to[1] = ty - o.pos.y + 0.4; to[2] = dz
+      steer(o.vel, to, pesterSpeed.value, pesterTurn.value, dt)
     }
     o.pos.x += o.vel[0] * dt
     o.pos.y += o.vel[1] * dt
@@ -310,9 +318,11 @@ export class Pesters implements System {
     const floor = this.hooks.heightAt(o.pos.x, o.pos.z) + HOVER
     if (o.pos.y < floor) { o.pos.y = floor; if (o.vel[1] < 0) o.vel[1] = 0 }
     if (target && o.to !== null && this.hooks.judges(o.to)) {
-      const t = target.translation()
-      const to = this.offset(o.pos, t)
-      if (to.length() <= pesterRadius.value) {
+      const dx = size > 0 ? wrapDelta(o.pos.x, tx, size) : tx - o.pos.x
+      const dy = ty - o.pos.y
+      const dz = size > 0 ? wrapDelta(o.pos.z, tz, size) : tz - o.pos.z
+      const r = pesterRadius.value
+      if (dx * dx + dy * dy + dz * dz <= r * r) {
         const dir = new THREE.Vector3(...o.vel).normalize()
         this.stats.caught++
         this.hooks.onCatch(o.shooter, o.id, o.to, o.pos.clone(), dir)

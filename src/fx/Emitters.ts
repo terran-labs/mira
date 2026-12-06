@@ -122,12 +122,17 @@ export class Emitters implements System {
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
       const vFlame = varying(vec4(own.x, own.y, flow, standing.select(0, 1)))
       const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), vFlame.xy, vFlame.z, this.turbulence, float(0), vFlame.w)
-      // A wisp that has left the hottest part of the fire starts orange and cools from there.
-      const cooled = { ...shape, heat: shape.heat.mul(varying(select(standing, float(1), float(0.82).sub(age.mul(0.45))))) }
       // A layer fades out as the lens comes up to it: one layer filling the view is a smeared pane.
       const clear = smoothstep(2.5, 9, base.sub(cameraPosition).length())
-      const lit = wispOutput(cooled, varying(grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7)), this.body)
-      flame.colorNode = lit.rgb.mul(hot)
+      // Pack cooling factor, wisp strength, and exposure into one vertex varying.
+      const vFlameMeta = varying(vec3(
+        select(standing, float(1), float(0.82).sub(age.mul(0.45))),
+        grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7),
+        hot,
+      ))
+      const cooled = { ...shape, heat: shape.heat.mul(vFlameMeta.x) }
+      const lit = wispOutput(cooled, vFlameMeta.y, this.body)
+      flame.colorNode = lit.rgb.mul(vFlameMeta.z)
       flame.opacityNode = lit.alpha
       material = flame
     } else if (kind === 'embers') {

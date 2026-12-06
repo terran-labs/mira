@@ -119,7 +119,27 @@ function highestFloat(ground: { heightAt(x: number, z: number): number }, waterA
   return worst
 }
 
-describe('covered geyser preparation', () => {
+describe('covered liquid preparation', () => {
+  it('binds the sky capture before the first playable water frame', () => {
+    applyPlanet('alpine', 1)
+    const scene = new THREE.Scene()
+    const volcanics = new Volcanics(scene, new HeightSampler(generateTerrain(1, currentTerrainSettings())))
+    const capture = new THREE.Texture()
+    try {
+      scene.environment = capture
+      const materials = [volcanics['newSea'], volcanics['newStill'], volcanics['newRiver']].map(surface => surface.material)
+      volcanics.prepareWorldDraw()
+      for (const material of materials) expect(material.envMap).toBe(capture)
+      const versions = materials.map(material => material.version)
+      volcanics.renderUpdate(1 / 60)
+      volcanics.prepareWorldDraw()
+      expect(materials.map(material => material.version)).toEqual(versions)
+    } finally {
+      volcanics.dispose()
+      capture.dispose()
+    }
+  })
+
   it.each(['volcanic', 'alpine'] as const)('prepares the eruption layers only on a volcanic world (%s)', planet => {
     applyPlanet(planet, 1)
     const scene = new THREE.Scene()

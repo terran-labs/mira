@@ -218,13 +218,19 @@ export class GearRack implements System {
   }
 
   update(): void {
-    const pad = readGamepads().find((p) => p && p.connected)
+    const pads = readGamepads()
+    let pad: Gamepad | null = null
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i]
+      if (p && p.connected) { pad = p; break }
+    }
     if (!pad) return
     const left = Boolean(pad.buttons[14]?.pressed)
     const right = Boolean(pad.buttons[15]?.pressed)
     if (left && !this.padWas.left) this.next(-1)
     if (right && !this.padWas.right) this.next(1)
-    this.padWas = { left, right }
+    this.padWas.left = left
+    this.padWas.right = right
   }
 
   private build(gear: GearId, state: string, detail: number): GearControls {

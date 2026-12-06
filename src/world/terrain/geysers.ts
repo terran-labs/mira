@@ -173,22 +173,26 @@ export function magmaGeyserForce(
   const wz = nearestImage(z, geyser.z, data.size)
   const dx = wx - geyser.x
   const dz = wz - geyser.z
-  const distFromVent = Math.hypot(dx, dz)
+  const distFromVentSq = dx * dx + dz * dz
 
   const lake = data.lava.lake!
   const wLx = nearestImage(x, lake.x, data.size)
   const wLz = nearestImage(z, lake.z, data.size)
-  const distFromLakeCenter = Math.hypot(wLx - lake.x, wLz - lake.z)
+  const dlx = wLx - lake.x
+  const dlz = wLz - lake.z
+  const distFromLakeSq = dlx * dlx + dlz * dlz
 
   // Submerged anywhere in the central caldera magma pool OR rising inside the hot updraft column.
-  const submergedInCaldera = distFromLakeCenter <= geyser.lakeRadius * 0.92 && y <= geyser.lakeSurface + 1.5
+  const lakeR92 = geyser.lakeRadius * 0.92
+  const submergedInCaldera = y <= geyser.lakeSurface + 1.5 && distFromLakeSq <= lakeR92 * lakeR92
   const plumeRadius = geyser.radius * 1.45
-  const inPlumeColumn = distFromVent <= plumeRadius
+  const inPlumeColumn = distFromVentSq <= plumeRadius * plumeRadius
   if (!submergedInCaldera && !inPlumeColumn) return false
 
+  const distFromVent = Math.sqrt(distFromVentSq)
   const radial = inPlumeColumn
     ? smoothstep(plumeRadius, plumeRadius * 0.25, distFromVent)
-    : smoothstep(geyser.lakeRadius * 0.95, geyser.lakeRadius * 0.35, distFromLakeCenter) * 0.85
+    : smoothstep(geyser.lakeRadius * 0.95, geyser.lakeRadius * 0.35, Math.sqrt(distFromLakeSq)) * 0.85
   const altitudeFade = y <= geyser.lakeSurface + 1.5
     ? 1
     : smoothstep(ceiling, geyser.lakeSurface + 2.5, y)

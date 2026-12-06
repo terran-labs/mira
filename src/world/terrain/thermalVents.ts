@@ -1,0 +1,107 @@
+import * as T from 'three/webgpu'
+import { registerPrePassSkip } from '../../core/prePassSkip'
+import { nearestImage } from '../../../shared/wrap'
+import type { TerrainData } from './generate'
+import { hash2 } from './noise'
+import type { HeightSampler } from './sampler'
+import type { SceneryOccupancy } from './sceneryOccupancy'
+
+export interface ThermalVent { x: number; y: number; z: number; height: number }
+const CAPACITY = 12
+const MOUTH_OFFSETS = [0, -1.5, 1.8] as const
+
+export function placeThermalVents(data: TerrainData, sampler: HeightSampler, sea: number, occupancy: SceneryOccupancy): ThermalVent[] {
+  const result: ThermalVent[] = []
+  const normal = {x:0,y:1,z:0}
+  const sample = (i: number, axis: number) => (hash2(i, axis, data.seed + 354) >>> 0) / 4294967296
+  for (let i = 0; i < 800 && result.length < CAPACITY; i++) {
+    const x = (sample(i, 0) - 0.5) * data.size, z = (sample(i, 1) - 0.5) * data.size
+    const y = sampler.heightAt(x, z)
+    if (!(sea - y > 12) || sampler.normalAt(x,z,normal).y < 0.91 || occupancy.overlaps(x, z, 3, 4)) continue
+    result.push({ x, y, z, height: 2.2 + 2.6 * sample(i, 2) })
+    occupancy.register({ x, z, radius: 3, clearance: 4, category: 'thermal vent' })
+  }
+  return result
+}
+
+/** Lift fades radially and at both ends of the plume. Acceleration is independent of hull mass. */
+export function ventLift(dx: number, dz: number, aboveBed: number, depth: number): number {
+  const radiusSq = dx * dx + dz * dz
+  if (!(radiusSq < 9 && aboveBed > 0 && aboveBed < 12 && depth > 0)) return 0
+  return 2.4 * (1 - radiusSq / 9) ** 2 * Math.min(1, aboveBed, depth, (12 - aboveBed) / 3)
+}
+
+/** A hollow mineral lip and fluted walls, continuous from the foot into the dark throat. */
+export class Chimneys {
+  readonly mesh: T.InstancedMesh<T.LatheGeometry, T.MeshStandardNodeMaterial>
+  private lastSites?: readonly ThermalVent[]
+  private lastEnabled = false
+  private lastEye = new T.Vector2(Infinity,Infinity)
+  private readonly pose = new T.Object3D()
+  private readonly endPrepassSkip: () => void
+  constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
+    const profile = [[1.35,-0.25],[1.2,0.02],[0.77,0.16],[0.62,0.36],[0.7,0.48],[0.57,0.56],[0.49,0.79],[0.53,0.95],[0.47,1],[0.32,0.985],[0.26,0.87],[0.21,0.65]]
+    const g = new T.LatheGeometry(profile.map(([r,y]) => new T.Vector2(r,y)), 28)
+    const pos = g.attributes.position
+    const colors = new Float32Array(pos.count * 3)
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const angle = Math.atan2(z,x)
+      const rib = 1 + 0.09 * Math.cos(7*angle + y) + 0.05 * Math.sin(3*angle - 2*y)
+      const mineral = 0.12 + 0.025 * Math.sin(17*y + 2*angle) + 0.07 * Math.max(0,y)**3
+      colors.set([mineral*0.97, mineral*0.89, mineral*0.77], i*3)
+      pos.setXYZ(i, x*rib + 0.22*y*y, y + 0.018*Math.sin(3*angle), z*rib)
+    }
+    g.setAttribute('color', new T.BufferAttribute(colors, 3))
+    g.computeVertexNormals()
+    // The lathe duplicates its first meridian for UVs. Join the lighting across that seam.
+    const normals = g.attributes.normal, joined = new T.Vector3(), other = new T.Vector3()
+    for (let i = 0; i < profile.length; i++) {
+      const last = normals.count - profile.length + i
+      joined.fromBufferAttribute(normals,i).add(other.fromBufferAttribute(normals,last)).normalize()
+      normals.setXYZ(i,joined.x,joined.y,joined.z)
+      normals.setXYZ(last,joined.x,joined.y,joined.z)
+    }
+    this.mesh = new T.InstancedMesh(g, stone, CAPACITY*MOUTH_OFFSETS.length)
+    this.mesh.name = 'hydrothermal chimneys'
+    this.mesh.frustumCulled = false
+    this.mesh.setColorAt(0, new T.Color(1,1,1))
+    this.mesh.count = 1
+    this.mesh.visible = false
+    this.endPrepassSkip = registerPrePassSkip(scene, this.mesh)
+    scene.add(this.mesh)
+  }
+  update(sites: readonly ThermalVent[], eye: {x:number;z:number}, sampler: HeightSampler, enabled: boolean) {
+    if (sites === this.lastSites && enabled === this.lastEnabled &&
+        (!enabled || (eye.x-this.lastEye.x)**2+(eye.z-this.lastEye.y)**2 < 9)) return
+    this.lastSites = sites
+    this.lastEnabled = enabled
+    this.lastEye.set(eye.x,eye.z)
+    const size = sampler.data.size
+    let count = 0
+    if (enabled) for (const site of sites) {
+      const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
+      if ((x-eye.x)**2 + (z-eye.z)**2 > 180**2) continue
+      const angle = site.height * 3
+      for (const offset of MOUTH_OFFSETS) {
+        const px = x + Math.cos(angle)*offset, pz = z + Math.sin(angle)*offset
+        const side = offset !== 0
+        const radius = side ? 0.5 : 1
+        this.pose.position.set(px, side ? sampler.heightAt(px,pz) : site.y, pz)
+        this.pose.scale.set(radius, site.height*(side ? 0.38 : 1), radius)
+        this.pose.rotation.y = angle + offset
+        this.pose.updateMatrix()
+        this.mesh.setMatrixAt(count++, this.pose.matrix)
+      }
+    }
+    this.mesh.count = Math.max(1,count)
+    this.mesh.visible = count > 0
+    if (count) this.mesh.instanceMatrix.needsUpdate = true
+  }
+  dispose() {
+    this.mesh.removeFromParent()
+    this.mesh.geometry.dispose()
+    this.endPrepassSkip()
+    this.mesh.dispose()
+  }
+}

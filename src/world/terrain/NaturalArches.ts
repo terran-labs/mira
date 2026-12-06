@@ -14,7 +14,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { stoneLook } from './BenthicReef'
 import { type TerrainMaterial } from './material'
 import { caveReliefNoise } from './springCaveLayout'
@@ -34,6 +34,8 @@ interface ArchEntry {
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.BufferGeometry {
@@ -259,6 +261,7 @@ export class NaturalArches implements System {
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = 'natural-arch'
+      mesh.userData.rigidCurveRoot = true
       mesh.rotation.y = a.yaw
       mesh.position.set(a.x, a.y, a.z)
       this.group.add(mesh)
@@ -319,6 +322,8 @@ export class NaturalArches implements System {
         colliders,
         colTileX: a.x,
         colTileZ: a.z,
+        topAngle: 0,
+        topAngleInvR: -1,
       })
     }
     markStaticCurveTree(this.group)
@@ -367,6 +372,8 @@ export class NaturalArches implements System {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
     const size = this.sampler.data.size
+    const hs = horizonState()
+    const hsInvR = hs.invR
     for (const entry of this.entries) {
       const a = entry.placement
       const wx = nearestImage(a.x, cam.x, size)
@@ -377,9 +384,23 @@ export class NaturalArches implements System {
       const span = a.halfSpan + a.pierRadius * 2 + 4
       const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
       const maxD = this.drawDistance + span
-      entry.mesh.visible = this.enabled
-        && distSq <= maxD * maxD
-        && !overHorizon(wx, wz, span + 6, a.y + a.archHeight + a.crownThick + 12)
+      let visible = this.enabled && distSq <= maxD * maxD
+      if (visible && hsInvR > 0) {
+        const top = a.y + a.archHeight + a.crownThick + 12
+        let maxDist: number
+        if (top > 0) {
+          if (entry.topAngleInvR !== hsInvR) {
+            entry.topAngleInvR = hsInvR
+            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + span + 6
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + span + 6
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+      }
+      entry.mesh.visible = visible
       const shD = 1040 + span
       entry.mesh.castShadow = distSq <= shD * shD
     }

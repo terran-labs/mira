@@ -46,7 +46,7 @@
  */
 import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
-import { applyCurve, worldCurve } from '../world/curve'
+import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
@@ -624,7 +624,7 @@ export class ZorbBall {
     // of ever smaller ones ends after a handful instead of running on for half a minute.
     this.restitution = zorbBounce.value
     const v = this.body.linvel()
-    const ease = THREE.MathUtils.smoothstep(Math.hypot(v.x, v.y, v.z), BOUNCE_DEAD, BOUNCE_FULL)
+    const ease = THREE.MathUtils.smoothstep(Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z), BOUNCE_DEAD, BOUNCE_FULL)
     // `raw` holds the last step's input as given, before `hold` masks brake from the controller.
     this.damp += ((this.raw.brakes ? 1 : 0) - this.damp) * Math.min(1, dt / BRAKE_EASE)
     const full = zorbRestitution(this.restitution)
@@ -801,7 +801,7 @@ export class ZorbBall {
     }
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
-    const rimSpeed = this.radius * Math.hypot(w.x, w.y, w.z)
+    const rimSpeed = this.radius * Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
     const brakeDrag = rimSpeed > 0 ? brakeAcceleration * dt / rimSpeed : 0
     const drag = Math.max(0, 1 - zorbSpinDrag.value * dt - brakeDrag)
     const x = w.x * drag, y = w.y * drag, z = w.z * drag
@@ -1165,7 +1165,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const b = sweep(abs(dir.y), 1)
         const aDir: N = abs(dir)
         const n2: N = aDir.mul(aDir)
-        const n4: N = n2.mul(n2), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
+        const n4: N = n2.mul(n2), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z)))
         const cell: N = dir.mul(detail.mul(MORPH_CELLS))
         const wall = float(0).toVar()
         If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
@@ -1411,6 +1411,7 @@ export class ZorbShield implements ShieldData {
     // Closing, the shield never grows. Once the collider is gone it keeps shrinking at the
     // closing speed while it fades, instead of hanging round the car at its last size.
     else this.mesh.scale.setScalar(Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt)))
+    setCurveOwner(this.mesh, vehicle)
     this.mesh.position.copy(ball.offset).applyQuaternion(vehicle.quaternion).add(vehicle.position)
     this.mesh.quaternion.copy(tmpQ.identity())
     this.contact = THREE.MathUtils.lerp(this.contact, ball.active ? ball.contact : 0, Math.min(1, dt * 8))

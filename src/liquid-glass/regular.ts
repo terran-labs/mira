@@ -57,7 +57,7 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
   const radius = min(halfSize.x, halfSize.y)
   const depth = max(distance.negate(), 0)
   // Phase of the 32-point native grating, unwrapped from the undistorted centre.
-  const small = clamp(float(30).sub(radius).div(6), 0, 1)
+  const small = clamp(float(30).sub(radius).mul(1 / 6), 0, 1)
   const reach = radius.mul(mix(.767, 1.4, small))
   // Skip refraction pow() inside flat card interiors where depth >= reach (shift == 0).
   const shift = float(0).toVar()
@@ -66,7 +66,8 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     const power = mix(4.28, float(8.75).sub(normal.y.abs().mul(.34)), small)
     shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
   })
-  const at = screen.sub(normal.mul(shift).div(size))
+  const invSize = vec2(1).div(size)
+  const at = screen.sub(normal.mul(shift).mul(invSize))
   const detail = filtered ? filtered(clamp(at, 0, 1), float(1.15)) : sample(clamp(at, 0, 1))
   const wide = vec3(0).toVar()
   if (blurred) {
@@ -74,15 +75,17 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
   } else if (filtered) {
     // Four broad footprint samples approximate the second moment of the native
     // 15.5 point Gaussian. Width describes one mip texel in logical pixels.
+    const step11 = invSize.mul(11)
     for (const x of [-1, 1]) for (const y of [-1, 1]) {
-      wide.addAssign(filtered(clamp(screen.add(vec2(x, y).mul(11).div(size)), 0, 1), float(24)))
+      wide.addAssign(filtered(clamp(screen.add(vec2(x, y).mul(step11)), 0, 1), float(24)))
     }
-    wide.divAssign(4)
+    wide.mulAssign(0.25)
   } else {
+    const step15 = invSize.mul(15.5)
     for (const [x, y] of wideOffsets) {
-      wide.addAssign(sample(clamp(screen.add(vec2(x, y).mul(15.5).div(size)), 0, 1)))
+      wide.addAssign(sample(clamp(screen.add(vec2(x, y).mul(step15)), 0, 1)))
     }
-    wide.divAssign(wideOffsets.length)
+    wide.mulAssign(1 / wideOffsets.length)
   }
   const { tone, chroma } = regularResponse(detail, wide, dark, panel, tuning)
   // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors.
@@ -99,8 +102,8 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     })
     If(depth.lessThan(1.2), () => {
       const v8 = v4.mul(v4)
-      const narrow = max(float(1).sub(depth.div(1.17)), 0)
-      const contour = max(float(1).sub(depth.div(.48)), 0)
+      const narrow = max(float(1).sub(depth.mul(1 / 1.17)), 0)
+      const contour = max(float(1).sub(depth.mul(1 / .48)), 0)
       acc.addAssign(narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
         .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
         .add(contour.mul(response(-.1476, .0954, -.0743, .0941))))

@@ -10,6 +10,7 @@ import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
 import { qualityLevel } from '../core/quality'
+import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 
 /** Smooth value noise keeps both backends on ordinary arithmetic and interpolation. */
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
@@ -20,9 +21,14 @@ const noise = (v: Node<'vec2'>) => {
 
 /** Maximum simultaneous vehicle-lava contact collars driven in shader uniforms (WebGPU + WebGL 2 safe). */
 export const LAVA_CONTACTS = 8
-export interface LavaContact { x: number; y: number; z: number; radius: number }
+/**
+ * A vehicle in lava. `wx`, `wz` and `motion` are its wake (lavaWake.ts): the vector from the
+ * vehicle back along the way it came, metres, and 0..1 for how much it is moving. All three
+ * are exactly 0 for a vehicle at rest, and a contact given without them is at rest.
+ */
+export interface LavaContact { x: number; y: number; z: number; radius: number; wx?: number; wz?: number; motion?: number }
 
-const currentContactPool: LavaContact[] = Array.from({ length: LAVA_CONTACTS }, () => ({ x: 0, y: 0, z: 0, radius: 0 }))
+const currentContactPool: LavaContact[] = Array.from({ length: LAVA_CONTACTS }, () => ({ x: 0, y: 0, z: 0, radius: 0, wx: 0, wz: 0, motion: 0 }))
 const currentContacts: LavaContact[] = []
 /** Every lava surface's `setContacts`, so vehicle effects update them all together. */
 const sinkers = new Set<(list: readonly LavaContact[]) => void>()
@@ -35,6 +41,7 @@ export function setLavaContacts(list: readonly LavaContact[]): void {
   for (let i = 0; i < n; i++) {
     const src = list[i], dst = currentContactPool[i]
     dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.radius = src.radius
+    dst.wx = src.wx ?? 0; dst.wz = src.wz ?? 0; dst.motion = src.motion ?? 0
     currentContacts[i] = dst
   }
   for (const set of sinkers) set(currentContacts)
@@ -85,7 +92,8 @@ export interface LavaOptions {
  *    shallows cool and skin over, and a broken thread of fresh melt laps at the contact.
  *  - Three looks (params.ts SURFACE_LOOKS, lava.surfaceLook), each a row of uniforms.
  *  - A slow, heavy swell from the shared wave field (`setWaveSource`).
- *  - Translucent round a vehicle sinking into it (`setSunk`), so it glows through the top layer.
+ *  - A vehicle moving through it parts the skin along the surface's own seams in its wake
+ *    (issue 335, lava.crustCracks); at rest the lava round it is exactly the lava anywhere.
  *
  * Pattern coordinates are world metres (`positionWorld.xz`), or for a river its own
  * across-and-along uv so the crust runs downstream. A river with `confluence` is both: its own
@@ -105,6 +113,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lookKeys = ['flow', 'swirl', 'stretch', 'warmth', 'contrast', 'veins', 'veinWidth', 'cells', 'skin', 'skinDark', 'skinAtSinks', 'lap', 'margin', 'far'] as const
   const lookUniform = (value: number) => uniform(value)
   const look = Object.fromEntries(lookKeys.map((k) => [k, lookUniform(p.surfaceLook()[k])])) as Record<typeof lookKeys[number], ReturnType<typeof lookUniform>>
+  /** The distant sea's pattern (lava.farTexture): 0 flat glow, 1 rifts, 2 convection, 3 veins; its size and strength. */
+  const macroStyle = uniform(0), macroScale = uniform(1), macroContrast = uniform(1)
   /** 1 at Medium quality and up: the domain warp and the bubbles. */
   const detail = uniform(1)
   const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
@@ -122,8 +132,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
   const contacts = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4(0, -1e6, 0, 0)))
-  const hasContacts = uniform(0)
-  const contactGlow = uniform(1)
+  /** Each contact's wake: (back along its travel x, z in metres, motion 0..1, 1 / max(|w|^2, 1e-4)). */
+  const wakes = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4()))
+  // Which of the two contact looks runs, as uniforms: a vehicle stopping or starting, or the
+  // preview toggling, changes a number and builds nothing. `haloOn` is the shipped collar;
+  // `crackOn` is 1 only while the preview is on and some vehicle in lava is moving.
+  const haloOn = uniform(0), crackOn = uniform(0)
+  let anyContact = false, anyMotion = false
+  const contactGlow = uniform(1), crackWiden = uniform(0), crackGlow = uniform(0)
   // Swell: (kx, kz, phase, amplitude) per component, precomputed wavelengths on CPU, and shoaling.
   const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
   const swellLen = uniform(new Vector4(1000, 1000, 1000, 1000))
@@ -213,7 +229,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const pulseAt = river && !o.confluence ? uv() : positionWorld.xz
   const hullGlow = Fn(() => {
     const hRim = float(0).toVar(), hCore = float(0).toVar()
-    If(hasContacts.greaterThan(0.5), () => {
+    If(haloOn.greaterThan(0.5), () => {
       // Cheap squared-distance pre-check skips sin() + 2x 2D value noises on >99.9% of lava sea pixels
       // that are far from every vehicle contact collar.
       const nearAny = float(0).toVar()
@@ -255,6 +271,36 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const hullRim = hullGlow.x
   const hullCore = hullGlow.y
 
+  // Issue 335 (the owner chose this over the collar above): a vehicle moving through lava
+  // stretches the cooling skin, and it parts along the seams it already has. This is only
+  // where: 0..1 in a tapering band from the vehicle back along its wake, scaled by how much
+  // it is moving. It draws nothing itself. `shade` uses it to widen and heat the surface's
+  // own seams, so what shows is the lava's pattern and never the band's outline. No noise
+  // and no trigonometry here: cheaper than the collar, and skipped whole while nothing moves.
+  const crackBand = Fn(() => {
+    const band = float(0).toVar()
+    If(crackOn.greaterThan(0.5), () => {
+      for (let i = 0; i < LAVA_CONTACTS; i++) {
+        const c = contacts[i], w = wakes[i]
+        If(c.w.greaterThan(0).and(w.z.greaterThan(0)), () => {
+          const d = positionWorld.xz.sub(c.xz)
+          // Nearest point of the wake segment, 0 at the vehicle and 1 at the tail.
+          const t = d.dot(w.xy).mul(w.w).clamp(0, 1)
+          const off = d.sub(w.xy.mul(t))
+          const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t))
+          const o2 = off.dot(off)
+          If(o2.lessThan(width.mul(width)), () => {
+            const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
+            const tail = float(1).sub(t)
+            const s = float(1).sub(smoothstep(width.mul(0.2), width, o2.sqrt())).mul(tail).mul(w.z).mul(inY)
+            If(s.greaterThan(band), () => { band.assign(s) })
+          })
+        })
+      }
+    })
+    return band
+  })()
+
   // Lava over the bed here, for the shore (one read of the bed texture; explicit mip 0 when
   // evaluated inside the near-distance guard so WebGPU uniformity stays intact).
   const shoreDepthNode = o.shoreline ? (o.clipmap ? altitude : positionWorld.y).sub(bedAt(positionWorld.xz, !!o.far)) : null
@@ -263,7 +309,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * The surface's colour for one pattern: `metres` are its coordinates and `direction` the way it
    * creeps in them. Everything it builds is its own, so two patterns can each sit in a branch.
    */
-  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>): Node<'vec3'> => {
+  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>, crackBand: Node<'float'>): Node<'vec3'> => {
     // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
     // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
     const across = vec2(direction.y.negate(), direction.x)
@@ -305,11 +351,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
     // Guard the seam noise behind gap < veinWidth so ~80% of open-melt lava pixels skip 4 sin hashes.
     const gap = field.sub(0.5).abs()
+    // In a moving vehicle's wake the seams part (issue 335): the same seams, wider. The band is
+    // broken by the pattern's own broad layer, so it has no edge of its own to read as a shape.
+    // With no wake `parting` is 0 and the width is the look's, exactly as shipped.
+    const parting = crackBand.mul(a.mul(0.9).add(0.3)).toVar()
+    const veinWidth = look.veinWidth.mul(parting.mul(crackWiden).add(1)).toVar()
     const seams = Fn(() => {
       const out = float(0).toVar()
       const g = gap.toVar()
-      If(g.lessThan(look.veinWidth), () => {
-        out.assign(float(1).sub(smoothstep(float(0), look.veinWidth, g)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1)))))))
+      If(g.lessThan(veinWidth), () => {
+        out.assign(float(1).sub(smoothstep(float(0), veinWidth, g)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1)))))))
       })
       return out
     })()
@@ -355,6 +406,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Heat of the open melt, 0 (dull red) to 1 (yellow white), and how much skin lies over it.
     const melt = look.warmth.add(broad.sub(0.5).mul(look.contrast)).add(field.sub(0.5).mul(look.contrast).mul(0.7))
       .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
+      .add(seams.mul(parting).mul(crackGlow))
     const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07))
     const skin = smoothstep(skinEdge, skinEdge.add(0.09), raft).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
     const crustMix = skin.mul(float(1).sub(max(rim, hullRim)))
@@ -388,27 +440,114 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     near = Fn(() => {
       // Evaluated here, outside both branches, so neither reads a value only the other set.
       const depth = shoreDepthNode ? shoreDepthNode.toVar() : null
-      const b = bubble.toVar(), rimGlow = hullRim.toVar(), core = hullCore.toVar()
+      const b = bubble.toVar(), rimGlow = hullRim.toVar(), core = hullCore.toVar(), band = crackBand.toVar()
       const out = vec3(0, 0, 0).toVar()
-      If(settle.lessThan(0.999), () => { out.assign(shade(uv(), direction, depth, b, rimGlow, core).mul(float(1).sub(settle))) })
-      If(settle.greaterThan(0.001), () => { out.addAssign(shade(positionWorld.xz, stillDirection, depth, b, rimGlow, core).mul(settle)) })
+      If(settle.lessThan(0.999), () => { out.assign(shade(uv(), direction, depth, b, rimGlow, core, band).mul(float(1).sub(settle))) })
+      If(settle.greaterThan(0.001), () => { out.addAssign(shade(positionWorld.xz, stillDirection, depth, b, rimGlow, core, band).mul(settle)) })
       return out
     })()
   } else {
-    near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore)
+    near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore, crackBand)
   }
 
   const skinLevel = crust.mul(look.skin)
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
   // Skip the entire near pattern (8+ noises, bed fetch, bubbles) past the far fade distance.
   const farColour = hotCol.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
+  /**
+   * The distant sea's own pattern (issue 311, lava.farTexture). The flat average read as an orange
+   * disc from a summit or the air, so past the near band the sea wears a pattern hundreds of
+   * metres across: two reads of the value noise on coordinates bent by sines, no bed read, no
+   * fine detail. Everything in it is wider than a pixel by construction: `foot` is a pixel's
+   * footprint on the sea in pattern cells (it grows with distance squared over the camera's
+   * height, so it is large toward the horizon from the ground), thin lines widen with it, and the
+   * whole pattern settles to its own average where a cell nears a pixel. It drifts with the flow.
+   * One branch per look on a uniform, so changing the look builds nothing.
+   */
+  const farMacro = (): Node<'vec3'> => {
+    const out = farColour.toVar()
+    const size = float(150).mul(macroScale).mul(max(float(0.5), fissureGap).div(1.6))
+    const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).div(size)
+    const t = clock.mul(0.012)
+    const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5))))
+    const m = w.add(bend.mul(0.34))
+    const n1 = noise(m).toVar()
+    // The second read is turned against the first, so the lattice of neither shows as a grid.
+    const n2 = noise(vec2(m.x.mul(0.8).sub(m.y.mul(0.6)), m.x.mul(0.6).add(m.y.mul(0.8))).mul(2.3).add(vec2(17.3, 5.1))).toVar()
+    const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
+    const foot = distance.mul(distance).div(height).mul(0.0015).div(size).toVar()
+    const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5)
+    const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim)
+    // Cooled crust as the near pattern draws it: nearly black, with the melt under it a dull red.
+    const cover = crust.mul(0.8).add(0.35).clamp(0, 1)
+    const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
+    const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU)
+    If(macroStyle.lessThan(1.5), () => {
+      // 1. Plates and rifts. The level line of the first read is the spreading rift, wide and
+      // incandescent, swelling and pinching along its length; the second read's line is a finer
+      // fracture that only cuts the plates on one side of it, so cracks end instead of closing
+      // into rings. The plates are cooled crust, each side its own tone, warmer toward a rift.
+      const gap1 = n1.sub(0.5).abs(), gap2 = n2.sub(0.5).abs()
+      const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5))
+      const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6))
+      const major = float(1).sub(smoothstep(half1.mul(0.25), half1, gap1))
+      const minor = float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(smoothstep(0.5, 0.62, n1)).mul(smoothstep(-0.35, 0.25, bend.y)).mul(0.75)
+      const rift = max(major, minor)
+      const halo = float(1).sub(smoothstep(0, 0.16, gap1))
+      const tone = smoothstep(0.47, 0.53, n1).mul(0.6).add(smoothstep(0.47, 0.53, n2).mul(0.4))
+      const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
+        .add(underglow.mul(halo.mul(halo).mul(0.5).add(tone.mul(0.12))))
+        .add(hotCol.mul(halo.mul(halo).mul(0.2).add(tone.mul(0.05))))
+      const molt = mix(hotCol, gold, rift.mul(rift))
+      out.assign(mix(farColour.mul(0.8), mix(plate, molt, rift), keep))
+    }).ElseIf(macroStyle.lessThan(2.5), () => {
+      // 2. Convection: broad bands following the field's contours, bright where melt wells up
+      // and sinking to crimson and charcoal in the eddies between.
+      const bands = sin(n1.mul(2.1).add(n2.mul(0.9)).mul(6.283)).mul(0.5).add(0.5)
+      const upwell = smoothstep(0.52, 0.86, n2)
+      const eddy = float(1).sub(smoothstep(0.22, 0.6, n1))
+      const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1)
+      const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
+      const ramp = mix(mix(mix(cool, hotCol.mul(0.42), smoothstep(0, 0.35, heat)), hotCol.mul(0.95), smoothstep(0.35, 0.68, heat)), gold, smoothstep(0.72, 1, heat).mul(0.85))
+      out.assign(mix(farColour, ramp, keep))
+    }).Else(() => {
+      // 3. Veins: a dark glassy crust dusted with ash, a branching net of thin bright rivers and
+      // pockets of ember glow. Mostly dark: the light is in the lines. Three families of level
+      // line (each read, and where the two agree) make the net; the second and third only show
+      // near the first, so they read as its tributaries.
+      const trunkGap = n1.sub(0.5).abs()
+      const half = float(0.011).add(foot.mul(0.45))
+      const near1 = float(1).sub(smoothstep(0.04, 0.3, trunkGap))
+      const trunk = float(1).sub(smoothstep(half.mul(0.2), half, trunkGap))
+      const branch = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.8), n2.sub(0.5).abs())).mul(near1)
+      const twig = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.7), n1.sub(n2).abs())).mul(near1).mul(near1)
+      const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55)))
+      const pocket = smoothstep(0.56, 0.9, n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)))
+      const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(smoothstep(0.3, 0.75, n2)).mul(cover)
+      const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
+        .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1.mul(near1)).mul(0.07))
+      out.assign(mix(farColour.mul(0.5), mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
+    })
+    return out
+  }
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
   material.colorNode = o.far
     ? Fn(() => {
-      const out = farColour.toVar()
+      const far = farColour.toVar()
       const ff = farFade.toVar()
+      // How bright the distant pattern is here against the flat glow. The near pattern takes it on
+      // early in the blend, so plates and rifts arrive as light and shade on the fine detail and
+      // the detail then thins away inside them: no band where two unrelated patterns overlap.
+      const shade = float(1).toVar()
+      // Only where the far colour shows at all, so the near band pays nothing for it.
+      If(macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001)), () => {
+        far.assign(farMacro())
+        const weight = vec3(0.5, 0.4, 0.1)
+        shade.assign(mix(float(1), far.dot(weight).div(max(farColour.dot(weight), float(1e-4))).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
+      })
+      const out = far.toVar()
       If(ff.lessThan(0.999), () => {
-        out.assign(mix(near, farColour, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
+        out.assign(mix(near.mul(shade), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
       })
       return out
     })()
@@ -423,6 +562,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     crustGlowU.value = p.crustGlow.value
     fissureGap.value = p.fissureSpacing.value
     contactGlow.value = p.contactGlow.value
+    crackWiden.value = p.crackWiden.value
+    crackGlow.value = p.crackGlow.value
+    // Preview on (lava.crustCracks): no collar at all, and the wake only while something moves.
+    const cracks = lavaCrustCracks.value >= 0.5
+    haloOn.value = anyContact && !cracks ? 1 : 0
+    crackOn.value = anyMotion && cracks ? 1 : 0
+    // A world setting can arrive from any build: whatever it holds, one of the four looks.
+    macroStyle.value = Number.isFinite(lavaFarTexture.value) ? Math.max(0, Math.min(3, Math.round(lavaFarTexture.value))) : 0
+    macroScale.value = Number.isFinite(p.farScale.value) ? Math.max(0.1, p.farScale.value) : 1
+    macroContrast.value = Number.isFinite(p.farContrast.value) ? Math.max(0, p.farContrast.value) : 1
     detail.value = Math.round(qualityLevel.value) >= 2 ? 1 : 0
     const wear = p.surfaceLook()
     for (const k of lookKeys) look[k].value = wear[k]
@@ -445,7 +594,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const s = field?.components[i]
       const kx = s ? s.kx : 0, kz = s ? s.kz : 0
       swell[i].value.set(kx, kz, s ? s.phase : 0, s && s.active !== false ? s.amplitude : 0)
-      const wl = (Math.PI * 2) / Math.max(1e-4, Math.hypot(kx, kz))
+      const wl = (Math.PI * 2) / Math.max(1e-4, Math.sqrt(kx * kx + kz * kz))
       if (i === 0) lens.x = wl
       else if (i === 1) lens.y = wl
       else if (i === 2) lens.z = wl
@@ -463,13 +612,22 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const setWaveSource = (next: WaveSource | null) => { source = next }
   /** Update the 8 active vehicle contact collars on this lava surface. */
   const setContacts = (list: readonly LavaContact[]) => {
-    let any = 0
+    anyContact = false; anyMotion = false
     for (let i = 0; i < LAVA_CONTACTS; i++) {
       const c = list[i]
-      if (c && c.radius > 0) { contacts[i].value.set(c.x, c.y, c.z, c.radius); any = 1 }
-      else contacts[i].value.w = 0
+      if (c && c.radius > 0) {
+        contacts[i].value.set(c.x, c.y, c.z, c.radius); anyContact = true
+        const motion = c.motion ?? 0
+        if (motion > 0) {
+          const wx = c.wx ?? 0, wz = c.wz ?? 0
+          wakes[i].value.set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
+          anyMotion = true
+        } else wakes[i].value.set(0, 0, 0, 0)
+      } else { contacts[i].value.w = 0; wakes[i].value.set(0, 0, 0, 0) }
     }
-    hasContacts.value = any
+    const cracks = lavaCrustCracks.value >= 0.5
+    haloOn.value = anyContact && !cracks ? 1 : 0
+    crackOn.value = anyMotion && cracks ? 1 : 0
   }
   const setSunk = (at: { x: number; y: number; z: number } | null, radius = 3.2) => {
     setContacts(at ? [{ x: at.x, y: at.y, z: at.z, radius }] : [])
@@ -479,7 +637,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   update(0)
   // Drawn first among opaque/liquid things before flames and smoke.
   const renderOrder = -10
-  return { material, update, setBed, setWaveSource, setSunk, setContacts, renderOrder }
+  /** The numbers that decide what a contact draws, for tests: the shader reads nothing else. */
+  const contactState = () => ({ halo: haloOn.value, cracks: crackOn.value, wakes: wakes.map((w) => ({ wx: w.value.x, wz: w.value.y, motion: w.value.z })) })
+  return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder }
 }
 
 /**

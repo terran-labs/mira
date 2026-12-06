@@ -11,10 +11,12 @@ type N = any
 export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N) {
   const points = viewport.xy.max(vec2(1))
   const size = widthScale ? points.div(widthScale) : points
+  const invSize = vec2(1).div(size)
   function pass(sample: (at: N) => N, axis: N) {
     let value: N = vec3(0)
+    const stepAxis = axis.mul(invSize)
     for (const tap of glassBlurTaps) {
-      const at = clamp(uv().add(axis.mul(tap.offset).div(size)), 0, 1)
+      const at = clamp(uv().add(stepAxis.mul(tap.offset)), 0, 1)
       value = value.add(sample(at).mul(tap.weight))
     }
     return value

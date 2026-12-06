@@ -92,20 +92,24 @@ export class ThermalPlumes implements System {
             this.bubbles.setMatrixAt(bubbleCount++, this.point.matrix)
           }
         }
+        const height = localized ? c.height : 17
+        const locRate = 4 / height
+        const thermGain = thermals.value * (localized ? 7 : 1)
+        const col = c.hotSpring ? steam : warmAir
+        const offX = x - c.x, offZ = z - c.z
         for (let i = 0; i < flecks; i++) {
           const angle = i * 2.4 + c.x
-          const height = localized ? c.height : 17
-          const phase = (this.time * (localized ? 4 / height : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
+          const phase = (this.time * (localized ? locRate : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
           plumePosition(c, i, flecks, angle, phase, localized, this.point.position)
-          this.point.position.x += x - c.x
-          this.point.position.z += z - c.z
+          this.point.position.x += offX
+          this.point.position.z += offZ
           this.point.quaternion.copy(camera.quaternion)
           if (localized) this.point.rotateZ(0.28 * Math.sin(angle + phase * 4))
-          const width = Math.sin(Math.PI * phase) * thermals.value * (localized ? 7 : 1)
+          const width = Math.sin(Math.PI * phase) * thermGain
           const ember = i % 3 === 0
           this.point.scale.set(width * (ember ? 0.17 : 0.7), width * (ember ? 0.26 : 2.1), 1)
           this.point.updateMatrix()
-          this.mesh.setColorAt(count, c.hotSpring ? steam : warmAir)
+          this.mesh.setColorAt(count, col)
           this.mesh.setMatrixAt(count++, this.point.matrix)
         }
       }

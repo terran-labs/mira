@@ -15,7 +15,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { waterClarity } from '../water/params'
@@ -38,6 +38,8 @@ interface Placed {
   colliders: { collider: RAPIER.Collider }[]
   tileX: number
   tileZ: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 /** A ring gate's centre above its site, metres before scale (`ringGate` in sunkenStructures.ts). */
@@ -369,6 +371,7 @@ export class SunkenStructures implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.name = 'sunken-structure'
+      mesh.userData.rigidCurveRoot = true
       this.group.add(mesh)
 
       // The glow that fits the structure: an aura across a gate's bore, a column over the rest.
@@ -377,6 +380,7 @@ export class SunkenStructures implements System {
       const beamMesh = glowGeometry ? new THREE.Mesh(glowGeometry, gate ? this.auraMaterial : this.beamMaterial) : null
       if (beamMesh) {
         beamMesh.rotation.y = yaw
+        beamMesh.userData.rigidCurveRoot = true
         beamMesh.renderOrder = 2
         beamMesh.name = gate ? 'sunken-gate-aura' : 'sunken-beam'
         // Every glow here is under the sea, whole: it draws before the water's surface.
@@ -398,7 +402,7 @@ export class SunkenStructures implements System {
         colliders.push({ collider: this.world.createCollider(desc) })
       }
       const tunnel = site.kind === SUNKEN_KIND.starship ? starshipRearTunnel(site) : null
-      this.placed.push({ site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders, tileX: site.x, tileZ: site.z })
+      this.placed.push({ site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders, tileX: site.x, tileZ: site.z, topAngle: 0, topAngleInvR: -1 })
     }
     markStaticCurveTree(this.group)
     this.place()
@@ -429,6 +433,8 @@ export class SunkenStructures implements System {
     const sea = this.seaUniform.value
     const aboveSea = cam.y > sea + 1.5
     const deepCutoffY = sea - Math.max(16, waterClarity.value * 1.6)
+    const hs = horizonState()
+    const hsInvR = hs.invR
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, cam.x, size)
       const wz = nearestImage(p.site.z, cam.z, size)
@@ -439,7 +445,22 @@ export class SunkenStructures implements System {
       const dx = wx - cam.x, dz = wz - cam.z
       const distSq = dx * dx + dz * dz
       const maxD = this.drawDistance + p.site.radius
-      const inRange = distSq <= maxD * maxD && !overHorizon(wx, wz, p.site.radius + 6, p.site.y + Math.max(p.height, 42))
+      let inRange = distSq <= maxD * maxD
+      if (inRange && hsInvR > 0) {
+        const top = p.site.y + Math.max(p.height, 42)
+        let maxDist: number
+        if (top > 0) {
+          if (p.topAngleInvR !== hsInvR) {
+            p.topAngleInvR = hsInvR
+            p.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + p.topAngle) * hs.R + p.site.radius + 6
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + p.site.radius + 6
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        if (hdx * hdx + hdz * hdz > maxDist * maxDist) inRange = false
+      }
       const deepMax = 320 + p.site.radius
       const deepHidden = aboveSea && (p.site.y + p.height < deepCutoffY) && distSq > deepMax * deepMax
       p.mesh.visible = inRange && !deepHidden

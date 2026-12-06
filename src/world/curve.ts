@@ -6,7 +6,7 @@
  * with the same surface area (see planetRadius): nothing is tuned by eye. The roundness
  * setting then draws that planet at its true size or scaled.
  *
- * Every vertex is placed where it would be on that sphere, seen from the camera. For a
+ * Terrain vertices and rigid object pivots follow the sphere, seen from the camera. For a
  * point at ground distance d from the camera's ground point and height h above the sea:
  *
  *   angle round the planet   t = d / R
@@ -29,8 +29,9 @@
  *
  * Every drawn object must be bent or it will float off the ground. The sky must not be.
  */
-import { Vector3, type Material } from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, cos, float, modelWorldMatrix, positionLocal, renderGroup, select, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
+import { rigidCurve } from '../../shared/previewParams'
+import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, mat4, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -142,6 +143,18 @@ export function curveFactor(): number {
   return state.z
 }
 
+/** Current curved-world horizon state for callers that cache per-chunk top angles across frames. */
+export function horizonState(): { x: number; z: number; invR: number; R: number; eyeAngleMargin: number; seaHorizonAngle: number } {
+  horizonStateOut.x = state.x
+  horizonStateOut.z = state.y
+  horizonStateOut.invR = state.z
+  horizonStateOut.R = curveR || (state.z > 0 ? 1 / state.z : 0)
+  horizonStateOut.eyeAngleMargin = eyeAngleMargin
+  horizonStateOut.seaHorizonAngle = seaHorizonAngle
+  return horizonStateOut
+}
+const horizonStateOut = { x: 0, z: 0, invR: 0, R: 0, eyeAngleMargin: 0, seaHorizonAngle: 0 }
+
 /** Snapshot the bend anchor and curvature before the next frame moves the camera. */
 export function copyCurveState(out: Vector3): Vector3 { return out.copy(state) }
 
@@ -161,11 +174,11 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const d = Math.sqrt(dx * dx + dz * dz)
   if (!(invR > 0) || d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
   const t = Math.min(d * invR, Math.PI)
-  const along = (1 / invR + y) * Math.sin(t)
-  const k = along / d - 1
+  const r = 1 / invR + y
+  const k = r * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
-  out.y = (1 / invR + y) * Math.cos(t) - 1 / invR - y
+  out.y = r * (Math.cos(t) - 1)
   return out
 }
 
@@ -179,8 +192,8 @@ export function curveDrop(x: number, z: number): number {
  * `worldPoint` is the flat world position the mapping is measured from.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function viewDrop(worldPoint: any) {
-  return cameraViewMatrix.mul(vec4(curveWorldOffset(worldPoint, curveState), 0)).xyz
+function viewDrop(worldPoint: any, pivot?: any) {
+  return cameraViewMatrix.mul(vec4(curveWorldOffset(worldPoint, curveState, false, pivot), 0)).xyz
 }
 
 /**
@@ -202,11 +215,11 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
     const st = sin(t), ct = cos(t)
     // In the plane through the camera, the point and the planet's centre: the point's drawn place,
     // the line from it to the camera, and the surface's normal there.
-    const along = r.mul(st), up = r.mul(ct).sub(R)
-    const vx = along.negate(), vy = camera.y.sub(up)
-    out.assign(vx.mul(st).add(vy.mul(ct)).div(vec2(vx, vy).length().max(1e-6)))
+    const vx = r.mul(st).negate(), vy = camera.y.sub(worldPoint.y).sub(r.mul(ct.sub(1)))
+    out.assign(vx.mul(st).add(vy.mul(ct)).mul(inverseSqrt(max(vx.mul(vx).add(vy.mul(vy)), 1e-12))))
   }).Else(() => {
-    out.assign(camera.y.sub(worldPoint.y).div(camera.sub(worldPoint).length().max(1e-6)))
+    const toCam = camera.sub(worldPoint)
+    out.assign(toCam.y.mul(inverseSqrt(max(toCam.dot(toCam), 1e-12))))
   })
   return out
 })
@@ -219,24 +232,129 @@ export function bentGrazing(worldPoint: any, camera: any) {
 /** 1 / R in use for drawing (0 when flat), as a shader node. */
 export const curveInverseRadius = curveState.z
 
+/** Bend the pivot onto its spherical shell and rotate its local up into the radial normal. */
+export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
+  const dx = pivot.x - bend.x, dz = pivot.z - bend.y
+  const d = Math.hypot(dx, dz)
+  if (!bend.z || !d) return out.identity()
+  const angle = Math.min(Math.PI, d * bend.z)
+  const s = Math.sin(angle), c = Math.cos(angle), u = dx / d, v = dz / d
+  const k = c - 1
+  out.set(
+    1 + k * u * u, s * u, k * u * v, 0,
+    -s * u, c, -s * v, 0,
+    k * u * v, s * v, 1 + k * v * v, 0,
+    0, 0, 0, 1,
+  )
+  rotatedPivot.copy(pivot).applyMatrix4(out)
+  curveOffsetAt(bend, pivot.x, pivot.y, pivot.z, offsetPivot)
+  return out.setPosition(offsetPivot.add(pivot).sub(rotatedPivot))
+}
+
+const rotatedPivot = new Vector3(), offsetPivot = new Vector3()
+
+const attachmentMatrix = new Matrix4()
+
+/** Flat coordinates whose spherical projection meets a rigid attachment, for a world-space cord. */
+export function curveAttachment(pivot: Vector3, point: Vector3): Vector3 {
+  if (!rigidCurve.value || !state.z) return point
+  point.applyMatrix4(rigidCurveMatrix(state, pivot, attachmentMatrix))
+  const dx = point.x - state.x, dz = point.z - state.y
+  const horizontal = Math.hypot(dx, dz), radial = point.y + curveR
+  const scale = horizontal > 0 ? curveR * Math.atan2(horizontal, radial) / horizontal : 0
+  return point.set(state.x + dx * scale, Math.hypot(horizontal, radial) - curveR, state.y + dz * scale)
+}
+
+const detachedOwners = new WeakMap<Object3D, Object3D>()
+export function setCurveOwner(mesh: Object3D, owner: Object3D): void {
+  detachedOwners.set(mesh, owner)
+}
+// Keep the pivot in world space. A static landmark can reuse its object uniform
+// while the render-group bend still follows the moving camera.
+const noRigid = new Vector4(0, 0, 0, 0)
+const rootFrames = new WeakMap<Object3D, { frame: number; now: Vector4; previous: Vector4 }>()
+function objectPivot(object: Object3D | null | undefined, frame: number, previous: boolean) {
+  let root = object
+  while (root && !root.userData.rigidCurveRoot) root = detachedOwners.get(root) ?? root.parent
+  if (!root) return noRigid
+  let pose = rootFrames.get(root)
+  if (!pose) {
+    pose = { frame: -Infinity, now: new Vector4(), previous: new Vector4() }
+    rootFrames.set(root, pose)
+  }
+  if (pose.frame !== frame) {
+    pose.previous.copy(pose.now)
+    const m = root.matrixWorld.elements
+    pose.now.set(m[12], m[13], m[14], 1)
+    if (pose.frame !== frame - 1) pose.previous.copy(pose.now)
+    pose.frame = frame
+  }
+  return previous ? pose.previous : pose.now
+}
+const currentRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }) => objectPivot(object, frameId, false))
+const previousRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }) => objectPivot(object, frameId, true))
+
 /** Shared GPU mapping for visible geometry and its previous-frame projection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function curveWorldOffset(worldPoint: any, bend: typeof curveState) {
-  const invR = bend.z
-  const flat = invR.lessThanEqual(0)
-  const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
-  const delta = vec2(worldPoint.x, worldPoint.z).sub(bend.xy)
-  const d = delta.length()
-  // Angle round the planet, stopped at the far pole.
-  const t = d.mul(invR).min(Math.PI)
-  const r = R.add(worldPoint.y)
-  const along = select(flat, d, r.mul(sin(t)))
-  const up = select(flat, worldPoint.y, r.mul(cos(t)).sub(R))
-  const scale = along.sub(d).div(d.max(1e-4))
-  return vec3(delta.x.mul(scale), up.sub(worldPoint.y), delta.y.mul(scale))
+export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any) {
+  return Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const invR = bend.z
+    If(invR.greaterThan(0), () => {
+      const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
+      const root = previous ? previousRigid : currentRigid
+      const enabled = pivot ? rigidEnabled.greaterThan(0) : rigidEnabled.mul(root.w).greaterThan(0)
+      const center = enabled.select(vec3(pivot ?? root.xyz), vec3(worldPoint.xyz))
+      const delta = vec2(center.x, center.z).sub(bend.xy)
+      // Share one inverseSqrt for d and 1/max(d, 1e-4), and share sin(t)/(cos(t)-1) across rigid vehicles.
+      const d2 = delta.dot(delta)
+      const invD = inverseSqrt(max(d2, 1e-8))
+      const d = d2.mul(invD)
+      // Angle round the planet, stopped at the far pole.
+      const t = d.mul(invR).min(Math.PI)
+      const r = R.add(center.y)
+      const st = sin(t)
+      const ctm1 = cos(t).sub(1)
+      const scale = r.mul(st).sub(d).mul(invD)
+      // (R + y) * cos(t) - R - y === r * (cos(t) - 1), avoiding R - R cancellation near camera.
+      out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
+      If(enabled, () => {
+        const local = vec3(worldPoint.xyz).sub(center)
+        const axis = delta.mul(invD)
+        const radial = local.xz.dot(axis)
+        const radialChange = ctm1.mul(radial).add(st.mul(local.y))
+        const dy = ctm1.mul(local.y).sub(st.mul(radial))
+        out.addAssign(vec3(axis.x.mul(radialChange), dy, axis.y.mul(radialChange)))
+      })
+    })
+    return out
+  })()
+}
+
+const rigidEnabled = uniform(0).setGroup(renderGroup).onRenderUpdate(() => rigidCurve.value)
+/** The vehicle center shared by all vertices of a lamp in a multi-vehicle draw. */
+export function addCurvePivots(geometry: BufferGeometry, count: number): void {
+  geometry.setAttribute('curvePivot', new InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(StreamDrawUsage))
+}
+export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: Matrix4): void {
+  const pivots = geometry.getAttribute('curvePivot')
+  if (!pivots) return
+  const m = owner.elements
+  pivots.setXYZ(index, m[12], m[13], m[14])
+  pivots.needsUpdate = true
+}
+
+type BatchPivot = 'instance' | 'vehicle'
+// The instance matrix has already transformed positionLocal when the view hook runs.
+const instanceCenter = mat4(referenceAttribute('instanceMatrix', 'mat4') as never).mul(vec4(0, 0, 0, 1))
+export function batchCurvePivot(kind?: BatchPivot, model: Pick<typeof modelWorldMatrix, 'mul'> = modelWorldMatrix) {
+  if (kind === 'vehicle') return attribute('curvePivot', 'vec3')
+  if (kind === 'instance') return model.mul(instanceCenter).xyz
+  return undefined
 }
 
 type Hooked = Material & {
+  curveBatch?: BatchPivot
   setupPositionView?: (builder: unknown) => unknown
   isSpriteNodeMaterial?: boolean
   positionNode?: unknown
@@ -249,12 +367,13 @@ type Hooked = Material & {
  * copying their own properties, which carries the hook across. Meshes, instanced meshes and
  * sprites (bent by the sprite's centre, so particles do not shear) are all handled.
  */
-export function applyCurve(material: Material): void {
+export function applyCurve(material: Material, batch?: BatchPivot): void {
   const m = material as Hooked
   if (m.curved) return
   // An own property: it is part of the render object's cache key (so a bent and an unbent
   // material never share a pipeline) and survives the classic-to-node material copy.
   m.curved = true
+  m.curveBatch = batch
   m.setupPositionView = function curvedPositionView(this: Hooked, builder: unknown) {
     const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
     if (this.isSpriteNodeMaterial) {
@@ -264,7 +383,7 @@ export function applyCurve(material: Material): void {
     }
     // positionLocal already includes skinning, morphs, instancing and positionNode here.
     const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
-    return base.add(viewDrop(world))
+    return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
   }
   m.needsUpdate = true
 }

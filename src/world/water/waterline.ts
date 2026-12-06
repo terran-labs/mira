@@ -16,9 +16,11 @@
  * glass with gravity and stick-slip hesitation before evaporating cleanly (or glowing orange and
  * cooling into dark crust beads for lava). Zero textures or bitmaps.
  */
+import { surfacingDrops } from '../../../shared/previewParams'
+import { GatedViewportTexture, midPassCopyAllowed } from '../../core/midPassCopy'
 import * as T from 'three/webgpu'
 import {
-  abs, dot, float, floor, Fn, fract, If, max, mix, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  abs, dot, float, floor, Fn, fract, If, max, mix, renderGroup, screenUV, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { liquidDaylightNode } from './daylight'
@@ -46,6 +48,11 @@ const LAVA_FILM_BODY = 0.6
 const LAVA_FILM_LIP = 0.9
 /** Default seconds the lens droplets take to clear after surfacing. */
 export const DRIP_SECONDS = 2.2
+
+export const surfacingDetail = defineParam<number>({
+  id: 'water.surfacingDetail', label: 'Surfacing bead detail', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.1,
+})
 
 export const waterLensDrops = defineParam<number>({
   id: 'water.lensDrops', label: 'Lens water drops', group: 'Water', scope: 'client',
@@ -187,17 +194,23 @@ export class Waterline {
   private readonly dripDur = uniform(DRIP_SECONDS)
   private readonly invDripDur = uniform(1 / DRIP_SECONDS)
   private wasUnder = false
+  private emergedFromWater = false
+  private lastSubmergedKind: string | null = null
+  private readonly previewFilm = uniform(0)
   private surfaced = 99
   private readonly forward = new T.Vector3()
   private readonly rightAxis: [number, number, number] = [0, 0, 0]
   private readonly upAxis: [number, number, number] = [0, 0, 0]
 
   constructor(private readonly scene: T.Scene) {
-    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur, this.invDripDur]) {
+    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur, this.invDripDur, this.previewFilm]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
     material.fog = false
+    const behind = new GatedViewportTexture()
+    behind.gate = renderer => this.previewFilm.value > 0 && midPassCopyAllowed() && renderer.getRenderTarget() !== null
+    const refracting = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => renderer && behind.gate(renderer) ? 1 : 0)
 
     // Hoist view-constant waterline plane metrics and film colours to vertex varyings.
     const gradV = vec2(this.plane.y, this.plane.z).length().max(1e-6)
@@ -280,7 +293,15 @@ export class Waterline {
               const baseWater = mix(veilCol, edgeCol, veilToEdge)
               const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
               dropColOut.assign(mix(baseWater, glowCol, glowShare))
-              wetAlpha.assign(waterAlpha.mul(this.dropGain).clamp(0, 0.95))
+              const edge = smoothstep(0.32, 0.88, max(abs(s.x), abs(s.y)))
+              const gain = mix(float(1), edge, this.previewFilm)
+              wetAlpha.assign(waterAlpha.mul(this.dropGain).mul(gain).clamp(0, 0.95))
+              If(refracting.greaterThan(0.5), () => {
+                const bend = vec2(s.x.mul(totalRim), totalTopShade.sub(totalCaustic).add(film)).mul(0.005)
+                const sample = behind.sample(screenUV.add(bend).clamp(0.001, 0.999)).level(float(0))
+                dropColOut.assign(mix(sample.rgb, dropColOut, 0.28))
+                wetAlpha.assign(max(wetAlpha, totalBody.mul(edge).mul(float(1).sub(frac)).mul(0.5)))
+              })
             }).Else(() => {
               // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
               const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95)
@@ -314,22 +335,31 @@ export class Waterline {
    * -Infinity, `slopeX` and `slopeZ` its rise per metre there; `kind` which liquid; `tint` its
    * colour as seen from inside.
    */
-  update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0): void {
+  update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0, knownCover?: ReturnType<typeof lensCoverNow>): void {
     this.crossing.value = Math.min(1, crossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
     const under = height < 0
-    if (this.wasUnder && !under) this.surfaced = 0
+    if (under) {
+      this.lastSubmergedKind = kind
+      this.emergedFromWater = false
+    } else if (this.wasUnder) {
+      this.surfaced = 0
+      this.emergedFromWater = this.lastSubmergedKind === 'water'
+    }
     this.wasUnder = under
-    const dripSeconds = Math.max(0.2, waterLensDripSeconds.value)
-    this.surfaced = Math.min(99, this.surfaced + Math.max(0, Math.min(0.1, dt)))
-    const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
+    const preview = this.emergedFromWater && surfacingDrops.value > 0 && surfacingDetail.value > 0
+    const gain = preview ? Math.max(surfacingDetail.value, waterLensDrops.value) : waterLensDrops.value
+    const dripSeconds = Math.max(0.2, waterLensDripSeconds.value + (preview ? 0.3 : 0))
+    this.surfaced = Math.min(99, this.surfaced + Math.max(0, dt))
+    const dropsActive = !under && this.surfaced < dripSeconds && gain > 0
+    this.previewFilm.value = preview && dropsActive ? 1 : 0
     const nearSea = lensNearSeaNow()
     const probe = waterlineProbeNow()
     // When per-pixel sea/plane mode is active but the near plane sits completely above or below the
     // conservative surface band (and neither lens drops nor debug probes are on), every fragment
     // outputs alpha 0; hide the full-screen quad to skip the transparent overdraw pass.
     if (nearSea && !dropsActive && !probe) {
-      const cover = lensCoverNow(camera)
+      const cover = knownCover ?? lensCoverNow(camera)
       if (cover === 'above' || cover === 'under') {
         this.mesh.visible = false
         return
@@ -352,8 +382,8 @@ export class Waterline {
     this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
     waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
-    const p = this.plane.value, reach = Math.hypot(p.y, p.z)
-    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || nearSea
+    const p = this.plane.value
+    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && crossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return
     if (kind) {
@@ -362,7 +392,7 @@ export class Waterline {
     }
     this.sinceUp.value = this.surfaced
     this.aspect.value = camera.aspect || 1
-    this.dropGain.value = waterLensDrops.value
+    this.dropGain.value = dropsActive ? gain : 0
     this.dripDur.value = dripSeconds
     this.invDripDur.value = 1 / dripSeconds
   }

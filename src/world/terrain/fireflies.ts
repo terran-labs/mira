@@ -139,7 +139,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
           If(d2.lessThan(radius.mul(radius)), () => {
             const len = d2.sqrt()
             const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
-            push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+            push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).div(len.max(0.2))))
             If(w.greaterThan(fear), () => { fear.assign(w) })
           })
         })
@@ -238,6 +238,11 @@ export class FireflyScare {
 
   /** `heightAt` is the ground under a point; vehicles more than 6 m up do not reach the flies. */
   update(dt: number, cam: THREE.Vector3, vehicles: Iterable<THREE.Object3D> | null, heightAt: (x: number, z: number) => number): void {
+    const flee = fireflyFlee.value, scare = fireflies.scare
+    if (flee <= 0) {
+      for (let i = 0; i < SCARERS; i++) scare[i].value.w = 0
+      return
+    }
     const slots = this.nearest
     for (const s of slots) { s.o = null; s.d2 = Infinity }
     this.frame++
@@ -255,23 +260,24 @@ export class FireflyScare {
       slots[i] = spare
       spare.o = o; spare.d2 = d2; spare.clearance = clearance
     }
-    const flee = fireflyFlee.value, scare = fireflies.scare
+    const invDt = dt > 0 ? 1 / dt : 0
+    const rEase = Math.min(1, dt * 2)
+    const lag = Math.min(1, dt * (2 / 3))
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i], live = scare[i * 2].value, ghost = scare[i * 2 + 1].value
-      if (!s.o || flee <= 0) { live.w = 0; ghost.w = 0; continue }
+      if (!s.o) { live.w = 0; ghost.w = 0; continue }
       const x = s.o.position.x, z = s.o.position.z
       let m = this.seen.get(s.o)
-      const moved = m ? Math.hypot(x - m.x, z - m.z) : 0
+      const moved = m ? Math.sqrt((x - m.x) * (x - m.x) + (z - m.z) * (z - m.z)) : 0
       // New, back after a gap, or moved further than any drive: start where it is now.
       const jumped = !m || m.seen !== this.frame - 1 || moved > 4 + 90 * dt
       if (!m) { m = { x, z, gx: x, gz: z, r: 0, seen: 0 }; this.seen.set(s.o, m) }
       if (jumped) { m.gx = x; m.gz = z; m.r = 0 }
-      const speed = jumped || dt <= 0 ? 0 : moved / dt
-      const k = Math.min(1, Math.max(0, (speed - 0.5) / 7.5))
-      const want = (2.2 + (flee - 2.2) * k * k * (3 - 2 * k)) * (1 - s.clearance / 6)
+      const speed = jumped ? 0 : moved * invDt
+      const k = Math.min(1, Math.max(0, (speed - 0.5) * (1 / 7.5)))
+      const want = (2.2 + (flee - 2.2) * k * k * (3 - 2 * k)) * (1 - s.clearance * (1 / 6))
       // The radius eases over about half a second, and the ghost trails by a second and a half.
-      m.r += (Math.max(0, want) - m.r) * Math.min(1, dt / 0.5)
-      const lag = Math.min(1, dt / 1.5)
+      m.r += (Math.max(0, want) - m.r) * rEase
       m.gx += (x - m.gx) * lag; m.gz += (z - m.gz) * lag
       m.x = x; m.z = z; m.seen = this.frame
       live.set(x, z, Math.max(0.5, m.r), 1)

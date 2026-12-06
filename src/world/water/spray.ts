@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -64,6 +64,9 @@ type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
  * returns sun * 0.75 / pi plus most of the sky and a little of the ground. One render-group
  * uniform.
  */
+const INV_PI = 1 / Math.PI
+const SPRAY_SUN_SCALE = 0.75 / Math.PI
+
 function sprayLight(): N {
   let sun: T.DirectionalLight | null = null, hemi: T.HemisphereLight | null = null, search = 0
   const colour = new T.Color()
@@ -80,9 +83,12 @@ function sprayLight(): N {
     if (!sun && !hemi) return colour.setRGB(1, 1, 1)
     colour.setRGB(0, 0, 0)
     const s = sun as T.DirectionalLight | null, h = hemi as T.HemisphereLight | null
-    if (s) colour.r += s.color.r * s.intensity * .75 / Math.PI, colour.g += s.color.g * s.intensity * .75 / Math.PI, colour.b += s.color.b * s.intensity * .75 / Math.PI
+    if (s) {
+      const sk = s.intensity * SPRAY_SUN_SCALE
+      colour.r += s.color.r * sk; colour.g += s.color.g * sk; colour.b += s.color.b * sk
+    }
     if (h) {
-      const k = h.intensity / Math.PI
+      const k = h.intensity * INV_PI
       colour.r += (h.color.r * .8 + h.groundColor.r * .2) * k
       colour.g += (h.color.g * .8 + h.groundColor.g * .2) * k
       colour.b += (h.color.b * .8 + h.groundColor.b * .2) * k
@@ -125,14 +131,18 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const centre = a.xyz, size = a.w, velocity = b.xyz
   const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
   const mist = kind.greaterThan(.5).and(kind.lessThan(1.5)), wisp = kind.greaterThan(1.5)
-  const toCamera = cameraPosition.sub(centre), distance = toCamera.length(), view = toCamera.div(distance.max(1e-4))
+  const toCamera = cameraPosition.sub(centre)
+  const toCamSq = max(dot(toCamera, toCamera), 1e-8), invDist = inverseSqrt(toCamSq)
+  const distance = toCamSq.mul(invDist), view = toCamera.mul(invDist)
   // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
   // so distant spray adds up to a haze instead of vanishing or turning into chalk.
-  const radius = size.max(distance.mul(.0014)), cover = size.div(radius)
+  const radius = size.max(distance.mul(.0014))
+  const invRad = float(1).div(radius.max(1e-4)), cover = size.mul(invRad)
   const across = velocity.sub(view.mul(dot(velocity, view)))
-  const speed = across.length()
-  const axis = select(speed.greaterThan(.05), across.div(speed.max(1e-4)), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0))))
-  const side = normalize(cross(axis, view))
+  const speedSq = dot(across, across)
+  const invSpeed = inverseSqrt(max(speedSq, 1e-8)), speed = speedSq.mul(invSpeed)
+  const axis = select(speedSq.greaterThan(.0025), across.mul(invSpeed), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0))))
+  const side = cross(axis, view)
   // Proportional motion blur so drops read as crisp spray beads and droplets, never glass needles.
   const maxHalf = select(wisp, radius.mul(1.85), radius.mul(2.4))
   const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf))
@@ -145,7 +155,6 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vCover = vGeom.y, vDist = vGeom.w
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
   const vRQ = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayRQ')
-  const invRad = float(1).div(radius.max(1e-4))
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3)
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
   const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
@@ -216,16 +225,20 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         If(hasDrop, () => {
           const coarse = float(0.5).toVar()
           const fine = float(0.5).toVar()
-          const needCoarse = lava ? float(0).greaterThan(1) : big.greaterThan(0.001)
-          const needFine = lava ? vLength.greaterThan(1.3) : big.greaterThan(0.001).or(vLength.greaterThan(1.3))
-          If(needCoarse.or(needFine), () => {
-            If(needCoarse, () => {
-              coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
-            })
-            If(needFine, () => {
+          if (lava) {
+            If(vLength.greaterThan(1.3), () => {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
-          })
+          } else {
+            const needCoarse = big.greaterThan(0.001)
+            const needFine = needCoarse.or(vLength.greaterThan(1.3))
+            If(needFine, () => {
+              If(needCoarse, () => {
+                coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+              })
+              fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
+            })
+          }
           const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
           const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
           const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength)))
@@ -296,6 +309,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const ringRaw = kindLengthRaw.lessThan(.5)
   const q = uv().mul(2).sub(1), t = uv().y
   const sides = normalize(mix(S.xy, S.zw, t).add(1e-5))
+  const vSides = sides.toVarying('vFoamSides')
   const strip = mix(A.xyz, B.xyz, t).add(vec3(sides.x, 0, sides.y).mul(mix(A.w, B.w, t).mul(q.x)))
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
@@ -351,7 +365,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       }).Else(() => {
         const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5)
         // Along the strip in metres, across it in its own proportions: patches spread as it widens.
-        const along = dot(positionWorld.xz, vec2(sides.y, sides.x.negate()))
+        const along = dot(positionWorld.xz, vec2(vSides.y, vSides.x.negate()))
         const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5)
         // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
         const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
@@ -393,7 +407,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
  */
 export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean): void {
   const sub = Math.max(0, Math.min(1, Number.isFinite(submergedFraction) ? submergedFraction : 0))
-  const speed = Math.hypot(velocity.x, velocity.z), frame = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0)) * 60
+  const speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z), frame = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0)) * 60
   const ball = shape?.ball && shape.ball > 0 ? shape.ball : 0
   const k = ball ? waterRippleZorb.value : waterRippleVehicle.value
   if (!(k > 0) || !Number.isFinite(speed)) return
@@ -461,6 +475,7 @@ export class Spray {
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.
       foamMesh.renderOrder = 2; dropMesh.renderOrder = 3
       for (const mesh of [dropMesh, foamMesh]) {
+        mesh.material.name = mesh.name
         mesh.frustumCulled = false; applyCurve(mesh.material); registerAcrossWater(mesh, 'above'); this.scene.add(mesh)
         // Pack at most once per change, after this frame's emissions, just before the draw.
         mesh.onBeforeRender = () => this.pack()
@@ -549,13 +564,15 @@ export class Spray {
     const size = waterSplashWheel.value
     if (!(size > 0) || this.liquid === 'lava' || !Number.isFinite(into + along + dx + dz)) return
     // As hard as the tyre struck: mostly its speed into the water, with some of its speed along it.
-    const level = Math.min(1.5, 0.35 + into / 4) * size
-    const impact = Math.hypot(into, .45 * along * .7)
+    const level = Math.min(1.5, 0.35 + into * 0.25) * size
+    const alongScaled = .315 * along
+    const impact = Math.sqrt(into * into + alongScaled * alongScaled)
     this.ripples.splash(position.x, position.z, (.6 + Math.min(1.4, impact * .06)) * size, Math.min(2.5, .5 + impact * .07) * level)
     if (!waterSpray.value) return
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
-    const h = Math.hypot(dx, dz) || 1, v = along * .7
-    this.sim!.impact(position.x, position.y, position.z, dx / h * v, -Math.max(0, into), dz / h * v, waterSprayScale.value * .45 * level)
+    const h = Math.sqrt(dx * dx + dz * dz) || 1, v = along * .7
+    const scaleH = v / h
+    this.sim!.impact(position.x, position.y, position.z, dx * scaleH, -Math.max(0, into), dz * scaleH, waterSprayScale.value * .45 * level)
   }
   /**
    * Water a powered tyre flings off as it turns in the water: one drop (or a wisp of froth) at

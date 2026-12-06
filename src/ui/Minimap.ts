@@ -223,7 +223,7 @@ export interface MarkPlace { x: number; y: number; distance: number; bearing: nu
  * `turnOffset` first when the map is heading up.
  */
 export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: number, out: MarkPlace): MarkPlace {
-  const distance = Math.hypot(dx, dz), r = distance * unitsPerMetre
+  const distance = Math.sqrt(dx * dx + dz * dz), r = distance * unitsPerMetre
   const bearing = Math.atan2(dz, dx)
   const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) / (2 * HANDOVER)))
   const blend = s * s * (3 - 2 * s)
@@ -478,8 +478,8 @@ export class Minimap {
   private describe(): void {
     this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera: up is the way you are looking, and N on the ring marks north.'}`)
   }
-  update(): void {
-    const now = performance.now()
+  update(knownNow?: number): void {
+    const now = knownNow ?? performance.now()
     this.turn = this.northUp || !this.hasView ? 0 : followTurn(this.turn, this.viewHeading)
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN, so a sweeping camera
@@ -510,8 +510,10 @@ export class Minimap {
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
     // (-n, 0], then the tile is tiled four times to fill the square.
-    const px = (cx / size + .5) * n, pz = (cz / size + .5) * n
-    const rx = Math.round(-((((px - n / 2) % n) + n) % n)), rz = Math.round(-((((pz - n / 2) % n) + n) % n))
+    const invSize = 1 / size
+    const px = (cx * invSize + .5) * n, pz = (cz * invSize + .5) * n
+    const halfN = n * 0.5
+    const rx = Math.round(-((((px - halfN) % n) + n) % n)), rz = Math.round(-((((pz - halfN) % n) + n) % n))
     // Skip all 4 base-map canvas blits when the scrolled tile offset is unchanged (e.g. rotating in place).
     if (rx !== this.lastRx || rz !== this.lastRz) {
       this.lastRx = rx; this.lastRz = rz
@@ -594,7 +596,7 @@ export class Minimap {
     for (let a = 0; a < order.length; a++) {
       const s = this.slots[order[a]]
       if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
-      const x0 = s.place.x, y0 = s.place.y, radius = Math.hypot(x0, y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
+      const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
       let free = false
       for (let step = 1; step <= 8 && !free; step++) {
         const angle = s.place.bearing + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * turn
@@ -662,7 +664,7 @@ export class Minimap {
     for (let k = first; k <= last; k++) widest = Math.max(widest, this.at(start, k).look.radius)
     const step = Math.max(span / (count - 1), (2 * widest + 1.5) / RIM_UNITS), centre = from + span / 2
     for (let k = first; k <= last; k++) {
-      const s = this.at(start, k), angle = centre + (k - first - (count - 1) / 2) * step, radius = Math.hypot(s.place.x, s.place.y)
+      const s = this.at(start, k), angle = centre + (k - first - (count - 1) / 2) * step, radius = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
       s.place.x = Math.cos(angle) * radius; s.place.y = Math.sin(angle) * radius; s.crowd = true
     }
   }
@@ -801,7 +803,7 @@ export class Minimap {
   private rimGlyph(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
     const person = s.kind === 'person'
     const metrics = rimArrowMetrics(s.kind, s.fade, m, this.px, s.crowd, this.rimMetrics)
-    const base = Math.hypot(s.place.x, s.place.y)
+    const base = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
     const invBase = base > 1e-6 ? 1 / base : 0
     const dx = s.place.x * invBase, dy = s.place.y * invBase
     const angle = Math.atan2(s.place.y, s.place.x)

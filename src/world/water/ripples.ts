@@ -152,7 +152,7 @@ export class Ripples {
         If(inWindow,()=>{
           const inv=this.invCells
           const edge=smoothstep(0,.06,coord.x).mul(smoothstep(0,.06,coord.y)).mul(smoothstep(0,.06,float(1).sub(coord.x))).mul(smoothstep(0,.06,float(1).sub(coord.y)))
-          const scale=this.slopeScale.mul(edge).mul(this.active)
+          const scale=this.slopeScale.mul(edge)
           const dx=this.sampleHeight(coord.add(vec2(inv,0)),true).sub(this.sampleHeight(coord.sub(vec2(inv,0)),true)).mul(scale)
           const dz=this.sampleHeight(coord.add(vec2(0,inv)),true).sub(this.sampleHeight(coord.sub(vec2(0,inv)),true)).mul(scale)
           s.assign(vec2(dx,dz))
@@ -256,7 +256,7 @@ export class Ripples {
       return
     }
     const size=waterRippleSize.value
-    const cfl=waterRippleSpeed.value/120/(size/this.cells)
+    const cfl=(waterRippleSpeed.value*(this.cells/120))/size
     this.coeff.value=Math.min(.5,cfl*cfl)
     if(persistence!==this.lastPersistence){this.lastPersistence=persistence;this.keep.value=Math.exp(-1/(120*persistence))}
     if(size!==this.extent.value){
@@ -272,12 +272,13 @@ export class Ripples {
     if(!this.quad)this.allocate()
     else if(!this.positioned)this.flatten()
     const tile=this.tileSize.value
-    if(tile>0&&this.positioned){cameraX+=Math.round((this.origin.value.x+size/2-cameraX)/tile)*tile;cameraZ+=Math.round((this.origin.value.y+size/2-cameraZ)/tile)*tile}
+    if(tile>0&&this.positioned){const invT=this.invTileSize.value, halfS=size*0.5;cameraX+=Math.round((this.origin.value.x+halfS-cameraX)*invT)*tile;cameraZ+=Math.round((this.origin.value.y+halfS-cameraZ)*invT)*tile}
     const next=snappedOrigin(cameraX,cameraZ,this.cells,size)
-    this.shift.value.set(this.positioned?(next.x-this.origin.value.x)/size:0,this.positioned?(next.z-this.origin.value.y)/size:0)
+    const invS=this.invExtent.value
+    this.shift.value.set(this.positioned?(next.x-this.origin.value.x)*invS:0,this.positioned?(next.z-this.origin.value.y)*invS:0)
     this.origin.value.set(next.x,next.z);this.positioned=true;this.active.value=1
     this.accumulator+=Math.max(0,Math.min(.05,dt))
-    const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count/120
+    const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count*(1/120)
     const events=this.queue.drain()
     const activeEvents=Math.min(this.events.length,events.length)
     this.eventCount.value=activeEvents

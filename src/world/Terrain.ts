@@ -46,6 +46,8 @@ export interface TerrainVent {
 
 /** The top of the main volcano: where King of the Hill is fought. */
 export interface TerrainSummit {
+  /** Drivable shoulder where the preview switchbacks meet the overlook. */
+  landing?: { x: number; y: number; z: number }
   /** Centre of the caldera. */
   x: number
   z: number
@@ -167,6 +169,8 @@ export interface Terrain {
    * client. `size` is a rough emitter radius in metres. Replaced on regeneration.
    */
   vents?(): readonly TerrainVent[]
+  /** Seabed fissures with a rising water column above the mineral chimney. */
+  thermalVentSites?(): readonly {x:number; y:number; z:number; height:number}[]
   /** The main volcano's summit, identical on every client. Null if the world has none. */
   summit?(): TerrainSummit | null
   /**

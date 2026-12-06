@@ -31,7 +31,8 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
     if (columns.some(c => {
       const dx = terrain.wrapSize ? wrapDelta(c.x, x, terrain.wrapSize) : x - c.x
       const dz = terrain.wrapSize ? wrapDelta(c.z, z, terrain.wrapSize) : z - c.z
-      return Math.hypot(dx, dz) < radius + c.radius
+      const minR = radius + c.radius
+      return dx * dx + dz * dz < minR * minR
     })) return
     columns.push({ x, y, z, radius, hotSpring, height: localized ? 120 + 80 * random() : radius * (4 + random() * 2) })
   }
@@ -53,14 +54,20 @@ const smooth = (x: number): number => {
 
 export function addThermalWind(columns: readonly ThermalColumn[], size: number | undefined,
   p: Vec3Like, scale: number, out: Vec3Like): void {
-  for (const c of columns) {
-    const h = (p.y - c.y) / c.height
-    if (h <= 0 || h >= 1) continue
-    const dx = (size ? wrapDelta(c.x, p.x, size) : p.x - c.x) / c.radius
-    const dz = (size ? wrapDelta(c.z, p.z, size) : p.z - c.z) / c.radius
+  for (let i = 0; i < columns.length; i++) {
+    const c = columns[i]
+    const dy = p.y - c.y
+    if (dy <= 0 || dy >= c.height) continue
+    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
+    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
+    const r = c.radius
+    if (rawDx * rawDx + rawDz * rawDz >= r * r) continue
+    const invR = 1 / r
+    const dx = rawDx * invR
+    const dz = rawDz * invR
     const r2 = dx * dx + dz * dz
-    if (r2 >= 1) continue
-    const lift = scale * (c.hotSpring ? 1.65 : 1) * smooth(1 - r2) * smooth((p.y - c.y) / 10) * smooth((1 - h) * 3)
+    const h = dy / c.height
+    const lift = scale * (c.hotSpring ? 1.65 : 1) * smooth(1 - r2) * smooth(dy * 0.1) * smooth((1 - h) * 3)
     out.y += lift
     out.x -= dz * lift * 0.12
     out.z += dx * lift * 0.12

@@ -13,7 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { nearestImage } from '../../../shared/wrap'
-import { markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -246,6 +246,8 @@ export class Trees implements System {
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
+  private patchTopAngles: number[] = []
+  private patchTopAngleR = 0
   /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
   private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
@@ -254,6 +256,8 @@ export class Trees implements System {
 
   constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     this.group.name = 'trees'
+    applyCurve(this.material, 'instance')
+    applyCurve(this.glow, 'instance')
     scene.add(this.group)
     this.rebuild()
   }
@@ -410,6 +414,19 @@ export class Trees implements System {
     const invSize = 1 / size
     const drawDist = this.drawDistance
     const patches = this.patches
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const angles = this.patchTopAngles
+    if (curved && this.patchTopAngleR !== hR) {
+      this.patchTopAngleR = hR
+      angles.length = patches.length
+      for (let i = 0; i < patches.length; i++) {
+        const s = patches[i].boundingSphere!
+        const top = s.center.y + s.radius
+        angles[i] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+      }
+    }
     for (let i = 0; i < patches.length; i++) {
       const p = patches[i]
       const s = p.boundingSphere!
@@ -425,8 +442,17 @@ export class Trees implements System {
       const dx = cx - camX, dy = scy - camY, dz = cz - camZ
       const sr = s.radius
       const maxD = drawDist + sr
-      p.visible = dx * dx + dy * dy + dz * dz < maxD * maxD &&
-        !overHorizon(cx, cz, sr, scy + sr)
+      if (dx * dx + dy * dy + dz * dz >= maxD * maxD) {
+        p.visible = false
+        continue
+      }
+      if (curved) {
+        const hdx = cx - hx, hdz = cz - hz
+        const hDist = (eyeMargin + angles[i]) * hR + sr
+        p.visible = hdx * hdx + hdz * hdz <= hDist * hDist
+      } else {
+        p.visible = true
+      }
     }
   }
 
@@ -439,6 +465,8 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.patchTopAngles = []
+    this.patchTopAngleR = 0
     this.stemBuckets = []
     this.count = 0
   }

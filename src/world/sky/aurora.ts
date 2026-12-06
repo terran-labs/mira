@@ -1,3 +1,4 @@
+import { auroraNoise as unit } from './auroraNoise'
 /**
  * The aurora's three quiet treatments for cold-world nights, and when one is out.
  *
@@ -72,14 +73,6 @@ export function nightNumber(days: number): number {
   return Number.isFinite(days) ? Math.floor(days - 0.5) : 0
 }
 
-/** A number in 0..1 from two integers, the same on every device. */
-function unit(a: number, b: number): number {
-  let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b)) >>> 0
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0
-  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
-}
-
 /** Whether this night on this world has an aurora, at `chance` (0 never, 1 every night). */
 export function auroraTonight(seed: number, night: number, chance: number): boolean {
   if (!(chance > 0)) return false
@@ -103,7 +96,7 @@ export function auroraWeatherFade(moon: number, cloudCoverage: number): number {
 
 /** The heading (radians, atan2(z, x)) of a ground direction, or `fallback` where it has none. */
 export function auroraPoleHeading(x: number, z: number, fallback: number): number {
-  return Math.hypot(x, z) > 1e-3 ? Math.atan2(z, x) : Number.isFinite(fallback) ? fallback : -Math.PI / 2
+  return x * x + z * z > 1e-6 ? Math.atan2(z, x) : Number.isFinite(fallback) ? fallback : -Math.PI / 2
 }
 
 /** `from` turned the short way toward `to` by `share` (0..1) of the angle between them. */
@@ -161,7 +154,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     }).ElseIf((u.style as N).lessThan(2.5), () => {
       // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
       If(y.greaterThan(0.08), () => {
-        const p = direction.xz.div(y.add(0.2)).add(offset)
+        const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
         const q = p.mul(0.9)
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
@@ -187,7 +180,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y))).toVar() as N
       If(veil.greaterThan(0.001), () => {
         const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
-        const p = direction.xz.div(y.add(0.2)).add(offset)
+        const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
         const q = p.mul(0.45)
         const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01)))))
         const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))

@@ -3,16 +3,23 @@ export interface ScreenDisc { x: number; y: number; radius: number; depth?: numb
 export interface LabelPlace extends ScreenDisc { id: string; visible: boolean; depth: number }
 
 export function insideDisc(disc: ScreenDisc, x: number, y: number): boolean {
-  return Math.hypot(x - disc.x, y - disc.y) < disc.radius
+  const dx = x - disc.x, dy = y - disc.y
+  return disc.radius > 0 && dx * dx + dy * dy < disc.radius * disc.radius
 }
 
 /** How much of disc a is covered by disc b, 0 to 1. */
 export function covered(a: { x: number; y: number; radius: number }, b: { x: number; y: number; radius: number }): number {
-  const d = Math.hypot(a.x - b.x, a.y - b.y), r = a.radius, s = b.radius
-  if (r <= 0 || d >= r + s) return 0
-  if (d <= Math.abs(s - r)) return s >= r ? 1 : (s * s) / (r * r)
+  const r = a.radius, s = b.radius
+  if (r <= 0) return 0
+  const dx = a.x - b.x, dy = a.y - b.y
+  const d2 = dx * dx + dy * dy
+  const sum = r + s
+  if (d2 >= sum * sum) return 0
+  const diff = Math.abs(s - r)
+  if (d2 <= diff * diff) return s >= r ? 1 : (s * s) / (r * r)
+  const d = Math.sqrt(d2)
   // The lens where two circles cross, as a share of the first circle's area.
-  const lens = r * r * Math.acos((d * d + r * r - s * s) / (2 * d * r)) + s * s * Math.acos((d * d + s * s - r * r) / (2 * d * s))
+  const lens = r * r * Math.acos((d2 + r * r - s * s) / (2 * d * r)) + s * s * Math.acos((d2 + s * s - r * r) / (2 * d * s))
     - 0.5 * Math.sqrt((-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
   return lens / (Math.PI * r * r)
 }
@@ -29,7 +36,10 @@ export function captionHidden(place: LabelPlace, places: readonly LabelPlace[], 
 
 /** A planet wholly behind a nearer body has no visible disc for a caption to name. */
 function coversDisc(body: ScreenDisc, place: ScreenDisc): boolean {
-  return Math.hypot(body.x - place.x, body.y - place.y) + place.radius <= body.radius
+  const margin = body.radius - place.radius
+  if (margin < 0) return false
+  const dx = body.x - place.x, dy = body.y - place.y
+  return dx * dx + dy * dy <= margin * margin
 }
 
 /** A rectangle on screen, in CSS pixels. */
@@ -41,7 +51,10 @@ export const CAPTION_INSET = 6
 
 /** Only local placement adjustments can travel visibly beside a globe. */
 export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: number } | undefined, anchor: { x: number; y: number }, shortSide: number): boolean {
-  return returning || !drawn || Math.hypot(drawn.x - anchor.x, drawn.y - anchor.y) > Math.min(96, shortSide * .12)
+  if (returning || !drawn) return true
+  const dx = drawn.x - anchor.x, dy = drawn.y - anchor.y
+  const lim = Math.min(96, shortSide * .12)
+  return dx * dx + dy * dy > lim * lim
 }
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
@@ -73,9 +86,15 @@ function boxClearance(a: ScreenBox, b: ScreenBox): number {
 /** Signed distance from the printed caption box to the closest foreground limb. */
 export function captionClearance(box: ScreenBox, place: LabelPlace, places: readonly LabelPlace[], sun?: ScreenDisc): number {
   let gap = Infinity
-  for (const disc of sun ? [...places, sun] : places) {
-    if (disc.depth === undefined || disc.depth >= place.depth || ('visible' in disc && !disc.visible)) continue
-    gap = Math.min(gap, discClearance(box, disc))
+  for (let i = 0; i < places.length; i++) {
+    const disc = places[i]
+    if (!disc.visible || disc.depth >= place.depth) continue
+    const g = discClearance(box, disc)
+    if (g < gap) gap = g
+  }
+  if (sun && sun.depth !== undefined && sun.depth < place.depth) {
+    const g = discClearance(box, sun)
+    if (g < gap) gap = g
   }
   return gap
 }
@@ -83,7 +102,7 @@ export function captionClearance(box: ScreenBox, place: LabelPlace, places: read
 function discClearance(box: ScreenBox, disc: ScreenDisc): number {
   const dx = Math.max(box.left - disc.x, disc.x - box.right, 0)
   const dy = Math.max(box.top - disc.y, disc.y - box.bottom, 0)
-  return Math.hypot(dx, dy) - disc.radius
+  return Math.sqrt(dx * dx + dy * dy) - disc.radius
 }
 
 export interface CaptionSize { width: number; height: number }

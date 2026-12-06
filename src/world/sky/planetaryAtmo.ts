@@ -248,7 +248,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   const R = a.shape.radius, H = a.shape.height, top = R + H
   const hr = H * RAYLEIGH_SCALE_SHARE, hm = H * MIE_SCALE_SHARE
   const h0 = Math.max(altitude, ATMO_MIN_ALTITUDE), rc = R + h0
-  const mu = dir[1], s = Math.hypot(dir[0], dir[2])
+  const mu = dir[1], s = Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2])
   out.light[0] = out.light[1] = out.light[2] = 0
   out.through[0] = out.through[1] = out.through[2] = 1
   out.column = 0

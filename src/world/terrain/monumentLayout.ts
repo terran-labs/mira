@@ -336,13 +336,15 @@ export function monumentForceAt(
 ): boolean {
   const m = data.monument
   if (!m || !(strength > 0) || !Number.isFinite(clockSec)) return false
+  if (y < m.y - 1.5 || y > m.y + 16 * m.scale) return false
   const wx = nearestImage(x, m.x, data.size)
   const wz = nearestImage(z, m.z, data.size)
   const dx = wx - m.x
   const dz = wz - m.z
-  const dist = Math.hypot(dx, dz)
   const activeR = Math.max(4, m.radius * 0.65)
-  if (dist >= activeR || y < m.y - 1.5 || y > m.y + 16 * m.scale) return false
+  const distSq = dx * dx + dz * dz
+  if (distSq >= activeR * activeR) return false
+  const dist = Math.sqrt(distSq)
 
   const falloff = smoothstep(activeR, activeR * 0.25, dist)
   const vFalloff = smoothstep(m.y + 16 * m.scale, m.y + 2, y)
@@ -350,9 +352,10 @@ export function monumentForceAt(
   const pulse = 0.65 + 0.35 * Math.sin(phase)
   const lift = Math.min(9.5, (4.2 * pulse) * strength * falloff * vFalloff)
   const swirl = 1.6 * strength * falloff * vFalloff * Math.cos(phase * 0.5)
+  const invDist = 0.4 * swirl / Math.max(1, dist)
 
   out.y += lift
-  out.x += (-dz / Math.max(1, dist)) * swirl * 0.4
-  out.z += (dx / Math.max(1, dist)) * swirl * 0.4
+  out.x += -dz * invDist
+  out.z += dx * invDist
   return true
 }

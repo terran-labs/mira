@@ -1,3 +1,5 @@
+import { UnderwaterAmbience } from './UnderwaterAmbience'
+import { underwaterAmbience } from '../../shared/previewParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
 import { touchdownFall } from '../world/water/spraySim'
@@ -91,6 +93,7 @@ export class GameAudio implements System {
   private vehicleImpactCeiling?: { input: AudioNode; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
+  private ambience?: UnderwaterAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
@@ -332,6 +335,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.ambience?.dispose(); this.ambience = undefined
     for (const voice of [...this.materializing.values()]) voice.stop()
     for (const source of this.voices) source.stop()
     for(const stop of [...this.cueStops])stop()
@@ -502,7 +506,8 @@ export class GameAudio implements System {
           panner.positionX.value = point.x
           panner.positionY.value = point.y
           panner.positionZ.value = point.z
-          const distance = Math.hypot(point.x - listenerPosition.x, point.y - listenerPosition.y, point.z - listenerPosition.z)
+          const dx = point.x - listenerPosition.x, dy = point.y - listenerPosition.y, dz = point.z - listenerPosition.z
+          const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
           const tail = 1 - unit((distance - SPEECH_NEAR_DISTANCE) / (voiceRange.value - SPEECH_NEAR_DISTANCE))
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
           level *= tail * tail * (3 - 2 * tail)
@@ -538,7 +543,11 @@ export class GameAudio implements System {
     if (this.context?.state !== 'running' || this.cueStops.size >= 32) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
-      const near = position ? unit(1 - (Math.hypot(position.x - this.position.x, position.y - this.position.y, position.z - this.position.z) - 40) / 360) : 1
+      let near = 1
+      if (position) {
+        const dx = position.x - this.position.x, dy = position.y - this.position.y, dz = position.z - this.position.z
+        near = unit(1 - (Math.sqrt(dx * dx + dy * dy + dz * dz) - 40) * (1 / 360))
+      }
       this.score?.combat((sound === 'laserHit' ? 0.3 : 0.14) * near)
     }
     const output = this.output(position)
@@ -640,26 +649,29 @@ export class GameAudio implements System {
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
     const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
-    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, d = Math.hypot(dx, dy, dz)
-    const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, total = Math.hypot(rx, ry, rz)
+    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, total = Math.sqrt(rx * rx + ry * ry + rz * rz)
     const along = d > 1e-3 ? (rx * dx + ry * dy + rz * dz) / d : total
     // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
-    const at = d < 12 ? { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, z: (pa.z + pb.z) / 2 } : { x: pa.x, y: pa.y, z: pa.z }
+    const at = d < 12 ? { x: (pa.x + pb.x) * 0.5, y: (pa.y + pb.y) * 0.5, z: (pa.z + pb.z) * 0.5 } : { x: pa.x, y: pa.y, z: pa.z }
     return { along, slide: Math.sqrt(Math.max(0, total * total - along * along)), total, at }
   }
   private groundImpact(position: Position): ImpactKind {
     const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
     return IMPACT_SURFACE[surface]
   }
-  setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()}
+  setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
+    if (terrain !== this.terrain) { this.ambience?.dispose(); this.ambience = undefined }
+    this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
+  }
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
   /** The match as the score hears it: holding the hill is triumph, a contested hill is tension. */
   setMatch(match:MatchMood|null):void {this.match=match;this.score?.setMatch(match)}
   private readonly readVehiclePos = (v: Vehicle) => v.object.position
   private readonly readTerrainHeight = (x: number, z: number) => this.terrain!.heightAt(x, z)
   /** The other vehicles and the ground ahead, for the score. Removed vehicles are never read. */
-  private sense():void {
-    const now=this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
+  private sense(knownNow?: number):void {
+    const now=knownNow ?? this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
     if(this.enabled&&scoreConvoy.value){
       this.others.length=0
       for(const v of this.vehicleSource())if(v!==this.local&&alive(v)&&!this.others.includes(v))this.others.push(v)
@@ -733,9 +745,9 @@ export class GameAudio implements System {
     out.clearance=Math.max(0,p.y-ground)
     return out
   }
-  private vehicleEvents(v:Vehicle,knownAlive = false):void {
+  private vehicleEvents(v:Vehicle,knownAlive = false,knownNow?: number):void {
     if (!knownAlive && !alive(v)) return
-    const now=this.context?.currentTime??0,planing=(v.liquidState?.skipping??0)>0
+    const now=knownNow ?? this.context?.currentTime ?? 0,planing=(v.liquidState?.skipping??0)>0
     const p=v.object.position
     // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
     const rawKind=this.terrain?.liquidKindAt?.(p.x,p.z)??null
@@ -752,7 +764,7 @@ export class GameAudio implements System {
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
       // A tyred hull splashes at each tyre instead (wheelSplashes).
       else if(this.wheelSplashes(v,now)){/* heard at the tyres */}
-      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP&&v.body.linvel().y< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(v.body.linvel().y)/4,.25,1.2)})
+      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP){const vy=v.body.linvel().y;if(vy< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(vy)*0.25,.25,1.2)})}
     }
     // Coming out going up: water running off, quieter than the entry, more of a rush, louder the
     // faster and deeper. A Zorb's ball is what breaches, the loudest of them; it counts zorbed too.
@@ -807,17 +819,18 @@ export class GameAudio implements System {
     // A landing flag may clear before the next rendered frame on a slow device.
     if(!this.context || this.disposed || this.paused)return
     this.eventsTicked = true
+    const now = this.context.currentTime
     if(this.scrapes.size)this.sweepScrapes(!this.enabled)
     if(this.local){
       const v = this.local
       const localOk = alive(v)
       // Only local physics is authoritative. Remote interpolation can jump in velocity.
       if (localOk && this.enabled && !v.zorbed) {
-        if (v.landedThisStep) this.crashes.suppress(this.context.currentTime)
-        const lost = this.crashes.step(v.body.translation(), v.body.linvel(), this.context.currentTime)
+        if (v.landedThisStep) this.crashes.suppress(now)
+        const lost = this.crashes.step(v.body.translation(), v.body.linvel(), now)
         if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
       } else this.crashes.reset()
-      if (localOk) this.vehicleEvents(v, true)
+      if (localOk) this.vehicleEvents(v, true, now)
     }
     for (const [vehicle, voice] of this.remote) {
       if (!alive(vehicle)) {
@@ -827,22 +840,35 @@ export class GameAudio implements System {
         this.events.delete(vehicle)
         continue
       }
-      this.vehicleEvents(vehicle, true)
+      this.vehicleEvents(vehicle, true, now)
     }
   }
+  private readonly sortNearest = (a: Vehicle, b: Vehicle) =>
+    a.object.position.distanceToSquared(this.position) - b.object.position.distanceToSquared(this.position)
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed) return
     const runEvents = !this.eventsTicked
     this.eventsTicked = false
+    const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true)}
-    this.engine!.update(this.motion, this.enabled)
-    this.camera.getWorldPosition(this.position); this.camera.getWorldQuaternion(this.rotation)
-    this.forward.set(0, 0, -1).applyQuaternion(this.rotation); this.up.set(0, 1, 0).applyQuaternion(this.rotation)
-    if(this.context.currentTime>=this.nextSpatial){
-      this.nextSpatial=this.context.currentTime+.2
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now)}
+    this.engine!.update(this.motion, this.enabled, now)
+    // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
+    if (!this.camera.parent || this.camera.parent.type === 'Scene') {
+      this.position.copy(this.camera.position)
+      this.rotation.copy(this.camera.quaternion)
+    } else {
+      this.camera.getWorldPosition(this.position)
+      this.camera.getWorldQuaternion(this.rotation)
+    }
+    const q = this.rotation
+    const qx = q.x, qy = q.y, qz = q.z, qw = q.w
+    this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
+    if(now>=this.nextSpatial){
+      this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
       if(this.enabled){
         const seen=(this.nearestSeen??=new Set());seen.clear()
@@ -851,7 +877,7 @@ export class GameAudio implements System {
           seen.add(v)
           if(v.object.position.distanceToSquared(this.position)<350*350)nearest.push(v)
         }
-        if(nearest.length>1)nearest.sort((a,b)=>a.object.position.distanceToSquared(this.position)-b.object.position.distanceToSquared(this.position))
+        if(nearest.length>1)nearest.sort(this.sortNearest)
         if(nearest.length>4)nearest.length=4
       }
       for(const [v,voice] of this.remote)if(!nearest.includes(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
@@ -861,9 +887,9 @@ export class GameAudio implements System {
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
-    for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
     for(const [v,voice] of this.remote){
+      if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
       if(this.enabled){
         const p=v.object.position
         if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
@@ -871,26 +897,35 @@ export class GameAudio implements System {
           voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
         }
       }
-      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v,true)
+      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now)
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
-    this.world!.update(this.lavaNear,this.enabled,worldExtras)
-    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled)
+    this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
+    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now)
     const m=this.motion,submerged=this.submersion()
-    if(this.senseFrame++%10===0)this.sense()
-    const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled&&submerged<=0)
+    // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
+    const volume = underwaterAmbience.value * worldVolume.value
+    if (volume > 0 || this.ambience) {
+      const p = this.position
+      const kind = submerged > 0 && volume > 0 && (cameraMediumFor(this.camera)?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
+      const depth = kind === 'water' ? submerged : 0
+      if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
+      this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
+    }
+    if(this.senseFrame++%10===0)this.sense(now)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})
     heard.playing=this.enabled;heard.speed=m.speed;heard.throttle=m.throttle;heard.airborne=m.airborne
     heard.clearance=m.clearance??0;heard.altitude=m.altitude??0;heard.submerged=submerged
     heard.lava=this.lavaNear;heard.convoy=this.convoy;heard.relief=this.relief;heard.wind=submerged>0?0:wind
-    this.score?.update(heard)
+    this.score?.update(heard,now)
     const submergeDepth = this.score?.mood.depth ?? 0
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {
       this.lastSubmergeDepth = submergeDepth
-      applySubmerge(this.submerge!, submergeDepth, this.context.currentTime)
+      applySubmerge(this.submerge!, submergeDepth, now)
     }
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {

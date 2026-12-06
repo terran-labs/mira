@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, max, min, mix, mx_noise_float,
+  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mx_noise_float,
   normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -130,7 +130,8 @@ export class RoadField {
       for (let s = 0; s < segCount; s++) {
         const a = pts[s]
         const b = pts[(s + 1) % pts.length]
-        cumLen[s + 1] = cumLen[s] + Math.hypot(b.x - a.x, b.z - a.z)
+        const dx = b.x - a.x, dz = b.z - a.z
+        cumLen[s + 1] = cumLen[s] + Math.sqrt(dx * dx + dz * dz)
       }
       const totalLen = cumLen[segCount]
       const closedCycles = Math.max(1, Math.round(totalLen / ROAD_ALONG_PERIOD))
@@ -216,12 +217,25 @@ export class RoadField {
     const d = this.data
     const d32 = this.data32
     const best = this.bestD2
-    for (let iz = iz0; iz <= iz1; iz++) {
-      const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-      for (let ix = ix0; ix <= ix1; ix++) {
-        const slot = row + (ix & ROAD_TEX_MASK)
-        best[slot] = maxD2
-        d32[slot] = ROAD_CLEAR_U32
+    const spanX = ix1 - ix0 + 1
+    if (spanX >= ROAD_TEX_N) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
+        best.fill(maxD2, row, row + ROAD_TEX_N)
+        d32.fill(ROAD_CLEAR_U32, row, row + ROAD_TEX_N)
+      }
+    } else {
+      const sx = ix0 & ROAD_TEX_MASK
+      const firstLen = Math.min(spanX, ROAD_TEX_N - sx)
+      const secondLen = spanX - firstLen
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
+        best.fill(maxD2, row + sx, row + sx + firstLen)
+        d32.fill(ROAD_CLEAR_U32, row + sx, row + sx + firstLen)
+        if (secondLen > 0) {
+          best.fill(maxD2, row, row + secondLen)
+          d32.fill(ROAD_CLEAR_U32, row, row + secondLen)
+        }
       }
     }
     if (!this.slices.length) return
@@ -235,17 +249,20 @@ export class RoadField {
     const whx = (wx1 - wx0) * 0.5
     const whz = (wz1 - wz0) * 0.5
     const size = this.worldSize
+    const invSize = 1 / size
     const invCell = 1 / ROAD_TEX_CELL
     const invMaxDist255 = 255 / ROAD_FIELD_MAX_DIST
 
-    for (const slice of this.slices) {
-      const shiftX = size * Math.round((wcx - slice.cx) / size)
-      const shiftZ = size * Math.round((wcz - slice.cz) / size)
+    for (let li = 0; li < this.slices.length; li++) {
+      const slice = this.slices[li]
+      const shiftX = size * Math.round((wcx - slice.cx) * invSize)
+      const shiftZ = size * Math.round((wcz - slice.cz) * invSize)
       if (Math.abs(slice.cx + shiftX - wcx) > whx + slice.hx + ROAD_FIELD_MAX_DIST) continue
       if (Math.abs(slice.cz + shiftZ - wcz) > whz + slice.hz + ROAD_FIELD_MAX_DIST) continue
 
-      for (let si = 0; si < slice.segs.length; si++) {
-        const seg = slice.segs[si]
+      const segs = slice.segs
+      for (let si = 0; si < segs.length; si++) {
+        const seg = segs[si]
         const ax = seg.ax + shiftX
         const az = seg.az + shiftZ
         const segDx = seg.dx
@@ -262,21 +279,21 @@ export class RoadField {
         const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
         const segInvLen2 = seg.invLen2
-        const segLen = seg.len
-        const segAlong0 = seg.along0
-        const segPhaseScale = seg.phaseScale
+        const phase0 = seg.along0 * seg.phaseScale
+        const phaseLen = seg.len * seg.phaseScale
         const segTier = seg.tier
+        const pxStart = (tx0 + 0.5) * ROAD_TEX_CELL
+        const dxInvLen2 = segDx * segInvLen2
+        const tStep = ROAD_TEX_CELL * dxInvLen2
+        const tX0 = (pxStart - ax) * dxInvLen2
 
         for (let iz = tz0; iz <= tz1; iz++) {
-          const pz = (iz + 0.5) * ROAD_TEX_CELL
-          const pzAz = pz - az
-          const dzTerm = pzAz * segDz
+          const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
+          let tRaw = tX0 + pzAz * segDz * segInvLen2
+          let px = pxStart
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-          for (let ix = tx0; ix <= tx1; ix++) {
-            const px = (ix + 0.5) * ROAD_TEX_CELL
-            let t = ((px - ax) * segDx + dzTerm) * segInvLen2
-            if (t < 0) t = 0
-            else if (t > 1) t = 1
+          for (let ix = tx0; ix <= tx1; ix++, px += ROAD_TEX_CELL, tRaw += tStep) {
+            const t = tRaw < 0 ? 0 : tRaw > 1 ? 1 : tRaw
             const rx = ax + segDx * t - px
             const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
@@ -284,7 +301,7 @@ export class RoadField {
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
-            const theta = (segAlong0 + t * segLen) * segPhaseScale
+            const theta = phase0 + t * phaseLen
             const o = slot * 4
             d[o] = (dist * invMaxDist255 + 0.5) | 0
             d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
@@ -302,6 +319,8 @@ export class RoadField {
 }
 
 export interface TerrainMaterial {
+  readonly roadField: RoadField
+  readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
   setSummit(height: number): void
   setSea(level: number): void
@@ -333,14 +352,16 @@ export function groundTier(share: number): 0 | 1 | 2 {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type GroundNode = any
 
-export function createTerrainMaterial(): TerrainMaterial {
+export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
+  const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
   const sea = uniform(0)
   const lake = uniform(new THREE.Vector4(0, 0, 0, -1000))
   const p = positionWorld
-  const volcanic = attribute<'float'>('volcanic', 'float')
+  const volcanicMask = attribute<'float'>('volcanic', 'float')
+  const volcanic = clipmap?.volcanic ?? volcanicMask
 
-  const roadField = new RoadField()
+  const roadField = sharedRoadField ?? new RoadField()
   const roadTexActive = uniform(0)
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
@@ -553,13 +574,14 @@ export function createTerrainMaterial(): TerrainMaterial {
     return { col, cliff, mid, big, zone, snow, rockAmount }
   }
 
-  let base = ground(p, normalGeometry.y, volcanic)
+  let base = ground(p, surfaceNormal.y, volcanic)
   const { cliff, mid, big, zone, snow: snowAmount, rockAmount } = base
   const aboveSea = p.y.sub(sea)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let coverShade: ((at: any, col: any) => any) | null = null
 
-  const roadDistVtx = attribute<'float'>('road', 'float')
+  const roadAttr = attribute<'float'>('road', 'float')
+  const roadDistVtx = clipmap?.road ?? roadAttr
   const edge = ROAD_WIDTH / 2
   const roadFade = smoothstep(500, 280, camDist)
   const track = uniform(0)
@@ -707,7 +729,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const out = float(0).toVar()
     const s = snowAmount.toVar()
     If(s.greaterThan(0.001).and(sunDaylight.greaterThan(0.001)), () => {
-      const snowAway = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+      const snowAway = smoothstep(0.35, -0.18, surfaceNormal.dot(sunDir))
       out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
     })
     return out
@@ -814,8 +836,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       const d2 = toLake.dot(toLake)
       const maxR = lake.z.mul(2.6)
       If(d2.lessThan(maxR.mul(maxR)), () => {
-        const lakeDist = d2.sqrt()
-        const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake.div(lakeDist.max(0.001))).max(0)
+        const invLakeDist = inverseSqrt(max(d2, 1e-6))
+        const lakeDist = d2.mul(invLakeDist)
+        const facing = vec2(surfaceNormal.x, surfaceNormal.z).dot(toLake).mul(invLakeDist).max(0)
         const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
         const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
         out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))
@@ -955,7 +978,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief)
     const sx = positionView.dFdx()
     const sy = positionView.dFdy()
-    const n = normalView
+    const n = clipmap?.viewNormal ?? normalView
     const out = n.toVar()
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
@@ -988,7 +1011,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
     } else {
-      base = ground(p, normalGeometry.y, volcanic)
+      base = ground(p, surfaceNormal.y, volcanic)
       material.colorNode = buildColour()
       material.roughnessNode = buildRoughness()
       material.normalNode = buildNormal(rich)
@@ -996,7 +1019,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     }
     material.needsUpdate = true
   }
-  params.onChange((id) => {
+  const stopMaterialSettings = params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; return }
@@ -1013,6 +1036,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const on = d > 0 || r > 0 || m > 0 || a > 0
     if (on !== rich) { rich = on; rebuild() }
   }
+  if (clipmap) material.positionNode = clipmap.position
   material.name = 'terrain'
   applyCurve(material)
 
@@ -1023,7 +1047,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     track.value = t > 0 ? 1 : 0
     wear.value = t
   }
-  params.onChange((id) => { if (id === terrainRoadStyle.def.id) applyRoadStyle() })
+  const stopRoadStyle = params.onChange((id) => { if (id === terrainRoadStyle.def.id) applyRoadStyle() })
 
   const ROAD_PROFILES: readonly [number, number, number, number][] = [
     [0.15, 0.45, 0.04, 0.55], // 0 Volcanic: compacted ash/basalt grit
@@ -1038,7 +1062,8 @@ export function createTerrainMaterial(): TerrainMaterial {
   ]
 
   return {
-    material,
+    material, roadField,
+    get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)
     },
@@ -1070,9 +1095,9 @@ export function createTerrainMaterial(): TerrainMaterial {
         if (i < count) padUniforms[i].value.set(spawns[i].x, spawns[i].z)
         else padUniforms[i].value.set(1e6, 1e6)
       }
-      roadField.setRoads(roads, worldSize)
+      if (!sharedRoadField) roadField.setRoads(roads, worldSize)
       roadTexActive.value = roads.length > 0 ? 1 : 0
-      if (count > 0) roadField.update(spawns[0].x, spawns[0].z)
+      if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
     },
     updateRoadCamera(camX, camZ) {
       if (roadTexActive.value > 0) roadField.update(camX, camZ)
@@ -1118,7 +1143,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       sunDaylight.value = daylight
     },
     dispose() {
-      roadField.dispose()
+      stopMaterialSettings()
+      stopRoadStyle()
+      if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },
   }

@@ -5,6 +5,16 @@ import { computeHillZone } from '../../src/modes/hill'
 const spawn = (x: number, z: number) => () => ({ position: { x, z } })
 
 describe('computeHillZone', () => {
+  it('counts a buggy on the switchback landing when the summit has an open ridge road', () => {
+    const landing = { x: 125, y: 180, z: -36 }
+    const zone = computeHillZone({
+      heightAt: () => 0, spawnPoint: spawn(0, 0),
+      summit: () => ({ x: 0, z: 0, rimRadius: 45, rimHeight: 180, lake: null, landing }),
+    })
+    expect(inZone(zone, [landing.x, landing.y, landing.z])).toBe(true)
+    expect(inZone(zone, [45, 180, 0])).toBe(false)
+  })
+
   it('makes a ring around the rim road, clear of the lava lake', () => {
     const zone = computeHillZone({
       heightAt: () => 0,

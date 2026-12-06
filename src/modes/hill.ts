@@ -15,6 +15,7 @@ export interface HillTerrain {
     z: number
     rimRadius: number
     rimHeight: number
+    landing?: { x: number; y: number; z: number }
     lake: { radius: number; surface: number } | null
   } | null
 }
@@ -29,6 +30,10 @@ const HEADROOM = 25
 export function computeHillZone(t: HillTerrain, scale = 1): HillZone {
   const half = HALF_WIDTH * scale
   const s = t.summit?.() ?? null
+  if (s?.landing) {
+    const { x, y, z } = s.landing
+    return finish({ x, z, inner: 0, outer: half, yMin: y - BELOW, yMax: y + HEADROOM })
+  }
   if (s && s.rimRadius > 0) {
     // Never reach into the lava: standing in it is how you lose.
     const inner = Math.max(s.lake ? s.lake.radius + 2 : 0, s.rimRadius - half)

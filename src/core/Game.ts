@@ -73,7 +73,7 @@ export interface System {
   drawCoveredMinimal?(draw: () => void): void
   /** Attach retained player models for the existing Medium to Low preview draw. */
   drawReliefEffects?(level: number, draw: () => void): void
-  drawReliefFleet?(minimal: boolean, draw: () => void): void
+  drawReliefFleet?(allLooks: boolean, draw: () => void): void
   /** After a climb outside play: draw every distance look of the parked bot models, unseen, around `draw`. */
   drawClimbFleet?(draw: () => void): void
   /**
@@ -87,6 +87,7 @@ export interface System {
 }
 
 const MAX_STEPS_PER_FRAME = 5
+const INV_FIXED_DT = 1 / FIXED_DT
 /**
  * A manual quality change behind its veil (Game.prepareManualQuality): past the soft point the veil
  * says it is still preparing and keeps waiting; at the hard bound the new level is given up.
@@ -523,7 +524,7 @@ export class Game {
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
     const frameMs = now - this.last
     this.lastFrameMs = frameMs
-    const frameDt = Math.min(0.25, frameMs / 1000)
+    const frameDt = Math.min(0.25, frameMs * 0.001)
     this.last = now
 
     this.input.poll()
@@ -551,9 +552,10 @@ export class Game {
     // Drop time we could not simulate, so a slow frame does not cause a spiral.
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0
 
-    this.performance.physicsMs = performance.now() - physicsStart
-    const alpha = this.accumulator / FIXED_DT
-    const updateStart = performance.now()
+    const afterPhysics = performance.now()
+    this.performance.physicsMs = afterPhysics - physicsStart
+    const alpha = this.accumulator * INV_FIXED_DT
+    const updateStart = afterPhysics
     if (profile) profile.run(this.systems, 'update', frameDt, alpha)
     else for (const s of this.systems) s.update?.(frameDt, alpha)
     const renderStart = performance.now()
@@ -1234,7 +1236,32 @@ export class Game {
     }
     const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
+    const bots = this.systems.find(system => system.drawReliefFleet)
+    const effects = this.systems.find(system => system.drawReliefEffects)
+    const drawFleet = (level: number, allLooks: boolean, submit: () => void) => {
+      if (!bots?.drawReliefFleet) return submit()
+      let firstPose = true
+      bots.drawReliefFleet(allLooks, () => {
+        if (firstPose && effects?.drawReliefEffects) {
+          firstPose = false
+          effects.drawReliefEffects(level, submit)
+        } else submit()
+      })
+    }
     const sweep = async () => {
+      const chain = this.postChain
+      const governor = this.quality?.governor
+      let reduced: AdjacentRenderPreset | undefined
+      if (chain?.warmCovered && governor?.auto) {
+        // The first draw binds the scene and camera before the chain can identify either preset.
+        draw(undefined, 'settled')
+        const full = this.quality.renderPreset(governor.level, true)
+        const shed = this.quality.renderPreset(governor.level, true, true)
+        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
+          reduced = shed
+          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
+        }
+      }
       if (discover) {
         // Share actual materials across the draws. A single scenery group can contain most
         // of the cold shaders. Layer masks leave child lights and transforms intact.
@@ -1269,21 +1296,16 @@ export class Game {
           console.warn('Covered system warm-up failed', systemName(system), error)
         }
       }
+      // The full and reduced passes can use different sample counts. Now that the parked models
+      // exist, draw their actual poses into the reduced target before any bot arrives.
+      if (reduced && bots && chain?.warmCovered) {
+        const level = reduced.level
+        await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => draw(undefined, 'quality')) }, reduced)
+      }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
-      const chain = this.postChain
-      const governor = this.quality?.governor
-      if (!chain?.warmCovered || !governor?.auto) return
+      if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
       const entryLevel = governor.level
-      if (governor.levelPinned) {
-        // Pinning the level still lets the governor shed post effects within it.
-        const full = this.quality.renderPreset(entryLevel, true)
-        const shed = this.quality.renderPreset(entryLevel, true, true)
-        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
-        }
-        return
-      }
       // Cinematic and Ultra change cascade counts, and a severely throttled device (thermal
       // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
       const severeThermal = (thermalStatus() ?? 0) >= 3
@@ -1300,19 +1322,9 @@ export class Game {
         const fleet = existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
           ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
         let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
-        const bots = entryLevel <= 3 && this.systems.find(system => system.drawReliefFleet)
-        if (bots && bots.drawReliefFleet) {
+        if (entryLevel <= 3) {
           const playerDraw = submit
-          const effects = this.systems.find(system => system.drawReliefEffects)
-          submit = () => {
-            let firstPose = true
-            bots.drawReliefFleet!(level === 0 && this.backend === 'webgpu', () => {
-              if (firstPose && effects?.drawReliefEffects) {
-                firstPose = false
-                effects.drawReliefEffects(Number(preset.value('gfx.level')), playerDraw)
-              } else playerDraw()
-            })
-          }
+          submit = () => drawFleet(Number(preset.value('gfx.level')), level === 0 && this.backend === 'webgpu', playerDraw)
         }
         if (level === 0) {
           for (const system of this.systems) {

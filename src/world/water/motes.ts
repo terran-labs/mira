@@ -10,8 +10,11 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
+import { planktonWake } from '../../../shared/previewParams'
+import { samplePlanktonSources, type PlanktonSource } from '../../vehicles/effects'
+import type { Game } from '../../core/Game'
 
 /** Edge of the box of motes round the camera, metres. */
 const BOX = 14
@@ -30,6 +33,11 @@ export class Motes {
   private readonly tint = uniform(new T.Color(0.6, 0.85, 0.9))
   /** The liquid's surface at the lens while the view is split by it (else far above): motes stay under it. */
   private readonly surface = uniform(1e9)
+  private readonly plankton = uniform(0)
+  private readonly sources: PlanktonSource[] = Array.from({ length: 2 }, () => ({
+    hull: new T.Vector3(), velocity: new T.Vector4(0,0,0,0), axis: new T.Vector4(0,0,-1,.8),
+    lamps: [new T.Vector4(0,0,0,0), new T.Vector4(0,0,0,0)],
+  }))
   private warmed = false
 
   constructor(private readonly scene: T.Scene) {
@@ -53,8 +61,34 @@ export class Motes {
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     material.fog = false
     const at = cameraPosition.add(local).add(curl)
-    material.positionNode = at
-    const size = mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava)
+    const sources = this.sources.map(({hull, velocity, axis, lamps}) => ({
+      hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
+    }))
+    const displaced = Fn(() => {
+      const out = at.toVar()
+      If(this.plankton.greaterThan(0), () => {
+        for (const source of sources) {
+          const flow = source.velocity.xyz
+          const delta = at.sub(source.hull)
+          const along = delta.dot(flow).clamp(-5, 0)
+          const radial = delta.sub(flow.mul(along))
+          const radius = radial.length()
+          const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
+          out.addAssign(radial.add(flow.cross(radial).mul(.32)).div(radius.max(.4)).mul(force))
+        }
+      })
+      return out
+    })()
+    material.positionNode = displaced
+    // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
+    // Collapse motes above the liquid surface or at zero alpha to zero area in the vertex shader
+    // so they rasterize zero fragments.
+    const localLen = local.length()
+    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
+    const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
+    const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface)))
+    const moteAlphaVert = edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
+    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0))
     material.scaleNode = vec2(size, size)
     const pUv = uv().sub(0.5)
     const disc = Fn(() => {
@@ -65,14 +99,23 @@ export class Motes {
       })
       return out
     })()
-    // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
     // Pack per-instance colour and opacity factors into vertex varyings so fragments only evaluate the radial disc.
-    const localLen = local.length()
-    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
-    const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
-    material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava).toVarying('vMoteCol')
-    const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, at.y.sub(this.surface)))
-    const moteAlpha = edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)).toVarying('vMoteAlpha')
+    material.colorNode = Fn(() => {
+      const col = mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava).toVar()
+      If(this.plankton.greaterThan(0), () => {
+        const flare = float(0).toVar()
+        for (const source of sources) for (const lamp of source.lamps) {
+          const ray = displaced.sub(lamp.xyz)
+          const distance = ray.length()
+          const angle = ray.dot(source.axis.xyz).div(distance.max(.001))
+          const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
+          flare.assign(flare.max(cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance)))))
+        }
+        col.assign(mix(vec3(.25,.71,.69), vec3(6,4.5,2.7), flare.sqrt()))
+      })
+      return col
+    })().toVarying('vMoteCol')
+    const moteAlpha = moteAlphaVert.toVarying('vMoteAlpha')
     material.opacityNode = disc.mul(moteAlpha)
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
@@ -97,6 +140,11 @@ export class Motes {
     this.lava.value = kind === 'lava' ? 1 : 0
     // Lift the water's colour toward white: silt catches the light.
     this.tint.value.copy(tint).lerp(WHITE, 0.5)
+  }
+
+  updatePlankton(game: Game, wet: boolean) {
+    this.plankton.value = wet && this.count > 0 ? planktonWake.value : 0
+    if (this.plankton.value) samplePlanktonSources(game, this.sources)
   }
 
   get count(): number { return this.mesh.geometry.instanceCount }

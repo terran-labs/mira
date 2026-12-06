@@ -231,7 +231,7 @@ export class LandmarkVoice {
    * Once per rendered frame with the shared landmark state, the listener's world position and
    * its rotation, and whether the game is in play (false in the lobby).
    */
-  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean): LandmarkMix {
+  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number): LandmarkMix {
     if (this.disposed) return this.last
     if (s.active && (!this.chordInit || s.kind !== this.chordKind || s.seed !== this.chordSeed)) {
       // A first chord is set while silent; a later one glides, under a gain that is falling anyway.
@@ -243,18 +243,19 @@ export class LandmarkVoice {
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
-    const now = this.context.currentTime
+    const now = knownNow ?? this.context.currentTime
     const visit = sanctuaryVisit
-    const strike = Boolean(enabled && monumentPhenomena.value && visit.effect === 3 && visit.elapsed < 0.5)
+    const phenomena = monumentPhenomena.value
+    const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
       scheduleSanctuaryThunder(this.thunder.gain, now)
     }
     this.striking = strike
-    if (monumentPhenomena.value && visit.charge > 0) {
+    if (phenomena && visit.charge > 0) {
       mix.cutoff *= 1 + visit.charge
       mix.shimmer *= 1 + visit.charge
     }
-    if (monumentPhenomena.value && visit.effect === 5) {
+    if (phenomena && visit.effect === 5) {
       mix.gain *= 1 + visit.strength
       mix.shimmer *= 1 + 3 * visit.strength
     }

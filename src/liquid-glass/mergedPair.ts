@@ -40,7 +40,8 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       // The smooth minimum is an implicit field. Convert its value to
       // contour-normal points before antialiasing or drawing a hairline.
       const slope = max(length(gradient), .012)
-      const contourDistance = distance.div(slope)
+      const invSlope = float(1).div(slope)
+      const contourDistance = distance.mul(invSlope)
       const coverage = clamp(float(.5).sub(contourDistance.mul(ratio)), 0, 1)
       const bg = result.rgb.toVar()
       // Skip exterior hairline/halo shading (including slope^1.7) on fully covered interior pixels.
@@ -55,10 +56,10 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
         const hairWidth = float(.5).add(float(1).sub(slope).mul(.75))
         const hair = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1)
           .mul(slope.pow(1.7))
-        const gyOverSlope = gradient.y.div(slope)
+        const gyOverSlope = gradient.y.mul(invSlope)
         const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
-        const halo = max(gradient.y.add(.2).div(1.2), 0).mul(.014)
-          .mul(clamp(float(1).sub(exterior.div(14)), 0, 1))
+        const halo = max(gradient.y.add(.2).mul(1 / 1.2), 0).mul(.014)
+          .mul(clamp(float(1).sub(exterior.mul(1 / 14)), 0, 1))
         bg.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))))
       })
       If(coverage.greaterThan(0), () => {
@@ -67,7 +68,7 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
         // the neck. Keep the direction of the single surface gradient;
         // attenuate the optical offset independently of the rim and tint.
         const midpoint = circle.x.add(separation.sign().mul(circle.w.add(gap.mul(.5))))
-        const offset = point.x.sub(midpoint).div(14)
+        const offset = point.x.sub(midpoint).mul(1 / 14)
         const squared = offset.mul(offset)
         const neck = squared.mul(squared).negate().exp().mul(strength ?? 1)
         const reach = radius.mul(mix(1.4, .767, fraction))

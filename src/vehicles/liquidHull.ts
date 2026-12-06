@@ -185,10 +185,14 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   up.set(0, 1, 0).applyQuaternion(q)
   side.set(1, 0, 0).applyQuaternion(q)
   const c = body.localCom(); com.set(c.x, 0, c.z)
-  const m = body.mass(), g = -world.gravity.y, share = m / 4
+  const m = body.mass(), g = -world.gravity.y, share = m * 0.25
   const lin = body.linvel()
   let angVel: { x: number; y: number; z: number } | null = null
   let wCom: { x: number; y: number; z: number } | null = null
+  let ryPos = 0
+  let netFx = 0, netFy = 0, netFz = 0
+  let netTx = 0, netTy = 0, netTz = 0
+  let hasForce = false
   const forward = lin.x * fwd.x + lin.y * fwd.y + lin.z * fwd.z
   // Lag time constant for buoyancy: a slower answer is a livelier porpoise.
   const lag = 1 - Math.exp(-dt / (HULL_TUNING.lagBase + HULL_TUNING.lagScale * p.porpoise))
@@ -206,7 +210,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // Thrust fades to nothing as the hull reaches the paddles' own speed through the liquid.
   const slip = THREE.MathUtils.clamp(throttle - forward / Math.max(1, p.paddleSpeed), -1, 1)
   // Bow dynamic lift: planing in water, the nose riding up on thick lava.
-  const plane = THREE.MathUtils.clamp((forward / p.planing) ** 2, 0, 1) * Math.sign(forward)
+  const fwdRatio = forward / p.planing
+  const plane = THREE.MathUtils.clamp(fwdRatio * fwdRatio, 0, 1) * Math.sign(forward)
   // Lift from effort: paddling, or still moving fast, holds the hull up; stopped, it sinks.
   // Only at the surface: once wholly under, paddles and speed no longer lift it, so it drives
   // along the bed (open wings float it up).
@@ -214,10 +219,10 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const needsCoasting = p.sink !== undefined && effort < 1 && (p.coast ?? 0) > 0
   if (p.sink !== undefined) {
     const ls = Math.max(0.5, p.liftSpeed ?? 3)
-    const moving = THREE.MathUtils.smoothstep(Math.hypot(lin.x, lin.z), 0.4 * ls, ls)
+    const moving = THREE.MathUtils.smoothstep(Math.sqrt(lin.x * lin.x + lin.z * lin.z), 0.4 * ls, ls)
     const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
-    s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt / 0.3))
+    s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
   }
@@ -227,7 +232,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const hx = HULL.x + Math.max(0, wheel.x - STANDARD_WHEEL.x), hz = HULL.z + Math.max(0, wheel.z - STANDARD_WHEEL.z)
   const extra = Math.max(0, wheel.radius - STANDARD_WHEEL.radius)
   const colBottom = HULL.bottom - 1.2 * extra, colHeight = HULL.height + 1.2 * extra
-  const reach = Math.sqrt(Math.max(0.5, wheel.radius / STANDARD_WHEEL.radius))
+  const reach = Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
   const steer = THREE.MathUtils.clamp(input.steer ?? 0, -1, 1)
   const angle = STEER.angle * p.steer * steer
   const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)
@@ -247,6 +252,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const paddleBobFactor = churn > 0 ? (p.paddleLift ?? 0) * g * share * churn * bulk * (1 + (p.paddleBob ?? 0) * Math.sin(2 * s.phase)) : 0
   const upColX = up.x * colBottom, upColY = up.y * colBottom, upColZ = up.z * colBottom
   const upColHeight = up.y * colHeight
+  const invColSpan = 1 / Math.max(0.2, Math.abs(upColHeight))
   let total = 0
   for (let i = 0; i < 4; i++) {
     const sx = i & 1 ? 1 : -1, front = i < 2
@@ -261,20 +267,20 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     // Column extent: bottom corner to the body's top along the current up.
     const top = bottom + upColHeight
     const lo = bottom < top ? bottom : top, hi = bottom > top ? bottom : top
-    const sub = kind === liquid && Number.isFinite(surface) ? THREE.MathUtils.clamp((surface - lo) / Math.max(0.2, hi - lo), 0, 1) : 0
+    const sub = kind === liquid && Number.isFinite(surface) ? THREE.MathUtils.clamp((surface - lo) * invColSpan, 0, 1) : 0
     s.wet[i] += (sub - s.wet[i]) * lag
     if (sub <= 0 && s.wet[i] < 0.01) { s.wet[i] = 0; continue }
     total += sub
     // Force at the column's centre of buoyancy, half way up its wet part.
     const cx = bx, cy = lo + Math.min(sub, 1) * (hi - lo) * 0.5, cz = bz
-    if (!angVel) { angVel = body.angvel(); wCom = body.worldCom() }
+    if (!angVel) { angVel = body.angvel(); wCom = body.worldCom(); ryPos = pos.y - wCom.y }
     const rx = cx - wCom!.x, ry = cy - wCom!.y, rz = cz - wCom!.z
     const vpx = lin.x + (angVel.y * rz - angVel.z * ry)
     const vpy = lin.y + (angVel.z * rx - angVel.x * rz)
     const vpz = lin.z + (angVel.x * ry - angVel.y * rx)
     flow.x = 0; flow.z = 0
     terrain.liquidFlowAt?.(cx, cz, flow)
-    const vx = vpx - flow.x, vz = vpz - flow.z, vh = Math.hypot(vx, vz)
+    const vx = vpx - flow.x, vz = vpz - flow.z, vh = Math.sqrt(vx * vx + vz * vz)
     // Planing wets less hull, but only under power: coasting, the bow ploughs in.
     const drag = Math.min(maxDrag, p.thickness * (p.linear + p.quadratic * vh) * sub * skim * bulk)
     // Lazily query bed height for coasting drag only once at least one corner is wet.
@@ -288,11 +294,11 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
       }
     }
     // Coasting drag acts low on the hull, so letting go pitches the nose down into it.
-    const plough = Math.min(maxDrag - drag, coasting * (1 + vh / 16) * Math.min(1, sub * 2) * ploughScale)
+    const plough = Math.min(maxDrag - drag, coasting * (1 + vh * 0.0625) * Math.min(1, sub * 2) * ploughScale)
     // Wholly under, a column falls or rises through the liquid with `sunkHeave` instead of the
     // surface's `heave`; the two blend over the last tenth of its height.
     const under = p.sunkHeave === undefined ? 0 : THREE.MathUtils.smoothstep(sub, 0.9, 1)
-    const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) / 0.1) * bulk)
+    const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) * 10) * bulk)
     f.x = -vx * drag * share
     f.z = -vz * drag * share
     const rise = terrain.liquidVerticalSpeedAt?.(cx, cz) ?? 0
@@ -339,27 +345,42 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
       f.y += p.porpoise * HULL_TUNING.pitchLift * g * share * (p.paddleLift ? churn : effort) * bulk * surge * (front ? 1 : -1) * Math.min(1, sub * 2)
     }
     // Buoyancy and paddling act at the column; drag at the body's own height, so a hard stop
-    // slows the hull without tipping it end over end.
-    forceScratch.x = 0; forceScratch.y = f.y; forceScratch.z = 0
-    ptScratch.x = cx; ptScratch.y = cy; ptScratch.z = cz
-    body.addForceAtPoint(forceScratch, ptScratch, true)
-    forceScratch.x = f.x; forceScratch.y = 0; forceScratch.z = f.z
-    ptScratch.y = pos.y
-    body.addForceAtPoint(forceScratch, ptScratch, true)
+    // slows the hull without tipping it end over end. Accumulate net force and torque about
+    // worldCom into one addForce + one addTorque instead of 8-12 per-corner WASM FFI calls.
+    hasForce = true
+    netFx += f.x; netFy += f.y; netFz += f.z
+    // (rx, ry, rz) x (0, f.y, 0) + (rx, ryPos, rz) x (f.x, 0, f.z)
+    netTx += ryPos * f.z - rz * f.y
+    netTy += rz * f.x - rx * f.z
+    netTz += rx * f.y - ryPos * f.x
     if (plough > 0) {
       // Water piles over the bow as it digs in: the nose goes down, and the hull ploughs.
       const dig = front ? -HULL_TUNING.plough * plough * Math.min(vh, 8) * share : 0
-      forceScratch.x = -vx * plough * share; forceScratch.y = dig; forceScratch.z = -vz * plough * share
-      ptScratch.y = cy
-      body.addForceAtPoint(forceScratch, ptScratch, true)
+      const px = -vx * plough * share, pz = -vz * plough * share
+      netFx += px; netFy += dig; netFz += pz
+      // (rx, ry, rz) x (px, dig, pz)
+      netTx += ry * pz - rz * dig
+      netTy += rz * px - rx * pz
+      netTz += rx * dig - ry * px
     }
   }
-  s.mean = total / 4
-  if (total <= 0) { s.axle = 0; return 0 }
+  const mean = total * 0.25
+  s.mean = mean
+  if (hasForce) {
+    forceScratch.x = netFx; forceScratch.y = netFy; forceScratch.z = netFz
+    body.addForce(forceScratch, true)
+  }
+  if (total <= 0) {
+    s.axle = 0
+    if (hasForce && (netTx !== 0 || netTy !== 0 || netTz !== 0)) {
+      torqueScratch.x = netTx; torqueScratch.y = netTy; torqueScratch.z = netTz
+      body.addTorque(torqueScratch, true)
+    }
+    return 0
+  }
   // Report the drier axle's wetness: once either pair of wheels is on the bank, it may climb.
-  s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) / 2
+  s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) * 0.5
   // Righting: a buoyant hull floats right way up. Weak, so it rocks; enough to undo a flip.
-  const mean = total / 4
   torque.copy(up).cross(worldUp).multiplyScalar(m * 6 * mean * (up.y < 0.3 ? 3 : 1))
   // Capsized: the buggy's weight sits low in its chassis, so upside down its centre of mass
   // rides above the hull's centre of buoyancy and the liquid rolls it back over, harder the
@@ -373,9 +394,9 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     torque.addScaledVector(roll, buoyancy * m * g * mean * CAPSIZE.arm)
   }
   const w = angVel ?? body.angvel()
-  torqueScratch.x = torque.x - w.x * m * 1.2 * mean
-  torqueScratch.y = -w.y * m * 0.3 * mean * Math.min(2, p.thickness)
-  torqueScratch.z = torque.z - w.z * m * 1.2 * mean
+  torqueScratch.x = netTx + torque.x - w.x * m * 1.2 * mean
+  torqueScratch.y = netTy - w.y * m * 0.3 * mean * Math.min(2, p.thickness)
+  torqueScratch.z = netTz + torque.z - w.z * m * 1.2 * mean
   body.addTorque(torqueScratch, true)
   return s.axle
 }
@@ -411,7 +432,7 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
   q.set(r.x, r.y, r.z, r.w)
   normal.set(0, 1, 0).applyQuaternion(q)
   fwd.set(0, 0, -1).applyQuaternion(q)
-  const m = body.mass(), g = -world.gravity.y
+  const m = body.mass(), g = -world.gravity.y, halfM = m * 0.5, invDt = 1 / dt
   let wet = 0
   for (let k = 0; k < 2; k++) {
     const side = k ? 1 : -1
@@ -422,22 +443,23 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     const surface = terrain.liquidHeightAt?.(wingPoint.x, wingPoint.z) ?? -Infinity
     if (!Number.isFinite(surface)) continue
     // The plate is thin: it goes from dry to wholly wet over a hand's breadth of depth.
-    const x = THREE.MathUtils.clamp((surface - wingPoint.y + 0.15) / 0.3, 0, 1)
+    const x = THREE.MathUtils.clamp((surface - wingPoint.y + 0.15) * (1 / 0.3), 0, 1)
     const sub = x * x * (3 - 2 * x)
     if (sub <= 0) continue
-    wet += sub / 2
+    wet += sub * 0.5
     flow.x = 0; flow.z = 0
     terrain.liquidFlowAt?.(wingPoint.x, wingPoint.z, flow)
     const rise = terrain.liquidVerticalSpeedAt?.(wingPoint.x, wingPoint.z) ?? 0
     const v = body.velocityAtPoint(wingPoint)
     const vx = v.x - flow.x, vy = v.y - (Number.isFinite(rise) ? rise : 0), vz = v.z - flow.z
-    const speed = Math.hypot(vx, vy, vz)
+    const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
     // Pilot: pitch tilts both plates, roll tilts them oppositely, as flaps do.
     const tilt = THREE.MathUtils.clamp(-input.y * 0.35 + side * input.x * 0.35, -0.6, 0.6)
     // The effective plate normal, turned about the wing's span by the flap.
     const nx = normal.x + fwd.x * tilt, ny = normal.y + fwd.y * tilt, nz = normal.z + fwd.z * tilt
-    const nl = Math.hypot(nx, ny, nz)
-    const vn = (vx * nx + vy * ny + vz * nz) / nl
+    const invNl = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    const unx = nx * invNl, uny = ny * invNl, unz = nz * invNl
+    const vn = vx * unx + vy * uny + vz * unz
     // Vortices shed off alternate edges as the plate moves (a Strouhal number of about 0.2), so
     // the push wavers and its centre wanders fore and aft: the flutter of a falling leaf. Each
     // wing sheds on its own phase, set by how it has moved, so no two rises are the same.
@@ -445,18 +467,21 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     const waver = Math.sin(s.shed[k])
     // Normal pressure: quadratic in the speed, plus a little linear so a slow drift still feels it.
     // Never more than the wing tip's share of the body can take in one step without reversing.
-    const c = Math.min(p.authority * p.density * sub * m * 0.5 * (WING.plate * speed + 0.6), WING.cap * m / dt)
+    const padHalfM = p.authority * p.density * sub * halfM
+    const c = Math.min(padHalfM * (WING.plate * speed + 0.6), WING.cap * m * invDt)
     const push = -c * vn * (1 + WING.shed * waver)
     // Skin friction along the plate, small.
-    const skin = -Math.min(p.authority * p.density * sub * m * 0.5 * 0.04 * speed, 0.02 * m / dt)
+    const skin = -Math.min(padHalfM * 0.04 * speed, 0.02 * m * invDt)
     // Centre of pressure: forward of the middle when the flow runs along the plate (edge on),
     // back to the middle as it meets it square.
-    const along = speed > 0.05 ? Math.sqrt(Math.max(0, 1 - (vn / speed) ** 2)) : 0
+    const vnRatio = speed > 0.05 ? vn / speed : 0
+    const along = speed > 0.05 ? Math.sqrt(Math.max(0, 1 - vnRatio * vnRatio)) : 0
     cp.copy(fwd).multiplyScalar(WING.chord * (0.3 * along + 0.25 * Math.sin(s.shed[k] + 1))).add(wingPoint)
-    const buoy = p.buoyancy * m * g * 0.5 * sub
-    forceScratch.x = (nx / nl) * push + (vx - vn * nx / nl) * skin
-    forceScratch.y = (ny / nl) * push + (vy - vn * ny / nl) * skin + buoy
-    forceScratch.z = (nz / nl) * push + (vz - vn * nz / nl) * skin
+    const buoy = p.buoyancy * halfM * g * sub
+    const pushMinusVnSkin = push - vn * skin
+    forceScratch.x = unx * pushMinusVnSkin + vx * skin
+    forceScratch.y = uny * pushMinusVnSkin + vy * skin + buoy
+    forceScratch.z = unz * pushMinusVnSkin + vz * skin
     body.addForceAtPoint(forceScratch, cp, true)
   }
   if (wet > 0) {

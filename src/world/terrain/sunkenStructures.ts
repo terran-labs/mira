@@ -106,6 +106,7 @@ const unit01 = (bits: number): number => (bits >>> 0) / 4294967296
 const TAU = Math.PI * 2
 
 const layouts = new WeakMap<TerrainData, Map<number, SunkenSite[]>>()
+const ringGatesByLayout = new WeakMap<readonly SunkenSite[], { gates: SunkenSite[]; maxY: number }>()
 
 /**
  * Where this world's sunken structures lie for a sea level: deterministic, fleet wrecks and
@@ -846,10 +847,26 @@ export function sunkenGateForceAt(
 ): boolean {
   if (data.settings.dry > 0 || seaKind !== 1 || !(strength > 0) || !Number.isFinite(clockSec) || !Number.isFinite(sea)) return false
   const sites = buildSunkenLayout(data, sea)
+  let info = ringGatesByLayout.get(sites)
+  if (!info) {
+    const gates: SunkenSite[] = []
+    let maxY = -Infinity
+    for (let i = 0; i < sites.length; i++) {
+      const s = sites[i]
+      if (s.kind !== SUNKEN_KIND.ringGate) continue
+      gates.push(s)
+      const top = s.y + (4.6 + 12.5) * s.scale
+      if (top > maxY) maxY = top
+    }
+    info = { gates, maxY }
+    ringGatesByLayout.set(sites, info)
+  }
+  const gates = info.gates
+  if (gates.length === 0 || y >= info.maxY) return false
   let applied = false
   const sClamped = Math.min(2, strength)
-  for (const site of sites) {
-    if (site.kind !== SUNKEN_KIND.ringGate) continue
+  for (let i = 0; i < gates.length; i++) {
+    const site = gates[i]
     const maxAlong = 14 * site.scale
     const maxRadial = 12.5 * site.scale
     const cy = site.y + 4.6 * site.scale
@@ -884,10 +901,10 @@ export function sunkenGateForceAt(
     out.y += 2.2 * env * pulse
 
     // Gentle radial centering inside the bore.
-    const center = 1.2 * env
-    out.x += -site.dirZ * (across / Math.max(1, maxRadial)) * center
-    out.z += site.dirX * (across / Math.max(1, maxRadial)) * center
-    out.y += (-dy / Math.max(1, maxRadial)) * center * 0.6
+    const centerScaled = 1.2 * env / Math.max(1, maxRadial)
+    out.x += -site.dirZ * across * centerScaled
+    out.z += site.dirX * across * centerScaled
+    out.y += -dy * centerScaled * 0.6
     applied = true
   }
   return applied

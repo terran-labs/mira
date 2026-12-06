@@ -76,12 +76,12 @@ export class PerformanceHistory {
   recommendation: Readonly<PerformanceRecommendation> | null = null
   get history(): readonly PerformancePoint[] { return Object.freeze(this.points.slice()) }
   resetEvidence() {
-    this.frames = []; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
+    this.frames.length = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
     this.pipelineWindow = this.pipelines ? 0 : null
     this.warmup = this.slow = 0; this.recommendation = null
   }
   ignore() { this.ignored = true; this.resetEvidence() }
-  sample(metrics: FrameMetrics, eligible: boolean, quality: EffectiveQuality, bots?: PerformanceBots | null): boolean {
+  sample(metrics: FrameMetrics, eligible: boolean, quality: EffectiveQuality, bots?: PerformanceBots | null | (() => PerformanceBots | null)): boolean {
     const ms = metrics.frameMs
     if (!eligible || !Number.isFinite(ms) || ms <= 0 || ms > PERFORMANCE_POLICY.interruptedMs) {
       const changed = this.recommendation !== null
@@ -98,11 +98,11 @@ export class PerformanceHistory {
     this.physics += metrics.physicsMs; this.draws += metrics.drawCalls; this.triangles += metrics.triangles
     if (ms > 50) this.stalls++
     if (this.elapsed < PERFORMANCE_POLICY.windowMs) return false
-    const n = this.frames.length, sorted = this.frames.sort((a,b) => a-b)
+    const n = this.frames.length, invN = 1 / n, sorted = this.frames.sort((a,b) => a-b)
     const percentile = (q: number) => sorted[Math.min(n-1, Math.floor(n*q))]
     const tStatus = thermalStatus()
     const tHeadroom = tStatus !== null ? thermalHeadroom() : NaN
-    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed/n, p50Ms: percentile(.5), p90Ms: percentile(.9), p95Ms: percentile(.95), physicsMs: this.physics/n, drawCalls: this.draws/n, triangles: this.triangles/n, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
+    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: percentile(.5), p90Ms: percentile(.9), p95Ms: percentile(.95), physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
     this.warmup += this.elapsed
@@ -113,10 +113,11 @@ export class PerformanceHistory {
     this.slow = exhausted && slow ? this.slow + this.elapsed : 0
     // Bots are part of the offer when they measurably cost frames: fewer bots, or a lower level
     // with the bots as they are. At the lowest level fewer bots is the only offer.
-    const fewerBots = !!bots && bots.carried > 0 && bots.costly
+    const currentBots = typeof bots === 'function' ? bots() : bots
+    const fewerBots = !!currentBots && currentBots.carried > 0 && currentBots.costly
     this.recommendation = !this.ignored && (quality.level > 0 || fewerBots) && this.warmup >= PERFORMANCE_POLICY.warmupMs && this.slow >= PERFORMANCE_POLICY.slowMs
-      ? Object.freeze({ level: quality.level, targetLevel: Math.max(0, quality.level-1) as GraphicsLevel, observedFps: fps, bots: bots?.carried ?? 0, fewerBots }) : null
-    this.frames = []; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
+      ? Object.freeze({ level: quality.level, targetLevel: Math.max(0, quality.level-1) as GraphicsLevel, observedFps: fps, bots: currentBots?.carried ?? 0, fewerBots }) : null
+    this.frames.length = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
     this.pipelineWindow = this.pipelines ? 0 : null
     this.unpublished = 0; this.dirty = false
     return true

@@ -43,7 +43,7 @@ const CONTACT_DEPTH = .3
 
 const clockStart = performance.now()
 /** The fields' clock, in seconds. `hit()` stamps impacts with it and the shader reads it. */
-export const fieldNow = (): number => (performance.now() - clockStart) / 1000
+export const fieldNow = (): number => (performance.now() - clockStart) * 0.001
 const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(fieldNow)
 
 export interface ForceFieldOptions {
@@ -84,7 +84,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const out = float(0).toVar()
       const lf = latticeFade.toVar()
       If(lf.greaterThan(0.001), () => {
-        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
+        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
         const p = positionLocal.mul(invCell)
         const edge = float(0).toVar()
         If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -130,8 +130,8 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           const reach: N = length(positionLocal.sub(impact.xyz))
           const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH)
           const df: N = reach.mul(1 / FLASH_REACH)
-          const ring = exp(dr.mul(dr).negate()).mul(exp(age.mul(-1 / RING_FADE)))
-          const flash = exp(df.mul(df).negate()).mul(exp(age.mul(-1 / FLASH_FADE))).mul(1.8)
+          const ring = exp(dr.mul(dr).negate().sub(age.mul(1 / RING_FADE)))
+          const flash = exp(df.mul(df).negate().sub(age.mul(1 / FLASH_FADE))).mul(1.8)
           sum.addAssign(ring.add(flash).mul(strength))
         })
       }

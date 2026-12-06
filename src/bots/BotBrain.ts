@@ -254,8 +254,10 @@ export class BotBrain implements System {
   /** True when a vehicle can drive straight from a to b with two metres to spare each side. */
   /** Liquid on the straight line from a to b, sampled every two metres (short lines only). */
   private liquidBetween(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz)
-    for (let t = 2; t < d; t += 2) if (!isSafeGround(this.terrain, a.x + dx / d * t, a.z + dz / d * t)) return true
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.sqrt(dx * dx + dz * dz)
+    if (d <= 2) return false
+    const invD = 1 / d, ux = dx * invD, uz = dz * invD
+    for (let t = 2; t < d; t += 2) if (!isSafeGround(this.terrain, a.x + ux * t, a.z + uz * t)) return true
     return false
   }
   private afloatAt(p: { x: number; z: number }): boolean {
@@ -264,11 +266,13 @@ export class BotBrain implements System {
   }
   private targetAshore = true
   private clearLine(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz)
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.sqrt(dx * dx + dz * dz)
     if (d < 1) return true
-    const nx = -dz / d * 2, nz = dx / d * 2
-    for (let t = 2; t <= Math.min(d, 90); t += 2) {
-      const x = a.x + dx / d * t, z = a.z + dz / d * t
+    const invD = 1 / d, ux = dx * invD, uz = dz * invD
+    const nx = -uz * 2, nz = ux * 2
+    const limit = Math.min(d, 90)
+    for (let t = 2; t <= limit; t += 2) {
+      const x = a.x + ux * t, z = a.z + uz * t
       for (let side = -1; side <= 1; side++) if (!this.navigator!.passable(x + nx * side, z + nz * side, GROUND_PROFILE)) return false
     }
     return true
@@ -337,18 +341,23 @@ export class BotBrain implements System {
       if (d < distance) { distance = d; this.target = candidate }
     }
   }
+  private static readonly SHORE_RADII = [8, 16, 32, 64, 128, 256] as const
+  private static readonly SHORE_COS = Array.from({ length: 16 }, (_, i) => Math.cos(i * (Math.PI / 8)))
+  private static readonly SHORE_SIN = Array.from({ length: 16 }, (_, i) => Math.sin(i * (Math.PI / 8)))
   /** The nearest safe dry ground to `here`, preferring the side towards `towards`; at most 256 m. */
   private shoreNear(here: { x: number; z: number }, towards: { x: number; z: number }): { x: number; z: number } | null {
     let shore: { x: number; z: number } | null = null
-    for (const radius of [8, 16, 32, 64, 128, 256]) {
+    for (let r = 0; r < BotBrain.SHORE_RADII.length; r++) {
+      const radius = BotBrain.SHORE_RADII[r]
       let best = Infinity
       for (let i = 0; i < 16; i++) {
-        const angle = i * Math.PI / 8, x = here.x + Math.cos(angle) * radius, z = here.z + Math.sin(angle) * radius
+        const x = here.x + BotBrain.SHORE_COS[i] * radius, z = here.z + BotBrain.SHORE_SIN[i] * radius
         if (!isSafeGround(this.terrain, x, z)) continue
         // A bank too steep to climb out on only drops the bot back in: gentle ground counts as
         // twice as close.
         const steep = this.terrain.normalAt(x, z, this.shoreNormal).y < 0.85
-        const d = Math.hypot(x - towards.x, z - towards.z) * (steep ? 2 : 1) + (steep ? radius : 0)
+        const tdx = x - towards.x, tdz = z - towards.z
+        const d = Math.sqrt(tdx * tdx + tdz * tdz) * (steep ? 2 : 1) + (steep ? radius : 0)
         if (d < best) { best = d; shore = { x, z } }
       }
       if (shore) return shore
@@ -446,8 +455,8 @@ export class BotBrain implements System {
         if (kind && kind !== 'water') return false
         return this.terrain.heightAt(px, pz) <= lh + 0.3
       }
-      const fl = Math.hypot(this.forward.x, this.forward.z) || 1
-      const fx = this.forward.x / fl, fz = this.forward.z / fl
+      const invFl = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
+      const fx = this.forward.x * invFl, fz = this.forward.z * invFl
       const waterTrigger = isWaterAt(here.x, here.z) || isWaterAt(here.x + fx * 10, here.z + fz * 10) || isWaterAt(here.x + fx * 18, here.z + fz * 18)
       if (!slopeTrigger && !waterTrigger) return false
       const chance = p.playfulness.value * (0.4 + mischief * 0.5)
@@ -457,9 +466,9 @@ export class BotBrain implements System {
     }
     this.terrain.normalAt(here.x, here.z, this.zorbNormal)
     let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
-    if (this.zorbNormal.y >= 0.96 || Math.hypot(dirX, dirZ) < 0.05) {
+    if (this.zorbNormal.y >= 0.96 || dirX * dirX + dirZ * dirZ < 0.0025) {
       const v = this.vehicle.body.linvel()
-      if (Math.hypot(v.x, v.z) > 1.5) { dirX = v.x; dirZ = v.z }
+      if (v.x * v.x + v.z * v.z > 2.25) { dirX = v.x; dirZ = v.z }
       else {
         this.quaternion.copy(this.vehicle.body.rotation())
         this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
@@ -499,8 +508,9 @@ export class BotBrain implements System {
     const v = this.nearestOther(here)
     if (!v) return null
     const q = v.body.translation(), wrap = this.terrain.wrapSize
-    const d = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) : Math.hypot(q.x - here.x, q.z - here.z)
-    return d <= radius ? v : null
+    if (wrap) return wrapDistance(here.x, here.z, q.x, q.z, wrap) <= radius ? v : null
+    const ddx = q.x - here.x, ddz = q.z - here.z
+    return ddx * ddx + ddz * ddz <= radius * radius ? v : null
   }
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
@@ -602,29 +612,35 @@ export class BotBrain implements System {
           this.mood = 'chase'; this.moodTime = Math.max(this.moodTime, 1); this.target = this.nearestOther(here) ?? this.target
         } else {
           const t = match.it.body.translation(), wrap = this.terrain.wrapSize
-          const gap = wrap ? wrapDistance(here.x, here.z, t.x, t.z, wrap) : Math.hypot(t.x - here.x, t.z - here.z)
-          if (gap < 70 || this.mind.activity.kind === 'flee') {
+          const gdx = t.x - here.x, gdz = t.z - here.z
+          const closeIt = wrap ? wrapDistance(here.x, here.z, t.x, t.z, wrap) < 70 : gdx * gdx + gdz * gdz < 4900
+          if (closeIt || this.mind.activity.kind === 'flee') {
             if (this.mind.activity.kind !== 'flee') this.mind.flee(match.it, 10)
             this.mood = 'roam'; this.roam(dt, input, here); return
           }
         }
       }
       this.moodTime -= dt
-      if (this.moodTime <= 0) this.chooseMood(there ? Math.hypot(there.x - here.x, there.z - here.z) : Infinity)
+      if (this.moodTime <= 0) {
+        const mdx = there ? there.x - here.x : 0, mdz = there ? there.z - here.z : 0
+        this.chooseMood(there ? Math.sqrt(mdx * mdx + mdz * mdz) : Infinity)
+      }
       // In Explore, bot jets join wingtip formation alongside an airborne flying player jet.
       if (this.vehicle.kind === 'jet' && !match && p.jetForwardFlight.value && p.jetFormationDist.value > 0) {
         let flyLeader: Vehicle | null = null
         let bestDist = p.jetFormationDist.value
         const wrap = this.terrain.wrapSize
-        const candidates = this.targets.length ? this.targets : [this.localPlayer]
-        for (const cand of candidates) {
+        const count = this.targets.length || 1
+        for (let ci = 0; ci < count; ci++) {
+          const cand = this.targets.length ? this.targets[ci] : this.localPlayer
           if (cand === this.vehicle || cand.botDriven || cand.kind !== 'jet' || !cand.body.isValid()) continue
           const tv = cand.body.linvel()
-          const tSpeed = Math.hypot(tv.x, tv.z)
-          const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeed > 24
-          if (!winged || tSpeed <= 20) continue
+          const tSpeedSq = tv.x * tv.x + tv.z * tv.z
+          const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeedSq > 576
+          if (!winged || tSpeedSq <= 400) continue
           const tp = cand.body.translation()
-          const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.hypot(tp.x - here.x, tp.z - here.z)
+          const fdx = tp.x - here.x, fdz = tp.z - here.z
+          const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.sqrt(fdx * fdx + fdz * fdz)
           if (d > bestDist) continue
           const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
           if (tp.y - ground <= 10) continue
@@ -658,8 +674,8 @@ export class BotBrain implements System {
     this.quaternion.copy(this.vehicle.body.rotation())
     this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
     this.up.set(0, 1, 0).applyQuaternion(this.quaternion)
-    const dx = there.x - here.x, dz = there.z - here.z, distance = Math.hypot(dx, dz)
-    const velocity = this.vehicle.body.linvel(), speed = Math.hypot(velocity.x, velocity.z)
+    const dx = there.x - here.x, dz = there.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
+    const velocity = this.vehicle.body.linvel(), speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
     // Outside races, a playful bot trails its target like a duckling. Being tagged
     // does not silently change the player's following choice.
     const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && p.canDrive.value
@@ -688,12 +704,12 @@ export class BotBrain implements System {
           const shore = this.shoreNear(there, here)
           if (shore) {
             // Wait a few metres back from the edge, not on it: a holding bot drifts.
-            const ax = shore.x - there.x, az = shore.z - there.z, l = Math.hypot(ax, az) || 1
-            const bx = shore.x + ax / l * 6, bz = shore.z + az / l * 6
+            const ax = shore.x - there.x, az = shore.z - there.z, invL = 1 / (Math.sqrt(ax * ax + az * az) || 1)
+            const bx = shore.x + ax * invL * 6, bz = shore.z + az * invL * 6
             const back = this.standable(bx, bz), wx = back ? bx : shore.x, wz = back ? bz : shore.z
             // Re-planned only when the waiting place moves: a fresh hold drops the route.
             const d = this.mind.activity.kind === 'hold' ? this.mind.activity.destination : null
-            if (!d || Math.hypot(d.x - wx, d.z - wz) > 3) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
+            if (!d || (d.x - wx) * (d.x - wx) + (d.z - wz) * (d.z - wz) > 9) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
           }
         }
       }
@@ -704,7 +720,7 @@ export class BotBrain implements System {
       }
     }
     const targetVelocity = this.target.body.linvel()
-    const lead = Math.min(0.8, distance / 45) * p.aggression.value
+    const lead = Math.min(0.8, distance * (1 / 45)) * p.aggression.value
     let aimX = duck ? duck.x : there.x + targetVelocity.x * lead, aimZ = duck ? duck.z : there.z + targetVelocity.z * lead
     if (this.hunting) {
       // Cut them off: head for where we can meet, at the speed this bot can make, blended from
@@ -712,8 +728,8 @@ export class BotBrain implements System {
       const reach = Math.max(speed, p.cornerSpeed.value)
       const meet = interceptPoint(here, reach, there, targetVelocity, skill(interceptSkill.value, 'unit'))
       const side = pincerOffset(this.gameSlot, this.gameOf, distance)
-      const tx = meet.x - here.x, tz = meet.z - here.z, tl = Math.hypot(tx, tz) || 1
-      aimX = meet.x + tz / tl * side; aimZ = meet.z - tx / tl * side
+      const tx = meet.x - here.x, tz = meet.z - here.z, invTl = side / (Math.sqrt(tx * tx + tz * tz) || 1)
+      aimX = meet.x + tz * invTl; aimZ = meet.z - tx * invTl
     }
     const liquid = this.terrain.liquidHeightAt?.(here.x, here.z)
     const afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
@@ -739,11 +755,11 @@ export class BotBrain implements System {
     const waypoint = !duck && !afloat && distance > 4 ? this.waypoint : null
     if (waypoint) { aimX = waypoint.x; aimZ = waypoint.z }
     // Stable per-bot lateral offsets fade out near contact so every bot can still ram.
-    const spread = this.hunting ? 0 : ((this.index * 0.61803398875 % 1) - 0.5) * p.approachSpread.value * Math.min(1, Math.max(0, distance - 8) / 20)
+    const spread = this.hunting ? 0 : ((this.index * 0.61803398875 % 1) - 0.5) * p.approachSpread.value * Math.min(1, Math.max(0, distance - 8) * 0.05)
     if (!duck && !afloat && distance > 0.1) {
-      const ax = aimX - here.x, az = aimZ - here.z, length = Math.hypot(ax, az) || 1
-      const offset = waypoint ? Math.max(-1, Math.min(1, spread)) : spread
-      aimX += az / length * offset; aimZ -= ax / length * offset
+      const ax = aimX - here.x, az = aimZ - here.z, invLen = 1 / (Math.sqrt(ax * ax + az * az) || 1)
+      const offset = (waypoint ? Math.max(-1, Math.min(1, spread)) : spread) * invLen
+      aimX += az * offset; aimZ -= ax * offset
     }
     // Repel nearby allies, never the selected target. This prevents a single-file pileup.
     for (const peer of this.peers) {
@@ -758,8 +774,9 @@ export class BotBrain implements System {
     // On a road, queue behind traffic instead of steering around it toward the edge.
     // Include the pursued player: catching a slow leader is not permission to ram on a bend.
     let trafficLimit = Infinity
-    const roadAhead = (aimX - here.x) * this.forward.x + (aimZ - here.z) * this.forward.z
-    if (waypoint && roadAhead > Math.hypot(aimX - here.x, aimZ - here.z) * 0.8) {
+    const aimDx = aimX - here.x, aimDz = aimZ - here.z
+    const roadAhead = aimDx * this.forward.x + aimDz * this.forward.z
+    if (waypoint && roadAhead > 0 && roadAhead * roadAhead > (aimDx * aimDx + aimDz * aimDz) * 0.64) {
       let seenTarget = this.hunting || !this.target
       const checkTraffic = (peer: Vehicle) => {
         if (peer === this.vehicle || !peer.body.isValid()) return
@@ -803,7 +820,7 @@ export class BotBrain implements System {
     const error = steeringError(this.forward, this.aimScratch)
     // VhiclBot.cs:35-55 and VehicleBot.js:79-91: wrap yaw, divide by 20 degrees,
     // 2 degree dead zone, full steering within 15 metres, 0.6 clamp farther away.
-    const rotation = error / (20 * Math.PI / 180)
+    const rotation = error * (180 / (20 * Math.PI))
     if (p.canDrive.value && p.topThrottle.value > 0 && p.aggression.value > 0) {
       this.strategyTime += dt
       this.flippedTime = this.up.y < 0.2 && !this.vehicle.zorbed ? this.flippedTime + dt : 0
@@ -838,8 +855,9 @@ export class BotBrain implements System {
       if (waypoint && !this.reversing) {
         // Four-wheel steering needs a gentle curvature command on narrow roads.
         // Full original pursuit lock makes the buggy circle an eight-metre waypoint.
-        const look = Math.max(8, Math.hypot(aimX - here.x, aimZ - here.z))
-        input.x = Math.abs(error) > Math.PI / 2 ? Math.sign(error) * 0.6 : clamp(6 * Math.sin(error) / look, 0.6)
+        const adx = aimX - here.x, adz = aimZ - here.z
+        const look = Math.max(8, Math.sqrt(adx * adx + adz * adz))
+        input.x = Math.abs(error) > Math.PI * 0.5 ? Math.sign(error) * 0.6 : clamp(6 * Math.sin(error) / look, 0.6)
       }
       input.y = (this.hunting ? 1 : Math.min(1, p.aggression.value)) * p.topThrottle.value * (this.reversing ? -1 : 1)
       // Keep enough throttle to turn, but shed speed before a tight corner.
@@ -870,7 +888,7 @@ export class BotBrain implements System {
       // Far enough ahead to stop in: reaction distance, or braking distance at about 7 m/s^2.
       // Far enough ahead to stop in off road; on a road the bends make a long probe see
       // the bank it is about to turn away from.
-      const lookAhead = waypoint ? Math.max(4, Math.min(16, speed * 0.7)) : Math.max(4, Math.min(45, Math.max(speed * 0.7, speed * speed / 14)))
+      const lookAhead = waypoint ? Math.max(4, Math.min(16, speed * 0.7)) : Math.max(4, Math.min(45, Math.max(speed * 0.7, speed * speed * (1 / 14))))
       const probeX = here.x + this.forward.x * direction * lookAhead, probeZ = here.z + this.forward.z * direction * lookAhead
       // On a road the bank beside a bend is steep but the road is fine, so the cliff check
       // applies only off road; the liquid and world edge check applies everywhere.

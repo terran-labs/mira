@@ -19,7 +19,6 @@
 import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../core/physics'
 
-const tmpR = new THREE.Vector3()
 const tmpV = new THREE.Vector3()
 const tmpQ = new THREE.Quaternion()
 const tmpE = new THREE.Euler()
@@ -58,6 +57,15 @@ export class UnityBody {
   readonly com = new THREE.Vector3()
   readonly linvel = new THREE.Vector3()
   readonly angvel = new THREE.Vector3()
+  private comF32X = 0
+  private comF32Y = 0
+  private comF32Z = 0
+  private lvF32X = 0
+  private lvF32Y = 0
+  private lvF32Z = 0
+  private avF32X = 0
+  private avF32Y = 0
+  private avF32Z = 0
   private cachedMass = 0
 
   private readonly accF = new THREE.Vector3()
@@ -78,53 +86,65 @@ export class UnityBody {
     return this.cachedMass
   }
 
-  /** Call at the start of FixedUpdate. */
-  begin(): void {
+  /** Call at the start of FixedUpdate. Optionally accepts pre-read linear and angular velocity to skip duplicate WASM reads. */
+  begin(knownLv?: { x: number; y: number; z: number }, knownAv?: { x: number; y: number; z: number }): void {
     const b = this.body
     const r = b.rotation()
     const t = b.translation()
     const c = b.worldCom()
-    const lv = b.linvel()
-    const av = b.angvel()
+    const lv = knownLv ?? b.linvel()
+    const av = knownAv ?? b.angvel()
+    const f = Math.fround
     this.q.set(r.x, r.y, r.z, r.w)
-    this.qInv.copy(this.q).invert()
+    this.qInv.set(-r.x, -r.y, -r.z, r.w)
     this.pos.set(t.x, t.y, t.z)
     this.com.set(c.x, c.y, c.z)
+    this.comF32X = f(c.x); this.comF32Y = f(c.y); this.comF32Z = f(c.z)
     this.linvel.set(lv.x, lv.y, lv.z)
+    this.lvF32X = f(lv.x); this.lvF32Y = f(lv.y); this.lvF32Z = f(lv.z)
     this.angvel.set(av.x, av.y, av.z)
+    this.avF32X = f(av.x); this.avF32Y = f(av.y); this.avF32Z = f(av.z)
     if (this.cachedMass <= 0) this.cachedMass = b.mass()
   }
 
   /** Refresh cached world centre of mass after mass properties change mid-step. */
   syncCom(): void {
     const c = this.body.worldCom()
+    const f = Math.fround
     this.com.set(c.x, c.y, c.z)
+    this.comF32X = f(c.x); this.comF32Y = f(c.y); this.comF32Z = f(c.z)
     this.cachedMass = this.body.mass()
   }
 
   /** World velocity of a point fixed on the body, computed in f32 to match Rapier without WASM FFI. */
   velocityAtPoint(p: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
     const f = Math.fround
-    const rx = f(f(p.x) - f(this.com.x))
-    const ry = f(f(p.y) - f(this.com.y))
-    const rz = f(f(p.z) - f(this.com.z))
-    const wx = f(this.angvel.x), wy = f(this.angvel.y), wz = f(this.angvel.z)
+    const rx = f(f(p.x) - this.comF32X)
+    const ry = f(f(p.y) - this.comF32Y)
+    const rz = f(f(p.z) - this.comF32Z)
+    const wx = this.avF32X, wy = this.avF32Y, wz = this.avF32Z
     return out.set(
-      f(f(this.linvel.x) + f(f(wy * rz) - f(wz * ry))),
-      f(f(this.linvel.y) + f(f(wz * rx) - f(wx * rz))),
-      f(f(this.linvel.z) + f(f(wx * ry) - f(wy * rx))),
+      f(this.lvF32X + f(f(wy * rz) - f(wz * ry))),
+      f(this.lvF32Y + f(f(wz * rx) - f(wx * rz))),
+      f(this.lvF32Z + f(f(wx * ry) - f(wy * rx))),
     )
   }
 
   get velocity(): THREE.Vector3 {
-    const v = this.body.linvel()
-    return new THREE.Vector3(v.x, v.y, v.z)
+    return this.linvel.clone()
+  }
+
+  /** Copy current world linear velocity into `out` without allocating or crossing WASM FFI. */
+  getVelocity(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.linvel)
   }
 
   /** Rigidbody.velocity = v (world). */
   setVelocity(v: THREE.Vector3): void {
+    const f = Math.fround
     this.body.setLinvel(v, true)
     this.linvel.copy(v)
+    this.lvF32X = f(v.x); this.lvF32Y = f(v.y); this.lvF32Z = f(v.z)
   }
 
   /** transform.InverseTransformDirection, returned in Unity components (z forward). */
@@ -144,16 +164,20 @@ export class UnityBody {
   }
 
   addForceAtPosition(f: THREE.Vector3, p: THREE.Vector3): void {
-    this.accF.add(f)
-    tmpR.subVectors(p, this.com)
-    this.accT.add(tmpR.cross(f))
+    this.accF.x += f.x; this.accF.y += f.y; this.accF.z += f.z
+    const rx = p.x - this.com.x, ry = p.y - this.com.y, rz = p.z - this.com.z
+    this.accT.x += ry * f.z - rz * f.y
+    this.accT.y += rz * f.x - rx * f.z
+    this.accT.z += rx * f.y - ry * f.x
   }
 
   /** ForceMode.VelocityChange at a point: dv as is, r x dv straight onto the angular velocity. */
   addVelocityChangeAtPosition(dv: THREE.Vector3, p: THREE.Vector3): void {
-    this.accDV.add(dv)
-    tmpR.subVectors(p, this.com)
-    this.accDW.add(tmpR.cross(dv))
+    this.accDV.x += dv.x; this.accDV.y += dv.y; this.accDV.z += dv.z
+    const rx = p.x - this.com.x, ry = p.y - this.com.y, rz = p.z - this.com.z
+    this.accDW.x += ry * dv.z - rz * dv.y
+    this.accDW.y += rz * dv.x - rx * dv.z
+    this.accDW.z += rx * dv.y - ry * dv.x
   }
 
   /** AddRelativeForce with Unity local components. */
@@ -189,8 +213,8 @@ export class UnityBody {
     const b = this.body
     const kv = Math.max(0, 1 - this.drag * dt)
     const kw = Math.max(0, 1 - this.angularDrag * dt)
-    const v = b.linvel()
-    const w = b.angvel()
+    const v = this.linvel
+    const w = this.angvel
     const av = this.flushAv
     av.x = (w.x + this.accDW.x) * kw
     av.y = (w.y + this.accDW.y) * kw
@@ -208,6 +232,11 @@ export class UnityBody {
     lv.z = (v.z + this.accDV.z) * kv
     b.setLinvel(lv, true)
     b.setAngvel(av, true)
+    this.linvel.set(lv.x, lv.y, lv.z)
+    this.angvel.set(av.x, av.y, av.z)
+    const fr = Math.fround
+    this.lvF32X = fr(lv.x); this.lvF32Y = fr(lv.y); this.lvF32Z = fr(lv.z)
+    this.avF32X = fr(av.x); this.avF32Y = fr(av.y); this.avF32Z = fr(av.z)
     const g = this.world.gravity
     const m = this.cachedMass > 0 ? this.cachedMass : b.mass()
     const f = this.flushF

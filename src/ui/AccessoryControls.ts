@@ -34,6 +34,7 @@ export class AccessoryControls {
   private readonly state = newAccessoryState()
   private awakeUntil = 0
   private awake = false
+  private hovered = false
   /** One tooltip for every row, in the HUD's tooltip style, opening upward beside the row. */
   private readonly tip = document.createElement('div')
   private tipTimer: ReturnType<typeof setTimeout> | undefined
@@ -42,7 +43,8 @@ export class AccessoryControls {
   constructor(parent: HTMLElement, private readonly input: Input, private readonly onToggle?: () => void, signal?: AbortSignal) {
     this.element.className = 'hud-accessories'
     this.element.setAttribute('role', 'group'); this.element.setAttribute('aria-label', 'Vehicle accessories')
-    this.element.addEventListener('pointerenter', () => this.wake(), { signal })
+    this.element.addEventListener('pointerenter', () => { this.hovered = true; this.wake() }, { signal })
+    this.element.addEventListener('pointerleave', () => { this.hovered = false }, { signal })
     this.tip.className = 'wi-glass wi-tooltip hud-column-tip'; this.tip.setAttribute('role', 'tooltip'); this.tip.hidden = true
     this.tip.innerHTML = '<strong></strong><p></p>'
     parent.append(this.element, this.tip)
@@ -117,7 +119,7 @@ export class AccessoryControls {
       if (this.tipRow === row && !this.tip.hidden) this.fillTip(row)
     }
     if (recount) this.count()
-    const awake = now < this.awakeUntil || this.element.matches(':hover')
+    const awake = now < this.awakeUntil || this.hovered
     if (awake !== this.awake) { this.awake = awake; this.element.classList.toggle('is-awake', awake) }
   }
 

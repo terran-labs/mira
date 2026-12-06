@@ -11,7 +11,7 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {Fn,If,cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
@@ -368,7 +368,7 @@ export function applyFireBlend(material: T.Material): void {
  */
 export function uprightQuad(base: N, width: N, height: N, lean: N): N {
   const toCamera = cameraPosition.xz.sub(base.xz)
-  const facing = toCamera.div(toCamera.length().max(.05))
+  const facing = toCamera.mul(inverseSqrt(max(toCamera.dot(toCamera), 0.0025)))
   const across = vec2(facing.y, facing.x.negate())
   const up = positionGeometry.y
   const xz = base.xz.add(across.mul(positionGeometry.x.mul(width))).add(lean.mul(up.mul(up)))

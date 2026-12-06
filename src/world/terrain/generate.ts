@@ -32,7 +32,8 @@ import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
+import { massifRelief } from './massif'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -219,6 +220,7 @@ function field(a: Float32Array): number {
 }
 
 export interface TerrainLayout {
+  massif: number
   half: number
   volcano: Volcano
   /** Always empty on island worlds. Kept so older consumers still iterate safely. */
@@ -335,7 +337,9 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const k = size / 2048
   const islandRadius = Math.min(s.islandRadius * k, half * 0.66)
 
-  const [gx, gz] = randomDirection(next)
+  const [gx, directionZ] = randomDirection(next)
+  const massif = massifArchetype(s)
+  const gz = massif === 1 ? -Math.abs(directionZ) : directionZ
   // The centre keeps its proportions: a smaller island gets a smaller, lower mountain of
   // the same steepness.
   const R = Math.min(s.volcanoRadius * (k > 1.25 ? 1.25 : k), islandRadius * 0.6)
@@ -349,10 +353,11 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     calderaRadius: rc, lipHeight: 0, floorHeight: 0,
   }
   // The cone is cut flat where the rim road runs, and the crater drops from that summit.
-  const summitHeight = SPAWN_LEVEL + H * centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R)
+  const summitHeight = SPAWN_LEVEL + H * (massif ? 0.48 : centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R))
   volcano.floorHeight = s.macroShapes
     ? summitHeight - (s.kind === KIND_VOLCANIC ? 11 : 2) - summitLakeDepth(s)
     : summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
+  if (massif) volcano.floorHeight = SPAWN_LEVEL + H * (massif === 1 ? 0.44 : massif === 2 ? 0.4 : 0.2)
 
   const routeAnchors: SpawnPad[] = []
   const routeRandom = rng(subSeed(seed, 87))
@@ -377,7 +382,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   // same with or without them.
   const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
-    half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
+    half, massif, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,
@@ -659,7 +664,12 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const radius = v.radius * (1 + v.gentleStretch * gentle)
   const t = r / radius
   let volcanic = 0
-  if (t < 1) {
+  if (L.massif) {
+    if (r < v.radius * 1.3) {
+      h += massifRelief(L, x, localZ, s.roughness)
+      volcanic = smoothstep(1, 0.45, t)
+    }
+  } else if (t < 1) {
     let cone = v.height * centreProfile(s.kind, t)
     // Radial gullies down the flanks, shallower on the side the road climbs.
     const gn = perlin(ux * 4 + r * 0.003, uz * 4 - r * 0.003, S.gully)
@@ -791,7 +801,13 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   // player can go over the edge into the lake. One tall tooth marks the gentle side.
   const rc = v.calderaRadius
   const rho = rimRadius(v)
-  if (s.macroShapes && r < rho * 2.2) {
+  if (L.massif && !s.dry && r < rc * 1.35) {
+    // Seat the preview lake in the actual heightfield, including its shallow
+    // shore. Outer walls still belong to the massif and rise independently.
+    const shore = rc * (0.86 + 0.09 * perlin(ux * 2, uz * 2, S.rim))
+    const bottom = v.floorHeight + summitLakeDepth(s) * smoothstep(0.35 * shore, shore, r)
+    h = bottom + (h - bottom) * smoothstep(0.75 * shore, rc * 1.35, r)
+  } else if (!L.massif && s.macroShapes && r < rho * 2.2) {
     const basin = smoothstep(0.22 * rc, rc, r)
     const rim = v.floorHeight + (L.summitHeight - v.floorHeight) * basin
     const blend = smoothstep(rho, rho * 2.2, r)
@@ -799,7 +815,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     const spur = 0.5 + 0.5 * perlin(ux * 1.6, uz * 1.6, S.rim)
     h = rim + (h - rim) * blend + shoulder * spur * s.roughness * rc * (1 - gentle) * 0.35
     if (s.craters > 0 && s.dry > 0) h += 0.12 * rc * smoothstep(0.48 * rc, 0, r)
-  } else if (r < rho * 1.9) {
+  } else if (!L.massif && r < rho * 1.9) {
     const top = L.summitHeight
     const fracture = perlin(ux * 2.7, uz * 2.7, S.rim)
     const shoulder = top + 16 * fracture * smoothstep(rho + 5, rho + SUMMIT_MARGIN, r)

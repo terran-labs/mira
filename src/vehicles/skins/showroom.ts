@@ -389,7 +389,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
+      const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
       const p = positionLocal.mul(invSpan)
       If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
       If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
@@ -409,8 +409,8 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, radius = length(p.yz), rSafe = radius.max(.05)
-  const footprint = length(fwidth(positionGeometry)).div(rSafe.mul(.12))
+  const p = positionGeometry, radius = length(p.yz), rSafe = radius.max(.05), invRSafe = float(1).div(rSafe)
+  const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
   const fade = smoothstep(.6, .15, footprint)
   return Fn(() => {
     const out = float(0).toVar()
@@ -422,7 +422,7 @@ function tyreHeight(activeMask: N | null): N {
       const ribs = float(0).toVar()
       // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
       If(sidewall.lessThan(0.999), () => {
-        const ax = abs(p.x).div(rSafe)
+        const ax = abs(p.x).mul(invRSafe)
         const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
         tread.assign(smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax)))
       })
@@ -691,7 +691,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
 function glowTint(color: N, white: number): N {
   const hue: N = vec3(color)
   const brightest: N = max(max(hue.x, hue.y), max(hue.z, float(.02)))
-  return mix(hue.div(brightest), vec3(1), white)
+  return mix(hue.mul(float(1).div(brightest)), vec3(1), white)
 }
 
 /**
@@ -746,12 +746,12 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   // setColors; a model shown alone falls back to the colour it was authored with.
   const vCanopyTint: N = varying(glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN), 'vCanopyTint')
   // faceDirection is 1 on the outside and -1 seen from within.
-  const outside = faceDirection.mul(.5).add(.5)
+  const isOutside = faceDirection.greaterThan(0)
   let strength: N
   if (tier === 1) {
     strength = Fn(() => {
       const out = float(0).toVar()
-      If(outside.greaterThan(0.5), () => {
+      If(isOutside, () => {
         const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
         const rBase = float(1).sub(facing)
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
@@ -768,13 +768,13 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
       const out = float(0).toVar()
-      If(outside.greaterThan(0.5), () => {
+      If(isOutside, () => {
         const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
         const rBase = float(1).sub(facing)
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
         If(latticeFade.greaterThan(0.001), () => {
-          const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
+          const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
           const p = positionLocal.mul(invCanopyCell)
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -800,7 +800,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
   material.colorNode = vCanopyTint.mul(strength)
-  material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(outside.mul(.8).add(.2))
+  material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   return material
 }
 /** Size of one cell of the canopy lattice, in metres. */

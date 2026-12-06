@@ -76,9 +76,11 @@ export class GlassPost {
       this.changedAt = 0
     }
     if (!liquidSelected()) {
-      this.rail.clear()
       this.timing.monitoring = false
-      delete root.dataset.driveGlass
+      if ('driveGlass' in root.dataset) {
+        this.rail.clear()
+        delete root.dataset.driveGlass
+      }
       return
     }
     this.driveBlock = this.controls?.reducedTransparency ? 'transparency preference' : ''

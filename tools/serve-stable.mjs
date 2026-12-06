@@ -42,8 +42,9 @@ export async function serveStable({ dir, port }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: maxClientFrameBytes?.() ?? 16 * 1024 });
   const server = createServer(async (req, res) => {
     try {
-      if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
       const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+      if (req.method === 'POST' && pathname === '/e') { req.resume(); res.writeHead(204).end(); return; }
+      if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
       if (pathname === '/ws') { res.writeHead(426).end('WebSocket upgrade required'); return; }
       // The lobby polls /presence (server/dev.ts and the Worker answer it). This one process has
       // no cross-room registry, so it says no rooms are reporting: the shape the client reads,

@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, max, normalize, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, normalize, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -180,7 +180,7 @@ export class GroundPools {
       lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread)).normalize()
       if (groundHit(lamp, lower, pose.reach, surfaceAt) === null) continue
       const distance = Math.sqrt(distSq)
-      const strength = s.strength * Math.min(1, (POOL_RANGE - distance) / FADE_FAR)
+      const strength = s.strength * Math.min(1, (POOL_RANGE - distance) * (1 / FADE_FAR))
       if (!(strength > 0.002)) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
       // nearly straight down), as wide as the spread at each distance.
@@ -194,11 +194,12 @@ export class GroundPools {
       const rz = radius * Math.sqrt(Math.max(0, 1 - axis.z * axis.z))
       const minX = Math.min(lamp.x, endX - rx), maxX = Math.max(lamp.x, endX + rx)
       const minZ = Math.min(lamp.z, endZ - rz), maxZ = Math.max(lamp.z, endZ + rz)
-      const minPitch = Math.max(maxX - minX, maxZ - minZ) / (MAX_CELLS - 1)
+      const minPitch = Math.max(maxX - minX, maxZ - minZ) * (1 / (MAX_CELLS - 1))
       const pitch = cell * 2 ** Math.max(0, Math.ceil(Math.log2(minPitch / cell)))
-      const left = origin + pitch * Math.floor((minX - origin) / pitch)
-      const back = origin + pitch * Math.floor((minZ - origin) / pitch)
-      const cols = Math.ceil((maxX - left) / pitch) + 1, rows = Math.ceil((maxZ - back) / pitch) + 1
+      const invPitch = 1 / pitch
+      const left = origin + pitch * Math.floor((minX - origin) * invPitch)
+      const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
+      const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
       const tx = lamp.x + along.x * 8, tz = lamp.z + along.z * 8
       tintAt(tx, tz, this.tint, groundAt !== undefined && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const cosSpread = Math.cos(pose.spread)
@@ -210,19 +211,20 @@ export class GroundPools {
         for (let i = 0; i < cols; i++) {
           const x = left + i * pitch
           const v = vertexCount++
+          const v3 = v * 3, v4 = v * 4
           const y = surfaceAt(x, z)
-          this.positions[v * 3] = x; this.positions[v * 3 + 1] = y + LIFT; this.positions[v * 3 + 2] = z
+          this.positions[v3] = x; this.positions[v3 + 1] = y + LIFT; this.positions[v3 + 2] = z
           this.strengths[v] = strength
           // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
           this.beneath[v] = groundAt !== undefined && y < heightAt(x, z) - 0.01 ? 1 : 0
-          this.tints[v * 3] = tr; this.tints[v * 3 + 1] = tg; this.tints[v * 3 + 2] = tb
-          this.lamps[v * 4] = lx; this.lamps[v * 4 + 1] = ly; this.lamps[v * 4 + 2] = lz; this.lamps[v * 4 + 3] = cosSpread
-          this.axes[v * 4] = ax; this.axes[v * 4 + 1] = ay; this.axes[v * 4 + 2] = az; this.axes[v * 4 + 3] = reach
+          this.tints[v3] = tr; this.tints[v3 + 1] = tg; this.tints[v3 + 2] = tb
+          this.lamps[v4] = lx; this.lamps[v4 + 1] = ly; this.lamps[v4 + 2] = lz; this.lamps[v4 + 3] = cosSpread
+          this.axes[v4] = ax; this.axes[v4 + 1] = ay; this.axes[v4 + 2] = az; this.axes[v4 + 3] = reach
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
       // falloff of a grazing light is continuous across each shared triangle edge.
-      const invPitch = 1 / pitch, inv2Pitch = 0.5 * invPitch
+      const inv2Pitch = 0.5 * invPitch
       for (let j = 0; j < rows; j++) {
         const hasN = j > 0, hasS = j + 1 < rows
         const scaleZ = hasN && hasS ? inv2Pitch : invPitch
@@ -302,8 +304,9 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
       const toLamp = lampA.xyz.sub(positionGeometry) as N
       const distSq = dot(toLamp, toLamp) as N
       If(distSq.lessThan(axisA.w.mul(axisA.w)), () => {
-        const distance = distSq.sqrt() as N
-        const l = toLamp.div(max(distance, float(1e-5))) as N
+        const invDist = inverseSqrt(max(distSq, float(1e-10))) as N
+        const distance = distSq.mul(invDist) as N
+        const l = toLamp.mul(invDist) as N
         const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
         If(spot.greaterThan(0.001), () => {
           // A rising slope can face the lamp even above its elevation.
@@ -314,7 +317,7 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
           const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1) as N
           const cutoff = cutBase.mul(cutBase) as N
           // decay 1, as the player's own spots: a linear fall with distance.
-          const shape = clamp(spot.mul(facing).mul(cutoff).div(max(distance, float(.5))).div(POOL_REFERENCE), 0, 1.5) as N
+          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(1 / POOL_REFERENCE), 0, 1.5) as N
           out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
         })
       })

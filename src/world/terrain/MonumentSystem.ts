@@ -11,7 +11,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
 import type { HeightSampler } from './sampler'
@@ -43,6 +43,8 @@ interface ArchEntry {
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 function hash(i: number): number {
@@ -116,6 +118,7 @@ export class Monument implements System {
     this.group.name = 'monument'
     this.mainGroup.name = 'monument-primary'
     this.archGroup.name = 'monument-architectures'
+    this.mainGroup.userData.rigidCurveRoot = true
     this.group.add(this.mainGroup)
     this.group.add(this.archGroup)
     readVariantQuery()
@@ -419,6 +422,7 @@ export class Monument implements System {
         return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
       })
       this.height = shape.height
+      this.mainTopAngleInvR = -1
       // The fx mesh is not turned with the structure, so the opening is turned here.
       const ap = shape.aperture
       this.ringMode.value = ap ? 1 : 0
@@ -507,6 +511,7 @@ export class Monument implements System {
       mesh.rotation.y = yaw
       mesh.position.set(a.x, a.y, a.z)
       this.archGroup.add(mesh)
+      mesh.userData.rigidCurveRoot = true
 
       yawQ.setFromAxisAngle(yAxis, yaw)
       const colliders = shape.colliders.map(spec => this.buildCollider(spec, a, sinY, cosY, yawQ, q, this.archEnabled))
@@ -517,6 +522,8 @@ export class Monument implements System {
         colliders,
         colTileX: a.x,
         colTileZ: a.z,
+        topAngle: 0,
+        topAngleInvR: -1,
       })
     }
 
@@ -569,10 +576,15 @@ export class Monument implements System {
     }
   }
 
+  private mainTopAngle = 0
+  private mainTopAngleInvR = -1
+
   private place(): void {
     const cam = this.camera?.position
     if (!cam) return
     const size = this.sampler.data.size
+    const hs = horizonState()
+    const hsInvR = hs.invR
     const m = this.placement
     if (m) {
       const wx = nearestImage(m.x, cam.x, size)
@@ -582,7 +594,23 @@ export class Monument implements System {
       }
       const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
       const maxD = this.drawDistance + m.radius
-      this.mainGroup.visible = distSq <= maxD * maxD && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
+      let visible = distSq <= maxD * maxD
+      if (visible && hsInvR > 0) {
+        const top = m.y + this.height
+        let maxDist: number
+        if (top > 0) {
+          if (this.mainTopAngleInvR !== hsInvR) {
+            this.mainTopAngleInvR = hsInvR
+            this.mainTopAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + this.mainTopAngle) * hs.R + m.radius + 6
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + m.radius + 6
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+      }
+      this.mainGroup.visible = visible
       if (this.solidMesh) {
         const shD = 1040 + m.radius
         this.solidMesh.castShadow = distSq <= shD * shD
@@ -600,8 +628,23 @@ export class Monument implements System {
         }
         const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
         const maxD = this.drawDistance + a.radius + 16
-        entry.mesh.visible = distSq <= maxD * maxD &&
-          !overHorizon(wx, wz, a.radius + 8, a.y + entry.height + 6)
+        let visible = distSq <= maxD * maxD
+        if (visible && hsInvR > 0) {
+          const top = a.y + entry.height + 6
+          let maxDist: number
+          if (top > 0) {
+            if (entry.topAngleInvR !== hsInvR) {
+              entry.topAngleInvR = hsInvR
+              entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            }
+            maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + a.radius + 8
+          } else {
+            maxDist = hs.seaHorizonAngle * hs.R + a.radius + 8
+          }
+          const hdx = wx - hs.x, hdz = wz - hs.z
+          if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+        }
+        entry.mesh.visible = visible
         const shD = 1040 + a.radius + 16
         entry.mesh.castShadow = distSq <= shD * shD
       }

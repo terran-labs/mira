@@ -12,6 +12,7 @@
  * The beam grows from the fired muzzle along the simulated flight path.
  */
 import * as THREE from 'three/webgpu'
+import { curveAttachment } from '../world/curve'
 import { float, normalView, positionViewDirection } from 'three/tsl'
 import type { ShotInfo } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
@@ -81,6 +82,7 @@ interface Projectile {
   /** Big Red: fat, slow, no drop, no bounce, catches vehicles within its width. */
   red: boolean
   origin: THREE.Vector3
+  launchPivot?: THREE.Vector3
   /** The drawn tail is still extending from the fired muzzle. */
   tied: boolean
   /** Seconds since first drawn; -1 before. */
@@ -282,6 +284,12 @@ export class Lasers implements System {
       skips: 0,
       quench: -1,
     }
+    p.mesh.userData.rigidCurveRoot = true
+    const body = age < FRESH ? this.hooks.bodyOf(shooter) : undefined
+    if (body) {
+      const { x, y, z } = body.translation()
+      p.launchPivot = new THREE.Vector3(x, y, z)
+    }
     const tint = new THREE.Mesh(this.haloGeo, red ? this.redTintMat : this.tintMat)
     tint.renderOrder = -1
     p.mesh.add(new THREE.Mesh(this.coreGeo, red ? this.redCoreMat : this.coreMat), tint, new THREE.Mesh(this.haloGeo, red ? this.redHaloMat : this.haloMat))
@@ -322,7 +330,11 @@ export class Lasers implements System {
    * flight, their glows, a burst waiting for the room's word, impacts, scorches and fireworks.
    */
   shift(dx: number, dz: number): void {
-    for (const p of this.shots) { p.origin.x += dx; p.origin.z += dz; p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz; p.mesh.position.x += dx; p.mesh.position.z += dz }
+    for (const p of this.shots) {
+      p.origin.x += dx; p.origin.z += dz; p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz
+      p.mesh.position.x += dx; p.mesh.position.z += dz
+      if (p.launchPivot) { p.launchPivot.x += dx; p.launchPivot.z += dz }
+    }
     for (const w of this.waiting.values()) { w.at.x += dx; w.at.z += dz }
     this.pulses.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
   }
@@ -425,6 +437,13 @@ export class Lasers implements System {
     const k = len / SPAN
     mesh.scale.z = k
     mesh.position.copy(front).addScaledVector(dir, -FRONT * k)
+    // While leaving the muzzle, the visible beam shares the shooter's rigid frame.
+    // Ease it onto its own spherical path over the next beam length.
+    if (p.launchPivot) {
+      const weight = 1 - THREE.MathUtils.smoothstep(at.distanceTo(p.origin), span, 2 * span)
+      if (weight > 0) mesh.position.lerp(curveAttachment(p.launchPivot, this.look.copy(mesh.position)), weight)
+      else p.launchPivot = undefined
+    }
     mesh.lookAt(this.look.copy(mesh.position).add(dir))
   }
 
@@ -446,6 +465,7 @@ export class Lasers implements System {
     const mesh = new THREE.Mesh(this.glowGeo, red ? this.redGlowMat : this.glowMat)
     mesh.visible = false
     mesh.renderOrder = 1
+    mesh.userData.rigidCurveRoot = true
     registerAcrossWater(mesh, 'auto')
     this.game.scene.add(mesh)
     this.glows.push({ shooter, age: 0, mesh })

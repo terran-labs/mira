@@ -30,9 +30,9 @@ export function holdAccel(p: V3, v: V3, target: V3, tv: V3, t: HoldTuning): V3 {
     w2 * (target[1] - p[1]) + c * (tv[1] - v[1]) + t.gravity,
     w2 * (target[2] - p[2]) + c * (tv[2] - v[2]),
   ]
-  const m = Math.hypot(a[0], a[1], a[2])
-  if (m > t.maxAccel) {
-    const k = t.maxAccel / m
+  const mSq = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]
+  if (mSq > t.maxAccel * t.maxAccel) {
+    const k = t.maxAccel / Math.sqrt(mSq)
     a[0] *= k; a[1] *= k; a[2] *= k
   }
   return a

@@ -32,15 +32,19 @@ export function blastFalloff(distance: number, radius: number): number {
  * the blast goes straight up.
  */
 export function blastPush(offset: Readonly<V3>, spec: BlastSpec): V3 | null {
-  const d = Math.hypot(offset[0], offset[1], offset[2])
+  if (!(spec.radius > 0)) return null
+  const dSq = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
+  if (!Number.isFinite(dSq) || dSq >= spec.radius * spec.radius) return null
+  const d = Math.sqrt(dSq)
   const k = blastFalloff(d, spec.radius)
   const speed = Math.min(BLAST_MAX, spec.push * k)
-  if (!(speed > 0) || !Number.isFinite(d)) return null
+  if (!(speed > 0)) return null
   let x = 0, y = 1, z = 0
   if (d > 1e-3) {
-    x = offset[0] / d; y = offset[1] / d + spec.lift; z = offset[2] / d
-    const n = Math.hypot(x, y, z)
-    if (n > 1e-6) { x /= n; y /= n; z /= n } else { x = 0; y = 1; z = 0 }
+    const invD = 1 / d
+    x = offset[0] * invD; y = offset[1] * invD + spec.lift; z = offset[2] * invD
+    const nSq = x * x + y * y + z * z
+    if (nSq > 1e-12) { const invN = 1 / Math.sqrt(nSq); x *= invN; y *= invN; z *= invN } else { x = 0; y = 1; z = 0 }
   }
   return [x * speed, y * speed, z * speed]
 }
@@ -85,11 +89,12 @@ export class Blast {
       const off: V3 = [size > 0 ? wrapDelta(at.x, p.x, size) : p.x - at.x, p.y - at.y, size > 0 ? wrapDelta(at.z, p.z, size) : p.z - at.z]
       const push = blastPush(off, spec)
       if (!push) continue
-      const k = this.allow(id, Math.hypot(push[0], push[1], push[2]))
+      const pushMag = Math.sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2])
+      const k = this.allow(id, pushMag)
       if (!(k > 0)) continue
       const m = body.mass() * k
       // Applied a little toward the blast from the centre of mass, so the lift turns the body.
-      const d = Math.hypot(off[0], off[1], off[2])
+      const d = Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
       const arm = d > 1e-3 ? Math.min(ARM, d) / d : 0
       body.applyImpulseAtPoint(
         { x: push[0] * m, y: push[1] * m, z: push[2] * m },
@@ -97,9 +102,9 @@ export class Blast {
       )
       // And a turn of its own, top away from the blast, so even a vehicle that holds itself
       // level (the hovercraft) tumbles, whatever the lift is set to.
-      const flat = Math.hypot(off[0], off[2])
+      const flat = Math.sqrt(off[0] * off[0] + off[2] * off[2])
       const ax = flat > 1e-3 ? off[2] / flat : 1, az = flat > 1e-3 ? -off[0] / flat : 0
-      const turn = Math.hypot(push[0], push[1], push[2]) * k * SPIN
+      const turn = pushMag * k * SPIN
       const w = body.angvel()
       body.setAngvel({ x: w.x + ax * turn, y: w.y, z: w.z + az * turn }, true)
       this.stats.pushed++

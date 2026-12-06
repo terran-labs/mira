@@ -1,7 +1,7 @@
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
-import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
+import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type PlaningPatch, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
 import { defineParam } from '../../shared/params'
 import { buggySpeed } from './buggyParams'
 import type { RAPIER } from '../core/physics'
@@ -17,6 +17,7 @@ export const buggyLavaFloat = defineParam({
 const tmpP = new THREE.Vector3()
 const tmpF = new THREE.Vector3()
 const tmpE = new THREE.Vector3()
+const tmpV = new THREE.Vector3()
 
 export interface LavaInput {
   x: number
@@ -37,7 +38,7 @@ export function applyLava(
   const terrain=liquidTerrains.get(ub.body)
   if (terrain && liquidKind(terrain,ub.pos.x,ub.pos.z)!=='water') return false
   // The shared hydrodynamic pass owns forces, but controllers still need contact for motor drag.
-  if (waterSinking.value) return terrain ? hasWaterContact(ub.body, terrain) : false
+  if (waterSinking.value) return terrain ? hasWaterContact(ub.body, terrain, ub.pos, ub.q) : false
   if (!buggyLavaFloat.value) return false
   const b = ub.body
   const pos = ub.pos
@@ -58,16 +59,17 @@ export function applyLava(
     ub.angularDrag = 2
 
     const n = points.length
-    for (const local of points) {
-      tmpP.copy(local).applyQuaternion(ub.q).add(pos)
+    const invN = 1 / n
+    for (let i = 0; i < n; i++) {
+      tmpP.copy(points[i]).applyQuaternion(ub.q).add(pos)
       const depth = liquidAt(tmpP.x, tmpP.z) - tmpP.y
       if (depth <= 0) continue
-      const v = b.velocityAtPoint(tmpP)
-      const speed = Math.hypot(v.x, v.y, v.z)
+      const v = ub.velocityAtPoint(tmpP, tmpV)
+      const speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
       // Static lift by depth (changed), skip force by speed (original), drag (original).
-      const lift = (weight * 1.6 * Math.min(1, depth / 0.5)) / n
-      const skip = (1.8 * speed * (speed > 15 ? 100 : 15)) / n
-      tmpF.set(-v.x * 200 / n, lift + skip - (v.y * 200) / n, -v.z * 200 / n)
+      const lift = weight * 1.6 * Math.min(1, depth * 2) * invN
+      const skip = 1.8 * speed * (speed > 15 ? 100 : 15) * invN
+      tmpF.set(-v.x * 200 * invN, lift + skip - v.y * 200 * invN, -v.z * 200 * invN)
       ub.addForceAtPosition(tmpF, tmpP)
     }
     if (input.y >= 0) {
@@ -84,7 +86,7 @@ export function applyLava(
   // Diving, Buggy.js 472-475: the original's upward push (200, or 400 with wings) was below the
   // buggy's weight; 1.5 times the weight brings it back up to the float band.
   if (pos.y < h) {
-    const v = b.linvel()
+    const v = ub.linvel
     ub.addForce(tmpF.set(-v.x * 8, -v.y * 8 + weight * (input.wingsOpen ? 2 : 1.5), -v.z * 8))
     ub.angularDrag = 2
     return true
@@ -178,8 +180,8 @@ const waterHull:HullProfile={buoyancy:1.6,thickness:1,linear:.5,quadratic:.04,he
  * `planing` (how far it has risen onto the plane, which wets less hull) is the buggy's derived
  * planing speed.
  */
-function waterProfile(body:RAPIER.RigidBody,g:number):HullProfile{
- const w=waterProfiles.buggy,patch=planingPatch(body)
+function waterProfile(body:RAPIER.RigidBody,g:number,patch:PlaningPatch|null):HullProfile{
+ const w=waterProfiles.buggy
  waterHull.buoyancy=w.buoyancy.value;waterHull.thickness=waterThickness.value;waterHull.paddle=waterPaddle.value
  waterHull.planing=patch?planingSpeed(body.mass(),patch.area,g,w.planing.value):Infinity
  waterHull.porpoise=waterPorpoise.value;waterHull.waddle=waterWaddle.value;waterHull.planeLift=0;waterHull.steer=waterSteer.value;waterHull.liftSpeed=waterLiftSpeed.value;waterHull.coast=waterCoast.value
@@ -249,7 +251,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const type=liquidKind(terrain,p.x,p.z)
  state.stuck=false;state.skipping=0
  ageWheelSkips(state.wheelSkips,dt)
- state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
+ if(state.heat>0)state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
  state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
  state.wingWasOpen=wingsOpen
  const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'
@@ -288,7 +290,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   softenController(body,state,wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2))
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
-  const profile=lava?lavaProfile():waterProfile(body,-world.gravity.y)
+  const patch=lava?null:planingPatch(body)
+  const profile=lava?lavaProfile():waterProfile(body,-world.gravity.y,patch)
   // Water holds a buggy up only while it works to stay up; open wings carry it instead.
   if(!lava)profile.sink=wingsOpen?undefined:waterSink.value
   // Skipping and planing: the shared planing contact on the buggy's own hull, first, so the
@@ -297,25 +300,27 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // (liquidHull.ts STEER), narrowing with speed (water.buggy.keelSpeed): the wheels' own angle is
   // the dry tyres' and their limiter takes it to a fraction of a degree at speed. Slow, the
   // wheels' four-wheel steer is larger and is kept.
-  const sp=Math.hypot(v.x,v.z),wheel=state.wheel
+  const sp=Math.sqrt(v.x*v.x+v.z*v.z),wheel=state.wheel
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
   skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
-  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips)
+  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch)
   // Flat out near top speed the tyres hold the skim (water.buggy.skimAbove): they cancel the
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
   // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. Coasting does nothing.
   if(!lava){
    const flatOut=THREE.MathUtils.smoothstep(input.y,.9,1)
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
-   const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
-   forward.set(0,0,-1).applyQuaternion(liquidQ)
-   const fl=Math.hypot(forward.x,forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
-   const fv=v.x*fhx+v.z*fhz
-   const hold=state.skimT>0?flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top):0
-   if(hold>0){const m=body.mass(),pull=m*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
-    scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
-    body.addForce(scratchVec,true)}
+   if(state.skimT>0&&flatOut>0){
+    const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
+    forward.set(0,0,-1).applyQuaternion(liquidQ)
+    const fl=Math.sqrt(forward.x*forward.x+forward.z*forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
+    const fv=v.x*fhx+v.z*fhz
+    const hold=flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top)
+    if(hold>0){const m=body.mass(),pull=m*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
+     scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
+     body.addForce(scratchVec,true)}
+   }
   }
   hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava?1:0
   state.hullWet=applyHull(body,world,terrain,type,profile,state.hull,hullInput,dt)
@@ -342,7 +347,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  }
  if(!immersion||type==='water')return
  const v=body.linvel(),w=body.angvel(),r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
- const fraction=Math.min(1,immersion/.5)
+ const fraction=Math.min(1,immersion*2)
  state.stuck=state.lavaDepth>=lavaSinkDepth.value*.65&&(v.x*v.x+v.z*v.z<2.25)
  if(body.isKinematic())return
  // Replace native drive forces only while immersed. Gravity still belongs to Rapier. The

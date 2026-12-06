@@ -265,13 +265,15 @@ export function applyPlanet(
 
 let cachedPlanetLook: unknown = Symbol('uninit')
 let cachedPlanetRecipe: PlanetRecipe = PLANETS[0]
+let cachedLookParam = params.get('terrain.look')
 let cachedNameSeed = NaN
 let cachedWorldSeed = NaN
 let cachedWorldTitle = ''
 
 /** The recipe whose look matches the current world, for labels and share links. */
 export function currentPlanet(): PlanetRecipe {
-  const look = params.get('terrain.look')?.value
+  if (!cachedLookParam) cachedLookParam = params.get('terrain.look')
+  const look = cachedLookParam?.value
   if (look !== cachedPlanetLook) {
     cachedPlanetLook = look
     cachedPlanetRecipe = PLANETS.find((p) => p.id === recipeIdForLook(look)) ?? PLANETS[0]

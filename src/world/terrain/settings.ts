@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { macroShapes, riverSeating, terrainCaves } from '../../../shared/previewParams'
+import { macroShapes, massifStyle, riverSeating, terrainCaves } from '../../../shared/previewParams'
 import { BIOME_NAMES } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -159,6 +159,7 @@ export const LOOK_ALPINE = 2
 
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
+  massifStyle: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -202,6 +203,7 @@ export interface TerrainSettings {
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
+  massifStyle,
   macroShapes,
   riverSeating,
   caves: terrainCaves,
@@ -227,6 +229,15 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   treeCover: terrainTreeCover,
   fords: terrainFords,
   hillRoads: terrainHillRoads,
+}
+
+/** An older saved generator request may omit the preview selector. */
+export function massifArchetype(s: TerrainSettings): number {
+  if (!s.massifStyle) return 0
+  if (s.massifStyle > 1) return s.massifStyle - 1
+  if (s.look === 0 || s.look === 5) return 1
+  if (s.look === 2 || s.look === 3 || s.look === 4 || s.look === 7) return 2
+  return 3
 }
 
 /** Param ids whose change regenerates the terrain. */

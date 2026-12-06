@@ -122,6 +122,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
+  // Share of Plasma Thunder's charge funnel drawn (src/weapons/chargeField.ts): streamers, embers
+  // and arcs thin out on weak levels; a uniform, so a level change builds nothing.
+  'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
   'water.spray': [false, true, true, true, true, true],
@@ -133,6 +136,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
+  'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],
@@ -741,7 +746,7 @@ export class QualityGovernor {
     this.settle = settleMs; this.clearEvidence(); this.pendingLevel = null
     return { level: this.level, rung: this.rung, reason, settings: this.settings }
   }
-  private clearEvidence() { this.window = []; this.windowMs = this.slowMs = this.cleanMs = 0 }
+  private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = 0 }
   /** First rung of the ladder that is nowhere richer than the given settings, so a remap never upgrades anything. */
   private mapRung(from: RungSettings, ladder = this.ladder) {
     const index = ladder.findIndex(rung => notAbove(rung, from))
@@ -825,7 +830,7 @@ export class QualityGovernor {
     if (this.windowMs < GOVERNOR.windowMs) return null
     const sorted = this.window.sort((a, b) => a - b), at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
     const w: FrameWindow = { frames: sorted.length, durationMs: this.windowMs, p10: at(0.1), p90: at(0.9), p95: at(0.95) }
-    this.last = w; this.window = []; this.windowMs = 0
+    this.last = w; this.window.length = 0; this.windowMs = 0
     this.noteDisplay(w.p10, false)
     this.warmup += w.durationMs
     if (this.warmup < GOVERNOR.warmupMs || !this.auto) return null
@@ -1524,10 +1529,13 @@ export class QualityController implements QualitySource {
    * down before the player has started. Evidence gathered so far is dropped too. Such a
    * frame is also a covered moment, so a pending level climb is taken then.
    */
+  private readonly readBots = () => this.botsNow()
+  private readonly sampleQuality: EffectiveQuality = { kind: 'base', pixelRatio: 1, vehicleShading: 1, particles: 1, shadows: 1, post: 1, level: 0, rung: 0, rungs: 1, auto: true, targetFps: 60 }
   frame(metrics: FrameMetrics, judge = true) {
     if(this.disposed)return
+    const hidden = document.hidden
     const wasLoading=this.loading
-    const counted=this.history.observe(metrics,!document.hidden)
+    const counted=this.history.observe(metrics,!hidden)
     if (this.counting) {
       const c = this.counting
       if (typeof metrics.pipelinesFresh === 'number') c.record.pipelinesCreated = (c.record.pipelinesCreated ?? 0) + metrics.pipelinesFresh
@@ -1543,19 +1551,22 @@ export class QualityController implements QualitySource {
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
       const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1)
-      let change = this.governor.sample(metrics.frameMs, judge && !document.hidden) ?? moved
+      let change = this.governor.sample(metrics.frameMs, judge && !hidden) ?? moved
       const covered = !change && !judge
       if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()
       if (change) { this.lastReason = change.reason; this.apply('governor', covered) }
     }
     const g=this.governor
-    const eligible=!wasLoading&&!this.loading&&judge&&!document.hidden
+    const eligible=!wasLoading&&!this.loading&&judge&&!hidden
     const botChanges=g.botChanges
-    if(this.history.sample(metrics,eligible,{...g.settings,level:g.level,rung:g.rung,rungs:g.ladder.length,auto:g.auto,targetFps:Math.round(1000/g.targetMs)},this.botsNow())||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
+    const sq=this.sampleQuality, s=g.settings
+    sq.kind=s.kind;sq.pixelRatio=s.pixelRatio;sq.vehicleShading=s.vehicleShading;sq.particles=s.particles;sq.shadows=s.shadows;sq.post=s.post
+    sq.level=g.level;sq.rung=g.rung;sq.rungs=g.ladder.length;sq.auto=g.auto;sq.targetFps=Math.round(1000/g.targetMs)
+    if(this.history.sample(metrics,eligible,sq,this.readBots)||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
     this.botChangesSeen=botChanges
     // Ease toward the rung's budget: full while effects are not faded (or none are active).
     const wanted = this.targetPostBudget
-    const step = Math.min(1, Math.max(0, metrics.frameMs) / 500)
+    const step = Math.min(1, Math.max(0, metrics.frameMs) * 0.002)
     this.budget += Math.max(-step, Math.min(step, wanted - this.budget))
     this.hudElapsed += metrics.frameMs
     if (this.hud && !this.hud.hidden && this.hudElapsed >= 250) {

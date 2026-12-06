@@ -22,7 +22,7 @@ import type { System } from '../../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { retire } from '../../../core/retire'
 import { nearestImage } from '../../../../shared/wrap'
-import { markStaticCurveTree, overHorizon } from '../../curve'
+import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
@@ -40,6 +40,8 @@ interface CavernEntry {
   colX: number
   colZ: number
   top: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 export interface CavernStats {
@@ -144,7 +146,7 @@ export class Caverns implements System {
           collider = this.world.createCollider(desc)
         } else stats.far += triangles
       }
-      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top })
+      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, topAngle: 0, topAngleInvR: -1 })
       stats.count++
     }
     this.stats = stats
@@ -178,6 +180,8 @@ export class Caverns implements System {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
     const size = this.sampler.data.size
+    const hs = horizonState()
+    const hsInvR = hs.invR
     for (let ei = 0; ei < this.entries.length; ei++) {
       const entry = this.entries[ei]
       const c = entry.placement
@@ -185,7 +189,22 @@ export class Caverns implements System {
       const dx = wx - cam.x, dz = wz - cam.z
       const distSq = dx * dx + dz * dz
       // The hill's surface over the pit is ground: it is drawn as far as the ground is.
-      const visible = !overHorizon(wx, wz, c.clearRadius + 30, entry.top + 12)
+      let visible = true
+      if (hsInvR > 0) {
+        const top = entry.top + 12
+        let maxDist: number
+        if (top > 0) {
+          if (entry.topAngleInvR !== hsInvR) {
+            entry.topAngleInvR = hsInvR
+            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + c.clearRadius + 30
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + c.clearRadius + 30
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        visible = hdx * hdx + hdz * hdz <= maxDist * maxDist
+      }
       const lodD = LOD_DISTANCE + c.clearRadius
       const drawD = this.drawDistance + c.clearRadius
       const near = distSq <= lodD * lodD

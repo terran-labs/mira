@@ -35,6 +35,7 @@ import { cordGlow, cordPull, cordSag, predict, reducedMass, type CordTuning } fr
 import { drapeCord, type CordSurface } from './drape'
 import { PHASE_WRAP, SLACK_RGB, TAUT_RGB, TETHER_SEGMENTS, TetherLook, paintGlow, reducedMotion, tetherColor } from './tether'
 import { HeldFire } from '../heldFire'
+import { curveAttachment } from '../../world/curve'
 
 type Vec3 = [number, number, number]
 
@@ -192,9 +193,9 @@ export function isTransparentOnlyHit(root: THREE.Object3D, origin: THREE.Vector3
   return true
 }
 
-function bodyCom(body: RAPIER.RigidBody): THREE.Vector3 {
+function bodyCom(body: RAPIER.RigidBody, out = new THREE.Vector3()): THREE.Vector3 {
   const c = (body as { worldCom?: () => { x: number; y: number; z: number } }).worldCom?.() ?? body.translation()
-  return new THREE.Vector3(c.x, c.y, c.z)
+  return out.set(c.x, c.y, c.z)
 }
 
 /** Muzzle, in the vehicle's frame when no cockpit is registered. */
@@ -789,28 +790,43 @@ export class Bungee implements System {
     return null
   }
 
+  private readonly pullA = new THREE.Vector3()
+  private readonly pullVa = new THREE.Vector3()
+  private readonly pullB = new THREE.Vector3()
+  private readonly pullVb = new THREE.Vector3()
+  private readonly pullDir = new THREE.Vector3()
+  private readonly pullEnds = { a: this.pullA, va: this.pullVa, b: this.pullB, vb: this.pullVb, ma: 0, mb: 0 }
+  private readonly spanA = new THREE.Vector3()
+  private readonly spanB = new THREE.Vector3()
+
   /** The two ends of a cord, near each other in the wrapping world, from this client's view. */
   private ends(c: Cord, predicted: boolean): { a: THREE.Vector3; va: THREE.Vector3; b: THREE.Vector3; vb: THREE.Vector3; ma: number; mb: number } | null {
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) return null
     const la = owner.body.linvel()
-    const a = bodyCom(owner.body)
-    const va = new THREE.Vector3(la.x, la.y, la.z)
+    const a = bodyCom(owner.body, this.pullA)
+    const va = this.pullVa.set(la.x, la.y, la.z)
     if (predicted) predictInto(a, va, this.hooks.lagOf(c.owner))
     const ma = massOf(owner.body)
+    const out = this.pullEnds
+    out.ma = ma
     if (c.to === null) {
       if (!c.at) return null
-      return { a, va, b: this.nearestTo(c.at, a), vb: new THREE.Vector3(), ma, mb: Infinity }
+      this.nearestTo(c.at, a, this.pullB)
+      this.pullVb.set(0, 0, 0)
+      out.mb = Infinity
+      return out
     }
     const other = this.hooks.vehicleOf(c.to)
     if (!other) return null
     const lb = other.body.linvel()
-    const b = bodyCom(other.body)
-    const vb = new THREE.Vector3(lb.x, lb.y, lb.z)
+    const b = bodyCom(other.body, this.pullB)
+    const vb = this.pullVb.set(lb.x, lb.y, lb.z)
     if (predicted) predictInto(b, vb, this.hooks.lagOf(c.to))
     const size = this.hooks.wrapSize()
     if (size > 0) { b.x = a.x + wrapDelta(a.x, b.x, size); b.z = a.z + wrapDelta(a.z, b.z, size) }
-    return { a, va, b, vb, ma, mb: massOf(other.body) }
+    out.mb = massOf(other.body)
+    return out
   }
 
   private pullCord(c: Cord, dt: number): void {
@@ -822,11 +838,11 @@ export class Bungee implements System {
     const ownsB = c.to !== null && this.hooks.owns(c.to)
     const e = this.ends(c, true)
     if (!e) return
-    const dir = e.b.clone().sub(e.a)
+    const dir = this.pullDir.subVectors(e.b, e.a)
     const length = dir.length()
     if (length < 1e-4) return
-    dir.divideScalar(length)
-    const rate = dir.dot(e.vb.clone().sub(e.va))
+    dir.multiplyScalar(1 / length)
+    const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
     const mu = reducedMass(e.ma, e.mb)
     const f = cordPull(length, c.rest, rate, mu, this.tuning())
     c.pull = f
@@ -842,16 +858,21 @@ export class Bungee implements System {
   }
 
   private span(c: Cord, from: { x: number; y: number; z: number }, to: number | null = c.to, point?: THREE.Vector3): number {
-    const a = new THREE.Vector3(from.x, from.y, from.z)
+    const a = this.spanA.set(from.x, from.y, from.z)
     let b: THREE.Vector3 | null = null
     if (point) b = point
     else if (to !== null) {
       const v = this.hooks.vehicleOf(to)
-      if (v) b = bodyCom(v.body)
-    } else if (c.at) b = this.nearestTo(c.at, a)
+      if (v) b = bodyCom(v.body, this.spanB)
+    } else if (c.at) b = this.nearestTo(c.at, a, this.spanB)
     if (!b) return c.rest
     const size = this.hooks.wrapSize()
-    if (size > 0) return Math.hypot(wrapDelta(a.x, b.x, size), b.y - a.y, wrapDelta(a.z, b.z, size))
+    if (size > 0) {
+      const dx = wrapDelta(a.x, b.x, size)
+      const dy = b.y - a.y
+      const dz = wrapDelta(a.z, b.z, size)
+      return Math.sqrt(dx * dx + dy * dy + dz * dz)
+    }
     return a.distanceTo(b)
   }
 
@@ -897,14 +918,14 @@ export class Bungee implements System {
     if (!owner || c.slot < 0) { look.hideCord(c.slot); return }
     // Drawn between the rendered (interpolated) vehicles, not the physics bodies, so the cord
     // stays on the roof at any frame rate.
-    const a = this.hitch(owner, this.drawA)
+    const a = curveAttachment(owner.object.position, this.hitch(owner, this.drawA))
     const b = this.drawB
     const size = this.hooks.wrapSize()
     if (c.hook) b.copy(c.hook.pos)
     else if (c.to !== null) {
       const other = this.hooks.vehicleOf(c.to)
       if (!other) { look.hideCord(c.slot); return }
-      this.hitch(other, b)
+      curveAttachment(other.object.position, this.hitch(other, b))
       if (size > 0) { b.x = a.x + wrapDelta(a.x, b.x, size); b.z = a.z + wrapDelta(a.z, b.z, size) }
     } else if (c.at) {
       b.copy(c.at)
@@ -1045,10 +1066,10 @@ export class Bungee implements System {
     return new THREE.Vector3(nearestImage(p.x, 0, size), p.y, nearestImage(p.z, 0, size))
   }
 
-  private nearestTo(p: THREE.Vector3, ref: THREE.Vector3): THREE.Vector3 {
+  private nearestTo(p: THREE.Vector3, ref: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
     const size = this.hooks.wrapSize()
-    if (!(size > 0)) return p.clone()
-    return new THREE.Vector3(nearestImage(p.x, ref.x, size), p.y, nearestImage(p.z, ref.z, size))
+    if (!(size > 0)) return out.copy(p)
+    return out.set(nearestImage(p.x, ref.x, size), p.y, nearestImage(p.z, ref.z, size))
   }
 
   private nearest(p: THREE.Vector3): THREE.Vector3 {

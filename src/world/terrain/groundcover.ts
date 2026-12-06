@@ -32,7 +32,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, step, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -628,13 +628,17 @@ class Layer {
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
       this.refreshNearClearances(lowX, lowZ)
     }
+    const remLowX = ((lowX % n) + n) % n
+    const remLowZ = ((lowZ % n) + n) % n
     while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
       this.fullLeft--
-      const i = s % n, j = (s - i) / n
-      const cx = lowX + ((((i - lowX) % n) + n) % n)
-      const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+      const j = (s / n) | 0, i = s - j * n
+      let ox = i - remLowX; if (ox < 0) ox += n
+      let oz = j - remLowZ; if (oz < 0) oz += n
+      const cx = lowX + ox
+      const cz = lowZ + oz
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       this.cellX[s] = cx
       this.cellZ[s] = cz
@@ -652,9 +656,11 @@ class Layer {
         this.qHead = next === count ? 0 : next
         this.qCount--
         this.queued[s] = 0
-        const i = s % n, j = (s - i) / n
-        const cx = lowX + ((((i - lowX) % n) + n) % n)
-        const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+        const j = (s / n) | 0, i = s - j * n
+        let ox = i - remLowX; if (ox < 0) ox += n
+        let oz = j - remLowZ; if (oz < 0) oz += n
+        const cx = lowX + ox
+        const cz = lowZ + oz
         if (this.cellX[s] === cx && this.cellZ[s] === cz) continue
         this.cellX[s] = cx
         this.cellZ[s] = cz
@@ -1066,8 +1072,9 @@ class Layer {
     // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
-    const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
     const worldSize = data.size, halfWorld = this.halfSize
+    const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
+    const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
     let minPadDist2 = Infinity
     const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
@@ -1101,7 +1108,7 @@ class Layer {
     } else if (road < TRACK_CLEAR) {
       if (road < TRACK_RUTS) return
       // Thinning back in from the worn edge of the track, shorter nearer it.
-      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
+      const t = (road - TRACK_RUTS) * (1 / (TRACK_CLEAR - TRACK_RUTS))
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
       roadScale = 0.55 + 0.45 * t
     }
@@ -1146,11 +1153,12 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
-    const gi = Math.min(this.maxIdx, Math.round((wz + this.halfSize) * this.invCell)) * data.resolution +
-      Math.min(this.maxIdx, Math.round((wx + this.halfSize) * this.invCell))
+    const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
+    const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
+    const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
-      const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
+      const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
@@ -1227,7 +1235,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
     const b = r.bounds
     const reach = best < FLOW_REACH ? best : FLOW_REACH
     if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width / 2
+    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
     if (d < best) {
       if (d <= 0) return 1
       best = d
@@ -1359,7 +1367,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
               const len = d2.sqrt()
               const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
               If(w.greaterThan(press), () => { press.assign(w) })
-              push.addAssign(d.div(len.max(0.05)).mul(w))
+              push.addAssign(d.mul(w.div(len.max(0.05))))
             })
           })
         }
@@ -1372,7 +1380,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
             lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
             If(lying.greaterThan(0.001), () => {
               const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-              const fall = swept.div(swept.length().max(0.0001))
+              const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8)))
               const angle = lying.mul(swishBend).mul(LAY).min(1.54)
               const sA = sin(angle)
               laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
@@ -1799,7 +1807,7 @@ export class GroundCover implements System {
     const over = this.exposureOver()
     // Night is when the exposure has been raised well above its daytime value: measured,
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
-    const night = Math.max(0, Math.min(1, (over - 2.5) / 3.5))
+    const night = Math.max(0, Math.min(1, (over - 2.5) * (1 / 3.5)))
     glowScale.value = (0.3 + 3.7 * night) / Math.max(1, over)
     const hue = terrainFloraHue.value
     if (hue !== this.lastHue) {
@@ -1823,7 +1831,7 @@ export class GroundCover implements System {
     if (night > 0.02 && this.flyLook) {
       applyFireflyParams()
       const rough = Math.max(strength, Math.max(0, (storminess.value - 0.5) * 2))
-      fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) / 0.6))
+      fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) * (1 / 0.6)))
       fireflies.wind.value.set(cosH, sinH).multiplyScalar(0.3 + 1.2 * strength)
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
@@ -1864,10 +1872,13 @@ export class GroundCover implements System {
    * to touch the grass, and at two points on the nearest one's trail, so the grass it
    * crossed takes a moment to stand up again.
    */
+  private static readonly SWISH_FOOTPRINT_REACH_SQ = (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2
+
   private press(dt: number): void {
     const cam = this.camera.position, slots = this.pressing
     for (const s of slots) { s.w = 0; s.d2 = Infinity; s.o = null }
     let prints = 0
+    const swishFootprintReachSq = GroundCover.SWISH_FOOTPRINT_REACH_SQ
     if (this.vehicles) {
       for (const o of this.vehicles()) {
         const x = o.position.x, z = o.position.z
@@ -1878,7 +1889,7 @@ export class GroundCover implements System {
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
         // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
         const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
-        const needsClearance = !isTracked || (d2 <= (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2 && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
+        const needsClearance = !isTracked || (d2 <= swishFootprintReachSq && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
         const clearance = needsClearance ? Math.max(0, o.position.y - this.sampler.heightAt(x, z)) : 0
         const ground = touch ? this.footprint(o, touch, clearance, prints, d2, dt) : 'wash'
         if (ground === 'printed') prints++
@@ -1886,7 +1897,7 @@ export class GroundCover implements System {
         // A hovercraft's or a jet's wash flutters the grass: wheels press hardest; a
         // hovercraft a metre or two up still flattens it with its wash, over a wider
         // circle; nothing higher than about 6 m reaches the ground.
-        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) / 4.5))
+        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) * (1 / 4.5)))
         if (w <= 0) continue
         // Keep the four nearest, nearest first.
         let i = slots.length - 1
@@ -1943,30 +1954,39 @@ export class GroundCover implements System {
     } else if (size) {
       halfLength = size.halfLength; halfWidth = size.halfWidth
       // Wheels on the ground; copies whose contact is not simulated go by their height.
-      w = touch.grounded > 0 ? 1 : clearance < 1.0 ? 1 : clearance < 1.6 ? (1.6 - clearance) / 0.6 : 0
+      w = touch.grounded > 0 ? 1 : clearance < 1.0 ? 1 : clearance < 1.6 ? (1.6 - clearance) * (1 / 0.6) : 0
     } else return 'wash'
     const x = o.position.x, z = o.position.z
     let was = this.last.get(o)
     if (!was) { was = { x, z, vx: 0, vz: 0 }; this.last.set(o, was) }
     const px = was.x, pz = was.z
     was.x = x; was.z = z
-    if (w <= 0 || d2 > (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2) return 'off'
+    if (w <= 0 || d2 > GroundCover.SWISH_FOOTPRINT_REACH_SQ) return 'off'
     // Its heading on the ground: the object's forward (-z), flattened.
     const q = o.quaternion
     let fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-    const n = Math.hypot(fx, fz)
-    if (n > 1e-3) { fx /= n; fz /= n } else { fx = 0; fz = -1 }
+    const nSq = fx * fx + fz * fz
+    if (nSq > 1e-6) { const invN = 1 / Math.sqrt(nSq); fx *= invN; fz *= invN } else { fx = 0; fz = -1 }
     const p = this.prints[at] ?? (this.prints[at] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: 0, halfLength: 0, halfWidth: 0, w: 0 })
-    if (dt > 0 && Math.hypot(x - px, z - pz) < 2 + 80 * dt) {
-      const blend = -Math.expm1(-dt / 0.14)
-      was.vx += ((x - px) / dt - was.vx) * blend
-      was.vz += ((z - pz) / dt - was.vz) * blend
+    const dmx = x - px, dmz = z - pz
+    const maxMove = 2 + 80 * dt
+    if (dt > 0 && dmx * dmx + dmz * dmz < maxMove * maxMove) {
+      const blend = -Math.expm1(-dt * (1 / 0.14))
+      const invDt = 1 / dt
+      was.vx += (dmx * invDt - was.vx) * blend
+      was.vz += (dmz * invDt - was.vz) * blend
     } else {
       was.vx = was.vz = 0
     }
-    const speed = Math.hypot(was.vx, was.vz)
-    p.travelX = speed > 0.6 ? was.vx / speed : fx
-    p.travelZ = speed > 0.6 ? was.vz / speed : fz
+    const speedSq = was.vx * was.vx + was.vz * was.vz
+    if (speedSq > 0.36) {
+      const invSpeed = 1 / Math.sqrt(speedSq)
+      p.travelX = was.vx * invSpeed
+      p.travelZ = was.vz * invSpeed
+    } else {
+      p.travelX = fx
+      p.travelZ = fz
+    }
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }

@@ -80,17 +80,20 @@ export class RingEdges {
       m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
       m.fog = false
       m.colorNode = vec3(0, 0, 0)
-      // Skip pow(0.7) and waterHalfWeight outside the narrow ring band (~93% of every quad).
+      // Skip sqrt, pow(0.7), and waterHalfWeight outside the narrow ring band (~93% of every quad).
       m.opacityNode = Fn(() => {
         const out = float(0).toVar()
         const fade = look.x.toVar()
         If(fade.greaterThan(0.001), () => {
           const halfW = look.z.max(1e-3).toVar()
-          const r = p.length()
-          const d = abs(r.sub(look.y)).toVar()
-          If(d.lessThan(halfW), () => {
-            const band = float(1).sub(d.div(halfW)).pow(0.7)
-            out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half)))
+          const rSq = p.dot(p)
+          const outer = look.y.add(halfW)
+          If(rSq.lessThan(outer.mul(outer)), () => {
+            const d = abs(rSq.sqrt().sub(look.y)).toVar()
+            If(d.lessThan(halfW), () => {
+              const band = float(1).sub(d.div(halfW)).pow(0.7)
+              out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half)))
+            })
           })
         })
         return out
@@ -258,12 +261,14 @@ export class ImpactPulses {
       const t = e.age / e.seconds
       this.transform.position.copy(e.at)
       this.transform.quaternion.copy(e.rotation)
+      const rem = 1 - t
+      const rem2 = rem * rem
       // A ring races out and slows (ease-out): most of its reach in the first third of its life,
       // while it is still bright, so it reads at a glance; growing evenly, it was small while visible.
-      this.transform.scale.setScalar(t < 1 ? e.radius * (this.kind === 'glow' ? 1 : 0.15 + 0.85 * (1 - (1 - t) ** 3)) : 0)
+      this.transform.scale.setScalar(t < 1 ? e.radius * (this.kind === 'glow' ? 1 : 0.15 + 0.85 * (1 - rem2 * rem)) : 0)
       this.transform.updateMatrix()
       this.mesh.setMatrixAt(i, this.transform.matrix)
-      this.mesh.setColorAt(i, this.color.copy(e.color).multiplyScalar(t < 1 ? (this.kind === 'glow' ? (1 - t) ** 1.6 : (1 - t) ** 2) : 0))
+      this.mesh.setColorAt(i, this.color.copy(e.color).multiplyScalar(t < 1 ? (this.kind === 'glow' ? rem ** 1.6 : rem2) : 0))
       if (this.edges) {
         // The band's width on screen: never thinner than EDGE_MIN_PX (at 40 m it was about two
         // pixels and barely read) nor thicker than EDGE_MAX_PX (a ring bursting on your own car,
@@ -282,7 +287,7 @@ export class ImpactPulses {
         // strong black band against dark ground would look cut out.
         const lit = Math.max(day, e.beam * EDGE_NIGHT_ALPHA)
         if (day < 1 && e.beam > day) { half *= 0.6 + 0.4 * day; at = 0.94 + half }
-        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, t < 1 ? (1 - t) ** 2 * lit : 0, at, half)
+        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, t < 1 ? rem2 * lit : 0, at, half)
       }
       active ||= t < 1
     }
