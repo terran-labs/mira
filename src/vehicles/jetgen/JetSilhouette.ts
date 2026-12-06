@@ -6,6 +6,7 @@ import { setRole } from '../skins/showroom'
 
 /** Far-distance geometry uses the design's outline, without intakes, joints or moving parts. */
 class SilhouetteBuilder extends Builder {
+  readonly ringPanels: THREE.BufferGeometry[] = []
   constructor() { super(.1, true, true) }
 
   override body(mat: Mat, keys: number[][], o: Parameters<Builder['body']>[2] = {}): void {
@@ -34,7 +35,9 @@ class SilhouetteBuilder extends Builder {
       if (o.mirror !== false && end[0] === 0 && Math.abs(dx) > 1e-6) {
         for (const p of rings[rings.length - 1]) { p.y -= dy / dx * p.x; p.x = 0 }
       }
-      this.add('paint', loft(rings))
+      const geometry = loft(rings)
+      if (o.flap) this.ringPanels.push(geometry)
+      else this.add('paint', geometry)
     }
   }
 }
@@ -42,15 +45,35 @@ class SilhouetteBuilder extends Builder {
 function createSilhouetteGeometry(): THREE.BufferGeometry {
   const builder = new SilhouetteBuilder(); SHIPPED_JET.build(builder)
   const parts = builder.pieces.map(p => p.geometry)
+  // Put the six ring panels last so both poses draw from the same vertex and index buffers.
+  const stowedCount = parts.reduce((n, g) => n + (g.index?.count ?? g.getAttribute('position').count), 0)
+  parts.push(...builder.ringPanels)
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
+  geometry.userData.stowedCount = stowedCount
   return geometry
 }
 
 let silhouetteGeometry: THREE.BufferGeometry | undefined
 
-/** One opaque draw beyond 120 metres. The fixed outline is shared and paint belongs to the mesh. */
+let submergedGeometry: THREE.BufferGeometry | undefined
+
+/** Both draw ranges are shared and immutable, so nearby actors can use different poses. */
+export function jetSilhouetteGeometry(stowed: boolean): THREE.BufferGeometry {
+  const full = silhouetteGeometry ??= createSilhouetteGeometry()
+  if (!stowed) return full
+  if (!submergedGeometry) {
+    const g = new THREE.BufferGeometry()
+    g.setIndex(full.index)
+    for (const [name, attribute] of Object.entries(full.attributes)) g.setAttribute(name, attribute)
+    g.setDrawRange(0, full.userData.stowedCount)
+    submergedGeometry = g
+  }
+  return submergedGeometry
+}
+
+/** One opaque draw beyond 120 metres. The outline is shared and paint belongs to the mesh. */
 export function buildJetSilhouette(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
-  const geometry = silhouetteGeometry ??= createSilhouetteGeometry()
+  const geometry = jetSilhouetteGeometry(false)
   // The same plain numbers as the closer levels' paint, so the jet does not turn pale when it
   // steps down to the outline at 120 metres.
   const mesh = new THREE.Mesh(geometry, setRole(new THREE.MeshStandardMaterial({ color: SHIPPED_JET.paint, metalness: .8, roughness: .3 }), 'paint'))

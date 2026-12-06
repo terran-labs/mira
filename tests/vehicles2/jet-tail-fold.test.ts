@@ -44,10 +44,11 @@ describe('jet tail fold: when it stows', () => {
     // Hover mode, at any speed: stowed.
     expect(tailFoldWanted(query({ hover: true, speed: fast() }))).toBe(true)
     expect(tailFoldWanted(query({ hover: true }))).toBe(true)
-    // Flight mode, slow under water or slow on the gear: stowed. Fast, or slow in clear air: out.
+    // Submersion stows the tail in either mode. Above the surface, the gear rule still applies.
     expect(tailFoldWanted(query({ submerged: true, speed: slow() }))).toBe(true)
     expect(tailFoldWanted(query({ gearDown: true, speed: slow() }))).toBe(true)
-    expect(tailFoldWanted(query({ submerged: true, speed: fast() }))).toBe(false)
+    expect(tailFoldWanted(query({ submerged: true, speed: fast() }))).toBe(true)
+    expect(tailFoldWanted(query({ hover: true, submerged: true, speed: fast() }))).toBe(true)
     expect(tailFoldWanted(query({ speed: slow() }))).toBe(false)
     // Inside a zorb ball every mechanism rests.
     expect(tailFoldWanted(query({ zorbed: true, speed: fast() }))).toBe(true)
@@ -56,6 +57,23 @@ describe('jet tail fold: when it stows', () => {
     expect(tailFoldWanted(query({ gearDown: true, speed: between, stowed: true }))).toBe(true)
     expect(tailFoldWanted(query({ gearDown: true, speed: between, stowed: false }))).toBe(false)
     expect(tailFoldWanted(query({ gearDown: true, speed: fast(), stowed: true }))).toBe(false)
+  })
+
+  it('omits the ring panels from a distant submerged jet and restores them in air', () => {
+    jetTailFold.value = 1
+    const model = new GameJet()
+    try {
+      model.setLevel(2)
+      const full = model.far.geometry
+      // Shoot through an upper panel, well above the cockpit and boom struts.
+      const ray = new THREE.Raycaster(new THREE.Vector3(.32, .815, 8), new THREE.Vector3(0, 0, -1))
+      expect(ray.intersectObject(model.far).length).toBeGreaterThan(0)
+      model.update(0, 1, undefined, false, undefined, false, { pitch: 0, rollYaw: 0, lift: 0, submerged: true }, 0, 1)
+      expect(ray.intersectObject(model.far)).toHaveLength(0)
+      expect(model.far.geometry.index).toBe(full.index)
+      model.update(0, 1, undefined, false)
+      expect(model.far.geometry).toBe(full)
+    } finally { model.dispose() }
   })
 
   it('never jumps, turns back from anywhere and starts at its goal', () => {
@@ -269,13 +287,14 @@ describe('jet tail fold: the vehicle', () => {
     expect(folds[folds.length - 1]).toBe(1)
   })
 
-  it('stows a slow flight-mode jet under water and brings the tail out as it leaves', () => {
+  it('stows a fast flight-mode jet under water and brings the tail out as it leaves', () => {
     jetTailFold.value = 1
     const h = harness()
     let surface = 100
     Object.assign(h.terrain, { liquidKindAt: () => 'water', liquidHeightAt: () => surface })
     const v = new Jet(h.game, h.terrain, new THREE.Vector3(0, 60, 0))
     v.isLocal = false; v.input.special = true
+    v.body.setLinvel({ x: 0, y: 0, z: -2 * jetStall.value }, true)
     for (let i = 0; i < 30; i++) v.update(1 / 60, 1)
     expect(v.tailFoldAmount).toBe(1)
     // The water gone from over it, gear up and in flight mode: out it comes.

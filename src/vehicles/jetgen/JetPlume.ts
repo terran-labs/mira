@@ -457,7 +457,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
       const waterOut = vec4(0, 0, 0, 0).toVar()
       If(s.greaterThan(0.001), () => {
         const angle = atan(mix(radial.y, radial.z, port), radial.x).toVar()
-        const energy = clamp(strength.mul(brightness), 0, 2).toVar()
+        // Independent belly pads use the same relative drive as the detached bubble outlets.
+        const energy = clamp(strength.mul(brightness).mul(push.mul(subRear.w).add(1)), 0, 2).toVar()
         const r1 = float(1).sub(facing).max(0).toVar()
         const rim = r1.mul(r1.sqrt()).toVar(), wake = oneMinusAlong.pow(1.3).toVar()
         const accelAlong = along.add(.03).pow(.52).toVar()
@@ -687,7 +688,10 @@ export class JetPlume implements ThrusterOutletSource {
    * How hard each of the first four ports is pushing, 0 at rest: a pushing port's light grows
    * by that share, swelling and easing at the look's portPulse rate, and its bands bob further.
    */
-  setPortPush(a: number, b: number, c: number, d: number): void { this.push.set(a, b, c, d) }
+  setPortPush(a: number, b: number, c: number, d: number, independentUnderwater = false): void {
+    this.push.set(a, b, c, d)
+    this.subRear.w = independentUnderwater ? 1 : 0
+  }
 
   /** Bend the rear cones with their nozzles: radians, signed as NextJet.setVector. */
   setVector(pitch: number, yaw: number, roll: number): void { this.vector.set(pitch, yaw, roll) }
@@ -763,7 +767,7 @@ export class JetPlume implements ThrusterOutletSource {
     const e = this.mesh.matrixWorld.elements, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
     let any = 0
     let anyActive = false
-    this.subRear.set(0, 0, 0, 0)
+    this.subRear.set(0, 0, 0, this.subRear.w)
     for (let i = 0; i < nozzles.length; i++) {
       const n = nozzles[i], wet = this.sampleWaterPoint(water, e, step, n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
       if (wet > any) any = wet

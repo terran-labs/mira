@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
-import { buildJetSilhouette } from './JetSilhouette'
+import { buildJetSilhouette, jetSilhouetteGeometry } from './JetSilhouette'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { jetScale } from './size'
@@ -54,6 +54,7 @@ export class GameJet {
   readonly foldable = Number(jetTailFold.value) > 0
   /** How far the tail ring is folded away, 0 flight to 1 stowed. */
   private fold = 0
+  private stowFarRing = false
   private readonly controls = new THREE.Vector3()
   /** The controls as the petals, collars and plume follow them: critically damped (jet.vectorEase). */
   private readonly steered = new THREE.Vector3()
@@ -142,8 +143,9 @@ export class GameJet {
    * @param tailFold how far the tail ring is folded away, 0 flight to 1 stowed (Jet.ts decides and
    *   eases it). Only a foldable jet shows it.
    */
-  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }, repulsorLoad = 0, tailFold = 0): void {
+  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number; submerged?: boolean }, repulsorLoad = 0, tailFold = 0): void {
     this.gear = gear; this.throttle = throttle; this.fold = this.foldable ? tailFold : 0
+    this.stowFarRing = !!wash?.submerged && this.fold >= .5
     if (hover) {
       this.controls.set(0, 0, 0)
       for (let i = 0; i < 3; i++) { this.steering[i].x = 0; this.steering[i].v = 0 }
@@ -156,7 +158,15 @@ export class GameJet {
         criticalEase(this.steering[1], this.controls.y, time, step),
         criticalEase(this.steering[2], this.controls.z, time, step))
     }
-    if (hover) {
+    if (hover && wash?.submerged) {
+      const front = THREE.MathUtils.clamp(wash.lift - wash.pitch, 0, 1)
+      const rearR = THREE.MathUtils.clamp(wash.lift + wash.pitch - wash.rollYaw, 0, 1)
+      const rearL = THREE.MathUtils.clamp(wash.lift + wash.pitch + wash.rollYaw, 0, 1)
+      const drive = Math.max(front, rearR, rearL)
+      this.plume.set(drive, true, dt, drive === 0, repulsorLoad)
+      // Port push is relative to the common plume. A push of -1 extinguishes that pad.
+      this.plume.setPortPush(front - 1, rearR - 1, rearL - 1, 0, true)
+    } else if (hover) {
       const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
       const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
       this.plume.set(drive, true, dt, grounded, repulsorLoad)
@@ -178,6 +188,7 @@ export class GameJet {
   /** Reset the parked model before its next arrival, including an already built hidden close model. */
   resetPose(): void {
     this.gear = this.throttle = 0
+    this.stowFarRing = false
     // A jet arrives hovering, so with its tail stowed.
     this.fold = this.foldable && Number(jetTailFold.value) > 0 ? 1 : 0
     this.controls.set(0, 0, 0); this.steered.set(0, 0, 0)
@@ -213,7 +224,7 @@ export class GameJet {
     const pose = this.gear >= .5 ? 1 : 0
     if (this.level === 0) this.poseNear(this.near)
     else if (this.level === 1) { const jet = this.medium(pose); jet.setThrottle(this.throttle); this.articulate(jet) }
-    else void this.far
+    else this.far.geometry = jetSilhouetteGeometry(this.stowFarRing)
     if (this.nearModel) this.nearModel.object.visible = this.level === 0
     const meds = this.mediumModels
     for (let i = 0; i < meds.length; i++) {
