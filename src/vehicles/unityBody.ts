@@ -53,6 +53,10 @@ export class UnityBody {
   /** Current rotation, position, world centre of mass, and velocities refreshed by `begin`. */
   readonly q = new THREE.Quaternion()
   readonly qInv = new THREE.Quaternion()
+  /** Cached orthonormal rotation columns (local X, Y, Z in world) refreshed by `begin`. */
+  r00 = 1; r10 = 0; r20 = 0
+  r01 = 0; r11 = 1; r21 = 0
+  r02 = 0; r12 = 0; r22 = 1
   readonly pos = new THREE.Vector3()
   readonly com = new THREE.Vector3()
   readonly linvel = new THREE.Vector3()
@@ -102,6 +106,13 @@ export class UnityBody {
     const f = Math.fround
     this.q.set(r.x, r.y, r.z, r.w)
     this.qInv.set(-r.x, -r.y, -r.z, r.w)
+    const x2 = r.x + r.x, y2 = r.y + r.y, z2 = r.z + r.z
+    const xx = r.x * x2, xy = r.x * y2, xz = r.x * z2
+    const yy = r.y * y2, yz = r.y * z2, zz = r.z * z2
+    const wx = r.w * x2, wy = r.w * y2, wz = r.w * z2
+    this.r00 = 1 - (yy + zz); this.r10 = xy + wz; this.r20 = xz - wy
+    this.r01 = xy - wz; this.r11 = 1 - (xx + zz); this.r21 = yz + wx
+    this.r02 = xz + wy; this.r12 = yz - wx; this.r22 = 1 - (xx + yy)
     this.pos.set(t.x, t.y, t.z)
     this.com.set(c.x, c.y, c.z)
     this.comF32X = f(c.x); this.comF32Y = f(c.y); this.comF32Z = f(c.z)
@@ -153,15 +164,32 @@ export class UnityBody {
   }
 
   /** transform.InverseTransformDirection, returned in Unity components (z forward). */
-  inverseTransformDirectionUnity(world: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
-    out.copy(world).applyQuaternion(this.qInv)
-    out.z = -out.z
-    return out
+  inverseTransformDirectionUnity(world: { x: number; y: number; z: number }, out = new THREE.Vector3()): THREE.Vector3 {
+    const wx = world.x, wy = world.y, wz = world.z
+    return out.set(
+      this.r00 * wx + this.r10 * wy + this.r20 * wz,
+      this.r01 * wx + this.r11 * wy + this.r21 * wz,
+      -(this.r02 * wx + this.r12 * wy + this.r22 * wz),
+    )
   }
 
   /** transform.TransformDirection of a Unity local vector, to our world. */
   transformDirectionUnity(x: number, y: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
-    return out.set(x, y, -z).applyQuaternion(this.q)
+    return out.set(
+      this.r00 * x + this.r01 * y - this.r02 * z,
+      this.r10 * x + this.r11 * y - this.r12 * z,
+      this.r20 * x + this.r21 * y - this.r22 * z,
+    )
+  }
+
+  /** Transform a local-space point (in our frame) into world space using the cached body basis. */
+  transformPointLocal(local: { x: number; y: number; z: number }, out = new THREE.Vector3()): THREE.Vector3 {
+    const lx = local.x, ly = local.y, lz = local.z
+    return out.set(
+      this.pos.x + this.r00 * lx + this.r01 * ly + this.r02 * lz,
+      this.pos.y + this.r10 * lx + this.r11 * ly + this.r12 * lz,
+      this.pos.z + this.r20 * lx + this.r21 * ly + this.r22 * lz,
+    )
   }
 
   addForce(f: THREE.Vector3): void {
@@ -187,7 +215,9 @@ export class UnityBody {
 
   /** AddRelativeForce with Unity local components. */
   addRelativeForce(x: number, y: number, z: number): void {
-    this.accF.add(this.transformDirectionUnity(x, y, z, tmpV))
+    this.accF.x += this.r00 * x + this.r01 * y - this.r02 * z
+    this.accF.y += this.r10 * x + this.r11 * y - this.r12 * z
+    this.accF.z += this.r20 * x + this.r21 * y - this.r22 * z
   }
 
   /** AddTorque, world frame, ForceMode.Force. */
@@ -202,12 +232,16 @@ export class UnityBody {
 
   /** AddRelativeTorque with Unity local components (mirrored: (-x, -y, z) in our local). */
   addRelativeTorque(x: number, y: number, z: number): void {
-    this.accT.add(tmpV.set(-x, -y, z).applyQuaternion(this.q))
+    this.accT.x += -this.r00 * x - this.r01 * y + this.r02 * z
+    this.accT.y += -this.r10 * x - this.r11 * y + this.r12 * z
+    this.accT.z += -this.r20 * x - this.r21 * y + this.r22 * z
   }
 
   /** AddRelativeTorque(..., ForceMode.Acceleration). */
   addRelativeTorqueAcceleration(x: number, y: number, z: number, dt: number): void {
-    this.accDW.add(tmpV.set(-x, -y, z).applyQuaternion(this.q).multiplyScalar(dt))
+    this.accDW.x += (-this.r00 * x - this.r01 * y + this.r02 * z) * dt
+    this.accDW.y += (-this.r10 * x - this.r11 * y + this.r12 * z) * dt
+    this.accDW.z += (-this.r20 * x - this.r21 * y + this.r22 * z) * dt
   }
 
   /**

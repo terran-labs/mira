@@ -642,8 +642,8 @@ export class MiraBuggy extends Vehicle {
     }
     const q = ub.q
     const pos = ub.pos
-    this.up.copy(UP).applyQuaternion(q)
-    this.down.copy(this.up).negate()
+    this.up.set(ub.r01, ub.r11, ub.r21)
+    this.down.set(-ub.r01, -ub.r11, -ub.r21)
     const lv = kinematic ? this.carriedVelocity(pos, dt) : ub.linvel
     if (!kinematic) this.carriedValid = false
     this.feelBlow(lv, pos, dt, kinematic)
@@ -785,7 +785,7 @@ export class MiraBuggy extends Vehicle {
       let grounded = 0, rolling = 0
       this.lastSteerQ = NaN
       for (let i = 0; i < 4; i++) {
-        this.origin.copy(this.origins[i]).applyQuaternion(q).add(pos)
+        ub.transformPointLocal(this.origins[i], this.origin)
         const hit = this.raycast(this.origin, this.down, rayLength)
         const eff = this.wheelEffects[i]
         eff.grounded = !!hit
@@ -862,7 +862,7 @@ export class MiraBuggy extends Vehicle {
     const freeLongMass = 1 / (INV_TYRE_MASS + 4 * invMotorTorque)
     const inverted = this.isInverted
     for (let i = 0; i < 4; i++) {
-      const worldOrigin = this.worldOrigins[i].copy(this.origins[i]).applyQuaternion(q).add(pos)
+      const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const hit = this.raycast(worldOrigin, this.down, rayLength)
       const eff = this.wheelEffects[i]
       if (!hit) {
@@ -1050,6 +1050,8 @@ export class MiraBuggy extends Vehicle {
         this.qWheelInv.copy(this.ub.qInv)
         this.lastSteerQ = 0
       }
+      this.ub.inverseTransformDirectionUnity(pv, this.hitVelocity[i])
+      return pv
     } else if (i === 0 || steer !== this.lastSteerQ) {
       const half = steer * 0.5
       this.qSteer.set(0, Math.sin(half), 0, Math.cos(half))
@@ -1182,7 +1184,8 @@ export class MiraBuggy extends Vehicle {
       fz *= f
       this.windZ[i] *= f
     }
-    this.v2.set(fx, 0, -fz).applyQuaternion(this.qWheel)
+    if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
+    else this.v2.set(fx, 0, -fz).applyQuaternion(this.qWheel)
     this.ub.addForceAtPosition(this.v2, this.hitPoint)
     if (!locked) this.motorSpeed -= fz * dt * invMotorTorque
     eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
@@ -1212,8 +1215,9 @@ export class MiraBuggy extends Vehicle {
     if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
       // The tail (our +Z) moves right when the body does, and left of that as it yaws left.
       const tailSide = side + FIN_Z * yawRate
-      const right = this.v2.set(1, 0, 0).applyQuaternion(q).multiplyScalar(-fin * FIN * mass * tailSide * Math.min(speed, AERO_SPEED_MAX))
-      ub.addForceAtPosition(right, this.v1.set(0, 0, FIN_Z).applyQuaternion(q).add(pos))
+      const scale = -fin * FIN * mass * tailSide * Math.min(speed, AERO_SPEED_MAX)
+      const right = this.v2.set(ub.r00 * scale, ub.r10 * scale, ub.r20 * scale)
+      ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * FIN_Z, pos.y + ub.r12 * FIN_Z, pos.z + ub.r22 * FIN_Z))
     }
     const assist = buggyStability.value * (this.handbrake ? 1 - buggyHandbrakeEase.value : 1) * THREE.MathUtils.smoothstep(speed, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) * (1 - Math.min(1, Math.abs(steerInput)))
     if (assist > 0 && grounded >= 2) ub.addTorqueAcceleration(this.v2.copy(this.up).multiplyScalar(-assist * yawRate), dt)

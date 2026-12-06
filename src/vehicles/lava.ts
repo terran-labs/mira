@@ -62,7 +62,7 @@ export function applyLava(
     const n = points.length
     const invN = 1 / n
     for (let i = 0; i < n; i++) {
-      tmpP.copy(points[i]).applyQuaternion(ub.q).add(pos)
+      ub.transformPointLocal(points[i], tmpP)
       const depth = liquidAt(tmpP.x, tmpP.z) - tmpP.y
       if (depth <= 0) continue
       const v = ub.velocityAtPoint(tmpP, tmpV)

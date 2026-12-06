@@ -1059,10 +1059,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const patch = smoothstep(0.25, 0.6, mx_noise_float(p.mul(0.021).add(40)))
         // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
         If(patch.greaterThan(0.001), () => {
-          const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9)))
-          const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
-          const nearGround = smoothstep(160, 30, camDist)
-          c.assign(mix(before, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+          const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9))).toVar()
+          // Skip bloom 3D Simplex noise on ~75% of wildflower patch pixels between petals.
+          If(petal.greaterThan(0.001), () => {
+            const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
+            const nearGround = smoothstep(160, 30, camDist)
+            c.assign(mix(before, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+          })
         })
       })
       return c
@@ -1270,7 +1273,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const ripple = float(0).toVar()
         const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(pavedLocal)).toVar()
         If(sandy.greaterThan(0.001), () => {
-          ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
+          // Skip sand ripple sin() + 3D Simplex noise once ripples fall below pixel resolution (~22-60 m).
+          const r2 = resolved(2).toVar()
+          If(r2.greaterThan(0.001), () => {
+            ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
+          })
         })
         // Subtle road track grooves, expansion seams, and cleat impressions in surface normal;
         // skipped on >90% of off-road terrain pixels.
@@ -1288,7 +1295,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         roadMicro.mulAssign(uLegacyDetail)
         roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
-        height.addAssign(close.add(ripple.mul(resolved(2))).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
+        height.addAssign(close.add(ripple).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }
     const cliffAmount = cliff.mul(uCliffRelief).toVar()
