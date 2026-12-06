@@ -17,11 +17,13 @@ const EMPTY: readonly never[] = []
 export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly cells: number
   private readonly cellSize: number
+  private readonly invCellSize: number
   private readonly buckets: (T[] | undefined)[]
   private count = 0
   constructor(readonly worldSize: number, private readonly terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
     this.cellSize = worldSize / this.cells
+    this.invCellSize = 1 / this.cellSize
     this.buckets = new Array<T[] | undefined>(this.cells * this.cells)
   }
 
@@ -29,7 +31,7 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   candidates(x: number, z: number): readonly T[] {
     if (this.count === 0) return EMPTY
     const n = this.cells
-    const inv = 1 / this.cellSize
+    const inv = this.invCellSize
     const ix = ((Math.floor(x * inv) % n) + n) % n
     const iz = ((Math.floor(z * inv) % n) + n) % n
     return this.buckets[iz * n + ix] ?? EMPTY
@@ -37,7 +39,7 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
 
   register(f: T): void {
     const n = this.cells
-    const inv = 1 / this.cellSize
+    const inv = this.invCellSize
     const reach = f.radius + f.clearance
     const left = Math.floor((f.x - reach) * inv)
     const top = Math.floor((f.z - reach) * inv)
@@ -67,7 +69,7 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     }
     if (this.count === 0) return false
     const n = this.cells
-    const inv = 1 / this.cellSize
+    const inv = this.invCellSize
     const reachQ = radius + clearance
     const left = Math.floor((x - reachQ) * inv)
     const top = Math.floor((z - reachQ) * inv)

@@ -2601,6 +2601,8 @@ export class SeabedLife implements System {
     const reactive = reactiveFauna.value > 0
     if (!reactive && !shoal.displaced) return
     const p=this.vehicleVec, t=this.swimClock, ease=1-Math.exp(-6*dt), a=shoal.offsets
+    const arr=a.array as Float32Array
+    const hlOn=headlightsEnabled.value
     const wasDisplaced=shoal.displaced
     let displaced=false
     let centerX=Infinity, centerZ=Infinity, sourceY=p.y, speed=this.fishSpeed
@@ -2618,18 +2620,20 @@ export class SeabedLife implements System {
         dx=wrapDelta(p.x,f.cx,size)
         dz=wrapDelta(p.z,f.cz,size)
         distXZSq=dx*dx+dz*dz
-        let nearest=distXZSq+(p.y-f.cy)**2
+        const pdy=p.y-f.cy
+        let nearest=distXZSq+pdy*pdy
         for (let vi=0;vi<vehicles.length;vi++) {
           const v=vehicles[vi]
           const vdx=wrapDelta(v.x,f.cx,size), vdz=wrapDelta(v.z,f.cz,size)
           const vxz=vdx*vdx+vdz*vdz
-          const d=vxz+(v.y-f.cy)**2
+          const vdy=v.y-f.cy
+          const d=vxz+vdy*vdy
           if (d+0.1>=nearest) continue
           nearest=d
           dx=vdx; dz=vdz; distXZSq=vxz
           sourceY=v.y
-          speed=Math.hypot(v.vx,v.vy,v.vz)
-          beam.set(v.fx,v.fy,v.fz,headlightsEnabled.value ? v.beam : 0)
+          speed=Math.sqrt(v.vx*v.vx+v.vy*v.vy+v.vz*v.vz)
+          beam.set(v.fx,v.fy,v.fz,hlOn ? v.beam : 0)
         }
       }
       const reach=20+1.24*f.radius
@@ -2645,13 +2649,14 @@ export class SeabedLife implements System {
         const y=(Math.sin(turn+school*1.7)*0.6+Math.sin(t*0.9+f.phase*2.3)*0.4)*f.bobAmp
         fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
       }
-      let x=a.getX(i),z=a.getY(i)
+      const i2=i*2
+      let x=arr[i2],z=arr[i2+1]
       if (x===0 && z===0 && out.x===0 && out.y===0) continue
       x+=(out.x-x)*ease
       z+=(out.y-z)*ease
       if (Math.abs(x)+Math.abs(z)<0.001) { x=0; z=0 }
       if (x || z) displaced=true
-      a.setXY(i,x,z)
+      arr[i2]=x; arr[i2+1]=z
     }
     if (displaced || wasDisplaced) {
       a.clearUpdateRanges()

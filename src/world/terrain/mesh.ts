@@ -285,6 +285,10 @@ function fillChunk(
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
 
+  let lastCamX = NaN, lastCamY = NaN, lastCamZ = NaN
+  let lastCurved = false, lastHx = NaN, lastHz = NaN, lastHR = NaN, lastEyeMargin = NaN
+  const invalidateLodCache = () => { lastCamX = NaN }
+
   return {
     err1: chunkErrorMetric(P, cells, Math.min(2, cells)),
     err2: chunkErrorMetric(P, cells, Math.min(4, cells)),
@@ -481,6 +485,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }
 
+  let lastCamX = NaN, lastCamY = NaN, lastCamZ = NaN
+  let lastCurved = false, lastHx = NaN, lastHz = NaN, lastHR = NaN, lastEyeMargin = NaN
+  const invalidateLodCache = () => { lastCamX = NaN }
+
   return {
     group,
     heightAt(x, z) {
@@ -551,18 +559,32 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         yield
       }
       updateErrorRefs()
+      invalidateLodCache()
     },
     updateLod(camera) {
+      let changed = false
       if (subdivide !== (cliffSubdiv.value >= 0.5)) {
         subdivide = cliffSubdiv.value >= 0.5
         for (const ch of chunks) applyDetail(ch)
+        changed = true
       }
       const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
-      syncLodThresholds(w)
+      if (thresholdsDirty || w !== lastLodW || lodNear !== lastLodNear || lodFar !== lastLodFar) {
+        syncLodThresholds(w)
+        changed = true
+      }
       const camX = camera.x, camY = camera.y, camZ = camera.z
       const hs = horizonState()
       const curved = hs.invR > 0
       const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+      if (
+        !changed
+        && camX === lastCamX && camY === lastCamY && camZ === lastCamZ
+        && curved === lastCurved
+        && (!curved || (hx === lastHx && hz === lastHz && hR === lastHR && eyeMargin === lastEyeMargin))
+      ) return
+      lastCamX = camX; lastCamY = camY; lastCamZ = camZ
+      lastCurved = curved; lastHx = hx; lastHz = hz; lastHR = hR; lastEyeMargin = eyeMargin
       for (let i = 0; i < chunks.length; i++) {
         const ch = chunks[i]
         place(ch, camX, camZ)
@@ -597,6 +619,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     setLodDistances(near, far) {
       lodNear = Math.max(0, near)
       lodFar = Math.max(lodNear, far)
+      invalidateLodCache()
     },
     stats(camera) {
       let frustum: THREE.Frustum | null = null

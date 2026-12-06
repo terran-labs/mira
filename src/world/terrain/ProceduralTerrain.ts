@@ -937,15 +937,16 @@ export class ProceduralTerrain implements Terrain {
     out.y = 0
     out.z = 0
     const t = weatherTime()
-    magmaGeyserForce(this.data, t, x, y, z, out)
-    monumentForceAt(this.data, t, x, y, z, out)
-    sunkenGateForceAt(this.data, seaLevel(), worldSeaKind.value as number, t, x, y, z, out, vx, vz)
-    archSlipstreamForceAt(this.data, x, y, z, out, vx, vz)
-    out.y += this.seabed.ventAcceleration(x, y, z)
+    if (this.data.lava.lake) magmaGeyserForce(this.data, t, x, y, z, out)
+    if (this.data.monument) monumentForceAt(this.data, t, x, y, z, out)
+    const seaKind = worldSeaKind.value as number
+    if (seaKind === 1) sunkenGateForceAt(this.data, seaLevel(), seaKind, t, x, y, z, out, vx, vz)
+    if (this.data.arches && this.data.arches.length > 0) archSlipstreamForceAt(this.data, x, y, z, out, vx, vz)
+    if (this.seabed.sites.length > 0) out.y += this.seabed.ventAcceleration(x, y, z)
   }
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
-    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return 0
+    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || this.data.lava.rivers.length === 0) return 0
     let bestD2 = 9025 // 95^2
     const size = this.data.size
     for (const r of this.data.lava.rivers) {
