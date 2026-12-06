@@ -219,6 +219,7 @@ export class MaterializationPad implements System {
     const groundY = this.sampler.heightAt(spot.x, spot.z)
     this.pad = { x: spot.x, y: groundY, z: spot.z, heading: spot.heading }
     this.topAngleInvR = -1
+    this.lastPlaceCamX = NaN
     this.group.rotation.y = spot.heading
     this.place()
   }
@@ -234,6 +235,13 @@ export class MaterializationPad implements System {
 
   private topAngle = 0
   private topAngleInvR = -1
+  private lastPlaceCamX = NaN
+  private lastPlaceCamZ = NaN
+  private lastPlaceHx = NaN
+  private lastPlaceHz = NaN
+  private lastPlaceInvR = NaN
+  private lastPlaceEyeMargin = NaN
+  private lastPlaceDraw = NaN
 
   private place(): void {
     if (!this.camera) {
@@ -242,6 +250,17 @@ export class MaterializationPad implements System {
       return
     }
     const cam = this.camera.position
+    const hs = horizonState()
+    if (
+      cam.x === this.lastPlaceCamX && cam.z === this.lastPlaceCamZ
+      && hs.x === this.lastPlaceHx && hs.z === this.lastPlaceHz
+      && hs.invR === this.lastPlaceInvR && hs.eyeAngleMargin === this.lastPlaceEyeMargin
+      && this.drawDistance === this.lastPlaceDraw
+    ) return
+    this.lastPlaceCamX = cam.x; this.lastPlaceCamZ = cam.z
+    this.lastPlaceHx = hs.x; this.lastPlaceHz = hs.z
+    this.lastPlaceInvR = hs.invR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
+    this.lastPlaceDraw = this.drawDistance
     const size = this.sampler.data.size
     const wx = nearestImage(this.pad.x, cam.x, size)
     const wz = nearestImage(this.pad.z, cam.z, size)
@@ -251,23 +270,20 @@ export class MaterializationPad implements System {
     const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
     const maxD = this.drawDistance + PAD_OUTER_RADIUS
     let visible = distSq <= maxD * maxD
-    if (visible) {
-      const hs = horizonState()
-      if (hs.invR > 0) {
-        const top = this.pad.y + 6
-        let maxDist: number
-        if (top > 0) {
-          if (this.topAngleInvR !== hs.invR) {
-            this.topAngleInvR = hs.invR
-            this.topAngle = Math.acos(hs.R / (hs.R + top + 2))
-          }
-          maxDist = (hs.eyeAngleMargin + this.topAngle) * hs.R + PAD_OUTER_RADIUS + 4
-        } else {
-          maxDist = hs.seaHorizonAngle * hs.R + PAD_OUTER_RADIUS + 4
+    if (visible && hs.invR > 0) {
+      const top = this.pad.y + 6
+      let maxDist: number
+      if (top > 0) {
+        if (this.topAngleInvR !== hs.invR) {
+          this.topAngleInvR = hs.invR
+          this.topAngle = Math.acos(hs.R / (hs.R + top + 2))
         }
-        const hdx = wx - hs.x, hdz = wz - hs.z
-        if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+        maxDist = (hs.eyeAngleMargin + this.topAngle) * hs.R + PAD_OUTER_RADIUS + 4
+      } else {
+        maxDist = hs.seaHorizonAngle * hs.R + PAD_OUTER_RADIUS + 4
       }
+      const hdx = wx - hs.x, hdz = wz - hs.z
+      if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
     }
     this.group.visible = visible
   }

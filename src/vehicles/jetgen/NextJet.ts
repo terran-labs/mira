@@ -46,6 +46,7 @@ export class NextJet {
   /** Current control deflection, each -1..1: x is pitch, y is roll, z is yaw. */
   readonly controls = new THREE.Vector3()
   gearAmount = 0
+  private gearSet = false
   /** The pilot's eye, for the ride camera. Present when the design has a real cockpit. */
   ridePosition?: THREE.Object3D
   /** Metres from the eye to the nearest canopy or tub surface. */
@@ -265,7 +266,10 @@ export class NextJet {
 
   /** 0 is stowed and hidden, 1 is down and locked: doors open, strut swings, oleo extends. */
   setGear(amount: number): void {
-    const g = this.gearAmount = clamp01(amount)
+    const g = clamp01(amount)
+    if (this.gearSet && g === this.gearAmount) return
+    this.gearSet = true
+    this.gearAmount = g
     this.gear.visible = g > .001
     const open = ease(g / .3), swing = ease((g - .12) / .6), extend = ease((g - .6) / .4)
     for (const l of this.legs) {

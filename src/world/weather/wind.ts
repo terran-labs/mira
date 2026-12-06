@@ -142,12 +142,14 @@ function gustAmount(f: WindFrame): number {
 
 /** Scaled height at which the wind stops growing: ALTITUDE_CAP times the summit value. */
 const HEIGHT_LIMIT = ALTITUDE_CAP ** (1 / HEIGHT_EXPONENT)
+const HEIGHT_MAX_SHARE = SEA_LEVEL_SHARE + (1 - SEA_LEVEL_SHARE) * ALTITUDE_CAP
 
 /** Share of the summit wind at height y: SEA_LEVEL_SHARE at sea level, 1 at the rim. */
 export function heightShare(f: WindFrame, y: number): number {
   if (y <= f.sea) return SEA_LEVEL_SHARE
   const span = Math.max(20, f.top - f.sea)
-  const h = Math.min(HEIGHT_LIMIT, (y - f.sea) / span)
+  const h = (y - f.sea) / span
+  if (h >= HEIGHT_LIMIT) return HEIGHT_MAX_SHARE
   return SEA_LEVEL_SHARE + (1 - SEA_LEVEL_SHARE) * h ** HEIGHT_EXPONENT
 }
 
@@ -187,15 +189,20 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
   const gust = gustAmount(f)
   out.y = 0
   if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
+  if (f.seed !== anglesSeed) seedAngle(f.seed, 0)
   const invWrap = TAU / f.wrap
   const kx = x * invWrap
   const kz = z * invWrap
-  const lag = 4 * (Math.sin(kx + seedAngle(f.seed, 1)) + Math.sin(kz + seedAngle(f.seed, 2)))
-  const n = gustNoise(t - lag, f.seed)
-  // Skewed: gusts rise further above the mean than lulls fall below it, as real wind does.
-  const g = Math.max(0.15, 1 + gust * (n > 0 ? 1.3 * n : 0.7 * n))
+  // Skip 2 sin() calls and 3 gust noise octaves when gustiness is 0 (gust multiplier is identically 1).
+  let g = 1
+  if (gust !== 0) {
+    const lag = 4 * (Math.sin(kx + angles[1]) + Math.sin(kz + angles[2]))
+    const n = gustNoise(t - lag, f.seed)
+    // Skewed: gusts rise further above the mean than lulls fall below it, as real wind does.
+    g = Math.max(0.15, 1 + gust * (n > 0 ? 1.3 * n : 0.7 * n))
+  }
   // A gentle, tile-periodic pattern of sheltered and exposed ground.
-  const patch = 1 + 0.15 * Math.sin(kx + seedAngle(f.seed, 4)) * Math.sin(kz + seedAngle(f.seed, 5))
+  const patch = 1 + 0.15 * Math.sin(kx + angles[4]) * Math.sin(kz + angles[5])
   const speed = mean * heightShare(f, y) * g * patch
   const m = heading
   if (m.t !== t || m.gust !== gust || m.seed !== f.seed || m.direction !== f.direction) {

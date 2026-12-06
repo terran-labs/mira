@@ -19,7 +19,6 @@ export class MovingBatch {
   private readonly parts: { source: THREE.Mesh; offset: number; count: number; last: Float32Array; hidden: boolean | null }[] = []
   private readonly matrix = new THREE.Matrix4()
   private readonly normalMatrix = new THREE.Matrix3()
-  private readonly vertex = new THREE.Vector3()
 
   constructor(private readonly root: THREE.Object3D, sources: THREE.Mesh[], name: string) {
     const geometries: THREE.BufferGeometry[] = []
@@ -68,19 +67,45 @@ export class MovingBatch {
       last.set(e)
       from = Math.min(from, offset); to = Math.max(to, offset + part.count)
       const g = source.geometry, p = g.attributes.position, n = g.attributes.normal
-      const count = g.index?.count ?? p.count
+      const idx = g.index
+      const count = idx ? idx.count : p.count
+      const posDst = positions.array as Float32Array
       if (hidden) {
         // Zero-area triangles at the root's origin: nothing is drawn. The normals keep their last values.
-        for (let i = 0; i < count; i++) positions.setXYZ(offset + i, 0, 0, 0)
+        posDst.fill(0, offset * 3, (offset + count) * 3)
         continue
       }
       this.normalMatrix.getNormalMatrix(this.matrix)
-      for (let i = 0; i < count; i++) {
-        const index = g.index ? g.index.getX(i) : i
-        this.vertex.fromBufferAttribute(p, index).applyMatrix4(this.matrix)
-        positions.setXYZ(offset + i, this.vertex.x, this.vertex.y, this.vertex.z)
-        this.vertex.fromBufferAttribute(n, index).applyNormalMatrix(this.normalMatrix)
-        normals.setXYZ(offset + i, this.vertex.x, this.vertex.y, this.vertex.z)
+      const nm = this.normalMatrix.elements
+      const m00 = e[0], m01 = e[4], m02 = e[8], m03 = e[12]
+      const m10 = e[1], m11 = e[5], m12 = e[9], m13 = e[13]
+      const m20 = e[2], m21 = e[6], m22 = e[10], m23 = e[14]
+      const n00 = nm[0], n01 = nm[3], n02 = nm[6]
+      const n10 = nm[1], n11 = nm[4], n12 = nm[7]
+      const n20 = nm[2], n21 = nm[5], n22 = nm[8]
+      const pSrc = p.array as Float32Array
+      const nSrc = n.array as Float32Array
+      const norDst = normals.array as Float32Array
+      const idxArr = idx ? idx.array : null
+      let dst = offset * 3
+      for (let i = 0; i < count; i++, dst += 3) {
+        const src = (idxArr ? idxArr[i] : i) * 3
+        const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+        posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+        posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+        posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+        const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+        let rx = n00 * nx + n01 * ny + n02 * nz
+        let ry = n10 * nx + n11 * ny + n12 * nz
+        let rz = n20 * nx + n21 * ny + n22 * nz
+        const lenSq = rx * rx + ry * ry + rz * rz
+        if (lenSq > 0) {
+          const invLen = 1 / Math.sqrt(lenSq)
+          rx *= invLen; ry *= invLen; rz *= invLen
+        }
+        norDst[dst] = rx
+        norDst[dst + 1] = ry
+        norDst[dst + 2] = rz
       }
     }
     if (to < 0) return

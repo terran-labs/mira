@@ -363,6 +363,14 @@ export class SpringCaves implements System {
   private readonly entries: CaveEntry[] = []
   private drawDistance = 1600
   private enabled: boolean = Boolean(worldSpringCaves.value)
+  private lastPlaceCamX = NaN
+  private lastPlaceCamZ = NaN
+  private lastPlaceHx = NaN
+  private lastPlaceHz = NaN
+  private lastPlaceInvR = NaN
+  private lastPlaceEyeMargin = NaN
+  private lastPlaceDraw = NaN
+  private lastPlaceEnabled = false
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -454,6 +462,7 @@ export class SpringCaves implements System {
     if (d.settings.caves && this.caveRock) {
       for (const c of caves) this.addWelded(c)
       markStaticCurveTree(this.group)
+      this.lastPlaceCamX = NaN
       this.place()
       return
     }
@@ -521,6 +530,7 @@ export class SpringCaves implements System {
     }
     markStaticCurveTree(this.group)
     this.syncX = this.syncZ = Infinity
+    this.lastPlaceCamX = NaN
     this.place()
   }
 
@@ -586,9 +596,19 @@ export class SpringCaves implements System {
   private place(): void {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
-    const size = this.sampler.data.size
     const hs = horizonState()
     const hsInvR = hs.invR
+    if (
+      cam.x === this.lastPlaceCamX && cam.z === this.lastPlaceCamZ
+      && hs.x === this.lastPlaceHx && hs.z === this.lastPlaceHz
+      && hsInvR === this.lastPlaceInvR && hs.eyeAngleMargin === this.lastPlaceEyeMargin
+      && this.drawDistance === this.lastPlaceDraw && this.enabled === this.lastPlaceEnabled
+    ) return
+    this.lastPlaceCamX = cam.x; this.lastPlaceCamZ = cam.z
+    this.lastPlaceHx = hs.x; this.lastPlaceHz = hs.z
+    this.lastPlaceInvR = hsInvR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
+    this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
+    const size = this.sampler.data.size
     for (const entry of this.entries) {
       const c = entry.placement
       const wx = nearestImage(c.x, cam.x, size)
