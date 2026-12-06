@@ -66,12 +66,12 @@ export function hillHold(
   near: { x: number; z: number },
 ): { x: number; z: number; radius: number } {
   if (zone.inner <= 1) return { x: zone.x, z: zone.z, radius: zone.outer }
-  const mid = (zone.inner + zone.outer) / 2
+  const mid = (zone.inner + zone.outer) * 0.5
   let dx = near.x - zone.x
   let dz = near.z - zone.z
-  const d = Math.hypot(dx, dz)
-  if (d < 1e-3) { dx = 1; dz = 0 } else { dx /= d; dz /= d }
-  return { x: zone.x + dx * mid, z: zone.z + dz * mid, radius: (zone.outer - zone.inner) / 2 }
+  const dSq = dx * dx + dz * dz
+  if (dSq < 1e-6) { dx = 1; dz = 0 } else { const invD = 1 / Math.sqrt(dSq); dx *= invD; dz *= invD }
+  return { x: zone.x + dx * mid, z: zone.z + dz * mid, radius: (zone.outer - zone.inner) * 0.5 }
 }
 
 /**
@@ -90,16 +90,30 @@ export function botGameOptions(
 ): BotGearOption[] {
   if (game === 'hill') {
     if (!(s.grappleRate > 0)) return []
-    return allowed.filter(o => o.id === 'bungee').map(o => ({ ...o, range: Math.min(o.range, 60), cooldown: Math.max(o.cooldown, 60 / s.grappleRate * s.jitter), hold: 2 }))
+    const cdMin = (60 / s.grappleRate) * s.jitter
+    const out: BotGearOption[] = []
+    for (let i = 0; i < allowed.length; i++) {
+      const o = allowed[i]
+      if (o.id !== 'bungee') continue
+      out.push({ ...o, range: o.range < 60 ? o.range : 60, cooldown: o.cooldown > cdMin ? o.cooldown : cdMin, hold: 2 })
+    }
+    return out
   }
   if (game === 'tag') {
     if (!(s.fireRate > 0)) return []
-    const every = 60 / s.fireRate * s.jitter
+    const every = (60 / s.fireRate) * s.jitter
     const out: BotGearOption[] = []
     if (s.lasers) out.push({ id: 'beam', range: 120, cooldown: every })
-    const red = allowed.find(o => o.id === 'red')
-    if (red && s.thunderShare > 0) out.push({ ...red, range: 160, cooldown: Math.max(red.cooldown, every) })
+    if (s.thunderShare > 0) {
+      for (let i = 0; i < allowed.length; i++) {
+        const o = allowed[i]
+        if (o.id === 'red') {
+          out.push({ ...o, range: 160, cooldown: o.cooldown > every ? o.cooldown : every })
+          break
+        }
+      }
+    }
     return out
   }
-  return [...allowed]
+  return allowed.slice()
 }
