@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
-  getViewPosition, max, normalize, positionView, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
+  getViewPosition, inverseSqrt, max, mix, positionView, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
@@ -89,8 +89,8 @@ type N = any
  */
 export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N): void {
   const on = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => refractionOn(renderer as never) ? 1 : 0)
-  const strength = uniform(waterRefraction.value).setGroup(renderGroup).onRenderUpdate(() => waterRefraction.value)
-  const underStrength = uniform(waterUnderDistortion.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderDistortion.value)
+  const aboveScale = uniform(waterRefraction.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => waterRefraction.value * REFRACT_SCALE)
+  const underScale = uniform(-waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => -waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE)
   const colour = new GatedViewportTexture(); colour.gate = refractGate
   const sceneDepth = new GatedViewportDepthTexture(); sceneDepth.gate = refractGate
 
@@ -120,17 +120,17 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
           If(res.a.lessThan(0.998), () => {
             // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
             const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
-            const distance = max(positionView.length(), 2)
+            const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
             const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)) as THREE.Node<'float'>
             // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
             // as far as a steep wave, and flips the sampled silhouette at each change of slope.
             const viewSlope = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xyz
             const tilt = viewSlope.xy.toVar()
             If(fromAbove, () => {
-              tilt.assign(normalize(viewSlope).xy)
+              tilt.assign(viewSlope.xy.mul(inverseSqrt(max(viewSlope.dot(viewSlope), 1e-12))))
             })
-            const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
-            const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
+            const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
+            const offset = tilt.mul(scale.mul(deep).mul(invDistance))
             const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
             // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
             // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
@@ -153,7 +153,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             })
             const behind = colour.sample(select(validBent.greaterThan(0.5), bent, screenUV)).level(float(0)).rgb
             // What blending did, done here with the bent sample instead, and drawn whole.
-            res.assign(vec4(out.rgb.mul(out.a).add(behind.mul(float(1).sub(out.a))), 1))
+            res.assign(vec4(mix(behind, out.rgb, out.a), 1))
           }).Else(() => {
             res.assign(vec4(out.rgb, 1))
           })

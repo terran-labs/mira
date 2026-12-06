@@ -146,6 +146,7 @@ const FOAM = 0xf4fbff
 const IOR2 = 1.333 * 1.333
 
 const INV_IOR2 = 1 / IOR2
+const ONE_MINUS_INV_IOR2 = 1 - INV_IOR2
 
 /** Metres of water a sight line crosses to reach the bed: deeper, and longer when oblique. */
 function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = bentGrazing(positionWorld, cameraPosition)) {
@@ -153,7 +154,7 @@ function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = be
   const up = abs(grazing).min(1)
   // The refracted ray is never flatter than 41 degrees below the surface, so the path is at
   // most one and a half times the depth however low the camera sits.
-  return max(depth, 0).mul(inverseSqrt(float(1).sub(float(1).sub(up.mul(up)).mul(INV_IOR2))))
+  return max(depth, 0).mul(inverseSqrt(up.mul(up).mul(INV_IOR2).add(ONE_MINUS_INV_IOR2)))
 }
 
 /**
@@ -175,7 +176,10 @@ export function waterOpacityNode(
   const negInvClarity = uniform(-2.3 / Math.max(1e-4, waterClarity.value * clarityScale))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -2.3 / Math.max(1e-4, waterClarity.value * clarityScale))
-  const viewY = precomputed?.viewY ?? normalize(cameraPosition.sub(positionWorld)).y
+  const viewY = precomputed?.viewY ?? (() => {
+    const tc = cameraPosition.sub(positionWorld)
+    return tc.y.mul(inverseSqrt(max(tc.dot(tc), 1e-8)))
+  })()
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
   const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
@@ -299,7 +303,15 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
-    return mix(above, whole, inWater.mul(undersideHaze()))
+    // Guard undersideHaze behind inWater > 0.001 so 100% of above-water ocean pixels skip it.
+    return Fn(() => {
+      const res = vec4(above).toVar()
+      const iw = inWater.toVar()
+      If(iw.greaterThan(0.001), () => {
+        res.assign(mix(above, whole, iw.mul(undersideHaze())))
+      })
+      return res
+    })()
   }
 }
 
@@ -492,8 +504,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
 
   // Fragment: slope of the swell, every component; the ones too short for the mesh fade with
-  // distance so they do not shimmer.
-  const dist = p.sub(cameraPosition).length()
+  // distance so they do not shimmer. Share one inverseSqrt for dist and invDist.
+  const toCam = cameraPosition.sub(p)
+  const distSq = toCam.dot(toCam)
+  const invDist = inverseSqrt(max(distSq, 1e-8))
+  const dist = distSq.mul(invDist)
   const near = float(1).sub(smoothstep(60, 500, dist))
   // The footprint filter. A pixel covers `footprint` metres of water along the screen axis that
   // covers the most (at a grazing view that is the axis toward the horizon, many times the other).
@@ -736,10 +751,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Lit as the slope says, flipped when seen from below. Share one normalized wave normal across
   // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
-  const upNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
+  const slopeSq = sx.mul(sx).add(sz.mul(sz))
+  const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1)))
   const worldNormal = upNormal.mul(faceDirection)
-  // transformDirection already normalizes the transformed view-space normal.
-  material.normalNode = cameraViewMatrix.transformDirection(worldNormal)
+  // worldNormal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
+  material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).mul(shoalHere)
@@ -867,7 +883,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const f = float(0).toVar()
       If(mayCap, () => {
         const rough = smoothstep(0.45, 2.0, ampTotal.mul(2)).mul(windCap)
-        const steepness = sx.mul(sx).add(sz.mul(sz)).sqrt()
+        const steepness = slopeSq.sqrt()
         const capBreakup = smoothstep(float(0.55).sub(seaWindStrength.mul(0.22)), float(0.84).sub(seaWindStrength.mul(0.14)), breakup)
         const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
         f.assign(capCrest.mul(max(rough, smoothstep(0.11, 0.22, steepness).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2)))
@@ -914,8 +930,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
   // (Its clarity eases back to standing water's as it settles into some.)
-  const invDist = float(1).div(dist.max(1e-4))
-  const viewY = cameraPosition.y.sub(p.y).mul(invDist)
+  const viewY = toCam.y.mul(invDist)
   const opacityShared = { grazing: grazingHere, path, viewY }
   const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), settle) : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
   const baseOpacity = clearness.mul(shoreClear)
@@ -932,7 +947,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      const lookUp = p.sub(cameraPosition).mul(invDist)
+      const lookUp = toCam.negate().mul(invDist)
       const cosUp = lookUp.dot(upNormal)
       const win = smoothstep(underTirCos, underWindowCos, cosUp)
       const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
@@ -958,7 +973,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
-      const viewDir = cameraPosition.sub(p).mul(invDist)
+      const viewDir = toCam.mul(invDist)
       const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0)))
       const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5)))
       // 90-degree horizontal rotation of unit 2D viewHoriz: crossAlign = |H.z * viewHoriz.x - H.x * viewHoriz.y|.

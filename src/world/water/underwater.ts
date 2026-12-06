@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, mx_noise_float, normalize, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, mx_noise_float, output, positionView, positionWorld,
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -127,6 +127,8 @@ export class Underwater {
   private sunDirection = uniform(new T.Vector3(0, 1, 0))
   /** CPU-precomputed sunDirection.xz * (0.65 / max(0.32, sunDirection.y)) for caustic ray projection. */
   private causticSunShift = uniform(new T.Vector2(0, 0))
+  /** CPU-precomputed sunDirection.xz * 0.09 for chromatic caustic dispersion shift. */
+  private causticSunDisp = uniform(new T.Vector2(0, 0))
   /** The planet's shallow water colour, normalised to its brightest channel: what water passes. */
   private seaHue = uniform(new T.Vector3(0.05, 1, 0.93))
   /** Per-metre loss along a sight line through water seen from above: 2.3 / water.clarity. */
@@ -151,12 +153,12 @@ export class Underwater {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
     this.syncTintHue()
-    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.causticSunShift, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
+    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.causticSunShift, this.causticSunDisp, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, columnAbsorbRate, pixelTransmission } = this
+    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
     const depths = new T.Vector2()
     const cellular = uniform(0).setGroup(renderGroup).onRenderUpdate(() => voronoiCaustics.value)
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
@@ -206,16 +208,19 @@ export class Underwater {
                   const t = time.mul(0.9)
                   const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
                   const r = q.add(warp)
-                  const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
+                  const t1 = t.mul(1.13), t2 = t.mul(0.87)
+                  const rx95 = r.x.mul(-0.95), ry165 = r.y.mul(1.65)
+                  const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2)))
                   const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
                   // A slow second pattern dims and brightens the network so it never reads as a grid.
                   const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
                   const mainC = lines.mul(lines).mul(patch)
-                  const shift = r.add(sunDirection.xz.mul(0.09))
-                  const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
+                  const shift = r.add(causticSunDisp)
+                  const sx95 = shift.x.mul(-0.95), sy165 = shift.y.mul(1.65)
+                  const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
                   const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
                   const dispC = lines2.mul(lines2).mul(patch)
-                  const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
+                  const caustRgb = vec3(mainC).add(vec3(0.35, 0, 0.25).mul(dispC.sub(mainC)))
                   caustic.assign(caustRgb.mul(nearGain).mul(upFace).mul(1.9))
                 })
               })
@@ -234,8 +239,9 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip normalize() and vec3 exp().
       const seen = lit.toVar()
       If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
-        const sight = normalize(p.sub(cameraPosition))
-        const column = below.mul(float(1.3).add(float(1).sub(sight.y.abs()).mul(0.6)))
+        const delta = p.sub(cameraPosition)
+        const absSightY = delta.y.abs().mul(inverseSqrt(max(delta.dot(delta), 1e-10)))
+        const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
         seen.assign(mix(lit.mul(absorb), lit, here))
       })
@@ -249,10 +255,12 @@ export class Underwater {
       // Fully submerged seabed/rock/fauna/vehicle/lava pixels skip air fog completely.
       const needAir = here.lessThan(0.999).toVar()
       If(here.greaterThan(0.001), () => {
-        const distance = distSq.sqrt()
+        // Share one inverseSqrt for both distance and orthonormal view direction.
+        const invDist = inverseSqrt(max(distSq, 1e-10))
+        const distance = distSq.mul(invDist)
         // Use the drawn ray. Unbent terrain coordinates give the shafts a different
         // direction on each side of a distant ridge on a curved world.
-        view.assign(cameraWorldMatrix.transformDirection(positionView))
+        view.assign(cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist))
         const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
         waterDist.assign(distance)
         emergesFlag.assign(float(0))
@@ -382,7 +390,7 @@ export class Underwater {
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing.
     const target = Math.max(wet ? underwaterRamp(depth) : 0, Number.isFinite(depth) && kind === 'water' ? wash * 0.6 : 0)
-    const step = Math.max(0, Math.min(0.25, dt)) / 0.25
+    const step = Math.max(0, Math.min(0.25, dt)) * 4
     this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     cameraAmounts.set(this.game.camera, this.blend.value)
     lensBlend.value = this.blend.value
@@ -401,6 +409,7 @@ export class Underwater {
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
     const causticProjScale = 0.65 / Math.max(0.32, this.sunDirection.value.y)
     this.causticSunShift.value.set(this.sunDirection.value.x * causticProjScale, this.sunDirection.value.z * causticProjScale)
+    this.causticSunDisp.value.set(this.sunDirection.value.x * 0.09, this.sunDirection.value.z * 0.09)
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
     this.settings.visibility = waterUnderVisibility.value
@@ -429,12 +438,13 @@ export class Underwater {
     if (!this.seaFrozenParam) this.seaFrozenParam = params.get('world.seaFrozen')
     const seaIsWater = Number(this.seaKindParam?.value ?? 0) === 1 && this.seaFrozenParam?.value !== true
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
-    this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? seaLevel() : -1e9
+    const sl = seaLevel()
+    this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
     if (wet && kind === 'water') {
-      const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
-      setWaterSplitSurface(true, inland ? surface : seaLevel(), !inland && seaIsWater)
+      const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? sl) > sl + 0.05
+      setWaterSplitSurface(true, inland ? surface : sl, !inland && seaIsWater)
     } else if (seaIsWater) {
-      setWaterSplitSurface(true, seaLevel(), true)
+      setWaterSplitSurface(true, sl, true)
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
@@ -461,29 +471,32 @@ export class Underwater {
     this.appliedEnvironment = this.savedEnvironment * transmission
     scene.environmentIntensity = this.appliedEnvironment
     const children = scene.children
+    const zoned = wet && waterDepthZones.value > 0
+    // Downwelling light loses red on its way from the surface. Local lamps and emission
+    // retain their spectrum at the source and still receive the usual sight-line fog.
+    const redScale = zoned ? 1 - waterDepthZones.value * (1 - look.transmission) * .78 : 1
     for (let i = 0; i < children.length; i++) {
-      const object = children[i]
-      const zoned = wet && waterDepthZones.value > 0
-      if (!(object instanceof T.DirectionalLight || object instanceof T.HemisphereLight || (zoned && object instanceof T.AmbientLight))) continue
-      const before = object.intensity, applied = before * transmission
+      const object = children[i] as T.Object3D & { isLight?: boolean; isDirectionalLight?: boolean; isHemisphereLight?: boolean; isAmbientLight?: boolean }
+      if (!object.isLight || (!object.isDirectionalLight && !object.isHemisphereLight && !(zoned && object.isAmbientLight))) continue
+      const light = object as T.Light
+      const before = light.intensity, applied = before * transmission
       const slotIdx = this.lights.length
       let entry = this.lightPool[slotIdx]
       if (!entry) {
-        entry = { light: object, before, applied, red: 0, appliedRed: 0, groundRed: 0, appliedGroundRed: 0 }
+        entry = { light, before, applied, red: 0, appliedRed: 0, groundRed: 0, appliedGroundRed: 0 }
         this.lightPool[slotIdx] = entry
+      } else {
+        entry.light = light; entry.before = before; entry.applied = applied
       }
-      entry.light = object; entry.before = before; entry.applied = applied
-      // Downwelling light loses red on its way from the surface. Local lamps and emission
-      // retain their spectrum at the source and still receive the usual sight-line fog.
-      const redScale = zoned ? 1 - waterDepthZones.value * (1 - look.transmission) * .78 : 1
-      entry.red = object.color.r
-      entry.appliedRed = object.color.r *= redScale
-      if (object instanceof T.HemisphereLight) {
-        entry.groundRed = object.groundColor.r
-        entry.appliedGroundRed = object.groundColor.r *= redScale
+      entry.red = light.color.r
+      entry.appliedRed = light.color.r *= redScale
+      if (object.isHemisphereLight) {
+        const hemi = light as T.HemisphereLight
+        entry.groundRed = hemi.groundColor.r
+        entry.appliedGroundRed = hemi.groundColor.r *= redScale
       }
       this.lights.push(entry)
-      object.intensity = applied
+      light.intensity = applied
     }
     this.active = true
   }

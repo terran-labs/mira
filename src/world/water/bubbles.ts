@@ -23,7 +23,7 @@ export class BubbleField {
   private seed=731
   private stepCount=0
   private last={x:Infinity,y:Infinity,z:Infinity}
-  private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/4294967296}
+  private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed*(1/4294967296)}
   private alloc(x:number,y:number,z:number,radius:number,life:number,speed:number,phase:number,drift:number,top?:number):Bubble{
     const b=this.pool.pop()
     if(b){
@@ -238,7 +238,7 @@ export class UnderwaterBubbles {
     while(this.jetCarry>=1){
       this.jetCarry--
       this.jetSeed=(Math.imul(this.jetSeed,1664525)+1013904223)>>>0
-      const t=(this.jetSeed/4294967296)**2*.25,d=reach*t
+      const u=this.jetSeed*(1/4294967296),t=u*u*.25,d=reach*t
       this.field.emitJet(x+dx*d,y+dy*d,z+dz*d,dx,dy,dz,power,.12+.2*t,this.terrain,capacity)
     }
   }

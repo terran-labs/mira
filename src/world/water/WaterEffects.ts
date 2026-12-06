@@ -125,6 +125,8 @@ export class WaterEffects implements System {
     lavaHits.length=0
     let lavaHitCount=0
     let playerWaterSurface:number|undefined
+    let playerPos:{x:number;y:number;z:number}|null=null
+    let playerVel:{x:number;y:number;z:number}|null=null
     const cachedSurf=this.vehicleWaterSurf
     cachedSurf.clear()
     if(sprayOrRipples){
@@ -136,17 +138,20 @@ export class WaterEffects implements System {
       for(const v of vehicles){
         if(!game.world.getRigidBody(v.body.handle))continue
         const p=v.body.translation()
+        const isPlayer=v===this.player
+        if(isPlayer)playerPos=p
         const x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
         const dxCam=x-camera.x,dzCam=z-camera.z
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
-        if(!kind){cachedSurf.set(v.object,-Infinity);if(v===this.player)playerWaterSurface=-Infinity;continue}
+        if(!kind){cachedSurf.set(v.object,-Infinity);if(isPlayer)playerWaterSurface=-Infinity;continue}
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
         const waterSurf=kind==='water'?surface:-Infinity
         cachedSurf.set(v.object,waterSurf)
-        if(v===this.player)playerWaterSurface=waterSurf
+        if(isPlayer)playerWaterSurface=waterSurf
         if(!Number.isFinite(surface))continue
+        let velocity:{x:number;y:number;z:number}|null=null
         if(kind==='lava'){
           const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
           if(surface-p.y>minSubmerge){
@@ -154,7 +159,9 @@ export class WaterEffects implements System {
             let slot=this.lavaPool[lavaHitCount]
             if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[lavaHitCount]=slot}
             slot.d2=d2Cam;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
-            this.wakeInLava(v,dt,slot.c)
+            velocity=v.body.linvel()
+            if(isPlayer)playerVel=velocity
+            this.wakeInLava(v,dt,slot.c,velocity)
             lavaHits.push(slot)
             lavaHitCount++
           }
@@ -162,13 +169,14 @@ export class WaterEffects implements System {
         // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged
         // with wake already faded to 0.
         if((p.y>surface+18)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
-          const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
+          if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
+          this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
           this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
           let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
           if(p.y<surface){
-            this.wheelSplashes(v,x-p.x,z-p.z)
-            if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface)
+            this.wheelSplashes(v,x-p.x,z-p.z,p,velocity)
+            if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface,p,velocity)
           }
           continue
         }
@@ -229,7 +237,8 @@ export class WaterEffects implements System {
         this.shape.mass=v.body.mass()
         const fraction=submergedFraction(bottom,top,surface)*presence
         let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
-        const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
+        if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
+        this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
         // Send dry intervals too, so re-entry splashes detect the transition.
         // A skip touching down again (src/vehicles/skip.ts): planing after a moment clear of the water.
         const planing=(v.liquidState?.skipping??0)>0,last=this.planingAt.get(v)??-Infinity
@@ -237,8 +246,8 @@ export class WaterEffects implements System {
         if(planing)this.planingAt.set(v,this.time)
         const sprayFraction=kind==='water'&&planing?Math.max(fraction,Math.min(0.45,(v.liquidState?.skipping??0)*0.18)*presence):fraction
         ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,sprayFraction,dt,this.shape,touchdown)
-        this.wheelSplashes(v,x-p.x,z-p.z)
-        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface)
+        this.wheelSplashes(v,x-p.x,z-p.z,p,velocity)
+        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface,p,velocity)
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
@@ -273,7 +282,7 @@ export class WaterEffects implements System {
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     this.motes.updatePlankton(game, camWaterSurface > camPos.y)
-    this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface)
+    this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface,playerPos,playerVel)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(dt,activeVehicles)
@@ -318,8 +327,8 @@ export class WaterEffects implements System {
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
   private readonly tyreOwed=new WeakMap<object,{drops:Float32Array;foam:Float32Array}>()
   private tyreSeed=0x9e3779b9
-  private tyreRandom(){this.tyreSeed=(Math.imul(this.tyreSeed,1664525)+1013904223)>>>0;return this.tyreSeed/4294967296}
-  private readonly tyreQ=new THREE.Quaternion();private readonly tyreHub=new Vector3();private readonly tyreF=new Vector3();private readonly tyreU=new Vector3();private readonly tyreS=new Vector3();private readonly tyreAt=new Vector3()
+  private tyreRandom(){this.tyreSeed=(Math.imul(this.tyreSeed,1664525)+1013904223)>>>0;return this.tyreSeed*(1/4294967296)}
+  private readonly tyreHub=new Vector3();private readonly tyreF=new Vector3();private readonly tyreU=new Vector3();private readonly tyreS=new Vector3();private readonly tyreAt=new Vector3()
   /**
    * The owner, 30 November 2026: "Even when I'm wallowing and not skipping, the buggy's tires when
    * the buggy's motor is running should fling a little bit of water around." Each tyre in the
@@ -328,12 +337,12 @@ export class WaterEffects implements System {
    * the faster it spins through the water and the deeper it bites, and works up a little froth
    * where it churns. `water.tyreSpray` drops a second per tyre at full churn, `water.tyreSpraySize`.
    */
-  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number,knownSurface?:number){
+  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number,knownSurface?:number,knownPos?:{x:number;y:number;z:number},knownVel?:{x:number;y:number;z:number}){
     const rate=waterTyreSpray.value,ls=v.liquidState,w=ls?.wheel
     if(!(rate>0)||!w||!(w.radius>0)||v.zorbed||!v.kind.includes('buggy')||!(dt>0))return
     const throttle=Math.abs(v.input.y)
     if(throttle<.05)return
-    const p=v.body.translation()
+    const p=knownPos??v.body.translation()
     // Early-out when well above water or deeply submerged (skips 4 quaternion transforms + 4 wave queries).
     if(knownSurface!==undefined&&Number.isFinite(knownSurface)&&Math.abs(knownSurface-p.y)>w.radius*3+2.5){
       const existing=this.tyreOwed.get(v)
@@ -342,8 +351,12 @@ export class WaterEffects implements System {
     }
     let owed=this.tyreOwed.get(v)
     if(!owed){owed={drops:new Float32Array(4),foam:new Float32Array(4)};this.tyreOwed.set(v,owed)}
-    const r=v.body.rotation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
-    const f=this.tyreF.set(0,0,-1).applyQuaternion(q),u=this.tyreU.set(0,1,0).applyQuaternion(q),side=this.tyreS.set(1,0,0).applyQuaternion(q)
+    const r=v.body.rotation(),lin=knownVel??v.body.linvel()
+    const qx=r.x,qy=r.y,qz=r.z,qw=r.w
+    const xx=qx*qx,yy=qy*qy,zz=qz*qz,xy=qx*qy,xz=qx*qz,yz=qy*qz,wxq=qw*qx,wyq=qw*qy,wzq=qw*qz
+    const f=this.tyreF.set(-2*(xz+wyq),-2*(yz-wxq),-(1-2*(xx+yy)))
+    const u=this.tyreU.set(2*(xy-wzq),1-2*(xx+zz),2*(yz+wxq))
+    const side=this.tyreS.set(1-2*(yy+zz),2*(xy+wzq),2*(xz-wyq))
     const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z,rim=ls.wheelSpeed,R=w.radius,bottom=hullBottom(w)
     // How hard the tyres work the water: the motor's effort, more with the rim running through
     // the water faster than the hull goes (the water drags a wallowing tyre to near the hull's
@@ -353,24 +366,27 @@ export class WaterEffects implements System {
     const dir=Math.sign(rim)||Math.sign(v.input.y)||1
     // The rim's speed for the throw: its own, but at least what a powered tyre sheds paddling.
     const throwSpeed=dir*Math.min(10,Math.max(Math.abs(rim)*.55,2.2+2*throttle))
-    const invR=1/R
-    const throwOverR=throwSpeed*invR
+    const invR=1/R,R2=R*R,wy=bottom+R,pxo=p.x+ox,pzo=p.z+oz
+    const throwOverR=throwSpeed*invR,rateChurnDt=rate*churn*dt,speed=Math.abs(throwSpeed)
     for(let i=0;i<4;i++){
-      const hub=this.tyreHub.set(i&1?w.x:-w.x,bottom+R,i<2?-w.z:w.z).applyQuaternion(q)
-      hub.x+=p.x+ox;hub.y+=p.y;hub.z+=p.z+oz
+      const lx=i&1?w.x:-w.x,lz=i<2?w.z:-w.z
+      const hub=this.tyreHub.set(
+        pxo+side.x*lx+u.x*wy+f.x*lz,
+        p.y+side.y*lx+u.y*wy+f.y*lz,
+        pzo+side.z*lx+u.z*wy+f.z*lz,
+      )
       const surface=this.terrain.liquidKindAt?.(hub.x,hub.z)==='water'?this.terrain.liquidHeightAt?.(hub.x,hub.z)??-Infinity:-Infinity
       if(!Number.isFinite(surface))continue
       // Wet from the tyre's bottom; a tyre almost wholly under throws nothing up into the air.
       const dy=surface-hub.y
       if(dy<-R||dy>R*.9){owed.drops[i]=0;continue}
       const bite=THREE.MathUtils.clamp((dy+R)*invR,0,1)
-      owed.drops[i]+=rate*churn*bite*dt
+      owed.drops[i]+=rateChurnDt*bite
       owed.foam[i]+=dt
       // Where the rim comes up out of the water: behind the hub for a tyre turning forward.
-      const h=Math.sqrt(Math.max(0,R*R-dy*dy)),a=-h*dir
+      const h=Math.sqrt(Math.max(0,R2-dy*dy)),a=-h*dir
       if(owed.foam[i]>.18){owed.foam[i]=0;this.spray.tyreFoam(hub.x+f.x*a,hub.z+f.z*a,.25*churn*bite)}
       let n=Math.min(12,Math.floor(owed.drops[i]));owed.drops[i]-=n
-      const speed=Math.abs(throwSpeed)
       while(n-->0){
         // A point a little along the rim past the waterline, and the rim's own motion there:
         // (a, b) in the wheel's forward-up plane moves as (b, -a) times the spin.
@@ -388,12 +404,12 @@ export class WaterEffects implements System {
    * the physics counts each tyre's strikes, so none is missed or repeated however the frames and
    * fixed steps fall. (`ox`, `oz`) moves the strike to the copy of the vehicle nearest the camera.
    */
-  private wheelSplashes(v:Vehicle,ox:number,oz:number){
+  private wheelSplashes(v:Vehicle,ox:number,oz:number,knownPos?:{x:number;y:number;z:number},knownVel?:{x:number;y:number;z:number}){
     const s=v.liquidState?.wheelSkips;if(!s)return
     let seen=this.wheelSeen.get(v)
     if(!seen){seen=new Uint32Array(4);this.wheelSeen.set(v,seen)}
     if(seen[0]===s.seq[0]&&seen[1]===s.seq[1]&&seen[2]===s.seq[2]&&seen[3]===s.seq[3])return
-    const vel=v.body.linvel(),at=v.body.translation()
+    const vel=knownVel??v.body.linvel(),at=knownPos??v.body.translation()
     for(let i=0;i<4;i++){
       if(seen[i]===s.seq[i])continue
       seen[i]=s.seq[i]
@@ -437,25 +453,26 @@ export class WaterEffects implements System {
     this.across.tree(obj)
   }
   private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
-    const {game,across}=this,c=game.camera.position,camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(c.x,c.z)
+    const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size
+    const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
-    if(this.near(this.player.object))this.sortVehicleAcross(this.player.object)
-    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object))this.sortVehicleAcross(v.object)
-    for(const o of game.scene.children)if(o.visible&&o.userData.zorbShield&&this.near(o))across.visit(o)
+    if(this.near(this.player.object,camX,camZ,size))this.sortVehicleAcross(this.player.object)
+    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)
+    const sceneChildren=game.scene.children
+    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&this.near(o,camX,camZ,size))across.visit(o)}
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
       if(mode==='above'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,1,0);else o.traverseVisible(this.placeAbove)}
       else if(mode==='below'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,-1,0);else o.traverseVisible(this.placeBelow)}
-      else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
-      else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
+      else if(mode==='origin'){if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+      else if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
   }
-  private near(o:THREE.Object3D){
-    const c=this.game.camera.position,size=this.terrain.wrapSize??this.terrain.size
+  private near(o:THREE.Object3D,camX:number,camZ:number,size:number){
     let x=o.position.x,z=o.position.z
     if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
-    const dx=nearestImage(x,c.x,size)-c.x,dz=nearestImage(z,c.z,size)-c.z
+    const dx=nearestImage(x,camX,size)-camX,dz=nearestImage(z,camZ,size)-camZ
     return dx*dx+dz*dz<SORT_REACH*SORT_REACH
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
@@ -480,10 +497,10 @@ export class WaterEffects implements System {
   private hadLavaContacts = false
   /** Each vehicle's travel through lava, for the crust parting in its wake (fx/lavaWake.ts). */
   private readonly lavaWakes = new WeakMap<Vehicle, LavaWakeState>()
-  private wakeInLava(v:Vehicle,dt:number,c:LavaContact){
+  private wakeInLava(v:Vehicle,dt:number,c:LavaContact,knownVel?:{x:number;y:number;z:number}){
     let state=this.lavaWakes.get(v)
     if(!state){state=newLavaWakeState();this.lavaWakes.set(v,state)}
-    const l=v.body.linvel()
+    const l=knownVel??v.body.linvel()
     stepLavaWake(state,l.x,l.z,Math.max(0,dt),c)
   }
   private flushLavaContacts(hitCount:number){
@@ -529,17 +546,17 @@ export class WaterEffects implements System {
     this.flushLavaContacts(hitCount)
   }
   /** A moving submerged player vehicle trails bubbles. */
-  private trailBubbles(dt:number,split=false,camSurface?:number,knownPlayerSurface?:number){
+  private trailBubbles(dt:number,split=false,camSurface?:number,knownPlayerSurface?:number,knownPos?:{x:number;y:number;z:number}|null,knownVel?:{x:number;y:number;z:number}|null){
     if(!waterUnderwater.value)return
     const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
     if(!split&&!(eye.y<surface))return
     const {terrain}=this,body=this.player.body
-    if(!this.game.world.getRigidBody(body.handle))return
-    const p=body.translation()
+    if(!knownPos&&!this.game.world.getRigidBody(body.handle))return
+    const p=knownPos??body.translation()
     const pSurf=knownPlayerSurface!==undefined?knownPlayerSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     if(!(pSurf>p.y+.4))return
-    const v=body.linvel()
-    const speed=Math.hypot(v.x,v.y,v.z)
+    const v=knownVel??body.linvel()
+    const speed=Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)
     const glow=reactiveFauna.value * Math.min(1, Math.max(0, (pSurf-p.y-8)/14, 1-liquidDaylight.value))
     const radius=this.player.zorbed ? this.player.zorb.radius : this.player.kind==='jet' ? 2.9 : 2.2
     const back=glow>0 ? (radius+0.25)/Math.max(1,speed) : 0.08
