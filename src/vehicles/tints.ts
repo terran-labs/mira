@@ -11,6 +11,8 @@ type Lab = [number, number, number]
 
 const srgbToLinear = (c: number) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 const linearToSrgb = (c: number) => c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055
+const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+const clampByte = (c: number) => Math.round(Math.min(1, Math.max(0, linearToSrgb(Math.min(1, Math.max(0, c))))) * 255)
 
 /** #rrggbb to OKLab. */
 export function hexToOklab(hex: string): Lab {
@@ -22,21 +24,55 @@ export function hexToOklab(hex: string): Lab {
   return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]
 }
 
-/** OKLab to linear sRGB, unclamped: a component outside 0 to 1 means out of gamut. */
-function oklabToLinear([L, a, b]: Lab): [number, number, number] {
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
-  const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
-  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]
+function oklabScalarsToHex(L: number, a: number, b: number): string {
+  const l0 = L + 0.3963377774 * a + 0.2158037573 * b
+  const m0 = L - 0.1055613458 * a - 0.0638541728 * b
+  const s0 = L - 0.0894841775 * a - 1.2914855480 * b
+  const l = l0 * l0 * l0, m = m0 * m0 * m0, s = s0 * s0 * s0
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+  const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  return '#' + HEX_BYTE[clampByte(r)] + HEX_BYTE[clampByte(g)] + HEX_BYTE[clampByte(bl)]
 }
 
 /** OKLab to #rrggbb, clamped into sRGB. */
 export function oklabToHex(lab: Lab): string {
-  return '#' + oklabToLinear(lab).map(c => Math.round(Math.min(1, Math.max(0, linearToSrgb(Math.min(1, Math.max(0, c))))) * 255).toString(16).padStart(2, '0')).join('')
+  return oklabScalarsToHex(lab[0], lab[1], lab[2])
 }
 
-const lch = (L: number, C: number, h: number): Lab => [L, C * Math.cos(h), C * Math.sin(h)]
-const inGamut = (lab: Lab) => oklabToLinear(lab).every(c => c >= -1e-4 && c <= 1 + 1e-4)
+function inGamutScalars(L: number, a: number, b: number): boolean {
+  const l0 = L + 0.3963377774 * a + 0.2158037573 * b
+  const m0 = L - 0.1055613458 * a - 0.0638541728 * b
+  const s0 = L - 0.0894841775 * a - 1.2914855480 * b
+  const l = l0 * l0 * l0, m = m0 * m0 * m0, s = s0 * s0 * s0
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+  if (r < -1e-4 || r > 1 + 1e-4) return false
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+  if (g < -1e-4 || g > 1 + 1e-4) return false
+  const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  return bl >= -1e-4 && bl <= 1 + 1e-4
+}
+
+interface MixArc { L1: number; dL: number; C1: number; dC: number; h1: number; dh: number }
+
+function prepMixArc(from: string, to: string): MixArc {
+  const [L1, a1, b1] = hexToOklab(from), [L2, a2, b2] = hexToOklab(to)
+  const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2)
+  let h1 = Math.atan2(b1, a1), h2 = Math.atan2(b2, a2)
+  if (C1 < 0.02) h1 = h2
+  if (C2 < 0.02) h2 = h1
+  let dh = h2 - h1
+  if (dh > Math.PI) dh -= 2 * Math.PI
+  if (dh < -Math.PI) dh += 2 * Math.PI
+  return { L1, dL: L2 - L1, C1, dC: C2 - C1, h1, dh }
+}
+
+function evalMixArc(arc: MixArc, from: string, to: string, t: number): string {
+  if (t <= 0) return from
+  if (t >= 1) return to
+  const L = arc.L1 + arc.dL * t, C = arc.C1 + arc.dC * t, h = arc.h1 + arc.dh * t
+  return oklabScalarsToHex(L, C * Math.cos(h), C * Math.sin(h))
+}
 
 /**
  * The colour a fraction `t` of the way from `from` to `to`, through OKLCH: lightness and
@@ -54,7 +90,8 @@ export function mixTint(from: string, to: string, t: number): string {
   let dh = h2 - h1
   if (dh > Math.PI) dh -= 2 * Math.PI
   if (dh < -Math.PI) dh += 2 * Math.PI
-  return oklabToHex(lch(L1 + (L2 - L1) * t, C1 + (C2 - C1) * t, h1 + dh * t))
+  const L = L1 + (L2 - L1) * t, C = C1 + (C2 - C1) * t, h = h1 + dh * t
+  return oklabScalarsToHex(L, C * Math.cos(h), C * Math.sin(h))
 }
 
 /** Ease in and out (cubic): starts and ends at rest. */
@@ -70,6 +107,8 @@ export const TINT_SECONDS = 1
 export class TintTransition {
   private from: TintPair
   private to: TintPair
+  private bodyArc: MixArc | null = null
+  private accentArc: MixArc | null = null
   private elapsed = 0
   private duration = 0
   /** The colours showing now. */
@@ -81,7 +120,14 @@ export class TintTransition {
   set(target: TintPair, seconds = TINT_SECONDS): void {
     if (target.body === this.to.body && target.accent === this.to.accent && this.active) return
     this.from = { ...this.current }; this.to = { ...target }; this.elapsed = 0; this.duration = seconds
-    if (seconds <= 0) this.current = { ...target }
+    if (seconds <= 0) {
+      this.current = { ...target }
+      this.bodyArc = null
+      this.accentArc = null
+    } else {
+      this.bodyArc = prepMixArc(this.from.body, this.to.body)
+      this.accentArc = prepMixArc(this.from.accent, this.to.accent)
+    }
   }
   /** Show `target` at once (a colour picker being dragged). */
   jump(target: TintPair): void { this.set(target, 0) }
@@ -90,7 +136,9 @@ export class TintTransition {
     if (!this.active) return false
     this.elapsed = Math.min(this.duration, this.elapsed + dt)
     const t = easeInOut(this.elapsed / this.duration)
-    this.current = { body: mixTint(this.from.body, this.to.body, t), accent: mixTint(this.from.accent, this.to.accent, t) }
+    const body = this.bodyArc ? evalMixArc(this.bodyArc, this.from.body, this.to.body, t) : mixTint(this.from.body, this.to.body, t)
+    const accent = this.accentArc ? evalMixArc(this.accentArc, this.from.accent, this.to.accent, t) : mixTint(this.from.accent, this.to.accent, t)
+    this.current = { body, accent }
     return true
   }
 }
@@ -133,9 +181,9 @@ export function tintPairOk(pair: TintPair): boolean {
 }
 
 /** The most colourful in-gamut chroma at lightness L and hue h, up to `want`. */
-function fitChroma(L: number, h: number, want: number): number {
+function fitChroma(L: number, ch: number, sh: number, want: number): number {
   let C = want
-  while (C > 0 && !inGamut(lch(L, C, h))) C -= 0.005
+  while (C > 0 && !inGamutScalars(L, C * ch, C * sh)) C -= 0.005
   return Math.max(0, C)
 }
 
@@ -158,8 +206,9 @@ export function randomTintPair(seed: number): TintPair & { scheme: string } {
     const up = L1 + gap <= R.accentLightness[1], down = L1 - gap >= R.accentLightness[0]
     if (!up && !down) continue
     const L2 = up && (!down || rand() < 0.6) ? L1 + gap : L1 - gap
-    const C1 = fitChroma(L1, h1, 0.09 + rand() * 0.09), C2 = fitChroma(L2, h2, 0.11 + rand() * 0.1)
-    const pair = { body: oklabToHex(lch(L1, C1, h1)), accent: oklabToHex(lch(L2, C2, h2)), scheme }
+    const ch1 = Math.cos(h1), sh1 = Math.sin(h1), ch2 = Math.cos(h2), sh2 = Math.sin(h2)
+    const C1 = fitChroma(L1, ch1, sh1, 0.09 + rand() * 0.09), C2 = fitChroma(L2, ch2, sh2, 0.11 + rand() * 0.1)
+    const pair = { body: oklabScalarsToHex(L1, C1 * ch1, C1 * sh1), accent: oklabScalarsToHex(L2, C2 * ch2, C2 * sh2), scheme }
     if (tintPairOk(pair)) return pair
   }
   return { body: '#1768b4', accent: '#49e6ff', scheme: 'analogous' }
