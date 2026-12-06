@@ -49,45 +49,50 @@ const TABS: readonly { id: PwaGuideTab; label: string }[] = [
   { id: 'desktop', label: 'Desktop' },
 ]
 
-function guideContent(tab: PwaGuideTab, platform: PwaPlatform): { steps: StepItem[]; note: string } {
+const IOS_STEPS: readonly StepItem[] = [
+  { icon: IOS_SHARE_CUE, html: 'Tap <strong>Share</strong> in the browser toolbar.' },
+  { icon: ADD_SQUARE_CUE, html: 'Scroll down and tap <strong>Add to Home Screen</strong>.' },
+  { icon: CHECK_ICON, html: 'Tap <strong>Add</strong> to launch Mira full screen from your Home Screen.' },
+]
+const ANDROID_STEPS: readonly StepItem[] = [
+  { icon: DOTS_MENU_CUE, html: 'Tap the browser <strong>Menu</strong> button.' },
+  { icon: INSTALL_CUE, html: 'Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.' },
+  { icon: CHECK_ICON, html: 'Confirm <strong>Install</strong> to pin Mira beside your apps.' },
+]
+const MACOS_STEPS: readonly StepItem[] = [
+  { icon: DOCK_CUE, html: 'In Safari, open <strong>File</strong> in the menu bar and choose <strong>Add to Dock</strong> (or use the toolbar <strong>Share</strong> button).' },
+  { icon: CHECK_ICON, html: 'Click <strong>Add</strong> to launch Mira in its own macOS Dock window.' },
+]
+const DESKTOP_STEPS: readonly StepItem[] = [
+  { icon: INSTALL_CUE, html: 'Click the <strong>Install</strong> icon at the right edge of the address bar.' },
+  { icon: DOTS_MENU_CUE, html: 'Or open the browser menu and select <strong>Cast, save, and share</strong> then <strong>Install page as app</strong> (Edge: <strong>Apps</strong> then <strong>Install this site as an app</strong>).' },
+  { icon: CHECK_ICON, html: 'Click <strong>Install</strong> to pin Mira to your Dock, taskbar, or Start menu.' },
+]
+
+function guideContent(tab: PwaGuideTab, platform: PwaPlatform): { steps: readonly StepItem[]; note: string } {
   switch (tab) {
     case 'ios':
       return {
-        steps: [
-          { icon: IOS_SHARE_CUE, html: 'Tap <strong>Share</strong> in the browser toolbar.' },
-          { icon: ADD_SQUARE_CUE, html: 'Scroll down and tap <strong>Add to Home Screen</strong>.' },
-          { icon: CHECK_ICON, html: 'Tap <strong>Add</strong> to launch Mira full screen from your Home Screen.' },
-        ],
+        steps: IOS_STEPS,
         note: platform === 'ios-other'
           ? 'In Chrome or Edge on iOS, Share sits in the address bar. Inside an in-app browser like Discord or Messages, choose Open in Safari first.'
           : 'Works in Safari on iPhone and iPad, keeping a dedicated full-screen window with no browser bars.',
       }
     case 'android':
       return {
-        steps: [
-          { icon: DOTS_MENU_CUE, html: 'Tap the browser <strong>Menu</strong> button.' },
-          { icon: INSTALL_CUE, html: 'Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.' },
-          { icon: CHECK_ICON, html: 'Confirm <strong>Install</strong> to pin Mira beside your apps.' },
-        ],
+        steps: ANDROID_STEPS,
         note: platform === 'android-firefox'
           ? 'In Firefox for Android, open the three-dot menu and choose Install.'
           : 'When supported, the one-tap Add Mira to Home Screen button above opens this prompt directly.',
       }
     case 'macos':
       return {
-        steps: [
-          { icon: DOCK_CUE, html: 'In Safari, open <strong>File</strong> in the menu bar and choose <strong>Add to Dock</strong> (or use the toolbar <strong>Share</strong> button).' },
-          { icon: CHECK_ICON, html: 'Click <strong>Add</strong> to launch Mira in its own macOS Dock window.' },
-        ],
+        steps: MACOS_STEPS,
         note: 'Requires Safari on macOS Sonoma or newer.',
       }
     case 'desktop':
       return {
-        steps: [
-          { icon: INSTALL_CUE, html: 'Click the <strong>Install</strong> icon at the right edge of the address bar.' },
-          { icon: DOTS_MENU_CUE, html: 'Or open the browser menu and select <strong>Cast, save, and share</strong> then <strong>Install page as app</strong> (Edge: <strong>Apps</strong> then <strong>Install this site as an app</strong>).' },
-          { icon: CHECK_ICON, html: 'Click <strong>Install</strong> to pin Mira to your Dock, taskbar, or Start menu.' },
-        ],
+        steps: DESKTOP_STEPS,
         note: platform === 'desktop-firefox'
           ? 'Firefox on desktop does not offer one-click app pinning yet. Bookmark mira.cc with Ctrl/Cmd + D, or open this page in Safari, Chrome, or Edge to pin it.'
           : 'Works in Chrome, Edge, Arc, and Brave on macOS, Windows, Linux, and ChromeOS.',
@@ -239,10 +244,15 @@ function tiltedGlassArt(): string {
   return `<svg class="keep-phone-art" viewBox="0 0 300 256" role="img" aria-label="Mira on a phone home screen" focusable="false"><defs>${defs}</defs>${body}</svg>`
 }
 
+let cachedPreviewStageHtml: string | null = null
+
 function buildPreviewStage(): HTMLElement {
+  if (!cachedPreviewStageHtml) {
+    cachedPreviewStageHtml = `${tiltedGlassArt()}<ul class="keep-benefits" aria-label="Home screen benefits"><li>Full screen</li><li>1-tap launch</li><li>Instant updates</li></ul>`
+  }
   const stage = document.createElement('div')
   stage.className = 'keep-preview-stage'
-  stage.innerHTML = `${tiltedGlassArt()}<ul class="keep-benefits" aria-label="Home screen benefits"><li>Full screen</li><li>1-tap launch</li><li>Instant updates</li></ul>`
+  stage.innerHTML = cachedPreviewStageHtml
   return stage
 }
 
