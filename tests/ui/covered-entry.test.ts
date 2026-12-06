@@ -71,13 +71,13 @@ it('opens play when GPU completion never arrives, even after a system fails', as
   expect(startupReportLines().join('\n')).toMatch(/System warm-up failed/)
 })
 
-it('opens play at the overall deadline and prevents a late system from drawing', async () => {
+it('opens play after preparation stalls and prevents a late system from drawing', async () => {
   let resume!: () => void
   const waiting = new Promise<void>(resolve => { resume = resolve })
   const { shell, render, entering } = entry([{
     async warmCovered(warm: CoveredWarm) { await waiting; warm.draw() },
   }], async () => {})
-  await vi.advanceTimersByTimeAsync(15_001)
+  await vi.advanceTimersByTimeAsync(16_000)
   await entering
   expect(shell.game.holdDraws).toBe(false)
   expect(shell.closeMenu).toHaveBeenCalledOnce()
@@ -86,6 +86,26 @@ it('opens play at the overall deadline and prevents a late system from drawing',
   await vi.advanceTimersByTimeAsync(5)
   expect(render).toHaveBeenCalledTimes(calls)
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
+})
+
+it('keeps slow entry covered while preparation advances', async () => {
+  vi.useFakeTimers()
+  const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
+  const game = Object.assign(Object.create(Game.prototype), {
+    backend: 'webgl', renderer: {}, quality: { governor: { level: 3 } },
+    warmEntry: async (_signal: AbortSignal, _deadline: () => number, progress: (label: string) => void) => {
+      await pause()
+      progress('Preparing vehicles')
+      await pause()
+    },
+  })
+  const finished = vi.fn()
+  const run = game.precompile().then(finished)
+  await vi.advanceTimersByTimeAsync(15_001)
+  expect(finished).not.toHaveBeenCalled()
+  await vi.runAllTimersAsync()
+  await run
+  expect(game.incompleteEntryLevel).toBeUndefined()
 })
 
 it('prepares the entry preset again before revealing a manual return to an unfinished fleet', async () => {
