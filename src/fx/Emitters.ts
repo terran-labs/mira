@@ -97,7 +97,7 @@ export class Emitters implements System {
     const hot = hotExposureNode(), L = fireLookNodes()
     let material: VentMaterial
     if (kind === 'flame') {
-      const standing = random.y.lessThan(0.34)
+      const standing = random.y.lessThan(0.34).toVar()
       const lifetime = select(standing, float(2.2).add(random.x.mul(1.4)), float(1.1).add(random.x.mul(0.9))).toVar()
       const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7)).toVar()
       const age = fract(phase).toVar(), turn = floor(phase).toVar()
@@ -145,13 +145,13 @@ export class Emitters implements System {
       flame.opacityNode = lit.alpha
       material = flame
     } else if (kind === 'embers') {
-      const thrown = random.y.lessThan(0.6)
+      const thrown = random.y.lessThan(0.6).toVar()
       const lifetime = select(thrown, float(1.2).add(random.x.mul(1.2)), float(3).add(random.x.mul(2))).toVar()
       const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7)).toVar()
       const age = fract(phase).toVar(), turn = floor(phase).toVar(), seconds = age.mul(lifetime).toVar()
       const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453)).toVar()
       const angle = own.x.mul(Math.PI * 2).toVar()
-      const tall = this.tall.mul(config.y)
+      const tall = this.tall.mul(config.y).toVar()
       // Thrown (60%) vs floating (40%) embers: branch so thrown skips pow(1.7) + 2x sin wander,
       // and floating skips launch sqrt + parabolic arc.
       const emberPos = Fn(() => {

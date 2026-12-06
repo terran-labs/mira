@@ -91,8 +91,8 @@ interface Uniforms {
 function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false})
   m.fog = false
-  const dir = positionLocal.normalize()
-  const t: N = time.mul(u.motion)
+  const dir = positionLocal.normalize().toVar()
+  const t: N = time.mul(u.motion).toVar()
   // A feature at q appears at q - dir * t: the pattern streams in toward the centre.
   // A lumpy outline: the sphere's surface heaves with slow noise, so its edge is never a circle.
   m.positionNode = positionLocal.mul(mx_fractal_noise_float(dir.mul(1.6).add(vec3(0, t.mul(.35), 0)), 1, 2, .5).mul(.28).add(1))
@@ -101,10 +101,10 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5).toVar() : inflow.mul(.6)
   // Facing the viewer straight on, the sight line crosses the whole sphere: thick. At the rim, thin.
   const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
-  const live = float(1).sub(u.release)
-  const live2 = live.mul(live)
+  const live = float(1).sub(u.release).toVar()
+  const live2 = live.mul(live).toVar()
   const day = daylight()
-  const pBase = u.progress.max(0)
+  const pBase = u.progress.max(0).toVar()
   // Hoist uniform-per-draw exposure, release powers, and day-mix factors to vertex varyings.
   const vVolA: N = vec4(
     u.progress.mul(.75).add(.25).mul(live2.mul(live)),
@@ -145,10 +145,10 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
 function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
   m.fog = false
-  const p = uv().mul(2).sub(1)
+  const p = uv().mul(2).sub(1).toVar()
   const rSq = p.lengthSq()
   const live = float(1).sub(u.release)
-  const livePos = live.max(0), liveSqrt = livePos.sqrt()
+  const livePos = live.max(0).toVar(), liveSqrt = livePos.sqrt().toVar()
   const day = daylight()
   // Hoist per-draw pool/ring gains, reach, and exposure to vertex varyings.
   const vGndA: N = vec4(
@@ -188,7 +188,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   m.fog = false
   const v = uv().y
   const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
-  const liveRel = float(1).sub(u.release)
+  const liveRel = float(1).sub(u.release).toVar()
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
   const vBeam: N = vec4(
