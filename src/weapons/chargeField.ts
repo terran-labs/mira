@@ -150,6 +150,7 @@ export class ChargeField {
   private readonly glow = uniform(1)
   private readonly reach = uniform(5)
   private readonly focusTan = uniform(0.1)
+  private lastFocusDeg = Number.NaN
   private readonly slots: (ChargeSlot | null)[] = Array(CHARGE_SLOTS).fill(null)
   private readonly detachHalf: () => void
   private readonly unwarm: () => void
@@ -197,38 +198,33 @@ export class ChargeField {
     const isEmber = is(KIND.ember).toVar(), isArc = is(KIND.arc).toVar(), isFocus = is(KIND.focus).toVar(), isLance = is(KIND.lance).toVar(), isGlow = is(KIND.glow).toVar()
     const charge: N = where.w.clamp(0, 1).toVar(), on: N = where.w.greaterThanEqual(0).select(float(1), float(0))
     const full: N = smoothstep(0.985, 1, where.w).toVar()
-    const O: N = where.xyz, axis: N = normalize(way.xyz).toVar(), flow: N = way.w
-    const ref: N = axis.y.abs().greaterThan(0.95).select(vec3(1, 0, 0), vec3(0, 1, 0))
-    const U: N = normalize(cross(ref, axis)).toVar(), V: N = cross(axis, U).toVar()
-    /** 1 from the charging driver's own seat, 0 from anywhere else. */
-    const eye: N = float(1).sub(smoothstep(EYE_NEAR, EYE_FAR, cameraPosition.sub(O).length())).toVar()
-    const length: N = this.reach.mul(charge.mul(0.28).add(0.72)).toVar()
-    const tip: N = mix(float(FUNNEL_TIP_RADIUS), length.mul(this.focusTan), eye).toVar()
-    /** A point on the funnel: `u` along it, `turn` radians round it, `wide` metres outside it. */
-    const wall = (u: N, turn: N, wide: N): N => {
-      const uv = u.toVar(), tv = turn.toVar()
-      const ahead: N = mix(float(FUNNEL_NEAR), length, uv)
-      const radius: N = mix(float(FUNNEL_NEAR_RADIUS), tip, uv.clamp(0, 1).pow(0.85)).add(wide)
-      return O.add(axis.mul(ahead)).add(U.mul(cos(tv)).add(V.mul(sin(tv))).mul(radius))
-    }
+    const O: N = where.xyz, flow: N = way.w
 
     // Streamers and embers: each runs the length of the funnel and starts again, winding as it goes.
     const pace: N = isEmber.select(seed.z.mul(0.2).add(0.28), seed.z.mul(0.6).add(0.7))
     const run: N = fract(seed.x.add(flow.mul(pace))).toVar()
 
     // Arcs: a new thread several times a second, between two points on the funnel a part turn apart.
+    // Guard arc hash and charge.pow(1.4) behind active arc instances so streamers/embers/inactive slots skip them.
     const tick: N = floor(this.clock.mul(17).add(seed.x.mul(9))).toVar()
-    const strike: N = hash(tick.mul(0.731).add(seed.y.mul(57.1)))
-    const arcOn: N = strike.lessThan(charge.pow(1.4).mul(0.8)).select(float(1), float(0))
     const drawn: N = rank.lessThan(this.detail.mul(charge.mul(0.45).add(0.55))).select(float(1), float(0))
     const isRound: N = isFocus.or(isGlow).toVar()
-    const shown: N = on.mul(isRound.or(isLance).select(float(1), drawn)).mul(isArc.select(arcOn, float(1))).toVar()
+    const shown: N = Fn(() => {
+      const out = on.mul(isRound.or(isLance).select(float(1), drawn)).toVar()
+      If(out.greaterThan(0.5).and(isArc), () => {
+        const strike: N = hash(tick.mul(0.731).add(seed.y.mul(57.1)))
+        out.assign(strike.lessThan(charge.pow(1.4).mul(0.8)).select(float(1), float(0)))
+      })
+      return out
+    })().toVar()
 
-    // Branch vertex position by shown and instance kind so inactive instances skip all funnel ALU,
+    // Branch vertex position by shown and instance kind so inactive instances skip axis/basis/eye/funnel ALU,
     // and each active kind only computes its own geometry (instead of evaluating stream + 3x arc + disc per vertex).
     const positionNode: N = Fn(() => {
       const out = vec3(O).toVar()
       If(shown.greaterThan(0.5), () => {
+        const axis: N = normalize(way.xyz).toVar()
+        const length: N = this.reach.mul(charge.mul(0.28).add(0.72)).toVar()
         If(isRound, () => {
           const round: N = isGlow.select(O.add(axis.mul(0.1)), O.add(axis.mul(length))).toVar()
           const face: N = normalize(cameraPosition.sub(round)).toVar()
@@ -237,6 +233,18 @@ export class ChargeField {
           const size: N = isGlow.select(charge.mul(0.9).add(0.5), charge.mul(1.5).add(0.5)).mul(throb).toVar()
           out.assign(round.add(right.mul(corner.x.mul(size))).add(up.mul(corner.y.mul(size))))
         }).Else(() => {
+          const ref: N = axis.y.abs().greaterThan(0.95).select(vec3(1, 0, 0), vec3(0, 1, 0))
+          const U: N = normalize(cross(ref, axis)).toVar(), V: N = cross(axis, U).toVar()
+          /** 1 from the charging driver's own seat, 0 from anywhere else. */
+          const eye: N = float(1).sub(smoothstep(EYE_NEAR, EYE_FAR, cameraPosition.sub(O).length())).toVar()
+          const tip: N = mix(float(FUNNEL_TIP_RADIUS), length.mul(this.focusTan), eye).toVar()
+          /** A point on the funnel: `u` along it, `turn` radians round it, `wide` metres outside it. */
+          const wall = (u: N, turn: N, wide: N): N => {
+            const uv = u.toVar(), tv = turn.toVar()
+            const ahead: N = mix(float(FUNNEL_NEAR), length, uv)
+            const radius: N = mix(float(FUNNEL_NEAR_RADIUS), tip, uv.clamp(0, 1).pow(0.85)).add(wide)
+            return O.add(axis.mul(ahead)).add(U.mul(cos(tv)).add(V.mul(sin(tv))).mul(radius))
+          }
           const centre = vec3(O).toVar()
           const rawHeading = vec3(axis).toVar()
           If(isArc, () => {
@@ -279,18 +287,23 @@ export class ChargeField {
       return out
     })()
 
-    // Brightness, worked out per vertex. In at the cockpit end and out at the tip without a pop;
-    // near the camera a ribbon fades, so nothing sweeps across the lens.
-    const ends: N = smoothstep(0, 0.1, run).mul(float(1).sub(smoothstep(0.86, 1, run)))
-    const lens: N = smoothstep(0.6, 1.7, cameraPosition.sub(positionWorld).length())
-    const outsideOnly: N = float(1).sub(eye)
-    const build: N = charge.mul(charge).mul(0.48).add(0.52)
-    const vPower: N = shown.mul(build).mul(mix(float(1), sin(this.clock.mul(22)).mul(0.18).add(1), full)).mul(
-      isRound.or(isLance).select(outsideOnly.mul(isLance.select(charge.mul(0.6).add(0.25), float(1))), isArc.select(lens.mul(1.5), ends.mul(lens))))
-    /** A streamer's own flicker, so no two burn alike. */
-    const vFlicker: N = sin(this.clock.mul(31).add(seed.x.mul(40))).mul(sin(this.clock.mul(19.3).add(seed.z.mul(70)))).mul(0.2).add(0.85)
-    // Pack power, kind, flicker, and exposure*glow into one vec4 varying.
-    const vMeta: N = vec4(vPower, kind, vFlicker, hotExposureNode().mul(this.glow)).toVarying('vChargeMeta')
+    // Brightness and flicker, worked out per vertex only when the instance is shown.
+    const vMeta: N = Fn(() => {
+      const res = vec4(0, kind, 0, 0).toVar()
+      If(shown.greaterThan(0.5), () => {
+        const ends: N = smoothstep(0, 0.1, run).mul(float(1).sub(smoothstep(0.86, 1, run)))
+        const lens: N = smoothstep(0.6, 1.7, cameraPosition.sub(positionWorld).length())
+        const eye: N = float(1).sub(smoothstep(EYE_NEAR, EYE_FAR, cameraPosition.sub(O).length()))
+        const outsideOnly: N = float(1).sub(eye)
+        const build: N = charge.mul(charge).mul(0.48).add(0.52)
+        const vPower: N = build.mul(mix(float(1), sin(this.clock.mul(22)).mul(0.18).add(1), full)).mul(
+          isRound.or(isLance).select(outsideOnly.mul(isLance.select(charge.mul(0.6).add(0.25), float(1))), isArc.select(lens.mul(1.5), ends.mul(lens))))
+        /** A streamer's own flicker, so no two burn alike. */
+        const vFlicker: N = sin(this.clock.mul(31).add(seed.x.mul(40))).mul(sin(this.clock.mul(19.3).add(seed.z.mul(70)))).mul(0.2).add(0.85)
+        res.assign(vec4(vPower, kind, vFlicker, hotExposureNode().mul(this.glow)))
+      })
+      return res
+    })().toVarying('vChargeMeta')
     const power: N = vMeta.x, vKind: N = vMeta.y, flicker: N = vMeta.z, scaleGlow: N = vMeta.w
 
     // The fragment's place on its quad: across (-1 to 1) and along (0 at the tail to 1 at the head).
@@ -310,7 +323,11 @@ export class ChargeField {
           If(r2.lessThan(1.0), () => {
             const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5).toVar()
             const edge: N = sq(float(1).sub(r2))
-            const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
+            const pin = float(0).toVar(), heart = float(0).toVar()
+            // exp(-12.5) < 4e-6: skip pin exp() on ~95% of disc area and heart exp() on ~58%.
+            If(r2.lessThan(0.05), () => { pin.assign(exp(r2.mul(-250))) })
+            If(r2.lessThan(0.42), () => { heart.assign(exp(r2.mul(-1 / 0.035))) })
+            const bloom: N = exp(r2.mul(-5)).mul(edge)
             out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
           })
         }).Else(() => {
@@ -331,8 +348,11 @@ export class ChargeField {
             thin.assign(mix(float(0.45), float(1), hv))
           })
           const negD2InvThin2: N = d2.negate().mul(float(1).div(thin.mul(thin))).toVar()
-          const thread: N = exp(negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03)))).toVar()
-          const halo: N = exp(negD2InvThin2.mul(1 / 0.22)).mul(sq(float(1).sub(d2.min(1)))).toVar()
+          const threadArg: N = negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03))).toVar()
+          const haloArg: N = negD2InvThin2.mul(1 / 0.22).toVar()
+          const thread = float(0).toVar(), halo = float(0).toVar()
+          If(threadArg.greaterThan(-12.0), () => { thread.assign(exp(threadArg)) })
+          If(haloArg.greaterThan(-12.0), () => { halo.assign(exp(haloArg).mul(sq(float(1).sub(d2.min(1))))) })
           const ribbonLight: N = fArc.select(spark.mul(thread).add(plasma.mul(halo.mul(0.5))),
             fLance.select(plasma.mul(halo.mul(0.5)).add(mix(plasma, white, 0.5).mul(thread.mul(0.5))),
               mix(ember, plasma, hv).mul(halo.mul(fEmber.select(float(0.9), float(0.85)))).add(mix(plasma.mul(1.6), white, hv.mul(hv)).mul(thread)))).mul(taper)
@@ -394,7 +414,11 @@ export class ChargeField {
     // Additive light is weak against a bright sky: by day the funnel burns harder to hold its red.
     this.glow.value = thunderChargeGlow.value * (1 + 1.6 * (1 - vehicleNightAmount(this.scene)))
     this.reach.value = thunderChargeLength.value
-    this.focusTan.value = Math.tan(thunderChargeFocus.value * Math.PI / 180)
+    const focusDeg = thunderChargeFocus.value
+    if (focusDeg !== this.lastFocusDeg) {
+      this.lastFocusDeg = focusDeg
+      this.focusTan.value = Math.tan(focusDeg * Math.PI / 180)
+    }
     this.sync()
   }
 

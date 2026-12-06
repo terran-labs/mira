@@ -44,7 +44,14 @@ const CONTACT_DEPTH = .3
 const clockStart = performance.now()
 /** The fields' clock, in seconds. `hit()` stamps impacts with it and the shader reads it. */
 export const fieldNow = (): number => (performance.now() - clockStart) * 0.001
-const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(fieldNow)
+let lastClockRenderId = -1
+let lastClockValue = 0
+const clock = uniform(0).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const rid = (frame as { renderId?: number } | undefined)?.renderId ?? -1
+  if (rid >= 0 && rid === lastClockRenderId) return lastClockValue
+  lastClockRenderId = rid
+  return (lastClockValue = fieldNow())
+})
 
 export interface ForceFieldOptions {
   /** Size of one lattice cell in metres; omit for no lattice. */
