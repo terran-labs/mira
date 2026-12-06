@@ -166,3 +166,21 @@ it('uses the legacy liquid path when a deployed craft touches lava', () => {
     expect(h.v.lavaDepth).toBeGreaterThan(0)
   } finally { h.dispose() }
 })
+
+it('holds depth when stationary and unpowered in still water', () => {
+  params.set(hoverSubMode.def.id, 1)
+  const h = scene(new Vector3(5, 5, 0))
+  try {
+    h.step(h.v)
+    h.v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    const initialY = h.v.body.translation().y
+    h.v.input.special = true
+    let maxDepthChange = 0
+    for (let i = 0; i < 1500; i++) {
+      h.step(h.v)
+      maxDepthChange = Math.max(maxDepthChange, Math.abs(h.v.body.translation().y - initialY))
+    }
+    expect(h.v.wingsOpen).toBe(true)
+    expect(maxDepthChange).toBeLessThan(.05)
+  } finally { h.dispose() }
+})
