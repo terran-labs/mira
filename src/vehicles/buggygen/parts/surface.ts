@@ -8,82 +8,154 @@ import type * as THREE from 'three/webgpu'
 export type V3 = [number, number, number]
 export interface Hit { point: V3; normal: V3 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const unit = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
-
 export class Surface {
   /** Nine floats a triangle. */
   constructor(readonly tris: Float32Array) {}
 
   static from(geometries: THREE.BufferGeometry[]): Surface {
     let n = 0
-    for (const g of geometries) n += (g.index ? g.index.count : g.attributes.position.count) / 3
+    for (let gi = 0; gi < geometries.length; gi++) {
+      const g = geometries[gi]
+      n += (g.index ? g.index.count : g.attributes.position.count) / 3
+    }
     const out = new Float32Array(n * 9)
     let o = 0
-    for (const g of geometries) {
+    for (let gi = 0; gi < geometries.length; gi++) {
+      const g = geometries[gi]
       const p = g.attributes.position, idx = g.index
-      const count = idx ? idx.count : p.count
-      for (let k = 0; k < count; k++) { const i = idx ? idx.getX(k) : k; out[o++] = p.getX(i); out[o++] = p.getY(i); out[o++] = p.getZ(i) }
+      const posArr = p.array
+      if (idx) {
+        const idxArr = idx.array, count = idx.count
+        for (let k = 0; k < count; k++) {
+          const i3 = idxArr[k] * 3
+          out[o++] = posArr[i3]; out[o++] = posArr[i3 + 1]; out[o++] = posArr[i3 + 2]
+        }
+      } else {
+        const len = p.count * 3
+        for (let k = 0; k < len; k++) out[o++] = posArr[k]
+      }
     }
     return new Surface(out)
   }
 
   /** The triangles with any corner within `r` of `c`. */
   near(c: V3, r: number): Surface {
-    const keep: number[] = [], r2 = r * r, t = this.tris
-    for (let i = 0; i < t.length; i += 9) for (let k = 0; k < 9; k += 3) {
-      if ((t[i + k] - c[0]) ** 2 + (t[i + k + 1] - c[1]) ** 2 + (t[i + k + 2] - c[2]) ** 2 < r2) { for (let j = 0; j < 9; j++) keep.push(t[i + j]); break }
+    const keep: number[] = [], r2 = r * r, t = this.tris, len = t.length
+    const cx = c[0], cy = c[1], cz = c[2]
+    for (let i = 0; i < len; i += 9) {
+      let hit = false
+      for (let k = 0; k < 9; k += 3) {
+        const dx = t[i + k] - cx, dy = t[i + k + 1] - cy, dz = t[i + k + 2] - cz
+        if (dx * dx + dy * dy + dz * dz < r2) { hit = true; break }
+      }
+      if (hit) {
+        keep.push(t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4], t[i + 5], t[i + 6], t[i + 7], t[i + 8])
+      }
     }
     return new Surface(new Float32Array(keep))
   }
 
-  private tri(i: number): [V3, V3, V3] {
-    const t = this.tris
-    return [[t[i], t[i + 1], t[i + 2]], [t[i + 3], t[i + 4], t[i + 5]], [t[i + 6], t[i + 7], t[i + 8]]]
-  }
-
   /** First crossing of the ray o + s d, 0 <= s <= max, either face (Moller and Trumbore). */
   ray(o: V3, d: V3, max = Infinity): Hit | undefined {
-    let best = max, hit: Hit | undefined
-    for (let i = 0; i < this.tris.length; i += 9) {
-      const [a, b, c] = this.tri(i), e1 = sub(b, a), e2 = sub(c, a), p = cross(d, e2), det = dot(e1, p)
-      if (Math.abs(det) < 1e-12) continue
-      const tv = sub(o, a), u = dot(tv, p) / det
+    const t = this.tris, len = t.length
+    const ox = o[0], oy = o[1], oz = o[2]
+    const dx = d[0], dy = d[1], dz = d[2]
+    let best = max, bestI = -1
+    for (let i = 0; i < len; i += 9) {
+      const ax = t[i], ay = t[i + 1], az = t[i + 2]
+      const e1x = t[i + 3] - ax, e1y = t[i + 4] - ay, e1z = t[i + 5] - az
+      const e2x = t[i + 6] - ax, e2y = t[i + 7] - ay, e2z = t[i + 8] - az
+      const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x
+      const det = e1x * px + e1y * py + e1z * pz
+      if (det > -1e-12 && det < 1e-12) continue
+      const invDet = 1 / det
+      const tvx = ox - ax, tvy = oy - ay, tvz = oz - az
+      const u = (tvx * px + tvy * py + tvz * pz) * invDet
       if (u < 0 || u > 1) continue
-      const q = cross(tv, e1), v = dot(d, q) / det
+      const qx = tvy * e1z - tvz * e1y, qy = tvz * e1x - tvx * e1z, qz = tvx * e1y - tvy * e1x
+      const v = (dx * qx + dy * qy + dz * qz) * invDet
       if (v < 0 || u + v > 1) continue
-      const s = dot(e2, q) / det
-      if (s >= 0 && s < best) { best = s; hit = { point: [o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s], normal: unit(cross(e1, e2)) } }
+      const s = (e2x * qx + e2y * qy + e2z * qz) * invDet
+      if (s >= 0 && s < best) { best = s; bestI = i }
     }
-    return hit
+    if (bestI < 0) return undefined
+    const ax = t[bestI], ay = t[bestI + 1], az = t[bestI + 2]
+    const e1x = t[bestI + 3] - ax, e1y = t[bestI + 4] - ay, e1z = t[bestI + 5] - az
+    const e2x = t[bestI + 6] - ax, e2y = t[bestI + 7] - ay, e2z = t[bestI + 8] - az
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1
+    const invNl = 1 / nl
+    return {
+      point: [ox + dx * best, oy + dy * best, oz + dz * best],
+      normal: [nx * invNl, ny * invNl, nz * invNl],
+    }
   }
 
   /** Nearest point on the surface, with its face normal (Ericson, Real-Time Collision Detection 5.1.5). */
   nearest(p: V3): Hit | undefined {
-    let best = Infinity, hit: Hit | undefined
-    for (let i = 0; i < this.tris.length; i += 9) {
-      const [a, b, c] = this.tri(i), q = closest(p, a, b, c), d = sub(p, q), d2 = dot(d, d)
-      if (d2 < best) { best = d2; hit = { point: q, normal: unit(cross(sub(b, a), sub(c, a))) } }
+    const t = this.tris, len = t.length
+    const px = p[0], py = p[1], pz = p[2]
+    let best = Infinity, bestI = -1
+    let bx = 0, by = 0, bz = 0
+    for (let i = 0; i < len; i += 9) {
+      const ax = t[i], ay = t[i + 1], az = t[i + 2]
+      const b0x = t[i + 3], b0y = t[i + 4], b0z = t[i + 5]
+      const c0x = t[i + 6], c0y = t[i + 7], c0z = t[i + 8]
+      const abx = b0x - ax, aby = b0y - ay, abz = b0z - az
+      const acx = c0x - ax, acy = c0y - ay, acz = c0z - az
+      const apx = px - ax, apy = py - ay, apz = pz - az
+      const d1 = abx * apx + aby * apy + abz * apz
+      const d2 = acx * apx + acy * apy + acz * apz
+      let qx: number, qy: number, qz: number
+      if (d1 <= 0 && d2 <= 0) {
+        qx = ax; qy = ay; qz = az
+      } else {
+        const bpx = px - b0x, bpy = py - b0y, bpz = pz - b0z
+        const d3 = abx * bpx + aby * bpy + abz * bpz
+        const d4 = acx * bpx + acy * bpy + acz * bpz
+        if (d3 >= 0 && d4 <= d3) {
+          qx = b0x; qy = b0y; qz = b0z
+        } else {
+          const vc = d1 * d4 - d3 * d2
+          if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+            const v = d1 / (d1 - d3)
+            qx = ax + abx * v; qy = ay + aby * v; qz = az + abz * v
+          } else {
+            const cpx = px - c0x, cpy = py - c0y, cpz = pz - c0z
+            const d5 = abx * cpx + aby * cpy + abz * cpz
+            const d6 = acx * cpx + acy * cpy + acz * cpz
+            if (d6 >= 0 && d5 <= d6) {
+              qx = c0x; qy = c0y; qz = c0z
+            } else {
+              const vb = d5 * d2 - d1 * d6
+              if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+                const w = d2 / (d2 - d6)
+                qx = ax + acx * w; qy = ay + acy * w; qz = az + acz * w
+              } else {
+                const va = d3 * d6 - d5 * d4
+                if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+                  const w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                  qx = b0x + (c0x - b0x) * w; qy = b0y + (c0y - b0y) * w; qz = b0z + (c0z - b0z) * w
+                } else {
+                  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den
+                  qx = ax + abx * v + acx * w; qy = ay + aby * v + acy * w; qz = az + abz * v + acz * w
+                }
+              }
+            }
+          }
+        }
+      }
+      const dx = px - qx, dy = py - qy, dz = pz - qz
+      const d2s = dx * dx + dy * dy + dz * dz
+      if (d2s < best) { best = d2s; bestI = i; bx = qx; by = qy; bz = qz }
     }
-    return hit
+    if (bestI < 0) return undefined
+    const ax = t[bestI], ay = t[bestI + 1], az = t[bestI + 2]
+    const e1x = t[bestI + 3] - ax, e1y = t[bestI + 4] - ay, e1z = t[bestI + 5] - az
+    const e2x = t[bestI + 6] - ax, e2y = t[bestI + 7] - ay, e2z = t[bestI + 8] - az
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1
+    const invNl = 1 / nl
+    return { point: [bx, by, bz], normal: [nx * invNl, ny * invNl, nz * invNl] }
   }
-}
-
-function closest(p: V3, a: V3, b: V3, c: V3): V3 {
-  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap)
-  if (d1 <= 0 && d2 <= 0) return a
-  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp)
-  if (d3 >= 0 && d4 <= d3) return b
-  const vc = d1 * d4 - d3 * d2
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [a[0] + ab[0] * v, a[1] + ab[1] * v, a[2] + ab[2] * v] }
-  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp)
-  if (d6 >= 0 && d5 <= d6) return c
-  const vb = d5 * d2 - d1 * d6
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [a[0] + ac[0] * w, a[1] + ac[1] * w, a[2] + ac[2] * w] }
-  const va = d3 * d6 - d5 * d4
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w] }
-  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den
-  return [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]
 }
