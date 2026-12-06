@@ -40,22 +40,33 @@ import { BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT,
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
-// Gradient noise with a sinless hash, as in SkyMesh. Plain functions inline the code.
-const gradient = (i: N): N => {
-  const p = fract(i.xyx.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
-  p.addAssign(dot(p, p.yzx.add(33.33)))
-  return fract(p.xx.add(p.yz).mul(p.zy)).mul(2.0).sub(1.0)
-}
-const noise = (p: N): N => {
+// Gradient noise with a sinless hash, as in SkyMesh. Shared Fn factors the 4-corner
+// lattice hashes across shared x/y coordinates and avoids inlining 12 copies into the sky shader.
+const noise = Fn(([p]: [N]) => {
   const i = floor(p) as N
   const f = fract(p) as N
   const u = f.mul(f).mul(f).mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0)) as N
-  const a = dot(gradient(i), f)
-  const b = dot(gradient(i.add(vec2(1.0, 0.0))), f.sub(vec2(1.0, 0.0)))
-  const cc = dot(gradient(i.add(vec2(0.0, 1.0))), f.sub(vec2(0.0, 1.0)))
-  const d = dot(gradient(i.add(vec2(1.0, 1.0))), f.sub(vec2(1.0, 1.0)))
+  const ix01 = vec2(i.x, i.x.add(1.0)) as N
+  const iy01 = vec2(i.y, i.y.add(1.0)) as N
+  const px = fract(ix01.mul(0.1031)) as N
+  const py = fract(iy01.mul(0.103)) as N
+  const pz = fract(ix01.mul(0.0973)) as N
+  const s0 = px.x.add(pz.x), s1 = px.y.add(pz.y)
+  const b0 = px.x.mul(pz.x).add(s0.mul(33.33)), b1 = px.y.mul(pz.y).add(s1.mul(33.33))
+  const c0 = s0.add(33.33), c1 = s1.add(33.33)
+  const gradDot = (pxv: N, pyv: N, pzv: N, dv: N, fxv: N, fyv: N): N => {
+    const qx = pxv.add(dv), qy = pyv.add(dv), qz = pzv.add(dv)
+    const gx = fract(qx.add(qy).mul(qz)).mul(2.0).sub(1.0)
+    const gy = fract(qx.add(qz).mul(qy)).mul(2.0).sub(1.0)
+    return gx.mul(fxv).add(gy.mul(fyv))
+  }
+  const fx1 = f.x.sub(1.0), fy1 = f.y.sub(1.0)
+  const a = gradDot(px.x, py.x, pz.x, b0.add(py.x.mul(c0)), f.x, f.y)
+  const b = gradDot(px.y, py.x, pz.y, b1.add(py.x.mul(c1)), fx1, f.y)
+  const cc = gradDot(px.x, py.y, pz.x, b0.add(py.y.mul(c0)), f.x, fy1)
+  const d = gradDot(px.y, py.y, pz.y, b1.add(py.y.mul(c1)), fx1, fy1)
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
-}
+}) as (p: N) => N
 const hash3 = (q: N): N => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
@@ -376,11 +387,15 @@ export class AlienSkyMesh extends Mesh {
       return t * t * (3 - 2 * t)
     }
     const fractCpu = (x: number): number => x - Math.floor(x)
-    const hash3Cpu = (x: number, y: number, z: number): [number, number, number] => {
+    const hashOut = [0, 0, 0]
+    const hash3Cpu = (x: number, y: number, z: number): number[] => {
       let px = fractCpu(x * 0.1031), py = fractCpu(y * 0.103), pz = fractCpu(z * 0.0973)
       const d = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33)
       px += d; py += d; pz += d
-      return [fractCpu((px + py) * pz), fractCpu((px + px) * py), fractCpu((py + px) * px)]
+      hashOut[0] = fractCpu((px + py) * pz)
+      hashOut[1] = fractCpu((px + px) * py)
+      hashOut[2] = fractCpu((py + px) * px)
+      return hashOut
     }
     const uCometHead = new Vector4(0, 1, 0, 0)
     const uCometTail = new Vector4(0, 1, 0, 0)
@@ -409,40 +424,41 @@ export class AlienSkyMesh extends Mesh {
         const cSlotEnv = smoothstepCpu(0.0, 0.14, cU) * (1.0 - smoothstepCpu(0.84, 1.0, cU))
         const cGate = cTrigger * Math.max(cSlotEnv, cForce)
         if (cGate > 0.001) {
-          const [, cHy, cHz] = hash3Cpu(cSlot + 31.0, 5.3, 17.9)
+          const ch = hash3Cpu(cSlot + 31.0, 5.3, 17.9)
+          const cHy = ch[1], cHz = ch[2]
           const cProgress = cU + (fractCpu(cU + 0.35) - cU) * cForce
           const cAz = cHy * 6.2831853
           const cEl = 0.28 + (0.72 - 0.28) * cHz
           let bx = Math.cos(cAz), by = cEl, bz = Math.sin(cAz)
-          let inv = 1 / Math.hypot(bx, by, bz)
+          let inv = 1 / Math.sqrt(bx * bx + by * by + bz * bz)
           bx *= inv; by *= inv; bz *= inv
           // cross((0,1,0), baseDir) = (bz, 0, -bx)
           let sx = bz, sy = 0, sz = -bx
-          inv = 1 / (Math.hypot(sx, sy, sz) || 1)
-          sx *= inv; sy *= inv; sz *= inv
+          inv = 1 / (Math.sqrt(sx * sx + sz * sz) || 1)
+          sx *= inv; sz *= inv
           // cross(baseDir, cSide)
-          let ux = by * sz - bz * sy, uy = bz * sx - bx * sz, uz = bx * sy - by * sx
-          inv = 1 / (Math.hypot(ux, uy, uz) || 1)
+          let ux = by * sz, uy = bz * sx - bx * sz, uz = -by * sx
+          inv = 1 / (Math.sqrt(ux * ux + uy * uy + uz * uz) || 1)
           ux *= inv; uy *= inv; uz *= inv
           const driftAng = -0.7 + 1.4 * fractCpu(cHy * 7.13 + cHz)
           const ca = Math.cos(driftAng), sa = Math.sin(driftAng)
-          let dtx = sx * ca + ux * sa, dty = sy * ca + uy * sa, dtz = sz * ca + uz * sa
-          inv = 1 / (Math.hypot(dtx, dty, dtz) || 1)
+          let dtx = sx * ca + ux * sa, dty = uy * sa, dtz = sz * ca + uz * sa
+          inv = 1 / (Math.sqrt(dtx * dtx + dty * dty + dtz * dtz) || 1)
           dtx *= inv; dty *= inv; dtz *= inv
           const step = (cProgress - 0.5) * 0.22
           let hx = bx + dtx * step, hy = by + dty * step, hz = bz + dtz * step
-          inv = 1 / (Math.hypot(hx, hy, hz) || 1)
+          inv = 1 / (Math.sqrt(hx * hx + hy * hy + hz * hz) || 1)
           hx *= inv; hy *= inv; hz *= inv
           uCometHead.set(hx, hy, hz, cGate)
           const sd = this.sunDirection.value
           let ax = -sd.x * 0.75 - dtx * 0.25 + 0.0013
           let ay = -sd.y * 0.75 - dty * 0.25 + 0.0021
           let az = -sd.z * 0.75 - dtz * 0.25 + 0.0017
-          inv = 1 / (Math.hypot(ax, ay, az) || 1)
+          inv = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1)
           ax *= inv; ay *= inv; az *= inv
           const dAH = ax * hx + ay * hy + az * hz
           let tx = ax - hx * dAH + 0.0007, ty = ay - hy * dAH + 0.0011, tz = az - hz * dAH + 0.0009
-          inv = 1 / (Math.hypot(tx, ty, tz) || 1)
+          inv = 1 / (Math.sqrt(tx * tx + ty * ty + tz * tz) || 1)
           tx *= inv; ty *= inv; tz *= inv
           const tailLen = 0.14 + (0.24 - 0.14) * fractCpu(cHz * 5.7)
           uCometTail.set(tx, ty, tz, tailLen)
@@ -460,10 +476,12 @@ export class AlienSkyMesh extends Mesh {
         const cycle = (now + lane * 3.15) / period
         const slot = Math.floor(cycle)
         const frac = cycle - slot
-        const [hBx, hBy, hBz] = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
+        const hb = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
+        const hBx = hb[0], hBy = hb[1], hBz = hb[2]
         const chance = smoothstepCpu(0.81, 0.91, hBx)
         if (!(chance > 0.001)) continue
-        const [hCx, hCy, hCz] = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
+        const hc = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
+        const hCx = hc[0], hCy = hc[1], hCz = hc[2]
         const startDelay = 0.24 * hCz
         const span = 0.18 + (0.44 - 0.18) * hBy
         const rawU = Math.max(0, Math.min(1, (frac - startDelay) / span))
@@ -473,27 +491,28 @@ export class AlienSkyMesh extends Mesh {
         const sizeScale = 0.52 + (0.86 - 0.52) * (hCx * hCx)
         const invSizeSq = 1.0 / (sizeScale * sizeScale)
         m.pack.set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
-        const [hAx, hAy, hAz] = hash3Cpu(slot, lane * 13.7 + 1.1, 7.3)
+        const ha = hash3Cpu(slot, lane * 13.7 + 1.1, 7.3)
+        const hAx = ha[0], hAy = ha[1], hAz = ha[2]
         const sy = 0.28 + (0.86 - 0.28) * hAx
         const rXZ = Math.sqrt(Math.max(0.2, 1.0 - sy * sy))
         const phi = hAy * 6.283185
         const stx = Math.cos(phi) * rXZ, sty = sy, stz = Math.sin(phi) * rXZ
         let rx = -stz, rz = stx
-        let inv = 1 / (Math.hypot(rx, rz) || 1)
+        let inv = 1 / (Math.sqrt(rx * rx + rz * rz) || 1)
         rx *= inv; rz *= inv
         // cross(startDir, (rx, 0, rz))
         let dx = sty * rz, dy = stz * rx - stx * rz, dz = -sty * rx
-        inv = 1 / (Math.hypot(dx, dy, dz) || 1)
+        inv = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)
         dx *= inv; dy *= inv; dz *= inv
         const tilt = (hAz - 0.5) * 2.2
         const st = Math.sin(tilt), ct = Math.cos(tilt) * 0.55 + 0.45
         let tnx = rx * st + dx * ct, tny = dy * ct, tnz = rz * st + dz * ct
-        inv = 1 / (Math.hypot(tnx, tny, tnz) || 1)
+        inv = 1 / (Math.sqrt(tnx * tnx + tny * tny + tnz * tnz) || 1)
         tnx *= inv; tny *= inv; tnz *= inv
         const u = rawU + (smoothstepCpu(0.0, 1.0, rawU) - rawU) * 0.35
         const arcDist = 0.14 + (0.42 - 0.14) * hBz
         let hx = stx + tnx * u * arcDist, hy = sty + tny * u * arcDist, hz = stz + tnz * u * arcDist
-        inv = 1 / (Math.hypot(hx, hy, hz) || 1)
+        inv = 1 / (Math.sqrt(hx * hx + hy * hy + hz * hz) || 1)
         hx *= inv; hy *= inv; hz *= inv
         m.head.set(hx, hy, hz, active)
         m.tan.set(tnx, tny, tnz, (0.03 + (0.085 - 0.03) * hCy) * sizeScale)

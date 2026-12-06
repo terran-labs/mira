@@ -28,6 +28,7 @@ export const SEA_GRID = 384
  * shared clocks, so every client and the physics see the same sea, and nothing ever steps.
  */
 export const FAN_SECONDS = 20
+const INV_FAN_SECONDS = 1 / FAN_SECONDS
 /** Components the sea material evaluates: both fans. */
 export const SEA_COMPONENTS = WAVE_COUNT * 2
 /**
@@ -96,6 +97,8 @@ class SeaWaves {
   private readonly merged: WaveSet = { components: [], amplitude: 0, dominantLength: 60 }
   private mergedAt = Number.NaN
   private mergedWind = Number.NaN
+  private lastWindCurveIn = Number.NaN
+  private lastWindCurveOut = 0
   private phases: number[] = []
   private phaseTime = Number.NaN
   private tileSize = 2048
@@ -173,10 +176,15 @@ class SeaWaves {
     if (tw === this.mergedAt && windStrength === this.mergedWind) return this.merged
     this.mergedAt = tw
     this.mergedWind = windStrength
-    const k = Math.floor(tw / FAN_SECONDS)
-    const f = tw / FAN_SECONDS - k
+    const scaledT = tw * INV_FAN_SECONDS
+    const k = Math.floor(scaledT)
+    const f = scaledT - k
     const s = f * f * (3 - 2 * f)
-    const windCurve = Math.pow(windStrength, 0.85)
+    if (windStrength !== this.lastWindCurveIn) {
+      this.lastWindCurveIn = windStrength
+      this.lastWindCurveOut = Math.pow(windStrength, 0.85)
+    }
+    const windCurve = this.lastWindCurveOut
     const a = this.fan(k)
     const b = this.fan(k + 1)
     const out = this.merged.components

@@ -97,39 +97,74 @@ const usedN = new Int32Array(COUNT)
 
 const RATIO_SUM = RATIO.reduce((a, r) => a + r, 0)
 const INV_RATIO_SUM = 1 / RATIO_SUM
+const INV_FAN_SECONDS = 1 / FAN_SECONDS
+
+interface FanBasis {
+  heading: number
+  tile: number
+  gravity: number
+  hashBias: number
+  length: number
+  timeScale: number
+  kx: Float64Array
+  kz: Float64Array
+  omega: Float64Array
+  phase0: Float64Array
+}
+const newBasis = (): FanBasis => ({
+  heading: Number.NaN, tile: 0, gravity: Number.NaN, hashBias: -1, length: Number.NaN, timeScale: Number.NaN,
+  kx: new Float64Array(COUNT), kz: new Float64Array(COUNT), omega: new Float64Array(COUNT), phase0: new Float64Array(COUNT),
+})
+const fanBases = [newBasis(), newBasis(), newBasis()]
+let lastInlandWindStr = Number.NaN, lastInlandWindPow = 0
 
 function addFanComponents(
-  b: BodyWaves, out: LiquidWaveField, offset: number, heading: number, angles: readonly number[], scale: number, hashBias: number, t: number,
+  b: BodyWaves, out: LiquidWaveField, offset: number, heading: number, angles: readonly number[], scale: number, hashBias: number, t: number, basis: FanBasis,
 ): void {
   const g = worldGravity.value
-  const tauOverTile = TAU / tileSize
+  if (
+    basis.heading !== heading || basis.tile !== tileSize || basis.gravity !== g
+    || basis.hashBias !== hashBias || basis.length !== b.length || basis.timeScale !== b.timeScale
+  ) {
+    basis.heading = heading; basis.tile = tileSize; basis.gravity = g
+    basis.hashBias = hashBias; basis.length = b.length; basis.timeScale = b.timeScale
+    const tauOverTile = TAU / tileSize
+    let usedLen = 0
+    for (let i = 0; i < COUNT; i++) {
+      const wanted = b.length * RATIO[i]
+      const angle = heading + angles[i]
+      const ca = Math.cos(angle), sa = Math.sin(angle)
+      // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
+      const tileOverWanted = tileSize / wanted
+      let m = Math.round(tileOverWanted * ca)
+      let n = Math.round(tileOverWanted * sa)
+      if (m === 0 && n === 0) m = 1
+      for (;;) {
+        let dup = false
+        for (let k = 0; k < usedLen; k++) if (usedM[k] === m && usedN[k] === n) { dup = true; break }
+        if (!dup) break
+        if (Math.abs(ca) > Math.abs(sa)) m += Math.sign(m) || 1
+        else n += Math.sign(n) || 1
+      }
+      usedM[usedLen] = m
+      usedN[usedLen] = n
+      usedLen++
+      const kx = tauOverTile * m
+      const kz = tauOverTile * n
+      basis.kx[i] = kx
+      basis.kz[i] = kz
+      basis.omega[i] = Math.sqrt(g * Math.sqrt(kx * kx + kz * kz)) * b.timeScale
+      basis.phase0[i] = TAU * hash(i + hashBias)
+    }
+  }
   const ampBase = (b.height * 0.5) * INV_RATIO_SUM * scale
-  let usedLen = 0
   for (let i = 0; i < COUNT; i++) {
     const c = (out.components[offset + i] ??= { kx: 0, kz: 0, amplitude: 0, omega: 0, phase: 0 })
-    const wanted = b.length * RATIO[i]
-    const angle = heading + angles[i]
-    const ca = Math.cos(angle), sa = Math.sin(angle)
-    // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
-    const tileOverWanted = tileSize / wanted
-    let m = Math.round(tileOverWanted * ca)
-    let n = Math.round(tileOverWanted * sa)
-    if (m === 0 && n === 0) m = 1
-    for (;;) {
-      let dup = false
-      for (let k = 0; k < usedLen; k++) if (usedM[k] === m && usedN[k] === n) { dup = true; break }
-      if (!dup) break
-      if (Math.abs(ca) > Math.abs(sa)) m += Math.sign(m) || 1
-      else n += Math.sign(n) || 1
-    }
-    usedM[usedLen] = m
-    usedN[usedLen] = n
-    usedLen++
-    c.kx = tauOverTile * m
-    c.kz = tauOverTile * n
+    c.kx = basis.kx[i]
+    c.kz = basis.kz[i]
     c.amplitude = ampBase * RATIO[i]
-    c.omega = Math.sqrt(g * Math.sqrt(c.kx * c.kx + c.kz * c.kz)) * b.timeScale
-    const p = (TAU * hash(i + hashBias) - c.omega * t) % TAU
+    c.omega = basis.omega[i]
+    const p = (basis.phase0[i] - c.omega * t) % TAU
     c.phase = p < 0 ? p + TAU : p
   }
 }
@@ -137,16 +172,19 @@ function addFanComponents(
 function bodyField(b: BodyWaves, out: LiquidWaveField, t: number): void {
   if (b.wind) {
     const tw = weatherTime()
-    const k = Math.floor(tw / FAN_SECONDS)
-    const f = tw / FAN_SECONDS - k
+    const scaledT = tw * INV_FAN_SECONDS
+    const k = Math.floor(scaledT)
+    const f = scaledT - k
     const s = f * f * (3 - 2 * f)
-    const wind = CALM_WAVES + (1 - CALM_WAVES) * Math.pow(prevailingWindStrength(), 0.85)
+    const wStr = prevailingWindStrength()
+    if (wStr !== lastInlandWindStr) { lastInlandWindStr = wStr; lastInlandWindPow = Math.pow(wStr, 0.85) }
+    const wind = CALM_WAVES + (1 - CALM_WAVES) * lastInlandWindPow
     const turn = waterWaveTurn.value
-    addFanComponents(b, out, 0, prevailingWindHeading(k * FAN_SECONDS) + turn, INLAND_ANGLE, wind * (1 - s), 0, t)
-    addFanComponents(b, out, COUNT, prevailingWindHeading((k + 1) * FAN_SECONDS) + turn, INLAND_ANGLE, wind * s, 0, t)
+    addFanComponents(b, out, 0, prevailingWindHeading(k * FAN_SECONDS) + turn, INLAND_ANGLE, wind * (1 - s), 0, t, fanBases[0])
+    addFanComponents(b, out, COUNT, prevailingWindHeading((k + 1) * FAN_SECONDS) + turn, INLAND_ANGLE, wind * s, 0, t, fanBases[1])
     out.components.length = COUNT * 2
   } else {
-    addFanComponents(b, out, 0, 0, LAVA_ANGLE, 1, 11, t)
+    addFanComponents(b, out, 0, 0, LAVA_ANGLE, 1, 11, t, fanBases[2])
     out.components.length = COUNT
   }
   out.shoalDepth = Math.max(0.5, b.length * 0.1)
