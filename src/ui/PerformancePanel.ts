@@ -81,7 +81,34 @@ export class PerformancePanel {
   private readonly select: HTMLSelectElement
   private readonly capSelect: HTMLSelectElement
   private readonly diagnostics: HTMLDetailsElement
-  private get resolutionRange(): HTMLInputElement { return this.element.querySelector<HTMLInputElement>('.wi-resolution input')! }
+  private readonly levelOfEl: HTMLElement
+  private readonly downBtn: HTMLButtonElement
+  private readonly upBtn: HTMLButtonElement
+  private readonly resetAllBtn: HTMLButtonElement
+  private readonly resRow: HTMLElement
+  private readonly resolutionRange: HTMLInputElement
+  private readonly resValueEl: HTMLElement
+  private readonly resAutoBtn: HTMLButtonElement
+  private readonly resSizeEl: HTMLElement
+  private readonly qualityEl: HTMLElement
+  private readonly qualityDetailEl: HTMLElement
+  private readonly fineHostEl: HTMLElement
+  private readonly longFramesEl: HTMLElement
+  private readonly frameLineEl: SVGPolylineElement
+  private readonly thermalLineEl: SVGPolylineElement
+  private readonly chartEl: SVGSVGElement
+  private readonly historyEl: HTMLElement
+  private readonly metricListEl: HTMLDListElement
+  private readonly recoveryEl: HTMLElement
+  private readonly reloadBtn: HTMLButtonElement
+  private readonly copyStatusEl: HTMLElement
+  private readonly copyTextEl: HTMLTextAreaElement
+  private readonly recTextEl: HTMLElement
+  private readonly recLowerBtn: HTMLButtonElement
+  private readonly recLowerSpan: HTMLElement
+  private readonly recIgnoreSpan: HTMLElement
+  private readonly recUnlockEl: HTMLElement
+  private readonly recButtons: HTMLButtonElement[]
   /** Auto quality: the standard switch, apart from the level stepper. */
   private readonly auto: Switch
   private readonly autoReset: ResetButton
@@ -127,6 +154,28 @@ export class PerformancePanel {
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
     this.select = this.element.querySelector('select')!
     this.diagnostics = this.element.querySelector('details')!
+    this.levelOfEl = this.element.querySelector('.wi-level-of')!
+    this.downBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!
+    this.upBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=up]')!
+    this.resetAllBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=reset-all]')!
+    this.resRow = this.element.querySelector<HTMLElement>('.wi-resolution')!
+    this.resolutionRange = this.resRow.querySelector<HTMLInputElement>('input')!
+    this.resValueEl = this.resRow.querySelector<HTMLElement>('.wi-res-value')!
+    this.resAutoBtn = this.resRow.querySelector<HTMLButtonElement>('.wi-res-auto')!
+    this.resSizeEl = this.resRow.querySelector<HTMLElement>('.wi-res-size')!
+    this.qualityEl = this.element.querySelector<HTMLElement>('.performance-quality')!
+    this.qualityDetailEl = this.element.querySelector<HTMLElement>('.performance-quality-detail')!
+    this.fineHostEl = this.element.querySelector<HTMLElement>('.wi-fine')!
+    this.longFramesEl = this.element.querySelector<HTMLElement>('.performance-long-frames')!
+    this.frameLineEl = this.element.querySelector<SVGPolylineElement>('.performance-frame-line')!
+    this.thermalLineEl = this.element.querySelector<SVGPolylineElement>('.performance-thermal-line')!
+    this.chartEl = this.element.querySelector<SVGSVGElement>('.performance-chart')!
+    this.historyEl = this.element.querySelector<HTMLElement>('.performance-history')!
+    this.metricListEl = this.element.querySelector<HTMLDListElement>('dl')!
+    this.recoveryEl = this.element.querySelector<HTMLElement>('.performance-recovery')!
+    this.reloadBtn = this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!
+    this.copyStatusEl = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
+    this.copyTextEl = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
     if (profiler && typeof IntersectionObserver !== 'undefined') {
       this.panelObserver = new IntersectionObserver(([entry]) => {
         this.panelInView = entry.isIntersecting
@@ -143,6 +192,12 @@ export class PerformancePanel {
         <button type="button" class="panel-action" data-performance="lower">${SWITCH_GLYPH}<span>Lower level</span></button>
       </div>
       <small class="performance-unlock" hidden>Esc for options</small>`
+    this.recTextEl = this.recommendation.querySelector<HTMLElement>('p')!
+    this.recLowerBtn = this.recommendation.querySelector<HTMLButtonElement>('[data-performance=lower]')!
+    this.recLowerSpan = this.recLowerBtn.querySelector<HTMLElement>('span')!
+    this.recIgnoreSpan = this.recommendation.querySelector<HTMLElement>('[data-performance=ignore] span')!
+    this.recUnlockEl = this.recommendation.querySelector<HTMLElement>('.performance-unlock')!
+    this.recButtons = Array.from(this.recommendation.querySelectorAll<HTMLButtonElement>('button'))
     ;(noticeStack ?? parent).append(this.recommendation)
     if (noticeStack) {
       this.recommendationSize = new ResizeObserver(([entry]) => {
@@ -180,28 +235,27 @@ export class PerformancePanel {
     this.autoReset = resetButton(() => this.quality?.setAuto(true))
     this.auto.element.classList.add('has-reset'); this.auto.element.append(this.autoReset.element)
     this.resolutionReset = resetButton(() => this.quality?.setResolution?.(null))
-    const resolutionRow = this.element.querySelector<HTMLElement>('.wi-resolution')!
-    resolutionRow.classList.add('has-reset'); resolutionRow.append(this.resolutionReset.element)
+    this.resRow.classList.add('has-reset'); this.resRow.append(this.resolutionReset.element)
     // Render resolution: dragging previews the number; the renderer resizes once, on release.
     const range = this.resolutionRange
     range.addEventListener('input', () => this.renderResolution(Number(range.value) / 100), { signal })
     range.addEventListener('change', () => this.quality?.setResolution?.(Number(range.value) / 100), { signal })
-    this.element.querySelector('.wi-res-auto')!.addEventListener('click', () => this.quality?.setResolution?.(null), { signal })
-    this.element.querySelector('[data-quality=down]')!.addEventListener('click', () => this.quality?.stepDown(), { signal })
-    this.element.querySelector('[data-quality=up]')!.addEventListener('click', () => this.quality?.stepUp(), { signal })
-    this.element.querySelector('[data-quality=reset-all]')!.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
+    this.resAutoBtn.addEventListener('click', () => this.quality?.setResolution?.(null), { signal })
+    this.downBtn.addEventListener('click', () => this.quality?.stepDown(), { signal })
+    this.upBtn.addEventListener('click', () => this.quality?.stepUp(), { signal })
+    this.resetAllBtn.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
     // Diagnostics sample only while their fold is open. The fold is the player's: whatever they
     // set, the source is told, even before its first snapshot has arrived.
     this.diagnostics.addEventListener('toggle', () => { if (this.profiler) this.profiler.panel = this.panelInView && this.diagnostics.open; if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
     this.recommendation.querySelector('[data-performance=ignore]')!.addEventListener('click', () => this.source?.ignoreRecommendation(), { signal })
-    this.recommendation.querySelector('[data-performance=lower]')!.addEventListener('click', () => this.source?.lowerRecommendedTier(), { signal })
+    this.recLowerBtn.addEventListener('click', () => this.source?.lowerRecommendedTier(), { signal })
     this.recommendation.querySelector('[data-performance=bots]')!.addEventListener('click', () => this.source?.fewerRecommendedBots?.(), { signal })
-    this.element.querySelector('[data-performance=reload]')!.addEventListener('click', () => location.reload(), { signal })
+    this.reloadBtn.addEventListener('click', () => location.reload(), { signal })
     // Report a bug (src/ui/report): Shell pauses, then opens the sheet with a picture and this report.
     this.element.querySelector('[data-performance=report-bug]')!.addEventListener('click', () => this.element.dispatchEvent(new CustomEvent('mira:report-bug', { bubbles: true })), { signal })
     this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', async () => {
-      const status = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
-      const fallback = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
+      const status = this.copyStatusEl
+      const fallback = this.copyTextEl
       const report = this.source?.diagnosticReport?.()
       fallback.hidden = true
       if (!report) { status.textContent = 'Diagnostics are initializing.'; return }
@@ -220,8 +274,8 @@ export class PerformancePanel {
     check.addEventListener('click', async () => {
       if (!this.source?.runPerformanceCheck || check.disabled) return
       check.disabled = true
-      const status = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
-      const field = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
+      const status = this.copyStatusEl
+      const field = this.copyTextEl
       field.hidden = true
       status.textContent = 'Starting performance check…'
       const result = this.source.runPerformanceCheck(signal)
@@ -253,8 +307,8 @@ export class PerformancePanel {
     this.select.replaceChildren(...quality.qualityLevels.map(level => { const option = document.createElement('option'); option.value = String(level.index); option.textContent = level.name; return option }))
     this.select.disabled = false; this.auto.input.disabled = false
     const settable = !!quality.setResolution
-    this.resolutionRange.disabled = !settable; this.element.querySelector<HTMLButtonElement>('.wi-res-auto')!.disabled = !settable
-    this.element.querySelector<HTMLElement>('.wi-resolution')!.hidden = !settable
+    this.resolutionRange.disabled = !settable; this.resAutoBtn.disabled = !settable
+    this.resRow.hidden = !settable
     this.qualityUnsubscribe = quality.subscribeQuality(state => this.renderQuality(state))
     this.regroup()
   }
@@ -283,7 +337,7 @@ export class PerformancePanel {
 
   /** Build the fine-tune rows, one fold per group, with the inspector's own row builder. */
   private fill(): void {
-    const host = this.element.querySelector('.wi-fine')!, inspector = this.inspector
+    const host = this.fineHostEl, inspector = this.inspector
     for (const fold of host.querySelectorAll<HTMLDetailsElement>('details')) this.foldOpen.set(fold.dataset.group!, fold.open)
     host.replaceChildren()
     if (!inspector || !this.mounted) return
@@ -328,14 +382,13 @@ export class PerformancePanel {
     const levels = this.quality?.qualityLevels ?? [], first = levels[0]?.index ?? 0, last = levels.at(-1)?.index ?? 0
     if (document.activeElement !== this.select) this.select.value = String(state.level)
     if (document.activeElement !== this.capSelect) this.capSelect.value = String(state.frameCap)
-    this.element.querySelector('.wi-level-of')!.textContent = `Level ${formatInt(levels.findIndex(level => level.index === state.level) + 1)} of ${formatInt(levels.length)}`
-    this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!.disabled = state.level <= first
-    this.element.querySelector<HTMLButtonElement>('[data-quality=up]')!.disabled = state.level >= last
+    this.levelOfEl.textContent = `Level ${formatInt(levels.findIndex(level => level.index === state.level) + 1)} of ${formatInt(levels.length)}`
+    this.downBtn.disabled = state.level <= first
+    this.upBtn.disabled = state.level >= last
     this.auto.set(state.auto)
     this.autoReset.set({ changed: !state.auto, defaultText: 'on', name: 'Auto quality' })
     this.renderResolution()
-    const resetAll = this.element.querySelector<HTMLButtonElement>('[data-quality=reset-all]')!
-    resetAll.textContent = `Reset all to ${state.name}`; resetAll.disabled = Object.keys(state.overrides).length === 0
+    this.resetAllBtn.textContent = `Reset all to ${state.name}`; this.resetAllBtn.disabled = Object.keys(state.overrides).length === 0
     // A newly registered property joins the level: rebuild so it gets a row here. Compared by
     // content, since every state change is a new object.
     const shown = this.fineIds().join(' ')
@@ -358,15 +411,13 @@ export class PerformancePanel {
     const range = this.resolutionRange
     // A slider in the player's hand keeps its own position.
     if (preview === undefined && document.activeElement !== range) range.value = String(Math.round(Math.min(1, Math.max(0.5, share)) * 20) * 5)
-    const row = this.element.querySelector<HTMLElement>('.wi-resolution')!
-    row.classList.toggle('is-auto', chosen === null)
+    this.resRow.classList.toggle('is-auto', chosen === null)
     // At Auto the number is what Auto draws now; the filled Auto button says who chose it.
-    this.element.querySelector('.wi-res-value')!.textContent = `${formatInt(Math.round(share * 100))}%`
-    const button = this.element.querySelector<HTMLButtonElement>('.wi-res-auto')!
-    button.setAttribute('aria-pressed', String(chosen === null)); button.classList.toggle('is-on', chosen === null)
+    this.resValueEl.textContent = `${formatInt(Math.round(share * 100))}%`
+    this.resAutoBtn.setAttribute('aria-pressed', String(chosen === null)); this.resAutoBtn.classList.toggle('is-on', chosen === null)
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'Auto', name: 'Render resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    this.element.querySelector('.wi-res-size')!.textContent = `${formatInt(width)} × ${formatInt(height)} px${chosen === null ? ' · set by Auto' : ''}`
+    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${chosen === null ? ' · set by Auto' : ''}`
   }
 
   private levelName(index: number): string {
@@ -383,8 +434,8 @@ export class PerformancePanel {
     // The plain facts first; the technical ones on a quieter second line. Nothing is dropped.
     const [main, detail] = statusLines({ name, auto, pinned, easing, pixelRatio: snapshot?.quality.pixelRatio, post: snapshot?.quality.post, targetFps: snapshot?.quality.targetFps })
     // Once a second in play (each published snapshot): the text node is edited, not replaced.
-    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality')!, main)
-    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality-detail')!, detail)
+    setLiveText(this.qualityEl, main)
+    setLiveText(this.qualityDetailEl, detail)
 
   }
 
@@ -396,12 +447,13 @@ export class PerformancePanel {
     hide(this.recommendation, !this.snapshot?.recommendation || !this.playing)
     // The notice remains visible while driving. Escape exposes its choices without firing.
     const offer = this.snapshot?.recommendation
-    for (const button of this.recommendation.querySelectorAll<HTMLButtonElement>('button')) {
+    for (let i = 0; i < this.recButtons.length; i++) {
+      const button = this.recButtons[i]
       const kind = button.dataset.performance
       // Show the bot and quality actions only when the offer has those choices.
       hide(button, this.captured || (kind === 'bots' && !(offer?.fewerBots && offer.bots)) || (kind === 'lower' && !!offer && offer.targetLevel === offer.level))
     }
-    hide(this.recommendation.querySelector<HTMLElement>('.performance-unlock')!, !this.captured)
+    hide(this.recUnlockEl, !this.captured)
   }
 
   /**
@@ -487,8 +539,8 @@ export class PerformancePanel {
     sync()
     reload.addEventListener('click', () => reloadWithSwitches(), { signal })
     fold.querySelector('[data-performance=copy-switch-link]')!.addEventListener('click', async () => {
-      const status = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
-      const field = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
+      const status = this.copyStatusEl
+      const field = this.copyTextEl
       const link = linkWithSwitches()
       try { await navigator.clipboard.writeText(link); field.hidden = true; status.textContent = 'Link copied.' }
       catch { field.value = link; field.hidden = false; field.select(); status.textContent = 'Select and copy the link below.' }
@@ -521,36 +573,51 @@ export class PerformancePanel {
       // Bots are offered first when they measurably cost frames; a lower level keeps them as they are.
       const bots = offer.fewerBots ? offer.bots ?? 0 : 0, lower = offer.targetLevel !== offer.level
       const company = bots === 1 ? '1 bot' : `${formatInt(bots)} bots`
-      setLiveText(this.recommendation.querySelector('p')!, bots && lower
+      setLiveText(this.recTextEl, bots && lower
         ? `Running slow at ${this.levelName(offer.level)} with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots, or ${this.levelName(offer.targetLevel)} with the current bots?`
         : bots ? `Running slow with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots?`
         : `Running slow at ${this.levelName(offer.level)} (${number(offer.observedFps, 0)} fps). Switch to ${this.levelName(offer.targetLevel)}?`)
-      const switchLevel = this.recommendation.querySelector<HTMLButtonElement>('[data-performance=lower]')!
+      const switchLevel = this.recLowerBtn
       const direction = offer.targetLevel > offer.level ? 'up' : 'down'
       if (switchLevel.dataset.direction !== direction) switchLevel.dataset.direction = direction
-      setLiveText(switchLevel.querySelector('span')!, bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`)
-      setLiveText(this.recommendation.querySelector<HTMLElement>('[data-performance=ignore] span')!, `Keep ${this.levelName(offer.level)}`)
+      setLiveText(this.recLowerSpan, bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`)
+      setLiveText(this.recIgnoreSpan, `Keep ${this.levelName(offer.level)}`)
     }
     this.renderStatus()
     if (!snapshot.visible) return
-    this.element.querySelector('.performance-long-frames')!.textContent = longFrames.summary()
+    this.longFramesEl.textContent = longFrames.summary()
     const { environment } = snapshot
-    const history = snapshot.history.slice(-120), latest = history.at(-1)
-    const ceiling = Math.max(34, ...history.map(point => Number.isFinite(point.p95Ms) ? point.p95Ms : 0))
-    const points = history.map((point, i) => `${history.length === 1 ? 0 : i / (history.length - 1) * 288},${63 - Math.min(1, Math.max(0, point.frameMs / ceiling)) * 61}`).join(' ')
-    this.element.querySelector('.performance-frame-line')!.setAttribute('points', points)
-    const thermalPts = history.map((point, i) => {
+    const allHistory = snapshot.history
+    const histStart = allHistory.length > 120 ? allHistory.length - 120 : 0
+    const histLen = allHistory.length - histStart
+    const latest = histLen > 0 ? allHistory[allHistory.length - 1] : undefined
+    let ceiling = 34
+    for (let i = 0; i < histLen; i++) {
+      const p95 = allHistory[histStart + i].p95Ms
+      if (Number.isFinite(p95) && p95 > ceiling) ceiling = p95
+    }
+    const invCeiling = 1 / ceiling
+    const xScale = histLen > 1 ? 288 / (histLen - 1) : 0
+    let points = ''
+    let thermalPts = ''
+    for (let i = 0; i < histLen; i++) {
+      const point = allHistory[histStart + i]
+      const x = i * xScale
+      const fy = 63 - Math.min(1, Math.max(0, point.frameMs * invCeiling)) * 61
+      points = i === 0 ? `${x},${fy}` : `${points} ${x},${fy}`
       const val = typeof point.thermalHeadroom === 'number' && Number.isFinite(point.thermalHeadroom)
         ? point.thermalHeadroom / 1.2
-        : typeof point.thermal === 'number' && Number.isFinite(point.thermal) ? point.thermal / 4 : null
-      if (val === null) return null
-      const x = history.length === 1 ? 0 : i / (history.length - 1) * 288
-      return `${x},${63 - Math.min(1, Math.max(0, val)) * 61}`
-    }).filter((p): p is string => p !== null).join(' ')
-    this.element.querySelector('.performance-thermal-line')!.setAttribute('points', thermalPts)
+        : typeof point.thermal === 'number' && Number.isFinite(point.thermal) ? point.thermal * 0.25 : -1
+      if (val >= 0) {
+        const ty = 63 - Math.min(1, val) * 61
+        thermalPts = thermalPts.length === 0 ? `${x},${ty}` : `${thermalPts} ${x},${ty}`
+      }
+    }
+    this.frameLineEl.setAttribute('points', points)
+    this.thermalLineEl.setAttribute('points', thermalPts)
     const hasThermal = thermalPts.length > 0
-    this.element.querySelector('.performance-chart')!.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(history.length)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
-    this.element.querySelector('.performance-history')!.textContent = history.length ? `${formatInt(history.length)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
+    this.chartEl.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(histLen)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
+    this.historyEl.textContent = histLen ? `${formatInt(histLen)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
       ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${frameCapHz() > 0 ? ` (${formatInt(frameCapHz())} FPS cap)` : ''}` : 'Measuring'],
@@ -582,7 +649,7 @@ export class PerformancePanel {
         rows.push(['GPU pass times (ms)', Array.from(passes, ms => number(ms, 2)).join(' · ') || 'Unavailable'])
       }
     }
-    const list = this.element.querySelector('dl')!
+    const list = this.metricListEl
     for (const [label, reading] of rows) {
       let row = this.metricRows.get(label)
       if (!row) {
@@ -605,10 +672,11 @@ export class PerformancePanel {
         row = { value, control, index }
         this.metricRows.set(label, row)
       }
-      row.value.textContent = reading
+      if (row.value.textContent !== reading) row.value.textContent = reading
     }
-    this.element.querySelector('.performance-recovery')!.textContent = [environment.fallbackReason ? `Fallback: ${environment.fallbackReason}` : '', environment.deviceLost ? `Renderer stopped: ${environment.deviceLost}` : ''].filter(Boolean).join(' ')
-    this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!.hidden = !environment.deviceLost
+    const recText = [environment.fallbackReason ? `Fallback: ${environment.fallbackReason}` : '', environment.deviceLost ? `Renderer stopped: ${environment.deviceLost}` : ''].filter(Boolean).join(' ')
+    if (this.recoveryEl.textContent !== recText) this.recoveryEl.textContent = recText
+    hide(this.reloadBtn, !environment.deviceLost)
   }
 
   dispose(): void {
