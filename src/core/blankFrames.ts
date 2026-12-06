@@ -49,11 +49,11 @@ export type FrameClass = 'blank' | 'partly' | 'normal'
 
 /** The share of blank pixels in RGBA bytes (the probe's 16 by 8 copy). */
 export function blankShare(rgba: ArrayLike<number>): number {
-  let blank = 0, n = 0
-  for (let i = 0; i + 3 < rgba.length; i += 4) {
-    const luma = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]
-    if (luma <= BLANK_LUMA || rgba[i + 3] < BLANK_ALPHA) blank++
-    n++
+  let blank = 0
+  const end = rgba.length - 3
+  const n = end > 0 ? ((end + 3) >> 2) : 0
+  for (let i = 0; i < end; i += 4) {
+    if (rgba[i + 3] < BLANK_ALPHA || 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2] <= BLANK_LUMA) blank++
   }
   return n ? blank / n : 0
 }
@@ -105,12 +105,12 @@ export type Coincidence = 'frame copy' | 'resize' | 'quality step' | 'device err
  * counts only when the frame made a different number of them from the usual.
  */
 export function coincidence(event: Pick<BlankFrameEvent, 'frame' | 'before' | 'usualCopies'>): Coincidence[] {
-  const both = [event.frame, event.before]
+  const f = event.frame, b = event.before
   const found: Coincidence[] = []
-  if (both.some(f => f.deviceErrors.length || f.deviceLost)) found.push('device error')
-  if (both.some(f => f.resized)) found.push('resize')
-  if (both.some(f => f.step)) found.push('quality step')
-  if (both.some(f => f.frameCopies !== event.usualCopies)) found.push('frame copy')
+  if (f.deviceErrors.length || f.deviceLost || b.deviceErrors.length || b.deviceLost) found.push('device error')
+  if (f.resized || b.resized) found.push('resize')
+  if (f.step || b.step) found.push('quality step')
+  if (f.frameCopies !== event.usualCopies || b.frameCopies !== event.usualCopies) found.push('frame copy')
   return found.length ? found : ['nothing']
 }
 
@@ -153,6 +153,8 @@ export class BlankFrameRecorder {
   private readonly recent: number[] = []
   private current: FrameFacts = BlankFrameRecorder.empty()
   private previous: FrameFacts = BlankFrameRecorder.empty()
+  private previousCaptured = false
+  private currentCaptured = false
   private previousShare = 0
   private usualCopies = 0
   private probe: CanvasRenderingContext2D | null = null
@@ -173,6 +175,14 @@ export class BlankFrameRecorder {
   constructor(private readonly renderer: RecorderRenderer, private readonly context: RecorderContext) {}
 
   private static empty(): FrameFacts { return { frameCopies: 0, resized: null, step: null, deviceErrors: [], deviceLost: false } }
+  private static resetFacts(f: FrameFacts): FrameFacts {
+    f.frameCopies = 0
+    f.resized = null
+    f.step = null
+    f.deviceErrors.length = 0
+    f.deviceLost = false
+    return f
+  }
 
   /** Hook the renderer and the device once. Cheap whatever the switch: a counter per call. */
   attach(): void {
@@ -231,8 +241,11 @@ export class BlankFrameRecorder {
       canvas.width = canvas.width // Resetting the size clears the canvas: the fault the recorder looks for.
     }
     if (recordBlankFrames.value) this.read(testing)
+    const recycle = this.previousCaptured ? BlankFrameRecorder.empty() : BlankFrameRecorder.resetFacts(this.previous)
     this.previous = this.current
-    this.current = BlankFrameRecorder.empty()
+    this.previousCaptured = this.currentCaptured
+    this.current = recycle
+    this.currentCaptured = false
   }
 
   private read(testing = false): void {
@@ -260,11 +273,15 @@ export class BlankFrameRecorder {
     if (kind === 'blank') this.blank++; else this.partly++
     this.lastWords = coincidence({ frame: this.current, before: this.previous, usualCopies: this.usualCopies }).join(', ').replace('nothing', 'none')
     this.recent.push(now)
-    if (this.events.length < EVENTS_KEPT) this.events.push({
-      t: Math.round(now), kind, share: Math.round(share * 100) / 100, frame: this.current, before: this.previous,
-      backend: this.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2', level: this.context.level(), rung: this.context.rung(),
-      reason: this.context.reason(), samples: this.sampleCount(), usualCopies: this.usualCopies, pixelRatio: this.renderer.getPixelRatio(), canvas: [canvas.width, canvas.height],
-    })
+    if (this.events.length < EVENTS_KEPT) {
+      this.currentCaptured = true
+      this.previousCaptured = true
+      this.events.push({
+        t: Math.round(now), kind, share: Math.round(share * 100) / 100, frame: this.current, before: this.previous,
+        backend: this.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2', level: this.context.level(), rung: this.context.rung(),
+        reason: this.context.reason(), samples: this.sampleCount(), usualCopies: this.usualCopies, pixelRatio: this.renderer.getPixelRatio(), canvas: [canvas.width, canvas.height],
+      })
+    }
   }
 
   /** True where the probe cannot see: any WebKit browser, or wherever a test flash went unseen. */
