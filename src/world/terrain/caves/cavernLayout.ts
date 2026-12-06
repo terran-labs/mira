@@ -41,6 +41,16 @@ const SHAPE = {
 
 /** The ground is sunk by up to this much in a ring round the pit, so the hill's skin stands clear of it. */
 const RING_DEPTH = 1.2
+const CHAMBER_RING_COS = new Float64Array(9)
+const CHAMBER_RING_SIN = new Float64Array(9)
+for (let k = 0; k < 8; k++) {
+  const a = (k * Math.PI) / 4
+  CHAMBER_RING_COS[k] = Math.cos(a) * 0.9
+  CHAMBER_RING_SIN[k] = Math.sin(a) * 0.9
+}
+CHAMBER_RING_COS[8] = 0
+CHAMBER_RING_SIN[8] = 0
+const EMPTY_F32 = new Float32Array(0)
 
 /** True where (x, z) is within `margin` metres of a cavern's cavity in plan. Scenery keeps out. */
 const nearCavernLocal = { s: 0, t: 0 }
@@ -123,48 +133,59 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
   let bestScore = Infinity
   const STEP = 20
 
+  const bend = ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend
+  const maxG = data.layout.summitHeight * 0.6
+  const tunnelOff = SHAPE.tunnelHalf + 3
+  const chamberLongPad = SHAPE.chamberLong + 4
+  const chamberWidePad = SHAPE.chamberWide + 4
+  const cand: CavernPlacement = {
+    x: 0, z: 0, y: 0, dirX: 0, dirZ: 0, ...SHAPE,
+    bend, portal: 0, centreX: 0, centreZ: 0, clearRadius: 0, seed,
+    ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+  }
+
   for (let z = -half + edge; z <= half - edge; z += STEP) {
     for (let x = -half + edge; x <= half - edge; x += STEP) {
       const g = s.heightAt(x, z)
-      if (g < 12 || g > data.layout.summitHeight * 0.6) continue
+      if (g < 12 || g > maxG) continue
       const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
       const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
-      const slope = Math.sqrt(gx * gx + gz * gz)
-      if (slope < 0.5 || slope > 1.7) continue
-      const c: CavernPlacement = {
-        x, z, y: g - 0.4, dirX: gx / slope, dirZ: gz / slope, ...SHAPE,
-        bend: ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend,
-        portal: 0, centreX: 0, centreZ: 0, clearRadius: 0, seed,
-        ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
-      }
+      const slopeSq = gx * gx + gz * gz
+      if (slopeSq < 0.25 || slopeSq > 2.89) continue
+      const slope = Math.sqrt(slopeSq)
+      cand.x = x; cand.z = z; cand.y = g - 0.4; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open, falling ground in front of the mouth, and a mouth that is not on a knife edge.
-      if (cover(s, c, -12, 0, w) > -2 || cover(s, c, -26, 0, w) > -4 || cover(s, c, -26, 0, w) < -34) continue
-      if (Math.abs(cover(s, c, 0, 10, w)) > 6.5 || Math.abs(cover(s, c, 0, -10, w)) > 6.5) continue
+      if (cover(s, cand, -12, 0, w) > -2) continue
+      const c26 = cover(s, cand, -26, 0, w)
+      if (c26 > -4 || c26 < -34) continue
+      if (Math.abs(cover(s, cand, 0, 10, w)) > 6.5 || Math.abs(cover(s, cand, 0, -10, w)) > 6.5) continue
 
       // Rock over the tunnel from a few metres in, and over the whole chamber.
       let ok = true
-      for (let ls = 10; ls <= c.length && ok; ls += 6) {
-        const mid = centreline(c, ls)
-        const need = ls < 20 ? 3.5 : c.tunnelHeight + 3.5
-        for (const off of [-c.tunnelHalf - 3, 0, c.tunnelHalf + 3]) {
-          const h = cover(s, c, ls, mid + off, w)
-          if (h < need || h > 95) { ok = false; break }
-        }
+      for (let ls = 10; ls <= cand.length && ok; ls += 6) {
+        const mid = centreline(cand, ls)
+        const need = ls < 20 ? 3.5 : cand.tunnelHeight + 3.5
+        const h0 = cover(s, cand, ls, mid - tunnelOff, w)
+        if (h0 < need || h0 > 95) { ok = false; break }
+        const h1 = cover(s, cand, ls, mid, w)
+        if (h1 < need || h1 > 95) { ok = false; break }
+        const h2 = cover(s, cand, ls, mid + tunnelOff, w)
+        if (h2 < need || h2 > 95) { ok = false; break }
       }
       for (let k = 0; k < 9 && ok; k++) {
-        const ring = k === 8 ? 0 : 0.9
-        const cs = c.length + Math.cos((k * Math.PI) / 4) * ring * (c.chamberLong + 4)
-        const ct = c.bend + Math.sin((k * Math.PI) / 4) * ring * (c.chamberWide + 4)
-        const h = cover(s, c, cs, ct, w)
-        if (h < c.chamberHeight + 4 || h > 95) ok = false
+        const cs = cand.length + CHAMBER_RING_COS[k] * chamberLongPad
+        const ct = cand.bend + CHAMBER_RING_SIN[k] * chamberWidePad
+        const h = cover(s, cand, cs, ct, w)
+        if (h < cand.chamberHeight + 4 || h > 95) ok = false
       }
       if (!ok) continue
 
       // Clear of roads, liquid, the pad, the summit and every built thing, across the footprint.
-      for (let ls = -30; ls <= c.length + c.chamberLong + 24 && ok; ls += 12) {
-        for (const lt of [-40, 0, 40]) {
-          toWorld(c, ls, lt + centreline(c, ls), w)
+      for (let ls = -30; ls <= cand.length + cand.chamberLong + 24 && ok; ls += 12) {
+        const mid = centreline(cand, ls)
+        for (let li = -1; li <= 1; li++) {
+          toWorld(cand, ls, li * 40 + mid, w)
           if (s.heightAt(w.x, w.z) < 4 || !clearOfEverything(data, w.x, w.z)) { ok = false; break }
         }
       }
@@ -175,9 +196,12 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
       if (pad) {
         const dx = wrapDelta(pad.x, x, data.size), dz = wrapDelta(pad.z, z, data.size)
         const dist = Math.sqrt(dx * dx + dz * dz)
-        score += dist - 150 * ((dx * c.dirX + dz * c.dirZ) / (dist || 1))
+        score += dist - 150 * ((dx * cand.dirX + dz * cand.dirZ) / (dist || 1))
       }
-      if (score < bestScore) { bestScore = score; best = c }
+      if (score < bestScore) {
+        bestScore = score
+        best = { ...cand, ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 } }
+      }
     }
   }
   if (!best) return null
