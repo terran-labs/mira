@@ -806,7 +806,7 @@ export class Minimap {
     const base = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
     const invBase = base > 1e-6 ? 1 / base : 0
     const dx = s.place.x * invBase, dy = s.place.y * invBase
-    const angle = Math.atan2(s.place.y, s.place.x)
+    const angle = s.crowd ? Math.atan2(s.place.y, s.place.x) : s.place.bearing
     const width = metrics.width, length = metrics.length
     const tipX = dx * (base + length), tipY = dy * (base + length)
     const midX = dx * (base + length * .5), midY = dy * (base + length * .5)

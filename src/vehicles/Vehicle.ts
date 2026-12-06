@@ -189,12 +189,12 @@ export abstract class Vehicle implements System {
   private sanctuaryPainted = false
   private readonly sanctuaryColor = new THREE.Color()
 
-  private stepSanctuary(dt: number) {
+  private stepSanctuary(dt: number, knownPos?: { x: number; y: number; z: number } | null) {
     const monument = landmarkResonance
     let inside = false
-    let pos: { x: number; y: number; z: number } | null = null
+    let pos: { x: number; y: number; z: number } | null = knownPos ?? null
     if (monument.active) {
-      pos = this.body.translation()
+      if (!pos) pos = this.body.translation()
       const dx = pos.x - monument.x, dz = pos.z - monument.z, reach = monument.radius * 0.75
       inside = dx * dx + dz * dz < reach * reach && Math.abs(pos.y - monument.y) < monument.radius
     }
@@ -360,7 +360,7 @@ export abstract class Vehicle implements System {
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,entryPos,kinematic)
-    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt)
+    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, entryPos)
     else if (this.sanctuaryPainted) {
       this.setColors(this.colors.body, this.colors.accent)
       this.sanctuaryPainted = false

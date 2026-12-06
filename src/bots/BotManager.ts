@@ -206,25 +206,39 @@ export class BotManager implements System {
     const wrap = this.terrain.wrapSize
     const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => wrap ? wrapDistance(a.x, a.z, b.x, b.z, wrap) : Math.hypot(a.x - b.x, a.z - b.z)
     const isBot = new Set<Vehicle>(this.bots)
-    const people = this.targets.filter(v => v.body.isValid() && !isBot.has(v))
-    const everyone = [...people, ...this.bots.filter(v => v.body.isValid())]
-    const idOf = new Map<Vehicle, string>(everyone.map((v, i) => [v, `v${i}`]))
-    const byId = new Map<string, Vehicle>([...idOf].map(([v, id]) => [id, v]))
-    const candidate = (v: Vehicle, weight = 0): Candidate => ({ id: idOf.get(v)!, position: v.body.translation(), person: !isBot.has(v), available: this.gameAvailable(v), weight })
-    let hunters = brains.filter(b => b.vehicle.body.isValid())
+    // Snapshot each valid vehicle's Rapier translation once instead of repeating FFI reads inside sort/filter/candidate.
+    const posOf = new Map<Vehicle, { x: number; y: number; z: number }>()
+    const everyone: Vehicle[] = []
+    for (let i = 0; i < this.targets.length; i++) {
+      const v = this.targets[i]
+      if (!isBot.has(v) && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
+    }
+    for (let i = 0; i < this.bots.length; i++) {
+      const v = this.bots[i]
+      if (v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
+    }
+    const idOf = new Map<Vehicle, string>()
+    const byId = new Map<string, Vehicle>()
+    for (let i = 0; i < everyone.length; i++) {
+      const id = `v${i}`, v = everyone[i]
+      idOf.set(v, id); byId.set(id, v)
+    }
+    const posFor = (v: Vehicle) => posOf.get(v) ?? v.body.translation()
+    const candidate = (v: Vehicle, weight = 0): Candidate => ({ id: idOf.get(v)!, position: posFor(v), person: !isBot.has(v), available: this.gameAvailable(v), weight })
+    let hunters = brains.filter(b => posOf.has(b.vehicle))
     let candidates: Candidate[] = []
     if (match.mode === 'hill') {
       const ring = match.ring
       const inZone = (v: Vehicle) => {
         if (!ring) return false
-        const q = v.body.translation(), d = flat(q, ring)
+        const q = posFor(v), d = flat(q, ring)
         return d >= ring.inner - 6 && d <= ring.outer + 6
       }
       candidates = everyone.filter(inZone).map(v => candidate(v, v === match.holder ? 40 : 0))
       // The bots near the hill do the fighting (the ones far off are still on their way up);
       // and a person in the zone is who they go for first, before each other.
-      if (ring) hunters = hunters.filter(b => flat(b.vehicle.body.translation(), ring) <= ring.outer + 300)
-    } else if (match.it?.body.isValid() && idOf.has(match.it)) {
+      if (ring) hunters = hunters.filter(b => flat(posFor(b.vehicle), ring) <= ring.outer + 300)
+    } else if (match.it && posOf.has(match.it)) {
       const it = match.it
       // Everyone else goes for "it"; a bot that is "it" picks someone to score on.
       const itBrain = brains.find(b => b.vehicle === it)
@@ -234,7 +248,7 @@ export class BotManager implements System {
       // leave the person watching. The rest keep the person company, as in free play.
       candidates = [{ ...candidate(it, 30), person: true }]
       if (itBrain) {
-        const scoreOn = assignTargets([{ id: idOf.get(it)!, position: it.body.translation(), current: itBrain.gameTarget ? idOf.get(itBrain.gameTarget) : null }], everyone.filter(v => v !== it).map(v => candidate(v)), PER_PERSON - 1, flat)
+        const scoreOn = assignTargets([{ id: idOf.get(it)!, position: posFor(it), current: itBrain.gameTarget ? idOf.get(itBrain.gameTarget) : null }], everyone.filter(v => v !== it).map(v => candidate(v)), PER_PERSON - 1, flat)
         const pick = scoreOn.get(idOf.get(it)!)
         itBrain.gameTarget = pick ? byId.get(pick) ?? null : null
         itBrain.gameSlot = 0; itBrain.gameOf = 1
@@ -244,7 +258,13 @@ export class BotManager implements System {
       // A few bots at once take a turn holding the zone, the ones nearest it: one at the default
       // difficulty, more as it rises. Four parked in it at once left a person no hill to hold.
       const cap = Math.max(1, Math.round(skill(1.5)))
-      const order = [...brains].sort((p, q) => flat(p.vehicle.body.translation(), match.ring!) - flat(q.vehicle.body.translation(), match.ring!))
+      const ring = match.ring
+      const distOf = new Map<BotBrain, number>()
+      for (let i = 0; i < brains.length; i++) {
+        const b = brains[i]
+        distOf.set(b, flat(posFor(b.vehicle), ring))
+      }
+      const order = [...brains].sort((p, q) => distOf.get(p)! - distOf.get(q)!)
       order.forEach((b, i) => { b.mayContest = i < cap })
     } else for (const b of brains) b.mayContest = true
     if (match.mode === 'tag') {
@@ -256,7 +276,7 @@ export class BotManager implements System {
         for (const b of brains) b.regroupUntil = b.clock + 2.5 / difficultyScale()
       }
     }
-    const assigned = assignTargets(hunters.map(b => ({ id: idOf.get(b.vehicle) ?? '', position: b.vehicle.body.translation(), current: b.gameTarget ? idOf.get(b.gameTarget) ?? null : null })), candidates, PER_PERSON, flat, match.mode === 'hill' ? 250 : 25, 60)
+    const assigned = assignTargets(hunters.map(b => ({ id: idOf.get(b.vehicle) ?? '', position: posFor(b.vehicle), current: b.gameTarget ? idOf.get(b.gameTarget) ?? null : null })), candidates, PER_PERSON, flat, match.mode === 'hill' ? 250 : 25, 60)
     const slots = new Map<string, number>()
     for (const b of hunters) {
       const id = assigned.get(idOf.get(b.vehicle) ?? '') ?? null

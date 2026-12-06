@@ -745,7 +745,7 @@ export class GameAudio implements System {
     out.clearance=Math.max(0,p.y-ground)
     return out
   }
-  private vehicleEvents(v:Vehicle,knownAlive = false,knownNow?: number):void {
+  private vehicleEvents(v:Vehicle,knownAlive = false,knownNow?: number,knownVel?: { x: number; y: number; z: number }):void {
     if (!knownAlive && !alive(v)) return
     const now=knownNow ?? this.context?.currentTime ?? 0,planing=(v.liquidState?.skipping??0)>0
     const p=v.object.position
@@ -764,7 +764,7 @@ export class GameAudio implements System {
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
       // A tyred hull splashes at each tyre instead (wheelSplashes).
       else if(this.wheelSplashes(v,now)){/* heard at the tyres */}
-      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP){const vy=v.body.linvel().y;if(vy< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(vy)*0.25,.25,1.2)})}
+      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP){const vy=(knownVel??v.body.linvel()).y;if(vy< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(vy)*0.25,.25,1.2)})}
     }
     // Coming out going up: water running off, quieter than the entry, more of a rush, louder the
     // faster and deeper. A Zorb's ball is what breaches, the loudest of them; it counts zorbed too.
@@ -783,7 +783,7 @@ export class GameAudio implements System {
     if(!inWater){under=false;deepest=0}
     else if(depth>EMERGE_UNDER){under=true;deepest=Math.max(deepest,depth)}
     else if(under&&depth<(r?-r:0)){
-      const rise=v.body.linvel().y
+      const rise=(knownVel??v.body.linvel()).y
       if(this.enabled&&rise>EMERGE_RISE)this.cue('emerge',p,{level:THREE.MathUtils.clamp(rise/4*(1+.08*Math.min(30,deepest)),.2,1.2)*(r?1.6:1)})
       under=false;deepest=0
     }
@@ -824,13 +824,15 @@ export class GameAudio implements System {
     if(this.local){
       const v = this.local
       const localOk = alive(v)
+      let localVel: { x: number; y: number; z: number } | undefined
       // Only local physics is authoritative. Remote interpolation can jump in velocity.
       if (localOk && this.enabled && !v.zorbed) {
         if (v.landedThisStep) this.crashes.suppress(now)
-        const lost = this.crashes.step(v.body.translation(), v.body.linvel(), now)
+        localVel = v.body.linvel()
+        const lost = this.crashes.step(v.body.translation(), localVel, now)
         if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
       } else this.crashes.reset()
-      if (localOk) this.vehicleEvents(v, true, now)
+      if (localOk) this.vehicleEvents(v, true, now, localVel)
     }
     for (const [vehicle, voice] of this.remote) {
       if (!alive(vehicle)) {
