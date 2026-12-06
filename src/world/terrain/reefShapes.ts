@@ -28,7 +28,7 @@ export const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
 export const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 export const unit = (a: V3): V3 => {
-  const l = Math.hypot(a[0], a[1], a[2])
+  const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
   return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]
 }
 export const lerp3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -156,16 +156,29 @@ export class SolidBuilder {
   loft(rings: readonly Ring[], seg: number, opt: LoftOptions = {}): this {
     const n = rings.length
     const start = this.pos.length / 3
-    const P: V3[] = []
+    const P: V3[] = new Array(n * seg)
     const turn = opt.turn ?? 0
+    const invSeg = 1 / seg
+    const angs = new Float64Array(seg)
+    const cosA = new Float64Array(seg)
+    const sinA = new Float64Array(seg)
+    for (let k = 0; k < seg; k++) {
+      const a = k * invSeg * Math.PI * 2 + turn
+      angs[k] = a
+      cosA[k] = Math.cos(a)
+      sinA[k] = Math.sin(a)
+    }
+    const radial = opt.radial, warp = opt.warp
     for (let i = 0; i < n; i++) {
-      const g = rings[i]
+      const g = rings[i], row = i * seg
+      const ox = g.o[0], oy = g.o[1], oz = g.o[2]
+      const ux = g.u[0], uy = g.u[1], uz = g.u[2]
+      const vx = g.v[0], vy = g.v[1], vz = g.v[2]
       for (let k = 0; k < seg; k++) {
-        const a = (k / seg) * Math.PI * 2 + turn
-        const m = g.r * (opt.radial ? opt.radial(a, i) : 1)
-        const ca = Math.cos(a) * m, sa = Math.sin(a) * m
-        const q: V3 = [g.o[0] + g.u[0] * ca + g.v[0] * sa, g.o[1] + g.u[1] * ca + g.v[1] * sa, g.o[2] + g.u[2] * ca + g.v[2] * sa]
-        P.push(opt.warp ? opt.warp(q, i) : q)
+        const m = g.r * (radial ? radial(angs[k], i) : 1)
+        const ca = cosA[k] * m, sa = sinA[k] * m
+        const q: V3 = [ox + ux * ca + vx * sa, oy + uy * ca + vy * sa, oz + uz * ca + vz * sa]
+        P[row + k] = warp ? warp(q, i) : q
       }
     }
     this.skin = P
@@ -174,52 +187,95 @@ export class SolidBuilder {
       const g = rings[i], over = opt.paint?.(i, k)
       return { c: over?.c ?? g.c, glow: over?.glow ?? g.glow ?? 0, gloss: over?.gloss ?? g.gloss ?? 0 }
     }
-    const alongAt = (i: number): number => opt.bio?.along?.(i) ?? (n > 1 ? i / (n - 1) : 0)
+    const alongVals = new Float64Array(n)
+    const alongFn = opt.bio?.along
+    const invN1 = n > 1 ? 1 / (n - 1) : 0
+    for (let i = 0; i < n; i++) alongVals[i] = alongFn ? alongFn(i) : i * invN1
     const organ = opt.bio?.organ ?? 0, style = opt.bio?.style ?? 0
     this.plane = opt.bio?.plane
-    const faceNormal = (a: V3, b: V3, c: V3): V3 => cross(sub(b, a), sub(c, a))
     const spans = opt.loop ? n : n - 1
     // Smooth normals: each vertex takes the area-weighted sum of the faces round it. A ring
     // keeps two sums, one for the span it ends and one for the span it starts; they are the
     // same sum unless the ring is a crease.
-    const ends: [number, number, number][] = opt.flat ? [] : P.map(() => [0, 0, 0])
-    const crease = new Set(opt.creases ?? [])
-    const starts = opt.flat ? [] : P.map((_, w) => (crease.has((w / seg) | 0) ? [0, 0, 0] as [number, number, number] : ends[w]))
-    // The sum a vertex reads on span `i`: it starts the span if it lies on the span's first ring.
-    const sumFor = (w: number, i: number): [number, number, number] => (((w / seg) | 0) === i ? starts[w] : ends[w])
-    const quads: [number, number, number, number, number, number][] = []
-    for (let i = 0; i < spans; i++) {
-      const i2 = (i + 1) % n
-      for (let k = 0; k < seg; k++) {
-        const k2 = (k + 1) % seg
-        const a = i * seg + k, b = i * seg + k2, c = i2 * seg + k2, d = i2 * seg + k
-        quads.push([a, b, c, d, i, k])
-        if (!opt.flat) {
-          for (const [x, y, z] of [[a, b, c], [a, c, d]] as const) {
-            const f = faceNormal(P[x], P[y], P[z])
-            for (const w of [x, y, z]) { const sum = sumFor(w, i); sum[0] += f[0]; sum[1] += f[1]; sum[2] += f[2] }
-          }
+    const flat = !!opt.flat
+    const ends: [number, number, number][] = flat ? [] : new Array(n * seg)
+    const starts: [number, number, number][] = flat ? [] : new Array(n * seg)
+    if (!flat) {
+      const crease = opt.creases?.length ? new Set(opt.creases) : null
+      for (let i = 0; i < n; i++) {
+        const isCrease = crease ? crease.has(i) : false
+        const row = i * seg
+        for (let k = 0; k < seg; k++) {
+          const w = row + k
+          const e: [number, number, number] = [0, 0, 0]
+          ends[w] = e
+          starts[w] = isCrease ? [0, 0, 0] : e
+        }
+      }
+      const addTriNormal = (x: number, y: number, z: number, i: number) => {
+        const ax = P[x][0], ay = P[x][1], az = P[x][2]
+        const e1x = P[y][0] - ax, e1y = P[y][1] - ay, e1z = P[y][2] - az
+        const e2x = P[z][0] - ax, e2y = P[z][1] - ay, e2z = P[z][2] - az
+        const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x
+        const sx = ((x / seg) | 0) === i ? starts[x] : ends[x]
+        sx[0] += fx; sx[1] += fy; sx[2] += fz
+        const sy = ((y / seg) | 0) === i ? starts[y] : ends[y]
+        sy[0] += fx; sy[1] += fy; sy[2] += fz
+        const sz = ((z / seg) | 0) === i ? starts[z] : ends[z]
+        sz[0] += fx; sz[1] += fy; sz[2] += fz
+      }
+      for (let i = 0; i < spans; i++) {
+        const i2 = i + 1 === n ? 0 : i + 1
+        const r1 = i * seg, r2 = i2 * seg
+        for (let k = 0; k < seg; k++) {
+          const k2 = k + 1 === seg ? 0 : k + 1
+          const a = r1 + k, b = r1 + k2, c = r2 + k2, d = r2 + k
+          addTriNormal(a, b, c, i)
+          addTriNormal(a, c, d, i)
+        }
+      }
+      // Normalize each distinct normal sum once instead of per triangle corner.
+      for (let w = 0; w < n * seg; w++) {
+        const e = ends[w]
+        const le = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2])
+        if (le > 1e-9) { const inv = 1 / le; e[0] *= inv; e[1] *= inv; e[2] *= inv } else { e[0] = 0; e[1] = 1; e[2] = 0 }
+        const s = starts[w]
+        if (s !== e) {
+          const ls = Math.sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2])
+          if (ls > 1e-9) { const inv = 1 / ls; s[0] *= inv; s[1] *= inv; s[2] *= inv } else { s[0] = 0; s[1] = 1; s[2] = 0 }
         }
       }
     }
-    for (const [a, b, c, d, i, k] of quads) {
-      for (const tri of [[a, b, c], [a, c, d]] as const) {
-        const f = opt.flat ? unit(faceNormal(P[tri[0]], P[tri[1]], P[tri[2]])) : null
-        const facet = opt.flat ? paintAt(i, k) : null
-        for (const w of tri) {
-          const paint = facet ?? paintAt((w / seg) | 0, w % seg)
-          // Round the ring without the jump back to 0: the last quad ends at 1.
-          const round = w % seg === 0 && k === seg - 1 ? 1 : (w % seg) / seg
-          this.vert(P[w], f ?? unit(sumFor(w, i)), paint.c, paint.glow, paint.gloss, alongAt((w / seg) | 0), round, organ, style)
+    const faceNormal = (a: V3, b: V3, c: V3): V3 => cross(sub(b, a), sub(c, a))
+    const emitVert = (w: number, wi: number, wk: number, spanI: number, quadK: number, f: V3 | null, facet: { c: RGB; glow: number; gloss: number } | null) => {
+      const paint = facet ?? paintAt(wi, wk)
+      const round = wk === 0 && quadK === seg - 1 ? 1 : wk * invSeg
+      this.vert(P[w], f ?? (wi === spanI ? starts[w] : ends[w]), paint.c, paint.glow, paint.gloss, alongVals[wi], round, organ, style)
+    }
+    for (let i = 0; i < spans; i++) {
+      const i2 = i + 1 === n ? 0 : i + 1
+      const r1 = i * seg, r2 = i2 * seg
+      for (let k = 0; k < seg; k++) {
+        const k2 = k + 1 === seg ? 0 : k + 1
+        const a = r1 + k, b = r1 + k2, c = r2 + k2, d = r2 + k
+        if (flat) {
+          const facet = paintAt(i, k)
+          const f1 = unit(faceNormal(P[a], P[b], P[c]))
+          emitVert(a, i, k, i, k, f1, facet); emitVert(b, i, k2, i, k, f1, facet); emitVert(c, i2, k2, i, k, f1, facet)
+          const f2 = unit(faceNormal(P[a], P[c], P[d]))
+          emitVert(a, i, k, i, k, f2, facet); emitVert(c, i2, k2, i, k, f2, facet); emitVert(d, i2, k, i, k, f2, facet)
+        } else {
+          emitVert(a, i, k, i, k, null, null); emitVert(b, i, k2, i, k, null, null); emitVert(c, i2, k2, i, k, null, null)
+          emitVert(a, i, k, i, k, null, null); emitVert(c, i2, k2, i, k, null, null); emitVert(d, i2, k, i, k, null, null)
         }
       }
     }
     if (!opt.loop) {
       const cap = (i: number, end: boolean): void => {
         const g = rings[i]
-        const centre = opt.warp ? opt.warp(g.o, i) : g.o
+        const centre = warp ? warp(g.o, i) : g.o
         let nn: V3
-        if (opt.warp) {
+        if (warp) {
           // A weathered cap is no longer square to its ring: face it the way its own fan does.
           let sum: V3 = [0, 0, 0]
           for (let k = 0; k < seg; k++) {
@@ -232,10 +288,11 @@ export class SolidBuilder {
           nn = end ? facing : mul(facing, -1)
         }
         const paint = paintAt(i, 0)
+        const at = alongVals[i]
         for (let k = 0; k < seg; k++) {
           const p = P[i * seg + k], q = P[i * seg + ((k + 1) % seg)]
-          const at = alongAt(i), kp = k / seg, kq = (k + 1) / seg
-          this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) / seg, organ, style)
+          const kp = k * invSeg, kq = (k + 1) * invSeg
+          this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) * invSeg, organ, style)
           this.vert(end ? p : q, nn, paint.c, paint.glow, paint.gloss, at, end ? kp : kq, organ, style)
           this.vert(end ? q : p, nn, paint.c, paint.glow, paint.gloss, at, end ? kq : kp, organ, style)
         }
