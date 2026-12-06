@@ -1316,13 +1316,24 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const pick = fract(param.x.mul(1.37))
   // Half-space and wide-cone vertex cull: collapse grass tufts behind or far outside the camera
   // frustum to zero size so the GPU discards >55% of the 360-degree treadmill without rasterizing.
+  // Guard sqrt() and smoothstep() behind the cone and squared-reach checks to skip them on >60% of vertices,
+  // returning vec2(size, dist) so colour fade ramps reuse the same guarded distance.
   const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
-  const dist = viewOrigin.xyz.length()
   const drawnReach = reachScale.mul(reach)
-  const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-  const inFront = step(viewOrigin.z, float(2.5))
-  const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
-  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
+  const sizeAndDist = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    If(viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0))), () => {
+      const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
+      const distSq = viewOrigin.xyz.dot(viewOrigin.xyz)
+      If(distSq.lessThan(goneAt.mul(goneAt)), () => {
+        const d = distSq.sqrt()
+        out.assign(vec2(param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, d))), d))
+      })
+    })
+    return out
+  })()
+  const size = sizeAndDist.x
+  const dist = sizeAndDist.y
   const tipness = sway.min(1)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
@@ -1364,10 +1375,11 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
             const d = foot.sub(vec2(b.x, b.y))
             const d2 = d.dot(d)
             If(d2.lessThan(b.z.mul(b.z)), () => {
-              const len = d2.sqrt()
+              const invLen = inverseSqrt(d2.max(0.0025))
+              const len = d2.mul(invLen)
               const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
               If(w.greaterThan(press), () => { press.assign(w) })
-              push.addAssign(d.mul(w.div(len.max(0.05))))
+              push.addAssign(d.mul(w.mul(invLen)))
             })
           })
         }
@@ -1408,9 +1420,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
   // for the upper parts so tall stems catch some sky. Evaluate view-space transform per vertex.
+  // n is already unit-length and cameraViewMatrix is orthonormal: skip vertex transformDirection normalize().
   const groundN = vec3(groundAttr.x, groundAttr.y, groundAttr.z)
   const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
-  material.normalNode = normalize(varying(cameraViewMatrix.transformDirection(n)))
+  material.normalNode = normalize(varying(cameraViewMatrix.mul(vec4(n, 0)).xyz))
 
   // All colour inputs (baseColor, plantTint, soil, size, far, local.y) are per-vertex or
   // per-instance: they are worked out in the vertex stage, guarded by size > 0.001, and the

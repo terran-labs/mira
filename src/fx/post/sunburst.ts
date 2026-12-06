@@ -70,27 +70,42 @@ export function sunburstPatternCpu(x: number, y: number, time: number, phase: nu
 }
 
 // ---- GPU ------------------------------------------------------------------------------
-const hash = (p: N): N => {
-  const q = fract(p.mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
-  return fract(q.x.mul(q.y).mul(q.z).mul(q.x.add(q.y).add(q.z)))
-}
 const noise = (x: N): N => {
   const i = floor(x).toVar() as N
   const f0 = fract(x)
   const f = f0.mul(f0).mul(float(3.0).sub(f0.mul(2.0))).toVar() as N
-  const h = (dx: number, dy: number, dz: number) => hash(i.add(vec3(dx, dy, dz)))
-  return mix(mix(mix(h(0, 0, 0), h(1, 0, 0), f.x), mix(h(0, 1, 0), h(1, 1, 0), f.x), f.y),
-    mix(mix(h(0, 0, 1), h(1, 0, 1), f.x), mix(h(0, 1, 1), h(1, 1, 1), f.x), f.y), f.z)
+  // Share the two per-axis corner hash coordinates across all 8 corners (2 fract3 vs 8 fract3).
+  const q0 = fract(i.mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
+  const q1 = fract(i.add(1.0).mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
+  const p00 = q0.x.mul(q0.y), s00 = q0.x.add(q0.y)
+  const p10 = q1.x.mul(q0.y), s10 = q1.x.add(q0.y)
+  const p01 = q0.x.mul(q1.y), s01 = q0.x.add(q1.y)
+  const p11 = q1.x.mul(q1.y), s11 = q1.x.add(q1.y)
+  const z0 = q0.z, z1 = q1.z
+  const h000 = fract(p00.mul(z0).mul(s00.add(z0)))
+  const h100 = fract(p10.mul(z0).mul(s10.add(z0)))
+  const h010 = fract(p01.mul(z0).mul(s01.add(z0)))
+  const h110 = fract(p11.mul(z0).mul(s11.add(z0)))
+  const h001 = fract(p00.mul(z1).mul(s00.add(z1)))
+  const h101 = fract(p10.mul(z1).mul(s10.add(z1)))
+  const h011 = fract(p01.mul(z1).mul(s01.add(z1)))
+  const h111 = fract(p11.mul(z1).mul(s11.add(z1)))
+  return mix(
+    mix(mix(h000, h100, f.x), mix(h010, h110, f.x), f.y),
+    mix(mix(h001, h101, f.x), mix(h011, h111, f.x), f.y),
+    f.z,
+  )
 }
 /**
  * The burst toward `around` (unit 2D, round the sun), mean 1. `octaves` 3 is the full burst,
  * 2 drops the fine streaks for cheaper tiers.
  */
 export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N {
+  const phase17 = phase.mul(1.7)
   let sum: N = float(0)
   for (let o = 0; o < octaves; o++) {
     const k = OCTAVES[o]
-    const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase.mul(1.7)))
+    const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase17))
     const n = noise(p).toVar()
     const n2 = n.mul(n)
     const powered = k.power === 2 ? n2 : k.power === 3 ? n2.mul(n) : n2.mul(n2)
@@ -124,6 +139,8 @@ export interface BurstUniforms {
   reach: N
   /** Precomputed -1 / reach to avoid a per-pixel division in the sky and shaft passes. */
   negInvReach: N
+  /** Precomputed cos(min(PI, 6.91 * reach)) so pixels outside the burst cone skip acos() and exp(). */
+  cosCutoff: N
 }
 
 /**
@@ -147,11 +164,10 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
     // Uniform guard skips acos(), exp(), and all 24 3D hashes whenever contrast is zero.
     If(b.contrast.greaterThan(0.001), () => {
       const cosA = clamp(dot(r, b.sun), -1, 1).toVar()
-      // Inside the sun core (angle < BURST_CORE = 0.012 => cosA > 0.999928), smoothstep is 0.
-      If(cosA.lessThan(0.99993), () => {
+      // Skip acos(), exp(), and all hashes inside the sun core (angle < 0.012) or outside the burst cone.
+      If(cosA.greaterThan(b.cosCutoff).and(cosA.lessThan(0.99993)), () => {
         const angle = acos(cosA)
         const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.mul(b.negInvReach))).toVar()
-        // Skip all 24 3D hashes on the far hemisphere.
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up))
           const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))), b.time, b.phase, octaves)
@@ -169,6 +185,7 @@ export function createBurstUniforms(): BurstUniforms {
   return {
     sun: uniform(new Vector3(0, 1, 0)), across: uniform(new Vector3(1, 0, 0)), up: uniform(new Vector3(0, 0, 1)),
     time: uniform(0), phase: uniform(0), contrast: uniform(1), reach: uniform(0.6), negInvReach: uniform(-1 / 0.6),
+    cosCutoff: uniform(-1),
   }
 }
 
@@ -199,6 +216,8 @@ export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, no
   b.contrast.value = contrast
   b.reach.value = reach
   b.negInvReach.value = -1 / Math.max(1e-5, reach)
+  // exp(-6.91) < 0.001: skip acos() and exp() for any ray beyond 6.91 * reach from the sun.
+  b.cosCutoff.value = reach > 1e-5 ? Math.cos(Math.min(Math.PI, 6.91 * reach)) : 1
 }
 
 function smoothCpu(e0: number, e1: number, x: number): number {

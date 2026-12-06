@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -82,7 +82,8 @@ export class ClipmapField {
         d.add(c.sub(d).mul(float(1).sub(f.x))).add(b.sub(d).mul(float(1).sub(f.y))))
     const sample = interpolate(a,b,c,d)
     const flag = (p: GroundNode) => p.w.mul(1 / SMOOTH_FLAG).floor()
-    const smoothMask = interpolate(flag(a), flag(b), flag(c), flag(d))
+    const fa = flag(a), fb = flag(b), fc = flag(c), fd = flag(d)
+    const smoothMask = interpolate(fa, fb, fc, fd)
     const cubic = (a: GroundNode, b: GroundNode, c: GroundNode, d: GroundNode, t: GroundNode) =>
       b.add(t.mul(0.5).mul(c.sub(a).add(t.mul(a.mul(2).sub(b.mul(5)).add(c.mul(4)).sub(d)
         .add(t.mul(b.sub(c).mul(3).add(d).sub(a)))))))
@@ -96,18 +97,23 @@ export class ClipmapField {
       })
       return y
     })()
-    const unpackNormal = (p: GroundNode) => {
-      const bits = p.w.mod(SMOOTH_FLAG)
-      const xz = vec2(bits.mod(NORMAL_RANGE), bits.mul(1 / NORMAL_RANGE).floor()).mul(2/(NORMAL_RANGE-1)).sub(1)
+    const unpackNormal = (p: GroundNode, fp: GroundNode) => {
+      const bits = p.w.sub(fp.mul(SMOOTH_FLAG))
+      const hi = bits.mul(1 / NORMAL_RANGE).floor()
+      const lo = bits.sub(hi.mul(NORMAL_RANGE))
+      const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1)
       return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
     }
-    const normal = interpolate(unpackNormal(a),unpackNormal(b),unpackNormal(c),unpackNormal(d)).normalize().toVarying()
+    const normalVert = interpolate(unpackNormal(a, fa), unpackNormal(b, fb), unpackNormal(c, fc), unpackNormal(d, fd)).normalize()
+    const normal = normalVert.toVarying()
+    // Hoist the linear cameraViewMatrix rotation to the vertex stage; fragment only re-normalizes.
+    const viewNormal = cameraViewMatrix.mul(vec4(normalVert, 0)).xyz.toVarying().normalize()
     return {
       position: vec3(local.x, elevation, local.y),
       volcanic: sample.y.toVarying(),
       road: sample.z.toVarying(),
       normal,
-      viewNormal: vec3(normal).transformDirection(cameraViewMatrix),
+      viewNormal,
     }
   }
 }
