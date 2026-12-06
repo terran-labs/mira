@@ -293,6 +293,14 @@ export class Volcanics implements System {
   private sunLight: THREE.DirectionalLight | null = null
   private readonly sunDirScratch = new THREE.Vector3()
   private readonly sunColScratch = new THREE.Color()
+  private lastSunPx = NaN
+  private lastSunPy = NaN
+  private lastSunPz = NaN
+  private lastSunR = NaN
+  private lastSunG = NaN
+  private lastSunB = NaN
+  private lastSunI = NaN
+  private sunDirtyMask = 7
   private readonly drawnSeaOpts: Parameters<typeof updateDrawnSea>[0] = {
     level: 0, components: [], shoal: 0, cell: 1, near: false, camX: 0, camZ: 0, nearReach: 1.25,
   }
@@ -735,24 +743,33 @@ export class Volcanics implements System {
         }
       }
       if (this.sunLight) {
-        this.sunDirScratch.copy(this.sunLight.position)
-        if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
-        else this.sunDirScratch.set(0, 1, 0)
-        this.sunColScratch.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity)
-      } else {
+        const sp = this.sunLight.position, sc = this.sunLight.color, si = this.sunLight.intensity
+        if (sp.x !== this.lastSunPx || sp.y !== this.lastSunPy || sp.z !== this.lastSunPz ||
+          sc.r !== this.lastSunR || sc.g !== this.lastSunG || sc.b !== this.lastSunB || si !== this.lastSunI) {
+          this.lastSunPx = sp.x; this.lastSunPy = sp.y; this.lastSunPz = sp.z
+          this.lastSunR = sc.r; this.lastSunG = sc.g; this.lastSunB = sc.b; this.lastSunI = si
+          this.sunDirScratch.copy(sp)
+          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+          else this.sunDirScratch.set(0, 1, 0)
+          this.sunColScratch.copy(sc).multiplyScalar(si)
+          this.sunDirtyMask = 7
+        }
+      } else if (this.lastSunI !== -1) {
+        this.lastSunI = -1
         this.sunDirScratch.set(0.4, 0.5, 0.7).normalize()
         this.sunColScratch.setRGB(1, 1, 1)
+        this.sunDirtyMask = 7
       }
       if (seaWaterActive) {
-        this.newSea.setSun(this.sunDirScratch, this.sunColScratch)
+        if (this.sunDirtyMask & 1) { this.newSea.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~1 }
         this.newSea.update(level)
       }
       if (stillWaterActive) {
-        this.newStill.setSun(this.sunDirScratch, this.sunColScratch)
+        if (this.sunDirtyMask & 2) { this.newStill.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~2 }
         this.newStill.update(0)
       }
       if (riverWaterActive) {
-        this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
+        if (this.sunDirtyMask & 4) { this.newRiver.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~4 }
         this.newRiver.update(0)
       }
     }
