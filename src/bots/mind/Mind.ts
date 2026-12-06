@@ -107,7 +107,11 @@ export class Mind {
   private lastZ = NaN
   private sight: Place | null = null
   /** Where it has been, one point every few metres, newest last: the proven way back out. */
-  private readonly trail: NavPoint[] = []
+  private readonly trailX = new Float64Array(48)
+  private readonly trailZ = new Float64Array(48)
+  private trailHead = 0
+  private trailCount = 0
+  private readonly wayBackOut: NavPoint = { x: 0, z: 0 }
   private bestTime = 0
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
   private readonly pilotPose: PilotPose = {
@@ -224,15 +228,23 @@ export class Mind {
     this.lastX = here.x; this.lastZ = here.z
     const cell = this.cellOf(here.x, here.z)
     this.visits.set(cell, (this.visits.get(cell) ?? 0) + dt)
-    const crumb = this.trail[this.trail.length - 1]
-    if (!crumb || (crumb.x - here.x) * (crumb.x - here.x) + (crumb.z - here.z) * (crumb.z - here.z) > 64) {
-      if (this.trail.length >= 48) {
-        const recycled = this.trail.shift()!
-        recycled.x = here.x; recycled.z = here.z
-        this.trail.push(recycled)
+    let trailFar = this.trailCount === 0
+    if (!trailFar) {
+      const lastIdx = (this.trailHead + this.trailCount - 1) % 48
+      const tdx = this.trailX[lastIdx] - here.x, tdz = this.trailZ[lastIdx] - here.z
+      trailFar = tdx * tdx + tdz * tdz > 64
+    }
+    if (trailFar) {
+      let writeIdx: number
+      if (this.trailCount < 48) {
+        writeIdx = (this.trailHead + this.trailCount) % 48
+        this.trailCount++
       } else {
-        this.trail.push({ x: here.x, z: here.z })
+        writeIdx = this.trailHead
+        this.trailHead = (this.trailHead + 1) % 48
       }
+      this.trailX[writeIdx] = here.x
+      this.trailZ[writeIdx] = here.z
     }
 
     const a = this.activity
@@ -321,7 +333,8 @@ export class Mind {
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
     // one, and forbid reversing onto anything this vehicle cannot stand on.
-    if (this.pilot.profile.flies) {
+    // A vehicle cruising forward (> 3 m/s along its nose) is neither stuck nor reversing, so skip both probes.
+    if (this.pilot.profile.flies || v.x * this.forward.x + v.z * this.forward.z > 3) {
       goal.noReverse = false
     } else {
       const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
@@ -483,7 +496,11 @@ export class Mind {
     const move = (p: NavPoint | null | undefined) => { if (p && !moved.has(p)) { moved.add(p); p.x += dx; p.z += dz } }
     // Destinations may be shared objects (a road point, a place of interest): move a copy.
     if (this.activity.destination) this.activity.destination = { ...this.activity.destination, x: this.activity.destination.x + dx, z: this.activity.destination.z + dz }
-    for (const p of this.trail) move(p)
+    for (let i = 0; i < this.trailCount; i++) {
+      const idx = (this.trailHead + i) % 48
+      this.trailX[idx] += dx
+      this.trailZ[idx] += dz
+    }
     // Routes and road waypoints are asked for again rather than moved: they are cheap. A
     // choice still being made weighed places in the old frame: make it again.
     this.route = null; this.waypoint = null; this.waypointTime = 0; this.deciding = null
@@ -495,9 +512,15 @@ export class Mind {
 
   /** A point about 40 m back along its own trail, or null if it has barely moved. */
   private wayBack(here: { x: number; z: number }): NavPoint | null {
-    for (let i = this.trail.length - 1; i >= 0; i--) {
-      const c = this.trail[i], dx = c.x - here.x, dz = c.z - here.z
-      if (dx * dx + dz * dz > 1600) { this.trail.length = i + 1; return c }
+    for (let i = this.trailCount - 1; i >= 0; i--) {
+      const idx = (this.trailHead + i) % 48
+      const cx = this.trailX[idx], cz = this.trailZ[idx]
+      const dx = cx - here.x, dz = cz - here.z
+      if (dx * dx + dz * dz > 1600) {
+        this.trailCount = i + 1
+        this.wayBackOut.x = cx; this.wayBackOut.z = cz
+        return this.wayBackOut
+      }
     }
     return null
   }
@@ -589,12 +612,13 @@ export class Mind {
     const heading = Math.atan2(this.forward.z, this.forward.x), p = this.personality
     const minR = this.pilot.profile.flies ? 220 : 70, spanR = this.pilot.profile.flies ? 340 : 230
     let best: NavPoint | null = null, bestScore = -Infinity
+    const hereY = this.terrain.heightAt(here.x, here.z)
     for (let i = 0; i < 16; i++) {
       const angle = heading + (this.random() - 0.5) * Math.PI * 1.6, radius = minR + this.random() * spanR
       const x = here.x + Math.cos(angle) * radius, z = here.z + Math.sin(angle) * radius
       if (!this.standable(x, z)) continue
       const seen = this.visits.get(this.cellOf(x, z)) ?? 0
-      const climb = (this.terrain.heightAt(x, z) - this.terrain.heightAt(here.x, here.z)) / radius
+      const climb = (this.terrain.heightAt(x, z) - hereY) / radius
       const score = (1 + p.curiosity * 2) / (1 + seen * 0.2) + climb * (p.boldness - 0.3) * 4 + this.random() * 0.5
       if (score > bestScore) { bestScore = score; best = { x, z } }
     }
