@@ -88,7 +88,7 @@ export class CoveredPipelines {
         // Changing targets can retire these post pipelines before Three polls their
         // links on the next frame. Finish the WebGL link while it still owns the program.
         const name = object.material?.name
-        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS'))
+        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
         return create.call(this, object, promises ?? requests)
       }
