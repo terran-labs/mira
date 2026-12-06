@@ -188,6 +188,14 @@ export class BotManager implements System {
   }
   private assignClock = 0
   private lastIt: Vehicle | null = null
+  private readonly isBotScratch = new Set<Vehicle>()
+  private readonly posOfScratch = new Map<Vehicle, { x: number; y: number; z: number }>()
+  private readonly everyoneScratch: Vehicle[] = []
+  private readonly idOfScratch = new Map<Vehicle, string>()
+  private readonly byIdScratch = new Map<string, Vehicle>()
+  private readonly distOfScratch = new Map<BotBrain, number>()
+  private readonly slotsScratch = new Map<string, number>()
+  private readonly hunterSetScratch = new Set<BotBrain>()
   /**
    * Whether a vehicle may be gone after in a game right now. Networking sets it: not while it
    * is materializing, paused, or was just tagged or knocked. Everyone, until then.
@@ -202,17 +210,18 @@ export class BotManager implements System {
   private assignGames(): void {
     const match = this.match
     const brains = this.brains
-    if (!match) { for (const b of brains) { b.gameTarget = null; b.gameSlot = 0; b.gameOf = 1 } return }
+    if (!match) { for (let i = 0; i < brains.length; i++) { const b = brains[i]; b.gameTarget = null; b.gameSlot = 0; b.gameOf = 1 } return }
     const wrap = this.terrain.wrapSize
     const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => {
       if (wrap) return wrapDistance(a.x, a.z, b.x, b.z, wrap)
       const dx = a.x - b.x, dz = a.z - b.z
       return Math.sqrt(dx * dx + dz * dz)
     }
-    const isBot = new Set<Vehicle>(this.bots)
+    const isBot = this.isBotScratch; isBot.clear()
+    for (let i = 0; i < this.bots.length; i++) isBot.add(this.bots[i])
     // Snapshot each valid vehicle's Rapier translation once instead of repeating FFI reads inside sort/filter/candidate.
-    const posOf = new Map<Vehicle, { x: number; y: number; z: number }>()
-    const everyone: Vehicle[] = []
+    const posOf = this.posOfScratch; posOf.clear()
+    const everyone = this.everyoneScratch; everyone.length = 0
     for (let i = 0; i < this.targets.length; i++) {
       const v = this.targets[i]
       if (!isBot.has(v) && !v.detached && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
@@ -221,8 +230,8 @@ export class BotManager implements System {
       const v = this.bots[i]
       if (!v.detached && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
     }
-    const idOf = new Map<Vehicle, string>()
-    const byId = new Map<string, Vehicle>()
+    const idOf = this.idOfScratch; idOf.clear()
+    const byId = this.byIdScratch; byId.clear()
     for (let i = 0; i < everyone.length; i++) {
       const id = `v${i}`, v = everyone[i]
       idOf.set(v, id); byId.set(id, v)
@@ -263,33 +272,44 @@ export class BotManager implements System {
       // difficulty, more as it rises. Four parked in it at once left a person no hill to hold.
       const cap = Math.max(1, Math.round(skill(1.5)))
       const ring = match.ring
-      const distOf = new Map<BotBrain, number>()
+      const distOf = this.distOfScratch; distOf.clear()
       for (let i = 0; i < brains.length; i++) {
         const b = brains[i]
         distOf.set(b, flat(posFor(b.vehicle), ring))
       }
       const order = [...brains].sort((p, q) => distOf.get(p)! - distOf.get(q)!)
-      order.forEach((b, i) => { b.mayContest = i < cap })
-    } else for (const b of brains) b.mayContest = true
+      for (let i = 0; i < order.length; i++) order[i].mayContest = i < cap
+    } else for (let i = 0; i < brains.length; i++) brains[i].mayContest = true
     if (match.mode === 'tag') {
       // When the role changes hands, the hunters take a beat to regroup: about three seconds at
       // the default difficulty, less as it rises, so a new "it" has a moment to use it.
       const it = match.it ?? null
       if (it !== this.lastIt) {
         this.lastIt = it
-        for (const b of brains) b.regroupUntil = b.clock + 2.5 / difficultyScale()
+        const regroup = 2.5 / difficultyScale()
+        for (let i = 0; i < brains.length; i++) brains[i].regroupUntil = brains[i].clock + regroup
       }
     }
     const assigned = assignTargets(hunters.map(b => ({ id: idOf.get(b.vehicle) ?? '', position: posFor(b.vehicle), current: b.gameTarget ? idOf.get(b.gameTarget) ?? null : null })), candidates, PER_PERSON, flat, match.mode === 'hill' ? 250 : 25, 60)
-    const slots = new Map<string, number>()
-    for (const b of hunters) {
+    const slots = this.slotsScratch; slots.clear()
+    const hunterSet = this.hunterSetScratch; hunterSet.clear()
+    for (let i = 0; i < hunters.length; i++) {
+      const b = hunters[i]
+      hunterSet.add(b)
       const id = assigned.get(idOf.get(b.vehicle) ?? '') ?? null
       b.gameTarget = id ? byId.get(id) ?? null : null
       b.gameSlot = id ? slots.get(id) ?? 0 : 0
       if (id) slots.set(id, b.gameSlot + 1)
     }
-    for (const b of hunters) { const id = b.gameTarget ? idOf.get(b.gameTarget) : undefined; b.gameOf = id ? slots.get(id) ?? 1 : 1 }
-    for (const b of brains) if (!hunters.includes(b) && !(match.mode === 'tag' && b.vehicle === match.it)) b.gameTarget = null
+    for (let i = 0; i < hunters.length; i++) {
+      const b = hunters[i]
+      const id = b.gameTarget ? idOf.get(b.gameTarget) : undefined
+      b.gameOf = id ? slots.get(id) ?? 1 : 1
+    }
+    for (let i = 0; i < brains.length; i++) {
+      const b = brains[i]
+      if (!hunterSet.has(b) && !(match.mode === 'tag' && b.vehicle === match.it)) b.gameTarget = null
+    }
   }
   /**
    * The player changed vehicle in place (main.ts swapVehicle). Everything that held the old
