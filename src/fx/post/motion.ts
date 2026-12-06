@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -41,13 +41,13 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
   return Fn(() => {
     const c = colorTex.sample(uvN).rgb.toVar()
     If(u.amount.greaterThan(0.001), () => {
-      const depth = depthTex.sample(uvN).r
+      const depth = depthTex.sample(uvN).r.toVar()
       // Open sky is a smooth analytic gradient; skip 10 full-res texture fetches per sky pixel.
       If(depth.lessThan(0.99995), () => {
         const motion = vec2(0).toVar()
         const assignDepthMotion = () => {
-          const view = getViewPosition(uvN, depth, u.projInv)
-          const distSq = dot(view, view)
+          const view = getViewPosition(uvN, depth, u.projInv).toVar()
+          const distSq = dot(view, view).toVar()
           // Skip prevClipFromView mat4 multiply, perspective divide, and sqrt on near vehicle pixels.
           If(distSq.greaterThan(u.nearFade.mul(u.nearFade)), () => {
             const prevUv = u.prevClipFromView
@@ -59,7 +59,7 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           })
         }
         if (u.velocityTex) {
-          const rawVel = u.velocityTex.sample(uvN).xy
+          const rawVel = u.velocityTex.sample(uvN).xy.toVar()
           // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; skip depth reprojection on valid MRT pixels.
           const velValid = max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5)
           If(velValid, () => {
@@ -71,7 +71,7 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           assignDepthMotion()
         }
         motion.mulAssign(u.amount)
-        const len2 = dot(motion, motion)
+        const len2 = dot(motion, motion).toVar()
         // Skip sqrt, clamp divide, IGN, and all 10 texture taps on stationary/slow pixels.
         If(len2.greaterThan(0.0008 * 0.0008), () => {
           // Only normalize and clamp when motion exceeds maxBlur (~95% of moving pixels skip sqrt/div).
@@ -79,9 +79,9 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
             motion.mulAssign(u.maxBlur.mul(inverseSqrt(len2)))
           })
           const j = interleavedGradientNoise(screenCoordinate)
-          const step = motion.mul(1 / MOTION_TAPS)
+          const step = motion.mul(1 / MOTION_TAPS).toVar()
           const sampleUv = uvN.sub(motion.mul(j.mul(1 / MOTION_TAPS).sub(0.5))).toVar()
-          const acc = c.toVar()
+          const acc = vec3(c).toVar()
           for (let i = 0; i < MOTION_TAPS; i++) {
             // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
             acc.addAssign(colorTex.sample(sampleUv).level(float(0)).rgb)

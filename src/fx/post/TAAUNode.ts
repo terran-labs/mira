@@ -65,17 +65,17 @@ const _haltonOffsets: [number, number][] = Array.from({ length: 16 }, (_, i) => 
 let _rendererState: unknown
 
 const rgbToYCoCg = Fn(([c]: [N]) => {
-  const co = c.r.sub(c.b)
-  const t = c.b.add(co.mul(0.5))
-  const cg = c.g.sub(t)
+  const co = c.r.sub(c.b).toVar()
+  const t = c.b.add(co.mul(0.5)).toVar()
+  const cg = c.g.sub(t).toVar()
   const y = t.add(cg.mul(0.5))
   return vec3(y, co, cg)
 })
 
 const yCoCgToRgb = Fn(([ycc]: [N]) => {
-  const t = ycc.x.sub(ycc.z.mul(0.5))
+  const t = ycc.x.sub(ycc.z.mul(0.5)).toVar()
   const g = ycc.z.add(t)
-  const b = t.sub(ycc.y.mul(0.5))
+  const b = t.sub(ycc.y.mul(0.5)).toVar()
   const r = b.add(ycc.y)
   return max(vec3(r, g, b), vec3(0))
 })
@@ -265,20 +265,20 @@ export class TAAUNode extends Node {
 
     // 5-tap Catmull-Rom filter (Jimenez / Filmic SMAA) to avoid history blurring during upscaling.
     const sampleHistoryCatmullRom = Fn(([sampleUv]: [N]) => {
-      const texPos = sampleUv.mul(this._outputSize)
-      const tc1 = texPos.sub(0.5).floor().add(0.5)
-      const f = texPos.sub(tc1)
-      const f2 = f.mul(f)
-      const f3 = f2.mul(f)
-      const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5))
+      const texPos = sampleUv.mul(this._outputSize).toVar()
+      const tc1 = texPos.sub(0.5).floor().add(0.5).toVar()
+      const f = texPos.sub(tc1).toVar()
+      const f2 = f.mul(f).toVar()
+      const f3 = f2.mul(f).toVar()
+      const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5)).toVar()
       const w1 = f3.mul(1.5).sub(f2.mul(2.5)).add(1.0)
-      const w3 = f3.mul(0.5).sub(f2.mul(0.5))
+      const w3 = f3.mul(0.5).sub(f2.mul(0.5)).toVar()
       // w0 + w1 + w2 + w3 === 1 => w12 = 1 - (w0 + w3) = 1 + 0.5*(f - f^2)
-      const w12 = f.sub(f2).mul(0.5).add(1.0)
+      const w12 = f.sub(f2).mul(0.5).add(1.0).toVar()
       const w2 = w12.sub(w1)
-      const tc0 = clamp(tc1.sub(1).mul(this._invOutputSize), vec2(0), vec2(1))
-      const tc3 = clamp(tc1.add(2).mul(this._invOutputSize), vec2(0), vec2(1))
-      const tc12 = clamp(tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize), vec2(0), vec2(1))
+      const tc0 = clamp(tc1.sub(1).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
+      const tc3 = clamp(tc1.add(2).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
+      const tc12 = clamp(tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
       const s0 = this._historyTexNode.sample(vec2(tc12.x, tc0.y)).level(float(0)).rgb
       const s1 = this._historyTexNode.sample(vec2(tc0.x, tc12.y)).level(float(0)).rgb
       const s2 = this._historyTexNode.sample(tc12).level(float(0)).rgb
@@ -286,7 +286,7 @@ export class TAAUNode extends Node {
       const s4 = this._historyTexNode.sample(vec2(tc12.x, tc3.y)).level(float(0)).rgb
       const cw0 = w12.x.mul(w0.y)
       const cw1 = w0.x.mul(w12.y)
-      const cw2 = w12.x.mul(w12.y)
+      const cw2 = w12.x.mul(w12.y).toVar()
       const cw3 = w3.x.mul(w12.y)
       const cw4 = w12.x.mul(w3.y)
       // Since w0 + w12 + w3 === 1 on each axis, cw0+cw1+cw2+cw3+cw4 === w12.x + w12.y - w12.x*w12.y.
@@ -297,45 +297,46 @@ export class TAAUNode extends Node {
 
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const resolve = Fn(() => {
-      const uvNode = uv()
-      const lowSize: N = vec2(this.beautyNode.size())
-      const lowMax: N = lowSize.sub(vec2(1, 1))
+      const uvNode = uv().toVar()
+      const lowSize: N = vec2(this.beautyNode.size()).toVar()
+      const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
       const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
-      const baseTexel: N = ivec2(basePos)
-      const lowMaxI: N = ivec2(lowMax)
+      const baseTexel: N = ivec2(basePos).toVar()
+      const lowMaxI: N = ivec2(lowMax).toVar()
       const bx: N = baseTexel.x, by: N = baseTexel.y
-      const x0: N = bx.sub(int(1)).max(int(0)), x1: N = bx.add(int(1)).min(lowMaxI.x)
-      const y0: N = by.sub(int(1)).max(int(0)), y1: N = by.add(int(1)).min(lowMaxI.y)
+      const x0: N = bx.sub(int(1)).max(int(0)).toVar(), x1: N = bx.add(int(1)).min(lowMaxI.x).toVar()
+      const y0: N = by.sub(int(1)).max(int(0)).toVar(), y1: N = by.add(int(1)).min(lowMaxI.y).toVar()
 
       const currentRgb = max(
         (this.renderScale < 0.999 ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(baseTexel).rgb),
         vec3(0),
-      )
-      const blended = currentRgb.toVar()
+      ).toVar()
+      const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
-        const historyUv = uvNode.toVar()
+        const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
         const motion = float(0).toVar()
         if (this.velocityNode) {
           // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
-          const bestTexel: N = baseTexel.toVar()
+          const bestTexel: N = ivec2(baseTexel).toVar()
           const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
           for (const t of [ivec2(x0, y0), ivec2(x1, y0), ivec2(x0, y1), ivec2(x1, y1)] as N[]) {
-            const d: N = this.depthNode.load(t).r
+            const tPos: N = t.toVar()
+            const d: N = this.depthNode.load(tPos).r.toVar()
             If(d.lessThan(bestDepth), () => {
               bestDepth.assign(d)
-              bestTexel.assign(t)
+              bestTexel.assign(tPos)
             })
           }
-          const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5))
-          const hUv = uvNode.sub(vel)
+          const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5)).toVar()
+          const hUv = uvNode.sub(vel).toVar()
           historyUv.assign(hUv)
           validUv.assign(
             hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
               .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
           )
-          const velScaled = vel.mul(this._outputSizeOver64)
+          const velScaled = vel.mul(this._outputSizeOver64).toVar()
           motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
         } else {
           // Zero-MRT single-matrix camera reprojection from center low-res depth; skip depth load,
@@ -345,33 +346,34 @@ export class TAAUNode extends Node {
             const clipPos = useZeroToOneDepth
               ? vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2.0).sub(1.0), centerDepth, 1.0)
               : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
-            const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos))
+            const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos)).toVar()
             historyUv.assign(hUv)
             validUv.assign(
               hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
                 .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
             )
-            const velScaled = uvNode.sub(hUv).mul(this._outputSizeOver64)
+            const velScaled = uvNode.sub(hUv).mul(this._outputSizeOver64).toVar()
             motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
           })
         }
 
         If(validUv.greaterThan(0.5), () => {
           // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
-          const curYcc = rgbToYCoCg(currentRgb)
-          const m1 = curYcc.toVar()
+          const curYcc = rgbToYCoCg(currentRgb).toVar()
+          const m1 = vec3(curYcc).toVar()
           const m2 = curYcc.mul(curYcc).toVar()
           for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
-            const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0)))
+            const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0))).toVar()
             m1.addAssign(nYcc)
             m2.addAssign(nYcc.mul(nYcc))
           }
-          const mean = m1.mul(0.2)
-          const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
+          const mean = m1.mul(0.2).toVar()
+          const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt().toVar()
 
           const gamma = mix(1.25, 0.75, motion)
-          const minYcc = mean.sub(sigma.mul(gamma))
-          const maxYcc = mean.add(sigma.mul(gamma))
+          const extent = sigma.mul(gamma).toVar()
+          const minYcc = mean.sub(extent)
+          const maxYcc = mean.add(extent)
 
           // validUv guarantees historyUv is already within [0, 1].
           // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), a single bilinear
@@ -387,16 +389,16 @@ export class TAAUNode extends Node {
             })
             histRgb = hOut
           } else {
-            histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0))
+            histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)).toVar()
           }
-          const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
+          const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
           const clampedHistRgb = yCoCgToRgb(histYcc)
 
           // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
           // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
           // cutting 3 per-pixel divisions down to 1.
-          const alpha = mix(float(0.08), float(0.28), motion)
-          const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0))
+          const alpha = mix(float(0.08), float(0.28), motion).toVar()
+          const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0)).toVar()
           const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
           const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
           blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
