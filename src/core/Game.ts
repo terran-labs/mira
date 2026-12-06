@@ -1141,11 +1141,13 @@ export class Game {
     const limit = 15_000
     // Both backends prepare the full fleet through the driver. A slow but advancing
     // sweep must keep its cover. Still bound both a stalled operation and the whole entry.
-    const hardDeadline = start + MANUAL_PREPARE_HARD_MS
+    // A cold WebGL discovery can spend a full preparation budget linking passes.
+    // Allow the same budget again for their real draws, while bounding an idle driver.
+    const hardDeadline = start + MANUAL_PREPARE_HARD_MS * (this.backend === 'webgl' ? 2 : 1)
     let deadline = start + limit
-    const phase = (label: string) => {
+    const phase = (label?: string) => {
       deadline = Math.min(hardDeadline, performance.now() + limit)
-      progress?.(label)
+      if (label !== undefined) progress?.(label)
     }
     try {
       const work = this.warmEntry(stop.signal, () => deadline, phase)
@@ -1168,7 +1170,7 @@ export class Game {
     }
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label: string) => void): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -1241,6 +1243,9 @@ export class Game {
           else submit()
         })
         if (!discover) confirmationDraws++
+        // A synchronous driver link can outlast the idle guard. A returned draw is
+        // progress, even when the browser could not paint a new status in between.
+        progress?.()
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]

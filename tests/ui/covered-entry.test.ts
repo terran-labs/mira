@@ -88,20 +88,21 @@ it('opens play after preparation stalls and prevents a late system from drawing'
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
 })
 
-it('keeps slow entry covered while preparation advances', async () => {
+it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {
   vi.useFakeTimers()
   const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
   const game = Object.assign(Object.create(Game.prototype), {
     backend: 'webgl', renderer: {}, quality: { governor: { level: 3 } },
     warmEntry: async (_signal: AbortSignal, _deadline: () => number, progress: (label: string) => void) => {
-      await pause()
-      progress('Preparing vehicles')
-      await pause()
+      for (let i = 0; i < 6; i++) {
+        await pause()
+        progress('Preparing vehicles')
+      }
     },
   })
   const finished = vi.fn()
   const run = game.precompile().then(finished)
-  await vi.advanceTimersByTimeAsync(15_001)
+  await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 1)
   expect(finished).not.toHaveBeenCalled()
   await vi.runAllTimersAsync()
   await run
