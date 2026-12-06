@@ -21,6 +21,9 @@ import { getConsoleFunction, setConsoleFunction } from 'three/webgpu'
 // Three catches the native rejection, then logs the reason once for each material.
 // Tag only rejections whose own device has been lost. Other renderers may be healthy.
 const LOST_PIPELINE = 'Mira covered pipeline rejected on a lost device'
+const LOST_DIAG_RE = /instance dropped|device (?:was )?(?:lost|destroyed)|valid external instance reference no longer exists/i
+const LOST_PIPELINE_RE = /a valid external instance reference no longer exists|instance dropped/i
+const GPU_CALL_RE = /on 'GPU[A-Za-z]+'/
 let filteringLostPipelines = false
 function silenceLostPipelineDetails(): void {
   if (filteringLostPipelines) return
@@ -96,7 +99,7 @@ export function guardDevice(renderer: GuardedRenderer): boolean {
     const report = utils._reportShaderDiagnostics.bind(utils)
     utils._reportShaderDiagnostics = async (stages, label) => {
       try { await report(stages, label) } catch (error) {
-        if (!renderer._isDeviceLost || !/instance dropped|device (?:was )?(?:lost|destroyed)|valid external instance reference no longer exists/i.test(errorMessage(error))) throw error
+        if (!renderer._isDeviceLost || !LOST_DIAG_RE.test(errorMessage(error))) throw error
         recordCancellation('shaderDiagnostics')
       }
     }
@@ -106,7 +109,7 @@ export function guardDevice(renderer: GuardedRenderer): boolean {
     device.createRenderPipelineAsync = async descriptor => {
       try { return await create(descriptor) } catch (error) {
         const message = errorMessage(error)
-        if (!renderer._isDeviceLost && /a valid external instance reference no longer exists|instance dropped/i.test(message)) {
+        if (!renderer._isDeviceLost && LOST_PIPELINE_RE.test(message)) {
           lose('unknown', message, error)
         }
         if (!renderer._isDeviceLost) throw error
@@ -120,10 +123,12 @@ export function guardDevice(renderer: GuardedRenderer): boolean {
   // A rejected scope means the instance is gone: report the loss once and answer three's
   // .then() with "no error", so nothing reaches the page as an unhandled rejection.
   const pop = device.popErrorScope.bind(device)
+  const onPopFulfilled = (result: unknown) => (renderer._isDeviceLost ? null : result)
+  const onPopRejected = (error: unknown) => { lose('unknown', errorMessage(error)); return null }
   device.popErrorScope = () => {
     let pending: Promise<unknown>
     try { pending = pop() } catch (error) { lose('unknown', errorMessage(error)); return Promise.resolve(null) }
-    return pending.then(result => renderer._isDeviceLost ? null : result).catch(error => { lose('unknown', errorMessage(error)); return null })
+    return pending.then(onPopFulfilled, onPopRejected)
   }
 
   // three ignores reason 'destroyed' (its own dispose destroys the device). Anything else that
@@ -182,7 +187,7 @@ function holdGpuError(renderer: GuardedRenderer, error: unknown): boolean {
 
 /** An exception thrown by a WebGPU API call ("Failed to execute 'createBuffer' on 'GPUDevice': ..."). */
 export function isGpuCallError(error: unknown): boolean {
-  return /on 'GPU[A-Za-z]+'/.test(errorMessage(error))
+  return GPU_CALL_RE.test(errorMessage(error))
 }
 
 function errorMessage(error: unknown): string {
