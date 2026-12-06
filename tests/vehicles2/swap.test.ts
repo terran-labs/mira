@@ -12,6 +12,8 @@ import type {Vehicle} from '../../src/vehicles/Vehicle'
 import {Materialize} from '../../src/vehicles/effects/Materialize'
 import {LAMP_POSES} from '../../src/vehicles/effects/lamps'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {MiraBuggy} from '../../src/vehicles/MiraBuggy'
+import {MiraBuggySkin} from '../../src/vehicles/skins/MiraBuggySkin'
 beforeAll(initPhysics)
 
 /** A flat world with the parts of Game the vehicles, their effects and the swap use. */
@@ -42,6 +44,18 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy'){
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
+ it('includes the idle buggy motor batch in covered quality draws before throttle',async()=>{
+  const w=world()
+  const buggy=new MiraBuggy(w.game,w.terrain,new T.Vector3(0,2,0),0,'buggy',()=>new MiraBuggySkin())
+  try {
+   expect(await buggy.waitForCoveredBody()).toBe(true)
+   const sparks=buggy.object.getObjectByName('Motor sparks') as T.Mesh<T.InstancedBufferGeometry>
+   expect(sparks.visible).toBe(false)
+   expect([...buggy.precompileMeshes()]).toContain(sparks)
+   expect([...buggy.precompileQualityMeshes()]).toContain(sparks)
+   expect(sparks.geometry.instanceCount).toBeGreaterThan(0)
+  } finally {buggy.dispose();w.physics.free()}
+ })
  it('keeps the spot, heading, velocity, identity and controls, and sets the new vehicle level',()=>{
   const w=world(),{slot,swapper}=player(w);w.step(60)
   const old=slot.current,p=old.body.translation()

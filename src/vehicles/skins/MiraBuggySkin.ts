@@ -826,6 +826,8 @@ export class MiraBuggySkin implements BuggySkin {
     }
   }
 
+  get motorSparksMesh() { return this.sparks?.mesh }
+
   drawCoveredMotorSparks(draw: () => void): void {
     if (this.sparks) this.sparks.drawCovered(draw)
     else draw()
