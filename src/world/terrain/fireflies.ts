@@ -234,7 +234,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         body.assign(b)
         col.assign(mix(lit.xyz, vec3(flyGainFrag), b.mul(0.35)))
       })
-      out.assign(vec4(col, body.add(halo).mul(lit.w)))
+      out.xyz.assign(col)
+      out.w.assign(body.add(halo).mul(lit.w))
     })
     return out
   })().toVar()
