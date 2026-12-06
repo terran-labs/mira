@@ -235,7 +235,7 @@ export class MaterializationPad implements System {
     this.drawDistance = metres
   }
 
-  private topAngle = 0
+  private horizBase = 0
   private topAngleInvR = -1
   private lastPlaceCamX = NaN
   private lastPlaceCamZ = NaN
@@ -263,9 +263,10 @@ export class MaterializationPad implements System {
     this.lastPlaceHx = hs.x; this.lastPlaceHz = hs.z
     this.lastPlaceInvR = hs.invR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
     this.lastPlaceDraw = this.drawDistance
-    const size = this.sampler.data.size
-    const wx = nearestImage(this.pad.x, cam.x, size)
-    const wz = nearestImage(this.pad.z, cam.z, size)
+    const size = this.sampler.data.size, half = size * 0.5
+    const relX = this.pad.x - cam.x, relZ = this.pad.z - cam.z
+    const wx = relX >= -half && relX < half ? this.pad.x : nearestImage(this.pad.x, cam.x, size)
+    const wz = relZ >= -half && relZ < half ? this.pad.z : nearestImage(this.pad.z, cam.z, size)
     if (this.group.position.x !== wx || this.group.position.z !== wz || this.group.position.y !== this.pad.y) {
       this.group.position.set(wx, this.pad.y, wz)
     }
@@ -278,9 +279,9 @@ export class MaterializationPad implements System {
       if (top > 0) {
         if (this.topAngleInvR !== hs.invR) {
           this.topAngleInvR = hs.invR
-          this.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          this.horizBase = Math.acos(hs.R / (hs.R + top + 2)) * hs.R + PAD_OUTER_RADIUS + 4
         }
-        maxDist = (hs.eyeAngleMargin + this.topAngle) * hs.R + PAD_OUTER_RADIUS + 4
+        maxDist = hs.eyeAngleMargin * hs.R + this.horizBase
       } else {
         maxDist = hs.seaHorizonAngle * hs.R + PAD_OUTER_RADIUS + 4
       }
@@ -301,12 +302,13 @@ export class MaterializationPad implements System {
 
   update(dt: number): void {
     this.clockSec += dt
+    this.place()
+    if (!this.group.visible) return
     this.breath.value = Math.sin(this.clockSec * 1.6) * 0.18 + 0.82
     if (this.fxMesh.visible) {
       this.moteClock.value += dt * padMoteSpeed.value
       this.moteRadius.value = padMoteRadius.value
     }
-    this.place()
   }
 
   dispose(): void {

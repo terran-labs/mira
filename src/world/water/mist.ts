@@ -49,11 +49,15 @@ export const waterfallMist = defineParam<number>({
   default: 0.65, min: 0, max: 1, step: 0.05,
 })
 
+const INV_PI = 1 / Math.PI
+
 function waterTint(): N {
   const colour = new THREE.Color()
   let look = -1
+  let lookParam = params.get('terrain.look')
   return uniform(new THREE.Color(0.2, 0.6, 0.7)).setGroup(renderGroup).onRenderUpdate(() => {
-    const now = Number(params.get('terrain.look')?.value ?? 0)
+    if (!lookParam) lookParam = params.get('terrain.look')
+    const now = Number(lookParam?.value ?? 0)
     if (now !== look) { look = now; colour.set(paletteFor(now).seaShallow) }
     return colour
   })
@@ -63,13 +67,18 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
   let sun: THREE.DirectionalLight | null = null
   let hemi: THREE.HemisphereLight | null = null
   let search = 0
+  let lastFrameId = -1
+  let lastScene: THREE.Scene | null = null
   const sunDirValue = new THREE.Vector3(0, 1, 0)
   const sunRadValue = new THREE.Color(0.65, 0.65, 0.65)
   const skyRadValue = new THREE.Color(0.35, 0.35, 0.35)
   const groundRadValue = new THREE.Color(0.2, 0.2, 0.2)
   const tmpDir = new THREE.Vector3()
 
-  const sync = (scene: THREE.Scene) => {
+  const sync = (scene: THREE.Scene, frameId: number) => {
+    if (scene === lastScene && frameId >= 0 && frameId === lastFrameId) return
+    lastScene = scene
+    lastFrameId = frameId
     if ((!sun || sun.parent === null || !hemi || hemi.parent === null) && search-- <= 0) {
       sun = null
       hemi = null
@@ -90,14 +99,14 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
       tmpDir.copy(sun.position).sub(sun.target.position)
       if (tmpDir.lengthSq() > 1e-6) sunDirValue.copy(tmpDir).normalize()
       else sunDirValue.set(0, 1, 0)
-      const k = sun.intensity / Math.PI
+      const k = sun.intensity * INV_PI
       sunRadValue.setRGB(sun.color.r * k, sun.color.g * k, sun.color.b * k)
     } else {
       sunDirValue.set(0, 1, 0)
       sunRadValue.setRGB(0, 0, 0)
     }
     if (hemi) {
-      const k = hemi.intensity / Math.PI
+      const k = hemi.intensity * INV_PI
       skyRadValue.setRGB(hemi.color.r * k, hemi.color.g * k, hemi.color.b * k)
       groundRadValue.setRGB(hemi.groundColor.r * k, hemi.groundColor.g * k, hemi.groundColor.b * k)
     } else {
@@ -108,7 +117,7 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 
   return {
     sunDir: uniform(sunDirValue).setGroup(renderGroup).onRenderUpdate((frame) => {
-      sync(frame.scene as THREE.Scene)
+      sync(frame.scene as THREE.Scene, frame.frameId ?? -1)
       return sunDirValue
     }),
     sunRad: uniform(sunRadValue).setGroup(renderGroup).onRenderUpdate(() => sunRadValue),
@@ -348,14 +357,14 @@ export class WaterfallMist {
     let show = str > 0
     if (show && this.falls.length > 0 && this.tile.value > 0) {
       const tile = this.tile.value
-      const invTile = 1 / tile
+      const halfTile = tile * 0.5
+      const invTile = this.invTile.value
       show = false
       for (let i = 0; i < this.falls.length; i++) {
         const f = this.falls[i]
-        const sx = Math.round((cameraX - f.x) * invTile) * tile
-        const sz = Math.round((cameraZ - f.z) * invTile) * tile
-        const dx = f.x + sx - cameraX
-        const dz = f.z + sz - cameraZ
+        const rawX = cameraX - f.x, rawZ = cameraZ - f.z
+        const dx = (rawX > -halfTile && rawX < halfTile ? f.x : f.x + Math.round(rawX * invTile) * tile) - cameraX
+        const dz = (rawZ > -halfTile && rawZ < halfTile ? f.z : f.z + Math.round(rawZ * invTile) * tile) - cameraZ
         const dy = f.y - cameraY
         if (dx * dx + dy * dy + dz * dz < 260 * 260) { show = true; break }
       }
