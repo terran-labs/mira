@@ -70,7 +70,7 @@ export interface ForceField {
 }
 
 export function forceField(options: ForceFieldOptions = {}): ForceField {
-  const grazing: N = float(1).sub(clamp(abs(dot(normalView, positionViewDirection)), 0, 1))
+  const grazing: N = float(1).sub(clamp(abs(dot(normalView, positionViewDirection)), 0, 1)).toVar()
 
   let lattice: N = float(0)
   if (options.cell) {
@@ -84,8 +84,8 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const out = float(0).toVar()
       const lf = latticeFade.toVar()
       If(lf.greaterThan(0.001), () => {
-        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
-        const p = positionLocal.mul(invCell)
+        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+        const p = positionLocal.mul(invCell).toVar()
         const edge = float(0).toVar()
         If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
         If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
@@ -93,7 +93,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
         out.assign(float(1).sub(smoothstep(0, .07, edge)).mul(lf))
       })
       return out
-    })()
+    })().toVar()
   }
 
   let contact: N = float(0)
@@ -105,13 +105,13 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
     contact = Fn(() => {
       const c = float(0).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
-        const behind = perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar).negate().sub(positionView.z.negate())
-        const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind))
+        const behind = perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar).negate().sub(positionView.z.negate()).toVar()
+        const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind)).toVar()
         // Nothing in front of the field counts (that part of it is hidden anyway).
         c.assign(near.mul(near).mul(smoothstep(-.05, 0, behind)))
       })
       return c
-    })()
+    })().toVar()
   }
 
   // Each impact: xyz the point, w when it happened; strength alongside. Far past, so idle.
@@ -141,7 +141,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       }
     })
     return sum
-  })()
+  })().toVar()
 
   let next = 0
   return {

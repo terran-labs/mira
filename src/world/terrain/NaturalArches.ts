@@ -201,7 +201,7 @@ export class NaturalArches implements System {
     const iceLook = archData.z
 
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
-    const rocky = float(1).sub(iceLook.mul(0.67))
+    const rocky = float(1).sub(iceLook.mul(0.67)).toVar()
     const baseCol = look
       ? look.groundColour(p, normalGeometry.y, volcanic, true)
       : vec3(0.55, 0.56, 0.58)
@@ -215,7 +215,7 @@ export class NaturalArches implements System {
         out.assign(mix(baseCol, iceTint, iceW))
       })
       return out
-    })()
+    })().toVar()
     mat.colorNode = finalCol.mul(ao).mul(mix(vec3(1), stone.gain, rocky))
     mat.roughnessNode = mix(float(0.42), stone.roughness, rocky)
     mat.normalNode = stone.normal(rocky)
@@ -351,6 +351,7 @@ export class NaturalArches implements System {
 
   private syncX = Infinity
   private syncZ = Infinity
+  private readonly colPos = { x: 0, y: 0, z: 0 }
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
@@ -360,6 +361,7 @@ export class NaturalArches implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
       const wx = nearestImage(m.x, px, size)
@@ -368,7 +370,7 @@ export class NaturalArches implements System {
       entry.colTileX = wx
       entry.colTileZ = wz
       for (const c of entry.colliders) {
-        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+        if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
       }
     }
   }

@@ -398,7 +398,7 @@ export class SpringCaves implements System {
         })
       })
       return g
-    })()
+    })().toVar()
 
     const mat = new THREE.MeshStandardNodeMaterial({
       vertexColors: !look,
@@ -571,6 +571,7 @@ export class SpringCaves implements System {
 
   private syncX = Infinity
   private syncZ = Infinity
+  private readonly colPos = { x: 0, y: 0, z: 0 }
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
@@ -580,6 +581,7 @@ export class SpringCaves implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
       const wx = nearestImage(m.x, px, size)
@@ -588,7 +590,7 @@ export class SpringCaves implements System {
       entry.colTileX = wx
       entry.colTileZ = wz
       for (const c of entry.colliders) {
-        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+        if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
       }
     }
   }
