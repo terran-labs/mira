@@ -33,10 +33,13 @@ const RESWEEP_MS = 200
 
 /** Ground heights at cell centres over a wrapping tile `size` metres across, centred on the origin. */
 export function sampleShadeGround(ground: { size: number; heightAt(x: number, z: number): number }, cells = SHADE_CELLS, out = new Float32Array(cells * cells)): Float32Array {
-  const step = ground.size / cells, half = ground.size / 2
-  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-    const h = ground.heightAt((i + 0.5) * step - half, (j + 0.5) * step - half)
-    out[j * cells + i] = Number.isFinite(h) ? h : 0
+  const step = ground.size / cells, half = ground.size * 0.5, start = 0.5 * step - half
+  for (let j = 0; j < cells; j++) {
+    const z = start + j * step, row = j * cells
+    for (let i = 0; i < cells; i++) {
+      const h = ground.heightAt(start + i * step, z)
+      out[row + i] = Number.isFinite(h) ? h : 0
+    }
   }
   return out
 }
@@ -71,6 +74,7 @@ export function sweepTerrainShade(
   const curve2L = 2 * length * curve
   const isPow2 = (cells & (cells - 1)) === 0
   const mask = cells - 1
+  const shift = isPow2 ? (Math.clz32(cells) ^ 31) : 0
   const totalPasses = cells * 2
   // Start anywhere and go round twice: the first lap seeds each cell, the second brings in
   // shadows that crossed the tile's edge. The curve's climb keeps a shadow short of a lap.
@@ -78,74 +82,78 @@ export function sweepTerrainShade(
   let a = toward > 0 ? cells - 1 : 0
   if (alongX) {
     if (isPow2) {
-      for (let n = 0; n < totalPasses; n++) {
-        if (n > 0) {
-          const from = (a + toward) & mask
-          for (let b = 0; b < cells; b++) {
-            const b0Raw = b + sideFloor
-            const i0 = (b0Raw & mask) * cells + from
-            const i1 = ((b0Raw + 1) & mask) * cells + from
-            const walked = travel[i0] + (travel[i1] - travel[i0]) * f
-            const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
-            const i = b * cells + a
-            if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
-          }
+      a = (a - toward) & mask
+      for (let n = 1; n < totalPasses; n++) {
+        const from = (a + toward) & mask
+        for (let b = 0; b < cells; b++) {
+          const b0Raw = b + sideFloor
+          const i0 = ((b0Raw & mask) << shift) + from
+          const i1 = (((b0Raw + 1) & mask) << shift) + from
+          const t0 = travel[i0], o0 = out[i0]
+          const walked = t0 + (travel[i1] - t0) * f
+          const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+          const i = (b << shift) + a
+          const g = ground[i]
+          if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
         }
         a = (a - toward) & mask
       }
     } else {
-      for (let n = 0; n < totalPasses; n++) {
-        if (n > 0) {
-          const from = ((a + toward) % cells + cells) % cells
-          for (let b = 0; b < cells; b++) {
-            const b0Raw = b + sideFloor
-            const b0 = ((b0Raw % cells) + cells) % cells
-            const b1 = (((b0Raw + 1) % cells) + cells) % cells
-            const i0 = b0 * cells + from
-            const i1 = b1 * cells + from
-            const walked = travel[i0] + (travel[i1] - travel[i0]) * f
-            const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
-            const i = b * cells + a
-            if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
-          }
+      a = ((a - toward) % cells + cells) % cells
+      for (let n = 1; n < totalPasses; n++) {
+        const from = ((a + toward) % cells + cells) % cells
+        for (let b = 0; b < cells; b++) {
+          const b0Raw = b + sideFloor
+          const b0 = ((b0Raw % cells) + cells) % cells
+          const b1 = (((b0Raw + 1) % cells) + cells) % cells
+          const i0 = b0 * cells + from
+          const i1 = b1 * cells + from
+          const t0 = travel[i0], o0 = out[i0]
+          const walked = t0 + (travel[i1] - t0) * f
+          const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+          const i = b * cells + a
+          const g = ground[i]
+          if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
         }
         a = ((a - toward) % cells + cells) % cells
       }
     }
   } else if (isPow2) {
-    for (let n = 0; n < totalPasses; n++) {
-      if (n > 0) {
-        const fromRow = ((a + toward) & mask) * cells
-        const aRow = a * cells
-        for (let b = 0; b < cells; b++) {
-          const b0Raw = b + sideFloor
-          const i0 = fromRow + (b0Raw & mask)
-          const i1 = fromRow + ((b0Raw + 1) & mask)
-          const walked = travel[i0] + (travel[i1] - travel[i0]) * f
-          const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
-          const i = aRow + b
-          if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
-        }
+    a = (a - toward) & mask
+    for (let n = 1; n < totalPasses; n++) {
+      const fromRow = ((a + toward) & mask) << shift
+      const aRow = a << shift
+      for (let b = 0; b < cells; b++) {
+        const b0Raw = b + sideFloor
+        const i0 = fromRow + (b0Raw & mask)
+        const i1 = fromRow + ((b0Raw + 1) & mask)
+        const t0 = travel[i0], o0 = out[i0]
+        const walked = t0 + (travel[i1] - t0) * f
+        const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+        const i = aRow + b
+        const g = ground[i]
+        if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
       }
       a = (a - toward) & mask
     }
   } else {
-    for (let n = 0; n < totalPasses; n++) {
-      if (n > 0) {
-        const from = ((a + toward) % cells + cells) % cells
-        const fromRow = from * cells
-        const aRow = a * cells
-        for (let b = 0; b < cells; b++) {
-          const b0Raw = b + sideFloor
-          const b0 = ((b0Raw % cells) + cells) % cells
-          const b1 = (((b0Raw + 1) % cells) + cells) % cells
-          const i0 = fromRow + b0
-          const i1 = fromRow + b1
-          const walked = travel[i0] + (travel[i1] - travel[i0]) * f
-          const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
-          const i = aRow + b
-          if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
-        }
+    a = ((a - toward) % cells + cells) % cells
+    for (let n = 1; n < totalPasses; n++) {
+      const from = ((a + toward) % cells + cells) % cells
+      const fromRow = from * cells
+      const aRow = a * cells
+      for (let b = 0; b < cells; b++) {
+        const b0Raw = b + sideFloor
+        const b0 = ((b0Raw % cells) + cells) % cells
+        const b1 = (((b0Raw + 1) % cells) + cells) % cells
+        const i0 = fromRow + b0
+        const i1 = fromRow + b1
+        const t0 = travel[i0], o0 = out[i0]
+        const walked = t0 + (travel[i1] - t0) * f
+        const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+        const i = aRow + b
+        const g = ground[i]
+        if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
       }
       a = ((a - toward) % cells + cells) % cells
     }
@@ -198,7 +206,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
       sweepTerrainShade(ground, cells, terrain.size, dir, curve, shade, travel)
       const data = tex.image.data as Uint16Array
-      for (let i = 0; i < shade.length; i++) data[i] = THREE.DataUtils.toHalfFloat(shade[i])
+      const toHalfFloat = THREE.DataUtils.toHalfFloat
+      for (let i = 0; i < shade.length; i++) data[i] = toHalfFloat(shade[i])
       tex.needsUpdate = true
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
     },
