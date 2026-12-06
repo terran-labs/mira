@@ -26,19 +26,19 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
       const y = p.y
       const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
       const phase = y.mul(3).sub(clock.mul(0.65)).fract()
-      const phaseDist = phase.sub(0.5).abs()
-      const bandBase = max(float(0), float(1).sub(phaseDist.mul(10)))
+      const phaseDist = phase.sub(0.5).abs().toVar()
+      const bandBase = max(float(0), float(1).sub(phaseDist.mul(10))).toVar()
       const accum = bandBase.mul(bandBase).mul(0.25).toVar()
       If(detail.greaterThan(0.5), () => {
         const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
-        const dotX = max(float(0), float(1).sub(x.mul(10)))
-        const dotY = max(float(0), float(1).sub(phaseDist.mul(7)))
+        const dotX = max(float(0), float(1).sub(x.mul(10))).toVar()
+        const dotY = max(float(0), float(1).sub(phaseDist.mul(7))).toVar()
         accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
       })
       out.assign(accum.mul(edges).mul(breath).mul(hw))
     })
     return out
-  })(w)
+  })(w).toVar()
   m.colorNode = vTint.mul(shapeW)
   m.opacityNode = shapeW.mul(0.3).clamp(0, 0.6)
   m.blending = THREE.CustomBlending

@@ -109,7 +109,7 @@ export class PesterCloud {
         out.addAssign(wander.mul(reach).add(wake))
       })
       return out
-    })()
+    })().toVar()
     const twinkle = sin(t.mul(b.mul(5).add(3)).add(a.mul(60))).mul(0.3).add(0.7)
     const fade = float(1).sub(scatter)
     const moteSize = this.size.mul(a.mul(0.28).add(0.2)).mul(float(1).sub(lag.mul(0.5)))
@@ -121,12 +121,13 @@ export class PesterCloud {
     const pQuad: N = uv().mul(2).sub(1)
     const lightOpacity = Fn(([info]: [N]) => {
       const out = float(0).toVar()
-      const r2 = pQuad.dot(pQuad)
+      const pv = pQuad.toVar()
+      const r2 = pv.dot(pv).toVar()
       If(r2.lessThan(1.0).and(info.z.greaterThan(0.001)), () => {
-        const soft = float(1).sub(r2.sqrt())
-        const soft2 = soft.mul(soft)
+        const soft = float(1).sub(r2.sqrt()).toVar()
+        const soft2 = soft.mul(soft).toVar()
         If(info.x.greaterThan(0.5), () => {
-          const soft4 = soft2.mul(soft2)
+          const soft4 = soft2.mul(soft2).toVar()
           out.assign(soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6)).mul(info.z).clamp(0, 1))
         }).Else(() => {
           out.assign(soft2.mul(info.y).mul(info.z).clamp(0, 1))
@@ -145,11 +146,12 @@ export class PesterCloud {
         const out = float(0).toVar()
         If(live.greaterThan(0.5), () => { out.assign(waterHalfWeight(lightPos, half)) })
         return out
-      })()
+      })().toVar()
       const vCol: N = this.color.mul(bright).mul(hotExposureNode()).toVarying(half === 'far' ? 'vPesterFarCol' : 'vPesterNearCol')
       const vInfo: N = vec3(coreFlag as N, moteWeight as N, fade.mul(hw) as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
+      const sideScaled: N = side.mul(hw).toVar()
       m.positionNode = lightPos
-      m.scaleNode = vec2(side.mul(hw), side.mul(hw))
+      m.scaleNode = vec2(sideScaled, sideScaled)
       m.colorNode = vCol
       m.opacityNode = lightOpacity(vInfo)
       return m
@@ -159,9 +161,10 @@ export class PesterCloud {
     const hazeSide = this.size.mul(2.4).mul(hazeCentre.w.greaterThan(0).select(1, 0)).mul(hazeMotion.w.mul(1.5).add(1))
     const hazeOpacity = Fn(([alpha]: [N]) => {
       const out = float(0).toVar()
-      const r2 = pQuad.dot(pQuad)
+      const pv = pQuad.toVar()
+      const r2 = pv.dot(pv).toVar()
       If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)), () => {
-        const soft = float(1).sub(r2.sqrt())
+        const soft = float(1).sub(r2.sqrt()).toVar()
         out.assign(soft.mul(soft.sqrt()).mul(alpha))
       })
       return out
@@ -175,11 +178,12 @@ export class PesterCloud {
         const out = float(0).toVar()
         If(hazeCentre.w.greaterThan(0), () => { out.assign(waterHalfWeight(hazeCentre.xyz, half)) })
         return out
-      })()
+      })().toVar()
       const vHazeCol: N = this.color.mul(0.45).toVarying(half === 'far' ? 'vPesterHazeFarCol' : 'vPesterHazeNearCol')
       const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
+      const hSide: N = hazeSide.mul(hw).toVar()
       m.positionNode = hazeCentre.xyz
-      m.scaleNode = vec2(hazeSide.mul(hw), hazeSide.mul(hw))
+      m.scaleNode = vec2(hSide, hSide)
       m.colorNode = vHazeCol
       m.opacityNode = hazeOpacity(vAlpha)
       return m

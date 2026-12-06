@@ -87,8 +87,9 @@ export class RingEdges {
         const fade = look.x.toVar()
         If(fade.greaterThan(0.001), () => {
           const halfW = look.z.max(1e-3).toVar()
-          const rSq = p.dot(p)
-          const outer = look.y.add(halfW)
+          const pv = p.toVar()
+          const rSq = pv.dot(pv).toVar()
+          const outer = look.y.add(halfW).toVar()
           If(rSq.lessThan(outer.mul(outer)), () => {
             const d = abs(rSq.sqrt().sub(look.y)).toVar()
             If(d.lessThan(halfW), () => {
@@ -180,22 +181,23 @@ export class ImpactPulses {
     // Guard 10-wave-sine waterHalfWeight, sqrt, and pow behind unit disc radius squared (skips 21.5% corners + inactive water half).
     const shapeFor = (half: 'near' | 'far') => Fn(() => {
       const out = float(0).toVar()
-      const rSq = p.dot(p)
+      const pv = p.toVar()
+      const rSq = pv.dot(pv).toVar()
       If(rSq.lessThan(1), () => {
         const w = waterHalfWeight(positionWorld, half).toVar()
         If(w.greaterThan(0.001), () => {
-          const r = rSq.sqrt()
-          const inv = float(1).sub(r)
+          const r = rSq.sqrt().toVar()
+          const inv = float(1).sub(r).toVar()
           if (kind === 'glow') {
             out.assign(inv.pow(2.2).mul(w))
           } else {
-            const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5)))
+            const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5))).toVar()
             out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
           }
         })
       })
       return out
-    })()
+    })().toVar()
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
