@@ -31,7 +31,11 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const power = 1.61
       const delta = da.sub(db).toVar()
       const overlap = max(float(1).sub(abs(delta).div(depression.mul(2 * power))), 0).toVar()
-      const blendWeight = overlap.pow(power - 1).toVar()
+      // Skip pow(0, 0.61) on ~80%+ of circle/pill pixels outside the saddle blend zone.
+      const blendWeight = float(0).toVar()
+      If(overlap.greaterThan(0), () => {
+        blendWeight.assign(overlap.pow(power - 1))
+      })
       const weight = blendWeight.mul(.5).toVar()
       const fraction = mix(float(1).sub(weight), weight, step(0, delta)).toVar()
       const distance = min(da, db).sub(depression.mul(overlap).mul(blendWeight)).toVar()
@@ -71,24 +75,33 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
         const midpoint = circle.x.add(separation.sign().mul(circle.w.add(gap.mul(.5))))
         const offset = point.x.sub(midpoint).mul(1 / 14).toVar()
         const squared = offset.mul(offset).toVar()
-        const neck = squared.mul(squared).negate().exp().mul(strength ?? 1).toVar()
-        const reach = radius.mul(mix(1.4, .767, fraction))
-        const exponent = mix(float(8.75).sub(gradient.y.abs().mul(.34)), 4.28, fraction)
-        // The native optical depth decays faster on the 30-point cap
-        // than on the 24-point cap. The two weights share one gradient.
-        const decay = mix(.24, .94, fraction)
-        const gain = clamp(float(1).add(distance.div(reach)), .0001, 1)
-          .pow(exponent.mul(neck).mul(decay)).mul(float(1).sub(neck.mul(.11))).toVar()
+        // Away from the saddle (squared >= 4 -> exp(-16) = 1.1e-7), neck === 0 so gain === 1 and travel === (1, 1):
+        // skip exp(), pow(), and reach/exponent/decay mixes on ~75%+ of the pill/circle interior.
+        const neck = float(0).toVar()
+        const gain = float(1).toVar()
+        If(squared.lessThan(4.0), () => {
+          neck.assign(squared.mul(squared).negate().exp().mul(strength ?? 1))
+          const reach = radius.mul(mix(1.4, .767, fraction))
+          const exponent = mix(float(8.75).sub(gradient.y.abs().mul(.34)), 4.28, fraction)
+          // The native optical depth decays faster on the 30-point cap
+          // than on the 24-point cap. The two weights share one gradient.
+          const decay = mix(.24, .94, fraction)
+          gain.assign(clamp(float(1).add(distance.div(reach)), .0001, 1)
+            .pow(exponent.mul(neck).mul(decay)).mul(float(1).sub(neck.mul(.11))))
+        })
+        // Fetch blurred(uvCur) once and reuse it in both folded() contrast and regularGlass().
+        const wideBlur = blurred(uvCur).toVar()
+        const invSize = vec2(1).div(size).toVar()
         // The native seven-point phase capture has 7.7% more horizontal
         // travel and 3% more transmitted contrast through the facing tips.
         const travel = vec2(float(1).add(neck.mul(.077)), 1)
         const folded = (at: N, footprint: N) => {
           const ray = uvCur.add(at.sub(uvCur).mul(gain).mul(travel))
           const detail = filtered(ray, footprint).toVar()
-          return detail.add(detail.sub(blurred(uvCur)).mul(neck.mul(.03)))
+          return detail.add(detail.sub(wideBlur).mul(neck.mul(.03)))
         }
-        const face = regularGlass(vec2(radius), distance, gradient, uvCur, size, dark, sample, folded, blurred, undefined, tuning)
-        const lifted = pressLift ? mix(face, vec3(1), pressLift.mul(tuning?.edges.z ?? .405).mul(float(1).sub(fraction))) : face
+        const face = regularGlass(vec2(radius), distance, gradient, uvCur, size, dark, sample, folded, () => wideBlur, undefined, tuning, invSize)
+        const lifted = (pressLift ? mix(face, vec3(1), pressLift.mul(tuning?.edges.z ?? .405).mul(float(1).sub(fraction))) : face).toVar()
         const inked = tuning ? whiteInkFace(lifted, distance, float(textFaceLimit), tuning, uvCur) : lifted
         bg.addAssign(inked.sub(bg).mul(coverage))
       })
