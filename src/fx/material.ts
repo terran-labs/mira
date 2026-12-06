@@ -123,6 +123,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const invStretch = uniform(1), coordScale = uniform(0), flowMag = uniform(0)
   const hotCol = uniform(new Vector3()), whiteCol = uniform(new Vector3()), amberCol = uniform(new Vector3())
   const crustFloorCol = uniform(new Vector3()), crustEmberCol = uniform(new Vector3()), farCol = uniform(new Vector3())
+  const farInvSize = uniform(1.6 / 150), farFlow = uniform(new Vector2()), farCover = uniform(0.35)
+  const farGold = uniform(new Vector3()), farCrustBase = uniform(new Vector3()), farUnderglow = uniform(new Vector3())
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
   const bedFrame = uniform(new Vector3(1 / 2048, 0, 0))
@@ -459,7 +461,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * One branch per look on a uniform, so changing the look builds nothing.
    */
   const farMacro = (): Node<'vec3'> => {
-    const invSize = float(1.6 / 150).div(macroScale.mul(max(float(0.5), fissureGap))).toVar()
+    const invSize = farInvSize
     const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
     const foot = distance.mul(distance).div(height).mul(0.0015).mul(invSize).toVar()
     const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5).toVar()
@@ -467,18 +469,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const out = vec3(baseFar).toVar()
     // Distant horizon pixels (foot >= 0.7) fade completely to baseFar: skip 4x sin(), 2x noise(), and style math.
     If(keep.greaterThan(0.001), () => {
-      const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).mul(invSize).toVar()
+      const w = positionWorld.xz.sub(farFlow).mul(invSize).toVar()
       const t = clock.mul(0.012).toVar()
       const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5)))).toVar()
       const m = w.add(bend.mul(0.34)).toVar()
       const n1 = noise(m).toVar()
       // The second read is turned against the first, so the lattice of neither shows as a grid.
       const n2 = noise(vec2(m.x.mul(0.8).sub(m.y.mul(0.6)), m.x.mul(0.6).add(m.y.mul(0.8))).mul(2.3).add(vec2(17.3, 5.1))).toVar()
-      const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim).toVar()
+      const gold = farGold
       // Cooled crust as the near pattern draws it: nearly black, with the melt under it a dull red.
-      const cover = crust.mul(0.8).add(0.35).clamp(0, 1).toVar()
-      const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU)).toVar()
-      const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU).toVar()
+      const cover = farCover
+      const crustBase = farCrustBase
+      const underglow = farUnderglow
       If(macroStyle.lessThan(1.5), () => {
         // 1. Plates and rifts. The level line of the first read is the spreading rift, wide and
         // incandescent, swelling and pinching along its length; the second read's line is a finer
@@ -558,6 +560,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.transparent = false
   material.depthWrite = true
 
+  let lastFDir = NaN, lastFCos = 1, lastFSin = 0
+  const lastSwellKx = new Float64Array(SWELL).fill(NaN)
+  const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
     dim.value = exposureDim
     crustDim.value = crustExposureDim
@@ -582,35 +587,54 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     invStretch.value = 1 / Math.max(1, wear.stretch)
     coordScale.value = scale.value / Math.max(0.25, fissureGap.value)
     flowMag.value = clock.value * speed.value * wear.flow
-    const fDir = p.flowDirection.value, fCos = Math.cos(fDir), fSin = Math.sin(fDir)
-    direction.value.set(river ? 0 : fCos, river ? 1 : fSin)
-    stillDirection.value.set(fCos, fSin)
-    molten.value.setRGB(p.glowRed.value, p.glowGreen.value, p.glowBlue.value)
+    const fDir = p.flowDirection.value
+    if (fDir !== lastFDir) {
+      lastFDir = fDir
+      lastFCos = Math.cos(fDir)
+      lastFSin = Math.sin(fDir)
+    }
+    const dx = river ? 0 : lastFCos, dz = river ? 1 : lastFSin
+    direction.value.set(dx, dz)
+    stillDirection.value.set(lastFCos, lastFSin)
+    const gR = p.glowRed.value, gG = p.glowGreen.value, gB = p.glowBlue.value
+    molten.value.setRGB(gR, gG, gB)
     const gd = glow.value * dim.value
-    hotCol.value.set(p.glowRed.value * gd, p.glowGreen.value * gd, p.glowBlue.value * gd)
+    hotCol.value.set(gR * gd, gG * gd, gB * gd)
     whiteCol.value.set(gd * 1.2, 0.64 * gd * 1.2, 0.24 * gd * 1.2)
     amberCol.value.set(gd, 0.36 * gd, 0.05 * gd)
     const cg = crustGlowU.value, cd = crustDim.value, cBaseGain = cd * (0.35 + 0.65 * cg), cMoltenGain = glow.value * cd
     crustFloorCol.value.set(
-      0.032 * cBaseGain + p.glowRed.value * cMoltenGain * 0.03,
-      0.02 * cBaseGain + p.glowGreen.value * cMoltenGain * 0.03,
-      0.022 * cBaseGain + p.glowBlue.value * cMoltenGain * 0.03,
+      0.032 * cBaseGain + gR * cMoltenGain * 0.03,
+      0.02 * cBaseGain + gG * cMoltenGain * 0.03,
+      0.022 * cBaseGain + gB * cMoltenGain * 0.03,
     )
     const cEmberGain = cMoltenGain * 0.09 * cg
-    crustEmberCol.value.set(p.glowRed.value * cEmberGain, p.glowGreen.value * cEmberGain, p.glowBlue.value * cEmberGain)
+    crustEmberCol.value.set(gR * cEmberGain, gG * cEmberGain, gB * cEmberGain)
     const farGain = wear.far * (1 - 0.45 * crust.value * wear.skin)
     farCol.value.set(hotCol.value.x * farGain, hotCol.value.y * farGain, hotCol.value.z * farGain)
+    farInvSize.value = (1.6 / 150) / (macroScale.value * Math.max(0.5, fissureGap.value))
+    const farTravel = flowMag.value * 3
+    farFlow.value.set(dx * farTravel, dz * farTravel)
+    farGold.value.set(gd, 0.42 * gd, 0.07 * gd)
+    farCover.value = Math.max(0, Math.min(1, crust.value * 0.8 + 0.35))
+    farCrustBase.value.set(0.032 * cBaseGain, 0.02 * cBaseGain, 0.022 * cBaseGain)
+    const underGain = cMoltenGain * cg
+    farUnderglow.value.set(gR * underGain, gG * underGain, gB * underGain)
     const field = source?.() ?? null
     const lens = swellLen.value
     for (let i = 0; i < SWELL; i++) {
       const s = field?.components[i]
       const kx = s ? s.kx : 0, kz = s ? s.kz : 0
       swell[i].value.set(kx, kz, s ? s.phase : 0, s && s.active !== false ? s.amplitude : 0)
-      const wl = (Math.PI * 2) / Math.max(1e-4, Math.sqrt(kx * kx + kz * kz))
-      if (i === 0) lens.x = wl
-      else if (i === 1) lens.y = wl
-      else if (i === 2) lens.z = wl
-      else lens.w = wl
+      if (kx !== lastSwellKx[i] || kz !== lastSwellKz[i]) {
+        lastSwellKx[i] = kx
+        lastSwellKz[i] = kz
+        const wl = (Math.PI * 2) / Math.max(1e-4, Math.sqrt(kx * kx + kz * kz))
+        if (i === 0) lens.x = wl
+        else if (i === 1) lens.y = wl
+        else if (i === 2) lens.z = wl
+        else lens.w = wl
+      }
     }
     shoalDepth.value = Math.max(1e-3, field?.shoalDepth ?? 1)
     shoalFloor.value = field?.shoalFloor ?? 0
@@ -718,27 +742,30 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
           const column = x.div(mix(float(0.5), float(0.22), y)).toVar()
           sideCore.assign(exp(column.mul(column).mul(-1.6)))
         })
-        const side = sideCore.mul(edgeFade)
-        const top = topBase.pow(1.4)
-        const env = side.mul(foot).mul(top).toVar()
-        If(env.greaterThan(0.001), () => {
-          // Strands: noise three times longer than wide, climbing, bent by the same fold.
-          const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
-          const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
-          const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
-          const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
-          // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
-          const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
-          const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
-          // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
-          // burning out to one white patch at the root.
-          const h = d.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
-          out.x.assign(d)
-          out.y.assign(h)
+        const sideFoot = sideCore.mul(edgeFade).mul(foot).toVar()
+        If(sideFoot.greaterThan(0.001), () => {
+          const env = sideFoot.mul(topBase.pow(1.4)).toVar()
+          If(env.greaterThan(0.001), () => {
+            // Strands: noise three times longer than wide, climbing, bent by the same fold.
+            const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
+            const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
+            const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
+            const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
+            // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
+            const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands).toVar()
+            If(thin.greaterThan(0.001), () => {
+              const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
+              // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
+              // burning out to one white patch at the root.
+              const h = d.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
+              out.x.assign(d)
+              out.y.assign(h)
+            })
+          })
         })
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
-      If(loose.lessThan(0.999).and(y.lessThan(0.95)), () => {
+      If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(L.haze.greaterThan(0.001)), () => {
         const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
         out.z.assign(exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
       })
