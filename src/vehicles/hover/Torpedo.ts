@@ -103,6 +103,8 @@ export class Torpedo {
   private readonly planes: THREE.Group[]
   private readonly spinners: { mesh: THREE.Mesh; rate: number }[] = []
   private wet = 0
+  private lastFold = NaN
+  private lastTrim = NaN
 
   constructor(root: THREE.Group, private readonly materials: Record<Surface, THREE.MeshStandardMaterial>, reduced: boolean) {
     let geometry = geometryCache.get(reduced)
@@ -144,6 +146,8 @@ export class Torpedo {
   }
 
   pose(fold: number, trim: number): void {
+    if (fold === this.lastFold && trim === this.lastTrim) return
+    this.lastFold = fold; this.lastTrim = trim
     const first = stage(fold, .15, .5), second = stage(fold, .45, .8)
     this.lower.visible = this.upper.visible = first > 0
     this.lower.position.y = .5 - .38 * (1 - first)
@@ -151,15 +155,19 @@ export class Torpedo {
 
     const slide = stage(fold, .35, .8)
     this.wet = stage(fold, .72, 1)
-    for (const ring of this.rings) {
+    for (let i = 0; i < this.rings.length; i++) {
+      const ring = this.rings[i]
       ring.visible = slide > 0
       ring.position.z = 2 - 1.05 * (1 - slide)
     }
     const unfold = stage(fold, .4, .8)
-    for (const plane of this.planes) {
+    const planeY = lerp(-90, -10, unfold) * RAD
+    const planeX = trim * 8 * RAD * this.wet
+    for (let i = 0; i < this.planes.length; i++) {
+      const plane = this.planes[i]
       plane.visible = unfold > 0
-      plane.rotation.y = lerp(-90, -10, unfold) * RAD
-      plane.rotation.x = trim * 8 * RAD * this.wet
+      plane.rotation.y = planeY
+      plane.rotation.x = planeX
     }
     this.materials.edge.emissive.setHex(TORPEDO_AQUA).multiplyScalar(1.6 * stage(fold, .75, 1))
     this.materials.drive.emissive.setHex(TORPEDO_AQUA).multiplyScalar(1.7 * this.wet)
@@ -169,6 +177,10 @@ export class Torpedo {
     if (this.wet <= 0 || dt <= 0) return
     const turn = Math.PI * 2
     const step = dt * turn * (.25 + .75 * clamp01(throttle)) * this.wet
-    for (const { mesh, rate } of this.spinners) mesh.rotation.z = (mesh.rotation.z + step * rate) % turn
+    const spinners = this.spinners
+    for (let i = 0; i < spinners.length; i++) {
+      const sp = spinners[i]
+      sp.mesh.rotation.z = (sp.mesh.rotation.z + step * sp.rate) % turn
+    }
   }
 }

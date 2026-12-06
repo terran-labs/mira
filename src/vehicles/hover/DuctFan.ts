@@ -10,7 +10,11 @@ export const DUCT_FAN = { blades: 7, radius: .095 }
  */
 export const hoverFanIdleRpm = defineParam<number>({ id: 'hover.fanIdleRpm', label: 'Duct fan idle (rpm)', group: 'Hovercraft', scope: 'world', default: 120, min: 0, max: 600, step: 10 })
 export const hoverFanRpm = defineParam<number>({ id: 'hover.fanRpm', label: 'Duct fan at full throttle (rpm)', group: 'Hovercraft', scope: 'world', default: 800, min: 100, max: 3000, step: 10 })
-const RPM = Math.PI * 2 / 60
+const TWO_PI = Math.PI * 2
+const RPM = TWO_PI / 60
+const MAX_FAN_STEP = (TWO_PI / DUCT_FAN.blades) * .42
+const HALF_FAN_STEP = MAX_FAN_STEP * .5
+const INV_HALF_FAN_STEP = 1 / HALF_FAN_STEP
 let sharedGeometry: T.BufferGeometry | undefined
 
 function geometry(): T.BufferGeometry {
@@ -62,11 +66,9 @@ export class DuctFan {
     const idle = hoverFanIdleRpm.value
     const speed = (idle + Math.max(0, Math.min(1, throttle)) * (hoverFanRpm.value - idle)) * RPM
     const raw = Math.max(0, Math.min(dt, .1)) * speed
-    const maxStep = (Math.PI * 2 / DUCT_FAN.blades) * .42
-    const half = maxStep * .5
     // Compress fast frame steps asymptotically under half a blade pitch so 800 RPM spins forward smoothly at 30/60/120 Hz.
-    const step = raw <= half ? raw : half + half * (1 - Math.exp(-(raw - half) / half))
-    this.phase = (this.phase + step) % (Math.PI * 2)
+    const step = raw <= HALF_FAN_STEP ? raw : HALF_FAN_STEP + HALF_FAN_STEP * (1 - Math.exp(-(raw - HALF_FAN_STEP) * INV_HALF_FAN_STEP))
+    this.phase = (this.phase + step) % TWO_PI
     this.writePose()
   }
 }

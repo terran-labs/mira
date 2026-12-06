@@ -13,16 +13,22 @@ export function waterSurface(terrain: Terrain, x: number, z: number): number {
 /** Sample first contact along the gravity arc. Dry land and lava both stop the prediction. */
 export function headsIntoWater(terrain: Terrain, position: RAPIER.Vector, velocity: RAPIER.Vector, gravityY: number): boolean {
   const duration = lookahead.value
-  const steps = Math.ceil(duration / .025)
+  const steps = Math.ceil(duration * 40)
+  const dtStep = duration / steps
+  const halfG = gravityY * 0.5
+  const px = position.x, py = position.y, pz = position.z
+  const vx = velocity.x, vy = velocity.y, vz = velocity.z
+  const liquidKindAt = terrain.liquidKindAt
+  const liquidLevel = terrain.liquidLevelAt ?? terrain.liquidHeightAt
   for (let i = 0; i <= steps; i++) {
-    const t = duration * i / steps
-    const x = position.x + velocity.x * t
-    const y = position.y + velocity.y * t + gravityY * t * t / 2
-    const z = position.z + velocity.z * t
+    const t = dtStep * i
+    const x = px + vx * t
+    const y = py + (vy + halfG * t) * t
+    const z = pz + vz * t
     const ground = terrain.heightAt(x, z)
-    const kind = terrain.liquidKindAt?.(x, z)
-    const surface = kind ? terrain.liquidHeightAt?.(x, z) ?? -Infinity : -Infinity
-    if (y <= Math.max(surface, ground)) return kind === 'water' && surface > ground
+    const kind = liquidKindAt?.call(terrain, x, z)
+    const surface = kind && liquidLevel ? liquidLevel.call(terrain, x, z) : -Infinity
+    if (y <= (surface > ground ? surface : ground)) return kind === 'water' && surface > ground
   }
   return false
 }
