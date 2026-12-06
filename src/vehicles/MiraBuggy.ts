@@ -772,7 +772,16 @@ export class MiraBuggy extends Vehicle {
         target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
       }
       const tau = buggyFollowSmoothing.value
-      this.followPast += (target - this.followPast) * (tau > 0 ? 1 - Math.exp(-dt / tau) : 1)
+      let followAlpha = 1
+      if (tau > 0) {
+        if (dt !== this.lastFollowDt || tau !== this.lastFollowTau) {
+          this.lastFollowDt = dt
+          this.lastFollowTau = tau
+          this.lastFollowAlpha = 1 - Math.exp(-dt / tau)
+        }
+        followAlpha = this.lastFollowAlpha
+      }
+      this.followPast += (target - this.followPast) * followAlpha
       if (this.followPast !== 0) this.steer[0] = this.steer[1] = this.steer[0] + this.followPast * INV_DEG
     }
 
@@ -837,7 +846,12 @@ export class MiraBuggy extends Vehicle {
     if (this.lavaDepth > 0 || this.inLiquid || hull.mean > 0) {
       const vf = vl.z
       const drag = this.lavaDepth > 0 || (hull.mean > 0 && hull.liquid === 'lava') ? LAVA_MOTOR_DRAG * Math.max(0.5, lavaThickness.value) : WATER_MOTOR_DRAG
-      this.motorSpeed = vf + (this.motorSpeed - vf) * Math.exp(-drag * dt)
+      if (dt !== this.lastLiqDragDt || drag !== this.lastLiqDragVal) {
+        this.lastLiqDragDt = dt
+        this.lastLiqDragVal = drag
+        this.lastLiqDragExp = Math.exp(-drag * dt)
+      }
+      this.motorSpeed = vf + (this.motorSpeed - vf) * this.lastLiqDragExp
     }
     // Next-gen updates the motor from all four wheels at once (Jacobi). Updating it wheel by
     // wheel, as VB 323 does, favours the left wheels and pulls the buggy right.
@@ -1501,6 +1515,12 @@ export class MiraBuggy extends Vehicle {
     }
   }
 
+  private lastFollowDt = -1
+  private lastFollowTau = -1
+  private lastFollowAlpha = 1
+  private lastLiqDragDt = -1
+  private lastLiqDragVal = -1
+  private lastLiqDragExp = 1
   private readonly wheelPos = new THREE.Vector3()
   private readonly lastWings = [0, 0, 0]
   /** Smoothed hub motor effort per wheel, for the skin's glow and sparks (visual only). */
