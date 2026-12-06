@@ -197,7 +197,7 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const d = Math.sqrt(dx * dx + dz * dz)
   if (d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
   const t = Math.min(d * invR, Math.PI)
-  const r = 1 / invR + y
+  const r = (bend === state && curveR > 0 ? curveR : 1 / invR) + y
   const k = r * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
@@ -259,7 +259,7 @@ export const curveInverseRadius = curveState.z
 export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
   if (!bend.z) return out.identity()
   const dx = pivot.x - bend.x, dz = pivot.z - bend.y
-  const d = Math.hypot(dx, dz)
+  const d = Math.sqrt(dx * dx + dz * dz)
   if (!d) return out.identity()
   const angle = Math.min(Math.PI, d * bend.z)
   const s = Math.sin(angle), c = Math.cos(angle), u = dx / d, v = dz / d
@@ -284,9 +284,9 @@ export function curveAttachment(pivot: Vector3, point: Vector3): Vector3 {
   if (!rigidCurve.value || !state.z) return point
   point.applyMatrix4(rigidCurveMatrix(state, pivot, attachmentMatrix))
   const dx = point.x - state.x, dz = point.z - state.y
-  const horizontal = Math.hypot(dx, dz), radial = point.y + curveR
+  const horizontal = Math.sqrt(dx * dx + dz * dz), radial = point.y + curveR
   const scale = horizontal > 0 ? curveR * Math.atan2(horizontal, radial) / horizontal : 0
-  return point.set(state.x + dx * scale, Math.hypot(horizontal, radial) - curveR, state.y + dz * scale)
+  return point.set(state.x + dx * scale, Math.sqrt(horizontal * horizontal + radial * radial) - curveR, state.y + dz * scale)
 }
 
 const detachedOwners = new WeakMap<Object3D, Object3D>()
@@ -367,10 +367,17 @@ export function addCurvePivots(geometry: BufferGeometry, count: number): void {
   geometry.setAttribute('curvePivot', new InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(StreamDrawUsage))
 }
 export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: Matrix4): void {
+  if (!rigidCurve.value) return
   const pivots = geometry.getAttribute('curvePivot')
   if (!pivots) return
   const m = owner.elements
-  pivots.setXYZ(index, m[12], m[13], m[14])
+  const arr = pivots.array as Float32Array
+  const base = index * 3
+  const x = m[12], y = m[13], z = m[14]
+  if (arr[base] === x && arr[base + 1] === y && arr[base + 2] === z) return
+  arr[base] = x
+  arr[base + 1] = y
+  arr[base + 2] = z
   pivots.needsUpdate = true
 }
 
