@@ -89,8 +89,9 @@ export const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
 export const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 export const unit = (a: V3): V3 => {
-  const l = Math.hypot(a[0], a[1], a[2])
-  return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]
+  const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+  if (l > 1e-9) { const inv = 1 / l; return [a[0] * inv, a[1] * inv, a[2] * inv] }
+  return [0, 1, 0]
 }
 
 const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
@@ -139,14 +140,28 @@ export class ShapeBuilder {
 
   /** One flat triangle whose normal is turned to face `facing`. */
   private flatTri(a: V3, b: V3, c: V3, facing: V3, paint: Paint): void {
-    const raw = cross(sub(b, a), sub(c, a))
-    if (Math.hypot(raw[0], raw[1], raw[2]) < 1e-10) return
-    let n = unit(raw)
-    if (dot(n, facing) < 0) {
-      n = mul(n, -1)
+    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2]
+    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2]
+    const rx = aby * acz - abz * acy, ry = abz * acx - abx * acz, rz = abx * acy - aby * acx
+    const lenSq = rx * rx + ry * ry + rz * rz
+    if (lenSq < 1e-20) return
+    const inv = 1 / Math.sqrt(lenSq)
+    let nx = rx * inv, ny = ry * inv, nz = rz * inv
+    if (nx * facing[0] + ny * facing[1] + nz * facing[2] < 0) {
+      nx = -nx; ny = -ny; nz = -nz
       const s = b; b = c; c = s
     }
+    const n: V3 = [nx, ny, nz]
     this.vert(a, n, paint); this.vert(b, n, paint); this.vert(c, n, paint)
+  }
+
+  /** Emit one triangle if its area is non-degenerate, without intermediate vector allocations. */
+  private emitTri(pa: V3, na: V3, paintA: Paint, pb: V3, nb: V3, paintB: Paint, pc: V3, nc: V3, paintC: Paint): void {
+    const abx = pb[0] - pa[0], aby = pb[1] - pa[1], abz = pb[2] - pa[2]
+    const acx = pc[0] - pa[0], acy = pc[1] - pa[1], acz = pc[2] - pa[2]
+    const ax = aby * acz - abz * acy, ay = abz * acx - abx * acz, az = abx * acy - aby * acx
+    if (ax * ax + ay * ay + az * az < 1e-20) return
+    this.vert(pa, na, paintA); this.vert(pb, nb, paintB); this.vert(pc, nc, paintC)
   }
 
   /**
@@ -155,56 +170,105 @@ export class ShapeBuilder {
    */
   sweep(frames: readonly Frame[], profile: Profile, paint: PaintFn, o: SweepOptions = {}): this {
     const F = frames.length, P = profile.length, segs = F - 1
-    const pts: V3[][] = frames.map(f => profile.map(([a, b]) => add(f.o, add(mul(f.u, a), mul(f.v, b)))))
-    const N: V3[][] = []
+    const pts: V3[][] = new Array(F)
+    for (let fIdx = 0; fIdx < F; fIdx++) {
+      const f = frames[fIdx]
+      const ox = f.o[0], oy = f.o[1], oz = f.o[2]
+      const ux = f.u[0], uy = f.u[1], uz = f.u[2]
+      const vx = f.v[0], vy = f.v[1], vz = f.v[2]
+      const row: V3[] = new Array(P)
+      for (let pIdx = 0; pIdx < P; pIdx++) {
+        const a = profile[pIdx][0], b = profile[pIdx][1]
+        row[pIdx] = [ox + ux * a + vx * b, oy + uy * a + vy * b, oz + uz * a + vz * b]
+      }
+      pts[fIdx] = row
+    }
+    const N: V3[][] = new Array(segs)
     let vote = 0
     for (let s = 0; s < segs; s++) {
-      const ref = mul(add(frames[s].o, frames[s + 1].o), 0.5)
-      const row: V3[] = []
+      const fo0 = frames[s].o, fo1 = frames[s + 1].o
+      const refX = (fo0[0] + fo1[0]) * 0.5, refY = (fo0[1] + fo1[1]) * 0.5, refZ = (fo0[2] + fo1[2]) * 0.5
+      const ptsS = pts[s], ptsS1 = pts[s + 1]
+      const row: V3[] = new Array(P)
       for (let e = 0; e < P; e++) {
-        const e1 = (e + 1) % P
-        const a = pts[s][e], b = pts[s][e1], c = pts[s + 1][e1], d = pts[s + 1][e]
-        const raw = cross(sub(c, a), sub(d, b))
-        const centre = mul(add(add(a, b), add(c, d)), 0.25)
-        vote += dot(raw, sub(centre, ref))
-        row.push(Math.hypot(raw[0], raw[1], raw[2]) < 1e-10 ? [0, 0, 0] : unit(raw))
+        const e1 = e + 1 === P ? 0 : e + 1
+        const a = ptsS[e], b = ptsS[e1], c = ptsS1[e1], d = ptsS1[e]
+        const cax = c[0] - a[0], cay = c[1] - a[1], caz = c[2] - a[2]
+        const dbx = d[0] - b[0], dby = d[1] - b[1], dbz = d[2] - b[2]
+        const rx = cay * dbz - caz * dby, ry = caz * dbx - cax * dbz, rz = cax * dby - cay * dbx
+        const cx = (a[0] + b[0] + c[0] + d[0]) * 0.25 - refX
+        const cy = (a[1] + b[1] + c[1] + d[1]) * 0.25 - refY
+        const cz = (a[2] + b[2] + c[2] + d[2]) * 0.25 - refZ
+        vote += rx * cx + ry * cy + rz * cz
+        const lenSq = rx * rx + ry * ry + rz * rz
+        if (lenSq < 1e-20) {
+          row[e] = [0, 0, 0]
+        } else {
+          const inv = 1 / Math.sqrt(lenSq)
+          row[e] = [rx * inv, ry * inv, rz * inv]
+        }
       }
-      N.push(row)
+      N[s] = row
     }
     const flip = vote < 0
-    if (flip) for (const row of N) for (let e = 0; e < P; e++) row[e] = mul(row[e], -1)
-
-    const normalAt = (f: number, p: number, s: number, e: number): V3 => {
-      const s0 = o.smoothAlong ? Math.max(0, f - 1) : s
-      const s1 = o.smoothAlong ? Math.min(segs - 1, f) : s
-      const e0 = o.smoothAround ? (p - 1 + P) % P : e
-      const e1 = o.smoothAround ? p : e
-      let n: V3 = [0, 0, 0]
-      for (const ss of s0 === s1 ? [s0] : [s0, s1]) for (const ee of e0 === e1 ? [e0] : [e0, e1]) n = add(n, N[ss][ee])
-      return Math.hypot(n[0], n[1], n[2]) < 1e-9 ? N[s][e] : unit(n)
+    if (flip) {
+      for (let s = 0; s < segs; s++) {
+        const row = N[s]
+        for (let e = 0; e < P; e++) {
+          const v = row[e]
+          row[e] = [-v[0], -v[1], -v[2]]
+        }
+      }
     }
+
+    const smoothAlong = !!o.smoothAlong
+    const smoothAround = !!o.smoothAround
+    const normalAt = (f: number, p: number, s: number, e: number): V3 => {
+      if (!smoothAlong && !smoothAround) return N[s][e]
+      const s0 = smoothAlong ? (f > 0 ? f - 1 : 0) : s
+      const s1 = smoothAlong ? (f < segs - 1 ? f : segs - 1) : s
+      const e0 = smoothAround ? (p === 0 ? P - 1 : p - 1) : e
+      const e1 = smoothAround ? p : e
+      let nx = 0, ny = 0, nz = 0
+      const ns0 = N[s0]
+      let v = ns0[e0]; nx += v[0]; ny += v[1]; nz += v[2]
+      if (e1 !== e0) { v = ns0[e1]; nx += v[0]; ny += v[1]; nz += v[2] }
+      if (s1 !== s0) {
+        const ns1 = N[s1]
+        v = ns1[e0]; nx += v[0]; ny += v[1]; nz += v[2]
+        if (e1 !== e0) { v = ns1[e1]; nx += v[0]; ny += v[1]; nz += v[2] }
+      }
+      const lenSq = nx * nx + ny * ny + nz * nz
+      if (lenSq < 1e-18) return N[s][e]
+      const inv = 1 / Math.sqrt(lenSq)
+      return [nx * inv, ny * inv, nz * inv]
+    }
+    const invSegs = 1 / segs
     for (let s = 0; s < segs; s++) {
-      const t0 = s / segs, t1 = (s + 1) / segs
+      const t0 = s * invSegs, t1 = (s + 1) * invSegs
+      const ptsS = pts[s], ptsS1 = pts[s + 1], nRow = N[s]
       for (let e = 0; e < P; e++) {
-        const face = N[s][e]
+        const face = nRow[e]
         if (face[0] === 0 && face[1] === 0 && face[2] === 0) continue
-        const e1 = (e + 1) % P
+        const e1 = e + 1 === P ? 0 : e + 1
         const p0 = paint(e, t0, s), p1 = paint(e, t1, s)
-        const A: [V3, V3, Paint] = [pts[s][e], normalAt(s, e, s, e), p0]
-        const B: [V3, V3, Paint] = [pts[s][e1], normalAt(s, e1, s, e), p0]
-        const C: [V3, V3, Paint] = [pts[s + 1][e1], normalAt(s + 1, e1, s, e), p1]
-        const D: [V3, V3, Paint] = [pts[s + 1][e], normalAt(s + 1, e, s, e), p1]
-        for (const [x, y, z] of flip ? [[A, C, B], [A, D, C]] : [[A, B, C], [A, C, D]]) {
-          // A quad that tapers to a point leaves one sliver triangle with no area: skip it.
-          const area = cross(sub(y[0], x[0]), sub(z[0], x[0]))
-          if (Math.hypot(area[0], area[1], area[2]) < 1e-10) continue
-          this.vert(...x); this.vert(...y); this.vert(...z)
+        const pA = ptsS[e], pB = ptsS[e1], pC = ptsS1[e1], pD = ptsS1[e]
+        const nA = normalAt(s, e, s, e), nB = normalAt(s, e1, s, e)
+        const nC = normalAt(s + 1, e1, s, e), nD = normalAt(s + 1, e, s, e)
+        if (flip) {
+          this.emitTri(pA, nA, p0, pC, nC, p1, pB, nB, p0)
+          this.emitTri(pA, nA, p0, pD, nD, p1, pC, nC, p1)
+        } else {
+          this.emitTri(pA, nA, p0, pB, nB, p0, pC, nC, p1)
+          this.emitTri(pA, nA, p0, pC, nC, p1, pD, nD, p1)
         }
       }
     }
     const cap = (f: number, away: number, t: number): void => {
       const facing = sub(frames[f].o, frames[away].o)
-      for (let e = 0; e < P; e++) this.flatTri(frames[f].o, pts[f][e], pts[f][(e + 1) % P], facing, paint(-1, t, -1))
+      const capPaint = paint(-1, t, -1)
+      const row = pts[f]
+      for (let e = 0; e < P; e++) this.flatTri(frames[f].o, row[e], row[e + 1 === P ? 0 : e + 1], facing, capPaint)
     }
     if (o.capStart) cap(0, 1, 0)
     if (o.capEnd) cap(F - 1, F - 2, 1)
@@ -218,11 +282,11 @@ export class ShapeBuilder {
    */
   drape(R: number, circle: number, ground: GroundFn, stone: RGB, rim: RGB, inlay: RGB): this {
     const lift = 0.16, hair = 0.14
-    const marks: [number, number] = [circle + 0.6, circle + 1.35]
+    const marks0 = circle + 0.6, marks1 = circle + 1.35
     // 192 columns round, with two extra edges at each hour so its mark is `hair` wide.
     const angles: number[] = []
     const marked: boolean[] = []
-    const halfMark = hair / 2 / ((marks[0] + marks[1]) / 2)
+    const halfMark = hair / 2 / ((marks0 + marks1) / 2)
     for (let k = 0; k < 192; k++) {
       const a = (k / 192) * Math.PI * 2
       if (k % 8 === 0) {
@@ -234,35 +298,48 @@ export class ShapeBuilder {
       }
     }
     const segs = angles.length
-    const special = [circle, circle + hair, marks[0], marks[1], R - 0.55, R, R + 0.7]
+    const cosA = new Float64Array(segs)
+    const sinA = new Float64Array(segs)
+    for (let k = 0; k < segs; k++) { cosA[k] = Math.cos(angles[k]); sinA[k] = Math.sin(angles[k]) }
+    const special = [circle, circle + hair, marks0, marks1, R - 0.55, R, R + 0.7]
     const radii = [...special]
     for (let r = 1; r < R - 0.55; r += 1) if (special.every(x => Math.abs(x - r) > 0.3)) radii.push(r)
     radii.sort((x, y) => x - y)
     const point = (r: number, k: number): [V3, V3] => {
-      const x = Math.cos(angles[k]) * r, z = Math.sin(angles[k]) * r
+      const x = cosA[k] * r, z = sinA[k] * r
       const y = ground(x, z) + (r > R ? -0.3 : lift)
-      const n = unit([ground(x - 0.4, z) - ground(x + 0.4, z), 0.8, ground(x, z - 0.4) - ground(x, z + 0.4)])
-      return [[x, y, z], n]
+      const dx = ground(x - 0.4, z) - ground(x + 0.4, z)
+      const dz = ground(x, z - 0.4) - ground(x, z + 0.4)
+      const inv = 1 / Math.sqrt(dx * dx + 0.64 + dz * dz)
+      return [[x, y, z], [dx * inv, 0.8 * inv, dz * inv]]
     }
-    const centre: [V3, V3] = [[0, ground(0, 0) + lift, 0], [0, 1, 0]]
+    const centreP: V3 = [0, ground(0, 0) + lift, 0]
+    const centreN: V3 = [0, 1, 0]
+    const inlayCirclePaint: Paint = { c: inlay, glow: 0.8, gloss: 0.3 }
+    const inlayMarkPaint: Paint = { c: inlay, glow: 0.55, gloss: 0.3 }
+    const rimPaint: Paint = { c: rim, gloss: 0.05 }
+    const stoneEvenPaint: Paint = { c: stone, gloss: 0.08 }
+    const stoneOddPaint: Paint = { c: mixc(stone, rim, 0.14), gloss: 0.08 }
     let inner: [V3, V3][] = []
     let from = 0
     for (let i = 0; i < radii.length; i++) {
-      const r = radii[i], mid = (from + r) / 2
-      const outer: [V3, V3][] = []
-      for (let k = 0; k < segs; k++) outer.push(point(r, k))
+      const r = radii[i], mid = (from + r) * 0.5
+      const outer: [V3, V3][] = new Array(segs)
+      for (let k = 0; k < segs; k++) outer[k] = point(r, k)
+      const isCircle = mid > circle && mid < circle + hair
+      const isMarksBand = !isCircle && mid > marks0 && mid < marks1
+      const isRim = !isCircle && !isMarksBand && mid > R - 0.55
+      const ringDefaultPaint = isCircle ? inlayCirclePaint : isRim ? rimPaint : (i % 2 === 0 ? stoneEvenPaint : stoneOddPaint)
       for (let k = 0; k < segs; k++) {
-        const k1 = (k + 1) % segs
-        let paint: Paint
-        if (mid > circle && mid < circle + hair) paint = { c: inlay, glow: 0.8, gloss: 0.3 }
-        else if (mid > marks[0] && mid < marks[1] && marked[k]) paint = { c: inlay, glow: 0.55, gloss: 0.3 }
-        else if (mid > R - 0.55) paint = { c: rim, gloss: 0.05 }
-        else paint = { c: mixc(stone, rim, i % 2 === 0 ? 0 : 0.14), gloss: 0.08 }
+        const k1 = k + 1 === segs ? 0 : k + 1
+        const paint = isMarksBand && marked[k] ? inlayMarkPaint : ringDefaultPaint
+        const ok = outer[k], ok1 = outer[k1]
         if (i === 0) {
-          this.vert(...centre, paint); this.vert(...outer[k1], paint); this.vert(...outer[k], paint)
+          this.vert(centreP, centreN, paint); this.vert(ok1[0], ok1[1], paint); this.vert(ok[0], ok[1], paint)
         } else {
-          this.vert(...inner[k], paint); this.vert(...outer[k1], paint); this.vert(...outer[k], paint)
-          this.vert(...inner[k], paint); this.vert(...inner[k1], paint); this.vert(...outer[k1], paint)
+          const ik = inner[k], ik1 = inner[k1]
+          this.vert(ik[0], ik[1], paint); this.vert(ok1[0], ok1[1], paint); this.vert(ok[0], ok[1], paint)
+          this.vert(ik[0], ik[1], paint); this.vert(ik1[0], ik1[1], paint); this.vert(ok1[0], ok1[1], paint)
         }
       }
       inner = outer
@@ -285,15 +362,15 @@ export class ShapeBuilder {
     for (let i = 0; i < frames.length - 1; i++) {
       const A = frames[i], B = frames[i + 1]
       if (A.o[1] < minY && B.o[1] < minY) continue
-      const chord = sub(B.o, A.o), length = Math.hypot(chord[0], chord[1], chord[2])
+      const chord = sub(B.o, A.o), length = Math.sqrt(chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2])
       if (length < 1e-6) continue
-      const y = unit(chord)
+      const y: V3 = [chord[0] / length, chord[1] / length, chord[2] / length]
       const um = mul(add(A.u, B.u), 0.5), vm = mul(add(A.v, B.v), 0.5)
       // The section's own axis, with any mitre or shear along the chord taken out.
       const across = sub(um, mul(y, dot(um, y)))
-      const wide = Math.hypot(across[0], across[1], across[2])
+      const wide = Math.sqrt(across[0] * across[0] + across[1] * across[1] + across[2] * across[2])
       if (wide < 1e-6) continue
-      const x = unit(across), z = cross(x, y)
+      const x: V3 = [across[0] / wide, across[1] / wide, across[2] / wide], z = cross(x, y)
       this.box(mul(add(A.o, B.o), 0.5), [Math.max(0.05, ha * wide), length / 2 + 0.04, Math.max(0.05, hb * Math.abs(dot(vm, z)))], [x, y, z])
     }
     return this
@@ -411,13 +488,20 @@ export interface Colours {
 
 export const DEEP = -7
 
+const RING6_COS = new Float64Array(6)
+const RING6_SIN = new Float64Array(6)
+for (let k = 0; k < 6; k++) {
+  const a = (k / 6) * Math.PI * 2
+  RING6_COS[k] = Math.cos(a)
+  RING6_SIN[k] = Math.sin(a)
+}
+
 /** Local Y depth guaranteed at least `extra` metres below the lowest terrain under a foot. */
 export function anchorY(ground: GroundFn, x: number, z: number, sampleRadius = 2.6, extra = 5): number {
   let low = Math.min(0, ground(x, z))
   if (sampleRadius > 0) {
     for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2
-      low = Math.min(low, ground(x + Math.cos(a) * sampleRadius, z + Math.sin(a) * sampleRadius))
+      low = Math.min(low, ground(x + RING6_COS[k] * sampleRadius, z + RING6_SIN[k] * sampleRadius))
     }
   }
   return Math.min(DEEP, low - extra)
@@ -428,8 +512,7 @@ export function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2
   let hi = ground(x, z)
   if (sampleRadius > 0) {
     for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2
-      hi = Math.max(hi, ground(x + Math.cos(a) * sampleRadius, z + Math.sin(a) * sampleRadius))
+      hi = Math.max(hi, ground(x + RING6_COS[k] * sampleRadius, z + RING6_SIN[k] * sampleRadius))
     }
   }
   return hi
@@ -890,8 +973,9 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
     for (let k = 0; k < corners; k++) {
       const p = ring[k], before = ring[(k - 1 + corners) % corners], after = ring[(k + 1) % corners]
       for (const q of [before, after]) {
-        const l = Math.hypot(q[0] - p[0], q[1] - p[1])
-        profile.push([p[0] + ((q[0] - p[0]) / l) * 0.11, p[1] + ((q[1] - p[1]) / l) * 0.11])
+        const dx = q[0] - p[0], dy = q[1] - p[1]
+        const invL = 0.11 / Math.sqrt(dx * dx + dy * dy)
+        profile.push([p[0] + dx * invL, p[1] + dy * invL])
       }
       seamGlow.push(d.f(0.4, 1))
     }
