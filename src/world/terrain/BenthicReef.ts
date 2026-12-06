@@ -110,17 +110,22 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
   const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
 
-  // The beds: the same sums as `bedCoord`, so they fall where the shapes have their ledges.
-  const bq: N = (opt.bedAt ?? at).mul(scale).toVar()
-  const b0: N = bq.y.mul(BED.rise).add(sin(bq.x.mul(BED.kx).add(BED.px)).mul(BED.ax)).add(sin(bq.z.mul(BED.kz).add(BED.pz)).mul(BED.az))
-    .add(sin(bq.x.sub(bq.z).mul(BED.kd).add(bq.y.mul(BED.ky))).mul(BED.ad)).toVar()
-  const b: N = b0.add(sin(b0.mul(BED.ku).add(BED.pu)).mul(BED.uneven)).toVar()
-  const bed: N = b.floor().toVar(), through: N = b.fract().toVar()
-  /** 0 on a parting, 0.5 in the middle of a bed. */
-  const edge: N = min(through, float(1).sub(through)).toVar()
-  // Beds thinner than a couple of pixels are one calm tone, not a moire.
-  const bedPixel: N = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
-  const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding).toVar()
+  const hasBedding = bedding > 0
+  let b: N = float(0), bed: N = float(0), through: N = float(0), edge: N = float(0.5), bedPixel: N = float(0), bedSeen: N = float(0)
+  if (hasBedding) {
+    // The beds: the same sums as `bedCoord`, so they fall where the shapes have their ledges.
+    const bq: N = (opt.bedAt ?? at).mul(scale).toVar()
+    const b0: N = bq.y.mul(BED.rise).add(sin(bq.x.mul(BED.kx).add(BED.px)).mul(BED.ax)).add(sin(bq.z.mul(BED.kz).add(BED.pz)).mul(BED.az))
+      .add(sin(bq.x.sub(bq.z).mul(BED.kd).add(bq.y.mul(BED.ky))).mul(BED.ad)).toVar()
+    b = b0.add(sin(b0.mul(BED.ku).add(BED.pu)).mul(BED.uneven)).toVar()
+    bed = b.floor().toVar()
+    through = b.fract().toVar()
+    /** 0 on a parting, 0.5 in the middle of a bed. */
+    edge = min(through, float(1).sub(through)).toVar()
+    // Beds thinner than a couple of pixels are one calm tone, not a moire.
+    bedPixel = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
+    bedSeen = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding).toVar()
+  }
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
   const broad: N = mx_noise_float(q.mul(0.21)).toVar()
@@ -153,7 +158,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const sand: N = fineNoise.w
   // Guard all 5 bedding sin() calls and parting smoothsteps behind bedSeen > 0.001 so distant
   // reef, cobble, arch, and cave pixels skip them (derivatives above run unconditionally).
-  const bedData: N = Fn(() => {
+  const bedData: N = hasBedding ? Fn(() => {
     const out = vec4(0.5, 0, 0, 0).toVar()
     const bs = bedSeen.toVar()
     If(bs.greaterThan(0.001), () => {
@@ -183,7 +188,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       out.assign(vec4(tone, cast, part, nose))
     })
     return out
-  })().toVar()
+  })().toVar() : vec4(0.5, 0, 0, 0)
   const tone: N = bedData.x
   const cast: N = bedData.y
   const parting: N = bedData.z
@@ -193,14 +198,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
   // Skip both sin() evaluations once laminae fall below a pixel (~10 m away).
   const lamWeight: N = bedSeen.mul(resolved(9))
-  const laminae: N = Fn(() => {
+  const laminae: N = hasBedding ? Fn(() => {
     const out = float(0).toVar()
     const w = lamWeight.toVar()
     If(w.greaterThan(0.001), () => {
       out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge)).mul(w))
     })
     return out
-  })().toVar()
+  })().toVar() : float(0)
   const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25))).toVar()
   const silt: N = siltShare > 0
     ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
@@ -217,6 +222,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const body: N = hue.mul(shade).toVar()
   const pale = vec3(1.5, 1.46, 1.3)
   const paint = (base: N): N => {
+    if (!(siltShare > 0)) return base.mul(body)
     const bCol = base.toVar()
     const lum = bCol.dot(vec3(0.3, 0.55, 0.15)).toVar()
     // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
@@ -384,14 +390,13 @@ export class BenthicReef implements System {
     const fineMottleW = vReefVert.x
     const colony = vReefVert.y
     const flare = vReefVert.z
-    const fineMottle = Fn(() => {
-      const out = float(0).toVar()
+    const makeMottle = () => Fn(() => {
+      const fine = float(0).toVar()
       const w = fineMottleW.toVar()
-      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
-      return out
-    })().toVar()
-    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fineMottle).add(1).toVar()
-    this.polypMaterial.colorNode = vec3(mottle)
+      If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
+      return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
+    })()
+    this.polypMaterial.colorNode = vec3(makeMottle())
 
     // Bare rock is weathered stone all over. An instanced mesh's local position is where the
     // instance put the vertex, so every boulder has its own grain, staining and silt; its beds
@@ -404,15 +409,15 @@ export class BenthicReef implements System {
     this.rockMaterial.normalNode = stone.normal()
     // A crystal's host rock and a chimney's crust are the same stone, by the share each vertex
     // says is bare (`Ring.gloss`); quartz and the open throat keep their polish.
-    // Skip mottle's two 3D Simplex noise calls on bare host rock (`bare >= 0.999`) while keeping
-    // `stone.gain` unconditional so stoneLook's screen derivatives stay in uniform control flow.
+    // Build mottle inside the bare < 0.999 branch so bare host rock truly skips both 3D Simplex noise calls,
+    // while keeping `stone.gain` unconditional so stoneLook's screen derivatives stay in uniform control flow.
     const bare = surf.y
     this.mineralMaterial.colorNode = Fn(() => {
       const b = bare.toVar()
       const gain = stone.gain.toVar()
       const out = vec3(gain).toVar()
       If(b.lessThan(0.999), () => {
-        out.assign(mix(vec3(mottle), gain, b))
+        out.assign(mix(vec3(makeMottle()), gain, b))
       })
       return out
     })()
@@ -437,7 +442,7 @@ export class BenthicReef implements System {
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
     // near the eye only; the fade is worked out a vertex at a time.
     const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
-    this.crystalMaterial.colorNode = vec3(mottle)
+    this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
       along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
