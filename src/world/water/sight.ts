@@ -86,17 +86,17 @@ export function groundSeenThroughWaterNode(): N {
   // them, while skipping sqrt/mat3/exp on dry-ground tyre marks above water (~99% of marks).
   return Fn(([ext, lvl, colLoss, isLava, under]: [N, N, N, N, N]) => {
     const out = float(1).toVar()
-    const below = lvl.sub(positionWorld.y).clamp(0, 1e3)
+    const below = lvl.sub(positionWorld.y).clamp(0, 1e3).toVar()
     If(under.lessThanEqual(0.001), () => {
       If(below.greaterThan(0.001), () => {
-        const d = positionWorld.sub(cameraPosition)
+        const d = positionWorld.sub(cameraPosition).toVar()
         const absY = d.y.abs().mul(inverseSqrt(max(d.dot(d), 1e-10)))
         const column = below.mul(float(1.3).add(float(1).sub(absY).mul(0.6)))
         out.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
       })
     }).Else(() => {
-      const distance = positionView.length()
-      const view = cameraWorldMatrix.transformDirection(positionView)
+      const distance = positionView.length().toVar()
+      const view = cameraWorldMatrix.transformDirection(positionView).toVar()
       const exits = view.y.greaterThan(0).and(isLava.lessThan(0.5))
       const waterPath = distance.toVar()
       // Skip surface-exit division on downward underwater sight lines (nearly all ground marks).
@@ -104,8 +104,8 @@ export function groundSeenThroughWaterNode(): N {
         const toSurface = lvl.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
         waterPath.assign(distance.min(toSurface))
       })
-      const kept = exp(waterPath.mul(ext).negate())
-      const within = kept.mul(smoothstep(0, 0.1, kept))
+      const kept = exp(waterPath.mul(ext).negate()).toVar()
+      const within = kept.mul(smoothstep(0, 0.1, kept)).toVar()
       If(under.greaterThanEqual(0.999), () => {
         out.assign(within)
       }).Else(() => {

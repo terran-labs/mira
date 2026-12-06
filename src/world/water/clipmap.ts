@@ -111,12 +111,12 @@ export function clipmapNodes() {
   const invHalf = clip.y
   const g = positionGeometry.xz
   const edge = g.x.abs().max(g.y.abs()).mul(invHalf)
-  const morph = smoothstep(0.75, 0.97, edge)
+  const morph = smoothstep(0.75, 0.97, edge).toVar()
   // Odd indices slide toward the even neighbour below (fract(g/2) is 0.5 for odd, 0 for even).
   const grid = g.sub(fract(g.mul(0.5)).mul(2).mul(morph))
-  const local = grid.mul(cell)
-  const world = vec2(clip.z, clip.w).add(local)
-  const fadeCell = cell.mul(float(1).add(morph))
+  const local = grid.mul(cell).toVar()
+  const world = vec2(clip.z, clip.w).add(local).toVar()
+  const fadeCell = cell.mul(float(1).add(morph)).toVar()
   return { cell, local, world, fadeCell, morph }
 }
 

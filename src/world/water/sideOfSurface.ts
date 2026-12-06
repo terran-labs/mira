@@ -134,7 +134,7 @@ export function beyondSurfaceNode(world: N, level?: N): N {
   const compute = Fn(([pos]: [N]) => {
     const out = float(0).toVar()
     withLiveSurface(pos, level, (surf) => {
-      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf)))
+      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf))).toVar()
       out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
     })
     return out
@@ -153,7 +153,7 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => voi
   const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
   If(active.greaterThan(0.5), () => {
-    const baseLevel = level !== undefined ? select(managed, waterSplitLevelNode, level) : waterSplitLevelNode
+    const baseLevel = (level !== undefined ? select(managed, waterSplitLevelNode, level) : waterSplitLevelNode).toVar()
     const waveOffset = float(0).toVar()
     const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
     // Skip the 10-sine swell evaluation whenever pos.y is strictly outside max swell + soft band:

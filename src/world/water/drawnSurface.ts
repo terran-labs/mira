@@ -442,11 +442,11 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
 function sampleGrid(gx: N, gz: N): N {
   const cx = gx.clamp(0, PATCH_N - 1)
   const cz = gz.clamp(0, PATCH_N - 1)
-  const idx = cz.mul(PATCH_N).add(cx)
-  const slotF = floor(idx.add(0.5).mul(0.25))
+  const idx = cz.mul(PATCH_N).add(cx).toVar()
+  const slotF = floor(idx.add(0.5).mul(0.25)).toVar()
   const slot = slotF.toInt()
-  const lane = idx.sub(slotF.mul(4))
-  const v = gridPacked.element(slot) as N
+  const lane = idx.sub(slotF.mul(4)).toVar()
+  const v = (gridPacked.element(slot) as N).toVar()
   return select(lane.lessThan(1.5), select(lane.lessThan(0.5), v.x, v.y), select(lane.lessThan(2.5), v.z, v.w))
 }
 
@@ -487,24 +487,24 @@ export function cellTriangleWeights(ix: number, iz: number, u: number, v: number
  * from the CPU-baked 9x9 vertex patch (zero trig/noise per fragment).
  */
 export function drawnSeaHeight(xz: N): N {
-  const g = xz.mul(invBaseCell)
-  const i: N = floor(g)
-  const f: N = g.sub(i)
+  const g = xz.mul(invBaseCell).toVar()
+  const i: N = floor(g).toVar()
+  const f: N = g.sub(i).toVar()
   const u = f.x, v = f.y
-  const rel = i.sub(gridOrigin)
+  const rel = i.sub(gridOrigin).toVar()
   // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
-  const paritySum = i.x.add(i.y)
-  const odd = paritySum.sub(floor(paritySum.mul(0.5)).mul(2)).abs().greaterThan(0.5)
-  const oddLower = u.add(v).lessThan(1)
-  const evenUpper = v.greaterThan(u)
-  const off0 = select(odd, select(oddLower, vec2(0, 0), vec2(1, 1)), select(evenUpper, vec2(0, 1), vec2(1, 0)))
-  const off1 = select(odd, vec2(1, 0), vec2(0, 0))
-  const off2 = select(odd, vec2(0, 1), vec2(1, 1))
+  const paritySum = i.x.add(i.y).toVar()
+  const odd = paritySum.sub(floor(paritySum.mul(0.5)).mul(2)).abs().greaterThan(0.5).toVar()
+  const oddLower = u.add(v).lessThan(1).toVar()
+  const evenUpper = v.greaterThan(u).toVar()
+  const off0 = select(odd, select(oddLower, vec2(0, 0), vec2(1, 1)), select(evenUpper, vec2(0, 1), vec2(1, 0))).toVar()
+  const off1 = select(odd, vec2(1, 0), vec2(0, 0)).toVar()
+  const off2 = select(odd, vec2(0, 1), vec2(1, 1)).toVar()
   const h0 = sampleGrid(rel.x.add(off0.x), rel.y.add(off0.y))
   const h1 = sampleGrid(rel.x.add(off1.x), rel.y.add(off1.y))
   const h2 = sampleGrid(rel.x.add(off2.x), rel.y.add(off2.y))
-  const w0 = select(odd, abs(float(1).sub(u).sub(v)), abs(u.sub(v)))
-  const w1 = select(odd, select(oddLower, u, float(1).sub(v)), select(evenUpper, float(1).sub(v), float(1).sub(u)))
+  const w0 = select(odd, abs(float(1).sub(u).sub(v)), abs(u.sub(v))).toVar()
+  const w1 = select(odd, select(oddLower, u, float(1).sub(v)), select(evenUpper, float(1).sub(v), float(1).sub(u))).toVar()
   const w2 = float(1).sub(w0).sub(w1)
   return h0.mul(w0).add(h1.mul(w1)).add(h2.mul(w2))
 }
@@ -579,7 +579,7 @@ export function lensSurfacePx(): N {
   return Fn(() => {
     const px = float(FAR_PX).toVar()
     If(lensNearSea.greaterThan(0.5), () => {
-      const p = nearPlanePoint()
+      const p = nearPlanePoint().toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
         px.assign(heightAbove(p).div(nearPixelHeight(1).max(1e-9)))
       })
@@ -596,9 +596,9 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
   return Fn(() => {
     const px = float(FAR_PX).toVar()
     If(postNear.greaterThan(0.5), () => {
-      const v = getViewPosition(at, float(0.5), projInv)
+      const v = getViewPosition(at, float(0.5), projInv).toVar()
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
-      const p = camWorld.mul(vec4(atNear, 1)).xyz
+      const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
         const pixel = postNearDistance.mul(2 / REFERENCE_HEIGHT).mul(projInv.element(1).element(1).abs()).max(1e-9)
         px.assign(heightAbove(p).div(pixel))
@@ -621,8 +621,8 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
  */
 export const FILM_UNDER = 2.5
 export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
-  const invW = float(1).div(width.max(1e-3))
-  const over = px.sub(FEATHER_PX).mul(invW)
+  const invW = float(1).div(width.max(1e-3)).toVar()
+  const over = px.sub(FEATHER_PX).mul(invW).toVar()
   const up = float(1).sub(smoothstep(0, 1, over))
   const down = float(1).sub(smoothstep(0, FILM_UNDER, px.negate().mul(invW)))
   const shade = select(px.greaterThan(0), up, down)
@@ -653,7 +653,7 @@ export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lens
     const out = float(wholeLens).toVar()
     If(postNear.greaterThan(0.5), () => {
       // Any finite depth gives a point on the pixel's ray; scale it back to the near plane.
-      const v = getViewPosition(at, float(0.5), projInv)
+      const v = getViewPosition(at, float(0.5), projInv).toVar()
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz
       // nearPixelHeight from the scene camera: projInv[1][1] is tan(fov / 2).
