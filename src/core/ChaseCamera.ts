@@ -146,15 +146,23 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   const viewHeight = terrain.viewHeightAt
   // `from` skips the start of the arm: on a road cut into a hillside the ground beside the
   // car is above the arm's first metre, and that is the car's own ground, not an obstacle.
-  for (let i = Math.max(1, Math.ceil(steps * from)); i <= steps; i++) {
+  let collided = false
+  let endSurface = -Infinity
+  const firstStep = Math.max(1, Math.ceil(steps * from))
+  for (let i = firstStep; i <= steps; i++) {
     const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
     const minY = y - clearance
     const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
-    if (ground > minY || (!skipLiquid && liquidHeightKnown(terrain, x, z, underwater) > minY)) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
+    if (ground > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
+    const liq = skipLiquid ? -Infinity : liquidHeightKnown(terrain, x, z, underwater)
+    if (liq > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
+    if (i === steps) endSurface = liq > ground ? liq : ground
   }
-  // Essential after collision shortening, teleports and interpolation.
-  const endGround = viewHeight ? viewHeight.call(terrain, result.x, result.z, result.y) : terrain.heightAt(result.x, result.z)
-  const endSurface = skipLiquid ? endGround : Math.max(endGround, liquidHeightKnown(terrain, result.x, result.z, underwater))
+  // Essential after collision shortening, teleports and interpolation; reuse final step sample when uncollided.
+  if (collided || firstStep > steps) {
+    const endGround = viewHeight ? viewHeight.call(terrain, result.x, result.z, result.y) : terrain.heightAt(result.x, result.z)
+    endSurface = skipLiquid ? endGround : Math.max(endGround, liquidHeightKnown(terrain, result.x, result.z, underwater))
+  }
   result.y = Math.max(result.y, endSurface + clearance)
   return result
 }
@@ -697,11 +705,21 @@ export class ChaseCamera implements System {
       const halfHeight = camera.near * Math.tan(camera.fov * (Math.PI / 360))
       const halfWidth = halfHeight * camera.aspect
       const margin = camera.near * 0.1
+      const cq = camera.quaternion, cp = camera.position
+      const x2 = cq.x + cq.x, y2 = cq.y + cq.y, z2 = cq.z + cq.z
+      const xx = cq.x * x2, xy = cq.x * y2, xz = cq.x * z2
+      const yy = cq.y * y2, yz = cq.y * z2, zz = cq.z * z2
+      const wx = cq.w * x2, wy = cq.w * y2, wz = cq.w * z2
+      const rxX = (1 - (yy + zz)) * halfWidth, rxY = (xy + wz) * halfWidth, rxZ = (xz - wy) * halfWidth
+      const ryX = (xy - wz) * halfHeight, ryY = (1 - (xx + zz)) * halfHeight, ryZ = (yz + wx) * halfHeight
+      const nearX = cp.x - (xz + wy) * camera.near, nearY = cp.y - (yz - wx) * camera.near, nearZ = cp.z - (1 - (xx + yy)) * camera.near
       let correction = 0
       for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
-        const corner = this.direction.set(sx * halfWidth, sy * halfHeight, -camera.near)
-          .applyQuaternion(camera.quaternion).add(camera.position)
-        correction = Math.max(correction, surfaceHeight(this.terrain, corner.x, corner.z) + margin - corner.y)
+        const cx = nearX + rxX * sx + ryX * sy
+        const cy = nearY + rxY * sx + ryY * sy
+        const cz = nearZ + rxZ * sx + ryZ * sy
+        const c = surfaceHeight(this.terrain, cx, cz) + margin - cy
+        if (c > correction) correction = c
       }
       camera.position.y += correction
     }
