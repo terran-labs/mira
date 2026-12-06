@@ -93,6 +93,8 @@ export class Tank extends Vehicle {
   private level:0|1|2=0
   private castsShadows=true
   private cg=NaN
+  private lastClimbLimit=NaN
+  private lastCosClimbLimit=-2
   private bellyUp=false
   groundedTracks=0
   constructor(game:Game,terrain:Terrain,position:THREE.Vector3,heading=0){
@@ -181,7 +183,8 @@ export class Tank extends Vehicle {
     const up=UP.set(r01,r11,r21)
     const right=RIGHT.set(r00,r10,r20)
     const down=DOWN.set(-r01,-r11,-r21)
-    const velocity=VELOCITY.copy(this.stepPreReady ? this.liquidState.preV : this.body.linvel()),speed=velocity.length()
+    const velocity=VELOCITY.copy(this.stepPreReady ? this.liquidState.preV : this.body.linvel())
+    const speedSq=velocity.lengthSq(),speed=speedSq>0?Math.sqrt(speedSq):0
     const parked=this.input.brakes&&speed<3
     // TankMe.js 7-19: stationary braking differs from the ordinary .01 drag and 2 angular drag.
     const rawW=this.stepPreReady ? this.liquidState.preW : this.body.angvel()
@@ -194,7 +197,11 @@ export class Tank extends Vehicle {
     const vxF=f(velocity.x),vyF=f(velocity.y),vzF=f(velocity.z)
     const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
     const climbLimit=tankClimb.value,invClimbFade=1/CLIMB_FADE,rad2deg=180/Math.PI
-    const cosClimbLimit=climbLimit>=90?-2:Math.cos(climbLimit*(Math.PI/180))
+    if(climbLimit!==this.lastClimbLimit){
+      this.lastClimbLimit=climbLimit
+      this.lastCosClimbLimit=climbLimit>=90?-2:Math.cos(climbLimit*(Math.PI/180))
+    }
+    const cosClimbLimit=this.lastCosClimbLimit
     const liftDown=Math.min(1,dt*6),liftUp=Math.min(1,dt*25),rockBlend=Math.min(1,dt*12)
     const power=tankPower.value,maxSpeed=tankSpeed.value,invMaxSpeed=1/maxSpeed,gripHeight=tankGrip.value
     const mx=0.8*dt,motorDecay=1/(1+mx+.48*mx*mx+.235*mx*mx*mx)
