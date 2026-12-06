@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { submergedThrusters } from '../../src/vehicles/thrusterOutlets'
 import { initPhysics } from '../../src/core/physics'
 import { Jet, jetHoverHold, jetNeutralThrottle } from '../../src/vehicles/Jet'
 import { harness } from './harness'
@@ -78,6 +79,39 @@ describe('human neutral flight throttle',()=>{
    jetNeutralThrottle.value=0;h.step(h.v);expect(h.v.input.z).toBe(0)
   }finally{jetNeutralThrottle.value=original;h.close()}
  })
+})
+
+describe('submerged hover belly pads', () => {
+  it('sheds bubbles only from pads steering, righting or changing depth', () => {
+    const h = harness()
+    Object.assign(h.terrain, { liquidKindAt: () => 'water', liquidHeightAt: () => 50 })
+    const jet = new Jet(h.game, h.terrain, new Vector3(0, 20, 0))
+    try {
+      const emitters = (pitch = 0, roll = 0, yaw = 0, lift = 0) => {
+        Object.assign(jet.input, { y: pitch, x: roll, w: yaw, z: lift })
+        for (let i = 0; i < 60; i++) jet.update(1 / 60, 1)
+        const pads: string[] = []
+        for (const source of submergedThrusters) source.forEachOutlet((x, _y, z, _dx, dy) => {
+          if (dy < -.5) pads.push(z < 0 ? 'nose' : x > 0 ? 'right' : 'left')
+        })
+        return pads
+      }
+      expect(emitters()).toEqual([])
+      expect(emitters(-1)).toEqual(['nose'])
+      expect(emitters(1)).toEqual(['right', 'left'])
+      expect(emitters(0, 1)).toEqual(['left'])
+      expect(emitters(0, 0, -1)).toEqual(['right'])
+      for (const lift of [1, -1]) expect(emitters(0, 0, 0, lift)).toEqual(['nose', 'right', 'left'])
+      expect(emitters()).toEqual([])
+      const rollAxis = new Vector3(0, 0, 1)
+      jet.body.setRotation(new Quaternion().setFromAxisAngle(rollAxis, 1e-6), true)
+      jet.postPhysics(1 / 60)
+      expect(emitters()).toEqual([])
+      jet.body.setRotation(new Quaternion().setFromAxisAngle(rollAxis, .25), true)
+      jet.postPhysics(1 / 60)
+      expect(emitters()).toEqual(['left'])
+    } finally { jet.dispose(); h.world.free() }
+  })
 })
 
 describe('throttle latch by double tap', ()=>{

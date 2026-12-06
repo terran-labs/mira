@@ -264,7 +264,7 @@ export class Jet extends Vehicle {
    */
   private readonly controls = new THREE.Vector3()
   private readonly controlTarget = new THREE.Vector3()
-  private readonly washScratch = { pitch: 0, rollYaw: 0, lift: 0 }
+  private readonly washScratch = { pitch: 0, rollYaw: 0, lift: 0, submerged: false }
   /**
    * How far the tail ring is folded away, 0 flight to 1 stowed (jet.tailFold, TailFold.ts). Not
    * a number until the first frame, which starts it at its goal. A look only: no force,
@@ -278,16 +278,15 @@ export class Jet extends Vehicle {
    * Ease the tail ring toward where the mode, speed, gear and liquid put it (tailFoldState.ts).
    * From the input and the body, which every copy of a jet has, so remote and bot jets fold too.
    */
-  private stepTail(dt: number): number {
+  private stepTail(dt: number, submerged: boolean): number {
     if (!this.model.foldable) return 0
     const t = this.tailQuery
     t.hover = this.hoverMode; t.zorbed = this.zorbed; t.stall = jetStall.value; t.gearDown = this.gearAmount > .5
-    if (t.hover || t.zorbed) { t.speed = 0; t.submerged = false }
-    else {
-      const p = this.body.translation(), v = this.body.linvel()
+    t.submerged = submerged
+    if (t.gearDown && !submerged && !t.hover && !t.zorbed) {
+      const v = this.body.linvel()
       t.speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-      t.submerged = !!this.terrain.liquidKindAt?.(p.x, p.z) && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y
-    }
+    } else t.speed = 0
     t.stowed = tailFoldWanted(t)
     return this.tailFold = stepTailFold(this.tailFold, t.stowed, dt)
   }
@@ -690,24 +689,40 @@ export class Jet extends Vehicle {
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     if(!this.controls.equals(this.controlTarget))this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
     const hoverOpen=this.hoverMode&&!this.zorbed
-    const posNow=hoverOpen?this.body.translation():null
-    const groundY=posNow?this.terrain.heightAt(posNow.x,posNow.z):0
-    const grounded=this.wheelsGrounded>0||(!!posNow&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
+    const posNow=hoverOpen || this.model.foldable ? this.body.translation() : null
+    const groundY=hoverOpen && posNow ? this.terrain.heightAt(posNow.x,posNow.z) : 0
+    const grounded=this.wheelsGrounded>0||(hoverOpen&&!!posNow&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
     const wash=this.washScratch
     if(still){wash.pitch=0;wash.rollYaw=0;wash.lift=0}
     else{wash.pitch=clamp(this.smoothed.y,-1,1);wash.rollYaw=clamp(this.smoothed.x+.5*this.smoothed.w,-1,1);wash.lift=clamp(this.smoothed.z,0,1)}
     const burst = this.catchRemaining / jetCatchDuration.value
     let load = 0
-    if (posNow && !still && (!grounded || wash.lift > .01 || burst > 0)) {
-      const liqY = !this.terrain.liquidKindAt || this.terrain.liquidKindAt(posNow.x, posNow.z) ? (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) : -Infinity
-      const clearance = posNow.y - Math.max(groundY, liqY)
-      load = jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance * (1 / 6), 0, 1) + 1.5 * burst)
+    wash.submerged = false
+    let underLiquid = false
+    if (posNow) {
+      const kind = this.terrain.liquidKindAt?.(posNow.x, posNow.z)
+      const surface = kind || !this.terrain.liquidKindAt ? this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity : -Infinity
+      underLiquid = !!kind && posNow.y < surface
+      wash.submerged = underLiquid && kind === 'water'
+      if (hoverOpen && !still && wash.submerged) {
+        // In body axes, up crossed with world up gives the pitch and roll of the righting torque.
+        const localUp = this.vBuf1.copy(WORLD_UP).applyQuaternion(this.qBuf.copy(this.object.quaternion).conjugate())
+        // A nearly level simulated body can jitter by a fraction of a degree at rest.
+        if (localUp.y > 1 - 1e-6) localUp.set(0, 1, 0)
+        wash.pitch = clamp(i.y - localUp.z, -1, 1)
+        wash.rollYaw = clamp(i.x + .5 * i.w + localUp.x, -1, 1)
+        wash.lift = Math.min(1, Math.abs(i.z))
+        load = jetRepulsors.value * Math.max(Math.abs(wash.pitch), Math.abs(wash.rollYaw), wash.lift)
+      } else if (hoverOpen && !still && (!grounded || wash.lift > .01 || burst > 0)) {
+        const clearance = posNow.y - Math.max(groundY, surface)
+        load = jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance * (1 / 6), 0, 1) + 1.5 * burst)
+      }
     }
     this.object.userData.repulsorLoad = load
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
     // Hidden non-local bots skip purely-visual model/plume/water-outlet updates while keeping audio repulsorLoad current.
     if (!this.object.visible && !this.isLocal) return
-    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt))
+    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt, underLiquid))
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).

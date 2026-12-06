@@ -11,7 +11,7 @@ import { jetTailFold, jetTailFoldTime } from '../../../shared/previewParams'
 export { jetTailFold, jetTailFoldTime }
 
 /**
- * In flight mode the ring stows for slow manoeuvring on the gear or under a liquid: below this
+ * In flight mode above the surface the ring stows for slow manoeuvring on the gear: below this
  * share of the stall speed it folds, and it stays folded until the jet is past the higher share,
  * so a jet working round either speed does not flap its tail.
  */
@@ -36,15 +36,13 @@ export interface TailFoldQuery {
 }
 
 /**
- * Whether the tail ring should be stowed. Hover mode is always stowed, so the ring is the sign
- * of the mode: gone, the jet hovers; out, it flies. In flight mode it is out, except while the
- * jet is slow on its gear or slow under a liquid (a landing roll, a taxi, nosing along a
- * seabed), and it comes out again as the jet picks up speed.
+ * The ring stays stowed in hover, in a zorb and under the surface at any speed.
+ * In air it folds for a slow landing roll or taxi and opens as the jet accelerates.
  */
 export function tailFoldWanted(q: TailFoldQuery): boolean {
   if (Number(jetTailFold.value) <= 0) return false
-  if (q.hover || q.zorbed) return true
-  if (!(q.gearDown || q.submerged)) return false
+  if (q.hover || q.zorbed || q.submerged) return true
+  if (!q.gearDown) return false
   return q.speed < q.stall * (q.stowed ? TAIL_UNFOLD_SPEED : TAIL_STOW_SPEED)
 }
 
