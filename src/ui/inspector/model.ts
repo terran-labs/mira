@@ -46,8 +46,11 @@ export function storedValue(def: Pick<PropertyDef, 'display'>, shown: number): n
  */
 export function shownDef<T extends PropertyDef>(def: T): T {
   if (!def.display || typeof def.default !== 'number') return def
-  const ends = [def.min, def.max].map(v => v === undefined ? undefined : shownValue(def, v))
-  const lo = ends.every(v => v !== undefined) ? Math.min(ends[0]!, ends[1]!) : ends[0], hi = ends.every(v => v !== undefined) ? Math.max(ends[0]!, ends[1]!) : ends[1]
+  const sMin = def.min === undefined ? undefined : shownValue(def, def.min)
+  const sMax = def.max === undefined ? undefined : shownValue(def, def.max)
+  const both = sMin !== undefined && sMax !== undefined
+  const lo = both ? Math.min(sMin, sMax) : sMin
+  const hi = both ? Math.max(sMin, sMax) : sMax
   const step = def.display.step ?? (def.step === undefined ? undefined : Math.abs(def.step * def.display.scale))
   return { ...def, default: shownValue(def, def.default), min: lo, max: hi, step, display: undefined }
 }
@@ -130,6 +133,23 @@ export const SECTIONS: readonly SectionSpec[] = [
  * row; until it does, the count stays in World > Bots).
  */
 export const SHOWN_ELSEWHERE: readonly string[] = ['hud.diagnostics']
+const SHOWN_ELSEWHERE_SET = new Set(SHOWN_ELSEWHERE)
+
+const STATIC_BY_ID = new Map<string, readonly [number, number]>()
+const STATIC_BY_GROUP = new Map<string, readonly [number, number]>()
+const SECTION_GROUP_RANK = SECTIONS.map(spec => {
+  const m = new Map<string, number>()
+  for (let i = 0; i < spec.groups.length; i++) if (!m.has(spec.groups[i])) m.set(spec.groups[i], i)
+  return m
+})
+const WORLD_SECTION_IDX = SECTIONS.findIndex(s => s.id === 'world')
+const PERF_SECTION_IDX = SECTIONS.findIndex(s => s.id === 'performance')
+SECTIONS.forEach((spec, s) => spec.parts.forEach((part, p) => {
+  const loc = [s, p] as const
+  for (const id of part.leadIds ?? []) STATIC_BY_ID.set(id, loc)
+  for (const id of part.ids ?? []) STATIC_BY_ID.set(id, loc)
+  for (const group of part.groups ?? []) if (!STATIC_BY_GROUP.has(group)) STATIC_BY_GROUP.set(group, loc)
+}))
 
 /**
  * Settings that shape only the lobby (the galaxy, the Mira name, the opening and the lobby's
@@ -162,55 +182,65 @@ export interface SectionNode extends Omit<SectionSpec, 'parts'> { groups: readon
  */
 export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
   const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
-  const byId = new Map<string, [number, number]>(), byGroup = new Map<string, [number, number]>()
-  SECTIONS.forEach((spec, s) => spec.parts.forEach((part, p) => {
-    for (const id of part.leadIds ?? []) byId.set(id, [s, p])
-    for (const id of part.ids ?? []) byId.set(id, [s, p])
-    for (const group of part.groups ?? []) if (!byGroup.has(group)) byGroup.set(group, [s, p])
-  }))
-  for (const def of defs) {
-    if (isLobbyOnly(def) || SHOWN_ELSEWHERE.includes(def.id)) continue
+  const tankAvailable = isVehicleAvailable('tank')
+  for (let di = 0; di < defs.length; di++) {
+    const def = defs[di]
+    if (isLobbyOnly(def) || SHOWN_ELSEWHERE_SET.has(def.id)) continue
     // A hidden vehicle's handling is hidden with it (src/vehicles/available.ts).
-    if (def.group === 'Tank' && !isVehicleAvailable('tank')) continue
-    let at = byId.get(def.id) ?? byGroup.get(def.group)
-    if (!at) {
-      const s = sections.findIndex(section => section.id === (def.scope === 'world' ? 'world' : 'performance'))
-      let p = sections[s].parts.findIndex(part => part.title === def.group)
-      if (p < 0) { p = sections[s].parts.push({ title: def.group, open: false, aliases: '', flat: false, titles: {}, groups: [], count: 0 }) - 1 }
-      at = [s, p]
+    if (def.group === 'Tank' && !tankAvailable) continue
+    let at = STATIC_BY_ID.get(def.id) ?? STATIC_BY_GROUP.get(def.group)
+    let sIdx: number, pIdx: number
+    if (at) {
+      sIdx = at[0]; pIdx = at[1]
+    } else {
+      sIdx = def.scope === 'world' ? WORLD_SECTION_IDX : PERF_SECTION_IDX
+      const parts = sections[sIdx].parts
+      pIdx = -1
+      for (let i = 0; i < parts.length; i++) if (parts[i].title === def.group) { pIdx = i; break }
+      if (pIdx < 0) pIdx = parts.push({ title: def.group, open: false, aliases: '', flat: false, titles: {}, groups: [], count: 0 }) - 1
     }
-    const section = sections[at[0]], part = section.parts[at[1]]
-    let group = part.groups.find(g => g.name === def.group)
+    const section = sections[sIdx], part = section.parts[pIdx]
+    let group: GroupNode | undefined
+    for (let i = 0; i < part.groups.length; i++) if (part.groups[i].name === def.group) { group = part.groups[i]; break }
     if (!group) { group = { name: def.group, properties: [] }; part.groups.push(group) }
     group.properties.push(def); part.count++; section.count++
   }
-  for (const section of sections) {
+  for (let si = 0; si < sections.length; si++) {
+    const section = sections[si]
     // Lead-pinned groups first in leadIds order, then listed groups, then unlisted groups.
-    const spec = SECTIONS.find(s => s.id === section.id)
-    section.parts.forEach((part, pi) => {
+    const spec = SECTIONS[si]
+    const rankMap = SECTION_GROUP_RANK[si]
+    const fallbackRank = section.groups.length
+    for (let pi = 0; pi < section.parts.length; pi++) {
+      const part = section.parts[pi]
+      if (part.groups.length <= 1) continue
       const lead = spec?.parts[pi]?.leadIds
       const leadRank = (g: GroupNode) => {
         if (!lead?.length) return Infinity
         let best = Infinity
-        for (const prop of g.properties) {
-          const i = lead.indexOf(prop.id)
-          if (i >= 0 && i < best) best = i
+        for (let k = 0; k < g.properties.length; k++) {
+          const idx = lead.indexOf(g.properties[k].id)
+          if (idx >= 0 && idx < best) best = idx
         }
         return best
       }
       part.groups.sort((a, b) => {
         const la = leadRank(a), lb = leadRank(b)
         if (la !== lb) return la - lb
-        return rank(section.groups, a.name) - rank(section.groups, b.name)
+        return (rankMap.get(a.name) ?? fallbackRank) - (rankMap.get(b.name) ?? fallbackRank)
       })
-    })
+    }
     // Game's Me section holds the vehicle and name even with no registry rows in it.
     section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && part.title === 'Me')
-    section.tree = section.parts.flatMap(part => part.groups)
+    const tree: GroupNode[] = []
+    for (let pi = 0; pi < section.parts.length; pi++) {
+      const groups = section.parts[pi].groups
+      for (let gi = 0; gi < groups.length; gi++) tree.push(groups[gi])
+    }
+    section.tree = tree
   }
   return sections.filter(section => section.count > 0 || section.id === 'game')
 }
-const rank = (order: readonly string[], name: string) => { const i = order.indexOf(name); return i < 0 ? order.length : i }
 
 /** A number as a person would read it: no trailing noise, small values kept precise. */
 export function show(value: number | boolean, def?: Pick<PropertyDef, 'step'>): string {
@@ -236,10 +266,13 @@ export function limits(def: PropertyDef): string {
 }
 /** Where a value sits between its limits, 0 to 1, for the guard bar. Null without limits. */
 export function fraction(def: PropertyDef, value: number | boolean): number | null {
-  if (def.display && typeof value === 'number') return fraction(shownDef(def), shownValue(def, value))
   if (typeof value !== 'number' || def.min === undefined || def.max === undefined || def.max === def.min) return null
-  const lo = Math.min(def.min, def.max), hi = Math.max(def.min, def.max)
-  return Math.min(1, Math.max(0, (value - lo) / (hi - lo)))
+  const v = def.display ? shownValue(def, value) : value
+  const a = def.display ? shownValue(def, def.min) : def.min
+  const b = def.display ? shownValue(def, def.max) : def.max
+  if (a === b) return null
+  const lo = Math.min(a, b), hi = Math.max(a, b)
+  return Math.min(1, Math.max(0, (v - lo) / (hi - lo)))
 }
 
 // ---------------------------------------------------------------------------------------
