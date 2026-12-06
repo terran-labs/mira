@@ -96,10 +96,14 @@ export function wrapHour(hour: number): number {
   return h < 0 ? h + 24 : h
 }
 
+let _sunELastY = NaN
+let _sunELastVal = 0
 /** Preetham's sun intensity, including the earth shadow cutoff just below the horizon. */
 export function sunE(sunY: number): number {
+  if (sunY === _sunELastY) return _sunELastVal
   const zenithAngle = Math.acos(clamp(sunY, -1, 1))
-  return SUN_E_MAX * Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - zenithAngle) * INV_STEEPNESS))
+  _sunELastY = sunY
+  return (_sunELastVal = SUN_E_MAX * Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - zenithAngle) * INV_STEEPNESS)))
 }
 const SUN_E_NOON = sunE(1)
 const INV_SUN_E_NOON = 1 / SUN_E_NOON
@@ -128,11 +132,21 @@ export function betaM(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   return out
 }
 
-/** Optical air mass toward a direction (Preetham's approximation), clamped at the horizon. */
-export function opticalInverse(dirY: number): number {
+const _computeOpticalInverse = (dirY: number): number => {
   const c = clamp(dirY, 0, 1)
   const zenithAngle = Math.acos(c)
   return 1 / (c + 0.15 * Math.pow(93.885 - zenithAngle * INV_DEG, -1.253))
+}
+const OPTICAL_INV_HORIZON = _computeOpticalInverse(0.03)
+const OPTICAL_INV_MID = _computeOpticalInverse(0.35)
+const OPTICAL_INV_ZENITH = _computeOpticalInverse(1)
+
+/** Optical air mass toward a direction (Preetham's approximation), clamped at the horizon. */
+export function opticalInverse(dirY: number): number {
+  if (dirY === 0.03) return OPTICAL_INV_HORIZON
+  if (dirY === 1) return OPTICAL_INV_ZENITH
+  if (dirY === 0.35) return OPTICAL_INV_MID
+  return _computeOpticalInverse(dirY)
 }
 
 /**
@@ -181,7 +195,19 @@ export function twilightShape(dir: Vec3, sun: Vec3): number {
  */
 const _twDir: Vec3 = [0.9995, 0.03, 0]
 const _twSun: Vec3 = [0.99875, 0.05, 0]
+let _twR0 = NaN, _twR1 = NaN, _twR2 = NaN, _twRay = NaN, _twTurb = NaN, _twMie = NaN, _twG = NaN, _twAtm = NaN
+const _twCache: RGB = [0, 0, 0]
 export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  const rc = p.rayleighColor
+  const atm = atmosphereOpticalScale(p.atmosphere)
+  if (
+    rc[0] === _twR0 && rc[1] === _twR1 && rc[2] === _twR2 &&
+    p.rayleigh === _twRay && p.turbidity === _twTurb &&
+    p.mieCoefficient === _twMie && p.mieDirectionalG === _twG && atm === _twAtm
+  ) {
+    out[0] = _twCache[0]; out[1] = _twCache[1]; out[2] = _twCache[2]
+    return out
+  }
   skyRadianceBase(_twDir, _twSun, p, out)
   const scatter = nightTint(p, _scatter)
   const invRawLum = 1 / Math.max(luminance(out), BETA_EPSILON)
@@ -192,6 +218,9 @@ export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   }
   const invM = 1 / Math.max(out[0], out[1], out[2], BETA_EPSILON)
   out[0] *= invM; out[1] *= invM; out[2] *= invM
+  _twR0 = rc[0]; _twR1 = rc[1]; _twR2 = rc[2]
+  _twRay = p.rayleigh; _twTurb = p.turbidity; _twMie = p.mieCoefficient; _twG = p.mieDirectionalG; _twAtm = atm
+  _twCache[0] = out[0]; _twCache[1] = out[1]; _twCache[2] = out[2]
   return out
 }
 /** Twilight's share of warm orange, the air's scattering colour and the raw horizon. */
@@ -323,24 +352,31 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
   const inv = opticalInverse(dir[1])
   const sR = RAYLEIGH_ZENITH_LENGTH * inv
   const sM = MIE_ZENITH_LENGTH * inv
-  const cosTheta = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
-  const c = cosTheta * 0.5 + 0.5
-  const rPhase = THREE_OVER_SIXTEENPI * (1 + c * c)
-  const g = clamp(p.mieDirectionalG, 0, 0.9999)
-  const g2 = g * g
-  const mDen = Math.max(1e-6, 1 - 2 * g * Math.min(cosTheta, mieCapCos) + g2)
-  const mPhase = ONE_OVER_FOURPI * (1 - g2) / (mDen * Math.sqrt(mDen))
-  const hb = Math.max(0, 1 - sun[1])
-  const hb2 = hb * hb
-  const horizonBlend = clamp(hb2 * hb2 * hb, 0, 1)
-  for (let i = 0; i < 3; i++) {
-    const fex = Math.exp(-(bR[i] * sR + bM[i] * sM))
-    const ratio = (bR[i] * rPhase + bM[i] * mPhase) / Math.max(bR[i] + bM[i], BETA_EPSILON)
-    const linBase = Math.max(0, E * ratio * (1 - fex))
-    let lin = linBase * Math.sqrt(linBase)
-    lin *= 1 + (Math.sqrt(E * ratio * fex) - 1) * horizonBlend
-    const l0 = 0.1 * fex
-    out[i] = (lin + l0) * SKY_SCALE + SKY_FLOOR[i]
+  if (E <= 0) {
+    for (let i = 0; i < 3; i++) {
+      const fex = Math.exp(-(bR[i] * sR + bM[i] * sM))
+      out[i] = 0.1 * fex * SKY_SCALE + SKY_FLOOR[i]
+    }
+  } else {
+    const cosTheta = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
+    const c = cosTheta * 0.5 + 0.5
+    const rPhase = THREE_OVER_SIXTEENPI * (1 + c * c)
+    const g = clamp(p.mieDirectionalG, 0, 0.9999)
+    const g2 = g * g
+    const mDen = Math.max(1e-6, 1 - 2 * g * Math.min(cosTheta, mieCapCos) + g2)
+    const mPhase = ONE_OVER_FOURPI * (1 - g2) / (mDen * Math.sqrt(mDen))
+    const hb = Math.max(0, 1 - sun[1])
+    const hb2 = hb * hb
+    const horizonBlend = clamp(hb2 * hb2 * hb, 0, 1)
+    for (let i = 0; i < 3; i++) {
+      const fex = Math.exp(-(bR[i] * sR + bM[i] * sM))
+      const ratio = (bR[i] * rPhase + bM[i] * mPhase) / Math.max(bR[i] + bM[i], BETA_EPSILON)
+      const linBase = Math.max(0, E * ratio * (1 - fex))
+      let lin = linBase * Math.sqrt(linBase)
+      lin *= 1 + (Math.sqrt(E * ratio * fex) - 1) * horizonBlend
+      const l0 = 0.1 * fex
+      out[i] = (lin + l0) * SKY_SCALE + SKY_FLOOR[i]
+    }
   }
   const w = lowSunGrade(sun[1])
   return w > 0 ? gradeGlow(out, w, glowTint(p, _glow)) : out
