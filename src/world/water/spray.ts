@@ -337,7 +337,14 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const kindLenSqRaw = S.xy.dot(S.xy).toVar()
   const ringRaw = kindLenSqRaw.lessThan(.25).toVar()
   const q = uv().mul(2).sub(1).toVar(), t = uv().y
-  const sides = normalize(mix(S.xy, S.zw, t).add(1e-5)).toVar()
+  // Rings, collars, and ripplets ignore strip side vectors: skip vertex mix+normalize for them.
+  const sides = Fn(() => {
+    const out = vec2(1, 0).toVar()
+    If(ringRaw.not(), () => {
+      out.assign(normalize(mix(S.xy, S.zw, t).add(1e-5)))
+    })
+    return out
+  })().toVar()
   const vSides = sides.toVarying('vFoamSides')
   const strip = mix(A.xyz, B.xyz, t).add(vec3(sides.x, 0, sides.y).mul(mix(A.w, B.w, t).mul(q.x)))
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
@@ -355,54 +362,74 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
     const out = vec3(0, 1, 0.5).toVar()
     If(fade.greaterThan(0.001), () => {
       If(ring, () => {
-        // Rings: skip all 3 FBM calls on the 21.5% transparent outer quad corners (qLen >= 1).
+        // Rings: skip all 3 FBM calls on the 21.5% transparent outer quad corners (qLen >= 1),
+        // and evaluate flecks/lace lazily only on pixels where the subtype's mask is non-zero.
         const qLenSq = q.lengthSq().toVar()
         If(qLenSq.lessThan(1), () => {
           const qLen = qLenSq.sqrt().toVar()
-          const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5).toVar()
           const around = mx_fractal_noise_float(vec3(q.x.mul(2.2), q.y.mul(2.2), A.x.add(A.z).mul(.13)), octaves, 2, .5).mul(.5).add(.5).toVar()
-          const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
+          const lace = float(0.5).toVar()
           const opacity = float(0).toVar()
           const lift = float(1).toVar()
           const rr = qLen.add(around.sub(.5).mul(.12)).toVar()
           If(collar, () => {
             // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
-            const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
-            const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
-            const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
-            opacity.assign(boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72))
+            const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
+            const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18)))).toVar()
+            If(boilEdge.greaterThan(0.001), () => {
+              lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
+              const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
+              const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
+              opacity.assign(boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72))
+            })
           }).ElseIf(ripplet, () => {
             const patchBase = float(1).sub(smoothstep(0, .95, rr)).toVar()
-            opacity.assign(patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6))
+            If(patchBase.greaterThan(0.001), () => {
+              const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5)
+              lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
+              opacity.assign(patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6))
+            })
           }).Else(() => {
             const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6)).toVar()
             const centreR = float(.8)
-            const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs()))
+            const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs())).toVar()
             const outerEdge = centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).toVar()
             const outerGone = smoothstep(outerEdge, outerEdge.add(.12), rr)
-            const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
-            const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55)).toVar()
+            const bandMask = band.mul(float(1).sub(outerGone)).toVar()
+            const ringFoam = float(0).toVar()
+            // Skip flecks FBM on the empty inner hole and outside the ring annulus (~65% of circle).
+            If(bandMask.greaterThan(0.001), () => {
+              const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
+              const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
+              ringFoam.assign(bandMask.mul(arcs).mul(flecks.mul(.6).add(.55)))
+            })
             const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
             opacity.assign(ringFoam.add(inside))
             lift.assign(ringFoam.mul(.12).add(1))
+            // Lace only tints visible pixels; skip its 3D FBM wherever the ring is transparent.
+            If(opacity.greaterThan(0.001), () => {
+              lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
+            })
           })
           const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, qLen))).mul(fade)
           out.assign(vec3(ringAlpha.clamp(0, 1), lift, lace))
         })
       }).Else(() => {
-        const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5).toVar()
         // Along the strip in metres, across it in its own proportions: patches spread as it widens.
         const along = dot(positionWorld.xz, vec2(vSides.y, vSides.x.negate()))
         const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5).toVar()
         // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
         const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
-        const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs())))
-        // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
-        const open = age.mul(.85).add(.08).toVar()
-        const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
-        const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
-        const stripAlpha = profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade)
-        out.assign(vec3(stripAlpha.clamp(0, 1), float(1), lace))
+        const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs()))).toVar()
+        If(profile.greaterThan(0.001), () => {
+          const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5).toVar()
+          // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
+          const open = age.mul(.85).add(.08).toVar()
+          const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
+          const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
+          const stripAlpha = profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade)
+          out.assign(vec3(stripAlpha.clamp(0, 1), float(1), lace))
+        })
       })
     })
     return out
