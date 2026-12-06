@@ -12,25 +12,28 @@ type PlaySite = { site: Site; ramp: false } | { site: ArchitecturePlacement; ram
 type Tell = (bot: BotBrain, words: string) => void
 type Control = Extract<BrainDirective, { kind: 'control' }>
 
+function distSqToSegment(px: number, pz: number, ax: number, az: number, sx: number, sz: number): number {
+  const x = px - ax, z = pz - az
+  const square = sx * sx + sz * sz
+  const t = square ? Math.max(0, Math.min(1, (x * sx + z * sz) / square)) : 0
+  const rx = x - t * sx, rz = z - t * sz
+  return rx * rx + rz * rz
+}
+
 /** Closest horizontal distance between the braking path and the driver's projected path. */
-function pathsWithin(stop: Point, from: Point, to: Point, clearance: number): boolean {
-  const cross = (a: Point, b: Point) => a.x * b.z - a.z * b.x
-  const drive = { x: to.x - from.x, z: to.z - from.z }
-  const divisor = cross(stop, drive)
+function pathsWithin(stopX: number, stopZ: number, fromX: number, fromZ: number, toX: number, toZ: number, clearance: number): boolean {
+  const driveX = toX - fromX, driveZ = toZ - fromZ
+  const divisor = stopX * driveZ - stopZ * driveX
   if (divisor) {
-    const botAt = cross(from, drive) / divisor
-    const driverAt = cross(from, stop) / divisor
+    const botAt = (fromX * driveZ - fromZ * driveX) / divisor
+    const driverAt = (fromX * stopZ - fromZ * stopX) / divisor
     if (botAt >= 0 && botAt <= 1 && driverAt >= 0 && driverAt <= 1) return true
   }
-  const distanceToPath = (p: Point, a: Point, step: Point) => {
-    const x = p.x - a.x, z = p.z - a.z
-    const square = step.x * step.x + step.z * step.z
-    const t = square ? Math.max(0, Math.min(1, (x * step.x + z * step.z) / square)) : 0
-    return Math.hypot(x - t * step.x, z - t * step.z)
-  }
-  const origin = { x: 0, z: 0 }
-  return distanceToPath(from, origin, stop) <= clearance || distanceToPath(to, origin, stop) <= clearance ||
-    distanceToPath(origin, from, drive) <= clearance || distanceToPath(stop, from, drive) <= clearance
+  const c2 = clearance * clearance
+  return distSqToSegment(fromX, fromZ, 0, 0, stopX, stopZ) <= c2 ||
+    distSqToSegment(toX, toZ, 0, 0, stopX, stopZ) <= c2 ||
+    distSqToSegment(0, 0, fromX, fromZ, driveX, driveZ) <= c2 ||
+    distSqToSegment(stopX, stopZ, fromX, fromZ, driveX, driveZ) <= c2
 }
 
 /** A nearby structure borrows only free ground bots. A rescue or a player's request can take
@@ -110,6 +113,7 @@ export class StructurePlay {
       const vehicle = brain.vehicle
       const pilot = createGroundPilot(vehicle)
       const side = pack.length === 1 ? 0 : (i ? 2.8 : -2.8) * site.scale
+      const stage = lanePoint(-stagingRun, side)
       let elapsed = 0, arc = 0, watching = 0
       let previous: number | undefined
       let airborneOverRamp = false
@@ -120,14 +124,16 @@ export class StructurePlay {
         if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || elapsed > 55 || !tuning.structureRange.value) return false
         const pos = vehicle.body.translation()
         const x = near(pos.x, site.x) - site.x, z = near(pos.z, site.z) - site.z
-        let target: Point, speed = tuning.monumentPace.value
+        let targetX: number, targetZ: number, speed = tuning.monumentPace.value
         if (ramp) {
           const along = x * site.dirX + z * site.dirZ
-          const stage = lanePoint(-stagingRun, side)
-          if (distance(pos, stage) < 4) ready.add(brain)
+          const sdx = near(pos.x, stage.x) - stage.x, sdz = near(pos.z, stage.z) - stage.z
+          if (sdx * sdx + sdz * sdz < 16) ready.add(brain)
           if (ready.size === pack.length) go = true
-          target = go ? lanePoint(along + 14, side) : stage
           if (go) {
+            const nextAlong = along + 14
+            targetX = site.x + site.dirX * nextAlong + site.dirZ * side
+            targetZ = site.z + site.dirZ * nextAlong - site.dirX * side
             speed = markedPace ?? tuning.rampPace.value
             if (along > 8 && vehicle.wheelsGrounded === 0) airborneOverRamp = true
             if (airborneOverRamp && vehicle.wheelsGrounded > 0 && along > 16 * site.scale) {
@@ -135,6 +141,9 @@ export class StructurePlay {
               return false
             }
             if (!airborneOverRamp && along > run) return false
+          } else {
+            targetX = stage.x
+            targetZ = stage.z
           }
         } else {
           const angle = Math.atan2(z, x)
@@ -146,32 +155,36 @@ export class StructurePlay {
           if (watching > tuning.monumentPause.value + 2) return false
           const look = angle + (admire ? 0 : 0.48)
           const r = admire ? site.radius - 1 : radius
-          target = { x: site.x + Math.cos(look) * r, z: site.z + Math.sin(look) * r }
+          targetX = site.x + Math.cos(look) * r
+          targetZ = site.z + Math.sin(look) * r
           if (admire) speed = watching < 2 ? 3 : 0
         }
-        const tx = near(target.x, pos.x), tz = near(target.z, pos.z)
-        const dx = tx - pos.x, dz = tz - pos.z, len = Math.hypot(dx, dz)
+        const tx = near(targetX, pos.x), tz = near(targetZ, pos.z)
+        const dx = tx - pos.x, dz = tz - pos.z, lenSq = dx * dx + dz * dz, len = Math.sqrt(lenSq)
         if (!Number.isFinite(len)) return false
         // Brake if a person enters the path, including the space needed to slow down.
         const vel = vehicle.body.linvel()
-        const travel = Math.hypot(vel.x, vel.z)
+        const travelSq = vel.x * vel.x + vel.z * vel.z
+        const travel = Math.sqrt(travelSq)
         const clearance = tuning.structureClearance.value
+        const clearanceSq = clearance * clearance
         const reactionTime = 0.5
         const deceleration = 6
         const reactionDistance = deceleration * reactionTime * reactionTime / 2
         const timeToStop = reactionTime + travel / deceleration
-        const stoppingDistance = travel * reactionTime + travel * travel / (2 * deceleration)
+        const stoppingDistance = travel * reactionTime + travelSq / (2 * deceleration)
         const stoppingTime = travel ? stoppingDistance / travel : 0
-        const stop = { x: stoppingTime * vel.x, z: stoppingTime * vel.z }
+        const stopX = stoppingTime * vel.x, stopZ = stoppingTime * vel.z
         // Allow one control step before the bot reaches its braking boundary.
         const margin = travel * dt
         let blocked = false
-        for (const human of this.people) {
+        for (let hi = 0; hi < this.people.length; hi++) {
+          const human = this.people[hi]
           if (!human.body.isValid()) { yielding.delete(human); reverseStarts.delete(human); continue }
           const h = human.body.translation()
           const hx = near(h.x, pos.x) - pos.x, hz = near(h.z, pos.z) - pos.z
-          const t = len ? Math.max(0, Math.min(len, (hx * dx + hz * dz) / len)) / len : 0
-          const course = travel ? Math.max(0, Math.min(stoppingTime, (hx * vel.x + hz * vel.z) / (travel * travel))) : 0
+          const t = lenSq ? Math.max(0, Math.min(1, (hx * dx + hz * dz) / lenSq)) : 0
+          const course = travelSq ? Math.max(0, Math.min(stoppingTime, (hx * vel.x + hz * vel.z) / travelSq)) : 0
           // A driver crossing the runway can still be outside the lane when braking must begin.
           const other = human.body.linvel()
           const held = yielding.get(human)
@@ -208,15 +221,13 @@ export class StructurePlay {
           const approachX = followsVelocity ? other.x / otherSpeed : forward * frontX / frontLength
           const approachZ = followsVelocity ? other.z / otherSpeed : forward * frontZ / frontLength
           const reach = Math.max(clearance + otherSpeed * timeToStop, held?.reach ?? 0)
-          const from = { x: hx, z: hz }
-          const to = { x: hx + approachX * reach, z: hz + approachZ * reach }
+          const toX = hx + approachX * reach, toZ = hz + approachZ * reach
           // Keep the original braking envelope through a pause. Let the driver's current
           // direction and position clear it even if the driver turns away without crossing.
-          const heldStop = held && { x: near(held.stop.x, pos.x) - pos.x, z: near(held.stop.z, pos.z) - pos.z }
-          if (held && heldStop && pathsWithin(heldStop, from, to, clearance + held.margin)) {
+          if (held && pathsWithin(near(held.stop.x, pos.x) - pos.x, near(held.stop.z, pos.z) - pos.z, hx, hz, toX, toZ, clearance + held.margin)) {
             blocked = true
-          } else if ((moving || held) && pathsWithin(stop, from, to, clearance + margin)) {
-            yielding.set(human, { stop: { x: pos.x + stop.x, z: pos.z + stop.z }, reach, margin, reversing })
+          } else if ((moving || held) && pathsWithin(stopX, stopZ, hx, hz, toX, toZ, clearance + margin)) {
+            yielding.set(human, { stop: { x: pos.x + stopX, z: pos.z + stopZ }, reach, margin, reversing })
             blocked = true
           } else {
             yielding.delete(human)
@@ -226,8 +237,11 @@ export class StructurePlay {
           const closest = relativeSpeedSq > 0
             ? Math.max(0, Math.min(timeToStop, (hx * relativeX + hz * relativeZ) / relativeSpeedSq))
             : 0
-          if (Math.hypot(hx - closest * relativeX, hz - closest * relativeZ) < clearance ||
-              Math.hypot(hx - t * dx, hz - t * dz) < clearance || Math.hypot(hx - course * vel.x, hz - course * vel.z) < clearance) {
+          const rdx = hx - closest * relativeX, rdz = hz - closest * relativeZ
+          const tdx = hx - t * dx, tdz = hz - t * dz
+          const cdx = hx - course * vel.x, cdz = hz - course * vel.z
+          if (rdx * rdx + rdz * rdz < clearanceSq ||
+              tdx * tdx + tdz * tdz < clearanceSq || cdx * cdx + cdz * cdz < clearanceSq) {
             blocked = true
           }
         }
