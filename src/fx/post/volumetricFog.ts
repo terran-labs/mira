@@ -164,7 +164,7 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
           const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike).toVar()
           sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
         }
-        out.assign(sum.div(weights.max(1e-6)).mul(visibility))
+        out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
       })
     })
     return out
@@ -340,8 +340,11 @@ export function volumetricFog(
             length.sub(radius),
             origin.z.add(dirHorizUnit.y.mul(arc)),
           ))
+          across.addAssign(acrossStep)
+          radialY.addAssign(radialYStep)
         }).Else(() => {
           world.assign(flatPos)
+          flatPos.addAssign(flatStep)
         })
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
@@ -374,7 +377,7 @@ export function volumetricFog(
             }
           })
         })
-        If(hasVolume, () => {
+        If(hasVolume.and(sigma.greaterThan(1e-7)), () => {
           const alpha = float(1).sub(exp(sigma.mul(step).negate())).toVar()
           radiance.addAssign(sunTerm.mul(lit).add(skyTerm).mul(alpha).mul(transmission))
           transmission.mulAssign(float(1).sub(alpha))
@@ -401,9 +404,6 @@ export function volumetricFog(
           }
           shaded.addAssign(lit.oneMinus().mul(drawn).mul(step))
         })
-        across.addAssign(acrossStep)
-        radialY.addAssign(radialYStep)
-        flatPos.addAssign(flatStep)
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.

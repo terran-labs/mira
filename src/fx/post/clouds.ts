@@ -122,7 +122,7 @@ export function cloudVolume(
     const cf = curveFactor()
     state.invR = cf
     state.radius = 1 / Math.max(cf, 1e-6)
-    state.night = nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value
+    state.night = nightClouds.value > 0 ? nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value : 0
     return state
   }
   const live = (read: (s: typeof state) => number) => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => read(refresh(frame)))
@@ -264,7 +264,7 @@ export function cloudVolume(
     const out = vec4(0, 0, 0, 0).toVar()
     If(cover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const p = uv()
-      const view = getViewPosition(p, depth.sample(p).r, camera.projInv).toVar()
+      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -347,8 +347,11 @@ export function cloudVolume(
             If(hasSun, () => {
               const opticalDepth = sampleDensity(point.add(lightOff0), float(1))
                 .add(sampleDensity(point.add(lightOff1), float(1)))
-                .add(sampleDensity(point.add(lightOff2), float(1)))
-              const lit = exp(opticalDepth.mul(negLightK))
+                .add(sampleDensity(point.add(lightOff2), float(1))).toVar()
+              const lit = float(1).toVar()
+              If(opticalDepth.greaterThan(0.0001), () => {
+                lit.assign(exp(opticalDepth.mul(negLightK)))
+              })
               illumination.addAssign(sunDirect.mul(lit))
             })
             const alpha = float(1).sub(exp(rho.mul(negStepK))).toVar()
