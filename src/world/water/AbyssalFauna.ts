@@ -319,6 +319,11 @@ export class AbyssalField {
   private perSide = 1
   private cell = CELL
   private invCell = 1 / CELL
+  private lastDecayDt = -1
+  private cachedFlareUp = 0
+  private cachedFlareDown = 0
+  private cachedDriftUp = 0
+  private cachedDriftDown = 0
   /** Last cell-grid window known to contain zero jellies and zero mantas (dry/shallow land fast-skip). */
   private emptyI0 = NaN
   private emptyI1 = NaN
@@ -389,12 +394,19 @@ export class AbyssalField {
     let stimMinZ = Infinity, stimMaxZ = -Infinity
     const prepareFrame = () => {
       stimReady = true
-      // Precompute exponential decay weights and per-stimulus kinematics lazily once at least one
+      // Precompute exponential decay weights (cached across steady dt) and per-stimulus kinematics lazily once at least one
       // nearby cell contains creatures, skipping Math.exp and stimulus AABB setup over dry terrain.
-      kFlareUp = 1 - Math.exp(-dt * 5)
-      kFlareDown = 1 - Math.exp(-dt * 0.7)
-      kDriftUp = 1 - Math.exp(-dt * 4)
-      kDriftDown = 1 - Math.exp(-dt * 0.5)
+      if (dt !== this.lastDecayDt) {
+        this.lastDecayDt = dt
+        this.cachedFlareUp = 1 - Math.exp(-dt * 5)
+        this.cachedFlareDown = 1 - Math.exp(-dt * 0.7)
+        this.cachedDriftUp = 1 - Math.exp(-dt * 4)
+        this.cachedDriftDown = 1 - Math.exp(-dt * 0.5)
+      }
+      kFlareUp = this.cachedFlareUp
+      kFlareDown = this.cachedFlareDown
+      kDriftUp = this.cachedDriftUp
+      kDriftDown = this.cachedDriftDown
       if (nStim > this.stimCap) {
         const cap = Math.max(16, nStim)
         this.stimCap = cap
@@ -793,9 +805,16 @@ export class AbyssalFauna {
     const close = smoothstep(float(1), float(4), range).toVar()
     const through = range.div(night.mul(26).add(14)).negate().exp().mul(close)
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
+    // Uniform-guard air-view depth extinction exp() so underwater camera views (wet == 1) skip it on every vertex.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
-    const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
+    const seen = Fn(() => {
+      const atten = float(1).toVar()
+      If(wet.lessThan(0.999), () => {
+        atten.assign(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
+      })
+      return through.mul(atten)
+    })()
     const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
 
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
