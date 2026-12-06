@@ -85,10 +85,10 @@ export class CoveredPipelines {
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
-        // Changing targets can retire an RTT or temporal resolve pipeline before the
-        // next animation frame. Finish its WebGL link while Three still owns the program.
+        // Changing targets can retire these post pipelines before Three polls their
+        // links on the next frame. Finish the WebGL link while it still owns the program.
         const name = object.material?.name
-        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve'))
+        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS'))
           return create.call(this, object, null)
         return create.call(this, object, promises ?? requests)
       }

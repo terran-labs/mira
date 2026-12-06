@@ -65,11 +65,11 @@ it('finishes transient WebGL post links before a target switch can retire their 
   const backend = { parallel: true, createRenderPipeline: vi.fn(), draw: vi.fn() }
   const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
   const batch = CoveredPipelines.forRenderer(renderer, scene)!
-  const passes = ['RTT', 'TAAU.resolve', 'Bloom'].map(name => ({
+  const passes = ['RTT', 'TAAU.resolve', 'GTAO', 'SSS', 'Bloom'].map(name => ({
     scene: {}, object: { isQuadMesh: true }, material: { name }, pipeline: {}, geometry: {},
   }))
   batch.run(true, () => passes.forEach(pass => backend.createRenderPipeline(pass, null)))
-  expect(backend.createRenderPipeline.mock.calls.map(call => call[1])).toEqual([null, null, []])
+  expect(backend.createRenderPipeline.mock.calls.map(call => call[1])).toEqual([null, null, null, null, []])
 })
 
 it('reuses only previously submitted geometry and pipelines on the same backend', () => {
