@@ -146,13 +146,16 @@ export class GameJet {
     this.gear = gear; this.throttle = throttle; this.fold = this.foldable ? tailFold : 0
     if (hover) {
       this.controls.set(0, 0, 0)
-      for (const axis of this.steering) axis.x = axis.v = 0
-    } else if (controls) this.controls.copy(controls)
-    const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
-    this.steered.set(
-      criticalEase(this.steering[0], this.controls.x, time, step),
-      criticalEase(this.steering[1], this.controls.y, time, step),
-      criticalEase(this.steering[2], this.controls.z, time, step))
+      for (let i = 0; i < 3; i++) { this.steering[i].x = 0; this.steering[i].v = 0 }
+      this.steered.set(0, 0, 0)
+    } else {
+      if (controls) this.controls.copy(controls)
+      const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
+      this.steered.set(
+        criticalEase(this.steering[0], this.controls.x, time, step),
+        criticalEase(this.steering[1], this.controls.y, time, step),
+        criticalEase(this.steering[2], this.controls.z, time, step))
+    }
     if (hover) {
       const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
       const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
@@ -212,7 +215,11 @@ export class GameJet {
     else if (this.level === 1) { const jet = this.medium(pose); jet.setThrottle(this.throttle); this.articulate(jet) }
     else void this.far
     if (this.nearModel) this.nearModel.object.visible = this.level === 0
-    this.mediumModels.forEach((j, i) => { if (j) j.object.visible = this.level === 1 && i === pose })
+    const meds = this.mediumModels
+    for (let i = 0; i < meds.length; i++) {
+      const j = meds[i]
+      if (j) j.object.visible = this.level === 1 && i === pose
+    }
     if (this.farModel) this.farModel.visible = this.level === 2
   }
 

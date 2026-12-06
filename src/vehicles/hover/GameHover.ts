@@ -214,6 +214,15 @@ export class GameHover {
     }
   }
 
+  private lastLookHue = NaN
+  private lastLookPortSpeed = NaN
+  private lastLookBobRate = NaN
+  private lastLookBobSpread = NaN
+  private lastLookBobAmount = NaN
+  private lastLookBobSeed = NaN
+  private lastLookPortPulse = NaN
+  private lastLookRearGlow = NaN
+
   /**
    * The exhaust's look and levels. Lift effort grows with throttle; the rings reach the ground
    * (`ground`, metres below the hull) and brighten as it comes closer. A craft that is not
@@ -222,11 +231,26 @@ export class GameHover {
   private exhaust(throttle: number, running: number, ground: number, jumpFlare = 0): void {
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
-    const bob = this.hoverBob
-    bob.rate = hoverRingBobRate.value; bob.spread = hoverRingBobSpread.value; bob.amount = hoverRingBobAmount.value; bob.seed = hoverRingBobSeed.value
-    const look = this.hoverLook
-    look.hue = hoverGlowHue.value; look.portSpeed = hoverRingSpeed.value; look.bob = bob; look.portPulse = hoverPadPulse.value; look.rearGlow = hoverRearGlow.value
-    this.plume.setLook(look)
+    const hue = hoverGlowHue.value, portSpeed = hoverRingSpeed.value
+    const bobRate = hoverRingBobRate.value, bobSpread = hoverRingBobSpread.value
+    const bobAmount = hoverRingBobAmount.value, bobSeed = hoverRingBobSeed.value
+    const portPulse = hoverPadPulse.value, rearGlow = hoverRearGlow.value
+    if (
+      hue !== this.lastLookHue || portSpeed !== this.lastLookPortSpeed ||
+      bobRate !== this.lastLookBobRate || bobSpread !== this.lastLookBobSpread ||
+      bobAmount !== this.lastLookBobAmount || bobSeed !== this.lastLookBobSeed ||
+      portPulse !== this.lastLookPortPulse || rearGlow !== this.lastLookRearGlow
+    ) {
+      this.lastLookHue = hue; this.lastLookPortSpeed = portSpeed
+      this.lastLookBobRate = bobRate; this.lastLookBobSpread = bobSpread
+      this.lastLookBobAmount = bobAmount; this.lastLookBobSeed = bobSeed
+      this.lastLookPortPulse = portPulse; this.lastLookRearGlow = rearGlow
+      const bob = this.hoverBob
+      bob.rate = bobRate; bob.spread = bobSpread; bob.amount = bobAmount; bob.seed = bobSeed
+      const look = this.hoverLook
+      look.hue = hue; look.portSpeed = portSpeed; look.bob = bob; look.portPulse = portPulse; look.rearGlow = rearGlow
+      this.plume.setLook(look)
+    }
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX
@@ -247,11 +271,19 @@ export class GameHover {
     this.exhaust(eased, running ? this.airDrive : 0, ground, running ? jumpFlare : 0)
     this.plume.setVector(0, yaw, 0)
     const pads = this.pads
+    const padResp = hoverPadResponse.value
+    const padSmooth = hoverPadSmoothing.value
+    const upScale = jumpFlare > .2 ? .25 : 1
+    let upAlpha = -1, downAlpha = -1
     for (let i = 0; i < 4; i++) {
       // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
-      const p = (push?.[i] ?? 0) + 2.8 * jumpFlare, target = running ? Math.max(-.7, p > 0 ? p * hoverPadResponse.value : p) : 0
-      const time = hoverPadSmoothing.value * (target > pads[i] ? (jumpFlare > .2 ? .25 : 1) : 3)
-      if (step > 0) pads[i] += (target - pads[i]) * (1 - Math.exp(-step / time))
+      const p = (push?.[i] ?? 0) + 2.8 * jumpFlare, target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
+      if (step > 0 && target !== pads[i]) {
+        const alpha = target > pads[i]
+          ? (upAlpha < 0 ? (upAlpha = 1 - Math.exp(-step / (padSmooth * upScale))) : upAlpha)
+          : (downAlpha < 0 ? (downAlpha = 1 - Math.exp(-step / (padSmooth * 3))) : downAlpha)
+        pads[i] += (target - pads[i]) * alpha
+      }
     }
     this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
     const h = this.subLevels && this.subFold > 0 && this.level < 2 ? this.subLevels[this.level] : this.levels[this.level]
