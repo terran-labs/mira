@@ -196,6 +196,8 @@ export class BotManager implements System {
   private readonly distOfScratch = new Map<BotBrain, number>()
   private readonly slotsScratch = new Map<string, number>()
   private readonly hunterSetScratch = new Set<BotBrain>()
+  private readonly orderScratch: BotBrain[] = []
+  private readonly compareDistOf = (p: BotBrain, q: BotBrain) => this.distOfScratch.get(p)! - this.distOfScratch.get(q)!
   /**
    * Whether a vehicle may be gone after in a game right now. Networking sets it: not while it
    * is materializing, paused, or was just tagged or knocked. Everyone, until then.
@@ -277,8 +279,12 @@ export class BotManager implements System {
         const b = brains[i]
         distOf.set(b, flat(posFor(b.vehicle), ring))
       }
-      const order = [...brains].sort((p, q) => distOf.get(p)! - distOf.get(q)!)
+      const order = this.orderScratch
+      order.length = brains.length
+      for (let i = 0; i < brains.length; i++) order[i] = brains[i]
+      order.sort(this.compareDistOf)
       for (let i = 0; i < order.length; i++) order[i].mayContest = i < cap
+      order.length = 0
     } else for (let i = 0; i < brains.length; i++) brains[i].mayContest = true
     if (match.mode === 'tag') {
       // When the role changes hands, the hunters take a beat to regroup: about three seconds at

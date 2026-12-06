@@ -39,15 +39,10 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
     drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
       const pose = goal.pose
       const here = pose ? pose.pos : vehicle.body.translation()
-      const v = pose ? pose.linvel : vehicle.body.linvel()
       const r = pose ? pose.rot : vehicle.body.rotation()
       const qx = r.x, qy = r.y, qz = r.z, qw = r.w
-      const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
       const upY = 1 - 2 * (qx * qx + qz * qz)
-      const flat = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
-      const forwardSpeed = (v.x * fwdX + v.z * fwdZ) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
-      const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
-      const error = Math.atan2(fwdX * dz - fwdZ * dx, fwdX * dx + fwdZ * dz)
+      const dx = goal.x - here.x, dz = goal.z - here.z, distSq = dx * dx + dz * dz
       status.flipped = upY < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
       input.x = input.y = input.z = input.w = 0
@@ -55,12 +50,19 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       input.special = Boolean(goal.special)
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
 
-      if (goal.stopWithin !== undefined && distance <= goal.stopWithin) {
+      if (goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin) {
         // Arrived: hold still. Standing here on purpose is not being stuck.
         input.brakes = true
         status.stuckFor = 0; checkTime = 0; reverseTime = 0; lastX = here.x; lastZ = here.z
         return status
       }
+
+      const v = pose ? pose.linvel : vehicle.body.linvel()
+      const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
+      const flat = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+      const forwardSpeed = (v.x * fwdX + v.z * fwdZ) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
+      const distance = Math.sqrt(distSq)
+      const error = Math.atan2(fwdX * dz - fwdZ * dx, fwdX * dx + fwdZ * dz)
 
       // Corners cost speed, but keep steerage way: a crawling buggy cannot turn at all.
       let target = Math.max(0, goal.speed) * (1 - 0.6 * Math.min(1, Math.abs(error)))

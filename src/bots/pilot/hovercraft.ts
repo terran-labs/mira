@@ -101,10 +101,6 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.sqrt(dx * dx + dz * dz)
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = invDist > 0 ? dx * invDist : fx, uz = invDist > 0 ? dz * invDist : fz
-    const scale = gravityScale(vehicle.worldGravityY)
-    const invMass = 1 / vehicle.mass
-    const accel = hoverThrust.value * scale * invMass
-    const turnRate = hoverTurnRate.value * (Math.PI / 180)
 
     // Progress bookkeeping first: the back off below depends on it.
     const gdx = goal.x - goalX, gdz = goal.z - goalZ
@@ -130,11 +126,11 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
         const surface = waterSurface(p.x, p.z)
         const depth = surface - p.y
         const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
-        const clearRoute = (minDepth: number) =>
-          bottomClearance >= minDepth &&
-          waterDepth(p.x + dx * .5, p.z + dz * .5) >= minDepth &&
-          waterDepth(goal.x, goal.z) >= minDepth
-        surfacing = !throughWater || dist < tune.subExitDistance || !clearRoute(tune.subDepth * 2)
+        const minDepth = tune.subDepth * 2
+        surfacing = !throughWater || dist < tune.subExitDistance ||
+          bottomClearance < minDepth ||
+          waterDepth(p.x + dx * .5, p.z + dz * .5) < minDepth ||
+          waterDepth(goal.x, goal.z) < minDepth
         const targetDepth = surfacing ? 0 : tune.subDepth
         input.z = Number.isFinite(depth) ? clamp((depth - targetDepth) * .7 - v.y * .4, -1, 1) : 1
         if (surfacing && depth <= .75 && subCooldown === 0) {
@@ -166,6 +162,11 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       input.brakes = speedNow > .3
       return status
     }
+
+    const scale = gravityScale(vehicle.worldGravityY)
+    const invMass = 1 / vehicle.mass
+    const accel = hoverThrust.value * scale * invMass
+    const turnRate = hoverTurnRate.value * (Math.PI / 180)
 
     if (goal.noReverse) backOff = 0
     if (backOff <= 0 && !goal.noReverse && tryTime > tune.stuckBackOff) {
