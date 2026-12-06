@@ -32,17 +32,30 @@ const SCALE = 1e-3
 export type WarmPair = readonly [THREE.BufferGeometry, THREE.Material]
 type WarmBatches = () => Iterable<THREE.Mesh>
 
+interface ExposedBatch {
+  mesh: THREE.Mesh
+  visible: boolean
+  drawStart: number
+  drawCount: number
+  instanced: THREE.InstancedBufferGeometry | null
+  empty: boolean
+  hiddenChildren: THREE.Object3D[] | null
+}
+
 /** Submit the live buffer layout even when its pool is empty. Only draw metadata changes. */
-function exposeBatch(mesh: THREE.Mesh): () => void {
+function exposeBatch(mesh: THREE.Mesh, out: ExposedBatch[]): void {
   const visible = mesh.visible
   const geometry = mesh.geometry
   const { start, count } = geometry.drawRange
   const instanced = geometry instanceof THREE.InstancedBufferGeometry ? geometry : null
   const empty = instanced?.instanceCount === 0
   const water = mayHaveWaterSplit()
-  const hiddenChildren: THREE.Object3D[] = []
-  for (const child of mesh.children) {
+  let hiddenChildren: THREE.Object3D[] | null = null
+  const children = mesh.children
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i]
     if (water && child.userData.splitAcrossWater && !child.visible) {
+      if (!hiddenChildren) hiddenChildren = []
       hiddenChildren.push(child)
       child.visible = true
     }
@@ -52,12 +65,20 @@ function exposeBatch(mesh: THREE.Mesh): () => void {
   mesh.visible = water || !(mesh.userData.splitAcrossWater && mesh.parent?.userData.splitAcrossWater)
   if (count === 0) geometry.setDrawRange(0, 3)
   if (instanced && empty) instanced.instanceCount = 1
-  return () => {
-    mesh.visible = visible
-    for (const child of hiddenChildren) child.visible = false
-    if (count === 0) geometry.setDrawRange(start, count)
-    if (instanced && empty) instanced.instanceCount = 0
+  out.push({ mesh, visible, drawStart: start, drawCount: count, instanced, empty, hiddenChildren })
+}
+
+function restoreExposed(records: ExposedBatch[]): void {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const r = records[i]
+    r.mesh.visible = r.visible
+    if (r.hiddenChildren) {
+      for (let j = 0; j < r.hiddenChildren.length; j++) r.hiddenChildren[j].visible = false
+    }
+    if (r.drawCount === 0) r.mesh.geometry.setDrawRange(r.drawStart, r.drawCount)
+    if (r.instanced && r.empty) r.instanced.instanceCount = 0
   }
+  records.length = 0
 }
 
 class GearWarm implements System {
@@ -72,7 +93,7 @@ class GearWarm implements System {
   /** Counts for automated checks. */
   stats = { armed: 0, frames: 0 }
   /** Undo for the batches exposed this frame (exposeBatches), run at the next update. */
-  private exposed: (() => void)[] = []
+  private readonly exposed: ExposedBatch[] = []
 
   constructor(private readonly game: Game) {
     this.group.scale.setScalar(SCALE)
@@ -131,12 +152,11 @@ class GearWarm implements System {
   /** Expose every registered batch for this frame's draw; undone at the next update. */
   private exposeBatches(): void {
     this.restoreBatches()
-    for (const batches of this.batches) for (const mesh of batches()) this.exposed.push(exposeBatch(mesh))
+    for (const batches of this.batches) for (const mesh of batches()) exposeBatch(mesh, this.exposed)
   }
 
   private restoreBatches(): void {
-    for (let i = this.exposed.length - 1; i >= 0; i--) this.exposed[i]()
-    this.exposed = []
+    if (this.exposed.length) restoreExposed(this.exposed)
   }
 
   /**
@@ -176,19 +196,19 @@ class GearWarm implements System {
   }
 
   drawCoveredMinimal(draw: () => void): void {
-    const restore: (() => void)[] = []
+    const restore: ExposedBatch[] = []
     const wasAttached = this.group.parent === this.game.scene
-    const position = this.group.position.clone()
+    const px = this.group.position.x, py = this.group.position.y, pz = this.group.position.z
     try {
       if (!wasAttached) this.game.scene.add(this.group)
       this.game.camera.getWorldPosition(this.group.position)
       for (const batches of this.batches) {
-        for (const mesh of batches()) restore.push(exposeBatch(mesh))
+        for (const mesh of batches()) exposeBatch(mesh, restore)
       }
       draw()
     } finally {
-      for (let i = restore.length - 1; i >= 0; i--) restore[i]()
-      this.group.position.copy(position)
+      restoreExposed(restore)
+      this.group.position.set(px, py, pz)
       if (!wasAttached) this.group.removeFromParent()
     }
   }
