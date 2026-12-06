@@ -46,8 +46,10 @@ export function shoveFor(posA: Vec3, posB: Vec3, velA: Vec3, velB: Vec3): [numbe
 
 /** A push as it arrived off the wire, made safe: three finite numbers, clamped in length. */
 export function cleanShove(raw: unknown): [number, number, number] | null {
-  if (!Array.isArray(raw) || raw.length !== 3 || !raw.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
-  const [x, y, z] = raw as number[]
+  if (!Array.isArray(raw) || raw.length !== 3) return null
+  const x = raw[0], y = raw[1], z = raw[2]
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number' ||
+    !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null
   const lenSq = x * x + y * y + z * z
   if (lenSq < 1e-6) return null
   const k = lenSq > MAX_SHOVE * MAX_SHOVE ? MAX_SHOVE / Math.sqrt(lenSq) : 1
@@ -56,6 +58,9 @@ export function cleanShove(raw: unknown): [number, number, number] | null {
 
 /** A remainder under this is not worth a jolt, m/s. */
 export const MIN_REMAINDER = 1
+
+const ZERO_VEC3: Vec3 = [0, 0, 0]
+const EMPTY_SHOVES: { from: number; push: [number, number, number] }[] = []
 
 interface Pending {
   from: number
@@ -76,12 +81,14 @@ export class ShoveQueue {
    * `delay` is the playback delay of the rammer's copy here, seconds. `velNow` is our
    * velocity now and `velBefore` what it was about FELT_WINDOW ago.
    */
-  add(from: number, push: [number, number, number], now: number, delay: number, velNow: Vec3 = [0, 0, 0], velBefore: Vec3 = velNow): void {
+  add(from: number, push: [number, number, number], now: number, delay: number, velNow: Vec3 = ZERO_VEC3, velBefore: Vec3 = velNow): void {
     // One push per rammer at a time: a repeat while one waits replaces it.
-    const i = this.pending.findIndex((p) => p.from === from)
     const entry = { from, push, arrived: now, due: now + delay + SHOVE_MARGIN, velAtArrival: velNow, velBefore }
-    if (i >= 0) this.pending[i] = entry
-    else this.pending.push(entry)
+    const list = this.pending
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].from === from) { list[i] = entry; return }
+    }
+    list.push(entry)
   }
 
   /**
@@ -95,25 +102,28 @@ export class ShoveQueue {
    * shortfall is returned, so a ram our physics felt in full is dropped and one it felt in
    * part is topped up: once shoved, never twice.
    */
-  take(now: number, lastContact: (from: number) => number, velNow: Vec3 = [0, 0, 0]): { from: number; push: [number, number, number] }[] {
-    const out: { from: number; push: [number, number, number] }[] = []
-    if (this.pending.length === 0) return out
-    for (let i = this.pending.length - 1; i >= 0; i--) {
-      const p = this.pending[i]
+  take(now: number, lastContact: (from: number) => number, velNow: Vec3 = ZERO_VEC3): { from: number; push: [number, number, number] }[] {
+    const list = this.pending
+    if (list.length === 0) return EMPTY_SHOVES
+    let out: { from: number; push: [number, number, number] }[] | null = null
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = list[i]
       if (now < p.due) continue
-      this.pending.splice(i, 1)
-      const len = Math.sqrt(p.push[0] * p.push[0] + p.push[1] * p.push[1] + p.push[2] * p.push[2])
+      list.splice(i, 1)
+      const px = p.push[0], py = p.push[1], pz = p.push[2]
+      const len = Math.sqrt(px * px + py * py + pz * pz)
       const invLen = 1 / len
-      const nx = p.push[0] * invLen, ny = p.push[1] * invLen, nz = p.push[2] * invLen
+      const nx = px * invLen, ny = py * invLen, nz = pz * invLen
       const lc = lastContact(p.from)
       const touchedBefore = lc >= p.arrived - FELT_WINDOW && lc <= p.arrived
       const ref = touchedBefore ? p.velBefore : p.velAtArrival
       const gained = (velNow[0] - ref[0]) * nx + (velNow[1] - ref[1]) * ny + (velNow[2] - ref[2]) * nz
-      const rest = Math.min(len, len - gained)
+      const rest = len - gained < len ? len - gained : len
       if (rest < MIN_REMAINDER) continue
+      if (!out) out = []
       out.push({ from: p.from, push: [nx * rest, ny * rest, nz * rest] })
     }
-    return out
+    return out ?? EMPTY_SHOVES
   }
 
   get size(): number {
