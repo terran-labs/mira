@@ -38,6 +38,8 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const detail = uniform(2) as N
   const atCamera = uniform(new THREE.Vector3(0, 0, 0)) as N
   const glow = uniform(1) as N
+  const weightsVec = weights.value as THREE.Vector2
+  const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null
   let lastCamX = NaN
   let lastCamZ = NaN
@@ -51,7 +53,8 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   let lastValley = NaN
   let lastHVal = NaN
   let lastDetail = NaN
-  let lastHasMap = false
+  let lastWCoast = NaN
+  let lastWValley = NaN
   let lastWeightSum = 0
   const sample = { coast: 0, valley: 0, top: 0 }
   const hourWeights = { coast: 0, valley: 0 }
@@ -79,45 +82,61 @@ export function createFogBanks(terrain: Terrain): FogBanks {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow },
     get map() { return map },
     update(hour, camera, sunY = 1) {
-      const air = Math.max(0, Math.min(2.5, atmosphereValue()))
+      const rawAir = atmosphereValue()
+      const air = rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir
       const banksVal = fogBanks.value
       const allDayVal = fogAllDay.value
       const coastVal = fogCoast.value
       const valleyVal = fogValley.value
       const hVal = fogBankHeight.value
       const detailVal = map ? fogBankDetail.value : 0
-      const hasMap = map !== null
-      if (
-        hour !== lastHour || sunY !== lastSunY || air !== lastAir || banksVal !== lastBanks ||
-        allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley ||
-        hVal !== lastHVal || detailVal !== lastDetail || hasMap !== lastHasMap
-      ) {
-        lastHour = hour; lastSunY = sunY; lastAir = air; lastBanks = banksVal
-        lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
-        lastHVal = hVal; lastDetail = detailVal; lastHasMap = hasMap
+      if (sunY !== lastSunY) {
+        lastSunY = sunY
         // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
-        const day = Math.min(1, Math.max(0, (sunY + 0.05) * 5))
+        const rawDay = (sunY + 0.05) * 5
+        const day = rawDay < 0 ? 0 : rawDay > 1 ? 1 : rawDay
         glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
-        const strength = banksVal * air * FOG_BANK_DENSITY
-        const w = fogHourWeights(hour, allDayVal, hourWeights)
-        const wCoast = strength * coastVal * w.coast
-        const wValley = strength * valleyVal * w.valley
-        ;(weights.value as THREE.Vector2).set(wCoast, wValley)
+      }
+      if (hVal !== lastHVal) {
+        lastHVal = hVal
         height.value = hVal
-        invHeight.value = 1 / Math.max(hVal, 1e-4)
+        invHeight.value = 1 / (hVal > 1e-4 ? hVal : 1e-4)
+      }
+      if (detailVal !== lastDetail) {
+        lastDetail = detailVal
         detail.value = detailVal
-        lastWeightSum = wCoast + wValley
+      }
+      if (
+        hour !== lastHour || air !== lastAir || banksVal !== lastBanks ||
+        allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
+      ) {
+        lastHour = hour; lastAir = air; lastBanks = banksVal
+        lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
+        const strength = banksVal * air * FOG_BANK_DENSITY
+        let wCoast = 0
+        let wValley = 0
+        if (strength > 0) {
+          const w = fogHourWeights(hour, allDayVal, hourWeights)
+          wCoast = strength * coastVal * w.coast
+          wValley = strength * valleyVal * w.valley
+        }
+        if (wCoast !== lastWCoast || wValley !== lastWValley) {
+          lastWCoast = wCoast
+          lastWValley = wValley
+          weightsVec.set(wCoast, wValley)
+          lastWeightSum = wCoast + wValley
+        }
       }
       if (map && lastWeightSum > 0.0001) {
         if (!lastHadSample || camera.x !== lastCamX || camera.z !== lastCamZ) {
           lastCamX = camera.x; lastCamZ = camera.z; lastHadSample = true
           sampleFogMap(map, camera.x, camera.z, sample)
           // The map at the camera's ground position; the shader weights and profiles it.
-          ;(atCamera.value as THREE.Vector3).set(sample.coast, sample.valley, sample.top)
+          atCameraVec.set(sample.coast, sample.valley, sample.top)
         }
       } else if (lastHadSample) {
         lastHadSample = false
-        ;(atCamera.value as THREE.Vector3).set(0, 0, 0)
+        atCameraVec.set(0, 0, 0)
       }
     },
     dispose() { stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },
