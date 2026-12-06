@@ -133,8 +133,8 @@ export class Torpedo {
     for (const group of this.rings) {
       const fore = new THREE.Mesh(geometry.fore, materials.chrome)
       const aft = new THREE.Mesh(geometry.aft, materials.chrome)
-      fore.name = 'torpedo-rotor-fore'
-      aft.name = 'torpedo-rotor-aft'
+      fore.userData.torpedoRotor = 'fore'
+      aft.userData.torpedoRotor = 'aft'
       fore.position.z = -.1
       aft.position.z = .08
       fore.castShadow = fore.receiveShadow = aft.castShadow = aft.receiveShadow = true

@@ -88,8 +88,11 @@ describe('Lowwing submarine model', () => {
   it('drives the paired rotors in opposite directions only while deployed', () => {
     const model = lowwing(true)
     model.setSubMode(true, 0, hoverSubMorphTime.value)
-    const fore = visibleNamed(model, 'torpedo-rotor-fore')
-    const aft = visibleNamed(model, 'torpedo-rotor-aft')
+    const fore: Object3D[] = [], aft: Object3D[] = []
+    model.object.traverseVisible(part => {
+      if (part.userData.torpedoRotor === 'fore') fore.push(part)
+      if (part.userData.torpedoRotor === 'aft') aft.push(part)
+    })
     model.update(0, 1, false, true, 1 / 60)
     expect(fore).toHaveLength(2)
     expect(aft).toHaveLength(2)
