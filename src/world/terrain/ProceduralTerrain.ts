@@ -752,9 +752,22 @@ export class ProceduralTerrain implements Terrain {
     return out
   }
 
+  private hCacheX = Number.NaN
+  private hCacheZ = Number.NaN
+  private hCacheVer = -1
+  private hCacheVal = 0
+
+  private sampleHeightWrapped(wx: number, wz: number): number {
+    if (wx === this.hCacheX && wz === this.hCacheZ && this.version === this.hCacheVer) return this.hCacheVal
+    const h = this.sampler.heightAt(wx, wz)
+    this.hCacheX = wx; this.hCacheZ = wz; this.hCacheVer = this.version; this.hCacheVal = h
+    return h
+  }
+
   /** The ground: on a frozen sea, the ice is the ground (the HUD, bots and everything that stands on it). */
   heightAt(x: number, z: number): number {
-    return Math.max(this.sampler.heightAt(x, z), this.iceTop)
+    const h = this.sampleHeightWrapped(wrapCoord(x, this.data.size), wrapCoord(z, this.data.size))
+    return this.iceTop > -Infinity && this.iceTop > h ? this.iceTop : h
   }
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
@@ -782,7 +795,7 @@ export class ProceduralTerrain implements Terrain {
   get iceSurfaceLevel(): number { return this.iceTop }
 
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-    if (this.iceTop > -Infinity && this.sampler.heightAt(x, z) < this.iceTop) return out.set(0, 1, 0)
+    if (this.iceTop > -Infinity && this.sampleHeightWrapped(wrapCoord(x, this.data.size), wrapCoord(z, this.data.size)) < this.iceTop) return out.set(0, 1, 0)
     return this.sampler.normalAt(x, z, out)
   }
 
@@ -839,7 +852,7 @@ export class ProceduralTerrain implements Terrain {
     ) return this.liquidCacheBody
     const wx = wrapCoord(x, this.data.size)
     const wz = wrapCoord(z, this.data.size)
-    const ground = this.sampler.heightAt(wx, wz)
+    const ground = this.sampleHeightWrapped(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     const surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
     this.restSurface = surface
@@ -865,9 +878,9 @@ export class ProceduralTerrain implements Terrain {
       && waterSeaFrozen.value === this.liquidCacheFrozen
       && Boolean(this.data.settings.riverSeating) === this.liquidCacheSeated
     ) return this.restSurface
-    x = wrapCoord(x, this.data.size)
-    z = wrapCoord(z, this.data.size)
-    return lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampler.heightAt(x, z) : undefined)
+    const wx = wrapCoord(x, this.data.size)
+    const wz = wrapCoord(z, this.data.size)
+    return lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampleHeightWrapped(wx, wz) : undefined)
   }
 
   private riversCacheSea = Number.NaN

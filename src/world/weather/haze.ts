@@ -54,7 +54,8 @@ export interface HazeColourInputs {
  * points nowhere near the sun and takes the neutral side colour.
  */
 export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
-  const cosA = vec2(view.x, view.z).dot(u.sunXZ) as N
+  const viewV = vec3(view).toVar() as N
+  const cosA = vec2(viewV.x, viewV.z).dot(u.sunXZ) as N
   const horizon = Fn(() => {
     const out = (u.side as N).toVar() as N
     const c = cosA.toVar() as N
@@ -75,7 +76,7 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
     })
     return out
   })() as N
-  return u.mid ? mix(horizon, u.mid, smoothstep(0.03, 0.35, view.y)) : horizon
+  return u.mid ? mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)) : horizon
 }
 
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
@@ -131,8 +132,8 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
         const spanOut = float(0).toVar()
         If(u.invR.greaterThan(0), () => {
           const k = curvedK ?? height.mul(u.invR).mul(8 / Math.PI)
-          const slope = y.add(sqrt(y2.add(k))).mul(0.5)
-          spanOut.assign(min(height.div(max(slope, 1e-9)), float(SKY_HAZE_REACH)))
+          const twoSlope = y.add(sqrt(y2.add(k)))
+          spanOut.assign(min(height.mul(2).div(max(twoSlope, 2e-9)), float(SKY_HAZE_REACH)))
         }).Else(() => {
           const flatExponent = y.mul(SKY_HAZE_REACH).div(height).toVar()
           const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
@@ -147,7 +148,7 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
       .add(column(u.aerialHeight, u.aerialDensity, u.camAerialDensity, u.aerialCurvedK)).toVar()
     if (u.uniformDensity) {
       If(u.uniformDensity.greaterThan(1e-7), () => {
-        const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
+        const fogSpan = min(float(2800), float(420).div(max(y, 0.08).add(0.04)))
         const uni = fogSpan.mul(u.uniformDensity).toVar()
         total.addAssign(uni.mul(uni))
       })
