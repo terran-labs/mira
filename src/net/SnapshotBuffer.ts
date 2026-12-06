@@ -225,6 +225,8 @@ function lerp3(out: number[], a: readonly number[], b: readonly number[], t: num
 
 /** Shortest arc quaternion slerp. */
 export function slerp(out: number[], a: readonly number[], b: readonly number[], t: number): void {
+  if (t <= 0) { out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3]; return }
+  if (t >= 1) { out[0] = b[0]; out[1] = b[1]; out[2] = b[2]; out[3] = b[3]; return }
   let bx = b[0], by = b[1], bz = b[2], bw = b[3]
   let cos = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw
   if (cos < 0) {

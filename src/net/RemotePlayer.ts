@@ -121,10 +121,13 @@ export class RemotePlayer {
     this.jumped = false
     if (this.wrapSize > 0) {
       // The target at the image nearest us, and the body at the image nearest that target.
-      px = nearestImage(px, localPos.x, this.wrapSize)
-      pz = nearestImage(pz, localPos.z, this.wrapSize)
-      cx = nearestImage(at.x, px, this.wrapSize)
-      cz = nearestImage(at.z, pz, this.wrapSize)
+      const wrap = this.wrapSize, half = wrap * 0.5
+      const dpx = px - localPos.x, dpz = pz - localPos.z
+      if (dpx > half || dpx < -half) px = nearestImage(px, localPos.x, wrap)
+      if (dpz > half || dpz < -half) pz = nearestImage(pz, localPos.z, wrap)
+      const dcx = at.x - px, dcz = at.z - pz
+      if (dcx > half || dcx < -half) cx = nearestImage(at.x, px, wrap)
+      if (dcz > half || dcz < -half) cz = nearestImage(at.z, pz, wrap)
       if (cx !== at.x || cz !== at.z) {
         // A whole tile, in one move, with no velocity implied and nothing blended. shiftBy
         // moves the drawn position with the body, so nothing streaks across the world.
@@ -150,9 +153,14 @@ export class RemotePlayer {
     const k = ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ ? 1 : blend
     scratchPos.x = cx + ex * k; scratchPos.y = cy + ey * k; scratchPos.z = cz + ez * k
     body.setTranslation(scratchPos, true)
-    const r = body.rotation()
-    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), k)
-    body.setRotation(this.q, true)
+    if (k === 1) {
+      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      body.setRotation(scratchRot, true)
+    } else {
+      const r = body.rotation()
+      this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), k)
+      body.setRotation(this.q, true)
+    }
     scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
     body.setLinvel(scratchVec, true)
     scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
@@ -165,10 +173,13 @@ export class RemotePlayer {
    * drawn a world away for the frame before the next one.
    */
   reimage(localPos: { x: number; z: number }): void {
-    if (!(this.wrapSize > 0)) return
+    const wrap = this.wrapSize
+    if (!(wrap > 0)) return
     const at = this.vehicle.body.translation()
-    const dx = nearestImage(at.x, localPos.x, this.wrapSize) - at.x
-    const dz = nearestImage(at.z, localPos.z, this.wrapSize) - at.z
+    const half = wrap * 0.5
+    const rdx = at.x - localPos.x, rdz = at.z - localPos.z
+    const dx = rdx > half || rdx < -half ? nearestImage(at.x, localPos.x, wrap) - at.x : 0
+    const dz = rdz > half || rdz < -half ? nearestImage(at.z, localPos.z, wrap) - at.z : 0
     if (dx !== 0 || dz !== 0) this.vehicle.shiftBy(dx, dz)
   }
 
