@@ -38,6 +38,7 @@ describe('terrain error-metric LOD and steep diagonal flip (#133)', () => {
       if (z % 32 < 4) data.roadDist[i] = 0
     }
     const material = new THREE.MeshBasicMaterial()
+    params.set(cliffSubdiv.def.id, 0)
     const meshes = createTerrainMeshes(data, material)
     try {
       const levels = meshes.group.children as THREE.Mesh[]

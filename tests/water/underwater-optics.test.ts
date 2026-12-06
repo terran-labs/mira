@@ -3,10 +3,10 @@ import { planktonWake, underwaterOptics, voronoiCaustics } from '../../shared/pr
 import { submergedOptics } from '../../src/world/water/opticsMath'
 
 describe('underwater preview settings', () => {
-  it.each([planktonWake, voronoiCaustics, underwaterOptics])('keeps the shipped view until beta preview', param => {
+  it.each([planktonWake, voronoiCaustics, underwaterOptics])('enables the optics setting by default', param => {
     expect(param.def.scope).toBe('client')
-    expect(param.def.default).toBe(0)
-    expect(param.def.betaDefault).toBe(1)
+
+    expect(param.def.default).toBe(1)
   })
 
   it('keeps dispersion and vignette out of lava, air and the waterline', () => {

@@ -30,11 +30,11 @@ describe('jet tail fold: when it stows', () => {
   const query = (o: Partial<TailFoldQuery>): TailFoldQuery => ({ hover: false, zorbed: false, speed: 0, stall: jetStall.value, gearDown: false, submerged: false, stowed: false, ...o })
   const slow = () => jetStall.value * TAIL_STOW_SPEED * .5, fast = () => jetStall.value * TAIL_UNFOLD_SPEED * 1.5
 
-  it('is off in production and on in beta', () => {
-    expect(jetTailFold.def.betaDefault).toBe(1)
+  it('is enabled by default', () => {
+    expect(jetTailFold.def.default).toBe(1)
     // The suite runs on the production channel: the shipped value is what a release ships.
-    expect(saved.fold).toBe(0)
-    expect(tailFoldWanted(query({ hover: true }))).toBe(false)
+    expect(saved.fold).toBe(1)
+    expect(tailFoldWanted(query({ hover: true }))).toBe(true)
   })
 
   it('goes flight, hover, under water and back to flight', () => {
@@ -194,7 +194,8 @@ describe('jet tail fold: in the game', () => {
     root.traverseVisible(o => { if (o instanceof THREE.Mesh) for (const a of ['position', 'normal']) expect(Array.from(o.geometry.attributes[a].array).every(Number.isFinite)).toBe(true) })
   }
 
-  it('off, builds the shipped jet and nothing of the fold', () => {
+  it('off, builds the fixed tail', () => {
+    jetTailFold.value = 0
     const jet = new GameJet()
     expect(jet.foldable).toBe(false)
     expect(jet.near.tail).toBeUndefined(); expect(jet.medium(0).tail).toBeUndefined()
@@ -268,6 +269,7 @@ describe('jet tail fold: the vehicle', () => {
   }
 
   it('flies exactly as a jet without the fold, and folds with the mode', () => {
+    jetTailFold.value = 0
     const plain = fly()
     expect(plain.folds.every(f => f === 0)).toBe(true)
     jetTailFold.value = 1

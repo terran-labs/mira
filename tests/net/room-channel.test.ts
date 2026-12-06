@@ -30,25 +30,19 @@ it.each([
   const room = new Room('same-name', { channel: guestChannel })
   const host = join(room, hostChannel)
   const guest = join(room, guestChannel)
-  const duration = params.get('zorb.morphTime')!.def
-  expect(duration.betaDefault).toBeGreaterThan(Number(duration.default))
-  expect(guest.welcome.params[duration.id]).toBe(enabled ? duration.betaDefault : duration.default)
-  for (const id of ['buggy.steerLimit', 'buggy.cornerDownforce', 'buggy.slide', 'buggy.followMax', 'buggy.followSmoothing']) {
+  // A sparse welcome may omit shared defaults. Every promoted world control must
+  // still resolve to the room's value on a guest from either channel.
+  const promoted = ['zorb.morphTime', 'buggy.steerLimit', 'buggy.cornerDownforce', 'buggy.slide',
+    'buggy.followMax', 'buggy.followSmoothing', 'jet.hoverBrakeTurn', 'sky.lobbyCelestial',
+    'sky.planetaryAtmo', 'world.scenerySpringPhysics', 'terrain.macroShapes']
+  const world = room.snapshot().params
+  for (const id of promoted) {
     const def = params.get(id)!.def
-    expect(guest.welcome.params[id]).toBe(enabled ? def.betaDefault : def.default)
+    expect(def.scope, id).toBe('world')
+    expect(world[id], id).toBe(def.default)
+    expect(guest.welcome.params[id] ?? def.default, id).toBe(world[id])
   }
-  const turn = params.get('jet.hoverBrakeTurn')!.def
-  expect(turn.scope).toBe('world')
-  expect(guest.welcome.params[turn.id]).toBe(enabled ? turn.betaDefault : turn.default)
   expect(room.channel).toBe(hostChannel)
-  expect(host.welcome.params['sky.lobbyCelestial']).toBe(enabled)
-  expect(guest.welcome.params['sky.lobbyCelestial']).toBe(enabled)
-  expect(host.welcome.params['sky.planetaryAtmo']).toBe(enabled)
-  expect(guest.welcome.params['sky.planetaryAtmo']).toBe(enabled)
-  expect(host.welcome.params['world.scenerySpringPhysics']).toBe(enabled)
-  expect(guest.welcome.params['world.scenerySpringPhysics']).toBe(enabled)
-  expect(host.welcome.params['terrain.macroShapes']).toBe(enabled)
-  expect(guest.welcome.params['terrain.macroShapes']).toBe(enabled)
   expect(host.welcome.params[preview.def.id]).toBe(enabled)
   expect(guest.welcome.params[preview.def.id]).toBe(enabled)
   expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(enabled)

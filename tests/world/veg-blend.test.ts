@@ -35,9 +35,8 @@ function nodesOf(node: unknown): unknown[] {
 }
 
 describe('plants blended into the ground (#330)', () => {
-  // Bug: the preview reaches production players before the owner has signed it off.
-  it('is off as shipped and on in the beta, and its sliders do nothing while it is off', () => {
-    expect(defaultForChannel(vegBlend.def, 'production')).toBe(0)
+  it('is enabled by default, and its sliders do nothing while it is off', () => {
+    expect(defaultForChannel(vegBlend.def, 'production')).toBe(1)
     expect(defaultForChannel(vegBlend.def, 'beta')).toBe(1)
     expect(vegBlend.def.scope).toBe('world')
     params.set(vegBlend.def.id, 0)

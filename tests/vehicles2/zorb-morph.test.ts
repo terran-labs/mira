@@ -40,7 +40,7 @@ function spawn(kind: VehicleKind, y = 2) {
 describe('fast zorb morph', () => {
   it('moves the wings and lattice together on the first step in both directions', () => {
     params.set('zorb.morph', 2)
-    params.set('zorb.morphTime', params.get('zorb.morphTime')!.def.betaDefault!)
+    params.set('zorb.morphTime', params.get('zorb.morphTime')!.def.default)
     const { h, v, done } = spawn('buggy')
     const shield = new ZorbShield(h.game.scene)
     const draw = () => {

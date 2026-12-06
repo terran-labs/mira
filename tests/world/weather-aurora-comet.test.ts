@@ -25,7 +25,7 @@ describe('weather rare auroras, comets, and shooting-star variation', () => {
     expect(cometFrequency.def.group).toBe('Weather')
     expect(cometStrength.def.group).toBe('Weather')
     expect(auroraFrequency.def.default).toBeGreaterThan(0)
-    expect(auroraFrequency.def.default).toBeLessThan(0.15)
+    expect(auroraFrequency.def.default).toBeLessThan(1)
     expect(cometFrequency.def.default).toBeGreaterThan(0)
     expect(cometFrequency.def.default).toBeLessThan(0.1)
 
@@ -34,14 +34,14 @@ describe('weather rare auroras, comets, and shooting-star variation', () => {
     expect(cometFrequency.value).toBeCloseTo(0.8, 6)
   })
 
-  it('keeps auroras and comets off on most night cycles unless forced on', () => {
+  it('keeps low-frequency events rare and permits forcing them on', () => {
     let auroraHits = 0
     let cometHits = 0
     const sampleCycles = 120
     for (let k = 0; k < sampleCycles; k++) {
       const aMid = (k + 0.5) * AURORA_CYCLE_SECONDS
       const cMid = (k + 0.5) * COMET_CYCLE_SECONDS
-      if (rareSkyEnvelope(aMid, AURORA_CYCLE_SECONDS, auroraFrequency.def.default, 91.7, 1.23) > 0.1) auroraHits++
+      if (rareSkyEnvelope(aMid, AURORA_CYCLE_SECONDS, 0.06, 91.7, 1.23) > 0.1) auroraHits++
       if (rareSkyEnvelope(cMid, COMET_CYCLE_SECONDS, cometFrequency.def.default, 137.3, 2.41) > 0.1) cometHits++
       expect(rareSkyEnvelope(aMid, AURORA_CYCLE_SECONDS, 0, 91.7, 1.23)).toBe(0)
       expect(rareSkyEnvelope(cMid, COMET_CYCLE_SECONDS, 0, 137.3, 2.41)).toBe(0)

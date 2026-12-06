@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
-import { applyChannelDefaults, params } from '../../shared/params'
+import { params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
 import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
@@ -31,17 +31,11 @@ function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) {
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
-  it('enables underwater focus from High on beta and keeps production opt-in', () => {
-    const strengths = () => LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus'])
-    try {
-      applyChannelDefaults('beta')
-      const preview = params.get('post.underwaterFocus')!.def.betaDefault
-      expect(preview).toBeGreaterThan(0)
-      expect(strengths()).toEqual([0, 0, 0, preview, preview, preview])
-    } finally {
-      applyChannelDefaults('production')
-    }
-    expect(strengths()).toEqual([0, 0, 0, 0, 0, 0])
+  it('enables underwater focus from High upward', () => {
+    const focus = params.get('post.underwaterFocus')!.def.default
+    expect(focus).toBeGreaterThan(0)
+    expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus']))
+      .toEqual([0, 0, 0, focus, focus, focus])
   })
   it('names six levels and gives each a complete preset of the registered parameters', () => {
     expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])

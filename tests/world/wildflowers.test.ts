@@ -58,7 +58,7 @@ function blocks(grown: Grown[]): Uint16Array {
 describe.each([[2, 'alpine'], [3, 'archipelago']] as const)('wildflowers on %i (%s)', (look, name) => {
   it('leaves the meadow as shipped with the preview off', () => {
     wildflowers.value = 0
-    expect(FLORA[look].layers(100).some((l) => l.shapes || l.pockets)).toBe(false)
+    expect(FLORA[look].layers(100).filter(l => !l.motes).some(l => l.shapes || l.pockets)).toBe(false)
     expect(wildflowerKinds(look).length).toBeGreaterThan(0)
   })
 

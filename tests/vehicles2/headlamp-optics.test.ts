@@ -1,6 +1,6 @@
 /**
  * Physical headlamps (#304, src/vehicles/effects/headlampOptics.ts). Bugs these catch:
- *   - the preview reaching production players, or a room that does not know the setting;
+ *   - a room that does not know the headlamp setting;
  *   - a lamp floating off its body, or a beam that no longer leaves the lens a player sees;
  *   - a faceted or inside-out lamp, or a non-finite vertex;
  *   - glare showing through the vehicle from behind or from the seat, or a dark lamp glowing;
@@ -41,9 +41,9 @@ function nearest(geometries: readonly T.BufferGeometry[], at: T.Vector3): number
   return best
 }
 
-describe('the headlamp preview is off in production and on in beta', () => {
+describe('headlamp optics are enabled by default', () => {
   it('ships off, previews on, and is a world setting the room validates', () => {
-    expect(defaultForChannel(headlampOptics.def, 'production')).toBe(0)
+    expect(defaultForChannel(headlampOptics.def, 'production')).toBe(1)
     expect(defaultForChannel(headlampOptics.def, 'beta')).toBe(1)
     expect(headlampOptics.def.scope).toBe('world')
     expect(params.get(id)).toBe(headlampOptics)

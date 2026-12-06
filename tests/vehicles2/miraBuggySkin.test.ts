@@ -109,9 +109,8 @@ it('builds without any network request, with finite geometry, and moves its part
   }
 })
 
-it('reveals the full flexed wing by uniform on beta and preserves the production stretch', async () => {
-  expect(wingScan.def.default).toBe(0)
-  expect(wingScan.def.betaDefault).toBe(1)
+it('reveals the full flexed wing by uniform and preserves the optional stretch', async () => {
+  expect(wingScan.def.default).toBe(1)
   const previous = wingScan.value
   const skin = new MiraBuggySkin()
   try {

@@ -37,7 +37,7 @@
  *
  *  - `zorb.morph` 1 to 3 (#226) replace the one-second grow and the 1.4 s shrink with a fast
  *    eased morph over `zorb.morphTime`, the car carried on the ball's base (`carry`), drawn by
- *    the morph shell (`morphMaterial`). 0, the default, is everything above unchanged.
+ *    the morph shell (`morphMaterial`). 0 selects the original transition.
  *
  * Frames: Unity is left handed with +Z forward, ours is right handed with -Z forward and a
  * three.js camera looks down its -Z. A Unity camera-local direction (x, y, z) is (x, y, -z) in

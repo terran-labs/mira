@@ -1,4 +1,4 @@
-import { defaultForChannel, localizedThermals, thermalClimb, thermalRadius, worldGravity } from '../../shared/params'
+import { localizedThermals, thermalClimb, thermalRadius, worldGravity } from '../../shared/params'
 import { expect, it } from 'vitest'
 import type { Terrain } from '../../src/world/Terrain'
 import { SPARKLE, addThermalWind, buildThermals, plumePosition, sparkleLight, sparkleSize, thermalAcceleration, thermalColumns } from '../../src/world/weather/thermals'
@@ -51,9 +51,9 @@ it('keeps the visible pocket inside the lift field as host and guest retune its 
   const host = terrain(), guest = terrain()
   const previous = localizedThermals.value, radius = thermalRadius.value
   try {
-    localizedThermals.value = defaultForChannel(localizedThermals.def, 'production')
+    localizedThermals.value = 0
     expect(thermalColumns(host, 1)[0].radius).toBe(60)
-    localizedThermals.value = defaultForChannel(localizedThermals.def, 'beta')
+    localizedThermals.value = localizedThermals.def.default
     const initial = thermalColumns(host, 1)[0]
     expect(initial.radius).toBeLessThan(60)
     thermalRadius.value = 2 * radius

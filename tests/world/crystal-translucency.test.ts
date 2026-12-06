@@ -20,9 +20,8 @@ const unit = (v: readonly number[]): [number, number, number] => {
 }
 
 describe('translucent crystals (issue #314)', () => {
-  it('is off in production and on in the beta preview', () => {
-    // Bug this catches: the preview reaching production players before the owner signs it off.
-    expect(crystalTranslucency.def).toMatchObject({ scope: 'world', default: 0, betaDefault: 1 })
+  it('is enabled by default', () => {
+    expect(crystalTranslucency.def).toMatchObject({ scope: 'world', default: 1 })
   })
 
   it('draws a cluster in two halves without moving, losing or doubling a vertex', () => {

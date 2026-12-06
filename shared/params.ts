@@ -171,7 +171,7 @@ export const worldGravity = defineParam({
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 export const thermalRadius = defineParam<number>({
   id: 'weather.thermalRadius', label: 'Thermal radius scale', group: 'Weather', scope: 'world',
@@ -207,7 +207,7 @@ export const worldNameSeed = defineParam({
   default: 0, min: -999999, max: 999999999, step: 1,
 })
 
-export const jetRepulsors = defineParam<number>({ id: 'jet.repulsors', label: 'Hover thruster presence', group: 'Jet', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 2, step: .05 })
+export const jetRepulsors = defineParam<number>({ id: 'jet.repulsors', label: 'Hover thruster presence', group: 'Jet', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
 export const jetCatchDuration = defineParam<number>({ id: 'jet.catchDuration', label: 'Hover thruster engagement (s)', group: 'Jet', scope: 'world', default: .45, min: .05, max: 1, step: .05 })
 
 /**

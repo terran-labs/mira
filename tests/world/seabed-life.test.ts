@@ -204,7 +204,8 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       for (const [k, share] of plain) if (!detailed.has(k)) expect(share).toBe(0)
       return { all: [...new Set([...plain.keys(), ...detailed.keys()])].sort(), full, changing }
     }
-    // The fade is off by default; this drives it on, then off below.
+    // Exercise the fixed-distance fade independently of the level-dependent morph.
+    params.set(waterKelpMorph.def.id, 0)
     params.set(waterKelpFade.def.id, 6)
     life.update()
     expect(drawn().all).toEqual(want)
@@ -272,7 +273,7 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
   })
 
   it('keeps today\'s single detail distance while the morph is off, at every graphics level', () => {
-    expect(waterKelpMorph.def.default).toBe(0)
+    params.set(waterKelpMorph.def.id, 0)
     for (let level = 0; level <= 5; level++) expect(kelpLod(level)).toEqual({ reach: waterKelpDetail.def.default, band: 0, hold: 0 })
     params.set(waterKelpMorph.def.id, 14)
     let last = 0

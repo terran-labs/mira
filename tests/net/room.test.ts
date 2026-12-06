@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
-import { params } from '../../shared/params'
+import { previewFixture } from '../core/previewFixture'
+import { defineParam, params } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
+
+defineParam<number>(previewFixture)
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []

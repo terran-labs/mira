@@ -19,6 +19,7 @@ function scene(position: Vector3) {
 }
 
 it('keeps the production hop and never deploys sub mode with the feature off', () => {
+  params.set(hoverSubMode.def.id, 0)
   const h = scene(new Vector3(5, 13, 0))
   try {
     h.step(h.v, 40)

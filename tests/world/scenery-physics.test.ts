@@ -23,9 +23,8 @@ it('has a finite contact normal at exact overlap and ignores invalid velocities'
   expect(contact(stem, 2, 0, 0, 1, NaN, 0, dt)).toBeUndefined()
 })
 
-it('keeps contact off in production and on in beta', () => {
-  expect(scenerySpringPhysics.def.default).toBe(0)
-  expect(scenerySpringPhysics.def.betaDefault).toBe(1)
+it('enables scenery contact by default', () => {
+  expect(scenerySpringPhysics.def.default).toBe(1)
 })
 
 it('detects the nose of a moving chassis before the elder core and applies an outward impulse', async () => {

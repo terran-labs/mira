@@ -83,9 +83,9 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
 }
 
 describe('the preview setting', () => {
-  it('is a world setting, off in production and on in beta', () => {
-    expect(riverSeating.def).toMatchObject({ id: 'terrain.riverSeating', scope: 'world', default: 0, betaDefault: 1 })
-    expect(currentTerrainSettings().riverSeating).toBe(0)
+  it('is a world setting, enabled by default', () => {
+    expect(riverSeating.def).toMatchObject({ id: 'terrain.riverSeating', scope: 'world', default: 1 })
+    expect(currentTerrainSettings().riverSeating).toBe(riverSeating.def.default)
   })
 
   it('off, a lava river is drawn and floated on exactly as before: its planned line, level across, no weights', () => {

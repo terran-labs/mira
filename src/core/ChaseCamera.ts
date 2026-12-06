@@ -42,7 +42,7 @@ const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) ==
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
-export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Cockpit zoom dial', group: 'Camera', scope: 'client', default: false, betaDefault: true })
+export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Cockpit zoom dial', group: 'Camera', scope: 'client', default: true })
 const referenceTangent = Math.tan(35 * Math.PI / 180)
 export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
 export const opticalFov = (zoom: number) => Math.atan(referenceTangent / zoom) * 360 / Math.PI

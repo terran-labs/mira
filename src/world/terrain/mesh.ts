@@ -30,7 +30,7 @@ import { refineCliffs, type CliffDetail } from './cliffSubdivision'
 
 export const cliffSubdiv = defineParam<number>({
   id: 'terrain.cliffSubdiv', label: 'Subdivide steep cliffs', group: 'Terrain',
-  scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
 /** Cells per chunk side. 512 cells / 64 = 8 x 8 chunks. */

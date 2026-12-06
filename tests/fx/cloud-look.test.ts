@@ -159,8 +159,7 @@ describe('cloud look in the post chain', () => {
     }
   })
 
-  it('ships off in production and on in the beta', () => {
-    expect(P.postCloudLook.def.default).toBe(0)
-    expect(P.postCloudLook.def.betaDefault).toBe(1)
+  it('is enabled by default', () => {
+    expect(P.postCloudLook.def.default).toBe(1)
   })
 })
