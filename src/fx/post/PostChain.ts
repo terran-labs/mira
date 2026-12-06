@@ -350,6 +350,7 @@ export class PostChain {
   private readonly prevProj = new THREE.Matrix4()
   private readonly prevPos = new THREE.Vector3()
   private readonly prevOrientation = new THREE.Quaternion()
+  private prevCameraMode?: ParamValue
   private hasPrev = false
   /** 0 to 1, jumps to 1 when the watched vehicle goes under and decays over about 0.7 s. */
   private lastAt = 0
@@ -708,7 +709,7 @@ export class PostChain {
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
     const historyKey = temporalOn
-      ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}|${preset?.value('camera.mode') ?? params.get('camera.mode')?.value}`
+      ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}`
       : ''
     const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
@@ -955,10 +956,14 @@ export class PostChain {
     this.lastAt = now
     const posDeltaSq = this.prevPos.distanceToSquared(camera.position)
     const rotDot = Math.abs(this.prevOrientation.dot(camera.quaternion))
-    const jumped = !this.hasPrev || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
+    // Changing seats invalidates the previous image even at rest. The resolve shader
+    // and its render targets can be reused for the new view.
+    const cameraMode = params.get('camera.mode')?.value
+    const jumped = !this.hasPrev || cameraMode !== this.prevCameraMode || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
+    this.prevCameraMode = cameraMode
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
-    if (jumped && this.built?.temporalNode) { this.built.temporalNode.setSize(1, 1); this.historyResets++ }
+    if (jumped && this.built?.temporalNode) { this.built.temporalNode.resetHistory(); this.historyResets++ }
     this.prevOrientation.copy(camera.quaternion)
     if (jumped) { this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix) }
     ;(u.prevView.value as THREE.Matrix4).copy(this.prevView)
