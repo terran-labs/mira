@@ -751,7 +751,10 @@ try {
       return { p: [p.x, p.y, p.z], lava: window.mira.terrain.liquidHeightAt?.(x, z) }
     }, { zone, angle })
     const score = (id) => a.evaluate((id) => window.miraNet.game.scores[id] ?? 0, id)
-    const baseAngle = await a.evaluate((zone) => {
+    // Keep at least ~6.7 m chord separation between A and B even on compact massif landing zones (r = 7 m),
+    // while keeping the original 0.15 rad spacing on wide crater rims (r >= 50 m).
+    const parkSep = Math.max(0.15, Math.min(Math.PI, 7 / Math.max(1, (zone.inner + zone.outer) / 2)))
+    const baseAngle = await a.evaluate(({ zone, sep }) => {
       const r = (zone.inner + zone.outer) / 2
       const { terrain } = window.mira
       const isDry = (ang, rad) => {
@@ -768,11 +771,11 @@ try {
         const hNext = terrain.heightAt(zone.x + Math.cos(ang + dAng) * r, zone.z + Math.sin(ang + dAng) * r)
         return Math.abs(hOut - hIn) < 2.5 && Math.abs(hNext - hPrev) < 2.5
       }
-      const offsets = [-0.15, 0, 0.15, 0.30]
+      const offsets = r >= 20 ? [-sep, 0, sep, 2 * sep] : [0, sep]
       let bestAng = null, bestSlope = Infinity
       for (let k = 0; k < 64; k++) {
         const ang = (k * Math.PI * 2) / 64
-        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, r - 6) && isDry(ang + d, r + 6) && isFlat(ang + d))) {
+        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, Math.max(0, r - 6)) && isDry(ang + d, r + 6) && isFlat(ang + d))) {
           const slope = Math.max(...offsets.map((d) => {
             const hIn = terrain.heightAt(zone.x + Math.cos(ang + d) * (r - 5), zone.z + Math.sin(ang + d) * (r - 5))
             const hOut = terrain.heightAt(zone.x + Math.cos(ang + d) * (r + 5), zone.z + Math.sin(ang + d) * (r + 5))
@@ -784,10 +787,10 @@ try {
       if (bestAng !== null) return bestAng
       for (let k = 0; k < 64; k++) {
         const ang = (k * Math.PI * 2) / 64
-        if (isDry(ang, r) && isDry(ang + 0.15, r)) return ang
+        if (isDry(ang, r) && isDry(ang + sep, r)) return ang
       }
       return 0.3
-    }, zone)
+    }, { zone, sep: parkSep })
     const parkedA = await park(a, baseAngle)
     await b.evaluate(() => { const s = window.mira.terrain.spawnPoint(1); window.mira.player.teleport(s.position, 0) })
     // Wait for the server's result, rather than starting a four-second timer while a
@@ -803,7 +806,7 @@ try {
 
     // Re-seat A right before B joins so A has not drifted off a sloped crater rim during the solo scoring wait.
     await park(a, baseAngle)
-    await park(b, baseAngle + 0.15)
+    await park(b, baseAngle + parkSep)
     // Both pages must have seen the contest before the baseline is taken. The room sends any
     // point it scored before the hill became contested ahead of the 'contest' update, so a page
     // that shows "contested" has every earlier point. Waiting on B alone and reading the score on
