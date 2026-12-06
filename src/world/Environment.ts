@@ -400,7 +400,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const lightDirection = new THREE.Vector3()
   const sunColor = new THREE.Color()
   const horizonColor = new THREE.Color()
-  const rgb: RGB = [0, 0, 0]
   const tint: RGB = [0, 0, 0]
   const avgSky: RGB = [0, 0, 0]
   let adapted = Number.NaN
@@ -473,6 +472,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let sunC0 = NaN, sunC1 = NaN, sunC2 = NaN
   let midFlatValid = false
   let sunlightValid = false
+  let cachedNightSky = 0
+  let atmoCR = NaN, atmoCH = NaN, atmoCS = NaN, atmoCScale = NaN, atmoCTR0 = NaN, atmoCTM0 = NaN, atmoCAir = NaN
+  let hcAtmoValid = false
+  let midAtmoValid = false
+  let midAtmoX = NaN, midAtmoZ = NaN
+  const cachedMidAtmo: RGB = [0, 0, 0]
+  let lastCsmGrazing = NaN, lastCsmBaseFar = NaN, lastCsmAspect = 0, lastCsmAdjusted = false
   const cachedBetaR: RGB = [0, 0, 0], cachedBetaM: RGB = [0, 0, 0], cachedGlowTint: RGB = [0, 0, 0]
   const cachedNightTint: RGB = [0, 0, 0], cachedTwilightTint: RGB = [0, 0, 0], cachedSunlight: RGB = [0, 0, 0]
   const cachedMidFlat: RGB = [0, 0, 0]
@@ -574,6 +580,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       glowTint(sp, cachedGlowTint)
       sky.glowTint.value.set(cachedGlowTint[0], cachedGlowTint[1], cachedGlowTint[2])
       nightTint(sp, cachedNightTint)
+      cachedNightSky = diffuseSkyLevel(-1, sp) * luminance(cachedNightTint)
       twilightTint(sp, cachedTwilightTint)
       cloudSky.twilight[0] = cachedTwilightTint[0]; cloudSky.twilight[1] = cachedTwilightTint[1]; cloudSky.twilight[2] = cachedTwilightTint[2]
     }
@@ -761,8 +768,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
-      const nightSky = diffuseSkyLevel(-1, sp) * luminance(cachedNightTint)
-      const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(nightSky, P.skyAutoExposure.value) / expAdapted))
+      const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(cachedNightSky, P.skyAutoExposure.value) / expAdapted))
       atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost
       // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
       for (let i = 0; i < 3; i++) atmoLive.ground[i] = m[i] * 0.5
@@ -775,7 +781,19 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // sky's own, so the planet's edge melts into the rim of air drawn round it.
     const leftAir = planetary ? 1 - atmoLive.air : 0
     if (leftAir > 0) {
-      horizonColors(sun, sp, hcAtmo, groundSky)
+      const atmoSame = sunSpSame &&
+        atmo.shape.radius === atmoCR && atmo.shape.height === atmoCH && atmo.steps === atmoCS &&
+        atmo.sunScale === atmoCScale && atmo.tauR[0] === atmoCTR0 && atmo.tauM[0] === atmoCTM0 && atmo.air === atmoCAir
+      if (!atmoSame) {
+        atmoCR = atmo.shape.radius; atmoCH = atmo.shape.height; atmoCS = atmo.steps
+        atmoCScale = atmo.sunScale; atmoCTR0 = atmo.tauR[0]; atmoCTM0 = atmo.tauM[0]; atmoCAir = atmo.air
+        hcAtmoValid = false
+        midAtmoValid = false
+      }
+      if (!hcAtmoValid) {
+        horizonColors(sun, sp, hcAtmo, groundSky)
+        hcAtmoValid = true
+      }
       for (let i = 0; i < 3; i++) {
         hc.toward[i] += (hcAtmo.toward[i] - hc.toward[i]) * leftAir
         hc.away[i] += (hcAtmo.away[i] - hc.away[i]) * leftAir
@@ -809,8 +827,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       midRgbScratch[0] = cachedMidFlat[0]; midRgbScratch[1] = cachedMidFlat[1]; midRgbScratch[2] = cachedMidFlat[2]
       const mid = midRgbScratch
       if (leftAir > 0) {
-        const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
-        for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
+        if (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ) {
+          capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
+          midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
+        }
+        for (let i = 0; i < 3; i++) mid[i] += (cachedMidAtmo[i] - mid[i]) * leftAir
       }
       hz.mid.value.set(mid[0], mid[1], mid[2])
       const camAbove = Math.max(0, game.camera.position.y - h.sea)
@@ -872,6 +893,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (csm?.enabled.value && csm.camera && (cam.aspect !== csmAspect || cam.fov !== csmFov)) {
       csmAspect = cam.aspect
       csmFov = cam.fov
+      lastCsmAdjusted = false
       csm.updateFrustums()
       // Scale the normal offset with each cascade's texel footprint.
       for (const l of csm.lights) {
@@ -896,11 +918,20 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const lights = csm.lights
       const needAdjust = (stabilize || restoreBias) && csmAspect !== 0
       const baseFar = light.shadow.camera.far
+      const adjustNow = needAdjust && (!lastCsmAdjusted || grazing !== lastCsmGrazing || baseFar !== lastCsmBaseFar || csmAspect !== lastCsmAspect)
+      if (adjustNow) {
+        lastCsmAdjusted = true
+        lastCsmGrazing = grazing
+        lastCsmBaseFar = baseFar
+        lastCsmAspect = csmAspect
+      } else if (!needAdjust) {
+        lastCsmAdjusted = false
+      }
       for (let i = 0; i < lights.length; i++) {
         const l = lights[i]
         if (!l.shadow) continue
         const sh = l.shadow
-        if (needAdjust) {
+        if (adjustNow) {
           const camera = sh.camera
           const width = camera.right - camera.left
           sh.normalBias = cascadeNormalBias(width / sh.mapSize.width, grazing)
