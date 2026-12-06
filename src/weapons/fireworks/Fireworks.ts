@@ -60,6 +60,7 @@ const SNAP = 1.8
 const SMOKE_ALPHA = 4.5
 /** Night glitter: sparks shed along the stars' paths, hanging a second or more (night only). */
 const GLITTER = [60, 140, 330] as const, GLITTER_EVERY = [5, 3, 2] as const
+const GLITTER_TIMES = [0.2, 0.45, 0.75] as const
 /**
  * A phone (narrow or touch screen): Low's star and smoke counts and smaller puffs at any graphics level,
  * since a sky full of large soft puffs and opaque daytime stars is what costs a phone's GPU most.
@@ -136,6 +137,7 @@ export class Fireworks {
   private readonly c = new T.Color()
   private readonly c3 = new T.Color()
   private readonly c3pos = new T.Vector3()
+  private readonly grey = new T.Color()
   private readonly nearSpec: SparkSpec = { life: 1, width: 0, drag: 0, gravity: 0, streak: 0, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
   private readonly nearGlitter: SparkSpec = { life: 1, width: 0, drag: 0, gravity: 0, streak: 0, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
   private readonly palette = [new T.Color(), new T.Color(), new T.Color()]
@@ -151,7 +153,11 @@ export class Fireworks {
   private readonly unwarm: () => void
 
   /** Bursts alive now (at most MAX_BURSTS). */
-  get alive(): number { return this.ends.filter(e => e > this.clock).length }
+  get alive(): number {
+    let n = 0
+    for (let i = 0; i < this.ends.length; i++) if (this.ends[i] > this.clock) n++
+    return n
+  }
 
   private rebuild(): void {
     this.level = Math.max(0, Math.min(2, Number(graphicsLevel.value)))
@@ -224,7 +230,8 @@ export class Fireworks {
       if (!trailing) return
       // At night every GLITTER_EVERY-th star sheds glitter that hangs where it passed.
       if (night > 0.3 && used % GLITTER_EVERY[level] === 0) {
-        for (const t of [0.2, 0.45, 0.75]) {
+        for (let gi = 0; gi < GLITTER_TIMES.length; gi++) {
+          const t = GLITTER_TIMES[gi]
           if (glitter >= glitterCap || t > s.life * 0.7) break
           glitterSpec.life = 1.2 + this.next() * 0.6
           this.stars.emit(travel(at, v, s.drag, s.gravity, t, this.g), this.v2.set(0, -1.5, 0), narrow(glitterSpec, this.nearGlitter), this.c2.copy(color).multiplyScalar(0.6 * near), delay + t); glitter++
@@ -251,7 +258,7 @@ export class Fireworks {
     }
     gold.setRGB(4.4, 2.6, 0.7)
     // Smoke: grey, faintly the shooter's first colour.
-    const grey = this.c.setRGB(0.72, 0.72, 0.74).lerp(new T.Color(a.r / 4.2, a.g / 4.2, a.b / 4.2), 0.18).clone()
+    const grey = this.grey.setRGB(0.72, 0.72, 0.74).lerp(this.c2.setRGB(a.r / 4.2, a.g / 4.2, a.b / 4.2), 0.18)
     let puffs = 0
     const puff = (at: T.Vector3, life: number, size: number, grow: number, delay: number) => {
       if (puffs >= smokeCap) return

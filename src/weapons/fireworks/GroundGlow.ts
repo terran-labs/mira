@@ -30,6 +30,7 @@ interface Slot {
   tint: { value: T.Color }
   start: number
   seconds: number
+  invSeconds: number
 }
 
 export class GroundGlow {
@@ -89,7 +90,7 @@ export class GroundGlow {
       const beyond = new T.Mesh(geometry, makeMaterial('far'))
       const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
-      this.slots.push({ mesh, beyond, detachHalf, fade, tint, start: -Infinity, seconds: 1 })
+      this.slots.push({ mesh, beyond, detachHalf, fade, tint, start: -Infinity, seconds: 1, invSeconds: 1 })
     }
   }
 
@@ -119,7 +120,7 @@ export class GroundGlow {
     }
     position.needsUpdate = true
     slot.tint.value.copy(color)
-    slot.start = this.clock + delay; slot.seconds = seconds
+    slot.start = this.clock + delay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
     const end = slot.start + seconds
     if (end > this.maxEnd) this.maxEnd = end
     slot.fade.value = 0; slot.mesh.visible = false
@@ -129,11 +130,12 @@ export class GroundGlow {
     this.clock += Math.min(0.1, dt)
     if (this.clock > this.maxEnd && !this.anyVisible) return
     let visible = false
-    for (const s of this.slots) {
-      const t = (this.clock - s.start) / s.seconds
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i]
+      const t = (this.clock - s.start) * s.invSeconds
       const on = t >= 0 && t < 1
       s.mesh.visible = on
-      s.fade.value = on ? (1 - t) ** 1.6 : 0
+      s.fade.value = on ? (t === 0 ? 1 : (1 - t) ** 1.6) : 0
       if (on) visible = true
     }
     this.anyVisible = visible
