@@ -50,6 +50,7 @@ export class BotGearController {
   private readonly seed: number
   private readonly forward = new Vector3()
   private readonly rotation = new Quaternion()
+  private readonly usableScratch: BotGearOption[] = []
   constructor(
     private readonly vehicle: Vehicle,
     private readonly wrapSize: () => number | undefined,
@@ -81,17 +82,32 @@ export class BotGearController {
     this.forward.set(0, 0, -1).applyQuaternion(this.rotation)
     if (mayDrive) this.avoid(dt, input)
     else { this.dodge = 0; this.threatId = null; this.threatTime = 0 }
-    const options = this.hooks.available(this.vehicle).filter(o => Number.isFinite(o.range) && o.range > 0 && Number.isFinite(o.cooldown) && o.cooldown >= 0 && (o.chargeSeconds === undefined || Number.isFinite(o.chargeSeconds) && o.chargeSeconds >= 0))
     if (!mayFire || !target?.body.isValid() || target === this.vehicle) { this.cancel(); this.candidate = null; this.seenFor = 0; return }
     const here = this.vehicle.body.translation(), raw = target.body.translation(), wrap = this.wrapSize()
     const x = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x, z = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
-    const dx = x - here.x, dy = raw.y - here.y, dz = z - here.z, distance = Math.hypot(dx, dy, dz)
-    const aimed = distance > 1 && (dx * this.forward.x + dy * this.forward.y + dz * this.forward.z) / distance > 0.85
-    const usable = options.filter(o => distance <= o.range)
-    if (!aimed || !usable.length || !this.clearShot(target)) { this.cancel(); this.seenFor = 0; return }
+    const dx = x - here.x, dy = raw.y - here.y, dz = z - here.z
+    const distSq = dx * dx + dy * dy + dz * dz
+    if (distSq <= 1) { this.cancel(); this.seenFor = 0; return }
+    const distance = Math.sqrt(distSq)
+    const aimed = (dx * this.forward.x + dy * this.forward.y + dz * this.forward.z) > 0.85 * distance
+    if (!aimed) { this.cancel(); this.seenFor = 0; return }
+    const rawOptions = this.hooks.available(this.vehicle)
+    const usable = this.usableScratch
+    usable.length = 0
+    for (let i = 0; i < rawOptions.length; i++) {
+      const o = rawOptions[i]
+      if (Number.isFinite(o.range) && o.range > 0 && distance <= o.range && Number.isFinite(o.cooldown) && o.cooldown >= 0 && (o.chargeSeconds === undefined || (Number.isFinite(o.chargeSeconds) && o.chargeSeconds >= 0))) {
+        usable.push(o)
+      }
+    }
+    if (!usable.length || !this.clearShot(target)) { this.cancel(); this.seenFor = 0; return }
     if (this.active) {
       const a = this.active
-      if (a.target !== target || !usable.some(o => o.id === a.option.id)) { this.cancel(); return }
+      let stillUsable = false
+      if (a.target === target) {
+        for (let i = 0; i < usable.length; i++) if (usable[i].id === a.option.id) { stillUsable = true; break }
+      }
+      if (!stillUsable) { this.cancel(); return }
       input.fire = false
       a.held += dt
       // Three physics steps cover executor ordering and floating point charge accumulation.
@@ -108,45 +124,57 @@ export class BotGearController {
     if (this.wait > 0 || this.seenFor < 0.4 + this.seed % 4 * 0.1) return
     // Against something flying, Plasma Thunder when it can: its proximity fuse is made for
     // aircraft (thunderRules.ts). Otherwise the games' choice, else each piece of gear in turn.
-    const option = (dy > AIR_TARGET && usable.find(o => o.id === 'red')) || this.hooks.pick?.(this.vehicle, usable) || usable[(this.seed + this.sequence++) % usable.length]
+    let redOpt: BotGearOption | undefined
+    if (dy > AIR_TARGET) {
+      for (let i = 0; i < usable.length; i++) if (usable[i].id === 'red') { redOpt = usable[i]; break }
+    }
+    const option = redOpt || this.hooks.pick?.(this.vehicle, usable) || usable[(this.seed + this.sequence++) % usable.length]
     this.active = { option: { ...option }, target, held: 0 }
     input.fire = false
     this.hooks.act(this.vehicle, { gear: option.id, target, phase: 'press' })
+  }
+
+  private isDodgeSafe(hx: number, hz: number, look: number, side: number): boolean {
+    const fx = this.forward.x, fz = this.forward.z
+    const stepX = fx * look - fz * side * 4
+    const stepZ = fz * look + fx * side * 4
+    return this.safe(hx + stepX * 0.33, hz + stepZ * 0.33)
+      && this.safe(hx + stepX * 0.66, hz + stepZ * 0.66)
+      && this.safe(hx + stepX, hz + stepZ)
   }
 
   private avoid(dt: number, input: InputState) {
     // Wheel steering only. Aircraft use pitch/throttle on these axes and need their pilot.
     if (this.vehicle.kind === 'jet' || this.vehicle.kind === 'hovercraft') return
     const here = this.vehicle.body.translation(), velocity = this.vehicle.body.linvel(), wrap = this.wrapSize()
-    let closest = 30, threat: ReturnType<BotGearHooks['threats']>[number] | null = null
-    for (const t of this.hooks!.threats(this.vehicle)) {
+    let closestSq = 900, threat: ReturnType<BotGearHooks['threats']>[number] | null = null
+    const threats = this.hooks!.threats(this.vehicle)
+    for (let i = 0; i < threats.length; i++) {
+      const t = threats[i]
+      if (Math.abs(t.position.y - here.y) >= 8) continue
       const dx = (wrap ? nearestImage(t.position.x, here.x, wrap) : t.position.x) - here.x
       const dz = (wrap ? nearestImage(t.position.z, here.z, wrap) : t.position.z) - here.z
-      const d = Math.hypot(dx, dz)
-      const closing = dx * (t.velocity.x - velocity.x) + dz * (t.velocity.z - velocity.z) < 0
-      if (closing && d < closest && Math.abs(t.position.y - here.y) < 8) { closest = d; threat = t }
+      const dSq = dx * dx + dz * dz
+      if (dSq >= closestSq) continue
+      if (dx * (t.velocity.x - velocity.x) + dz * (t.velocity.z - velocity.z) < 0) { closestSq = dSq; threat = t }
     }
-    if (this.threatId !== (threat?.id ?? null)) { this.threatId = threat?.id ?? null; this.threatTime = 0 }
+    const nextThreatId = threat?.id ?? null
+    if (this.threatId !== nextThreatId) { this.threatId = nextThreatId; this.threatTime = 0 }
     this.threatTime += dt
-    let desired = 0
+    let desired = 0, look = -1
     if (threat && this.threatTime > 0.35 + this.seed % 4 * 0.1 && input.y > 0) {
-      const speed = Math.hypot(velocity.x, velocity.z), look = Math.max(8, Math.min(24, speed * 1.2))
+      const speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
+      look = Math.max(8, Math.min(24, speed * 1.2))
       const first = this.seed % 2 ? 1 : -1
-      for (const side of [first, -first]) {
-        let safe = true
-        for (const fraction of [0.33, 0.66, 1]) {
-          const x = here.x + this.forward.x * look * fraction - this.forward.z * side * 4 * fraction
-          const z = here.z + this.forward.z * look * fraction + this.forward.x * side * 4 * fraction
-          if (!this.safe(x, z)) { safe = false; break }
-        }
-        if (safe) { desired = side * 0.3; break }
-      }
+      if (this.isDodgeSafe(here.x, here.z, look, first)) desired = first * 0.3
+      else if (this.isDodgeSafe(here.x, here.z, look, -first)) desired = -first * 0.3
     }
     this.dodge += Math.max(-dt, Math.min(dt, desired - this.dodge))
     // Recheck the residual turn while easing out: a safe route last step may now be a cliff.
     if (Math.abs(this.dodge) > 0.001) {
-      const side = Math.sign(this.dodge), look = Math.max(8, Math.min(24, Math.hypot(velocity.x, velocity.z) * 1.2))
-      if (![0.33, 0.66, 1].every(f => this.safe(here.x + this.forward.x * look * f - this.forward.z * side * 4 * f, here.z + this.forward.z * look * f + this.forward.x * side * 4 * f))) this.dodge = 0
+      const side = Math.sign(this.dodge)
+      if (look < 0) look = Math.max(8, Math.min(24, Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z) * 1.2))
+      if (!this.isDodgeSafe(here.x, here.z, look, side)) this.dodge = 0
     }
     input.x = Math.max(-1, Math.min(1, input.x + this.dodge))
   }
