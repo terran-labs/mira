@@ -30,7 +30,10 @@ const isRound = (b: RestBox) => Math.abs(b.z - b.w) < .5
  * circles, the larger axis gap between the two boxes when either is a pill.
  */
 export function restSeparation(a: RestBox, b: RestBox): number {
-  if (isRound(a) && isRound(b)) return Math.hypot(a.x - b.x, a.y - b.y) - a.z - b.z
+  if (isRound(a) && isRound(b)) {
+    const dx = a.x - b.x, dy = a.y - b.y
+    return Math.sqrt(dx * dx + dy * dy) - a.z - b.z
+  }
   return Math.max(Math.abs(a.x - b.x) - a.z - b.z, Math.abs(a.y - b.y) - a.w - b.w)
 }
 
@@ -42,15 +45,31 @@ export function restSeparation(a: RestBox, b: RestBox): number {
  * what each wants.
  */
 export function pressAllowances(boxes: readonly RestBox[], wants: readonly number[], air: number, out: number[]): number[] {
-  out.length = boxes.length
-  for (let i = 0; i < boxes.length; i++) {
-    let allowed = Math.max(0, wants[i])
-    if (allowed > 0) for (let j = 0; j < boxes.length; j++) {
-      if (j === i) continue
-      const budget = restSeparation(boxes[i], boxes[j]) - air
-      const a = allowed, b = Math.max(0, wants[j])
-      if (wants[i] + b <= budget) continue
-      allowed = Math.min(a, budget <= 0 ? 0 : b > 0 ? budget * wants[i] / (wants[i] + b) : budget)
+  const n = boxes.length
+  out.length = n
+  for (let i = 0; i < n; i++) {
+    const wi = wants[i]
+    let allowed = wi > 0 ? wi : 0
+    if (allowed > 0) {
+      const bi = boxes[i]
+      const biRound = isRound(bi)
+      for (let j = 0; j < n; j++) {
+        if (j === i) continue
+        const bj = boxes[j]
+        let sep: number
+        if (biRound && isRound(bj)) {
+          const dx = bi.x - bj.x, dy = bi.y - bj.y
+          sep = Math.sqrt(dx * dx + dy * dy) - bi.z - bj.z
+        } else {
+          sep = Math.max(Math.abs(bi.x - bj.x) - bi.z - bj.z, Math.abs(bi.y - bj.y) - bi.w - bj.w)
+        }
+        const budget = sep - air
+        const wj = wants[j]
+        const b = wj > 0 ? wj : 0
+        if (wi + b <= budget) continue
+        allowed = Math.min(allowed, budget <= 0 ? 0 : b > 0 ? budget * wi / (wi + b) : budget)
+        if (allowed <= 0) break
+      }
     }
     out[i] = allowed
   }
@@ -135,11 +154,12 @@ export class GlassPress {
       } else {
         let index = 1
         while (elapsed > curve[index][0]) index++
-        const [t0, s0, l0] = curve[index - 1]
-        const [t1, s1, l1] = curve[index]
-        const u = Math.max(0, (elapsed - t0) / (t1 - t0))
-        const size = s0 + u * (s1 - s0)
-        const lift = l0 + u * (l1 - l0)
+        const p0 = curve[index - 1]
+        const p1 = curve[index]
+        const t0 = p0[0]
+        const u = Math.max(0, (elapsed - t0) / (p1[0] - t0))
+        const size = p0[1] + u * (p1[1] - p0[1])
+        const lift = p0[2] + u * (p1[2] - p0[2])
         if (this.target) {
           this.sizeProgress = this.initialSize + (1 - this.initialSize) * size
           this.lift = this.initialLift + (1 - this.initialLift) * lift

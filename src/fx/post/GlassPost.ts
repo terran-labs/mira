@@ -15,6 +15,7 @@ import { ScrollFaces } from '../../liquid-glass/scrollFaces'
 import './shader-surface.css'
 
 type N = any // The post graph carries colour, texture and velocity nodes.
+const EMPTY_PASSES: never[] = []
 const c = 'client'
 const glassThickness = defineParam({ id: 'glass.thickness', label: 'Glass thickness / radius', group: 'Clear lens', scope: c, default: 1.12, min: 0.05, max: 2, step: 0.01 })
 const glassBevel = defineParam({ id: 'glass.bevel', label: 'Bevel width / radius', group: 'Clear lens', scope: c, default: 0.53, min: 0.05, max: 1, step: 0.01 })
@@ -143,6 +144,7 @@ export class GlassPost {
     this.tuning.face.value.set(transfer.quadratic, transfer.slope, transfer.lift, settings.saturation.value * (1 - opacity))
     this.tuning.panel.value.set(transfer.panelSlope, transfer.panelLift)
     this.tuning.edges.value.set(settings.rim.value, settings.hair.value, .405 * settings.lift.value)
+    this.material.value.set(glassThickness.value, glassBevel.value, glassIndex.value, glassDispersion.value)
     this.frost.value = settings.frost.value / settings.frost.def.default
     const root = document.documentElement
     if (settings.growth.value) root.style.setProperty('--glass-extra-scale', String(1 + settings.growth.value))
@@ -245,7 +247,6 @@ export class GlassPost {
     }
     this.drawPlain = false
     const srcW = this.renderer!.getDrawingBufferSize(this.buffer).x
-    this.material.value.set(glassThickness.value, glassBevel.value, glassIndex.value, glassDispersion.value)
     controls.update()
     const view = controls.viewport.value
     const perPoint = srcW / Math.max(1, view.x)
@@ -263,7 +264,7 @@ export class GlassPost {
     else {
       const direct = graph.resting && !controls.pairSlots?.value.z ? graph.resting : graph.pipeline
       if (covered) graph.pipeline.render()
-      else this.timing.draw(this.renderer!, direct, graph.blur?.passes ?? [])
+      else this.timing.draw(this.renderer!, direct, graph.blur?.passes ?? EMPTY_PASSES)
     }
     if (!covered) {
       const on = controls.available

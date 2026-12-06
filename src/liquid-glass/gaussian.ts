@@ -12,19 +12,21 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
   const points = viewport.xy.max(vec2(1))
   const size = widthScale ? points.div(widthScale) : points
   const invSize = vec2(1).div(size)
-  function pass(sample: (at: N) => N, axis: N) {
+  function pass(sample: (at: N) => N, horizontalAxis: boolean) {
     let value: N = vec3(0)
     const uvCur = uv().toVar()
-    const stepAxis = axis.mul(invSize).toVar()
+    const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVar()
     for (const tap of glassBlurTaps) {
-      const at = clamp(uvCur.add(stepAxis.mul(tap.offset)), 0, 1)
+      const at = horizontalAxis
+        ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
+        : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
       value = value.add(sample(at).mul(tap.weight))
     }
     return value
   }
-  const horizontalRgb = pass(source, vec2(1, 0))
+  const horizontalRgb = pass(source, true)
   const horizontal = rtt(vec4(horizontalRgb, 1), 1, 1, { depthBuffer: false })
-  const verticalRgb = pass(at => horizontal.sample(at).rgb, vec2(0, 1)).toVar()
+  const verticalRgb = pass(at => horizontal.sample(at).rgb, false).toVar()
   const luma = vec3(.2126, .7152, .0722)
   const step = uniform(1)
   const vertical = rtt(vec4(verticalRgb, mix(horizontal.sample(uv()).a, dot(verticalRgb, luma), step)), 1, 1, { depthBuffer: false })
