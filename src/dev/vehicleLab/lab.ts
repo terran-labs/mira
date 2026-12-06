@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     }
     selection = next
     const s = session!
-    history.replaceState(null, '', selectionToSearch(next, location.search))
+    ui.replaceViewUrl(selectionToSearch(next, location.search))
     renderTree()
     if (next.design === 'all') {
       side = true

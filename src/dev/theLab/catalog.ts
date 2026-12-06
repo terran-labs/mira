@@ -4,4 +4,6 @@ import { exhibits as vehicles } from './vehicles'
 import { exhibits as creatures } from './life'
 import { exhibits as effects } from './effects'
 
-export const exhibits = [...structures, ...flora, ...vehicles, ...creatures, ...effects]
+import { exhibits as specimens } from './specimens'
+
+export const exhibits = [...structures, ...flora, ...vehicles, ...creatures, ...effects, ...specimens]

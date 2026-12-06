@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { previewMaterials, updateLamps } from '../materials'
+import { replaceViewUrl } from '../ui'
 import type { LabControl, LabExhibit } from '../types'
 import { HANDLES, clampShape, defaultShape, shapedBody, seedShape, encodeShape, decodeShape, type Shape } from '../../../vehicles/buggygen/shape'
 
@@ -42,7 +43,7 @@ export const buggyShape: LabExhibit = {
       const code = encodeShape(shape)
       readout.textContent = `Regenerated in ${ms.toFixed(1)} ms, ${triangles} triangles, share code ${code}`
       const url = new URL(location.href); url.searchParams.set('shape', code); url.searchParams.delete('seed')
-      history.replaceState(history.state, '', url)
+      replaceViewUrl(url)
     }
     regenerate()
 

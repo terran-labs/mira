@@ -36,7 +36,7 @@ function forestExhibit(id: string, label: string, species: number): Exhibit {
   }
 }
 
-type SeabedPlant = 'grass' | 'kelp' | 'seaweed' | 'lanterns'
+type SeabedPlant = 'grass' | 'kelp' | 'seaweed' | 'lanterns' | 'fish'
 
 function specimenTerrain(look: number) {
   return generateTerrain(219, { ...defaultTerrainSettings(), look, dry: 0 }, {
@@ -70,6 +70,17 @@ function seabedSpecimen(kind: SeabedPlant, look: number): Model {
     if (child !== mesh) child.removeFromParent()
   }
   geometry.instanceCount = 1
+  if (kind === 'fish') {
+    const centre = geometry.getAttribute('shoalCenter')
+    const orbit = geometry.getAttribute('fishOrbit')
+    geometry.instanceCount = Math.min(12, centre.count)
+    for (let i=0; i<geometry.instanceCount; i++) {
+      centre.setXYZ(i,0,i%3*.3,0)
+      orbit.setX(i,3+i%4*.45)
+    }
+    mesh.frustumCulled = false
+    return { object, radius:6, dispose() { object.removeFromParent(); life.dispose() } }
+  }
   const grass = kind === 'grass'
   const origin = geometry.getAttribute(grass ? 'grassOrigin' : 'floraOrigin')
   origin.setXYZ(0, 0, 0, 0)
@@ -116,4 +127,5 @@ export const exhibits: Exhibit[] = [
   seabedExhibit('kelp', 'Kelp', 'kelp'),
   seabedExhibit('seaweed', 'Seaweed', 'seaweed'),
   seabedExhibit('lantern-plume', 'Lantern plume', 'lanterns'),
+  { id:'fish-school',label:'Reef fish school',category:'Creatures',build:look=>seabedSpecimen('fish',look) },
 ]

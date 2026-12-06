@@ -40,6 +40,8 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
   - A spire is one skin drawn from outside with its depth written: no hollow shell, and one spire never shows through another in the wrong order. It sorts against the water like every transparent thing on the seabed (section 6).
 - **Majestic peaks, not wedding cakes:** Central mountain ranges must avoid uniform concentric terraced cones. Favor asymmetric ridged multifractal spurs, subordinate peaks, saddles, eroded rock faces, and organic road routing.
 
+On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one flank and two large saddles on the other. Compare candidate landforms at a common seed, camera and hour in the Planet workbench. Toggle road carving to inspect the underlying relief. [Issue 379](https://github.com/terran-labs/mira/issues/379)
+
 ## 4. Organic Creatures and Marine Life
 
 - **Smooth articulated anatomy:** Fish schools (`SeabedLife.ts`), jellies, mantas (`AbyssalFauna.ts`), corals, and anemones (`reefShapes.ts`) must have smooth, sinuous biological forms, never coarse boxy polygons.

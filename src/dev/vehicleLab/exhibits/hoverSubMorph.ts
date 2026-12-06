@@ -71,7 +71,7 @@ export const hoverSubMorph: LabExhibit = {
       const q = new URLSearchParams(location.search)
       q.set('scheme', SUB_SCHEMES[scheme].id); q.set('morph', String(Math.round(morph * 100))); q.set('env', underwater ? 'underwater' : 'surface')
       if (auto) q.set('auto', '1'); else q.delete('auto')
-      history.replaceState(null, '', `?${q.toString()}`)
+      ui.replaceViewUrl(`?${q}`)
     }
 
     // One panel over the view and one in the sidebar; both show the same state.
