@@ -35,8 +35,10 @@ import {
   clamp,
   float,
   getScreenPositionFromClip,
+  int,
   ivec2,
   max,
+  min,
   mix,
   passTexture,
   texture,
@@ -283,14 +285,17 @@ export class TAAUNode extends Node {
       const lowMax: N = lowSize.sub(vec2(1, 1))
       const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
       const baseTexel: N = ivec2(basePos)
+      const lowMaxI: N = ivec2(lowMax)
+      const bx: N = baseTexel.x, by: N = baseTexel.y
+      const x0: N = bx.sub(int(1)).max(int(0)), x1: N = bx.add(int(1)).min(lowMaxI.x)
+      const y0: N = by.sub(int(1)).max(int(0)), y1: N = by.add(int(1)).min(lowMaxI.y)
 
       let historyUv: N
       if (this.velocityNode) {
         // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
         const bestTexel: N = baseTexel.toVar()
         const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
-        for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
-          const t: N = ivec2(clamp(basePos.add(vec2(dx, dy)), vec2(0, 0), lowMax))
+        for (const t of [ivec2(x0, y0), ivec2(x1, y0), ivec2(x0, y1), ivec2(x1, y1)] as N[]) {
           const d: N = this.depthNode.load(t).r
           If(d.lessThan(bestDepth), () => {
             bestDepth.assign(d)
@@ -323,8 +328,7 @@ export class TAAUNode extends Node {
         const curYcc = rgbToYCoCg(currentRgb)
         const m1 = curYcc.toVar()
         const m2 = curYcc.mul(curYcc).toVar()
-        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
-          const t: N = ivec2(clamp(basePos.add(vec2(dx, dy)), vec2(0, 0), lowMax))
+        for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
           const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0)))
           m1.addAssign(nYcc)
           m2.addAssign(nYcc.mul(nYcc))
@@ -332,7 +336,8 @@ export class TAAUNode extends Node {
         const mean = m1.mul(0.2)
         const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
 
-        const motion = clamp(vel.mul(this._outputSizeOver64).length(), 0.0, 1.0)
+        const velScaled = vel.mul(this._outputSizeOver64)
+        const motion = min(velScaled.dot(velScaled), float(1.0)).sqrt()
         const gamma = mix(1.25, 0.75, motion)
         const minYcc = mean.sub(sigma.mul(gamma))
         const maxYcc = mean.add(sigma.mul(gamma))

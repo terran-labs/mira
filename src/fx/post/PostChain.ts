@@ -1477,8 +1477,15 @@ export class PostChain {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
       // sun, the sky round it is past any useful threshold and bloomed into a white-out over
       // the whole frame; the sun's own light is the shafts' and the flare's job.
-      const solid = float(1).sub(step(0.99995, depth.r))
-      const exposed = min(color.rgb.mul(u.exposure), vec3(hot)).mul(solid)
+      // Check depth first so sky pixels (~45% of Bloom.bright) skip the full-res HDR color fetch.
+      const exposed = Fn(() => {
+        const out = vec3(0).toVar()
+        const p = uv()
+        If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
+          out.assign(min(color.sample(p).level(float(0)).rgb.mul(u.exposure), vec3(hot)))
+        })
+        return out
+      })()
       const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
       // Quarter-res Dual-Kawase bloom on lite/upscaled tiers and 0.35x on native Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) while keeping lava and light halos smooth.
@@ -1629,48 +1636,51 @@ export class PostChain {
             const pattern = burstSwing(ray, this.burst, 2).toVar()
             // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
             If(abs(pattern).greaterThan(1e-4), () => {
-              const here = maskTex.sample(at).level(float(0))
               const haze = u.shaftHaze.toVar()
               If(solid.greaterThan(0.5), () => {
                 haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.mul(-1 / SHAFT_HAZE_DEPTH)))))
               })
-              // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
-              // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
-              // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
-              // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-              // A small cross blur at the rays target's own texel size hides the march's dither, which
-              // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-              const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6)
-              const stepX = vec2(raysStep.x, 0)
-              const stepY = vec2(0, raysStep.y)
-              const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                .add(
-                  raysTex.sample(at.add(stepX)).level(float(0))
-                    .add(raysTex.sample(at.sub(stepX)).level(float(0)))
-                    .add(raysTex.sample(at.add(stepY)).level(float(0)))
-                    .add(raysTex.sample(at.sub(stepY)).level(float(0)))
-                    .mul(0.15),
-                )
-              const marched = blurred.r
-              // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
-              // burst (post.gapShafts, post.gapContrast).
-              const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
-              const skyOpen = here.a.mul(float(1).sub(solid))
-              const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
-              // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
-              // most RAY_DARK of the light it carries.
-              const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
-              // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
-              // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
-              // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
-              // terrain, which holds far less light, drove channels negative and the tone mapper
-              // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-              const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-              const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-              const additive = step(0, swing).mul(float(1).sub(solid))
-              const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
-              // No channel reaches the tone mapper below zero.
-              out.assign(max(inHdr.add(moved), vec3(0)))
+              // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
+              If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                const here = maskTex.sample(at).level(float(0))
+                // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
+                // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
+                // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
+                // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
+                // A small cross blur at the rays target's own texel size hides the march's dither, which
+                // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
+                const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6)
+                const stepX = vec2(raysStep.x, 0)
+                const stepY = vec2(0, raysStep.y)
+                const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
+                  .add(
+                    raysTex.sample(at.add(stepX)).level(float(0))
+                      .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                      .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                      .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                      .mul(0.15),
+                  )
+                const marched = blurred.r
+                // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
+                // burst (post.gapShafts, post.gapContrast).
+                const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
+                const skyOpen = here.a.mul(float(1).sub(solid))
+                const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
+                // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
+                // most RAY_DARK of the light it carries.
+                const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
+                // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
+                // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
+                // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
+                // terrain, which holds far less light, drove channels negative and the tone mapper
+                // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
+                const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+                const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+                const additive = step(0, swing).mul(float(1).sub(solid))
+                const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
+                // No channel reaches the tone mapper below zero.
+                out.assign(max(inHdr.add(moved), vec3(0)))
+              })
             })
           })
           // The sun's glare: with its disc covered, the frame round it loses that share of its light
@@ -1748,11 +1758,13 @@ export class PostChain {
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
       })
-      const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1))
-      const q2 = dot(q, q)
-      // Inner ~40% of screen sits inside the 0.32 vignette start radius: skip sqrt + smoothstep.
-      If(u.vignette.greaterThan(0.001).and(q2.greaterThan(0.32 * 0.32)), () => {
-        cX.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, q2.sqrt()))))
+      // Skip vignette coordinate/radius math when vignette is off, and skip sqrt+smoothstep inside 0.32 radius.
+      If(u.vignette.greaterThan(0.001), () => {
+        const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1))
+        const q2 = dot(q, q)
+        If(q2.greaterThan(0.32 * 0.32), () => {
+          cX.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, q2.sqrt()))))
+        })
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
       If(u.grain.greaterThan(0.001), () => {

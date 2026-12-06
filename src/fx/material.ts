@@ -123,6 +123,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // Precomputed per-frame uniform reciprocals and HDR colour products (avoid per-pixel divs/muls across lava sea).
   const invStretch = uniform(1), coordScale = uniform(0), flowMag = uniform(0)
   const hotCol = uniform(new Vector3()), whiteCol = uniform(new Vector3()), amberCol = uniform(new Vector3())
+  const crustFloorCol = uniform(new Vector3()), crustEmberCol = uniform(new Vector3()), farCol = uniform(new Vector3())
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
   const bedFrame = uniform(new Vector3(1 / 2048, 0, 0))
@@ -423,10 +424,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       If(cm.greaterThan(0.001), () => {
         const en = noise(q.mul(3.1))
         const en2 = en.mul(en)
-        const ember = en2.mul(en2).mul(en).mul(0.09).mul(crustGlowU)
-        const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
-        // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
-        const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))
+        const crustColour = crustFloorCol.add(crustEmberCol.mul(en2.mul(en2).mul(en)))
         out.assign(mix(lit, crustColour, cm))
       })
       return out
@@ -450,10 +448,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore, crackBand)
   }
 
-  const skinLevel = crust.mul(look.skin)
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
   // Skip the entire near pattern (8+ noises, bed fetch, bubbles) past the far fade distance.
-  const farColour = hotCol.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
+  const farColour = farCol
   /**
    * The distant sea's own pattern (issue 311, lava.farTexture). The flat average read as an orange
    * disc from a summit or the air, so past the near band the sea wears a pattern hundreds of
@@ -588,6 +585,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     hotCol.value.set(p.glowRed.value * gd, p.glowGreen.value * gd, p.glowBlue.value * gd)
     whiteCol.value.set(gd * 1.2, 0.64 * gd * 1.2, 0.24 * gd * 1.2)
     amberCol.value.set(gd, 0.36 * gd, 0.05 * gd)
+    const cg = crustGlowU.value, cd = crustDim.value, cBaseGain = cd * (0.35 + 0.65 * cg), cMoltenGain = glow.value * cd
+    crustFloorCol.value.set(
+      0.032 * cBaseGain + p.glowRed.value * cMoltenGain * 0.03,
+      0.02 * cBaseGain + p.glowGreen.value * cMoltenGain * 0.03,
+      0.022 * cBaseGain + p.glowBlue.value * cMoltenGain * 0.03,
+    )
+    const cEmberGain = cMoltenGain * 0.09 * cg
+    crustEmberCol.value.set(p.glowRed.value * cEmberGain, p.glowGreen.value * cEmberGain, p.glowBlue.value * cEmberGain)
+    const farGain = wear.far * (1 - 0.45 * crust.value * wear.skin)
+    farCol.value.set(hotCol.value.x * farGain, hotCol.value.y * farGain, hotCol.value.z * farGain)
     const field = source?.() ?? null
     const lens = swellLen.value
     for (let i = 0; i < SWELL; i++) {
