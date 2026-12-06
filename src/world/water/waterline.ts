@@ -134,11 +134,26 @@ function dropLayer(
         rim.assign(rVal.mul(fade))
         If(bVal.greaterThan(0.001), () => {
           const nx = lx.mul(invRad).toVar(), ny = ly.mul(invRad).toVar()
-          topShade.assign(float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(bf))
-          caustic.assign(float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(bf))
-          const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4))).toVar()
-          const spec2 = specRaw.mul(specRaw).toVar()
-          spec.assign(spec2.mul(spec2).mul(bf))
+          // Guard each highlight/caustic sqrt behind its exact squared support radius.
+          If(ny.greaterThan(-0.1), () => {
+            const vTop = vec2(nx.mul(0.9), ny.sub(0.34)).toVar()
+            const topSq = dot(vTop, vTop).toVar()
+            If(topSq.lessThan(0.5184), () => {
+              topShade.assign(float(1).sub(smoothstep(0.0, 0.72, topSq.sqrt())).mul(smoothstep(-0.1, 0.45, ny)).mul(bf))
+            })
+          })
+          const vCaus = vec2(nx.mul(0.82), ny.add(0.36)).toVar()
+          const causSq = dot(vCaus, vCaus).toVar()
+          If(causSq.lessThan(0.3364), () => {
+            caustic.assign(float(1).sub(smoothstep(0.0, 0.58, causSq.sqrt())).mul(bf))
+          })
+          const vSpec = vec2(nx.add(0.25), ny.sub(0.32)).toVar()
+          const specSq = dot(vSpec, vSpec).toVar()
+          If(specSq.lessThan(0.1736), () => {
+            const specRaw = max(float(0), float(1).sub(specSq.sqrt().mul(2.4))).toVar()
+            const spec2 = specRaw.mul(specRaw).toVar()
+            spec.assign(spec2.mul(spec2).mul(bf))
+          })
         })
       })
 
@@ -293,19 +308,20 @@ export class Waterline {
               const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15)).toVar()
               const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85)).toVar()
               const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92).toVar()
-
-              const veilCol = vec3(1.05, 1.15, 1.22)
-              const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
-              const specShare = totalSpec.mul(0.85).div(glowA.max(1e-3)).clamp(0, 1)
-              const glowCol = mix(vec3(1.45, 1.62, 1.75), vec3(2.4, 2.55, 2.7), specShare)
-
-              const veilToEdge = edgeA.div(max(veilA, edgeA).max(1e-3)).clamp(0, 1)
-              const baseWater = mix(veilCol, edgeCol, veilToEdge)
-              const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
-              dropColOut.assign(mix(baseWater, glowCol, glowShare))
               const edge = smoothstep(0.32, 0.88, max(abs(s.x), abs(s.y))).toVar()
-              const gain = mix(float(1), edge, this.previewFilm)
-              wetAlpha.assign(waterAlpha.mul(this.dropGain).mul(gain).clamp(0, 0.95))
+              If(waterAlpha.greaterThan(0.001), () => {
+                const veilCol = vec3(1.05, 1.15, 1.22)
+                const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
+                const specShare = totalSpec.mul(0.85).div(glowA.max(1e-3)).clamp(0, 1)
+                const glowCol = mix(vec3(1.45, 1.62, 1.75), vec3(2.4, 2.55, 2.7), specShare)
+
+                const veilToEdge = edgeA.div(max(veilA, edgeA).max(1e-3)).clamp(0, 1)
+                const baseWater = mix(veilCol, edgeCol, veilToEdge)
+                const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
+                dropColOut.assign(mix(baseWater, glowCol, glowShare))
+                const gain = mix(float(1), edge, this.previewFilm)
+                wetAlpha.assign(waterAlpha.mul(this.dropGain).mul(gain).clamp(0, 0.95))
+              })
               If(refracting.greaterThan(0.5).and(wetAlpha.greaterThan(0.001).or(totalBody.greaterThan(0.001))), () => {
                 const bend = vec2(s.x.mul(totalRim), totalTopShade.sub(totalCaustic).add(film)).mul(0.005)
                 const sample = behind.sample(screenUV.add(bend).clamp(0.001, 0.999)).level(float(0))
@@ -314,11 +330,13 @@ export class Waterline {
               })
             }).Else(() => {
               // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
-              const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95)
-              const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
-              const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
-              dropColOut.assign(mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85)))
-              wetAlpha.assign(lavaAlpha.mul(this.dropGain).clamp(0, 0.95))
+              const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95).toVar()
+              If(lavaAlpha.greaterThan(0.001), () => {
+                const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
+                const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
+                dropColOut.assign(mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85)))
+                wetAlpha.assign(lavaAlpha.mul(this.dropGain).clamp(0, 0.95))
+              })
             })
           })
 
