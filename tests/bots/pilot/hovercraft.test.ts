@@ -9,6 +9,7 @@ import { Hovercraft } from '../../../src/vehicles/Hovercraft'
 import { createHovercraftPilot } from '../../../src/bots/pilot/hovercraft'
 import type { DriveGoal, Pilot, PilotStatus } from '../../../src/bots/pilot/types'
 import { ridge, testWorld, type HeightFn, type TestWorld } from './world'
+import { defineParam, params } from '../../../shared/params'
 
 beforeAll(initPhysics)
 const report = (name: string, values: Record<string, number | string | boolean>) =>
@@ -50,6 +51,46 @@ function course(r: Run, points: { x: number; z: number }[], speed: number, radiu
 }
 
 describe('hovercraft pilot', () => {
+  it('dives for a deep-water pass and surfaces for a shore goal without repeating the mode press', () => {
+    const subMode = defineParam({ id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft', scope: 'world', default: false })
+    const previous = subMode.value
+    const { w, v, pilot } = launch(() => -10)
+    const putAt = (y: number) => v.body.setTranslation({ x: 0, y, z: 0 }, true)
+    const drive = (z: number, dt = FIXED_DT) => pilot.drive({ x: 0, z, speed: 10 }, v.input, dt)
+    try {
+      v.botDriven = true
+      Object.defineProperty(v, 'canEnterSub', { value: true })
+      w.terrain.liquidLevelAt = () => 0
+      w.terrain.liquidKindAt = (_x, z) => z > -100 ? 'water' : null
+      putAt(0)
+      params.set(subMode.def.id, false)
+      drive(-70)
+      expect(v.input.special).toBe(false)
+      params.set(subMode.def.id, true)
+      drive(-110)
+      expect(v.input.special).toBe(false)
+      drive(-70)
+      expect(v.input.special).toBe(true)
+      drive(-70)
+      expect(v.input.special).toBe(true)
+
+      v.wingsOpen = true
+      drive(-70)
+      expect(v.input.z).toBeLessThan(0)
+      putAt(-5)
+      drive(-110, 5)
+      expect(v.input.z).toBeGreaterThan(0)
+      expect(v.input.special).toBe(true)
+      putAt(-.5)
+      drive(-110)
+      expect(v.input.special).toBe(false)
+      drive(-110)
+      expect(v.input.special).toBe(false)
+    } finally {
+      params.set(subMode.def.id, previous)
+    }
+  })
+
   it('drives a four corner square without orbiting', () => {
     const r = launch()
     const square = [{ x: 0, z: -60 }, { x: 60, z: -60 }, { x: 60, z: 0 }, { x: 0, z: 0 }]

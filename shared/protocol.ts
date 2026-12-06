@@ -91,6 +91,7 @@ export const FLAG_ZORB = 16
  * read as a hidden page; older receivers ignore the bit.
  */
 export const FLAG_USER_PAUSE = 32
+const FLAG_HOVER_SUB = 64
 
 /**
  * Layout of a state record. The player id slot is written as 0 by the sender and
@@ -136,6 +137,8 @@ export interface WireState {
   userPaused?: boolean
   /** True for a bot state (kind BIN_BOT_STATE). */
   bot?: boolean
+  /** Actual hovercraft mode, independent of the special button's press latch. */
+  hoverSub?: boolean
 }
 
 const clampAxis = (n: number) => Math.max(-AXIS_SCALE, Math.min(AXIS_SCALE, Math.round((Number.isFinite(n) ? n : 0) * AXIS_SCALE)))
@@ -154,7 +157,7 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setInt8(O_IN + 1, clampAxis(s.input.y))
   dv.setInt8(O_IN + 2, clampAxis(s.input.z))
   dv.setInt8(O_IN + 3, clampAxis(s.input.w))
-  dv.setUint8(O_FLAGS, (s.input.brakes ? FLAG_BRAKES : 0) | (s.input.special ? FLAG_SPECIAL : 0) | (s.input.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (s.input.zorb ? FLAG_ZORB : 0))
+  dv.setUint8(O_FLAGS, (s.input.brakes ? FLAG_BRAKES : 0) | (s.input.special ? FLAG_SPECIAL : 0) | (s.input.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (s.input.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0))
   return buf
 }
 
@@ -189,6 +192,7 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
     paused: (flags & FLAG_PAUSED) !== 0,
     ...((flags & FLAG_PAUSED) !== 0 && (flags & FLAG_USER_PAUSE) !== 0 ? { userPaused: true } : {}),
     bot: kind === BIN_BOT_STATE,
+    ...((flags & FLAG_HOVER_SUB) !== 0 ? { hoverSub: true } : {}),
   }
 }
 

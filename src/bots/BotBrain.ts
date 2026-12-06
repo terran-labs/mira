@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
+import { params } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { InputState } from '../core/Input'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -554,7 +555,9 @@ export class BotBrain implements System {
     if (this.remote) return
     const input = this.vehicle.input
     input.x = 0; input.y = 0; input.z = 0; input.w = 0
-    input.brakes = false; input.special = false; input.fire = false; input.zorb = false
+    input.brakes = false; input.fire = false; input.zorb = false
+    // Hovercraft consumes edges. Keep its previous latch until a pilot requests another mode.
+    if (this.vehicle.kind !== 'hovercraft' || !params.get('hover.subMode')?.value) input.special = false
     this.clock += dt
     this.targetTime += dt; this.fireTime += dt
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.

@@ -178,7 +178,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
-.touch-controls[data-vehicle="jet"] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
+.touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
 /* Keep the gear verb on one line in both the plain disc and the shader's scaled label. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
   grid-area: fire; font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow-wrap: normal;

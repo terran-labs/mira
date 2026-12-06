@@ -1,5 +1,6 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
+import './hoverSubParams'
 
 export const waterDepthZones = defineParam<number>({
   id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
@@ -398,6 +399,16 @@ export const underwaterOptics = defineParam<number>({
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const hoverSubMode = defineParam<number>({
+  id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const hoverSubMorphTime = defineParam<number>({
+  id: 'hover.subMorphTime', label: 'Submarine transition time (s)', group: 'Hovercraft',
+  scope: 'world', default: 1.5, min: 0.1, max: 4, step: 0.05,
 })
 
 /**

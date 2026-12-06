@@ -11,6 +11,7 @@ import type { HoverBuild } from './kit'
 import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
+import { stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
 export const R3_BUDGET = [12000, 2500, 500] as const
@@ -18,7 +19,7 @@ const DETAILS = [[.55, .5, .45, .4], [.16, .13, .1]]
 const count = (g: T.BufferGeometry) => (g.index?.count ?? g.attributes.position.count) / 3
 
 /** Anything that can be built at a detail setting and outlined for the far level. */
-export interface HoverSpec { id: string; paint: number; accent: number; build(detail: number): HoverBuild; far(): T.BufferGeometry[] }
+export interface HoverSpec { id: string; paint: number; accent: number; build(detail: number, moving?: boolean): HoverBuild; far(deployed?: boolean): T.BufferGeometry[] }
 
 /**
  * Shared geometry for the game. Generating a craft's three levels costs 15 to 40 ms in Node on
@@ -27,9 +28,9 @@ export interface HoverSpec { id: string; paint: number; accent: number; build(de
  * with their own materials so colours stay per vehicle. The cache keeps the geometry for the
  * session. The lab does not use it: it rebuilds on demand and disposes what it built.
  */
-type Key = 'paint' | 'accent' | 'chrome' | 'frame' | 'trim' | 'canopy' | 'glow' | 'head' | 'tail'
-interface CachedMesh { geometry: T.BufferGeometry; name: string; cast: boolean; receive: boolean; inThruster: boolean; position: T.Vector3; merged?: Key[]; key?: Key }
-interface CachedLevel { meshes: CachedMesh[]; ports: [number, number, number][]; beams: [number, number, number][]; clearance: number; detail: number; thruster: T.Vector3 }
+type Key = 'paint' | 'accent' | 'chrome' | 'frame' | 'trim' | 'canopy' | 'glow' | 'head' | 'tail' | 'chine' | 'wingTip'
+interface CachedMesh { geometry: T.BufferGeometry; name: string; cast: boolean; receive: boolean; parent: string; position: T.Vector3; merged?: Key[]; key?: Key }
+interface CachedLevel { meshes: CachedMesh[]; ports: [number, number, number][]; beams: [number, number, number][]; clearance: number; detail: number; thruster: T.Vector3; pivots: [string, T.Vector3][] }
 const levelCache = new Map<string, CachedLevel>(), farCache = new Map<string, T.BufferGeometry>()
 /** Geometry builds since load, for tests and for measuring spawn cost. */
 export const hoverBuilds = { count: 0 }
@@ -62,6 +63,13 @@ export class HoverBody {
   detail = 0
   private readonly paint: T.MeshStandardMaterial
   private readonly accent: T.MeshStandardMaterial
+  private readonly moving = new Map<string, T.Group>()
+  private readonly torpedo?: Torpedo
+  private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
+  private fold = 0
+  private trim = 0
+  private readonly aqua = new T.Color(TORPEDO_AQUA)
+  private readonly blueGlass = new T.Color(0x35c8ff)
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x400808, emissive: 0xff1605 }), 'lamp')
   private readonly glow: T.MeshStandardMaterial
@@ -75,7 +83,7 @@ export class HoverBody {
    * passes register with the owning vehicle, which only exists once the craft is attached.
    * It also shares generated geometry between craft of the same design (see `levelCache`).
    */
-  constructor(readonly design: HoverSpec, readonly level: 0 | 1 | 2, private readonly game = false) {
+  constructor(readonly design: HoverSpec, readonly level: 0 | 1 | 2, private readonly game = false, private readonly morph = false) {
     const spec = design
     this.paint = setRole(new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 }), 'paint')
     this.accent = setRole(new T.MeshStandardMaterial({ color: design.accent, roughness: .4 }), 'accent')
@@ -84,14 +92,17 @@ export class HoverBody {
     this.sources.push(this.paint, this.accent, this.glow, this.head, this.tail)
     this.object.userData.vehicleColors = { body: this.paint.color, accent: this.accent.color }
     if (level === 2) {
-      let far = game ? farCache.get(spec.id) : undefined
+      const key = `${spec.id}:${morph}`
+      let far = game ? farCache.get(key) : undefined
       if (!far) {
-        const pieces = spec.far()
+        const pieces = spec.far(morph)
         far = mergeGeometries(pieces.map(g => { const n = g.toNonIndexed(); n.deleteAttribute('uv'); g.dispose(); return n }))
         hoverBuilds.count++
-        if (game) farCache.set(spec.id, far)
+        if (game) farCache.set(key, far)
       }
-      this.object.add(new T.Mesh(far, this.paint))
+      const silhouette = new T.Mesh(far, this.paint)
+      if (morph) silhouette.name = 'torpedo-silhouette'
+      this.object.add(silhouette)
       return
     }
     const canopy = setRole(new T.MeshStandardMaterial({ color: design.accent, transparent: true, opacity: .18, depthWrite: false, side: T.DoubleSide }), 'canopy')
@@ -101,15 +112,28 @@ export class HoverBody {
     // Cockpit tub and rim: fully matte, so it takes no highlight (the owner, 4 December 2026, #213).
     const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: 1, metalness: 0 }), 'trim')
     this.sources.push(canopy, chrome, frame, trim)
-    const table: Record<Key, T.MeshStandardMaterial> = { paint: this.paint, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail }
-    const cacheKey = `${spec.id}:${level}`, hit = game ? levelCache.get(cacheKey) : undefined
+    const chine = morph ? setRole(this.accent.clone(), 'accent') : this.accent
+    const wingTip = morph ? setRole(this.accent.clone(), 'accent') : this.accent
+    if (morph) {
+      chine.emissiveIntensity = wingTip.emissiveIntensity = 1
+      this.sources.push(chine, wingTip)
+      this.subColors = { canopy, chine, wingTip }
+      // The pooled force-field shader reads the model accent as its canopy tint.
+      // The body finish still reads its own paint and accent materials.
+      this.object.userData.vehicleColors.accent = canopy.color
+    }
+    const table: Record<Key, T.MeshStandardMaterial> = { paint: this.paint, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail, chine, wingTip }
+    this.thruster.name = 'air-thruster'
+    const cacheKey = `${spec.id}:${level}:${morph}`, hit = game ? levelCache.get(cacheKey) : undefined
     if (hit) {
       this.ports = hit.ports; this.beams = hit.beams; this.cockpitClearance = hit.clearance; this.detail = hit.detail
       this.thruster.position.copy(hit.thruster)
+      for (const [name, pivot] of hit.pivots) this.movingGroup(name).position.copy(pivot)
       for (const c of hit.meshes) {
         const mesh = new T.Mesh(c.geometry, c.merged ? mergedMaterial(c.merged.map(k => table[k])) : table[c.key!])
         mesh.name = c.name; mesh.castShadow = c.cast; mesh.receiveShadow = c.receive; mesh.position.copy(c.position)
-        ;(c.inThruster ? this.thruster : this.object).add(mesh)
+        const parent = c.parent === this.thruster.name ? this.thruster : this.moving.get(c.parent) ?? this.object
+        parent.add(mesh)
       }
       if (this.thruster.children.length) this.object.add(this.thruster)
     } else {
@@ -123,9 +147,10 @@ export class HoverBody {
           if (!(o instanceof T.Mesh)) return
           const packed = mergedSurfaces.get(o.material as T.Material), merged = packed?.map(keyOf), key = packed ? undefined : keyOf(o.material as T.Material)
           if (packed ? merged!.some(k => !k) : !key) { complete = false; return }
-          meshes.push({ geometry: o.geometry, name: o.name, cast: o.castShadow, receive: o.receiveShadow, inThruster: o.parent === this.thruster, position: o.position.clone(), merged: merged as Key[] | undefined, key })
+          meshes.push({ geometry: o.geometry, name: o.name, cast: o.castShadow, receive: o.receiveShadow, parent: o.parent!.name, position: o.position.clone(), merged: merged as Key[] | undefined, key })
         })
-        if (complete) levelCache.set(cacheKey, { meshes, ports: this.ports, beams: this.beams, clearance: this.cockpitClearance, detail: this.detail, thruster: this.thruster.position.clone() })
+        const pivots = Array.from(this.moving, ([name, group]): [string, T.Vector3] => [name, group.position.clone()])
+        if (complete) levelCache.set(cacheKey, { meshes, ports: this.ports, beams: this.beams, clearance: this.cockpitClearance, detail: this.detail, thruster: this.thruster.position.clone(), pivots })
       }
     }
     // Add after caching static geometry: instance poses belong to each craft.
@@ -135,9 +160,27 @@ export class HoverBody {
       this.fan.object.position.z -= .075
       this.object.add(this.fan.object)
     }
+    if (morph) {
+      const luminous = () => setRole(new T.MeshStandardMaterial({ color: TORPEDO_AQUA, roughness: .4 }), 'accent')
+      const edge = luminous(), drive = luminous()
+      this.sources.push(edge, drive)
+      this.torpedo = new Torpedo(this.object, { paint: this.paint, chrome, edge, drive }, level === 1)
+      this.torpedo.pose(0, 0)
+    }
     this.object.traverse(o => { if (o instanceof T.Mesh && o.material === this.glow) this.glowMeshes.push(o) })
     if (!game) this.detach = applyShowroom(this.object, noDecoration)
     this.setLights(false, false)
+  }
+
+  private movingGroup(name: string): T.Group {
+    let group = this.moving.get(name)
+    if (!group) {
+      group = new T.Group()
+      group.name = name
+      this.moving.set(name, group)
+      this.object.add(group)
+    }
+    return group
   }
 
   /** Generate one level and merge its static parts into as few draws as the roles allow. */
@@ -146,7 +189,7 @@ export class HoverBody {
     // Step the generator's detail down until the level fits its budget, fittings included.
     let built!: HoverBuild
     for (const detail of DETAILS[level]) {
-      built = spec.build(detail); this.detail = detail
+      built = spec.build(detail, this.morph); this.detail = detail
       const total = [...built.builder.pieces.map(p => p.geometry), ...built.head, ...built.tail].reduce((n, g) => n + count(g), 0)
       if (total + (level === 0 && spec.id === 'h4-low' ? 328 : 80) <= R3_BUDGET[level]) break
       for (const g of [...built.builder.pieces.map(p => p.geometry), ...built.head, ...built.tail]) g.dispose()
@@ -154,16 +197,32 @@ export class HoverBody {
     const b = built.builder
     this.ports = b.hover; this.beams = built.beams; this.cockpitClearance = b.cockpitClearance()
     const materials: Record<Mat, T.MeshStandardMaterial> = { paint: table.paint, panel: table.paint, accent: table.accent, chrome: table.chrome, dark: table.frame, glass: table.canopy, trim: table.trim, glow: table.glow }
-    const add = (geometry: T.BufferGeometry, material: T.Material, name: string) => {
+    const add = (geometry: T.BufferGeometry, material: T.Material, name: string, parent = this.object) => {
       const mesh = new T.Mesh(geometry, material)
       mesh.name = name; mesh.castShadow = mesh.receiveShadow = material !== table.glow && material !== table.canopy
-      this.object.add(mesh)
+      parent.add(mesh)
     }
     // No seat or dash blocks: the kit's tub is the whole interior, one smooth matte surface
     // (the owner, 4 December 2026, #213).
     // The nozzle and lift-port glows are retired: the craft's exhaust is drawn by the shared
     // thruster program (GameHover's plume), so this material is never compiled.
-    for (const part of b.pieces) { if (part.mat === 'glow') { part.geometry.dispose(); continue } add(part.geometry, materials[part.mat], `round3-${part.mat}`) }
+    for (const part of b.pieces) {
+      const { geometry, mat } = part
+      if (mat === 'glow') { geometry.dispose(); continue }
+      const tag = this.morph ? built.movingParts?.get(geometry) : undefined
+      const isWing = tag?.startsWith('wing-')
+      const parent = tag && tag !== 'chine' ? this.movingGroup(tag) : this.object
+      if (isWing) {
+        if (mat === 'paint') {
+          geometry.computeBoundingBox()
+          const box = geometry.boundingBox!
+          parent.position.set(0, box.max.y - .05, (box.min.z + box.max.z) / 2)
+        }
+        geometry.translate(0, -parent.position.y, -parent.position.z)
+      }
+      const material = tag === 'chine' ? table.chine : isWing && mat === 'accent' ? table.wingTip : materials[mat]
+      add(geometry, material, `round3-${mat}`, parent)
+    }
     for (const g of built.head) add(g, table.head, 'round3-headlamp')
     for (const g of built.tail) add(g, table.tail, 'round3-taillamp')
     if (level === 0 && b.gimbal) {
@@ -189,6 +248,48 @@ export class HoverBody {
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
     this.paint.color.set(body); this.accent.color.set(accent)
     this.glow.color.set(accent); this.glow.emissive.set(accent)
+    this.colorSub()
+  }
+
+  private colorSub(): void {
+    const colors = this.subColors
+    if (!colors) return
+    const sub = stage(this.fold, .55, 1)
+    colors.canopy.color.copy(this.accent.color).lerp(this.blueGlass, sub)
+    colors.canopy.opacity = .18 + .12 * sub
+    const chine = stage(this.fold, .5, .9), tip = stage(this.fold, .7, 1)
+    colors.chine.color.copy(this.accent.color).lerp(this.aqua, chine)
+    colors.wingTip.color.copy(this.accent.color).lerp(this.aqua, tip)
+    colors.chine.emissive.copy(this.aqua).multiplyScalar(.55 * chine)
+    colors.wingTip.emissive.copy(this.aqua).multiplyScalar(.55 * tip)
+  }
+
+  setSubPose(fold: number, trim: number): void {
+    if (!this.torpedo || (fold === 0 && this.fold === 0)) return
+    this.fold = fold
+    this.trim = trim
+    const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
+    const retract = stage(fold, .05, .35) * .14
+    for (const [name, group] of this.moving) {
+      if (name.startsWith('wing-')) group.rotation.y = name === 'wing-R' ? -sweep : sweep
+      else group.position.y = retract
+    }
+    this.colorSub()
+    this.torpedo.pose(fold, trim)
+  }
+
+  spinSub(dt: number, throttle: number): void { this.torpedo?.spin(dt, throttle) }
+
+  drawCoveredSub(draw: () => void): void {
+    if (!this.torpedo) { draw(); return }
+    const { fold, trim } = this
+    // Submit the real deployed meshes, with their parent transforms and material state.
+    try {
+      this.setSubPose(1, 0)
+      draw()
+    } finally {
+      this.setSubPose(fold, trim)
+    }
   }
   setVector(yaw: number): void { this.thruster.rotation.y = yaw }
   setThrottle(amount: number, running = true): void {
@@ -199,7 +300,8 @@ export class HoverBody {
   }
   setLights(on: boolean, braking: boolean, night = 1): void {
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
-    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 * night : 0)
+    const sub = stage(this.fold, .55, 1)
+    this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(Math.max(on ? 3 * night : 0, 2.4 * sub))
     this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
   }
   triangles(): number {

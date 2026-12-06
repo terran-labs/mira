@@ -38,6 +38,7 @@ export interface HoverBuild {
   /** Lamp centres, for the lab's headlight beams. */
   beams: [number, number, number][]
   anchors: Anchor[]
+  movingParts?: ReadonlyMap<T.BufferGeometry, string>
   /** True when the point is inside the hull's skin. */
   inside(x: number, y: number, z: number): boolean
 }

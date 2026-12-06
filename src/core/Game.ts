@@ -47,6 +47,8 @@ export interface CoveredWarm {
 
 export interface System {
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
+  drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
   prepareCoveredDraw?(): void
   /** Apply world render state after updates can attach actors or switch their materials. */
@@ -1346,6 +1348,29 @@ export class Game {
         }
         preparedLevels.add(level)
       }
+    }
+    // The full scene's shadow and post passes can spend the entry budget before the
+    // parked vehicle sweep. Request and confirm the active submarine's actual draws first.
+    const submarine = this.systems.find(system => system.drawEntrySubmarine)
+    let drewSubmarine = false
+    const drawSubmarine = () => submarine?.drawEntrySubmarine?.(root => {
+      drewSubmarine = true
+      const keep = new Set<THREE.Object3D>()
+      root.traverse(object => keep.add(object))
+      const omit: THREE.Object3D[] = []
+      this.scene.traverse(object => {
+        if ((object as THREE.Mesh).material && !keep.has(object)) omit.push(object)
+      })
+      progress?.('Preparing submarine fittings')
+      draw('hovercraft', 'all', root, omit)
+    })
+    drawSubmarine()
+    if (drewSubmarine && batch && discover) {
+      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
+      check()
+      discover = false
+      try { drawSubmarine() }
+      finally { discover = true }
     }
     await sweep()
     if (batch) {

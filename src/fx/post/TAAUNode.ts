@@ -141,13 +141,17 @@ export class TAAUNode extends Node {
   get _historyRenderTarget(): RenderTarget { return this._targets[0] }
   get _resolveRenderTarget(): RenderTarget { return this._targets[1] }
 
+  resetHistory(): void {
+    this._validHistory = false
+    this._hasHistory.value = 0
+  }
+
   setSize(width: number, height: number): void {
     const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height))
     if (this._targets[0].width !== w || this._targets[0].height !== h) {
       this._targets[0].setSize(w, h)
       this._targets[1].setSize(w, h)
-      this._validHistory = false
-      this._hasHistory.value = 0
+      this.resetHistory()
     }
     this._outputSize.value.set(w, h)
     this._outputSizeOver64.value.set(w * (1 / 64), h * (1 / 64))

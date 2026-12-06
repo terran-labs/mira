@@ -1,3 +1,4 @@
+import { hoverSubMode } from '../../shared/previewParams'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
@@ -338,6 +339,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   }
   return
  }
+ // The submarine controller owns water forces; the contact and heat state above still applies.
+ if(type==='water' && kind==='hovercraft' && wingsOpen && hoverSubMode.value)return
  if(type==='water'&&waterSinking.value){
   // Skipping and planing: the shared planing contact, first, so the bulk drag and heave give way
   // to it by its share. No reserve buoyancy, no planing (the tank).

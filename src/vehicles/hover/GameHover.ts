@@ -6,7 +6,9 @@ import { HOVER_EYE } from './kit'
 import { LOWWING, LOWWING_EYE } from './lowwing'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
 import { defineParam } from '../../../shared/params'
+import { hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
 import { criticalEase as ease } from '../damp'
+import { stage } from './Torpedo'
 
 /**
  * The hovercraft's exhaust, on the one thruster shader every vehicle shares (jetgen/JetPlume.ts):
@@ -107,6 +109,11 @@ export class GameHover {
   }
   /** Each pad's smoothed push, as drawn. */
   private readonly pads = [0, 0, 0, 0]
+  private readonly subLevels?: [HoverBody, HoverBody, HoverBody]
+  private warmingSub = false
+  private warmingSubOnly = false
+  private subFold = 0
+  private airDrive = 1
 
   /** Shared exhaust geometry for this hovercraft design: rear plume plus four pad fields. */
   private geometry(): THREE.BufferGeometry {
@@ -124,6 +131,11 @@ export class GameHover {
     this.levels = [new HoverBody(design, 0, true), new HoverBody(design, 1, true), new HoverBody(design, 2, true)]
     markReducedShowroomDetail(this.levels[1].object)
     this.object.add(...this.levels.map(h => h.object))
+    if (design.id === LOWWING.id) {
+      this.subLevels = [new HoverBody(design, 0, true, true), new HoverBody(design, 1, true, true), new HoverBody(design, 2, true, true)]
+      markReducedShowroomDetail(this.subLevels[1].object)
+      this.object.add(...this.subLevels.map(h => h.object))
+    }
     // Cones from the close model's own rear duct and four hover pads, made once per design.
     const close = this.levels[0], t = close.thruster.position
     this.rear = { x: 0, y: t.y, z: t.z + .1, r: .37, ry: .12 }
@@ -133,7 +145,7 @@ export class GameHover {
     this.object.add(this.plume.mesh)
     this.exhaust(0, 0, 2.5)
     this.object.updateMatrixWorld(true)
-    this.bounds.setFromObject(this.levels[0].object)
+    this.bounds.setFromObject(close.object)
     this.setLevel(0)
   }
 
@@ -142,14 +154,57 @@ export class GameHover {
     if (this.attached) return
     this.attached = true
     this.levels[0].showroom(); this.levels[1].showroom()
+    this.subLevels?.forEach(body => body.showroom())
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
   }
 
   setLevel(level: 0 | 1 | 2): void {
     this.level = level
-    this.levels.forEach((h, i) => { h.object.visible = i === level })
+    this.showLevel()
   }
   get detail(): 0 | 1 | 2 { return this.level }
+
+  private showsSub(fold: number): boolean {
+    // The single-mesh far silhouette swaps once, when the major fittings have started to deploy.
+    return this.level === 2 ? fold >= .5 : fold > 0
+  }
+
+  private showLevel(): void {
+    const sub = this.showsSub(this.subFold)
+    this.levels.forEach((h, i) => { h.object.visible = (!sub || this.warmingSub) && !this.warmingSubOnly && i === this.level })
+    this.subLevels?.forEach((h, i) => { h.object.visible = (sub || this.warmingSub) && i === this.level })
+  }
+
+  /** The simulation supplies the target mode and normalized dive trim. */
+  setSubMode(active: boolean, trim: number, dt: number): void {
+    if (!this.subLevels) return
+    const target = active && hoverSubMode.value > 0 ? 1 : 0
+    const elapsed = Number.isFinite(dt) ? Math.max(0, dt) : 0
+    const step = elapsed / Math.max(.001, hoverSubMorphTime.value)
+    const fold = target === 1 ? Math.min(1, this.subFold + step) : Math.max(0, this.subFold - step)
+    const pitch = Number.isFinite(trim) ? Math.max(-1, Math.min(1, trim)) : 0
+    const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
+    this.subFold = fold
+    this.airDrive = 1 - stage(fold, .06, .42)
+    this.subLevels[0].setSubPose(fold, pitch)
+    this.subLevels[1].setSubPose(fold, pitch)
+    if (switched) this.showLevel()
+  }
+
+  /** Expose the fittings while the covered renderer builds their pipelines. */
+  drawCoveredSub(draw: () => void, subOnly = false): void {
+    if (!this.subLevels || this.warmingSub) { draw(); return }
+    const [close, medium] = this.subLevels
+    this.warmingSub = true
+    this.warmingSubOnly = subOnly
+    this.showLevel()
+    try { close.drawCoveredSub(() => medium.drawCoveredSub(draw)) }
+    finally {
+      this.warmingSub = false
+      this.warmingSubOnly = false
+      this.showLevel()
+    }
+  }
 
   /**
    * The exhaust's look and levels. Lift effort grows with throttle; the rings reach the ground
@@ -181,7 +236,7 @@ export class GameHover {
     const step = Math.max(0, Math.min(dt, .1))
     const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? throttle : 0, hoverThrustEase.value, step)))
     const yaw = ease(this.swing, steer * .35, hoverVectorEase.value, step)
-    this.exhaust(eased, running ? 1 : 0, ground, running ? jumpFlare : 0)
+    this.exhaust(eased, running ? this.airDrive : 0, ground, running ? jumpFlare : 0)
     this.plume.setVector(0, yaw, 0)
     const pads = this.pads
     for (let i = 0; i < 4; i++) {
@@ -191,14 +246,16 @@ export class GameHover {
       if (step > 0) pads[i] += (target - pads[i]) * (1 - Math.exp(-step / time))
     }
     this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
-    const h = this.levels[this.level]
-    if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt, eased, running) }
+    const h = this.subLevels && this.subFold > 0 && this.level < 2 ? this.subLevels[this.level] : this.levels[this.level]
+    if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt * this.airDrive, eased, running) }
+    if (running && this.subFold > 0) h.spinSub(step, eased)
     if (this.level < 2) { h.setThrottle(eased, running); h.setLights(running, braking, night) }
   }
 
   resetMotion(): void {
     // Geometry and showroom shading share distance hysteresis. Keep their last
     // selections together when this parked model returns near the boundary.
+    this.setSubMode(false, 0, hoverSubMorphTime.value)
     this.plume.setVector(0, 0, 0)
     this.thrust.x = this.thrust.v = this.swing.x = this.swing.v = 0
     this.pads.fill(0); this.plume.setPortPush(0, 0, 0, 0)
@@ -208,16 +265,19 @@ export class GameHover {
       h.setLights(true, false)
       h.fan?.reset()
     }
+    this.subLevels?.forEach(h => h.fan?.reset())
   }
 
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
     for (const h of this.levels) h.setColors(body, accent)
+    this.subLevels?.forEach(h => h.setColors(body, accent))
     this.plume.setColor(accent)
   }
 
   dispose(): void {
     this.detachDetail(); this.object.removeFromParent()
     for (const h of this.levels) h.dispose()
+    this.subLevels?.forEach(h => h.dispose())
     this.plume.dispose()
   }
 }

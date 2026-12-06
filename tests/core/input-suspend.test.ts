@@ -42,4 +42,25 @@ describe('Input suspend and key retention', () => {
     input.suspended = false
     expect(input.poll().y).toBe(1)
   })
+
+  it('maps E and Q to vertical trim while the hovercraft is in sub mode', () => {
+    const target = new EventTarget() as unknown as Window
+    vi.stubGlobal('navigator', {})
+    const input = new Input(target)
+
+    target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', repeat: false }))
+    expect(input.poll().z).toBe(0)
+    expect(input.state.w).toBe(1)
+    input.hoverSubTrim = true
+    expect(input.poll().z).toBe(1)
+    expect(input.state.w).toBe(0)
+
+    target.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyE' }))
+    target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyQ', repeat: false }))
+    expect(input.poll().z).toBe(-1)
+    expect(input.state.w).toBe(0)
+    input.hoverSubTrim = false
+    expect(input.poll().z).toBe(0)
+    expect(input.state.w).toBe(-1)
+  })
 })
