@@ -25,7 +25,7 @@
  * cool, flicker instead of blinking, and never fall into step.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, fract, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, fract, inverseSqrt, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../curve'
 
@@ -98,8 +98,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     // Sentinel w = -1 marks culled/daytime/empty flies so flyLook skips duplicate reach & emergence checks.
     const out = vec4(origin, float(-1)).toVar()
     If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
-      const h4 = fract(turn.mul(11.9)).toVar()
-      const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night).toVar()
+      const h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
+      const emerge = smoothstep(h4Half, h4Half.add(0.5), f.night).toVar()
       const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
       // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
       const h1 = fract(turn.mul(1.37)).toVar()
@@ -145,9 +145,10 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
             const radius = s.z.mul(radiusScale).toVar()
             const d2 = d.dot(d).toVar()
             If(d2.lessThan(radius.mul(radius)), () => {
-              const len = d2.sqrt().toVar()
+              const invLen = inverseSqrt(d2.max(1e-6)).toVar()
+              const len = d2.mul(invLen)
               const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm).toVar()
-              push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).div(len.max(0.2))))
+              push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).mul(invLen.min(5))))
               If(w.greaterThan(fear), () => { fear.assign(w) })
             })
           })
@@ -164,9 +165,9 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     const out = vec2(0, 0).toVar()
     // Fast-exit on any fly already culled by flyState (daytime, empty, un-emerged, grounded, or out of reach).
     If(flyState.w.greaterThanEqual(0), () => {
-      const h1 = fract(turn.mul(1.37)).toVar(), h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar(), h4 = fract(turn.mul(11.9)).toVar()
+      const h1 = fract(turn.mul(1.37)).toVar(), h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar(), h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
       const t = time
-      const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
+      const emerge = smoothstep(h4Half, h4Half.add(0.5), f.night)
       const relCam = centre.sub(cameraPosition).toVar()
       const distSq: Node = relCam.dot(relCam).toVar()
       const drawnReach = reachScale.mul(reach).toVar()
@@ -223,7 +224,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     })
     return out
   })().toVar()
-  material.colorNode = mix(lit.xyz, vec3(flyGain, flyGain, flyGain), shape.x.mul(0.35))
+  const flyGainFrag: Node = flyGain.toVar()
+  material.colorNode = mix(lit.xyz, vec3(flyGainFrag), shape.x.mul(0.35))
   material.opacityNode = shape.y.mul(lit.w)
   material.name = 'fireflies'
   applyCurve(material)
