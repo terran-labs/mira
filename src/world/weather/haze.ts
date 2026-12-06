@@ -54,11 +54,9 @@ export interface HazeColourInputs {
  * points nowhere near the sun and takes the neutral side colour.
  */
 export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
-  const viewV = vec3(view).toVar() as N
-  const cosA = vec2(viewV.x, viewV.z).dot(u.sunXZ) as N
-  const horizon = Fn(() => {
+  const evalHorizon = (viewV: N) => {
     const out = (u.side as N).toVar() as N
-    const c = cosA.toVar() as N
+    const c = vec2(viewV.x, viewV.z).dot(u.sunXZ).toVar() as N
     // Match Environment.ts: 0.05^4 = 6.25e-6 is invisible, skipping pow() near perpendicular.
     If(c.greaterThan(0.05), () => {
       const lobeW = float(0).toVar() as N
@@ -75,8 +73,20 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
       out.addAssign((u.awayDelta ?? u.away.sub(u.side)).mul(c.negate()))
     })
     return out
+  }
+  return Fn(() => {
+    const viewV = vec3(view).toVar() as N
+    if (!u.mid) return evalHorizon(viewV)
+    const res = vec3(0).toVar() as N
+    // Above view.y >= 0.35 smoothstep(0.03, 0.35, y) == 1, so skip directional dot and pow().
+    If(viewV.y.greaterThanEqual(0.35), () => {
+      res.assign(u.mid)
+    }).Else(() => {
+      const horizon = evalHorizon(viewV)
+      res.assign(mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)))
+    })
+    return res
   })() as N
-  return u.mid ? mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)) : horizon
 }
 
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
