@@ -137,7 +137,7 @@ export class Input {
     s.x = this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'])
     s.y = this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp'])
     s.z = this.hoverSubTrim ? this.axis(['KeyF', 'KeyQ'], ['KeyR', 'KeyE']) : this.axis(['KeyF'], ['KeyR'])
-    s.w = this.axis(['KeyQ'], ['KeyE'])
+    s.w = this.hoverSubTrim ? 0 : this.axis(['KeyQ'], ['KeyE'])
     s.brakes = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     s.fire = this.keys.has('KeyL') || this.keys.has('Enter') || this.mouseFire
 

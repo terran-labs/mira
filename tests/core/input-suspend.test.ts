@@ -50,13 +50,17 @@ describe('Input suspend and key retention', () => {
 
     target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', repeat: false }))
     expect(input.poll().z).toBe(0)
+    expect(input.state.w).toBe(1)
     input.hoverSubTrim = true
     expect(input.poll().z).toBe(1)
+    expect(input.state.w).toBe(0)
 
     target.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyE' }))
     target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyQ', repeat: false }))
     expect(input.poll().z).toBe(-1)
+    expect(input.state.w).toBe(0)
     input.hoverSubTrim = false
     expect(input.poll().z).toBe(0)
+    expect(input.state.w).toBe(-1)
   })
 })
