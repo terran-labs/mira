@@ -35,7 +35,7 @@ import { curveFactor } from '../../world/curve'
 import { seaLevel } from '../../world/seaLevel'
 import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
-import { VALLEY_TOP_SOFTNESS } from '../../world/weather/fogMap'
+import { fogValleyFalloff } from '../../../shared/previewParams'
 import type { SunSource } from './PostChain'
 import {
   postVolumetricFog, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity,
@@ -240,6 +240,7 @@ export function volumetricFog(
   const sea = live(() => seaLevel())
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
   const haze = { density: 0, height: 70, sea: 0 }
+  const valleySlope = live(() => -1 / fogValleyFalloff.value)
   const hazeDensity = live(() => hazeNow(haze).density)
   const hazeInvHeight = live(() => 1 / Math.max(1, hazeNow(haze).height))
   const banks = source.fogBanks?.input
@@ -373,7 +374,7 @@ export function volumetricFog(
               })
               const w2 = banks.weights.y.mul(bank.g).toVar()
               If(w2.greaterThan(1e-5), () => {
-                drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
+                drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(valleySlope))))
               })
             })
           }

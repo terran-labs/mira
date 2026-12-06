@@ -4,7 +4,7 @@
  * field (haze.ts):
  *
  *   sigma_bank(p) = FOG_BANK_DENSITY * strength * ( coast(x,z) * wCoast(hour) * exp(-max(y - sea, 0) / Hf)
- *                                                 + valley(x,z) * wValley(hour) * exp(-max(y - top(x,z), 0) / VALLEY_TOP_SOFTNESS) )
+ *                                                 + valley(x,z) * wValley(hour) * exp(-max(y - top(x,z), 0) / falloff) )
  *
  * Both are banks, not veils: coastal fog lies flat on the sea and reaches inland only where the
  * land is low; valley fog fills a hollow to a flat top part way up its rim and thins within a
@@ -21,6 +21,7 @@
  * clock stopped the fixed hour decides, so a world held at noon has no dawn bank.
  */
 import * as THREE from 'three/webgpu'
+import { fogLavaCoast, fogNightBankShare } from '../../../shared/previewParams'
 import { defineParam } from '../../../shared/params'
 
 const w = 'world' as const
@@ -41,8 +42,6 @@ export const fogAllDay = defineParam({ id: 'weather.fogAllDay', label: 'Fog that
  */
 export const fogBankDetail = defineParam({ id: 'gfx.fogBanks', label: 'Fog bank detail: 0 off, 1 cheap, 2 full', group: 'Graphics', scope: 'client', default: 2, min: 0, max: 2, step: 1 })
 
-/** Metres over which valley fog thins above its flat top. */
-export const VALLEY_TOP_SOFTNESS = 12
 /**
  * Most optical depth a fog bank alone adds to a sight line: a bank never hides more than 63% of
  * what is behind it, so from inside one the ridges stay as silhouettes and the sky brightens
@@ -54,13 +53,11 @@ export const VALLEY_FILL = 0.8
 
 /**
  * Extinction per metre at a bank's floor at full strength, at its dawn peak: 20% contrast at
- * about 100 m inside it. The rest of the day the banks are a third of this or less.
+ * about 100 m inside it. Local solar time and the bank settings scale this peak.
  */
 export const FOG_BANK_DENSITY = 0.016
-/** The dawn window (hours): the banks peak inside it and keep within NIGHT_SHARE outside it. */
+/** The dawn window (hours). */
 export const FOG_DAWN = { peak: 6.5, spread: 0.7, from: 5.25, to: 7.75 }
-/** The valleys' night fog and the coast's evening fog, as a share of the dawn peak. */
-export const NIGHT_SHARE = 0.35
 /** How much brighter than the haze a bank's mist is by day, beyond 1: dawn sun on the top of the fog. */
 export const FOG_BANK_GLOW = 0.5
 /** How much of the haze's own hue a bank's mist keeps (the rest is grey at its brightness). */
@@ -211,7 +208,7 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
       const wx = -half + (x + 0.5) * cell
       const i = row + x, liquid = ground.liquidAt(wx, wz)
       h[i] = ground.heightAt(wx, wz) - sea
-      water[i] = liquid === 'water' ? 1 : 0
+      water[i] = liquid === 'water' || (fogLavaCoast.value && liquid === 'lava' && h[i] <= 0) ? 1 : 0
       land[i] = liquid ? 0 : 1
     }
   }
@@ -299,7 +296,7 @@ const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
 /**
  * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
  * dawn (FOG_DAWN: about an hour of thick fog round 6.5 h), the show. Outside the dawn window
- * they keep within NIGHT_SHARE: the coast's fog returns that far in the evening, and the
+ * the night bank setting determines how far the coast's fog returns in the evening, and the
  * valleys hold that much through the night, lifting by about 10 h. Midday is clear. `allDay`
  * keeps that share of the peak at any hour (a marsh).
  */
@@ -313,8 +310,8 @@ export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; 
   let dEve = Math.abs(h - 20.5)
   if (dEve > 12) dEve = 24 - dEve
   const coastNight = Math.max(Math.exp(dEve * dEve * INV_EVE_2W2), 0.75 * night)
-  const coast = Math.max(dawn, NIGHT_SHARE * coastNight)
-  const valley = Math.max(dawn, NIGHT_SHARE * night)
+  const coast = Math.max(dawn, fogNightBankShare.value * coastNight)
+  const valley = Math.max(dawn, fogNightBankShare.value * night)
   const res = out ?? { coast: 0, valley: 0 }
   res.coast = allDay + (1 - allDay) * coast
   res.valley = allDay + (1 - allDay) * valley

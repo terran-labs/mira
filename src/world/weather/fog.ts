@@ -22,8 +22,9 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
+import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
-import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
+import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
 import { atmosphereValue, storminess } from './params'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 
@@ -83,7 +84,7 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
 
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
 export function aerialDensityNow(): number {
-  return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue())
+  return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue()) * Math.min(1, fogLighting.densityScale)
 }
 
 /**
@@ -98,11 +99,21 @@ export function aerialHeightNow(): number {
 export const STORM_THICKEN = 0.6
 export const STORM_LIFT = 0.3
 
+/** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
+export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+export function updateFogLighting(night: number): void {
+  fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
+  // Preserve the recipe's ash, violet or ice-blue hue even after the sun has set.
+  const rgb = fogLighting.scatter
+  rgb.set(hazeTintR.value ** 4, hazeTintG.value ** 4, hazeTintB.value ** 4)
+  rgb.multiplyScalar(night * fogNightLight.value / Math.max(rgb.x, rgb.y, rgb.z, 1e-6))
+}
+
 /** The haze numbers the shader uses now, from the sliders, storminess and the atmosphere. */
 export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: number; height: number; sea: number } {
   const air = Math.max(0, atmosphereValue())
   const s = storminess.value
-  out.density = air > 0 ? hazeDensity.value * air * (1 + STORM_THICKEN * s) : 0
+  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * air * (1 + STORM_THICKEN * s) : 0
   out.height = hazeHeight.value * (1 + STORM_LIFT * s)
   out.sea = seaLevel()
   return out
@@ -243,6 +254,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   })
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
+  const valleyFalloff = live(fogValleyFalloff.value, () => fogValleyFalloff.value)
   const cam = cameraPosition as N
   const groundDelta = (positionWorld as N).xz.sub(cam.xz)
   const y = (positionWorld as N).y
@@ -301,7 +313,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
         const invSpan = float(-1).toVar() as N
-        const invValleySoft = float(1 / VALLEY_TOP_SOFTNESS) as N
+        const invValleySoft = float(1).div(valleyFalloff) as N
         const profile = (top: N, invSoft: N): N => {
           const res = float(1).toVar() as N
           const topV = top.toVar() as N
@@ -353,7 +365,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
+          const summit = smoothstep(bankTop, bankTop.add(banks.height.max(valleyFalloff).mul(3)), y)
           out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
         })
       })
@@ -450,7 +462,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         lum + (lr - lum) * FOG_BANK_LIT_SATURATION,
         lum + (lg - lum) * FOG_BANK_LIT_SATURATION,
         lum + (lb - lum) * FOG_BANK_LIT_SATURATION,
-      )
+      ).add(fogLighting.scatter)
     })
   } else {
     bankColor = banks ? mix(vec3(dot(fogged, vec3(0.2126, 0.7152, 0.0722))), fogged, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow) : fogged

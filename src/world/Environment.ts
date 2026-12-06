@@ -39,7 +39,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
-import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
@@ -318,7 +318,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogState = {
     toward: new THREE.Vector3(), away: new THREE.Vector3(), side: new THREE.Vector3(),
     towardDelta: new THREE.Vector3(), awayDelta: new THREE.Vector3(),
-    sunXZ: new THREE.Vector2(1, 0), density: P.fogDensity.value, lobe: FOG_LOBE_DAY,
+    sunXZ: new THREE.Vector2(1, 0), density: Number(P.fogDensity.value), lobe: FOG_LOBE_DAY,
   }
   const live = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
   const fogTowardDelta = live(new THREE.Vector3(), () => fogState.towardDelta)
@@ -428,7 +428,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.cloudSpeed.value = P.cloudSpeed.value
     sky.cloudElevation.value = P.cloudElevation.value
     sky.cloudNightGlow.value = nightClouds.value
-    fogState.density = P.fogDensity.value
   }
   applyUniforms()
   const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
@@ -586,6 +585,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.sunE.value = sunE(sun[1])
     sky.sunDirection.value.copy(sunDirection)
     const night = nightAmount(sun[1])
+    updateFogLighting(night)
+    fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
@@ -786,9 +787,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     fogState.lobe = FOG_LOBE_DAY + (FOG_LOBE_LOW_SUN - FOG_LOBE_DAY) * low
     const a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
     const s = capRGB(sanitizeRGB(hc.side, 1e3), FOG_MAX)
-    fogState.toward.set(t[0], t[1], t[2])
-    fogState.away.set(a[0], a[1], a[2])
-    fogState.side.set(s[0], s[1], s[2])
+    fogState.toward.set(t[0], t[1], t[2]).add(fogLighting.scatter)
+    fogState.away.set(a[0], a[1], a[2]).add(fogLighting.scatter)
+    fogState.side.set(s[0], s[1], s[2]).add(fogLighting.scatter)
     fogState.towardDelta.set(t[0] - s[0], t[1] - s[1], t[2] - s[2])
     fogState.awayDelta.set(a[0] - s[0], a[1] - s[1], a[2] - s[2])
     const hl = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
@@ -812,7 +813,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
         for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
       }
-      hz.mid.value.set(mid[0], mid[1], mid[2])
+      hz.mid.value.set(mid[0], mid[1], mid[2]).add(fogLighting.scatter)
       const camAbove = Math.max(0, game.camera.position.y - h.sea)
       const invR = curveFactor()
       const aerialH = aerialHeightNow()
