@@ -52,7 +52,7 @@ import { longFrames } from '../../core/longFrames'
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, screenSize, select, sin, clamp, dot, exp, float, interleavedGradientNoise, length, max, min, mix, pass,
+  Fn, If, Loop, abs, select, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
   builtinAOContext, builtinGIContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
@@ -361,6 +361,7 @@ export class PostChain {
   private readonly drawSize = new THREE.Vector2()
   private terrainKindParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
+  private worldSeedParam: Param<ParamValue> | undefined
   /** The sky, whose near-sun forward glow the sunburst modulates. */
   private sky: AlienSkyMesh | null = null
   private screenFade = 0
@@ -988,10 +989,11 @@ export class PostChain {
    */
   private updateBurst(camera: THREE.Camera, skyStrength: number): void {
     const sun = this.sun.sunDirection
-    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = Date.now() / 1000
-    const seed = Number(params.get('world.seed')?.value ?? 0)
+    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = Date.now() * 0.001
+    if (!this.worldSeedParam) this.worldSeedParam = params.get('world.seed')
+    const seed = Number(this.worldSeedParam?.value ?? 0)
     // Longer streaks as the sun drops toward the horizon.
-    const reach = burstReach(sun.y, P.postRayLength.value * Math.PI / 180)
+    const reach = burstReach(sun.y, P.postRayLength.value * (Math.PI / 180))
     // The rays move the sky's light through the air at the camera. With the planetary atmosphere
     // on, that air thins as the camera climbs, and above it there is nothing for a ray to light.
     const share = rayGlowShare(sun.y, P.postRayHighSun.value) * (atmoLive.on > 0 ? atmoLive.air : 1)
@@ -1174,7 +1176,7 @@ export class PostChain {
         // Uniform branch: at night/dusk/dawn every opaque pixel skips all 4 half-res fetches.
         If(u.contactActive.greaterThan(0.001), () => {
           const p = screenUV
-          const px = vec2(2, 2).div(screenSize)
+          const px = u.invScreenSize.mul(2)
           const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
             .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
             .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
@@ -1224,13 +1226,16 @@ export class PostChain {
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure)
-        const orange = smoothstep(0.25, 0.6, below.r.sub(below.b).div(below.r.add(0.001)))
-        const hot = smoothstep(0.6, 2.2, below.r).mul(orange)
-        // Skip three full-res sines on the ~95-98% of volcanic screen pixels not above lava.
-        If(hot.greaterThan(0.001), () => {
-          const t = u.time
-          const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
-          p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
+        const redHot = smoothstep(0.6, 2.2, below.r)
+        // Skip orange division, smoothstep, and three full-res sines on the ~95% of volcanic pixels not above lava.
+        If(redHot.greaterThan(0.001), () => {
+          const orange = smoothstep(0.25, 0.6, below.r.sub(below.b).div(below.r.add(0.001)))
+          const hot = redHot.mul(orange)
+          If(hot.greaterThan(0.001), () => {
+            const t = u.time
+            const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
+            p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
+          })
         })
       })
       const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
@@ -1304,15 +1309,17 @@ export class PostChain {
       // vehicle stay sharp, the far bed and the open water soften. A sight line that rises
       // leaves the water at the surface, so the sky in the window overhead is as sharp as the
       // water under it is shallow.
-      const softnessHere = (p: N) => {
+      const softnessHere = (p: N, centreLenSq: N = dot(u.focusSubject.xyz, u.focusSubject.xyz)) => {
         const view = getViewPosition(p, depth.sample(p).level(float(0)).r, u.projInv)
-        const distance = view.length()
-        const ray = view.mul(float(1).div(distance.max(1e-4)))
+        const viewSq = dot(view, view)
+        const invDist = inverseSqrt(max(viewSq, 1e-8))
+        const distance = viewSq.mul(invDist)
+        const ray = view.mul(invDist)
         const rise = u.camWorld.mul(vec4(ray, 0)).y
         const path = select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
         const centre = u.focusSubject.xyz, radius = u.focusSubject.w
         const along = dot(centre, ray)
-        const off = dot(centre, centre).sub(along.mul(along)).max(0).sqrt()
+        const off = centreLenSq.sub(along.mul(along)).max(0).sqrt()
         const inside = float(1).sub(smoothstep(radius.mul(FOCUS_SUBJECT_CORE), radius.max(1e-3), off)).mul(step(0, along))
         return smoothstep(u.focusNear, u.focusFar, path).mul(float(1).sub(inside))
       }
@@ -1322,7 +1329,8 @@ export class PostChain {
       const horizontal = Fn(() => {
         const p = uv()
         const sum = vec4(0).toVar()
-        const here = softnessHere(p).toVar()
+        const centreLenSq = dot(u.focusSubject.xyz, u.focusSubject.xyz)
+        const here = softnessHere(p, centreLenSq).toVar()
         If(here.greaterThan(0.001), () => {
           const reach: N = here.mul(FOCUS_RADIUS / 4).mul(u.invAspect)
           const size = vec2(color.size())
@@ -1331,7 +1339,7 @@ export class PostChain {
           for (let i = -4; i <= 4; i++) {
             // Classify the source texel itself, before interpolating across a waterline.
             const q = p.add(vec2(reach.mul(i), 0)).mul(size).floor().clamp(vec2(0), maxIdx).add(0.5).mul(invSize)
-            const w = softnessHere(q).mul((5 - Math.abs(i)) / 25).toVar()
+            const w = softnessHere(q, centreLenSq).mul((5 - Math.abs(i)) / 25).toVar()
             If(u.focusSplit.greaterThan(0.5), () => {
               w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
             })
@@ -1565,9 +1573,11 @@ export class PostChain {
             // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
             // haze lit between them and the eye); near things such as the vehicle get none.
             const view = getViewPosition(at, d, u.projInv)
-            const distance = view.length()
-            // Rigid camWorld preserves unit length of view/distance without a second sqrt.
-            const ray = u.camWorld.mul(vec4(view.mul(float(1).div(distance.max(1e-5))), 0)).xyz
+            const viewSq = dot(view, view)
+            const invDist = inverseSqrt(max(viewSq, 1e-10))
+            const distance = viewSq.mul(invDist)
+            // Rigid camWorld preserves unit length of view*invDist without a second sqrt or divide.
+            const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
             // Two octaves at every tier: the third's fine streaks read as hard spokes.
             const pattern = burstSwing(ray, this.burst, 2).toVar()
             // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
@@ -1587,8 +1597,13 @@ export class PostChain {
               const stepX = vec2(raysStep.x, 0)
               const stepY = vec2(0, raysStep.y)
               const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                .add(raysTex.sample(at.add(stepX)).level(float(0)).mul(0.15)).add(raysTex.sample(at.sub(stepX)).level(float(0)).mul(0.15))
-                .add(raysTex.sample(at.add(stepY)).level(float(0)).mul(0.15)).add(raysTex.sample(at.sub(stepY)).level(float(0)).mul(0.15))
+                .add(
+                  raysTex.sample(at.add(stepX)).level(float(0))
+                    .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                    .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                    .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                    .mul(0.15),
+                )
               const marched = blurred.r
               // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
               // burst (post.gapShafts, post.gapContrast).
@@ -1641,7 +1656,7 @@ export class PostChain {
               const sunLight = min(sunProbe.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
               const flarePattern = vec3(0).toVar()
               If(inStreak, () => {
-                const streak = exp(abs(toSun.y).mul(-140)).mul(exp(abs(toSun.x).mul(-2.4)))
+                const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
                 flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
               })
               If(inA, () => {

@@ -109,6 +109,7 @@ export class TAAUNode extends Node {
   private readonly _historyTexNode: N
   private readonly _invOutputSize = uniform(new Vector2(1, 1))
   private readonly _outputSize = uniform(new Vector2(1, 1))
+  private readonly _outputSizeOver64 = uniform(new Vector2(1 / 64, 1 / 64))
   private readonly _hasHistory = uniform(0)
   private readonly _resolveMaterial: NodeMaterial
   private readonly _textureNode: N
@@ -149,6 +150,7 @@ export class TAAUNode extends Node {
       this._hasHistory.value = 0
     }
     this._outputSize.value.set(w, h)
+    this._outputSizeOver64.value.set(w * (1 / 64), h * (1 / 64))
     this._invOutputSize.value.set(1 / w, 1 / h)
   }
 
@@ -248,8 +250,9 @@ export class TAAUNode extends Node {
       const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5))
       const w1 = f3.mul(1.5).sub(f2.mul(2.5)).add(1.0)
       const w3 = f3.mul(0.5).sub(f2.mul(0.5))
-      const w2 = vec2(1).sub(w0).sub(w1).sub(w3)
-      const w12 = w1.add(w2)
+      // w0 + w1 + w2 + w3 === 1 => w12 = 1 - (w0 + w3) = 1 + 0.5*(f - f^2)
+      const w12 = f.sub(f2).mul(0.5).add(1.0)
+      const w2 = w12.sub(w1)
       const tc0 = clamp(tc1.sub(1).mul(this._invOutputSize), vec2(0), vec2(1))
       const tc3 = clamp(tc1.add(2).mul(this._invOutputSize), vec2(0), vec2(1))
       const tc12 = clamp(tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize), vec2(0), vec2(1))
@@ -263,7 +266,8 @@ export class TAAUNode extends Node {
       const cw2 = w12.x.mul(w12.y)
       const cw3 = w3.x.mul(w12.y)
       const cw4 = w12.x.mul(w3.y)
-      const sumW = cw0.add(cw1).add(cw2).add(cw3).add(cw4)
+      // Since w0 + w12 + w3 === 1 on each axis, cw0+cw1+cw2+cw3+cw4 === w12.x + w12.y - w12.x*w12.y.
+      const sumW = w12.x.add(w12.y).sub(cw2)
       const invSumW = float(1).div(max(sumW, float(1e-5)))
       return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).mul(invSumW), vec3(0))
     })
@@ -324,8 +328,7 @@ export class TAAUNode extends Node {
         const mean = m1.mul(0.2)
         const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
 
-        const speedPx = vel.mul(this._outputSize).length()
-        const motion = clamp(speedPx.mul(1 / 64), 0.0, 1.0)
+        const motion = clamp(vel.mul(this._outputSizeOver64).length(), 0.0, 1.0)
         const gamma = mix(1.25, 0.75, motion)
         const minYcc = mean.sub(sigma.mul(gamma))
         const maxYcc = mean.add(sigma.mul(gamma))
