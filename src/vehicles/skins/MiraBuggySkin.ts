@@ -832,16 +832,15 @@ export class MiraBuggySkin implements BuggySkin {
 
   /** Current visible wing tip, in skin-local coordinates, at the active detail level. */
   getWingTip(side: -1 | 1, out: THREE.Vector3): boolean {
-    if (this.wingInput[0] <= 0 || !this.object.visible) return false
+    if (this.wingInput[0] <= 0 || this.scanOpen.value < .999 || !this.object.visible) return false
     let found = false
     for (const tips of this.wingTips) {
-      if (this.scanOpen.value >= .999 && tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
+      if (tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
         out.copy(this.tipPoint)
         found = true
       }
     }
     for (const body of this.distantBodies) {
-      if (body === this.distantBodies[0] && this.scanOpen.value < .999) continue
       const tips = body.userData.wingTips as WingTipAnchors | undefined
       if (tips?.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
         out.copy(this.tipPoint); found = true

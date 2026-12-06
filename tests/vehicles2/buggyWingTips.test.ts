@@ -50,8 +50,7 @@ it.each(['local', 'remote', 'bot'] as const)('%s buggy effects stay on drawn tip
         buggy.update(.02, 1)
         const points = renderedWingVertices(skin, buggy)
         for (const side of [-1, 1] as const) {
-          const far = skin.object.getObjectByName('Box arm silhouette')!.visible
-          const available = open > 0 && (!scan || far || open >= .999)
+          const available = open > 0 && (!scan || open >= .999)
           expect(buggy.getWingTip(side, out)).toBe(available)
           if (!available) continue
           expect(points.length).toBeGreaterThan(0)
