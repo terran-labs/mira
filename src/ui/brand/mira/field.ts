@@ -29,28 +29,66 @@ export class Field {
   /** A blank field the same size, for a part that is cut separately. */
   blank(): Field { const f = Object.create(Field.prototype) as Field; Object.assign(f, { x0: this.x0, y0: this.y0, cell: this.cell, nx: this.nx, ny: this.ny, v: new Float32Array(this.nx * this.ny).fill(1e6) }); return f }
 
-  private each(bx0: number, by0: number, bx1: number, by1: number, fn: (x: number, y: number, k: number) => void): void {
-    const c = this.cell
-    const i0 = Math.max(0, Math.floor((bx0 - this.x0) / c) - 2), i1 = Math.min(this.nx - 1, Math.ceil((bx1 - this.x0) / c) + 2)
-    const j0 = Math.max(0, Math.floor((by0 - this.y0) / c) - 2), j1 = Math.min(this.ny - 1, Math.ceil((by1 - this.y0) / c) + 2)
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(this.x0 + i * c, this.y0 + j * c, j * this.nx + i)
-  }
   /** Adds a shape given by its distance function and a box it lies inside. */
   add(box: [number, number, number, number], d: (x: number, y: number) => number): this {
-    this.each(...box, (x, y, k) => { const s = d(x, y); if (s < this.v[k]) this.v[k] = s }); return this
+    const c = this.cell, nx = this.nx, x0 = this.x0, y0 = this.y0, v = this.v
+    const i0 = Math.max(0, Math.floor((box[0] - x0) / c) - 2), i1 = Math.min(nx - 1, Math.ceil((box[2] - x0) / c) + 2)
+    const j0 = Math.max(0, Math.floor((box[1] - y0) / c) - 2), j1 = Math.min(this.ny - 1, Math.ceil((box[3] - y0) / c) + 2)
+    for (let j = j0; j <= j1; j++) {
+      const y = y0 + j * c, row = j * nx
+      for (let i = i0; i <= i1; i++) {
+        const s = d(x0 + i * c, y), k = row + i
+        if (s < v[k]) v[k] = s
+      }
+    }
+    return this
   }
   /** Removes a shape from what is there. */
   cut(box: [number, number, number, number], d: (x: number, y: number) => number): this {
-    this.each(...box, (x, y, k) => { const s = -d(x, y); if (s > this.v[k]) this.v[k] = s }); return this
+    const c = this.cell, nx = this.nx, x0 = this.x0, y0 = this.y0, v = this.v
+    const i0 = Math.max(0, Math.floor((box[0] - x0) / c) - 2), i1 = Math.min(nx - 1, Math.ceil((box[2] - x0) / c) + 2)
+    const j0 = Math.max(0, Math.floor((box[1] - y0) / c) - 2), j1 = Math.min(this.ny - 1, Math.ceil((box[3] - y0) / c) + 2)
+    for (let j = j0; j <= j1; j++) {
+      const y = y0 + j * c, row = j * nx
+      for (let i = i0; i <= i1; i++) {
+        const s = -d(x0 + i * c, y), k = row + i
+        if (s > v[k]) v[k] = s
+      }
+    }
+    return this
   }
   /** Removes another field's shape (grown by `grow`) from this one: a knock-out. */
-  subtract(other: Field, grow = 0): this { for (let k = 0; k < this.v.length; k++) { const s = grow - other.v[k]; if (s > this.v[k]) this.v[k] = s } return this }
-  merge(other: Field): this { for (let k = 0; k < this.v.length; k++) if (other.v[k] < this.v[k]) this.v[k] = other.v[k]; return this }
+  subtract(other: Field, grow = 0): this { const v = this.v, ov = other.v; for (let k = 0; k < v.length; k++) { const s = grow - ov[k]; if (s > v[k]) v[k] = s } return this }
+  merge(other: Field): this { const v = this.v, ov = other.v; for (let k = 0; k < v.length; k++) if (ov[k] < v[k]) v[k] = ov[k]; return this }
 
   stroke(s: Stroke, grow = 0): this { forStroke(s, grow, (box, d) => this.add(box, d)); return this }
   cutStroke(s: Stroke, grow = 0): this { forStroke(s, grow, (box, d) => this.cut(box, d)); return this }
-  circle(cx: number, cy: number, r: number): this { return this.add([cx - r, cy - r, cx + r, cy + r], (x, y) => Math.hypot(x - cx, y - cy) - r) }
-  cutCircle(cx: number, cy: number, r: number): this { return this.cut([cx - r, cy - r, cx + r, cy + r], (x, y) => Math.hypot(x - cx, y - cy) - r) }
+  circle(cx: number, cy: number, r: number): this {
+    const c = this.cell, nx = this.nx, x0 = this.x0, y0 = this.y0, v = this.v
+    const i0 = Math.max(0, Math.floor((cx - r - x0) / c) - 2), i1 = Math.min(nx - 1, Math.ceil((cx + r - x0) / c) + 2)
+    const j0 = Math.max(0, Math.floor((cy - r - y0) / c) - 2), j1 = Math.min(this.ny - 1, Math.ceil((cy + r - y0) / c) + 2)
+    for (let j = j0; j <= j1; j++) {
+      const dy = y0 + j * c - cy, dy2 = dy * dy, row = j * nx
+      for (let i = i0; i <= i1; i++) {
+        const dx = x0 + i * c - cx, s = Math.sqrt(dx * dx + dy2) - r, k = row + i
+        if (s < v[k]) v[k] = s
+      }
+    }
+    return this
+  }
+  cutCircle(cx: number, cy: number, r: number): this {
+    const c = this.cell, nx = this.nx, x0 = this.x0, y0 = this.y0, v = this.v
+    const i0 = Math.max(0, Math.floor((cx - r - x0) / c) - 2), i1 = Math.min(nx - 1, Math.ceil((cx + r - x0) / c) + 2)
+    const j0 = Math.max(0, Math.floor((cy - r - y0) / c) - 2), j1 = Math.min(this.ny - 1, Math.ceil((cy + r - y0) / c) + 2)
+    for (let j = j0; j <= j1; j++) {
+      const dy = y0 + j * c - cy, dy2 = dy * dy, row = j * nx
+      for (let i = i0; i <= i1; i++) {
+        const dx = x0 + i * c - cx, s = r - Math.sqrt(dx * dx + dy2), k = row + i
+        if (s > v[k]) v[k] = s
+      }
+    }
+    return this
+  }
   polygon(contours: Contour[]): this {
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity
     for (const c of contours) for (const [x, y] of c) { bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y) }
@@ -95,7 +133,12 @@ export class Field {
       let prev = -1, cur = startKey
       while (!seen.has(cur)) {
         seen.add(cur); loop.push(edgePoint(cur))
-        const next = links.get(cur)!.find(n => n !== prev && !seen.has(n)) ?? -1
+        const adj = links.get(cur)!
+        let next = -1
+        for (let k = 0; k < adj.length; k++) {
+          const n = adj[k]
+          if (n !== prev && !seen.has(n)) { next = n; break }
+        }
         if (next < 0) break
         prev = cur; cur = next
       }
@@ -109,8 +152,13 @@ function forStroke(s: Stroke, grow: number, use: (box: [number, number, number, 
   const n = s.points.length, w = (i: number) => (Array.isArray(s.width) ? s.width[i] : s.width) / 2 + grow
   // A flat end is a plane across the stroke: round joins near it must not poke past it.
   const plane = (end: P, toward: P, reach: number) => {
-    const dx = toward[0] - end[0], dy = toward[1] - end[1], L = Math.hypot(dx, dy) || 1
-    return (x: number, y: number) => Math.hypot(x - end[0], y - end[1]) > reach ? -Infinity : -((x - end[0]) * dx + (y - end[1]) * dy) / L
+    const ex = end[0], ey = end[1]
+    const dx = toward[0] - ex, dy = toward[1] - ey, invL = 1 / (Math.hypot(dx, dy) || 1)
+    const reachSq = reach * reach
+    return (x: number, y: number) => {
+      const rx = x - ex, ry = y - ey
+      return rx * rx + ry * ry > reachSq ? -Infinity : -(rx * dx + ry * dy) * invL
+    }
   }
   const reachOf = (i: number) => 2.5 * w(i)
   const startPlane = s.start === 'butt' && n > 1 ? plane(s.points[0], s.points[1], reachOf(0)) : null
@@ -121,33 +169,51 @@ function forStroke(s: Stroke, grow: number, use: (box: [number, number, number, 
   for (let i = 0; i < n - 1; i++) {
     const a = s.points[i], b = s.points[i + 1], h0 = w(i), h1 = w(i + 1), m = Math.max(h0, h1)
     const buttA = i === 0 && s.start === 'butt', buttB = i === n - 2 && s.end === 'butt'
-    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1e-9, ux = dx / L, uy = dy / L
-    use([Math.min(a[0], b[0]) - m, Math.min(a[1], b[1]) - m, Math.max(a[0], b[0]) + m, Math.max(a[1], b[1]) + m], (x, y) => {
-      const px = x - a[0], py = y - a[1], u = px * ux + py * uy, v = Math.abs(-px * uy + py * ux)
-      if (u < 0) return buttA ? box(-u, v - h0) : Math.hypot(u, v) - h0
-      if (u > L) return buttB ? box(u - L, v - h1) : Math.hypot(u - L, v) - h1
-      return v - (h0 + (h1 - h0) * u / L)
+    const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.hypot(dx, dy) || 1e-9, invL = 1 / L, ux = dx * invL, uy = dy * invL
+    const dhInvL = (h1 - h0) * invL
+    use([Math.min(ax, b[0]) - m, Math.min(ay, b[1]) - m, Math.max(ax, b[0]) + m, Math.max(ay, b[1]) + m], (x, y) => {
+      const px = x - ax, py = y - ay, u = px * ux + py * uy, v = Math.abs(-px * uy + py * ux)
+      if (u < 0) return buttA ? box(-u, v - h0) : Math.sqrt(u * u + v * v) - h0
+      if (u > L) { const du = u - L; return buttB ? box(du, v - h1) : Math.sqrt(du * du + v * v) - h1 }
+      return v - (h0 + dhInvL * u)
     })
   }
 }
-const box = (dx: number, dy: number) => Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
+const box = (dx: number, dy: number) => {
+  const mx = dx > 0 ? dx : 0, my = dy > 0 ? dy : 0
+  return Math.sqrt(mx * mx + my * my) + Math.min(dx > dy ? dx : dy, 0)
+}
 
 /** Douglas-Peucker on a closed loop. */
 function simplifyLoop(loop: P[], tol: number): P[] {
   // Split at the two points farthest apart, simplify each half.
-  let far = 0, best = 0
-  for (let i = 1; i < loop.length; i++) { const d = Math.hypot(loop[i][0] - loop[0][0], loop[i][1] - loop[0][1]); if (d > best) { best = d; far = i } }
+  let far = 0, bestSq = 0
+  const x0 = loop[0][0], y0 = loop[0][1]
+  for (let i = 1; i < loop.length; i++) {
+    const dx = loop[i][0] - x0, dy = loop[i][1] - y0, dSq = dx * dx + dy * dy
+    if (dSq > bestSq) { bestSq = dSq; far = i }
+  }
   const a = simplify(loop.slice(0, far + 1), tol), b = simplify([...loop.slice(far), loop[0]], tol)
   return [...a.slice(0, -1), ...b.slice(0, -1)]
 }
 function simplify(points: P[], tol: number): P[] {
   if (points.length < 3) return points
-  const [a, b] = [points[0], points[points.length - 1]]
-  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1e-9
+  const a = points[0], b = points[points.length - 1]
+  const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.hypot(dx, dy) || 1e-9
   let index = 0, best = 0
-  for (let i = 1; i < points.length - 1; i++) {
-    const d = L < 1e-6 ? Math.hypot(points[i][0] - a[0], points[i][1] - a[1]) : Math.abs((points[i][0] - a[0]) * dy - (points[i][1] - a[1]) * dx) / L
-    if (d > best) { best = d; index = i }
+  if (L < 1e-6) {
+    let bestSq = 0
+    for (let i = 1; i < points.length - 1; i++) {
+      const rx = points[i][0] - ax, ry = points[i][1] - ay, dSq = rx * rx + ry * ry
+      if (dSq > bestSq) { bestSq = dSq; index = i }
+    }
+    best = Math.sqrt(bestSq)
+  } else {
+    const invL = 1 / L
+    for (let i = 1; i < points.length - 1; i++) {
+      const d = Math.abs((points[i][0] - ax) * dy - (points[i][1] - ay) * dx) * invL
+      if (d > best) { best = d; index = i }
+    }
   }
   if (best <= tol) return [a, b]
   return [...simplify(points.slice(0, index + 1), tol).slice(0, -1), ...simplify(points.slice(index), tol)]
@@ -162,6 +228,11 @@ export function cubic(p0: P, p1: P, p2: P, p3: P, n = 40): P[] {
 /** Joins point runs, dropping the repeated point where one ends and the next begins. */
 export function chain(...runs: P[][]): P[] {
   const out: P[] = []
-  for (const run of runs) for (const p of run) { const q = out[out.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6) out.push(p) }
+  for (const run of runs) for (const p of run) {
+    const q = out[out.length - 1]
+    if (!q) { out.push(p); continue }
+    const dx = p[0] - q[0], dy = p[1] - q[1]
+    if (dx * dx + dy * dy > 1e-12) out.push(p)
+  }
   return out
 }
