@@ -39,27 +39,31 @@ export const MOTION_TAPS = 10
 /** Returns the colour at `uvN`, blurred along scene motion. `colorTex` is the scene colour. */
 export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniforms): N {
   return Fn(() => {
-    const c = colorTex.sample(uvN).rgb.toVar()
+    const c = colorTex.sample(uvN).level(float(0)).rgb.toVar()
     If(u.amount.greaterThan(0.001), () => {
-      const depth = depthTex.sample(uvN).r.toVar()
+      const depth = depthTex.sample(uvN).level(float(0)).r.toVar()
       // Open sky is a smooth analytic gradient; skip 10 full-res texture fetches per sky pixel.
       If(depth.lessThan(0.99995), () => {
         const motion = vec2(0).toVar()
         const assignDepthMotion = () => {
           const view = getViewPosition(uvN, depth, u.projInv).toVar()
           const distSq = dot(view, view).toVar()
+          const nearSq = u.nearFade.mul(u.nearFade).toVar()
           // Skip prevClipFromView mat4 multiply, perspective divide, and sqrt on near vehicle pixels.
-          If(distSq.greaterThan(u.nearFade.mul(u.nearFade)), () => {
+          If(distSq.greaterThan(nearSq), () => {
             const prevUv = u.prevClipFromView
               ? getScreenPositionFromClip(u.prevClipFromView.mul(vec4(view, 1)))
               : getScreenPosition(u.prevView.mul(u.camWorld.mul(vec4(view, 1))).xyz, u.prevProj)
-            const dist = distSq.sqrt()
-            const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
+            // Beyond 2 * nearFade (~90% of terrain pixels), smoothstep == 1: skip sqrt and smoothstep.
+            const near = float(1).toVar()
+            If(distSq.lessThan(nearSq.mul(4)), () => {
+              near.assign(smoothstep(u.nearFade, u.nearFade.mul(2), distSq.sqrt()))
+            })
             motion.assign(uvN.sub(prevUv).mul(near))
           })
         }
         if (u.velocityTex) {
-          const rawVel = u.velocityTex.sample(uvN).xy.toVar()
+          const rawVel = u.velocityTex.sample(uvN).level(float(0)).xy.toVar()
           // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; skip depth reprojection on valid MRT pixels.
           const velValid = max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5)
           If(velValid, () => {
