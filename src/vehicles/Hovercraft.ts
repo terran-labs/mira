@@ -3,12 +3,13 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
-import { hoverStunts } from '../../shared/previewParams'
+import { hoverStunts, hoverSubMode } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle } from './Vehicle'
 import { GameHover } from './hover/GameHover'
 import { LOWWING_SPEC } from './hover/lowwing'
+import { headsIntoWater, SubPhysics, waterSurface } from './hover/subPhysics'
 
 /**
  * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
@@ -182,6 +183,9 @@ export class Hovercraft extends Vehicle {
   private lastMass = NaN
   private cachedMass = 12
   private lastBounce = NaN
+  private readonly subPhysics = new SubPhysics()
+  private remoteWasSub = false
+  private lastRenderedSub = false
   private specialSynced = false
   private lastSpecial = false
   private wasZorbed = false
@@ -399,6 +403,17 @@ export class Hovercraft extends Vehicle {
     return gap
   }
 
+  get canEnterSub(): boolean {
+    if (!hoverSubMode.value || this.zorbed) return false
+    const pos = this.body.translation()
+    return Number.isFinite(waterSurface(this.terrain, pos.x, pos.z))
+      || (!this.wheelsGrounded && headsIntoWater(this.terrain, pos, this.body.linvel(), this.game.world.gravity.y))
+  }
+
+  drawCoveredSub(draw: () => void): void {
+    this.study.drawCoveredSub(draw)
+  }
+
   protected applyForces(dt: number): void {
     if (this.body.isKinematic()) return
     this.configureMass()
@@ -417,6 +432,37 @@ export class Hovercraft extends Vehicle {
     const forward=this.forward.set(0,0,-1).applyQuaternion(q),right=this.right.set(1,0,0).applyQuaternion(q)
     const v=this.v.copy(b.linvel()),w=this.w.copy(b.angvel())
     const g=Math.max(.01,-this.game.world.gravity.y),scale=gravityScale(this.game.world.gravity.y),rootScale=Math.sqrt(scale)
+    let pressedSpecial = this.input.special !== this.lastSpecial
+    this.lastSpecial = this.input.special
+    if (hoverSubMode.value) {
+      const remote = this.zorb.followsRemotePose
+      const wasSub = this.wingsOpen
+      const surface = wasSub ? waterSurface(this.terrain, pos.x, pos.z) : -Infinity
+      if (remote) {
+        if (wasSub || this.remoteWasSub || (pressedSpecial && this.canEnterSub)) pressedSpecial = false
+        this.remoteWasSub = wasSub
+      } else if (pressedSpecial && (wasSub || this.canEnterSub)) {
+        this.wingsOpen = !wasSub
+        pressedSpecial = false
+      } else if (wasSub && !Number.isFinite(surface) &&
+        !headsIntoWater(this.terrain, pos, v, this.game.world.gravity.y)) {
+        this.wingsOpen = false
+      }
+      if (this.wingsOpen) {
+        const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
+        this.subPhysics.apply(b, this.input, water - pos.y, g, mass, this.inertia, forward, right, up, v, w)
+        forces.fill(0)
+        this.wheelsGrounded = 0
+        this.cliffFlight = false
+        this.airTime = 0
+        this.lastRevEngage = 0
+        this.landingFlare = 0
+        this.jumpFlare = 0
+        return
+      }
+    } else if (this.wingsOpen) {
+      this.wingsOpen = false
+    }
     const tiltScale=THREE.MathUtils.clamp((-down.y-.05)/.2,0,1)
     const padWeight=mass*g/4
     const along=v.dot(forward)
@@ -466,8 +512,6 @@ export class Hovercraft extends Vehicle {
     this.wheelsGrounded=grounded
     if(total>0)avgNormal.normalize()
     else avgNormal.set(0,1,0)
-    const pressedSpecial = this.input.special !== this.lastSpecial
-    this.lastSpecial = this.input.special
     if (pressedSpecial && grounded > 0 && up.y > .3 && this.jumpCooldown <= 0 && hoverJumpSpeed.value > 0) {
       b.applyImpulse(this.f.copy(up).multiplyScalar(mass * hoverJumpSpeed.value * rootScale), true)
       this.jumpCooldown = hoverJumpCooldown.value
@@ -633,6 +677,8 @@ export class Hovercraft extends Vehicle {
   override update(dt:number,alpha:number):void {
     super.update(dt,alpha)
     const rest=this.zorbed
+    const activeSub = !!hoverSubMode.value && this.wingsOpen
+    this.study.setSubMode(activeSub && !rest, rest ? 0 : this.input.z, dt)
     const at=this.object.position
     // Each pad's effort against holding its share of the weight: 0 holding it, 1 pushing twice
     // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
@@ -649,7 +695,7 @@ export class Hovercraft extends Vehicle {
     }
     for(let i=0;i<4;i++){
       const pad=this.pads[i]
-      if(!pad||rest){this.padPush[i]=0;continue}
+      if(!pad||rest||activeSub){this.padPush[i]=0;continue}
       let force:number
       if(simulated)force=this.padForces[i]
       else{
@@ -665,12 +711,13 @@ export class Hovercraft extends Vehicle {
         this.remoteSpecialSynced = true
       } else if (!simulated && this.input.special !== this.lastRemoteSpecial) {
         this.lastRemoteSpecial = this.input.special
-        this.jumpFlare = 1
+        if (!activeSub && !this.lastRenderedSub) this.jumpFlare = 1
       }
     } else {
       this.remoteSpecialSynced = false
     }
-    this.jumpFlare = Math.max(0, this.jumpFlare - dt * 2.5)
+    this.lastRenderedSub = activeSub
+    this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
     const ground=this.verticalGap(at.x,at.y,at.z)
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
@@ -684,6 +731,9 @@ export class Hovercraft extends Vehicle {
     this.study?.setColors(this.colors.body,this.colors.accent)
   }
   private resetTransientState(): void {
+    this.wingsOpen = false
+    this.remoteWasSub = false
+    this.lastRenderedSub = false
     this.specialSynced = false
     this.wasZorbed = false
     this.remoteSpecialSynced = false
