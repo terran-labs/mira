@@ -106,7 +106,8 @@ export const SLIDE_ATTACK = 0.15, SLIDE_RELEASE = 0.1
 const INV_SLIDE_ATTACK = 1 / SLIDE_ATTACK, INV_SLIDE_RELEASE = 1 / SLIDE_RELEASE
 export const followSlide = (held: number, slip: number, dt: number) => {
   if (held === slip || dt <= 0) return held
-  return held + (slip - held) * (1 - Math.exp(-dt * (slip > held ? INV_SLIDE_ATTACK : INV_SLIDE_RELEASE)))
+  const next = held + (slip - held) * (1 - Math.exp(-dt * (slip > held ? INV_SLIDE_ATTACK : INV_SLIDE_RELEASE)))
+  return Math.abs(next - slip) < 1e-4 ? slip : next
 }
 /** The scrub's gain for a `slipVoice` level: on the Tyre slip volume alone, never the Engine volume. */
 export const scrubGain = (level: number) => unit(level) * slipVolume.value * 0.25
@@ -261,17 +262,24 @@ export class Engine {
     const hum = repulsorHumGain(motion.repulsorLoad)
     this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
-    this.slide=followSlide(this.slide,motion.airborne?0:motion.slide??0,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
-    const si=this.scrubInput
-    si.speed=motion.speed;si.slide=this.slide;si.airborne=motion.airborne;si.surface=motion.surface
-    const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)*level
-    const scrubRate = scrubLevel > this.lastScrubTarget ? .12 : .25
-    this.lastScrubTarget = scrubLevel
-    const scrubActive = scrubLevel > 1e-4 || this.paramVal[11] > 1e-4
-    this.setTarget(11,this.scrub.gain,scrubLevel,now,scrubRate)
-    if (scrubActive) {
-      this.setTarget(12,this.scrubBand.frequency,scrub.centre,now,.15,5e-4);this.setTarget(13,this.scrubBody.gain,scrub.body*2,now,.2)
-      this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2,5e-4)
+    const rawSlide = motion.airborne ? 0 : motion.slide ?? 0
+    if (this.slide === 0 && !(rawSlide > 0)) {
+      this.slideAt = now
+      this.lastScrubTarget = 0
+      if (this.paramVal[11] > 1e-4 || Number.isNaN(this.paramVal[11])) this.setTarget(11, this.scrub.gain, 0, now, .25)
+    } else {
+      this.slide=followSlide(this.slide,rawSlide,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
+      const si=this.scrubInput
+      si.speed=motion.speed;si.slide=this.slide;si.airborne=motion.airborne;si.surface=motion.surface
+      const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)*level
+      const scrubRate = scrubLevel > this.lastScrubTarget ? .12 : .25
+      this.lastScrubTarget = scrubLevel
+      const scrubActive = scrubLevel > 1e-4 || this.paramVal[11] > 1e-4
+      this.setTarget(11,this.scrub.gain,scrubLevel,now,scrubRate)
+      if (scrubActive) {
+        this.setTarget(12,this.scrubBand.frequency,scrub.centre,now,.15,5e-4);this.setTarget(13,this.scrubBody.gain,scrub.body*2,now,.2)
+        this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2,5e-4)
+      }
     }
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */

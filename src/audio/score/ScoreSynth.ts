@@ -462,8 +462,8 @@ export class ScoreSynth {
   }
 
   /** Move every layer toward the levels the mood asks for. Called every frame. */
-  setLevels(level: Levels, depth: number, reverb: number, arc: Arc = { tension: 0, release: 0 }): void {
-    const now = this.context.currentTime
+  setLevels(level: Levels, depth: number, reverb: number, arc: Arc = { tension: 0, release: 0 }, knownNow?: number): void {
+    const now = knownNow ?? this.context.currentTime
     if (!this.parked && now > this.parkAt) { this.out.disconnect(); this.parked = true }
     // While unplugged nothing reads these parameters, so nothing clears what is scheduled on them.
     // Scheduling every frame regardless would pile up events for as long as the score stayed silent.

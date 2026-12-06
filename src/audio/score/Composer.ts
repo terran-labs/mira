@@ -120,7 +120,8 @@ export interface Step {
 
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 export const smooth = (a: number, b: number, v: number) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t) }
-export const midiHz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
+const MIDI_HZ = Float64Array.from({ length: 128 }, (_, i) => 440 * 2 ** ((i - 69) / 12))
+export const midiHz = (midi: number) => (midi >= 0 && midi <= 127 && (midi | 0) === midi ? MIDI_HZ[midi] : 440 * 2 ** ((midi - 69) / 12))
 
 /** Small seeded generator (mulberry32). The score must never use Math.random. */
 export function seeded(seed: number): () => number {

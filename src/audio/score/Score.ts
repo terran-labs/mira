@@ -117,7 +117,11 @@ const PRESENCE_TAU = 8
 /** Seconds between surges the game may trigger. A release that comes too often stops meaning anything. */
 const SURGE_COOLDOWN = 40
 /** Move `value` toward `target` with a time constant in seconds. */
-const follow = (value: number, target: number, tau: number, dt: number) => value + (target - value) * (1 - Math.exp(-dt / tau))
+const follow = (value: number, target: number, tau: number, dt: number) => {
+  if (dt <= 0 || value === target) return value
+  const next = value + (target - value) * (1 - Math.exp(-dt / tau))
+  return Math.abs(next - target) < 1e-6 ? target : next
+}
 
 /** Whether the score stepped itself down to the lighter tier this session (kept across audio graph rebuilds). */
 let steppedDown = false
@@ -284,7 +288,10 @@ export class Score {
     const m = this.mood, scale = scoreEnergy.value
     const speed = unit(input.speed * (1 / 60))
     m.energy = follow(m.energy, unit(speed * 0.85 + unit(Math.abs(input.throttle)) * 0.15), speed > m.energy ? 1.2 : 5, dt)
-    m.heat *= Math.exp(-dt * (1 / 9))
+    if (m.heat > 0) {
+      m.heat *= Math.exp(-dt * (1 / 9))
+      if (m.heat < 1e-5) m.heat = 0
+    }
     this.tension = follow(this.tension, this.match.contested ? 1 : 0, 1.5, dt)
     const lift = input.airborne ? unit(input.clearance * 0.0125) * 0.7 + unit(input.altitude * 0.0025) * 0.3 : unit(input.altitude * (1 / 600)) * 0.3
     const depth = unit(input.submerged * (1 / 0.6))
@@ -360,7 +367,7 @@ export class Score {
       ls.glass = lobbyGlass.value; ls.shimmer = lobbyShimmer.value; ls.hall = lobbyHall.value; ls.pad = lobbyPad.value; ls.pluck = lobbyPluck.value
       arc.lobby = ls
     } else arc.lobby = undefined
-    this.synth.setLevels(level, m.depth, scoreReverb.value, arc)
+    this.synth.setLevels(level, m.depth, scoreReverb.value, arc, now)
     if (!this.active) return
     // After a stall (a hidden tab, a long frame) start again from now; never play catch-up.
     if (this.nextTime < now - 0.05) { this.nextTime = now + 0.06; this.stalls++ }

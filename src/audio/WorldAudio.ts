@@ -40,7 +40,12 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
   if(vents){
     let bestVentD2=4900
     for(let i=0;i<vents.length;i++){
-      const v=vents[i],dx=v.x-p.x,dy=v.y-p.y,dz=v.z-p.z,d2=dx*dx+dy*dy+dz*dz
+      const v=vents[i],dx=v.x-p.x
+      const dx2=dx*dx
+      if(dx2>=bestVentD2)continue
+      const dz=v.z-p.z,h2=dx2+dz*dz
+      if(h2>=bestVentD2)continue
+      const dy=v.y-p.y,d2=h2+dy*dy
       if(d2<bestVentD2)bestVentD2=d2
     }
     if(bestVentD2<4900)near=Math.max(near,unit(1-Math.sqrt(bestVentD2)*INV_70))
@@ -80,25 +85,30 @@ export class WorldAudio {
     kRate(this.filter.frequency,this.filter.Q,this.pulse.frequency,this.fallsFilter.frequency,this.fallsFilter.Q,this.archFilter.frequency,this.archFilter.Q)
   }
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix,knownNow?:number):void{
-    const now=knownNow ?? this.context.currentTime
     const prox=unit(proximity),level=enabled?prox*.3:0
-    if(!(Math.abs(level-this.lastLevel)<=1e-4)){
+    const falls=enabled?unit(extras?.waterfall??0):0
+    const draft=enabled?unit(extras?.archDraft??0):0
+    const levelChanged=!(Math.abs(level-this.lastLevel)<=1e-4)
+    const proxChanged=!(Math.abs(prox-this.lastProx)<=1e-4)
+    const fallsChanged=!(Math.abs(falls-this.lastFalls)<=1e-4)
+    const draftChanged=!(Math.abs(draft-this.lastDraft)<=1e-4)
+    if(!levelChanged&&!proxChanged&&!fallsChanged&&!draftChanged)return
+    const now=knownNow ?? this.context.currentTime
+    if(levelChanged){
       this.lastLevel=level
       this.gain.gain.setTargetAtTime(level,now,.4)
       this.depth.gain.setTargetAtTime(level*.55,now,.4)
     }
-    if(!(Math.abs(prox-this.lastProx)<=1e-4)){
+    if(proxChanged){
       this.lastProx=prox
       this.filter.frequency.setTargetAtTime(100+prox*110,now,.4)
     }
-    const falls=enabled?unit(extras?.waterfall??0):0
-    if(!(Math.abs(falls-this.lastFalls)<=1e-4)){
+    if(fallsChanged){
       this.lastFalls=falls
       this.fallsGain.gain.setTargetAtTime(falls*.22,now,.35)
       this.fallsFilter.frequency.setTargetAtTime(580+falls*520,now,.35)
     }
-    const draft=enabled?unit(extras?.archDraft??0):0
-    if(!(Math.abs(draft-this.lastDraft)<=1e-4)){
+    if(draftChanged){
       this.lastDraft=draft
       this.archGain.gain.setTargetAtTime(draft*.24,now,.09)
       this.archFilter.frequency.setTargetAtTime(340+draft*640,now,.09)

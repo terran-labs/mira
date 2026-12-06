@@ -1,12 +1,20 @@
 import { depthRamp } from '../world/water/waterEffectsMath'
 
-export function underwaterLayers(depth: number, clearance: number, descent: number, water: boolean) {
+export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
+
+export function underwaterLayers(
+  depth: number,
+  clearance: number,
+  descent: number,
+  water: boolean,
+  out: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 },
+): UnderwaterLayerLevels {
   const wet = water ? depthRamp(depth, 0, .5) : 0
-  return {
-    shrimp: wet * (1 - depthRamp(depth, 6, 15)) * (1 - depthRamp(clearance, 3, 14)),
-    whale: wet * depthRamp(depth, 12, 24),
-    creak: wet * depthRamp(depth, 7, 26) * (.22 + .78 * depthRamp(descent, 0, 5)),
-  }
+  if (wet === 0) { out.shrimp = 0; out.whale = 0; out.creak = 0; return out }
+  out.shrimp = wet * (1 - depthRamp(depth, 6, 15)) * (1 - depthRamp(clearance, 3, 14))
+  out.whale = wet * depthRamp(depth, 12, 24)
+  out.creak = wet * depthRamp(depth, 7, 26) * (.22 + .78 * depthRamp(descent, 0, 5))
+  return out
 }
 
 /** Event clocks use context time, so a suspended tab never accumulates a backlog. */
@@ -19,6 +27,7 @@ export class UnderwaterAmbience {
   private shrimpAt = 0
   private whaleAt = Infinity
   private creakAt = 0
+  private readonly layerScratch: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 }
 
   constructor(private ctx: AudioContext, output: AudioNode, private noise: AudioBuffer, private seed: number) {
     this.bus = ctx.createGain()
@@ -32,8 +41,12 @@ export class UnderwaterAmbience {
   }
 
   update(depth: number, clearance: number, volume: number) {
+    const target = depth > 0 && volume > 0 ? depthRamp(depth, 0, .5) * volume : 0
+    if (target === 0 && this.gain === 0) {
+      if (this.last >= 0) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0 }
+      return
+    }
     const now = this.ctx.currentTime
-    const target = depthRamp(depth, 0, .5) * volume
     if (target !== this.gain) {
       this.gain = target
       this.bus.gain.setTargetAtTime(target, now, .025)
@@ -41,7 +54,7 @@ export class UnderwaterAmbience {
     if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; return }
     if (this.last >= 0 && now - this.last < .08) return
     const descent = this.last < 0 ? 0 : (depth - this.depth) / (now - this.last)
-    const layer = underwaterLayers(depth, clearance, descent, true)
+    const layer = underwaterLayers(depth, clearance, descent, true, this.layerScratch)
     this.depth = depth
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
