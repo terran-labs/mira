@@ -133,6 +133,8 @@ const f = { x: 0, y: 0, z: 0 }
 const forceScratch = { x: 0, y: 0, z: 0 }
 const ptScratch = { x: 0, y: 0, z: 0 }
 const torqueScratch = { x: 0, y: 0, z: 0 }
+let lastLagDt = NaN, lastLagPorpoise = NaN, lastLagVal = 0
+let lastLiftDt = NaN, lastLiftAlpha = 0
 
 export interface HullInput {
   /** Throttle, -1..1. */
@@ -206,7 +208,11 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   let hasForce = false
   const forward = lin.x * fwd.x + lin.y * fwd.y + lin.z * fwd.z
   // Lag time constant for buoyancy: a slower answer is a livelier porpoise.
-  const lag = 1 - Math.exp(-dt / (HULL_TUNING.lagBase + HULL_TUNING.lagScale * p.porpoise))
+  if (dt !== lastLagDt || p.porpoise !== lastLagPorpoise) {
+    lastLagDt = dt; lastLagPorpoise = p.porpoise
+    lastLagVal = 1 - Math.exp(-dt / (HULL_TUNING.lagBase + HULL_TUNING.lagScale * p.porpoise))
+  }
+  const lag = lastLagVal
   const throttle = THREE.MathUtils.clamp(input.throttle, -1, 1)
   // Gait: the wheels' own spin sets the rhythm, so it fades as they stop.
   const effort = Math.abs(throttle)
@@ -234,7 +240,10 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
     const wantLift = Math.max(Math.sqrt(effort), moving) * atSurface
-    if (s.lift !== wantLift) s.lift += (wantLift - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
+    if (s.lift !== wantLift) {
+      if (dt !== lastLiftDt) { lastLiftDt = dt; lastLiftAlpha = 1 - Math.exp(-dt * (1 / 0.3)) }
+      s.lift += (wantLift - s.lift) * lastLiftAlpha
+    }
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
   }
@@ -244,7 +253,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const hx = HULL.x + Math.max(0, wheel.x - STANDARD_WHEEL.x), hz = HULL.z + Math.max(0, wheel.z - STANDARD_WHEEL.z)
   const extra = Math.max(0, wheel.radius - STANDARD_WHEEL.radius)
   const colBottom = HULL.bottom - 1.2 * extra, colHeight = HULL.height + 1.2 * extra
-  const reach = Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
+  const reach = wheel.radius === STANDARD_WHEEL.radius ? 1 : Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
   const steer = THREE.MathUtils.clamp(input.steer ?? 0, -1, 1)
   const angle = STEER.angle * p.steer * steer
   const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)
