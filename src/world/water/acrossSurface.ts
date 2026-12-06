@@ -104,10 +104,17 @@ export class AcrossSurface {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
     let part = parts.get(mesh)
+    if (!this.fixedFar) {
+      if (!part || !part.far) return
+      if (mesh.renderOrder !== part.applied) part.base = mesh.renderOrder
+      part.far = false
+      mesh.renderOrder = part.applied = part.base
+      return
+    }
     if (!part) { part = { base: mesh.renderOrder, applied: mesh.renderOrder, far: false }; parts.set(mesh, part) }
     else if (mesh.renderOrder !== part.applied) part.base = mesh.renderOrder
-    part.far = this.fixedFar
-    mesh.renderOrder = part.applied = this.fixedFar ? part.base - BELOW_WATER_SHIFT : part.base
+    part.far = true
+    mesh.renderOrder = part.applied = part.base - BELOW_WATER_SHIFT
   }
 
   /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
@@ -115,12 +122,14 @@ export class AcrossSurface {
     const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
     if (!Number.isFinite(refSurface) || Math.abs(y - refSurface) > SIDE_HYSTERESIS) {
       this.fixedFar = Number.isFinite(refSurface) && (this.cameraBelow ? y - refSurface > SIDE_HYSTERESIS : y - refSurface < -SIDE_HYSTERESIS)
-      root.traverseVisible(this.placeFixed)
+      if (root.children.length === 0) { if (root.visible) this.placeFixed(root) }
+      else root.traverseVisible(this.placeFixed)
       return
     }
     this.originY = y
     this.originSurface = surface
-    root.traverseVisible(this.placeOrigin)
+    if (root.children.length === 0) { if (root.visible) this.placeOrigin(root) }
+    else root.traverseVisible(this.placeOrigin)
   }
 
   /** Sort all transparent meshes under `root` by `root`'s world origin instead of a tall bounding sphere. */
@@ -128,7 +137,8 @@ export class AcrossSurface {
     const e = root.matrixWorld.elements
     this.originSurface = this.surface(e[12], e[14])
     this.originY = e[13]
-    root.traverseVisible(this.placeOrigin)
+    if (root.children.length === 0) { if (root.visible) this.placeOrigin(root) }
+    else root.traverseVisible(this.placeOrigin)
   }
 
   /** One mesh, by its world bounding-sphere centre. */
@@ -138,6 +148,10 @@ export class AcrossSurface {
     const geometry = mesh.geometry
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const c = geometry.boundingSphere!.center, e = mesh.matrixWorld.elements
+    if (c.x === 0 && c.y === 0 && c.z === 0) {
+      this.place(mesh, e[13], this.surface(e[12], e[14]))
+      return
+    }
     this.centre.x = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12]
     this.centre.y = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13]
     this.centre.z = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14]

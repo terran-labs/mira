@@ -69,9 +69,15 @@ const SPRAY_SUN_SCALE = 0.75 / Math.PI
 
 function sprayLight(): N {
   let sun: T.DirectionalLight | null = null, hemi: T.HemisphereLight | null = null, search = 0
+  let lastFrameId = -1
+  let lastScene: T.Scene | null = null
   const colour = new T.Color()
   return uniform(new T.Color(1, 1, 1)).setGroup(renderGroup).onRenderUpdate(frame => {
     const scene = frame.scene as T.Scene
+    const fid = frame.frameId ?? -1
+    if (scene === lastScene && fid >= 0 && fid === lastFrameId) return colour
+    lastScene = scene
+    lastFrameId = fid
     if ((!sun || sun.parent === null || !hemi || hemi.parent === null) && search-- <= 0) {
       sun = null; hemi = null; search = 120
       scene.traverse(o => {
@@ -261,7 +267,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
           }
-          const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
+          const core = float(0).toVar()
+          If(rs.lessThan(1), () => {
+            core.assign(float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9))
+          })
           const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
           const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength)))
           const nearDrop = smoothstep(1.5, 4.5, vDist)
@@ -510,11 +519,15 @@ export class Spray {
     this.packed = sim.version
     const n = sim.packDroplets(drops.a, drops.b, drops.c)
     drops.mesh.geometry.instanceCount = n
-    for (const a of drops.attributes) { a.clearUpdateRanges(); if (n) { a.addUpdateRange(0, n * 4); a.needsUpdate = true } }
+    if (n > 0) {
+      for (const a of drops.attributes) { a.clearUpdateRanges(); a.addUpdateRange(0, n * 4); a.needsUpdate = true }
+    }
     const [A, B, S, L] = foam.arrays
     const m = sim.packSurface(A, B, S, L)
     foam.mesh.geometry.instanceCount = m
-    for (const a of foam.attributes) { a.clearUpdateRanges(); if (m) { a.addUpdateRange(0, m * 4); a.needsUpdate = true } }
+    if (m > 0) {
+      for (const a of foam.attributes) { a.clearUpdateRanges(); a.addUpdateRange(0, m * 4); a.needsUpdate = true }
+    }
   }
   update(dt: number) {
     if (!waterSpray.value) {

@@ -164,10 +164,16 @@ export class Underwater {
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
     const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
     const depths = new T.Vector2()
+    let lastCausticDepthVal = NaN
     const cellular = uniform(0).setGroup(renderGroup).onRenderUpdate(() => voronoiCaustics.value)
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
-      const range = causticDepthRange(waterCausticDepth.value)
-      return depths.set(range.above, range.submerged)
+      const v = waterCausticDepth.value
+      if (v !== lastCausticDepthVal) {
+        lastCausticDepthVal = v
+        const range = causticDepthRange(v)
+        depths.set(range.above, range.submerged)
+      }
+      return depths
     })
     this.fogNode = Fn((builder) => {
       const p = positionWorld
@@ -367,9 +373,14 @@ export class Underwater {
   /** Current fog blend, for tests and evidence. */
   get amount() { return this.blend.value }
 
+  private terrainLookParam = params.get('terrain.look')
+  private lastCamRef: T.Camera | null = null
+  private lastCamMedium: CameraMedium | null = null
+
   /** The planet's water colours, read from the terrain look when it changes. */
   private planetColours() {
-    const look = Number(params.get('terrain.look')?.value ?? 0)
+    if (!this.terrainLookParam) this.terrainLookParam = params.get('terrain.look')
+    const look = Number(this.terrainLookParam?.value ?? 0)
     if (look === this.look) return
     this.look = look
     const palette = paletteFor(look)
@@ -402,8 +413,9 @@ export class Underwater {
     medium.kind = mKind
     medium.depth = mDepth
     medium.amount = this.blend.value
-    let camMedium = cameraMedia.get(this.game.camera)
+    let camMedium = this.game.camera === this.lastCamRef ? this.lastCamMedium : cameraMedia.get(this.game.camera)
     if (!camMedium) { camMedium = { kind: null, depth: 0, amount: 0 }; cameraMedia.set(this.game.camera, camMedium) }
+    this.lastCamRef = this.game.camera; this.lastCamMedium = camMedium
     camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
     cameraInWater.value = wet && kind === 'water' ? 1 : 0
 
