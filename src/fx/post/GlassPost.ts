@@ -199,7 +199,7 @@ export class GlassPost {
           const raw = source.sample(coord).level(this.blurMipLevel).rgb
           return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
         }
-        const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb)
+        const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
         if (blurMode !== 'mip' && !glass.clearMaterial) {
           blur = createGlassGaussian(blurSample, glass.viewport, this.frost)
           for (const pass of blur.passes) registerCoveredComposite(pass)

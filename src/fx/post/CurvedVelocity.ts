@@ -31,8 +31,8 @@ export class CurvedVelocity extends VelocityNode {
     // no usable vertex history. Reject those pixels instead of inventing motion from the
     // original unit mesh. TRAA's depth dilation also rejects their immediate boundaries.
     if (material.positionNode || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
-    const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1))
-    const previous: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
+    const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
+    const previous: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1)).toVar()
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
     const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
     // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset

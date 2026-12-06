@@ -14,16 +14,17 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
   const invSize = vec2(1).div(size)
   function pass(sample: (at: N) => N, axis: N) {
     let value: N = vec3(0)
-    const stepAxis = axis.mul(invSize)
+    const uvCur = uv().toVar()
+    const stepAxis = axis.mul(invSize).toVar()
     for (const tap of glassBlurTaps) {
-      const at = clamp(uv().add(stepAxis.mul(tap.offset)), 0, 1)
+      const at = clamp(uvCur.add(stepAxis.mul(tap.offset)), 0, 1)
       value = value.add(sample(at).mul(tap.weight))
     }
     return value
   }
   const horizontalRgb = pass(source, vec2(1, 0))
   const horizontal = rtt(vec4(horizontalRgb, 1), 1, 1, { depthBuffer: false })
-  const verticalRgb = pass(at => horizontal.sample(at).rgb, vec2(0, 1))
+  const verticalRgb = pass(at => horizontal.sample(at).rgb, vec2(0, 1)).toVar()
   const luma = vec3(.2126, .7152, .0722)
   const step = uniform(1)
   const vertical = rtt(vec4(verticalRgb, mix(horizontal.sample(uv()).a, dot(verticalRgb, luma), step)), 1, 1, { depthBuffer: false })
@@ -40,7 +41,7 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
     // target is bound and cleared. Its alpha reads the previous vertical draw.
     sample: (at: N): N => mix(horizontal.sample(at).rgb, vertical.sample(at).rgb, 1),
     exposure(at: N) {
-      const sample = vertical.sample(at)
+      const sample = vertical.sample(at).toVar()
       return vec2(sample.a, dot(sample.rgb, luma))
     },
     update(w: number, h: number, active: boolean) {
