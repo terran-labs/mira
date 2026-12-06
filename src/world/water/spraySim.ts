@@ -290,6 +290,13 @@ export class SpraySim {
   private seed = 0x5eed
   /** Droplets emitted, for their drawn size. */
   private drops = 0
+  private lastDropDt = -1
+  private dragMist = 1
+  private dragWisp = 1
+  private dragWispY = 1
+  private dragDrop = 1
+  private lastWakeDt = -1
+  private wakeSlow = 1
   /** Bumped whenever anything visible changes, so the renderer packs at most once per change. */
   version = 0
   constructor(cap: SprayCapacity, private water: SprayWater | null = null, private liquid: 'water' | 'lava' = 'water') {
@@ -334,10 +341,14 @@ export class SpraySim {
     }
     if (this.dropletCount > 0) {
       const d = this.droplets
-      const dragMist = Math.exp(-2.5 * dt)
-      const dragWisp = Math.exp(-1.15 * dt)
-      const dragWispY = Math.exp(-.85 * dt)
-      const dragDrop = Math.exp(-.35 * dt)
+      if (dt !== this.lastDropDt) {
+        this.lastDropDt = dt
+        this.dragMist = Math.exp(-2.5 * dt)
+        this.dragWisp = Math.exp(-1.15 * dt)
+        this.dragWispY = Math.exp(-.85 * dt)
+        this.dragDrop = Math.exp(-.35 * dt)
+      }
+      const dragMist = this.dragMist, dragWisp = this.dragWisp, dragWispY = this.dragWispY, dragDrop = this.dragDrop
       const gMist = .55 * dt, gWisp = GRAVITY * .65 * dt, gDrop = GRAVITY * dt
       for (let i = 0; i < this.dropletCount;) {
         const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
@@ -370,7 +381,11 @@ export class SpraySim {
     let hasWakeAfter = false
     if (hadWake) {
       const p = this.points, P = this.cap.points
-      const wakeSlow = Math.exp(-.45 * dt)
+      if (dt !== this.lastWakeDt) {
+        this.lastWakeDt = dt
+        this.wakeSlow = Math.exp(-.45 * dt)
+      }
+      const wakeSlow = this.wakeSlow
       for (let arm = 0; arm < this.armCount.length; arm++) {
         let count = this.armCount[arm]
         if (count === 0) continue
@@ -541,10 +556,9 @@ export class SpraySim {
       else this.lay(s, x, y, z, speed, sub, fresh, scale)
     } else if (near > .02 && dt > 0) this.air(s, x, y, z, vx, vz, speed, shape.air === 'cushion', near, Math.max(.5, shape.beam ?? 1.5) * scale, dt, fresh, scale)
     else this.off(s)
-    // Size and weight: a tank throws a slab, a buggy a spray.
-    const size = sizeScale(shape)
+    // Size and weight: a tank throws a slab, a buggy a spray (computed only on entry/exit splashes).
     if (entering && landed) this.touchdowns++
-    if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * size, ball) }
+    if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * sizeScale(shape), ball) }
     // Coming out. Depth below the wholly-wet point is integrated from the vertical speed (the
     // caller gives the surface and the wetted fraction, not the hull's height): a ball is wholly
     // wet with its bottom metre under, a hull with its whole envelope under.
@@ -567,7 +581,7 @@ export class SpraySim {
       out = ball ? s.depth < top : sub < EXIT_OUT
     }
     if (s.under && out && vy > EXIT_RISE && !teleported) {
-      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
+      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * sizeScale(shape), ball, s.deepest)
       if (ball && k > 0) { s.shed = .65 + .35 * Math.min(1.4, k); s.shedSize = k; s.shedCarry = 0; s.shedHull = false; s.shedReach = ball }
       else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = shape.beam ?? 1.2 }
       s.under = false; s.deepest = 0; s.exitAt = this.time
