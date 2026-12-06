@@ -311,9 +311,17 @@ export class Grottos implements System {
     const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone).toVar()
     const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone)).toVar()
     // The stand's species, read from the mesh being drawn: one material and one pipeline for
-    // every species, as a jet's plume reads its thruster (`JetPlume.ts`).
+    // every species, as a jet's plume reads its thruster (`JetPlume.ts`). Cache last object lookup across all 8 callbacks.
+    let lastGrottoObj: THREE.Object3D | undefined
+    let lastGrottoLook: StandLook | undefined
     const of = <T extends THREE.Color | THREE.Vector4>(start: T, read: (look: StandLook) => T): N =>
-      (uniform(start as THREE.Vector4) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => { const look = object?.userData.grotto as StandLook | undefined; return look ? read(look) : undefined })
+      (uniform(start as THREE.Vector4) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => {
+        if (object !== lastGrottoObj) {
+          lastGrottoObj = object
+          lastGrottoLook = object?.userData.grotto as StandLook | undefined
+        }
+        return lastGrottoLook ? read(lastGrottoLook) : undefined
+      })
     const stemC = of(new THREE.Color(1, 1, 1), l => l.stem), capC = of(new THREE.Color(1, 1, 1), l => l.cap), rimC = of(new THREE.Color(1, 1, 1), l => l.rim)
     const gillC = of(new THREE.Color(1, 1, 1), l => l.gill), glowC = of(new THREE.Color(1, 1, 1), l => l.glow), markC = of(new THREE.Color(1, 1, 1), l => l.mark)
     const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
@@ -414,7 +422,8 @@ export class Grottos implements System {
           const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
           const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
           const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
-          const pool = float(1).sub(out).pow(1.7)
+          const pool = float(0).toVar()
+          If(out.lessThan(0.999), () => { pool.assign(float(1).sub(out).pow(1.7)) })
           gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoEmber.w))
         })
         // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
@@ -610,19 +619,21 @@ export class Grottos implements System {
     if (part.tier !== 'springy') return
     if (!this.contacts && this.lean.size === 0) return
     const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
-    for (const { plant: pl } of this.contacts?.candidates(p.x, p.z) ?? []) {
-      const stand = this.slots.get(pl)?.stand
-      if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
-      const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
-      const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
-      const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
-      const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
-      if (!force) continue
-      applyContact(body, force)
-      const lean = prior ?? newLean()
-      lean.vx += force.bendX
-      lean.vz += force.bendZ
-      this.lean.set(pl, lean)
+    if (this.contacts) {
+      for (const { plant: pl } of this.contacts.candidates(p.x, p.z)) {
+        const stand = this.slots.get(pl)?.stand
+        if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
+        const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
+        const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
+        const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
+        const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
+        if (!force) continue
+        applyContact(body, force)
+        const lean = prior ?? newLean()
+        lean.vx += force.bendX
+        lean.vz += force.bendZ
+        this.lean.set(pl, lean)
+      }
     }
     for (const [pl, lean] of this.lean) {
       const moving = recover(lean, dt, part.stiffness * (1 + pl.scale), part.damping, part.maxBendRadians)

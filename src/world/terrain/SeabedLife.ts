@@ -2619,10 +2619,17 @@ export class SeabedLife implements System {
     return this.precompileMeshes()
   }
 
+  private lastShoalDt = -1
+  private lastShoalEase = 0
+
   private partShoal(shoal: NonNullable<PatchEntry['shoal']>, dt: number, size: number) {
     const reactive = reactiveFauna.value > 0
     if (!reactive && !shoal.displaced) return
-    const p=this.vehicleVec, t=this.swimClock, ease=1-Math.exp(-6*dt), a=shoal.offsets
+    if (dt !== this.lastShoalDt) {
+      this.lastShoalDt = dt
+      this.lastShoalEase = 1 - Math.exp(-6 * dt)
+    }
+    const p=this.vehicleVec, t=this.swimClock, ease=this.lastShoalEase, a=shoal.offsets
     const arr=a.array as Float32Array
     const hlOn=headlightsEnabled.value
     const wasDisplaced=shoal.displaced
