@@ -579,11 +579,10 @@ export class MiraBuggySkin implements BuggySkin {
     if (!wheel) throw new RangeError('Wheel index must be 0 to 3')
     const pOff = index * 5
     const lp = this.lastWheelPose
-    if (
-      !force
-      && lp[pOff] === localPosition.x && lp[pOff + 1] === localPosition.y && lp[pOff + 2] === localPosition.z
-      && lp[pOff + 3] === steerAngle && lp[pOff + 4] === spinAngle
-    ) {
+    const posChanged = force || lp[pOff] !== localPosition.x || lp[pOff + 1] !== localPosition.y || lp[pOff + 2] !== localPosition.z
+    const steerChanged = force || lp[pOff + 3] !== steerAngle
+    const spinChanged = force || lp[pOff + 4] !== spinAngle
+    if (!posChanged && !steerChanged && !spinChanged) {
       this.spinRate[index] = 0
       return
     }
@@ -602,9 +601,9 @@ export class MiraBuggySkin implements BuggySkin {
     const wantStrut = Boolean(this.struts?.visible)
     const wantMidArm = Boolean(this.midArms?.visible)
     const wantShock = Boolean(this.shocks?.visible)
-    const wantStator = wantStrut && this.stators.length > 0 && this.stators[0].visible
+    const wantStator = (posChanged || steerChanged) && wantStrut && this.stators.length > 0 && this.stators[0].visible
     if (wantTyre || wantMidTyre || wantStator) {
-      wheel.updateMatrix()
+      if (posChanged || steerChanged || force) wheel.updateMatrix()
       if (wantTyre || wantMidTyre) {
         this.rollers[index].updateMatrix()
         scratch.matrix.multiplyMatrices(wheel.matrix, this.rollers[index].matrix)
@@ -618,7 +617,7 @@ export class MiraBuggySkin implements BuggySkin {
         }
       }
     }
-    if (wantStrut || wantMidArm || wantShock) {
+    if (posChanged && (wantStrut || wantMidArm || wantShock)) {
       const mount = LAYOUT.mounts[index]
       this.strutMatrix(localPosition, mount, scratch.matrix)
       if (wantStrut) { this.struts!.setMatrixAt(index, scratch.matrix); this.struts!.instanceMatrix.needsUpdate = true }
