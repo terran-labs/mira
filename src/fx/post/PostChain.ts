@@ -7,6 +7,7 @@ import { channel } from '../../core/channel'
 import { liquidSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
+import { sceneGIContext } from './sceneGIContext'
 import { longFrames } from '../../core/longFrames'
 /**
  * The in-game post chain: what turns the rendered world into the picture.
@@ -53,7 +54,7 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, select, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, builtinGIContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
@@ -1189,7 +1190,7 @@ export class PostChain {
       giFilteredRef = filtered
       const giSample = filtered.sample(screenUV)
       const occlusion: N = aoOn ? giSample.a : float(1)
-      scenePass.contextNode = builtinGIContext(occlusion, giSample.rgb)
+      scenePass.contextNode = sceneGIContext(occlusion, giSample.rgb)
     }
     if (light) {
       sssNode = sss(prePass!.getTextureNode('depth'), camera, light)
