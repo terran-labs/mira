@@ -70,19 +70,23 @@ export function buildRound3(d: Round3Design, detail: number): HoverBuild {
   const inside = (x: number, y: number, z: number) => {
     if (z < z0 || z > z1) return false
     const [w, t, bt, yc, e] = b.at(z), h = y >= yc ? t : bt
-    return (Math.abs(x) / w) ** e + (Math.abs(y - yc) / h) ** e <= 1
+    const ax = Math.abs(x), ay = Math.abs(y - yc)
+    if (ax > w || ay > h) return false
+    return (ax / w) ** e + (ay / h) ** e <= 1
   }
   /** Where a line along Z at (x, y) first meets the skin, coming from the nose (1) or the stern (-1). */
   const meet = (x: number, y: number, from: 1 | -1) => {
     for (let i = 0; i < 400; i++) { const z = from > 0 ? z0 + i * .005 : z1 - i * .005; if (inside(x, y, z)) return z }
     throw new Error(`${d.id}: no hull at x ${x}, y ${y}`)
   }
-  const tube = (rows: number[][], x: number, around: number, n = 1) => [false, true].map(m => loft(bodyRings(rows, x, n, ring(around), m)))
 
   // Flank vents, as on the buggy: a duct that follows the skin behind each shoulder on a low
   // fairing that starts ahead of the mouth and fades into the waist (the shape kit's intake).
   // Beyond 30 m a vent is a few pixels; the reduced model leaves it out.
-  if (d.vents && detail >= .3) for (const angle of [40, 140]) { b.intake(-.98, -.3, angle, .15, .1); anchors.push({ what: 'vent', at: [(angle < 90 ? 1 : -1) * b.at(-.7)[0] * .7, b.at(-.7)[3], -.7] }) }
+  if (d.vents && detail >= .3) {
+    const atVent = b.at(-.7)
+    for (const angle of [40, 140]) { b.intake(-.98, -.3, angle, .15, .1); anchors.push({ what: 'vent', at: [(angle < 90 ? 1 : -1) * atVent[0] * .7, atVent[3], -.7] }) }
+  }
   b.cockpit(d.canopy.z0, d.canopy.z1, d.canopy.width, R3_EYE, { bulge: d.canopy.bulge, rim: .022, floor: .65 })
   for (const z of [-1.02, 1.0]) b.port(.96, z, .18, .24, .12)
 
@@ -151,7 +155,7 @@ export function buildRound3(d: Round3Design, detail: number): HoverBuild {
     if (d.thruster === 'hex') b.body('accent', [[1.33, .34, .30, .30, .84, 2], [1.56, .34, .30, .30, .84, 2]], { seg: 1, around: 6 })
   } else if (d.thruster === 'twin') {
     // Two booms lofted out of the rear quarters, each ending in its own nozzle.
-    const x = .74 * d.rear, y = b.at(1.2)[3] + b.at(1.2)[1] * .62
+    const x = .74 * d.rear, atBoom = b.at(1.2), y = atBoom[3] + atBoom[1] * .62
     b.body('paint', [[-.1, .04, .04, .04, y - .14, 2.4], [.55, .27, .2, .2, y - .02, 2.5], [1.2, .29, .22, .22, y, 2.5], [1.6, .25, .2, .2, y, 2.5]], { x, mirror: true, seg: 7, around: 20 })
     b.nozzle(1.52, y, .2, .17, x, 2.5); plugNozzle(b, 1.52, y, .2, .17, x, 2.5)
     anchors.push({ what: 'boom', at: [x, y - .2, 1.0] }, { what: 'boom', at: [-x, y - .2, 1.0] })
@@ -203,7 +207,7 @@ export function buildRound3(d: Round3Design, detail: number): HoverBuild {
     root(.95, 1.2, 'hoop')
   } else {
     // A lip that rises out of the rear quarters and crosses above the stern.
-    const y = b.at(1.5)[3] + b.at(1.5)[1]
+    const atDuck = b.at(1.5), y = atDuck[3] + atDuck[1]
     b.surf([[1.06 * d.rear, y - .12, 1.26, .50, .13], [.76, y + .1 * d.blade, 1.42, .40, .1], [0, y + .15 * d.blade, 1.48, .36, .09]], { mat: 'paint', round: false })
     if (d.stripe) b.surf([[.14, y + .145 * d.blade, 1.472, .376, .105], [0, y + .15 * d.blade, 1.472, .376, .105]], { mat: 'accent', round: false })
     anchors.push({ what: 'stern lip', at: [1.0 * d.rear, y - .16, 1.4] }, { what: 'stern lip', at: [-1.0 * d.rear, y - .16, 1.4] })
