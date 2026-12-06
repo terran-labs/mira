@@ -39,6 +39,48 @@ export const CORD_CLEARANCE = 0.16
  * are not inputs here and never move; exact attachment is not certified in fallback.
  * The GPU bends vertices into planet chords, so include their sagitta in the clearance.
  */
+const segState = {
+  ax: 0, ay: 0, az: 0,
+  dx: 0, dy: 0, dz: 0,
+  ca: 0, dca: 0, bend4: 0,
+  pinA: false, pinB: false,
+  lift: 0, supported: true,
+}
+
+function checkPoint(surface: CordSurface, t: number): void {
+  const s = segState
+  const floor = surface.heightAt(s.ax + s.dx * t, s.az + s.dz * t) + s.ca + s.dca * t
+  const deficit = floor + t * (1 - t) * s.bend4 - (s.ay + s.dy * t)
+  // Keep a clear hitch/anchor connected. Lift its neighboring interior vertex instead.
+  const share = s.pinA && s.pinB ? 0 : s.pinA ? t : s.pinB ? 1 - t : 1
+  if (share > 1e-8) {
+    const need = deficit / share
+    if (need > s.lift) s.lift = need
+  } else if (deficit > 1e-8) {
+    s.supported = false
+  }
+}
+
+function scanCrossings(surface: CordSurface, start: number, end: number, offset: number, cell: number, invCell: number): void {
+  const span = end - start
+  if (span > -1e-8 && span < 1e-8) return
+  const lo = start < end ? start : end
+  const hi = start > end ? start : end
+  const first = Math.ceil((lo - offset) * invCell)
+  const last = Math.floor((hi - offset) * invCell)
+  if (first > last) return
+  const invSpan = 1 / span
+  for (let k = first; k <= last; k++) {
+    const t = (offset + k * cell - start) * invSpan
+    checkPoint(surface, t)
+    // Two adjacent chunks can choose different LODs and meet with a height step.
+    const tPrev = t - 1e-7
+    const tNext = t + 1e-7
+    checkPoint(surface, tPrev > 0 ? tPrev : 0)
+    checkPoint(surface, tNext < 1 ? tNext : 1)
+  }
+}
+
 export function drapeCord(points: readonly Point[], count: number, surface: CordSurface): boolean {
   if (count < 2) return false
   const first = points[0], last = points[count - 1]
@@ -48,54 +90,51 @@ export function drapeCord(points: readonly Point[], count: number, surface: Cord
   // raw sag below terrain on incompatibility: retain the earlier visual fallback.
   // Only supported spans promise both clearance and unchanged drawn attachments.
   const preserveContacts = count > 2 && firstGap >= 0 && lastGap >= 0
-  const firstClearance = preserveContacts ? Math.min(CORD_CLEARANCE, firstGap) : CORD_CLEARANCE
-  const lastClearance = preserveContacts ? Math.min(CORD_CLEARANCE, lastGap) : CORD_CLEARANCE
-  const clearanceAt = (i: number) => i === 0 ? firstClearance : i === count - 1 ? lastClearance : CORD_CLEARANCE
-  let supported = preserveContacts
-  const cell = Math.max(0.01, surface.cellSize())
+  const firstClearance = preserveContacts ? (firstGap < CORD_CLEARANCE ? firstGap : CORD_CLEARANCE) : CORD_CLEARANCE
+  const lastClearance = preserveContacts ? (lastGap < CORD_CLEARANCE ? lastGap : CORD_CLEARANCE) : CORD_CLEARANCE
+  segState.supported = preserveContacts
+  const rawCell = surface.cellSize()
+  const cell = rawCell > 0.01 ? rawCell : 0.01
+  const invCell = 1 / cell
   const origin = surface.origin()
-  for (let i = preserveContacts ? 1 : 0; i < (preserveContacts ? count - 1 : count); i++) {
+  const origin2 = 2 * origin
+  const lastIdx = count - 1
+  const startV = preserveContacts ? 1 : 0
+  const endV = preserveContacts ? lastIdx : count
+  for (let i = startV; i < endV; i++) {
     const p = points[i]
-    p.y = Math.max(p.y, surface.heightAt(p.x, p.z) + clearanceAt(i))
+    const clear = i === 0 ? firstClearance : i === lastIdx ? lastClearance : CORD_CLEARANCE
+    const minY = surface.heightAt(p.x, p.z) + clear
+    if (p.y < minY) p.y = minY
   }
+  const invR = curveFactor()
+  const multiSpan = count > 2
+  const s = segState
   for (let i = 1; i < count; i++) {
     const a = points[i - 1], b = points[i]
     const dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y
-    let lift = 0
-    const invR = curveFactor()
-    const bend = (dx * dx + dz * dz) * invR * (1 + Math.max(0, a.y, b.y) * invR) / 8
-    const pinA = i === 1 && count > 2
-    const pinB = i === count - 1 && count > 2
-    const ca = clearanceAt(i - 1), cb = clearanceAt(i)
-    const check = (t: number) => {
-      // Exactly the same linear clearance profile as at the vertices. A fixed
-      // clearance beside a zero-clearance contact would create deficit/share spikes.
-      const floor = surface.heightAt(a.x + dx * t, a.z + dz * t) + ca + (cb - ca) * t
-      const deficit = floor + 4 * t * (1 - t) * bend - (a.y + dy * t)
-      // Keep a clear hitch/anchor connected. Lift its neighboring interior vertex instead.
-      const share = pinA && pinB ? 0 : pinA ? t : pinB ? 1 - t : 1
-      if (share > 1e-8) lift = Math.max(lift, deficit / share)
-      else if (deficit > 1e-8) supported = false
+    const maxY = a.y > b.y ? (a.y > 0 ? a.y : 0) : (b.y > 0 ? b.y : 0)
+    const ca = i - 1 === 0 ? firstClearance : CORD_CLEARANCE
+    const cb = i === lastIdx ? lastClearance : CORD_CLEARANCE
+    s.ax = a.x; s.ay = a.y; s.az = a.z
+    s.dx = dx; s.dy = dy; s.dz = dz
+    s.ca = ca; s.dca = cb - ca
+    s.bend4 = (dx * dx + dz * dz) * invR * (1 + maxY * invR) * 0.5
+    s.pinA = i === 1 && multiSpan
+    s.pinB = i === lastIdx && multiSpan
+    s.lift = 0
+    checkPoint(surface, 0); checkPoint(surface, 1)
+    scanCrossings(surface, a.x, b.x, origin, cell, invCell)
+    scanCrossings(surface, a.z, b.z, origin, cell, invCell)
+    scanCrossings(surface, a.x + a.z, b.x + b.z, origin2, cell, invCell)
+    const dist = Math.sqrt(dx * dx + dz * dz)
+    const samples = dist > 1 ? Math.ceil(dist) : 1
+    if (samples > 1) {
+      const invSamples = 1 / samples
+      for (let k = 1; k < samples; k++) checkPoint(surface, k * invSamples)
     }
-    const crossings = (start: number, end: number, offset: number) => {
-      if (Math.abs(end - start) < 1e-8) return
-      const first = Math.ceil((Math.min(start, end) - offset) / cell)
-      const last = Math.floor((Math.max(start, end) - offset) / cell)
-      for (let k = first; k <= last; k++) {
-        const t = (offset + k * cell - start) / (end - start)
-        check(t)
-        // Two adjacent chunks can choose different LODs and meet with a height step.
-        check(Math.max(0, t - 1e-7)); check(Math.min(1, t + 1e-7))
-      }
-    }
-    check(0); check(1)
-    crossings(a.x, b.x, origin)
-    crossings(a.z, b.z, origin)
-    crossings(a.x + a.z, b.x + b.z, 2 * origin)
-    const samples = Math.max(1, Math.ceil(Math.hypot(dx, dz)))
-    for (let k = 1; k < samples; k++) check(k / samples)
-    if (!pinA) a.y += lift
-    if (!pinB) b.y += lift
+    if (!s.pinA) a.y += s.lift
+    if (!s.pinB) b.y += s.lift
   }
-  return supported
+  return s.supported
 }
