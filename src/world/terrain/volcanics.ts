@@ -354,6 +354,7 @@ export class Volcanics implements System {
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
     return this.precompileMeshes()
   }
+  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   prepareCoveredDraw(): void {
     // Entry skips renderUpdate. Plant pending vents and select the lava sea's real

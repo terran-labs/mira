@@ -150,6 +150,7 @@ describe('covered liquid preparation', () => {
       const layers = [...volcanics.precompileMeshes()]
       expect(layers.map(mesh => mesh.name)).toEqual(planet === 'alpine' ? [] : ['geyser-flame', 'geyser-smoke'])
       expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
+      expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)
       for (const mesh of layers) expect(scene.getObjectByName(mesh.name)).toBe(mesh)
       if (planet !== 'alpine') {
         const ventKinds = new Set(ground.data.vents.map(vent => vent.kind))

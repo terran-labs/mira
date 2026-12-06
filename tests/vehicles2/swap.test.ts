@@ -53,6 +53,7 @@ describe('swapping the player vehicle in place',()=>{
    expect(sparks.visible).toBe(false)
    expect([...buggy.precompileMeshes()]).toContain(sparks)
    expect([...buggy.precompileQualityMeshes()]).toContain(sparks)
+   expect([...buggy.precompileFirstMeshes()]).toContain(sparks)
    expect(sparks.geometry.instanceCount).toBeGreaterThan(0)
   } finally {buggy.dispose();w.physics.free()}
  })
