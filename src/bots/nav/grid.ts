@@ -97,16 +97,26 @@ interface Limits {
   climb: number
   descent: number
   slope: number
+  slopeSq: number
+  invClimb: number
+  invDescent: number
+  invSlope: number
   road: number
 }
 
 function limitsFor(profile: NavProfile): Limits {
   const climb = Math.max(0.01, profile.maxGrade)
+  const descent = climb * 1.5
+  const slope = climb * 1.5
   return {
     mode: profile.liquid === 'blocked' ? LIQUID_BLOCKED : profile.liquid === 'surface' ? LIQUID_SURFACE : LIQUID_IGNORED,
     climb,
-    descent: climb * 1.5,
-    slope: climb * 1.5,
+    descent,
+    slope,
+    slopeSq: slope * slope,
+    invClimb: 1 / climb,
+    invDescent: 1 / descent,
+    invSlope: 1 / slope,
     road: Math.min(1, Math.max(0.05, profile.roadCost)),
   }
 }
@@ -206,12 +216,14 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   function blockedByObstacle(x: number, z: number): boolean {
     const obs = getObstacles()
     if (!obs.length) return false
-    const size = terrain.size
+    const size = terrain.size, halfSize = half
     for (let i = 0; i < obs.length; i++) {
       const o = obs[i]
       if (o.airOnly) continue
-      const dx = wrapDelta(x, o.x, size)
-      const dz = wrapDelta(z, o.z, size)
+      let dx = o.x - x
+      if (dx > halfSize || dx < -halfSize) dx = wrapDelta(x, o.x, size)
+      let dz = o.z - z
+      if (dz > halfSize || dz < -halfSize) dz = wrapDelta(z, o.z, size)
       if (dx * dx + dz * dz < o.radius * o.radius) return true
     }
     return false
@@ -224,12 +236,15 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     if (!inside(x, z)) return false
     if (L.mode !== LIQUID_IGNORED && blockedByObstacle(x, z)) return false
     const k = fz * nf + fx
-    load(k)
+    if (ground[k] !== ground[k]) {
+      ground[k] = terrain.heightAt(x, z)
+      liquid[k] = liquidAt(x, z)
+    }
     if (L.mode === LIQUID_BLOCKED && ground[k] < liquid[k] + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const x0 = clampF(fx - 1), x1 = clampF(fx + 1), z0 = clampF(fz - 1), z1 = clampF(fz + 1)
     gradX = (surface(fz * nf + x1, L.mode) - surface(fz * nf + x0, L.mode)) / ((x1 - x0) * FINE)
     gradZ = (surface(z1 * nf + fx, L.mode) - surface(z0 * nf + fx, L.mode)) / ((z1 - z0) * FINE)
-    return gradX * gradX + gradZ * gradZ <= L.slope * L.slope
+    return gradX * gradX + gradZ * gradZ <= L.slopeSq
   }
 
   /** Grade factor for travel along (ux, uz) at grade `grade`, using the gradient from the last `stand`. */
@@ -237,9 +252,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     if (grade > L.climb || -grade > L.descent) return Infinity
     const cross = Math.abs(gradX * uz - gradZ * ux)
     if (cross > L.slope) return Infinity
-    const c = grade > 0 ? grade / L.climb : 0
-    const d = grade < 0 ? grade / L.descent : 0
-    const t = cross / L.slope
+    const c = grade > 0 ? grade * L.invClimb : 0
+    const d = grade < 0 ? grade * L.invDescent : 0
+    const t = cross * L.invSlope
     return 1 + CLIMB_K * c * c + DESCENT_K * d * d + CROSS_K * t * t
   }
 
@@ -343,11 +358,14 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       const z = az + (bz - az) * t
       if (!inside(x, z)) return Infinity
       if (!stand(fineIndex(x), fineIndex(z), L)) return Infinity
+      let y: number
       if (L.mode === LIQUID_BLOCKED) {
         const h = terrain.heightAt(x, z)
         if (h < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return Infinity
+        y = h
+      } else {
+        y = exactSurface(x, z, L.mode)
       }
-      const y = exactSurface(x, z, L.mode)
       const f = factor((y - prev) / run, ux, uz, L)
       if (f === Infinity) return Infinity
       const cell = cellOf(z) * nc + cellOf(x)
