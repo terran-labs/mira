@@ -22,6 +22,8 @@ export class BubbleField {
   private carry=0
   private seed=731
   private stepCount=0
+  private lastDragDt=-1
+  private cachedDrag=1
   private last={x:Infinity,y:Infinity,z:Infinity}
   private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed*(1/4294967296)}
   private alloc(x:number,y:number,z:number,radius:number,life:number,speed:number,phase:number,drift:number,top?:number):Bubble{
@@ -84,7 +86,7 @@ export class BubbleField {
     if(ldx*ldx+ldy*ldy+ldz*ldz>400)this.clear()
     this.last.x=eye.x;this.last.y=eye.y;this.last.z=eye.z
     dt=Math.max(0,Math.min(.1,dt))
-    const drag=dt>0?Math.exp(-dt*4.5):1
+    let drag=-1
     const stepIdx=++this.stepCount
     const particles=this.particles
     let used=0
@@ -98,6 +100,13 @@ export class BubbleField {
           p.vx+=(p.ax??0)*accelStep;p.vy+=(p.ay??0)*accelStep;p.vz+=(p.az??0)*accelStep
           p.jetTime-=accelStep
         }else{
+          if(drag<0){
+            if(dt<=0)drag=1
+            else{
+              if(dt!==this.lastDragDt){this.lastDragDt=dt;this.cachedDrag=Math.exp(-dt*4.5)}
+              drag=this.cachedDrag
+            }
+          }
           p.vx*=drag;p.vy*=drag;p.vz*=drag
         }
         p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt
@@ -189,9 +198,11 @@ export class UnderwaterBubbles {
           If(hlD2.lessThan(0.09),()=>{
             highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
           })
-          const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
-          const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
-          out.assign(vec4(rgb,alpha))
+          If(ring.add(highlight).greaterThan(0),()=>{
+            const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
+            const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
+            out.assign(vec4(rgb,alpha))
+          })
         })
       })
       return out
