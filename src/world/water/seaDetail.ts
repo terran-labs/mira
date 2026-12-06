@@ -263,49 +263,54 @@ export function currentSeaDetailSnapshot(t: number = waterTime(), tw: number = w
   return fillSeaDetailSnapshot(cachedSnap, t, tw)
 }
 
-function currentSnapshot(): SeaDetailSnapshot {
-  return currentSeaDetailSnapshot()
+let lastRenderId = -1
+function currentSnapshot(frame?: { renderId?: number }): SeaDetailSnapshot {
+  const rid = frame?.renderId
+  if (rid !== undefined && rid === lastRenderId && cachedSnapReady) return cachedSnap
+  const snap = currentSeaDetailSnapshot()
+  if (rid !== undefined) lastRenderId = rid
+  return snap
 }
 
 /** Chop strength: slider scaled nonlinearly from calm stillness to gale roughness. */
-export const chop = uniform(1).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().chopStrength)
+export const chop = uniform(1).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).chopStrength)
 /** water.waveVisual: scales the visual-only detail and how strongly crests are picked out. */
 export const visual = uniform(waterWaveVisual.value).setGroup(renderGroup).onRenderUpdate(() => waterWaveVisual.value)
 /** 1 where the detail layer runs (water.detail, owned by the quality level); the shader branches on it. */
 export const detailOn = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (waterDetail.value ? 1 : 0))
-export const patchiness = uniform(waterGusts.value).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().patchDepth)
-export const seaWindStrength = uniform(0).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().windStrength)
-export const seaWindDir = uniform(windDirVec).setGroup(renderGroup).onRenderUpdate(() => {
-  const s = currentSnapshot()
+export const patchiness = uniform(waterGusts.value).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).patchDepth)
+export const seaWindStrength = uniform(0).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).windStrength)
+export const seaWindDir = uniform(windDirVec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const s = currentSnapshot(f)
   return windDirVec.set(s.windCos, s.windSin)
 })
-export const seaNoiseTime = uniform(0).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().noiseT)
-export const seaSeedOffset = uniform(seedOffsetVec).setGroup(renderGroup).onRenderUpdate(() => {
-  const s = currentSnapshot()
+export const seaNoiseTime = uniform(0).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).noiseT)
+export const seaSeedOffset = uniform(seedOffsetVec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const s = currentSnapshot(f)
   return seedOffsetVec.set(s.seedOx, s.seedOz)
 })
-export const chopPhase0 = uniform(chopPhase0Vec).setGroup(renderGroup).onRenderUpdate(() => {
-  const p = currentSnapshot().phases
+export const chopPhase0 = uniform(chopPhase0Vec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const p = currentSnapshot(f).phases
   return chopPhase0Vec.set(p[0], p[1], p[2], p[3])
 })
-export const chopPhase1 = uniform(chopPhase1Vec).setGroup(renderGroup).onRenderUpdate(() => {
-  const p = currentSnapshot().phases
+export const chopPhase1 = uniform(chopPhase1Vec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const p = currentSnapshot(f).phases
   return chopPhase1Vec.set(p[4], p[5], p[6], p[7])
 })
-export const chopWeight0 = uniform(chopWeight0Vec).setGroup(renderGroup).onRenderUpdate(() => {
-  const w = currentSnapshot().weights
+export const chopWeight0 = uniform(chopWeight0Vec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const w = currentSnapshot(f).weights
   return chopWeight0Vec.set(w[0], w[1], w[2], w[3])
 })
-export const chopWeight1 = uniform(chopWeight1Vec).setGroup(renderGroup).onRenderUpdate(() => {
-  const w = currentSnapshot().weights
+export const chopWeight1 = uniform(chopWeight1Vec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const w = currentSnapshot(f).weights
   return chopWeight1Vec.set(w[4], w[5], w[6], w[7])
 })
-export const gustPhase = uniform(gustPhaseVec).setGroup(renderGroup).onRenderUpdate(() => {
-  const s = currentSnapshot()
+export const gustPhase = uniform(gustPhaseVec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const s = currentSnapshot(f)
   return gustPhaseVec.set(s.gustPhaseA, s.gustPhaseB)
 })
-export const seaFoamPhase = uniform(foamPhaseVec).setGroup(renderGroup).onRenderUpdate(() => {
-  const s = currentSnapshot()
+export const seaFoamPhase = uniform(foamPhaseVec).setGroup(renderGroup).onRenderUpdate((f) => {
+  const s = currentSnapshot(f)
   return foamPhaseVec.set(s.lapPhase, s.surfPhase)
 })
 
