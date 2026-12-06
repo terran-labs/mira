@@ -16,9 +16,9 @@ import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
 // Shared Fn vectorizes the 4-corner hash into one vec4 sin/mul/fract instead of 4 dots + inlined copies.
 const noise = Fn(([v]: [Node<'vec2'>]) => {
-  const i = floor(v), f = fract(v), u = f.mul(f).mul(float(3).sub(f.mul(2)))
-  const d0 = i.dot(vec2(127.1, 311.7))
-  const h = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453))
+  const i = floor(v), f = fract(v).toVar(), u = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
+  const d0 = i.dot(vec2(127.1, 311.7)).toVar()
+  const h = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453)).toVar()
   return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
 }) as (v: Node<'vec2'>) => Node<'float'>
 
@@ -157,7 +157,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Skip all 4 swell sin() waves on buried/dry clipmap vertices under islands and mountains.
     If(sh.greaterThan(0.001), () => {
       const h = float(0).toVar()
-      const c3 = cell.mul(3), c5 = cell.mul(5)
+      const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
       for (let i = 0; i < SWELL; i++) {
         const u = swell[i]
         If(u.w.notEqual(0).and(c3.lessThan(swellLanes[i])), () => {
@@ -185,43 +185,43 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // Shared by every pattern drawn on this surface: the distance, bubbles, the vehicle collars
   // and the depth of lava over the bed. In world metres, so a river and the pool it enters have
   // the same ones.
-  const distance = positionWorld.sub(cameraPosition).length()
-  const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
+  const distance = positionWorld.sub(cameraPosition).length().toVar()
+  const farFade = o.far ? smoothstep(250, 1400, distance).toVar() : float(0)
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distance.lessThan(380)), () => {
-      const g = positionWorld.xz.mul(1 / cellSize)
-      const id = floor(g)
-      const h2 = hash(id.add(17.1))
+      const g = positionWorld.xz.mul(1 / cellSize).toVar()
+      const id = floor(g).toVar()
+      const h2 = hash(id.add(17.1)).toVar()
       If(h2.greaterThan(0.62), () => {
-        const f = fract(g)
-        const h1 = hash(id)
+        const f = fract(g).toVar()
+        const h1 = hash(id).toVar()
         const period = h1.mul(6).add(4)
-        const phase = fract(clock.div(period).add(h1.mul(3.7)))
+        const phase = fract(clock.div(period).add(h1.mul(3.7))).toVar()
         const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
-        const df = f.sub(centre)
-        const radius = smoothstep(0, 0.85, phase).mul(1.25).add(0.2)
-        const swelling = float(1).sub(smoothstep(0.86, 0.88, phase))
+        const df = f.sub(centre).toVar()
+        const radius = smoothstep(0, 0.85, phase).mul(1.25).add(0.2).toVar()
+        const swelling = float(1).sub(smoothstep(0.86, 0.88, phase)).toVar()
         // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
         // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
-        const maxCellR = radius.mul(1.25 / (0.83 * cellSize))
+        const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
         const dfSq = df.dot(df).toVar()
         If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
           const rawDist = dfSq.sqrt().mul(cellSize)
-          const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83))
+          const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
           const dome = float(1).sub(smoothstep(radius.mul(0.1), radius, r)).mul(swelling)
           const rimDark = smoothstep(radius.mul(0.7), radius, r).mul(float(1).sub(smoothstep(radius, radius.mul(1.25), r))).mul(swelling)
-          const burstT = smoothstep(0.88, 1, phase)
-          const ring = float(1).sub(smoothstep(0, 0.35, r.sub(radius.add(burstT.mul(2.5))).abs())).mul(float(1).sub(burstT)).mul(float(1).sub(swelling))
+          const burstT = smoothstep(0.88, 1, phase).toVar()
+          const ring = float(1).sub(smoothstep(0, 0.35, r.sub(radius.add(burstT.mul(2.5))).abs())).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
           const ringTerm = float(0).toVar()
           // Skip ring ripple noise on >95% of bubble pixels where ring == 0.
           If(ring.greaterThan(0.001), () => {
             ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
           })
-          const active = smoothstep(0.62, 0.66, h2)
+          const active = smoothstep(0.62, 0.66, h2).toVar()
           // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
           const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
           out.assign(vec2(bubbleNow, rimDark.mul(active)))
@@ -229,7 +229,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
     })
     return out
-  })()
+  })().toVar()
   const bubble = bubbles.x
   const rimDarkNow = bubbles.y
 
@@ -247,30 +247,30 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const nearAny = float(0).toVar()
       for (const c of contacts) {
         If(c.w.greaterThan(0), () => {
-          const d = positionWorld.xz.sub(c.xz)
-          const reach = max(c.w, float(0.25)).mul(1.8)
+          const d = positionWorld.xz.sub(c.xz).toVar()
+          const reach = max(c.w, float(0.25)).mul(1.8).toVar()
           If(d.dot(d).lessThan(reach.mul(reach)).and(positionWorld.y.sub(c.y).abs().lessThan(3.5)), () => {
             nearAny.assign(1)
           })
         })
       }
       If(nearAny.greaterThan(0.5), () => {
-        const pulse = sin(clock.mul(3.4).add(pulseAt.x.mul(0.85)).add(pulseAt.y.mul(0.72))).mul(0.14).add(1.0)
-        const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4))
-        const veins = smoothstep(0.42, 0.7, broken)
+        const pulse = sin(clock.mul(3.4).add(pulseAt.x.mul(0.85)).add(pulseAt.y.mul(0.72))).mul(0.14).add(1.0).toVar()
+        const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4)).toVar()
+        const veins = smoothstep(0.42, 0.7, broken).toVar()
         for (const c of contacts) {
           If(c.w.greaterThan(0), () => {
-            const d = positionWorld.xz.sub(c.xz)
-            const safeR = max(c.w, float(0.25))
-            const reach = safeR.mul(1.8)
+            const d = positionWorld.xz.sub(c.xz).toVar()
+            const safeR = max(c.w, float(0.25)).toVar()
+            const reach = safeR.mul(1.8).toVar()
             If(d.dot(d).lessThan(reach.mul(reach)), () => {
-              const dXZ = d.length()
-              const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
+              const dXZ = d.length().toVar()
+              const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs())).toVar()
               const ragged = max(float(0), dXZ.add(broken.sub(0.5).mul(safeR).mul(0.55)))
-              const collar = smoothstep(safeR.mul(0.3), safeR.mul(0.75), dXZ).mul(float(1).sub(smoothstep(safeR.mul(0.85), safeR.mul(1.45), ragged)))
+              const collar = smoothstep(safeR.mul(0.3), safeR.mul(0.75), dXZ).mul(float(1).sub(smoothstep(safeR.mul(0.85), safeR.mul(1.45), ragged))).toVar()
               const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.8), dXZ)).mul(0.4)
-              const strength = collar.mul(veins.mul(0.7).add(0.28)).max(pool).mul(inY).mul(pulse).mul(contactGlow)
-              const coreStrength = collar.mul(veins).mul(inY).mul(contactGlow).mul(0.5)
+              const strength = collar.mul(veins.mul(0.7).add(0.28)).max(pool).mul(inY).mul(pulse).mul(contactGlow).toVar()
+              const coreStrength = collar.mul(veins).mul(inY).mul(contactGlow).mul(0.5).toVar()
               If(strength.greaterThan(hRim), () => { hRim.assign(strength) })
               If(coreStrength.greaterThan(hCore), () => { hCore.assign(coreStrength) })
             })
@@ -279,7 +279,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
     })
     return vec2(hRim, hCore)
-  })()
+  })().toVar()
   const hullRim = hullGlow.x
   const hullCore = hullGlow.y
 
@@ -295,23 +295,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       for (let i = 0; i < LAVA_CONTACTS; i++) {
         const c = contacts[i], w = wakes[i]
         If(c.w.greaterThan(0).and(w.z.greaterThan(0)), () => {
-          const d = positionWorld.xz.sub(c.xz)
+          const d = positionWorld.xz.sub(c.xz).toVar()
           // Nearest point of the wake segment, 0 at the vehicle and 1 at the tail.
-          const t = d.dot(w.xy).mul(w.w).clamp(0, 1)
-          const off = d.sub(w.xy.mul(t))
-          const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t))
-          const o2 = off.dot(off)
+          const t = d.dot(w.xy).mul(w.w).clamp(0, 1).toVar()
+          const off = d.sub(w.xy.mul(t)).toVar()
+          const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t)).toVar()
+          const o2 = off.dot(off).toVar()
           If(o2.lessThan(width.mul(width)), () => {
             const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
             const tail = float(1).sub(t)
-            const s = float(1).sub(smoothstep(width.mul(0.2), width, o2.sqrt())).mul(tail).mul(w.z).mul(inY)
+            const s = float(1).sub(smoothstep(width.mul(0.2), width, o2.sqrt())).mul(tail).mul(w.z).mul(inY).toVar()
             If(s.greaterThan(band), () => { band.assign(s) })
           })
         })
       }
     })
     return band
-  })()
+  })().toVar()
 
   // Lava over the bed here, for the shore (one read of the bed texture; explicit mip 0 when
   // evaluated inside the near-distance guard so WebGPU uniformity stays intact).
@@ -321,26 +321,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * The surface's colour for one pattern: `metres` are its coordinates and `direction` the way it
    * creeps in them. Everything it builds is its own, so two patterns can each sit in a branch.
    */
-  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>, crackBand: Node<'float'>): Node<'vec3'> => {
+  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>, crackBand: Node<'float'>): Node<'vec3'> => Fn(() => {
     // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
     // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
-    const across = vec2(direction.y.negate(), direction.x)
+    const across = vec2(direction.y.negate(), direction.x).toVar()
     const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).mul(invStretch)))
-    const coordinates = flowFrame.mul(coordScale)
-    const offset = direction.mul(flowMag)
+    const coordinates = flowFrame.mul(coordScale).toVar()
+    const offset = direction.mul(flowMag).toVar()
     // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
     // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
-    const warp = Fn(() => {
-      const w = vec2(0, 0).toVar()
-      If(detail.greaterThan(0.5).and(farFade.lessThan(0.99)), () => {
-        const slow = vec2(noise(coordinates.mul(0.3).add(clock.mul(0.011))), noise(coordinates.mul(0.3).add(vec2(5.2, 1.3)).sub(clock.mul(0.011)))).sub(0.5)
-        const inner = coordinates.add(slow.mul(look.swirl))
-        w.assign(slow.mul(look.swirl).add(vec2(noise(inner.mul(0.85).sub(clock.mul(0.017))), noise(inner.mul(0.85).add(vec2(3.1, 8.4)).add(clock.mul(0.014)))).sub(0.5).mul(look.swirl.mul(0.45))))
-      })
-      return w
-    })()
-    const q = coordinates.add(warp).sub(offset)
-    const a = noise(q), b = noise(q.mul(2.17).add(offset.mul(0.43)))
+    const warp = vec2(0, 0).toVar()
+    If(detail.greaterThan(0.5).and(farFade.lessThan(0.99)), () => {
+      const slow = vec2(noise(coordinates.mul(0.3).add(clock.mul(0.011))), noise(coordinates.mul(0.3).add(vec2(5.2, 1.3)).sub(clock.mul(0.011)))).sub(0.5).toVar()
+      const inner = coordinates.add(slow.mul(look.swirl)).toVar()
+      warp.assign(slow.mul(look.swirl).add(vec2(noise(inner.mul(0.85).sub(clock.mul(0.017))), noise(inner.mul(0.85).add(vec2(3.1, 8.4)).add(clock.mul(0.014)))).sub(0.5).mul(look.swirl.mul(0.45))))
+    })
+    const q = coordinates.add(warp).sub(offset).toVar()
+    const a = noise(q).toVar(), b = noise(q.mul(2.17).add(offset.mul(0.43))).toVar()
     // A third, finer layer so the surface still has detail when a vehicle is sitting in it.
     // On the horizon lava sea, fade out this sub-pixel 6.3x octave past 80..140 m to skip 4 sin hashes.
     const c = o.far
@@ -351,12 +348,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
           out.assign(mix(float(0.5), noise(q.mul(6.3).sub(offset.mul(1.7))), w))
         })
         return out
-      })()
-      : noise(q.mul(6.3).sub(offset.mul(1.7)))
-    const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14))
+      })().toVar()
+      : noise(q.mul(6.3).sub(offset.mul(1.7))).toVar()
+    const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14)).toVar()
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
-    const broad = noise(q.mul(0.42).add(vec2(7.3, -4.1)))
+    const broad = noise(q.mul(0.42).add(vec2(7.3, -4.1))).toVar()
     const upwelling = smoothstep(0.3, 0.78, broad)
     // Ropes: fine folds lying across the flow, the wrinkled skin of lava pushed from behind.
     const ropes = noise(vec2(q.dot(across).mul(1.3), q.dot(direction).mul(5.5)).add(vec2(b, a).mul(2.2)))
@@ -368,24 +365,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // With no wake `parting` is 0 and the width is the look's, exactly as shipped.
     const parting = crackBand.mul(a.mul(0.9).add(0.3)).toVar()
     const veinWidth = look.veinWidth.mul(parting.mul(crackWiden).add(1)).toVar()
-    const seams = Fn(() => {
-      const out = float(0).toVar()
-      const g = gap.toVar()
-      If(g.lessThan(veinWidth), () => {
-        out.assign(float(1).sub(smoothstep(float(0), veinWidth, g)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1)))))))
-      })
-      return out
-    })()
+    const seams = float(0).toVar()
+    const g = gap.toVar()
+    If(g.lessThan(veinWidth), () => {
+      seams.assign(float(1).sub(smoothstep(float(0), veinWidth, g)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1)))))))
+    })
     // Dark skin, in sparse rafts with soft edges: over cool melt, or gathered where cells sink.
-    const raft = Fn(() => {
-      const baseSink = float(1).sub(broad).mul(0.7).add(b.mul(0.3))
-      const sinkRaft = baseSink.toVar()
-      If(look.skinAtSinks.lessThan(0.999), () => {
-        const freeRaft = noise(q.mul(0.75).add(vec2(11.9, 3.3))).mul(0.62).add(b.mul(0.38))
-        sinkRaft.assign(mix(freeRaft, baseSink, look.skinAtSinks))
-      })
-      return sinkRaft
-    })()
+    const baseSink = float(1).sub(broad).mul(0.7).add(b.mul(0.3)).toVar()
+    const raft = float(baseSink).toVar()
+    If(look.skinAtSinks.lessThan(0.999), () => {
+      const freeRaft = noise(q.mul(0.75).add(vec2(11.9, 3.3))).mul(0.62).add(b.mul(0.38))
+      raft.assign(mix(freeRaft, baseSink, look.skinAtSinks))
+    })
     const skinLevel = crust.mul(look.skin)
 
     // The shore. Lava cools where it runs thin over the bank: the shallows darken and skin over,
@@ -396,22 +387,19 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const depth = shoreDepth
       // Guard shoreline noises behind exact depth bounds: creep >= -0.12 means rim == 0 for d >= 0.46,
       // skipping sin() + 3 noises on ~80% of the shallow shore band, and deep lava sea skips all 4.
-      const shore = Fn(() => {
-        const out = vec2(0, 0).toVar()
-        const d = depth.toVar()
-        If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
-          If(d.lessThan(0.47).and(look.lap.greaterThan(0.001)), () => {
-            const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
-            const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
-            out.x.assign(float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap))
-          })
-          If(d.greaterThan(-0.2).and(look.margin.greaterThan(0.001)), () => {
-            const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
-            out.y.assign(float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin))
-          })
+      const shore = vec2(0, 0).toVar()
+      const d = depth.toVar()
+      If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
+        If(d.lessThan(0.47).and(look.lap.greaterThan(0.001)), () => {
+          const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
+          const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
+          shore.x.assign(float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap))
         })
-        return out
-      })()
+        If(d.greaterThan(-0.2).and(look.margin.greaterThan(0.001)), () => {
+          const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
+          shore.y.assign(float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin))
+        })
+      })
       rim = shore.x
       margin = shore.y
     }
@@ -419,28 +407,27 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const melt = look.warmth.add(broad.sub(0.5).mul(look.contrast)).add(field.sub(0.5).mul(look.contrast).mul(0.7))
       .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
       .add(seams.mul(parting).mul(crackGlow))
-    const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07))
+    const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07)).toVar()
     const skin = smoothstep(skinEdge, skinEdge.add(0.09), raft).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
-    const crustMix = skin.mul(float(1).sub(max(rim, hullRim)))
+    const maxRim = max(rim, hullRim).toVar()
+    const crustMix = skin.mul(float(1).sub(maxRim))
 
     // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
     // body, yellow white only in the hottest threads and upwellings.
-    const heat = max(max(melt, bubble.mul(0.95)), max(rim, hullRim)).clamp(0, 1)
+    const heat = max(max(melt, bubble.mul(0.95)), maxRim).clamp(0, 1).toVar()
     const body = mix(mix(mix(hotCol.mul(0.1), hotCol.mul(0.5), smoothstep(0, 0.34, heat)), hotCol, smoothstep(0.34, 0.62, heat)), amberCol, smoothstep(0.62, 0.86, heat))
-    const lit = mix(body, whiteCol, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
+    const lit = mix(body, whiteCol, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9))).toVar()
     // Skip crust ember noise + pow(5) on open glowing melt pixels where crustMix is 0.
-    return Fn(() => {
-      const out = lit.toVar()
-      const cm = crustMix.toVar()
-      If(cm.greaterThan(0.001), () => {
-        const en = noise(q.mul(3.1))
-        const en2 = en.mul(en)
-        const crustColour = crustFloorCol.add(crustEmberCol.mul(en2.mul(en2).mul(en)))
-        out.assign(mix(lit, crustColour, cm))
-      })
-      return out
-    })()
-  }
+    const out = vec3(lit).toVar()
+    const cm = crustMix.toVar()
+    If(cm.greaterThan(0.001), () => {
+      const en = noise(q.mul(3.1)).toVar()
+      const en2 = en.mul(en).toVar()
+      const crustColour = crustFloorCol.add(crustEmberCol.mul(en2.mul(en2).mul(en)))
+      out.assign(mix(lit, crustColour, cm))
+    })
+    return out
+  })()
 
   let near: Node<'vec3'>
   if (river && o.confluence) {
@@ -473,42 +460,43 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * One branch per look on a uniform, so changing the look builds nothing.
    */
   const farMacro = (): Node<'vec3'> => {
-    const invSize = float(1.6 / 150).div(macroScale.mul(max(float(0.5), fissureGap)))
+    const invSize = float(1.6 / 150).div(macroScale.mul(max(float(0.5), fissureGap))).toVar()
     const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
     const foot = distance.mul(distance).div(height).mul(0.0015).mul(invSize).toVar()
     const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5).toVar()
-    const baseFar = macroStyle.lessThan(1.5).select(farColour.mul(0.8), macroStyle.lessThan(2.5).select(farColour, farColour.mul(0.5)))
-    const out = baseFar.toVar()
+    const baseFar = macroStyle.lessThan(1.5).select(farColour.mul(0.8), macroStyle.lessThan(2.5).select(farColour, farColour.mul(0.5))).toVar()
+    const out = vec3(baseFar).toVar()
     // Distant horizon pixels (foot >= 0.7) fade completely to baseFar: skip 4x sin(), 2x noise(), and style math.
     If(keep.greaterThan(0.001), () => {
-      const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).mul(invSize)
-      const t = clock.mul(0.012)
-      const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5))))
-      const m = w.add(bend.mul(0.34))
+      const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).mul(invSize).toVar()
+      const t = clock.mul(0.012).toVar()
+      const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5)))).toVar()
+      const m = w.add(bend.mul(0.34)).toVar()
       const n1 = noise(m).toVar()
       // The second read is turned against the first, so the lattice of neither shows as a grid.
       const n2 = noise(vec2(m.x.mul(0.8).sub(m.y.mul(0.6)), m.x.mul(0.6).add(m.y.mul(0.8))).mul(2.3).add(vec2(17.3, 5.1))).toVar()
-      const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim)
+      const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim).toVar()
       // Cooled crust as the near pattern draws it: nearly black, with the melt under it a dull red.
-      const cover = crust.mul(0.8).add(0.35).clamp(0, 1)
-      const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
-      const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU)
+      const cover = crust.mul(0.8).add(0.35).clamp(0, 1).toVar()
+      const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU)).toVar()
+      const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU).toVar()
       If(macroStyle.lessThan(1.5), () => {
         // 1. Plates and rifts. The level line of the first read is the spreading rift, wide and
         // incandescent, swelling and pinching along its length; the second read's line is a finer
         // fracture that only cuts the plates on one side of it, so cracks end instead of closing
         // into rings. The plates are cooled crust, each side its own tone, warmer toward a rift.
-        const gap1 = n1.sub(0.5).abs(), gap2 = n2.sub(0.5).abs()
-        const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5))
-        const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6))
+        const gap1 = n1.sub(0.5).abs().toVar(), gap2 = n2.sub(0.5).abs()
+        const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5)).toVar()
+        const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6)).toVar()
         const major = float(1).sub(smoothstep(half1.mul(0.25), half1, gap1))
         const minor = float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(smoothstep(0.5, 0.62, n1)).mul(smoothstep(-0.35, 0.25, bend.y)).mul(0.75)
-        const rift = max(major, minor)
-        const halo = float(1).sub(smoothstep(0, 0.16, gap1))
-        const tone = smoothstep(0.47, 0.53, n1).mul(0.6).add(smoothstep(0.47, 0.53, n2).mul(0.4))
+        const rift = max(major, minor).toVar()
+        const halo = float(1).sub(smoothstep(0, 0.16, gap1)).toVar()
+        const halo2 = halo.mul(halo).toVar()
+        const tone = smoothstep(0.47, 0.53, n1).mul(0.6).add(smoothstep(0.47, 0.53, n2).mul(0.4)).toVar()
         const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
-          .add(underglow.mul(halo.mul(halo).mul(0.5).add(tone.mul(0.12))))
-          .add(hotCol.mul(halo.mul(halo).mul(0.2).add(tone.mul(0.05))))
+          .add(underglow.mul(halo2.mul(0.5).add(tone.mul(0.12))))
+          .add(hotCol.mul(halo2.mul(0.2).add(tone.mul(0.05))))
         const molt = mix(hotCol, gold, rift.mul(rift))
         out.assign(mix(baseFar, mix(plate, molt, rift), keep))
       }).ElseIf(macroStyle.lessThan(2.5), () => {
@@ -517,7 +505,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const bands = sin(n1.mul(2.1).add(n2.mul(0.9)).mul(6.283)).mul(0.5).add(0.5)
         const upwell = smoothstep(0.52, 0.86, n2)
         const eddy = float(1).sub(smoothstep(0.22, 0.6, n1))
-        const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1)
+        const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1).toVar()
         const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
         const ramp = mix(mix(mix(cool, hotCol.mul(0.42), smoothstep(0, 0.35, heat)), hotCol.mul(0.95), smoothstep(0.35, 0.68, heat)), gold, smoothstep(0.72, 1, heat).mul(0.85))
         out.assign(mix(baseFar, ramp, keep))
@@ -526,17 +514,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // pockets of ember glow. Mostly dark: the light is in the lines. Three families of level
         // line (each read, and where the two agree) make the net; the second and third only show
         // near the first, so they read as its tributaries.
-        const trunkGap = n1.sub(0.5).abs()
-        const half = float(0.011).add(foot.mul(0.45))
-        const near1 = float(1).sub(smoothstep(0.04, 0.3, trunkGap))
+        const trunkGap = n1.sub(0.5).abs().toVar()
+        const half = float(0.011).add(foot.mul(0.45)).toVar()
+        const near1 = float(1).sub(smoothstep(0.04, 0.3, trunkGap)).toVar()
+        const near1Sq = near1.mul(near1).toVar()
         const trunk = float(1).sub(smoothstep(half.mul(0.2), half, trunkGap))
         const branch = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.8), n2.sub(0.5).abs())).mul(near1)
-        const twig = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.7), n1.sub(n2).abs())).mul(near1).mul(near1)
-        const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55)))
-        const pocket = smoothstep(0.56, 0.9, n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)))
+        const twig = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.7), n1.sub(n2).abs())).mul(near1Sq)
+        const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55))).toVar()
+        const pocket = smoothstep(0.56, 0.9, n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07))).toVar()
         const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(smoothstep(0.3, 0.75, n2)).mul(cover)
         const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
-          .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1.mul(near1)).mul(0.07))
+          .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1Sq).mul(0.07))
         out.assign(mix(baseFar, mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
       })
     })
@@ -546,7 +535,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.colorNode = o.far
     ? Fn(() => {
       const far = farColour.toVar()
-      const ff = farFade.toVar()
+      const ff = float(farFade).toVar()
       // How bright the distant pattern is here against the flat glow. The near pattern takes it on
       // early in the blend, so plates and rifts arrive as light and shade on the fine detail and
       // the detail then thins away inside them: no band where two unrelated patterns overlap.
@@ -559,7 +548,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
           shade.assign(mix(float(1), far.dot(weight).div(max(farColour.dot(weight), float(1e-4))).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
         })
       })
-      const out = far.toVar()
+      const out = vec3(far).toVar()
       If(ff.lessThan(0.999), () => {
         out.assign(mix(near.mul(shade), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
       })
@@ -710,8 +699,8 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       const y = q.y.clamp(0, 1).toVar()
       const t = flow.mul(L.flow).toVar()
       const edgeFade = float(1).sub(smoothstep(0.6, 0.98, absX)).toVar()
-      const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y)
-      const topBase = float(1).sub(smoothstep(L.reach, 1, y))
+      const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y).toVar()
+      const topBase = float(1).sub(smoothstep(L.reach, 1, y)).toVar()
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
         // The whole column sways and folds, more the higher it is: slow, large, never a shear.
@@ -726,7 +715,7 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
         If(spread.greaterThan(0.5), () => {
           sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
         }).Else(() => {
-          const column = x.div(mix(float(0.5), float(0.22), y))
+          const column = x.div(mix(float(0.5), float(0.22), y)).toVar()
           sideCore.assign(exp(column.mul(column).mul(-1.6)))
         })
         const side = sideCore.mul(edgeFade)
@@ -734,10 +723,10 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
         const env = side.mul(foot).mul(top).toVar()
         If(env.greaterThan(0.001), () => {
           // Strands: noise three times longer than wide, climbing, bent by the same fold.
-          const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain)
+          const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
           const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
           const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
-          const strands = s1.mul(0.65).add(s2.mul(0.35))
+          const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
           // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
           const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
           const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
@@ -755,7 +744,7 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       })
     })
     return out
-  })()
+  })().toVar()
   return { density: res.x, heat: res.y, haze: res.z }
 }
 
@@ -781,6 +770,6 @@ export function wispOutput(shape: WispShape, strength: N, body: N): { rgb: N; al
       res.xyz.assign(light.mul(str))
     })
     return res
-  })()
+  })().toVar()
   return { rgb: out.xyz, alpha: out.w }
 }
