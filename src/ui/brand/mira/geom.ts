@@ -87,9 +87,17 @@ export function offsetLine(p1: P, p2: P, by: number): [P, P] {
 
 function dedupe(points: Contour): Contour {
   const out: Contour = []
-  for (const p of points) { const q = out[out.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.01) out.push(p) }
-  const a = out[0], b = out[out.length - 1]
-  if (out.length > 1 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01) out.pop()
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i], q = out[out.length - 1]
+    if (!q) { out.push(p); continue }
+    const dx = p[0] - q[0], dy = p[1] - q[1]
+    if (dx * dx + dy * dy > 1e-4) out.push(p)
+  }
+  if (out.length > 1) {
+    const a = out[0], b = out[out.length - 1]
+    const dx = a[0] - b[0], dy = a[1] - b[1]
+    if (dx * dx + dy * dy < 1e-4) out.pop()
+  }
   return out
 }
 
@@ -104,13 +112,26 @@ export function bounds(contours: Contour[]): { x0: number; y0: number; x1: numbe
 
 /** Distance from a point to the nearest contour edge, negative inside the even-odd fill. */
 export function signedDistanceTo(p: P, contours: Contour[]): number {
-  let best = Infinity, inside = false
-  for (const c of contours) for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
-    const a = c[j], b = c[i], ab = sub(b, a), ap = sub(p, a)
-    const t = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1] || 1)))
-    best = Math.min(best, len(sub(p, add(a, mul(ab, t)))))
-    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside
+  const px = p[0], py = p[1]
+  let bestSq = Infinity, inside = false
+  for (let ci = 0; ci < contours.length; ci++) {
+    const c = contours[ci], n = c.length
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = c[j], b = c[i]
+      const ax = a[0], ay = a[1], bx = b[0], by = b[1]
+      const abx = bx - ax, aby = by - ay
+      const apx = px - ax, apy = py - ay
+      const denom = abx * abx + aby * aby
+      let t = denom > 0 ? (apx * abx + apy * aby) / denom : 0
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const dx = apx - abx * t, dy = apy - aby * t
+      const dSq = dx * dx + dy * dy
+      if (dSq < bestSq) bestSq = dSq
+      if ((ay > py) !== (by > py) && px < abx * (py - ay) / aby + ax) inside = !inside
+    }
   }
+  const best = Math.sqrt(bestSq)
   return inside ? -best : best
 }
 
@@ -155,15 +176,20 @@ export function toPath(contours: Contour[], digits = 1): { d: string; width: num
 /** Every pair of edges from different contours that cross: must be empty for the renderer. */
 export function crossings(contours: Contour[]): string[] {
   const found: string[] = []
+  const boxes = contours.map(c => bounds([c]))
   const hit = (a: P, b: P, c: P, d: P) => {
     const o = (p: P, q: P, r: P) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))
     return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0
   }
-  for (let i = 0; i < contours.length; i++) for (let j = i + 1; j < contours.length; j++) {
-    const A = contours[i], B = contours[j], ba = bounds([A]), bb = bounds([B])
-    if (ba.x1 < bb.x0 || bb.x1 < ba.x0 || ba.y1 < bb.y0 || bb.y1 < ba.y0) continue
-    outer: for (let p = 0; p < A.length; p++) for (let q = 0; q < B.length; q++) {
-      if (hit(A[p], A[(p + 1) % A.length], B[q], B[(q + 1) % B.length])) { found.push(`${i}x${j}`); break outer }
+  for (let i = 0; i < contours.length; i++) {
+    const A = contours[i], ba = boxes[i]
+    for (let j = i + 1; j < contours.length; j++) {
+      const bb = boxes[j]
+      if (ba.x1 < bb.x0 || bb.x1 < ba.x0 || ba.y1 < bb.y0 || bb.y1 < ba.y0) continue
+      const B = contours[j]
+      outer: for (let p = 0; p < A.length; p++) for (let q = 0; q < B.length; q++) {
+        if (hit(A[p], A[(p + 1) % A.length], B[q], B[(q + 1) % B.length])) { found.push(`${i}x${j}`); break outer }
+      }
     }
   }
   return found
