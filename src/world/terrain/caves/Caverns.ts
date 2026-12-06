@@ -40,7 +40,7 @@ interface CavernEntry {
   colX: number
   colZ: number
   top: number
-  topAngle: number
+  horizBase: number
   topAngleInvR: number
 }
 
@@ -147,7 +147,7 @@ export class Caverns implements System {
           collider = this.world.createCollider(desc)
         } else stats.far += triangles
       }
-      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, topAngle: 0, topAngleInvR: -1 })
+      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, horizBase: 0, topAngleInvR: -1 })
       stats.count++
     }
     this.stats = stats
@@ -174,10 +174,13 @@ export class Caverns implements System {
     if (sdx * sdx + sdz * sdz < 36) return
     this.lastSyncX = px
     this.lastSyncZ = pz
-    const size = this.sampler.data.size
-    for (const entry of this.entries) {
+    const size = this.sampler.data.size, half = size * 0.5
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i]
       const c = entry.placement
-      const wx = nearestImage(c.centreX, px, size), wz = nearestImage(c.centreZ, pz, size)
+      const relX = c.centreX - px, relZ = c.centreZ - pz
+      const wx = relX >= -half && relX < half ? c.centreX : nearestImage(c.centreX, px, size)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : nearestImage(c.centreZ, pz, size)
       if (wx === entry.colX && wz === entry.colZ) continue
       entry.colX = wx
       entry.colZ = wz
@@ -201,10 +204,15 @@ export class Caverns implements System {
     this.placedHsX = hs.x; this.placedHsZ = hs.z
     this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
     this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
+    const half = size * 0.5
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hs.R : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hs.R + 30 : 0
     for (let ei = 0; ei < this.entries.length; ei++) {
       const entry = this.entries[ei]
       const c = entry.placement
-      const wx = nearestImage(c.centreX, cam.x, size), wz = nearestImage(c.centreZ, cam.z, size)
+      const relX = c.centreX - cam.x, relZ = c.centreZ - cam.z
+      const wx = relX >= -half && relX < half ? c.centreX : nearestImage(c.centreX, cam.x, size)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : nearestImage(c.centreZ, cam.z, size)
       const dx = wx - cam.x, dz = wz - cam.z
       const distSq = dx * dx + dz * dz
       // The hill's surface over the pit is ground: it is drawn as far as the ground is.
@@ -215,11 +223,11 @@ export class Caverns implements System {
         if (top > 0) {
           if (entry.topAngleInvR !== hsInvR) {
             entry.topAngleInvR = hsInvR
-            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            entry.horizBase = Math.acos(hs.R / (hs.R + top + 2)) * hs.R + c.clearRadius + 30
           }
-          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + c.clearRadius + 30
+          maxDist = eyeDist + entry.horizBase
         } else {
-          maxDist = hs.seaHorizonAngle * hs.R + c.clearRadius + 30
+          maxDist = seaDist + c.clearRadius
         }
         const hdx = wx - hs.x, hdz = wz - hs.z
         visible = hdx * hdx + hdz * hdz <= maxDist * maxDist

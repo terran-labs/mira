@@ -14,8 +14,13 @@ import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, a
 type N = any // TSL node
 
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
+const derivedValue = new Vector4(), derived2Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
+
+const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
+const LUT_HALF_TEXEL = 0.5 / ATMO_LUT_SIZE
+const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
 
 export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
@@ -24,6 +29,17 @@ export const atmoU = {
   light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
   /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
+  /** Precomputed per-render (R + H, R + h0, 1 / H, (R + h0)^2) to skip per-sky-pixel divisions. */
+  derived: liveU(derivedValue, () => {
+    const r = atmoLive.radius, h = atmoLive.height, rc = r + atmoLive.altitude
+    return derivedValue.set(r + h, rc, 1 / Math.max(1e-6, h), rc * rc)
+  }),
+  /** Precomputed per-render (-1 / (H * RAYLEIGH_SCALE_SHARE), LUT_SCALE / H, R + cloud, 1 / (R + cloud)). */
+  derived2: liveU(derived2Value, () => {
+    const invH = 1 / Math.max(1e-6, atmoLive.height)
+    const shell = atmoLive.radius + atmoLive.cloudHeight
+    return derived2Value.set(-invH / RAYLEIGH_SCALE_SHARE, invH * LUT_SCALE, shell, 1 / Math.max(1e-6, shell))
+  }),
   tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
   ground: liveU(groundValue, () => groundValue.set(atmoLive.ground[0], atmoLive.ground[1], atmoLive.ground[2])),
@@ -47,10 +63,6 @@ export function writeAtmoLut(lut: AtmoLut): void {
   lutTexture.needsUpdate = true
 }
 
-const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
-const LUT_HALF_TEXEL = 0.5 / ATMO_LUT_SIZE
-const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
-
 /**
  * How much finer the cloud pattern is drawn on the shell than the flat layer's mapping gives.
  * The flat layer runs to infinity at the horizon, so most of its sky is far, small cloud; a
@@ -67,8 +79,8 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  * Call inside a shader function, under `If(atmoOn)`.
  */
 export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): void {
-  const R = atmoU.shape.x as N, H = atmoU.shape.y as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
-  const top = R.add(H).toVar() as N, rc = R.add(h0).toVar() as N
+  const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
+  const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   const mu = direction.y as N
   const rs = rc.mul(length(direction.xz)).toVar() as N
   // Products, not differences of squares: exact where a ray grazes a large sphere.
@@ -91,15 +103,15 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const invSqrtM = inverseSqrt(mDen).toVar() as N
       const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
-      // Hoist loop-invariant reciprocals, negated optical depths, and LUT coordinate scales out of the 8-12 step sky march.
-      const invH = float(1.0).div(H).toVar() as N
-      const negInvHr = invH.mul(-1 / RAYLEIGH_SCALE_SHARE).toVar() as N
+      // Use CPU-precomputed reciprocals and scale terms out of the 8-12 step sky march.
+      const invH = atmoU.derived.z as N
+      const negInvHr = atmoU.derived2.x as N
       const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
       const negInvHm = exactMieQuartic ? negInvHr : invH.mul(-1 / MIE_SCALE_SHARE).toVar() as N
       const dsOverHr = ds.mul(invH).mul(1 / RAYLEIGH_SCALE_SHARE).toVar() as N
       const dsOverHm = exactMieQuartic ? dsOverHr.mul(4.0).toVar() as N : ds.mul(invH).mul(1 / MIE_SCALE_SHARE).toVar() as N
-      const hLutScale = invH.mul(LUT_SCALE).toVar() as N
-      const rc2 = rc.mul(rc).toVar() as N
+      const hLutScale = atmoU.derived2.y as N
+      const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
       const rcSunY = rc.mul(sunDir.y).toVar() as N
       const tauR = atmoU.tauR as N
@@ -159,21 +171,21 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
     // Uniform guard skips ray-sphere intersection, sqrt, and Horner arc series when planetaryAtmo is off.
     If(atmoOn, () => {
       const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
-      const rc = R.add(h0).toVar() as N, shell = R.add(cloud).toVar() as N
+      const rc = atmoU.derived.y as N, shell = atmoU.derived2.z as N
       const mu = d.y as N
       const rs = rc.mul(length(d.xz)).toVar() as N
       const disc = shell.sub(rs).mul(shell.add(rs)).toVar() as N
       const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
       const under = h0.lessThan(cloud)
       const b = rc.mul(mu).toVar() as N
-      // Guard sqrt, 1/shell, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
+      // Guard sqrt, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
       If(disc.greaterThan(0.0).and(under.and(ground).not()), () => {
         const root = sqrt(disc).toVar() as N
         const t = select(under, root.sub(b), b.negate().sub(root)).toVar() as N
         If(t.greaterThan(0.0), () => {
           // The crossing's angle round the planet from the camera's own radius, as arc over sine:
           // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
-          const invShell = float(1.0).div(shell).toVar() as N
+          const invShell = atmoU.derived2.w as N
           const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0).toVar() as N
           const s2 = float(1.0).sub(up.mul(up)).toVar() as N
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))

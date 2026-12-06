@@ -86,9 +86,17 @@ export class ThermalPlumes implements System {
       const meshCol = this.mesh.instanceColor?.array as Float32Array | undefined
       const bubMat = this.bubbles.instanceMatrix.array as Float32Array
       const pPos = this.point.position
-      for (const c of thermalColumns(this.terrain, worldSeed.value)) {
-        const x = size ? nearestImage(c.x, camX, size) : c.x
-        const z = size ? nearestImage(c.z, camZ, size) : c.z
+      const halfSize = size ? size * 0.5 : 0
+      const thermGain = thermals.value * (localized ? 7 : 1)
+      const cols = thermalColumns(this.terrain, worldSeed.value)
+      for (let ci = 0; ci < cols.length; ci++) {
+        const c = cols[ci]
+        let x = c.x, z = c.z
+        if (size) {
+          const rx = x - camX, rz = z - camZ
+          if (rx < -halfSize || rx >= halfSize) x = nearestImage(x, camX, size)
+          if (rz < -halfSize || rz >= halfSize) z = nearestImage(z, camZ, size)
+        }
         const dx = x - camX, dz = z - camZ
         if (dx * dx + dz * dz > 78400) continue
         if (c.hotSpring) {
@@ -107,7 +115,6 @@ export class ThermalPlumes implements System {
         }
         const height = localized ? c.height : 17
         const locRate = 4 / height
-        const thermGain = thermals.value * (localized ? 7 : 1)
         const col = c.hotSpring ? steam : warmAir
         const offX = x - c.x, offZ = z - c.z
         for (let i = 0; i < flecks; i++) {
