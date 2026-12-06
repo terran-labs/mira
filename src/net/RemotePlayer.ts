@@ -108,7 +108,10 @@ export class RemotePlayer {
     if (s.mode === 'empty') return
     this.responding = s.mode !== 'stale'
     this.paused = s.paused
-    Object.assign(this.vehicle.input, s.input)
+    const dst = this.vehicle.input, src = s.input
+    dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.w = src.w
+    dst.brakes = src.brakes; dst.special = src.special; dst.fire = src.fire
+    if (src.zorb !== undefined) dst.zorb = src.zorb
     if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = s.hoverSub && !s.input.zorb
 
     const body = this.vehicle.body

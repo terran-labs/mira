@@ -146,10 +146,8 @@ export function buildItMarkerMaterial() {
     })
     return out
   })(partId, mk)
-  const vScale = scale.toVarying('vItScale')
-  const vFade = fade.toVarying('vItFade')
-  m.colorNode = evalPart.xyz.mul(vScale)
-  m.opacityNode = evalPart.w.mul(vFade)
+  m.colorNode = evalPart.xyz.mul(scale)
+  m.opacityNode = evalPart.w.mul(fade)
   return { material: m, scale, fade, beam }
 }
 
@@ -186,17 +184,21 @@ export class ItMarker implements System {
   update(dt: number): void {
     this.t += dt
     const v = this.target
-    const camera = this.game.camera
-    let horizontal = Infinity, rise = 0
-    if (v) {
-      camera.getWorldPosition(this.cam)
-      const p = v.object.position
-      horizontal = Math.hypot(this.cam.x - p.x, this.cam.z - p.z)
-      rise = this.cam.y - p.y
+    if (!v) {
+      if (this.mesh.visible) this.mesh.visible = false
+      this.own = null
+      return
     }
-    const distance = Math.hypot(horizontal, rise)
+    const camera = this.game.camera
+    camera.getWorldPosition(this.cam)
+    const p = v.object.position
+    const dx = this.cam.x - p.x, dz = this.cam.z - p.z
+    const horizSq = dx * dx + dz * dz
+    const horizontal = Math.sqrt(horizSq)
+    const rise = this.cam.y - p.y
+    const distance = Math.sqrt(horizSq + rise * rise)
     this.mesh.visible = itMarkerVisible(v, this.local, distance)
-    if (!v || !this.mesh.visible) { this.own = null; return }
+    if (!this.mesh.visible) { this.own = null; return }
     const bob = Math.sin(this.t * 2.2) * 0.18
     let lift = REMOTE_LIFT + bob, opacity = 1, beam = 1
     if (v === this.local) {

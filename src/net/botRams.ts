@@ -10,7 +10,7 @@ export interface BotRamReport { bot: number; other: number }
 
 export class BotRamReporter {
   enabled = false
-  private readonly pairs = new Map<string, { touching: boolean; at: number }>()
+  private readonly pairs = new Map<number, { touching: boolean; at: number }>()
   constructor(private readonly repeat: number) {}
 
   /**
@@ -19,14 +19,31 @@ export class BotRamReporter {
    */
   step<T>(now: number, bots: readonly (readonly [number, T, number])[], touching: (a: T, b: T) => boolean): BotRamReport[] {
     const out: BotRamReport[] = []
-    if (!this.enabled) { this.pairs.clear(); return out }
-    for (let i = 0; i < bots.length; i++) for (let j = i + 1; j < bots.length; j++) {
-      const [idA, a, speedA] = bots[i], [idB, b, speedB] = bots[j]
-      const key = `${idA}:${idB}`, now_ = touching(a, b), was = this.pairs.get(key)
-      if (now_ && !was?.touching && now - (was?.at ?? -Infinity) > this.repeat) {
-        out.push(speedA >= speedB ? { bot: idA, other: idB } : { bot: idB, other: idA })
-        this.pairs.set(key, { touching: true, at: now })
-      } else this.pairs.set(key, { touching: now_, at: was?.at ?? -Infinity })
+    if (!this.enabled) {
+      if (this.pairs.size > 0) this.pairs.clear()
+      return out
+    }
+    for (let i = 0; i < bots.length; i++) {
+      const bi = bots[i]
+      const idA = bi[0], a = bi[1], speedA = bi[2]
+      for (let j = i + 1; j < bots.length; j++) {
+        const bj = bots[j]
+        const idB = bj[0], b = bj[1], speedB = bj[2]
+        const key = idA * 65536 + idB
+        const now_ = touching(a, b)
+        let entry = this.pairs.get(key)
+        if (!entry) {
+          entry = { touching: false, at: -Infinity }
+          this.pairs.set(key, entry)
+        }
+        if (now_ && !entry.touching && now - entry.at > this.repeat) {
+          out.push(speedA >= speedB ? { bot: idA, other: idB } : { bot: idB, other: idA })
+          entry.touching = true
+          entry.at = now
+        } else {
+          entry.touching = now_
+        }
+      }
     }
     return out
   }

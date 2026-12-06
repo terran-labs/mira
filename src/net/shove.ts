@@ -97,6 +97,7 @@ export class ShoveQueue {
    */
   take(now: number, lastContact: (from: number) => number, velNow: Vec3 = [0, 0, 0]): { from: number; push: [number, number, number] }[] {
     const out: { from: number; push: [number, number, number] }[] = []
+    if (this.pending.length === 0) return out
     for (let i = this.pending.length - 1; i >= 0; i--) {
       const p = this.pending[i]
       if (now < p.due) continue

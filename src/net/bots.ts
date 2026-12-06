@@ -42,7 +42,10 @@ export function audibleVehicles<T extends HasBody>(
 ): T[] {
   into.length = 0
   for (const [, v] of remotes) into.push(v)
-  for (const [, v] of liveBots(ownBots, world)) into.push(v)
+  const limit = Math.min(ownBots.length, MAX_BOTS)
+  for (let i = 0; i < limit; i++) {
+    if (bodyAlive(world, ownBots[i])) into.push(ownBots[i])
+  }
   return into
 }
 

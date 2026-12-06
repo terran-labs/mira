@@ -170,7 +170,7 @@ export class SnapshotBuffer {
         lerp3(out.w, lhs.w, rhs.w, a)
         slerp(out.q, lhs.q, rhs.q, a)
         const controls = t >= rhs.t ? rhs : lhs
-        Object.assign(out.input, controls.input)
+        copyWireInput(out.input, controls.input)
         out.hoverSub = Boolean(controls.hoverSub)
       }
       out.mode = 'interpolate'
@@ -183,12 +183,15 @@ export class SnapshotBuffer {
     out.overrun = over
     if (head.paused) {
       // A parked vehicle stays exactly where it was until the tab comes back.
-      for (let k = 0; k < 3; k++) out.v[k] = out.w[k] = 0
+      out.v[0] = 0; out.v[1] = 0; out.v[2] = 0
+      out.w[0] = 0; out.w[1] = 0; out.w[2] = 0
       out.mode = over <= PAUSE_TOLERANCE ? 'extrapolate' : 'stale'
       return out
     }
     const dt = Math.min(over, maxExtrapolate)
-    for (let k = 0; k < 3; k++) out.p[k] = head.p[k] + head.v[k] * dt
+    out.p[0] = head.p[0] + head.v[0] * dt
+    out.p[1] = head.p[1] + head.v[1] * dt
+    out.p[2] = head.p[2] + head.v[2] * dt
     out.mode = over <= maxExtrapolate ? 'extrapolate' : 'stale'
     return out
   }
@@ -198,24 +201,31 @@ export class SnapshotBuffer {
   }
 }
 
+function copyWireInput(dst: WireInput, src: WireInput): void {
+  dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.w = src.w
+  dst.brakes = src.brakes; dst.special = src.special; dst.fire = src.fire
+  if (src.zorb !== undefined) dst.zorb = src.zorb
+  else if (dst.zorb !== undefined) delete dst.zorb
+}
+
 function copy(out: Sample, s: Snapshot): void {
-  for (let k = 0; k < 3; k++) {
-    out.p[k] = s.p[k]
-    out.v[k] = s.v[k]
-    out.w[k] = s.w[k]
-  }
-  for (let k = 0; k < 4; k++) out.q[k] = s.q[k]
-  Object.assign(out.input, s.input)
+  out.p[0] = s.p[0]; out.p[1] = s.p[1]; out.p[2] = s.p[2]
+  out.v[0] = s.v[0]; out.v[1] = s.v[1]; out.v[2] = s.v[2]
+  out.w[0] = s.w[0]; out.w[1] = s.w[1]; out.w[2] = s.w[2]
+  out.q[0] = s.q[0]; out.q[1] = s.q[1]; out.q[2] = s.q[2]; out.q[3] = s.q[3]
+  copyWireInput(out.input, s.input)
   out.hoverSub = Boolean(s.hoverSub)
 }
 
 function lerp3(out: number[], a: readonly number[], b: readonly number[], t: number): void {
-  for (let k = 0; k < 3; k++) out[k] = a[k] + (b[k] - a[k]) * t
+  out[0] = a[0] + (b[0] - a[0]) * t
+  out[1] = a[1] + (b[1] - a[1]) * t
+  out[2] = a[2] + (b[2] - a[2]) * t
 }
 
 /** Shortest arc quaternion slerp. */
 export function slerp(out: number[], a: readonly number[], b: readonly number[], t: number): void {
-  let [bx, by, bz, bw] = b
+  let bx = b[0], by = b[1], bz = b[2], bw = b[3]
   let cos = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw
   if (cos < 0) {
     cos = -cos

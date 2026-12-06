@@ -96,7 +96,7 @@ import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
 import { PausedHeartbeat } from './PausedHeartbeat'
 import { announcedKind, needsRebuild } from './kinds'
-import { type BotMatchInfo, audibleVehicles, bodyAlive, hillHold, liveBots } from './bots'
+import { type BotMatchInfo, bodyAlive, hillHold, liveBots } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEARANCE, STACK_STEP_Y, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
@@ -275,6 +275,8 @@ export interface NetEvent {
 const CONTACT_DIST = 0.05
 /** Physics steps of our own velocity kept: 0.6 s, the window a relayed push looks back over. */
 const VEL_HISTORY = 30
+const EMPTY_STUCK: Record<number, unknown> = {}
+const FRAME_GAP_CAP = 1024
 
 /** A relayed push is believed only from a vehicle within this distance on our screen, m. A
  * rammer's copy trails it by its speed times the playback delay, a few metres at most. */
@@ -463,7 +465,11 @@ export class NetClient implements System {
    * which a contact is first seen may already have spent most of our speed on it.
    */
   private preVel: [number, number, number] = [0, 0, 0]
-  private readonly velHistory: [number, number, number][] = []
+  private readonly velHistX = new Float64Array(VEL_HISTORY)
+  private readonly velHistY = new Float64Array(VEL_HISTORY)
+  private readonly velHistZ = new Float64Array(VEL_HISTORY)
+  private velHistHead = 0
+  private velHistCount = 0
   private zoneTimer = 0
   private mapTimer = 0
   /** Seconds until the status lines, match state and name tag text are next rebuilt. */
@@ -1015,8 +1021,9 @@ export class NetClient implements System {
       this.seat.swap(vehicle)
       this.marker.local = vehicle
       vehicle.isLocal = true
-      this.velHistory.length = 0
-      this.preVel = [0, 0, 0]
+      this.velHistHead = 0
+      this.velHistCount = 0
+      this.preVel[0] = 0; this.preVel[1] = 0; this.preVel[2] = 0
       for (const r of this.remotes.values()) {
         r.touching = false
         r.lastContactAt = -Infinity
@@ -1096,29 +1103,38 @@ export class NetClient implements System {
     this.syncBotGear()
     for (const controller of this.botGear.values()) controller.fixedUpdate(dt)
     const player = this.ctx.player
-    const now = this.clock.now()
-    const lp = player.body.translation()
-    const radius = netProxyRadius.value
-    const blend = netProxyBlend.value
-    const maxEx = netExtrapolate.value
-    for (const [id, r] of this.remotes) {
-      // Defensive: a replica whose body left the world (it should not happen: we own them).
-      if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
-        r.releasePose()
-        this.remotes.delete(id)
-        this.uiDirty = true
-        continue
+    if (this.remotes.size > 0) {
+      const now = this.clock.now()
+      const lp = player.body.translation()
+      const radius = netProxyRadius.value
+      const blend = netProxyBlend.value
+      const maxEx = netExtrapolate.value
+      for (const [id, r] of this.remotes) {
+        // Defensive: a replica whose body left the world (it should not happen: we own them).
+        if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
+          r.releasePose()
+          this.remotes.delete(id)
+          this.uiDirty = true
+          continue
+        }
+        r.delay = r.buffer.delay(dt, netInterpDelay.value, netMaxDelay.value)
+        r.wrapSize = this.wrapSize
+        r.groundAt = this.groundAt
+        r.steer(now - r.delay, maxEx, lp, radius, blend)
       }
-      r.delay = r.buffer.delay(dt, netInterpDelay.value, netMaxDelay.value)
-      r.wrapSize = this.wrapSize
-      r.groundAt = this.groundAt
-      r.steer(now - r.delay, maxEx, lp, radius, blend)
     }
     this.applyShoves()
-    const pv = this.ctx.player.body.linvel()
-    this.velHistory.push([pv.x, pv.y, pv.z])
-    if (this.velHistory.length > VEL_HISTORY) this.velHistory.shift()
-    this.preVel = this.velHistory[Math.max(0, this.velHistory.length - 6)]
+    const pv = player.body.linvel()
+    this.velHistX[this.velHistHead] = pv.x
+    this.velHistY[this.velHistHead] = pv.y
+    this.velHistZ[this.velHistHead] = pv.z
+    this.velHistHead = (this.velHistHead + 1) % VEL_HISTORY
+    if (this.velHistCount < VEL_HISTORY) this.velHistCount++
+    const back = this.velHistCount < 6 ? this.velHistCount : 6
+    const preIdx = (this.velHistHead - back + VEL_HISTORY) % VEL_HISTORY
+    this.preVel[0] = this.velHistX[preIdx]
+    this.preVel[1] = this.velHistY[preIdx]
+    this.preVel[2] = this.velHistZ[preIdx]
 
     // Firing, rate limited (VehicleMe.js 45-66). Works offline too.
     const t = this.ctx.game.time
@@ -1215,8 +1231,7 @@ export class NetClient implements System {
     // After a long task the browser often renders before it delivers the queued messages, so
     // the gap check in onState alone misses them: also distrust the next moment after a gap.
     if (frameAt - this.frameAt > LOCAL_STALL_MS) this.stallUntil = frameAt + LOCAL_STALL_MS
-    this.frameGaps.push([frameAt, frameAt - this.frameAt])
-    while (this.frameGaps.length && this.frameGaps[0][0] < frameAt - 5000) this.frameGaps.shift()
+    this.recordFrameGap(frameAt, frameAt - this.frameAt)
     this.frameAt = frameAt
     this.pingTimer -= dt
     if (this.conn.state === 'open' && this.pingTimer <= 0) {
@@ -1230,13 +1245,15 @@ export class NetClient implements System {
     this.updateHill(dt, koth)
     const it = koth ? 0 : this.game.it
     this.marker.target = it ? (this.vehicleOf(it) ?? null) : null
-    const stuck = koth && this.connected ? this.game.koth.out : {}
+    const stuck = koth && this.connected ? this.game.koth.out : EMPTY_STUCK
     const holder = koth ? this.game.koth.holder : 0
     // A stuck vehicle stays in the world, visible and solid: nothing here is ever removed.
     // Our own vehicle may just have been shifted a tile across the seam: bring everyone along
     // before this frame is drawn.
-    const here = this.ctx.player.body.translation()
-    for (const r of this.remotes.values()) r.reimage(here)
+    if (this.remotes.size > 0) {
+      const here = this.ctx.player.body.translation()
+      for (const r of this.remotes.values()) r.reimage(here)
+    }
     this.placeHill()
     this.syncBotMatch()
     this.shareClock()
@@ -1571,9 +1588,20 @@ export class NetClient implements System {
    * The returned array is reused between calls.
    */
   audibleVehicles(): readonly Vehicle[] {
-    const own = this.bots && !this.bots.remote ? this.bots.vehicles : []
-    const remotes = [...this.remotes].filter(([id]) => this.shown(id)).map(([id, r]): [number, Vehicle] => [id, r.vehicle])
-    return audibleVehicles(remotes, own, this.ctx.game.world, this.audible)
+    const into = this.audible
+    into.length = 0
+    for (const [id, r] of this.remotes) {
+      if (this.shown(id)) into.push(r.vehicle)
+    }
+    if (this.bots && !this.bots.remote) {
+      const own = this.bots.vehicles
+      const world = this.ctx.game.world
+      const limit = Math.min(own.length, MAX_BOTS)
+      for (let i = 0; i < limit; i++) {
+        if (bodyAlive(world, own[i])) into.push(own[i])
+      }
+    }
+    return into
   }
 
   /**
@@ -2488,7 +2516,14 @@ export class NetClient implements System {
         const push = cleanShove(msg.push)
         if (push) {
           const v = this.ctx.player.body.linvel()
-          this.shoves.add(msg.from, push, this.ctx.game.time, this.remotes.get(msg.from)?.delay ?? 0.1, [v.x, v.y, v.z], this.velHistory[0] ?? [v.x, v.y, v.z])
+          let oldVel: [number, number, number]
+          if (this.velHistCount > 0) {
+            const oldIdx = (this.velHistHead - this.velHistCount + VEL_HISTORY) % VEL_HISTORY
+            oldVel = [this.velHistX[oldIdx], this.velHistY[oldIdx], this.velHistZ[oldIdx]]
+          } else {
+            oldVel = [v.x, v.y, v.z]
+          }
+          this.shoves.add(msg.from, push, this.ctx.game.time, this.remotes.get(msg.from)?.delay ?? 0.1, [v.x, v.y, v.z], oldVel)
         }
         break
       }
@@ -2708,8 +2743,34 @@ export class NetClient implements System {
   private dropReport: DropReport | null = null
   private hiddenAt = -Infinity
   private frozenAt = -Infinity
-  /** [time, gap] of the last five seconds of frames, for the drop report. */
-  private readonly frameGaps: [number, number][] = []
+  /** [time, gap] ring buffer of the last five seconds of frames, for the drop report. */
+  private readonly frameGapTime = new Float64Array(FRAME_GAP_CAP)
+  private readonly frameGapMs = new Float64Array(FRAME_GAP_CAP)
+  private frameGapHead = 0
+  private frameGapCount = 0
+
+  private recordFrameGap(at: number, gap: number): void {
+    const tail = (this.frameGapHead + this.frameGapCount) % FRAME_GAP_CAP
+    this.frameGapTime[tail] = at
+    this.frameGapMs[tail] = gap
+    if (this.frameGapCount < FRAME_GAP_CAP) this.frameGapCount++
+    else this.frameGapHead = (this.frameGapHead + 1) % FRAME_GAP_CAP
+    const cutoff = at - 5000
+    while (this.frameGapCount > 0 && this.frameGapTime[this.frameGapHead] < cutoff) {
+      this.frameGapHead = (this.frameGapHead + 1) % FRAME_GAP_CAP
+      this.frameGapCount--
+    }
+  }
+
+  private maxFrameGap(): number {
+    let best = 0
+    for (let i = 0; i < this.frameGapCount; i++) {
+      const g = this.frameGapMs[(this.frameGapHead + i) % FRAME_GAP_CAP]
+      if (g > best) best = g
+    }
+    return best
+  }
+
   /** Builds the drop report from the connection's record of the close that just happened. */
   private noteDrop(): void {
     const c = this.conn.closes.at(-1)
@@ -2718,7 +2779,7 @@ export class NetClient implements System {
     this.dropReport = {
       code: c.code, reason: c.reason, clean: c.clean, wasOpen: c.wasOpen, openMs: c.openMs, rxMs: c.rxMs, txMs: c.txMs,
       vis: document.hidden ? 'hidden' : 'visible', hiddenMs: ago(this.hiddenAt), frozenMs: ago(this.frozenAt),
-      online: navigator.onLine !== false, frameMs: Math.round(Math.max(0, ...this.frameGaps.map(([, gap]) => gap))),
+      online: navigator.onLine !== false, frameMs: Math.round(this.maxFrameGap()),
     }
   }
 
