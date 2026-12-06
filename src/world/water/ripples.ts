@@ -56,6 +56,8 @@ export class Ripples {
   private coeff = uniform(0.01)
   private keep = uniform(.992)
   private lastPersistence = -1
+  private lastSpeed = -1
+  private lastSizeForCoeff = -1
   private readonly savedClear = new T.Color()
   private eventVecs = Array.from({length:32},()=>new T.Vector4(0,0,1,0))
   private eventNodes = uniformArray(this.eventVecs, 'vec4')
@@ -130,9 +132,11 @@ export class Ripples {
       If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
         const delta=xz.sub(this.center).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
-        If(max(abs(local.x),abs(local.y)).lessThan(this.halfExtent),()=>{
+        const absLocal=abs(local).toVar()
+        If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const p=local.mul(this.invExtent).add(.5).toVar()
-          out.assign(this.sampleCoord(p,false).mul(this.lift))
+          const e2=smoothstep(vec2(0),vec2(.06),vec2(.5).sub(absLocal.mul(this.invExtent))).toVar()
+          out.assign(this.sampleHeight(p,false).mul(e2.x.mul(e2.y)).mul(this.active).mul(this.lift))
         })
       })
       return out
@@ -149,10 +153,11 @@ export class Ripples {
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.center).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
-        If(max(abs(local.x),abs(local.y)).lessThan(this.halfExtent),()=>{
+        const absLocal=abs(local).toVar()
+        If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const coord=local.mul(this.invExtent).add(.5).toVar()
           const inv=this.invCells
-          const e2=smoothstep(vec2(0),vec2(.06),coord.min(float(1).sub(coord))).toVar()
+          const e2=smoothstep(vec2(0),vec2(.06),vec2(.5).sub(absLocal.mul(this.invExtent))).toVar()
           const scale=this.slopeScale.mul(e2.x.mul(e2.y))
           // Difference total (r) and calm (b) channels together, then apply wakeSheen once to the vec2 gradient.
           const sR=this.source.sample(coord.add(vec2(inv,0))).level(float(0)).rb
@@ -182,7 +187,8 @@ export class Ripples {
     this.source.value=this.targets[0].texture;this.index=0
     const material=new T.MeshBasicNodeMaterial()
     material.fragmentNode=Fn(()=>{
-      const p=uv().add(this.shift).toVar(), d=1/this.cells
+      const uvCur=uv().toVar()
+      const p=uvCur.add(this.shift).toVar(), d=1/this.cells
       const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
       const baseCur=vec2(0).toVar(), basePrior=vec2(0).toVar()
       // Guard texture fetches behind inside/stepWave so border-shifted and injection-only passes skip 4-5 reads.
@@ -201,7 +207,7 @@ export class Ripples {
       })
       const impulse=vec2(0).toVar()
       If(this.eventCount.greaterThan(0),()=>{
-        const world=uv().mul(this.extent).add(this.origin).toVar()
+        const world=uvCur.mul(this.extent).add(this.origin).toVar()
         const sum=vec2(0).toVar()
         // Bounded loop over active eventCount breaks immediately instead of checking all 32 slots per texel.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -224,7 +230,7 @@ export class Ripples {
         })
         impulse.assign(sum)
       })
-      const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv()))).toVar()
+      const e2=smoothstep(vec2(0),vec2(.03),uvCur.min(float(1).sub(uvCur))).toVar()
       const edge=e2.x.mul(e2.y).toVar()
       const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
       const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
@@ -276,8 +282,12 @@ export class Ripples {
       return
     }
     const size=waterRippleSize.value
-    const cfl=(waterRippleSpeed.value*(this.cells/120))/size
-    this.coeff.value=Math.min(.5,cfl*cfl)
+    const speed=waterRippleSpeed.value
+    if(speed!==this.lastSpeed||size!==this.lastSizeForCoeff){
+      this.lastSpeed=speed;this.lastSizeForCoeff=size
+      const cfl=(speed*(this.cells/120))/size
+      this.coeff.value=Math.min(.5,cfl*cfl)
+    }
     if(persistence!==this.lastPersistence){this.lastPersistence=persistence;this.keep.value=Math.exp(-1/(120*persistence))}
     if(size!==this.extent.value){
       // Old texels represent different world positions at the new extent. Start flat
