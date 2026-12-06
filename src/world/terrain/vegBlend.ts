@@ -167,6 +167,13 @@ const PUDDLE_SPAN = PUDDLE_N * PUDDLE_CELL
 export const PUDDLE_REACH = 14
 /** The shade fades out between this distance from the centre and PUDDLE_REACH. */
 const PUDDLE_FADE = 9.5
+const PUDDLE_LUT_STEPS = 1024
+const PUDDLE_FALLOFF_LUT = new Float32Array(PUDDLE_LUT_STEPS + 1)
+for (let i = 0; i <= PUDDLE_LUT_STEPS; i++) {
+  const t2 = i / PUDDLE_LUT_STEPS
+  const k = 1 - t2 * (3 - 2 * Math.sqrt(t2))
+  PUDDLE_FALLOFF_LUT[i] = k * k
+}
 
 /** x: how deep the shade is (0 while off, or while nothing has been drawn), yz: the map's centre in the world. */
 const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9))
@@ -230,8 +237,7 @@ export class PuddleField {
         const tx2 = tx * tx
         if (tx2 >= remSq) continue
         const t2 = (tx2 + tz2) * invRadiusSq
-        const k = 1 - t2 * (3 - 2 * Math.sqrt(t2))
-        const v = (scale255 * k * k + 0.5) | 0
+        const v = (scale255 * PUDDLE_FALLOFF_LUT[(t2 * PUDDLE_LUT_STEPS + 0.5) | 0] + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & mask)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.

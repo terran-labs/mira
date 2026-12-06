@@ -18,12 +18,14 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly cells: number
   private readonly cellSize: number
   private readonly invCellSize: number
+  private readonly halfWorld: number
   private readonly buckets: (T[] | undefined)[]
   private count = 0
   constructor(readonly worldSize: number, private readonly terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
     this.cellSize = worldSize / this.cells
     this.invCellSize = 1 / this.cellSize
+    this.halfWorld = worldSize * 0.5
     this.buckets = new Array<T[] | undefined>(this.cells * this.cells)
   }
 
@@ -76,16 +78,41 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     const right = Math.min(left + n - 1, Math.floor((x + reachQ) * inv))
     const bottom = Math.min(top + n - 1, Math.floor((z + reachQ) * inv))
     const worldSize = this.worldSize
+    const halfWorld = this.halfWorld
     const buckets = this.buckets
+    if (left === right && top === bottom) {
+      let bi = left % n; if (bi < 0) bi += n
+      let bj = top % n; if (bj < 0) bj += n
+      const bucket = buckets[bj * n + bi]
+      if (!bucket) return false
+      for (let k = 0; k < bucket.length; k++) {
+        const f = bucket[k]
+        let dx = x - f.x
+        if (dx > halfWorld) { dx -= worldSize; if (dx > halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+        else if (dx < -halfWorld) { dx += worldSize; if (dx < -halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+        let dz = z - f.z
+        if (dz > halfWorld) { dz -= worldSize; if (dz > halfWorld) dz = wrapDelta(z, f.z, worldSize) }
+        else if (dz < -halfWorld) { dz += worldSize; if (dz < -halfWorld) dz = wrapDelta(z, f.z, worldSize) }
+        const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
+        if (dx * dx + dz * dz < reach * reach) return true
+      }
+      return false
+    }
     for (let j = top; j <= bottom; j++) {
-      const row = (((j % n) + n) % n) * n
+      let bj = j % n; if (bj < 0) bj += n
+      const row = bj * n
       for (let i = left; i <= right; i++) {
-        const bucket = buckets[row + (((i % n) + n) % n)]
+        let bi = i % n; if (bi < 0) bi += n
+        const bucket = buckets[row + bi]
         if (!bucket) continue
         for (let k = 0; k < bucket.length; k++) {
           const f = bucket[k]
-          const dx = wrapDelta(x, f.x, worldSize)
-          const dz = wrapDelta(z, f.z, worldSize)
+          let dx = x - f.x
+          if (dx > halfWorld) { dx -= worldSize; if (dx > halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+          else if (dx < -halfWorld) { dx += worldSize; if (dx < -halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+          let dz = z - f.z
+          if (dz > halfWorld) { dz -= worldSize; if (dz > halfWorld) dz = wrapDelta(z, f.z, worldSize) }
+          else if (dz < -halfWorld) { dz += worldSize; if (dz < -halfWorld) dz = wrapDelta(z, f.z, worldSize) }
           const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
           if (dx * dx + dz * dz < reach * reach) return true
         }

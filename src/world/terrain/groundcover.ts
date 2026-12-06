@@ -1068,11 +1068,24 @@ class Layer {
     sea: number,
     rivers: ReturnType<typeof waterRiverLines> | undefined,
   ): void {
-    this.setActive(s, false)
-    if (this.cover) this.cover[s] = 0
+    if (!this.tryPlantCell(s, cx, cz, amount, treeLine, sea, rivers)) {
+      this.setActive(s, false)
+      if (this.cover) this.cover[s] = 0
+    }
+  }
+
+  private tryPlantCell(
+    s: number,
+    cx: number,
+    cz: number,
+    amount: number,
+    treeLine: number,
+    sea: number,
+    rivers: ReturnType<typeof waterRiverLines> | undefined,
+  ): boolean {
     const cells = this.cells
     // Early-reject sparse cells (flowers, motes) before hashing position/yaw or sampling terrain.
-    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
+    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return false
     const data = this.sampler.data
     const { spacing } = this.spec
     const h = phash2(cx, cz, this.seed, cells)
@@ -1080,7 +1093,7 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
+    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -1093,7 +1106,7 @@ class Layer {
       let pdz = wz - sp.z
       if (pdz > halfWorld) pdz -= worldSize; else if (pdz < -halfWorld) pdz += worldSize
       const d2 = pdx * pdx + pdz * pdz
-      if (d2 < PAD_CLEAR_2) return
+      if (d2 < PAD_CLEAR_2) return false
       if (d2 < minPadDist2) minPadDist2 = d2
     }
     if (this.nearMonument) {
@@ -1103,26 +1116,26 @@ class Layer {
       if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
       let mdz = wz - monument.z
       if (mdz > halfWorld) mdz -= worldSize; else if (mdz < -halfWorld) mdz += worldSize
-      if (mdx * mdx + mdz * mdz < mr * mr) return
+      if (mdx * mdx + mdz * mdz < mr * mr) return false
     }
     // Dry, gentle ground, off the roads.
     const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
     let roadScale = 1
     if (!this.tracks) {
-      if (road < ROAD_CLEAR) return
+      if (road < ROAD_CLEAR) return false
     } else if (road < TRACK_CROWN) {
       // Only short grass on the crown between the ruts.
-      if (!this.cover) return
+      if (!this.cover) return false
       roadScale = 0.45
     } else if (road < TRACK_CLEAR) {
-      if (road < TRACK_RUTS) return
+      if (road < TRACK_RUTS) return false
       // Thinning back in from the worn edge of the track, shorter nearer it.
       const t = (road - TRACK_RUTS) * (1 / (TRACK_CLEAR - TRACK_RUTS))
-      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
+      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return false
       roadScale = 0.55 + 0.45 * t
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
-      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
+      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
     const archs = this.nearArchs
     if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -1135,11 +1148,11 @@ class Layer {
         const along = dx * site.dirX + dz * site.dirZ
         const across = dx * site.dirZ - dz * site.dirX
         const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
-        if (edge < archEdgeCut) return
+        if (edge < archEdgeCut) return false
       }
     }
     // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
-    if (this.hasNearCavern && nearCavern(data, wx, wz, 21)) return
+    if (this.hasNearCavern && nearCavern(data, wx, wz, 21)) return false
     const caves = this.nearCaves
     if (caves.length) {
       for (let i = 0; i < caves.length; i++) {
@@ -1148,7 +1161,7 @@ class Layer {
         if (cdx > halfWorld) cdx -= worldSize; else if (cdx < -halfWorld) cdx += worldSize
         let cdz = wz - c.z
         if (cdz > halfWorld) cdz -= worldSize; else if (cdz < -halfWorld) cdz += worldSize
-        if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
+        if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return false
       }
     }
     const piers = this.nearPiers
@@ -1158,14 +1171,14 @@ class Layer {
       if (adx > halfWorld) adx -= worldSize; else if (adx < -halfWorld) adx += worldSize
       let adz = wz - pier.z
       if (adz > halfWorld) adz -= worldSize; else if (adz < -halfWorld) adz += worldSize
-      if (adx * adx + adz * adz < pier.pr2) return
+      if (adx * adx + adz * adz < pier.pr2) return false
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
-    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
+    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return false
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
-      if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
+      if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return false
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
     const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
@@ -1186,7 +1199,7 @@ class Layer {
     const p = this.plant
     p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
     this.spec.grow(g, h, p)
-    if (!(p.scale > 0)) return
+    if (!(p.scale > 0)) return false
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
@@ -1209,6 +1222,7 @@ class Layer {
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
     if (this.cover) this.cover[s] = Math.min(255, Math.round(180 * Math.min(1.4, p.scale)))
+    return true
   }
 
   dispose(): void {
@@ -1359,7 +1373,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   })().toVar()
   const size = sizeDist.x
   const dist = sizeDist.y
-  const tipness = sway.min(1)
+  const tipness = sway.min(1).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
   material.name = 'groundcover'
@@ -1696,7 +1710,7 @@ export class GroundCover implements System {
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(mix(baseCol, baseCol.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+            out.assign(baseCol.mul(mix(vec3(1), shadeTint, smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75))))
           })
         })
         // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.
