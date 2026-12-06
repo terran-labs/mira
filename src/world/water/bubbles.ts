@@ -172,24 +172,25 @@ export class UnderwaterBubbles {
       const out=vec4(0,0,0,0).toVar()
       const d2=r2.toVar()
       If(d2.lessThan(1),()=>{
-        const ring=float(0).toVar()
-        If(d2.greaterThan(0.36),()=>{
-          const r=d2.sqrt()
-          ring.assign(smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r))))
-        })
-        const hlD=p.sub(vec2(-.3,.36))
-        const hlD2=hlD.dot(hlD).toVar()
-        const highlight=float(0).toVar()
-        If(hlD2.lessThan(0.09),()=>{
-          highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
-        })
-        const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
-        const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
-        out.assign(vec4(rgb,alpha))
         If(look.z.lessThan(0),()=>{
           const hue=look.z.negate()
           const core=float(1).sub(d2)
           out.assign(vec4(vec3(hue.mul(0.65),float(1).sub(hue.mul(0.7)),1.4),core.mul(core).mul(look.y)))
+        }).Else(()=>{
+          const ring=float(0).toVar()
+          If(d2.greaterThan(0.36),()=>{
+            const r=d2.sqrt()
+            ring.assign(smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r))))
+          })
+          const hlD=p.sub(vec2(-.3,.36))
+          const hlD2=hlD.dot(hlD).toVar()
+          const highlight=float(0).toVar()
+          If(hlD2.lessThan(0.09),()=>{
+            highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
+          })
+          const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
+          const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
+          out.assign(vec4(rgb,alpha))
         })
       })
       return out

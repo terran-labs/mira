@@ -123,11 +123,15 @@ export class LavaAmbient implements System {
     const isLine = kind.greaterThanEqual(KIND.tongue).and(kind.lessThan(KIND.line))
     const isEmber = kind.greaterThanEqual(KIND.line).and(kind.lessThan(KIND.ember))
     const camXZ = cameraPosition.xz
-    const swellLift = (home: T.Node<'vec2'>) => {
-      let lift: T.Node<'float'> = float(0)
-      for (const u of this.swell) lift = lift.add(u.w.mul(sin(u.x.mul(home.x).add(u.y.mul(home.y)).add(u.z))))
+    const swellLift = (home: T.Node<'vec2'>) => Fn(() => {
+      const lift = float(0).toVar()
+      for (const u of this.swell) {
+        If(u.w.notEqual(0), () => {
+          lift.addAssign(u.w.mul(sin(u.x.mul(home.x).add(u.y.mul(home.y)).add(u.z))))
+        })
+      }
       return lift
-    }
+    })()
     const bedDepth = (home: T.Node<'vec2'>) => this.level.sub(this.bedMap.sample(home.mul(this.bedFrame.x).add(this.bedFrame.y.add(0.5))).level(float(0)).r.add(this.bedFrame.z))
     const lifeCycle = (life: T.Node<'float'>) => {
       const phase = time.div(life).add(seed.z.mul(7.3))
@@ -151,25 +155,44 @@ export class LavaAmbient implements System {
       const depth = bedDepth(home)
       const open = smoothstep(0.35, 0.8, depth)
       const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
-      const patch = patchAt(home)
-      const position = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(swellLift(home)), home.y)
       const offCentre = home.sub(camXZ).abs()
       const inBox = float(1).sub(smoothstep(float(flameBox * 0.38), float(flameBox * 0.5), offCentre.x.max(offCentre.y)))
+      // Skip 2x fireNoise patchAt when over land/shallow shore (open == 0) or outside box fade.
+      const patch = Fn(() => {
+        const out = float(0).toVar()
+        If(open.greaterThan(0.001).and(inBox.greaterThan(0.001)), () => {
+          out.assign(patchAt(home))
+        })
+        return out
+      })()
       const where = inBox.mul(open.mul(patch).max(shore.mul(0.85))).mul(this.fire.min(1))
-      const shown = where.greaterThan(0.02).select(1, 0)
-      const scale = this.fire.max(0.5).min(1.5)
-      const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1)))
-      const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
-      const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
       const grow = smoothstep(0, 0.2, age), die = float(1).sub(smoothstep(0.68, 1, age))
-      const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
-      const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
-      const lean = this.wind.mul(height).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(height.mul(0.05)))
+      // Skip 4 swellLift sines, breathe sin, and 2 lean sines on culled off-lava flame quads.
+      const flameLift = Fn(() => {
+        const out = float(0).toVar()
+        If(where.greaterThan(0.02), () => { out.assign(swellLift(home)) })
+        return out
+      })()
+      const position = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(flameLift), home.y)
+      const flameGeom = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(where.greaterThan(0.02), () => {
+          const scale = this.fire.max(0.5).min(1.5)
+          const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1)))
+          const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
+          const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
+          const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
+          const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
+          const lean = this.wind.mul(height).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(height.mul(0.05)))
+          out.assign(vec4(width, height, lean.x, lean.y))
+        })
+        return out
+      })()
 
       const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
       applyFireBlend(flame)
       flame.fog = false
-      flame.positionNode = uprightQuad(position, width.mul(shown), height.mul(shown), lean)
+      flame.positionNode = uprightQuad(position, flameGeom.x, flameGeom.y, flameGeom.zw)
       const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(own.y.mul(17))
       const flameData = varying(vec4(own.x, own.y, flow, isLine.select(1, 0)))
       const strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
@@ -189,23 +212,41 @@ export class LavaAmbient implements System {
       const depth = bedDepth(home)
       const open = smoothstep(0.35, 0.8, depth)
       const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
-      const patch = patchAt(home)
-      const drift = this.wind.mul(age).mul(life).mul(0.6)
-      const curl = vec2(sin(time.mul(1.7).add(seed.x.mul(40))), sin(time.mul(1.3).add(seed.y.mul(40)))).mul(age.mul(1.1))
-        .add(vec2(fireNoise(vec2(seed.x.mul(31), time.mul(0.6))), fireNoise(vec2(seed.y.mul(31), time.mul(0.6).add(9)))).sub(0.5).mul(age.mul(2.4)))
-      const emberRise = float(1).sub(float(1).sub(age).pow(1.6)).mul(float(3.5).add(seed.z.mul(8))).mul(this.tall)
-      const throwUp = seed.z.mul(2.6).add(1.6)
-      const sparkT = age.mul(life)
-      const sparkY = sparkT.mul(throwUp).sub(sparkT.mul(sparkT).mul(4.9)).max(0)
-      const rise = select(isEmber, emberRise, sparkY)
-      const sideways = select(isEmber, curl.add(drift), own.sub(0.5).mul(age.mul(2.6)))
-      const position = vec3(home.x.add(sideways.x), this.level.add(0.04).add(swellLift(home)).add(rise), home.y.add(sideways.y))
       const offCentre = home.sub(camXZ).abs()
       const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y)))
+      const patch = Fn(() => {
+        const out = float(0).toVar()
+        If(open.greaterThan(0.001).and(inBox.greaterThan(0.001)), () => {
+          out.assign(patchAt(home))
+        })
+        return out
+      })()
       const emberWhere = open.mul(patch.mul(0.7).add(0.3))
       const sparkWhere = shore.max(open.mul(patch).mul(0.45))
       const where = inBox.mul(this.embers.min(1)).mul(select(isEmber, emberWhere, sparkWhere))
       const shown = where.greaterThan(0.02).select(1, 0)
+      // Guard swellLift, ember curl/pow(1.6), and spark arc behind where > 0.02 and branch by kind.
+      const position = Fn(() => {
+        const out = vec3(home.x, this.level, home.y).toVar()
+        If(where.greaterThan(0.02), () => {
+          const rise = float(0).toVar()
+          const sideways = vec2(0).toVar()
+          If(isEmber, () => {
+            const drift = this.wind.mul(age).mul(life).mul(0.6)
+            const curl = vec2(sin(time.mul(1.7).add(seed.x.mul(40))), sin(time.mul(1.3).add(seed.y.mul(40)))).mul(age.mul(1.1))
+              .add(vec2(fireNoise(vec2(seed.x.mul(31), time.mul(0.6))), fireNoise(vec2(seed.y.mul(31), time.mul(0.6).add(9)))).sub(0.5).mul(age.mul(2.4)))
+            rise.assign(float(1).sub(float(1).sub(age).pow(1.6)).mul(float(3.5).add(seed.z.mul(8))).mul(this.tall))
+            sideways.assign(curl.add(drift))
+          }).Else(() => {
+            const throwUp = seed.z.mul(2.6).add(1.6)
+            const sparkT = age.mul(life)
+            rise.assign(sparkT.mul(throwUp).sub(sparkT.mul(sparkT).mul(4.9)).max(0))
+            sideways.assign(own.sub(0.5).mul(age.mul(2.6)))
+          })
+          out.assign(vec3(home.x.add(sideways.x), this.level.add(0.04).add(swellLift(home)).add(rise), home.y.add(sideways.y)))
+        })
+        return out
+      })()
 
       const glow = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
       glow.fog = false
@@ -213,9 +254,15 @@ export class LavaAmbient implements System {
       const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
       glow.scaleNode = vec2(moteSize, moteSize).mul(shown)
       const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
-      const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
-      const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
-      const vGlow = vec4(glowCol, fade.mul(where)).toVarying('vLavaGlow')
+      const vGlow = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(where.greaterThan(0.02), () => {
+          const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
+          const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
+          out.assign(vec4(glowCol, fade.mul(where)))
+        })
+        return out
+      })().toVarying('vLavaGlow')
       const gp = uv().mul(2).sub(1)
       const glowShape = Fn(() => {
         const out = float(0).toVar()
@@ -241,7 +288,13 @@ export class LavaAmbient implements System {
       const depth = bedDepth(home)
       const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
       const drift = this.wind.mul(age).mul(life).mul(0.6)
-      const position = vec3(home.x.add(drift.x), this.level.add(0.04).add(swellLift(home)).add(age.mul(3.5)), home.y.add(drift.y))
+      // ~95% of smoke quads sit outside the 1 m shore band with scale 0; skip 4 swellLift sines on them.
+      const smokeLift = Fn(() => {
+        const out = float(0).toVar()
+        If(shore.greaterThan(0.02), () => { out.assign(swellLift(home)) })
+        return out
+      })()
+      const position = vec3(home.x.add(drift.x), this.level.add(0.04).add(smokeLift).add(age.mul(3.5)), home.y.add(drift.y))
       const offCentre = home.sub(camXZ).abs()
       const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y)))
       const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
