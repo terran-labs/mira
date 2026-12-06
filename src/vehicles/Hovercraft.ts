@@ -415,8 +415,8 @@ export class Hovercraft extends Vehicle {
       || (!this.wheelsGrounded && headsIntoWater(this.terrain, pos, this.body.linvel(), this.game.world.gravity.y))
   }
 
-  drawCoveredSub(draw: () => void): void {
-    this.study.drawCoveredSub(draw)
+  drawCoveredSub(draw: () => void, subOnly = false): void {
+    this.study.drawCoveredSub(draw, subOnly)
   }
 
   protected applyForces(dt: number): void {

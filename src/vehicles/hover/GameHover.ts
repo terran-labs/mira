@@ -111,6 +111,7 @@ export class GameHover {
   private readonly pads = [0, 0, 0, 0]
   private readonly subLevels?: [HoverBody, HoverBody, HoverBody]
   private warmingSub = false
+  private warmingSubOnly = false
   private subFold = 0
   private airDrive = 1
 
@@ -170,7 +171,7 @@ export class GameHover {
 
   private showLevel(): void {
     const sub = this.showsSub(this.subFold)
-    this.levels.forEach((h, i) => { h.object.visible = (!sub || this.warmingSub) && i === this.level })
+    this.levels.forEach((h, i) => { h.object.visible = (!sub || this.warmingSub) && !this.warmingSubOnly && i === this.level })
     this.subLevels?.forEach((h, i) => { h.object.visible = (sub || this.warmingSub) && i === this.level })
   }
 
@@ -191,14 +192,16 @@ export class GameHover {
   }
 
   /** Expose the fittings while the covered renderer builds their pipelines. */
-  drawCoveredSub(draw: () => void): void {
+  drawCoveredSub(draw: () => void, subOnly = false): void {
     if (!this.subLevels || this.warmingSub) { draw(); return }
     const [close, medium] = this.subLevels
     this.warmingSub = true
+    this.warmingSubOnly = subOnly
     this.showLevel()
     try { close.drawCoveredSub(() => medium.drawCoveredSub(draw)) }
     finally {
       this.warmingSub = false
+      this.warmingSubOnly = false
       this.showLevel()
     }
   }

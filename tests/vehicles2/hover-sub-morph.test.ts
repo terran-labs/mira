@@ -144,4 +144,17 @@ describe('Lowwing submarine model', () => {
     model.drawCoveredSub(() => expect(sample(model)).toEqual(deployed))
     expect(sample(model)).toEqual(intermediate)
   })
+
+  it('submits only the deployed body in the priority covered draw', () => {
+    const model = lowwing(false)
+    const visibleGroups = () => model.object.children.filter(part => part.visible && part.type === 'Group')
+    const stock = visibleGroups()
+    expect(stock).toHaveLength(1)
+    model.drawCoveredSub(() => {
+      expect(visibleGroups()).toHaveLength(1)
+      expect(visibleGroups()[0]).not.toBe(stock[0])
+      expect(visibleFittings(model)).toHaveLength(6)
+    }, true)
+    expect(visibleGroups()).toEqual(stock)
+  })
 })
