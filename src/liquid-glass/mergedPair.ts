@@ -52,20 +52,25 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       // Skip exterior hairline/halo shading (including slope^1.7) on fully covered interior pixels.
       If(coverage.lessThan(0.999), () => {
         const exterior = max(contourDistance, 0).toVar()
-        const luma = dot(bg, vec3(.2126, .7152, .0722)).toVar()
-        const light = float(.9).sub(luma.mul(.59))
-        const lOver = max(luma.sub(.5), 0).toVar()
-        const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
+        const halo = max(gradient.y.add(.2).mul(1 / 1.2), 0).mul(.014)
+          .mul(clamp(float(1).sub(exterior.mul(1 / 14)), 0, 1))
         // Facing tips lose most of the isolated cap's dark hairline.
         // Native open-gap captures show a weaker, broader exterior falloff.
         const hairWidth = float(.5).add(float(1).sub(slope).mul(.75))
-        const hair = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1)
-          .mul(slope.pow(1.7))
-        const gyOverSlope = gradient.y.mul(invSlope).toVar()
-        const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
-        const halo = max(gradient.y.add(.2).mul(1 / 1.2), 0).mul(.014)
-          .mul(clamp(float(1).sub(exterior.mul(1 / 14)), 0, 1))
-        bg.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))))
+        const hairMask = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1).toVar()
+        const hairAtten = float(1).toVar()
+        // Skip luma, opacity, direction, and slope^1.7 beyond the ~1.5 px exterior hairline band.
+        If(hairMask.greaterThan(0), () => {
+          const luma = dot(bg, vec3(.2126, .7152, .0722)).toVar()
+          const light = float(.9).sub(luma.mul(.59))
+          const lOver = max(luma.sub(.5), 0).toVar()
+          const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
+          const hair = hairMask.mul(slope.pow(1.7))
+          const gyOverSlope = gradient.y.mul(invSlope).toVar()
+          const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
+          hairAtten.assign(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)))
+        })
+        bg.mulAssign(float(1).sub(halo).mul(hairAtten))
       })
       If(coverage.greaterThan(0), () => {
         const radius = mix(pill.w, circle.w, fraction).toVar()

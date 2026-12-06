@@ -1,4 +1,4 @@
-import { Fn, If, clamp, dot, float, max, min, mix, refract, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Fn, If, clamp, dot, float, max, min, mix, smoothstep, vec2, vec3 } from 'three/tsl'
 
 type N = any // Composable TSL expression, as in PostChain.
 
@@ -36,15 +36,25 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       // dz/dd = -rise*u/(width*arc). Multiply the normal through by the
       // denominator so the vertical tangent at the edge remains finite.
       const normal = vec3(vec2(gradient.mul(rise.mul(u))), float(width.mul(arc) as N)).normalize().toVar()
-      const incident = vec3(0, 0, -1)
+      // Algebraic refraction for fixed orthographic incident (0, 0, -1):
+      // shares nz, sin2I = 1 - nz^2, and baseStep = normal.xy * heightInvSize across R, G, B.
+      const nz = normal.z
+      const sin2I = max(float(1).sub(nz.mul(nz)), 0).toVar()
+      const baseStep = normal.xy.mul(heightInvSize).toVar()
       const exit = (index: N) => {
-        const ray = refract(incident, normal, float(1).div(index)).toVar()
-        return clamp(screen.add(ray.xy.div(max(ray.z.negate(), 0.001)).mul(heightInvSize)), 0, 1)
+        const eta = float(1).div(index).toVar()
+        const k = max(float(1).sub(eta.mul(eta).mul(sin2I)), 0).sqrt().toVar()
+        const scale = eta.mul(nz).sub(k).div(max(eta.mul(sin2I).add(nz.mul(k)), 0.001))
+        return clamp(screen.add(baseStep.mul(scale)), 0, 1)
       }
-      const halfSpread = material.w.mul(0.5).toVar()
       const gUv = exit(ior).toVar()
       green.assign(gUv)
-      through.assign(vec3(sample(exit(ior.sub(halfSpread))).r, sample(gUv).g, sample(exit(ior.add(halfSpread))).b))
+      If(material.w.greaterThan(0.0001), () => {
+        const halfSpread = material.w.mul(0.5).toVar()
+        through.assign(vec3(sample(exit(ior.sub(halfSpread))).r, sample(gUv).g, sample(exit(ior.add(halfSpread))).b))
+      }).Else(() => {
+        through.assign(sample(gUv))
+      })
       const omz = float(1).sub(normal.z).toVar()
       const omz2 = omz.mul(omz).toVar()
       fresnel.assign(f0.add(float(1).sub(f0).mul(omz2.mul(omz2).mul(omz))))
