@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
 import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { defineParam, jetPortReach, jetPortGlow, jetPortTravel } from '../../../shared/params'
+import { defineParam, jetRepulsors, jetPortReach, jetPortGlow, jetPortTravel, jetPortIntensity } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { loft } from './shapes'
@@ -171,6 +171,13 @@ export interface ThrusterLook {
    * second; a steady rate, so changing how hard a port pushes never jumps its phase.
    */
   portPulse?: number
+  /**
+   * How much a port is a jet of exhaust and not a field (issue 367): 0 or absent, the port cone
+   * keeps its modelled outline (the hovercraft's maglev fields widen toward the ground); 1, it
+   * narrows to a point like a rear cone, its bands pinch it as shock diamonds do, and its push
+   * pulse is a faint shimmer.
+   */
+  portJet?: number
   /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
   dayContrast?: number
   /**
@@ -183,8 +190,24 @@ export interface ThrusterLook {
    */
   rearGlow?: number
 }
-/** The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry. */
-const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 2, portSpeed: 0, portSolid: 0, portSharp: 16, portFade: 2.6, portPulse: 2.2 }
+/**
+ * The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry.
+ * Its belly ports as shipped to production, while jet.repulsors is 0: two hollow rings each.
+ */
+const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 2, portSpeed: 0, portSolid: 0, portSharp: 16, portFade: 2.6, portPulse: 2.2, portJet: 0 }
+/**
+ * The jet's belly ports while its hover thrusters are on (jet.repulsors above 0): physical lift
+ * thrusters, not maglev (the owner, 6 December 2026, issue 367: "they should look like actual
+ * physical thrusters and not maglev"). A filled flame of the rear cones' family, white hot at
+ * the nozzle, narrowing to a point, with standing shock diamonds as soft as the rear cones'.
+ * The hovercraft keeps its hollow maglev rings (GameHover.ts, HOVER_PORT_LOOK).
+ */
+const JET_VTOL_PORTS = { portRings: 2.5, portSpeed: 0, portSolid: 1, portSharp: 6, portFade: 1.5, portPulse: 2.2, portJet: 1 }
+const JET_PORTS_SHIPPED = { portRings: JET_LOOK.portRings, portSpeed: JET_LOOK.portSpeed, portSolid: JET_LOOK.portSolid, portSharp: JET_LOOK.portSharp, portFade: JET_LOOK.portFade, portPulse: JET_LOOK.portPulse, portJet: JET_LOOK.portJet }
+/** The port-jet uniform, by name (and its key in a plume mesh's userData): the bands' travel, then ThrusterLook.portJet. */
+export const PORT_JET_UNIFORM = 'thrusterPortJet'
+/** How much wider a loaded port's jet is than throttle alone makes it; it stays inside its nozzle. */
+const PORT_LOAD_WIDTH = .15
 /**
  * One material for every jet's plume: a shockwave cone. A bright core, purple with violet-white
  * shock diamonds that pinch it down its length, white hot at the nozzle, inside a soft violet
@@ -260,8 +283,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const sideHot: N = vec3(side.lessThan(-.5).select(1, 0), abs(side).lessThan(.5).select(1, 0), side.greaterThan(.5).select(1, 0))
   const sub: N = mix(dot(subRear.xyz, sideHot), dot(subPort, portHot), port)
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
-  const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(rear)
-  const phase: N = uniform(0).onObjectUpdate(({ object }) => object?.userData.repulsorPhase ?? 0)
+  // Per object: the port bands' travel (0..1 of a band), and how much a port is a jet of exhaust
+  // (ThrusterLook.portJet): a jet's bands pinch it, as the rear cones' diamonds do.
+  const portFlow: N = uniform(new THREE.Vector2()).setName(PORT_JET_UNIFORM).onObjectUpdate(({ object }) => object?.userData[PORT_JET_UNIFORM] as THREE.Vector2 | undefined)
+  const phase: N = portFlow.x, jetPort: N = portFlow.y.mul(port)
+  const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(rear.add(jetPort))
   const drift: N = time.mul(look3.y).add(phase).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
   // Colours from the hue, in the shader so the hue is a uniform: HSL to RGB.
   const hsl = (dh: number, sat: number, light: number): N => {
@@ -350,7 +376,9 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     })
     return out
   })()
-  const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
+  // A port that is a jet narrows to a point: full width at the nozzle, two thirds half way down.
+  const taper: N = mix(float(1), float(1).sub(along).mul(along.mul(.6).add(1)), jetPort)
+  const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH))).mul(taper)
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
   // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0).
   const bend: N = Fn(() => {
@@ -385,7 +413,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const pushFactor = float(1).add(push.min(0)).max(0).toVar()
         const pPos = push.max(0).toVar()
         If(pPos.greaterThan(0.001), () => {
-          const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
+          const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(float(.35).sub(jetPort.mul(.25))).add(1)
           pushFactor.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
         })
         const power: N = strength.mul(brightness).mul(flicker).mul(pushFactor).toVar()
@@ -568,6 +596,8 @@ export class JetPlume implements ThrusterOutletSource {
   private readonly push = new THREE.Vector4()
   /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
   private readonly bob = new THREE.Vector4()
+  /** The port bands' travel, 0..1 of a band, and how much a port is a jet of exhaust (ThrusterLook.portJet). */
+  private readonly portJet = new THREE.Vector2()
   /** The rear-view glow (ThrusterLook.rearGlow), then one over the first rear nozzle's radius across and up. */
   private readonly rearView = new THREE.Vector4()
   /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
@@ -606,6 +636,7 @@ export class JetPlume implements ThrusterOutletSource {
       plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
       thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterRear: this.rearView, thrusterPush: this.push,
       thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
+      [PORT_JET_UNIFORM]: this.portJet,
     })
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 24)
     const first = fittings.nozzles[0]
@@ -623,6 +654,8 @@ export class JetPlume implements ThrusterOutletSource {
       look.length = jetPlumeLength.value
       look.brightness = jetPlumeBrightness.value
       look.heat = jetPlumeHeat.value
+      // Lift thrusters while the hover thrusters are on; the shipped ports while they are off.
+      Object.assign(look, jetRepulsors.value > 0 ? JET_VTOL_PORTS : JET_PORTS_SHIPPED)
     }
     let hue = ((look.hue % 360) + 360) % 360 / 360, saturation = 1
     if (this.accented && thrusterAccent.value) {
@@ -636,6 +669,7 @@ export class JetPlume implements ThrusterOutletSource {
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
     this.rearView.x = Math.max(0, look.rearGlow ?? 0)
+    this.portJet.y = Math.min(1, Math.max(0, look.portJet ?? 0))
     this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, thrusterOpacity.value)
   }
 
@@ -676,26 +710,22 @@ export class JetPlume implements ThrusterOutletSource {
     const tgt = this.targetScratch
     if (hover) {
       const off = grounded && t <= .01 && repulsorLoad === 0
-      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length + repulsorLoad * jetPortReach.value; tgt[3] = off ? 0 : strength + repulsorLoad * jetPortGlow.value; tgt[4] = idle; tgt[5] = width + Math.min(1, repulsorLoad) * .55
+      // The lift thrusters' light as a whole (jet.portIntensity); the shipped ports take throttle's own.
+      const intensity = this.portJet.y > 0 ? jetPortIntensity.value : 1
+      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length + repulsorLoad * jetPortReach.value; tgt[3] = off ? 0 : (strength + repulsorLoad * jetPortGlow.value) * intensity; tgt[4] = idle; tgt[5] = width + Math.min(1, repulsorLoad) * PORT_LOAD_WIDTH
     } else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
     const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
     this.easedOnce = true
     const step = Math.max(0, Math.min(dt ?? 0, .1))
-    if (repulsorLoad > 0) {
-      const fullness = Math.min(1, repulsorLoad)
-      this.ports.z += .18 * fullness
-      this.ports.w /= 1 + 2 * fullness
-      this.portFade.x /= 1 + 1.5 * fullness
-    }
-    const phase = this.mesh.userData.repulsorPhase ?? 0
-    this.mesh.userData.repulsorPhase = hover && repulsorLoad > 0 ? (phase + step * repulsorLoad * jetPortTravel.value) % 1 : 0
+    // A lift thruster's shock diamonds stand still unless jet.portTravel sets them drifting under load.
+    this.portJet.x = hover && repulsorLoad > 0 ? (this.portJet.x + step * repulsorLoad * jetPortTravel.value) % 1 : 0
     const v = this.easedScratch
     for (let i = 0; i < 6; i++) {
       const lightingPort = repulsorLoad > 0 && (i === 2 || i === 3) && tgt[i] > this.eased[i].x
       v[i] = criticalEase(this.eased[i], tgt[i], lightingPort ? time * .2 : time, step)
     }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
-    this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1.55, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
+    this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1 + PORT_LOAD_WIDTH, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
   }
 
   private sampleWaterPoint(water: PlumeWater | undefined, m: THREE.Matrix4, step: number, x: number, y: number, z: number, i: number): number {

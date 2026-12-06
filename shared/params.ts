@@ -207,12 +207,21 @@ export const worldNameSeed = defineParam({
   default: 0, min: -999999, max: 999999999, step: 1,
 })
 
-export const jetRepulsors = defineParam<number>({ id: 'jet.repulsors', label: 'Hover repulsor presence', group: 'Jet', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 2, step: .05 })
-export const jetCatchDuration = defineParam<number>({ id: 'jet.catchDuration', label: 'Repulsor engagement (s)', group: 'Jet', scope: 'world', default: .45, min: .05, max: 1, step: .05 })
+export const jetRepulsors = defineParam<number>({ id: 'jet.repulsors', label: 'Hover thruster presence', group: 'Jet', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 2, step: .05 })
+export const jetCatchDuration = defineParam<number>({ id: 'jet.catchDuration', label: 'Hover thruster engagement (s)', group: 'Jet', scope: 'world', default: .45, min: .05, max: 1, step: .05 })
 
-export const jetPortReach = defineParam<number>({ id: 'jet.portReach', label: 'Repulsor reach under load', group: 'Jet', scope: 'client', default: 3.5, min: 0, max: 7, step: .05 })
-export const jetPortGlow = defineParam<number>({ id: 'jet.portGlow', label: 'Repulsor brightness under load', group: 'Jet', scope: 'client', default: 1.5, min: 0, max: 4, step: .05 })
-export const jetPortTravel = defineParam<number>({ id: 'jet.portTravel', label: 'Repulsor rings per second under load', group: 'Jet', scope: 'client', default: 2, min: 0, max: 6, step: .1 })
+/**
+ * The jet's belly lift thrusters, drawn while jet.repulsors is above 0: physical exhaust jets,
+ * not maglev rings, and about half as intense as the rings of v26.12.607 (the owner, 6 December
+ * 2026, issue 367: "make them about twice as subtle ... they should look like actual physical
+ * thrusters and not maglev"). How much further a jet reaches and how much brighter it burns
+ * under load; how fast its shock diamonds drift under load (0, the default, stands them still);
+ * and the light of the whole jet, at rest and under load alike.
+ */
+export const jetPortReach = defineParam<number>({ id: 'jet.portReach', label: 'Hover thruster reach under load', group: 'Jet', scope: 'client', default: 1.75, min: 0, max: 7, step: .05 })
+export const jetPortGlow = defineParam<number>({ id: 'jet.portGlow', label: 'Hover thruster brightness under load', group: 'Jet', scope: 'client', default: .75, min: 0, max: 4, step: .05 })
+export const jetPortTravel = defineParam<number>({ id: 'jet.portTravel', label: 'Hover thruster shock drift under load (per s)', group: 'Jet', scope: 'client', default: 0, min: 0, max: 6, step: .1 })
+export const jetPortIntensity = defineParam<number>({ id: 'jet.portIntensity', label: 'Hover thruster intensity', group: 'Jet', scope: 'client', default: .5, min: 0, max: 2, step: .05 })
 
 export const MAX_WORLD_VEHICLES = 12
 export const MAX_WORLD_BOTS = MAX_WORLD_VEHICLES - 1
