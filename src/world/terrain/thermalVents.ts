@@ -83,8 +83,9 @@ export class Chimneys {
       const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
       if ((x-eye.x)**2 + (z-eye.z)**2 > 180**2) continue
       const angle = site.height * 3
+      const cosA = Math.cos(angle), sinA = Math.sin(angle)
       for (const offset of MOUTH_OFFSETS) {
-        const px = x + Math.cos(angle)*offset, pz = z + Math.sin(angle)*offset
+        const px = x + cosA * offset, pz = z + sinA * offset
         const side = offset !== 0
         const radius = side ? 0.5 : 1
         this.pose.position.set(px, side ? sampler.heightAt(px,pz) : site.y, pz)
@@ -96,7 +97,11 @@ export class Chimneys {
     }
     this.mesh.count = Math.max(1,count)
     this.mesh.visible = count > 0
-    if (count) this.mesh.instanceMatrix.needsUpdate = true
+    if (count) {
+      this.mesh.instanceMatrix.clearUpdateRanges()
+      this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
+      this.mesh.instanceMatrix.needsUpdate = true
+    }
   }
   dispose() {
     this.mesh.removeFromParent()

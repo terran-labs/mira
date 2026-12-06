@@ -11,7 +11,6 @@ export const DUCT_FAN = { blades: 7, radius: .095 }
 export const hoverFanIdleRpm = defineParam<number>({ id: 'hover.fanIdleRpm', label: 'Duct fan idle (rpm)', group: 'Hovercraft', scope: 'world', default: 120, min: 0, max: 600, step: 10 })
 export const hoverFanRpm = defineParam<number>({ id: 'hover.fanRpm', label: 'Duct fan at full throttle (rpm)', group: 'Hovercraft', scope: 'world', default: 800, min: 100, max: 3000, step: 10 })
 const RPM = Math.PI * 2 / 60
-const ROT_Y_PI = new T.Matrix4().makeRotationY(Math.PI)
 let sharedGeometry: T.BufferGeometry | undefined
 
 function geometry(): T.BufferGeometry {
@@ -31,21 +30,25 @@ function geometry(): T.BufferGeometry {
 export class DuctFan {
   readonly object: T.InstancedMesh
   private phase = 0
-  private readonly matrix = new T.Matrix4()
 
   constructor(material: T.Material, shared: boolean) {
     this.object = new T.InstancedMesh(shared ? geometry() : geometry().clone(), material, 2)
     this.object.name = 'Duct fans'
     this.object.instanceMatrix.setUsage(T.StreamDrawUsage)
+    // Initialise static identity/mirror elements once; writePose only updates the 4 cos/sin entries per fan.
+    const a = this.object.instanceMatrix.array as Float32Array
+    a.fill(0)
+    a[10] = -1; a[12] = -.205; a[15] = 1
+    a[26] = 1; a[28] = .205; a[31] = 1
     this.writePose()
   }
 
   private writePose(): void {
-    // Rotate the left rotor 180 deg about Y (determinant +1, no face culling flip) so both fans mirror each other cleanly.
-    this.matrix.makeRotationZ(-this.phase).multiply(ROT_Y_PI).setPosition(-.205, 0, 0)
-    this.object.setMatrixAt(0, this.matrix)
-    this.matrix.makeRotationZ(this.phase).setPosition(.205, 0, 0)
-    this.object.setMatrixAt(1, this.matrix)
+    // Left rotor = RotZ(-phase) * RotY(PI) at x=-0.205; right rotor = RotZ(phase) at x=+0.205.
+    const c = Math.cos(this.phase), s = Math.sin(this.phase)
+    const a = this.object.instanceMatrix.array as Float32Array
+    a[0] = -c; a[1] = s; a[4] = s; a[5] = c
+    a[16] = c; a[17] = s; a[20] = -s; a[21] = c
     this.object.instanceMatrix.needsUpdate = true
   }
 

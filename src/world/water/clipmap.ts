@@ -101,17 +101,21 @@ const levelData = (object: THREE.Object3D | undefined | null): LevelData | undef
  * `fadeCell` is the cell size to judge drawable wavelengths by (it doubles across the morph).
  */
 export function clipmapNodes() {
-  const cell = uniform(1).onObjectUpdate(({ object }) => levelData(object)?.cell ?? 1)
-  const invHalf = uniform(1 / 32).onObjectUpdate(({ object }) => levelData(object)?.invHalf ?? (1 / 32))
-  const at = new THREE.Vector2()
-  const centre = uniform(at).onObjectUpdate(({ object }) => at.set(object?.position.x ?? 0, object?.position.z ?? 0))
+  // Pack (cell, invHalf, centre.x, centre.z) into one vec4 uniform to cut 3 per-ring onObjectUpdate callbacks to 1.
+  const packed = new THREE.Vector4(1, 1 / 32, 0, 0)
+  const clip = uniform(packed).onObjectUpdate(({ object }) => {
+    const d = levelData(object)
+    return packed.set(d?.cell ?? 1, d?.invHalf ?? (1 / 32), object?.position.x ?? 0, object?.position.z ?? 0)
+  })
+  const cell = clip.x
+  const invHalf = clip.y
   const g = positionGeometry.xz
   const edge = g.x.abs().max(g.y.abs()).mul(invHalf)
   const morph = smoothstep(0.75, 0.97, edge)
   // Odd indices slide toward the even neighbour below (fract(g/2) is 0.5 for odd, 0 for even).
   const grid = g.sub(fract(g.mul(0.5)).mul(2).mul(morph))
   const local = grid.mul(cell)
-  const world = vec2(centre.x, centre.y).add(local)
+  const world = vec2(clip.z, clip.w).add(local)
   const fadeCell = cell.mul(float(1).add(morph))
   return { cell, local, world, fadeCell, morph }
 }
@@ -130,6 +134,9 @@ export class Clipmap {
   private readonly lastSnapZ: Float64Array
   private readonly lastSnapY: Float64Array
   private lastMinGround: ((cx: number, cz: number, halfExtent: number) => number) | undefined
+  private lastInX = Number.NaN
+  private lastInZ = Number.NaN
+  private lastInY = Number.NaN
   private readonly outerOut = { x: 0, z: 0, half: 0 }
 
   constructor(layout: ClipmapLayout, material: THREE.Material) {
@@ -180,11 +187,14 @@ export class Clipmap {
     y: number,
     minGround?: (cx: number, cz: number, halfExtent: number) => number,
   ): { x: number; z: number; half: number } {
-    const { base, levels, cells } = this.layout
     const groundChanged = minGround !== this.lastMinGround
+    if (!groundChanged && x === this.lastInX && z === this.lastInZ && y === this.lastInY) return this.outerOut
+    this.lastInX = x; this.lastInZ = z; this.lastInY = y
     this.lastMinGround = minGround
+    const { base, levels, cells } = this.layout
     let fx = 0
     let fz = 0
+    let prevMoved = false
     for (let l = 0; l < levels; l++) {
       const cell = base * (1 << l)
       const invCell = 1 / cell
@@ -200,7 +210,7 @@ export class Clipmap {
         this.lastSnapZ[l] = cz
         this.lastSnapY[l] = y
       }
-      if (l > 0) {
+      if (l > 0 && (moved || prevMoved)) {
         // Where the finer level sits inside this one, in this level's cells.
         const ox = Math.round((fx - cx) * invCell)
         const oz = Math.round((fz - cz) * invCell)
@@ -214,6 +224,7 @@ export class Clipmap {
       }
       fx = cx
       fz = cz
+      prevMoved = moved
     }
     this.outerOut.x = fx
     this.outerOut.z = fz

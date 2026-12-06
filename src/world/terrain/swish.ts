@@ -149,13 +149,15 @@ export class SwishField {
         // During the HOLD window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
         if (v < 1 || prev < 1) {
           const w = v < 1 ? v : 1
-          d[o] = (128.5 + 127 * this.dirX[i] * w) | 0
-          d[o + 1] = (128.5 + 127 * this.dirZ[i] * w) | 0
+          const nx = (128.5 + 127 * this.dirX[i] * w) | 0
+          const nz = (128.5 + 127 * this.dirZ[i] * w) | 0
+          if (d[o] !== nx) { d[o] = nx; changed = true }
+          if (d[o + 1] !== nz) { d[o + 1] = nz; changed = true }
         }
-        d[o + 2] = ((v < top ? v : top) * invTop255 + 0.5) | 0
+        const nb = ((v < top ? v : top) * invTop255 + 0.5) | 0
+        if (d[o + 2] !== nb) { d[o + 2] = nb; changed = true }
         if (v <= 0) this.removeActive(i)
       }
-      changed = true
     }
     for (let i = 0; i < count; i++) if (prints[i].w > 0 && this.stamp(prints[i], top, dt)) changed = true
     this.top = top

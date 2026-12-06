@@ -362,6 +362,7 @@ export class Hovercraft extends Vehicle {
     const invNegDy = -1 / d.y
     const f0=this.groundGap(p,d,0)
     let gap:number
+    let gapResidual=f0
     if(f0<=0)gap=0
     else if(d.y<-.5&&f0>3*range)gap=Infinity
     else{
@@ -371,10 +372,12 @@ export class Hovercraft extends Vehicle {
         s0=s1;g0=f1;s1=s2;f1=this.groundGap(p,d,s1)
       }
       gap=s1
+      gapResidual=f1
     }
     if(gap<range){
       // The ground's normal where the pad looks, from its slope over a quarter metre.
-      const x=p.x+d.x*gap,z=p.z+d.z*gap,h=t.heightAt(x,z),e=.25
+      // Reuse the exact height already evaluated at `gap` via groundGap = (p.y + d.y * gap) - heightAt(x, z).
+      const x=p.x+d.x*gap,z=p.z+d.z*gap,h=p.y+d.y*gap-gapResidual,e=.25
       n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
     }
     const hit=this.structureHit(p.x,p.y,p.z,d,range)
