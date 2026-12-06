@@ -1571,6 +1571,12 @@ export class Room {
     const value = this.storeParam(id, raw)
     if (value === null) return
     if (value !== previous && (TERRAIN_PARAM_IDS.has(id) || ['world.lavaAltitude', 'world.seaKind', 'world.gravity'].includes(id))) this.cancelRace('World changed')
+    // A new terrain seed or shape moves the summit: drop any cached hill zone so re-entering
+    // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
+    if (value !== previous && TERRAIN_PARAM_IDS.has(id) && this.koth.zone !== null) {
+      this.koth.zone = null
+      if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
+    }
     // Everyone, including the sender, gets the stored value: if the server clamped it, the
     // sender's slider snaps to what the room actually uses.
     this.broadcast({ type: 'param', id, value, from: player.info.id })

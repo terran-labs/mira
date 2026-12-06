@@ -2145,6 +2145,7 @@ export class NetClient implements System {
     this.seat.rescue.release()
     // The summit moved with the world: recompute the hill now, and the host resends it.
     this.zoneTimer = 0
+    this.localZoneKey = ''
     const entered = this.enteredWorld()
     // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)

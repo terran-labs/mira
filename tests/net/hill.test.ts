@@ -94,3 +94,28 @@ describe('StuckTimer', () => {
     expect(t.step(2, false, 3)).toBe(null)
   })
 })
+
+import { type Peer, Room } from '../../server/room'
+import { MODE_KOTH, MODE_TAG, PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+
+describe('Room koth.zone invalidation on terrain changes', () => {
+  it('clears a cached hill zone when world.seed changes so re-entering KotH never serves the old world zone', () => {
+    const room = new Room('hill-seed-clear', { now: () => 1000 })
+    const sent: ServerMessage[] = []
+    const peer: Peer = {
+      send: (d) => { if (typeof d === 'string') sent.push(JSON.parse(d)) },
+      close: () => {},
+    }
+    room.connect(peer)
+    room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Alice', params: {} }))
+    room.receive(peer, JSON.stringify({ type: 'param', id: 'game.mode', value: MODE_KOTH }))
+    const oldZone = { x: 2.11, z: -457.26, inner: 0, outer: 14, yMin: 258.2, yMax: 298.2 }
+    room.receive(peer, JSON.stringify({ type: 'zone', zone: oldZone }))
+    room.receive(peer, JSON.stringify({ type: 'param', id: 'game.mode', value: MODE_TAG }))
+    room.receive(peer, JSON.stringify({ type: 'param', id: 'world.seed', value: 4242 }))
+    room.receive(peer, JSON.stringify({ type: 'param', id: 'game.mode', value: MODE_KOTH }))
+    const lastGame = [...sent].reverse().find((m): m is Extract<ServerMessage, { type: 'game' }> => m.type === 'game')
+    expect(lastGame?.game.mode).toBe(MODE_KOTH)
+    expect(lastGame?.game.koth.zone).toBeNull()
+  })
+})
