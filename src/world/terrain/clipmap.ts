@@ -93,23 +93,24 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const i0 = ((i % n) + n) % n, i1 = i0 + 1 < n ? i0 + 1 : 0
       const j0 = ((j % n) + n) % n, j1 = j0 + 1 < n ? j0 + 1 : 0
       const row0 = j0 * n, row1 = j1 * n
-      const w00 = atlas[4 * (row0 + i0) + 3]
-      const w10 = atlas[4 * (row0 + i1) + 3]
-      const w01 = atlas[4 * (row1 + i0) + 3]
-      const w11 = atlas[4 * (row1 + i1) + 3]
+      const w10 = atlas[4 * (row0 + i1) + 3] | 0
+      const w01 = atlas[4 * (row1 + i0) + 3] | 0
       const lowTri = u + v <= 1
-      const mask = (flag: number) => lowTri
-        ? (Math.floor(w00 / flag) % 2) * (1 - u - v) + (Math.floor(w10 / flag) % 2) * u + (Math.floor(w01 / flag) % 2) * v
-        : (Math.floor(w11 / flag) % 2) * (u + v - 1) + (Math.floor(w01 / flag) % 2) * (1 - u) + (Math.floor(w10 / flag) % 2) * (1 - v)
+      const wCorner = lowTri ? (atlas[4 * (row0 + i0) + 3] | 0) : (atlas[4 * (row1 + i1) + 3] | 0)
       const base = y
-      if (mask(SMOOTH_FLAG) > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
+      const sm = lowTri
+        ? ((wCorner & SMOOTH_FLAG) ? 1 - u - v : 0) + ((w10 & SMOOTH_FLAG) ? u : 0) + ((w01 & SMOOTH_FLAG) ? v : 0)
+        : ((wCorner & SMOOTH_FLAG) ? u + v - 1 : 0) + ((w01 & SMOOTH_FLAG) ? 1 - u : 0) + ((w10 & SMOOTH_FLAG) ? 1 - v : 0)
+      if (sm > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
       if (s === field.finest.value && field.microGain.value > 0) {
         const distance = Math.max(Math.abs(out.x - eye.x), Math.abs(out.z - eye.y)) / s
         const range = 1 - T.MathUtils.smoothstep(distance, MICRO_FADE_START, MORPH_START)
         const shore = T.MathUtils.smoothstep(base - field.sea.value, 1, 4)
         const gain = MICRO_HEIGHT * field.microGain.value * range * shore
         if (gain > 1e-6) {
-          const m = mask(MICRO_FLAG)
+          const m = lowTri
+            ? ((wCorner & MICRO_FLAG) ? 1 - u - v : 0) + ((w10 & MICRO_FLAG) ? u : 0) + ((w01 & MICRO_FLAG) ? v : 0)
+            : ((wCorner & MICRO_FLAG) ? u + v - 1 : 0) + ((w01 & MICRO_FLAG) ? 1 - u : 0) + ((w10 & MICRO_FLAG) ? 1 - v : 0)
           if (m > 0) {
             const k = field.profile.value
             const bend = Math.sin(out.x * k.z + out.z * k.w)
