@@ -47,7 +47,13 @@ export class HillMarker implements System {
   private readonly cam = new THREE.Vector3()
   private time = 0
   private zone: HillZone | null = null
-  private zoneKey = ''
+  private lastZoneX = NaN
+  private lastZoneZ = NaN
+  private lastZoneInner = NaN
+  private lastZoneOuter = NaN
+  private lastZoneYMin = NaN
+  private lastZoneYMax = NaN
+  private readonly postMatScratch = new THREE.Matrix4()
   /** Whole-tile displacement of the drawn zone, x and z; see setImage. */
   private readonly image = new THREE.Vector2()
 
@@ -86,9 +92,14 @@ export class HillMarker implements System {
     this.group.visible = Boolean(zone)
     this.posts.visible = Boolean(zone)
     if (!zone) return
-    const key = JSON.stringify(zone)
-    if (key === this.zoneKey) return
-    this.zoneKey = key
+    if (
+      zone.x === this.lastZoneX && zone.z === this.lastZoneZ &&
+      zone.inner === this.lastZoneInner && zone.outer === this.lastZoneOuter &&
+      zone.yMin === this.lastZoneYMin && zone.yMax === this.lastZoneYMax
+    ) return
+    this.lastZoneX = zone.x; this.lastZoneZ = zone.z
+    this.lastZoneInner = zone.inner; this.lastZoneOuter = zone.outer
+    this.lastZoneYMin = zone.yMin; this.lastZoneYMax = zone.yMax
     this.group.position.set(zone.x + this.image.x, zone.yMin, zone.z + this.image.y)
     const [inner, outer] = this.walls
     // A disc zone has no inner wall.
@@ -154,13 +165,17 @@ export class HillMarker implements System {
   }
 
   private placePosts(zone: HillZone): void {
-    const m = new THREE.Matrix4()
+    const m = this.postMatScratch
     let n = 0
-    const rings = zone.inner > 1 ? [zone.inner, zone.outer] : [zone.outer]
-    for (const r of rings) {
-      const count = Math.min(Math.floor(MAX_POSTS / rings.length), Math.max(8, Math.round((2 * Math.PI * r) / POST_SPACING)))
+    const hasInner = zone.inner > 1
+    const ringCount = hasInner ? 2 : 1
+    const cap = Math.floor(MAX_POSTS / ringCount)
+    for (let ri = 0; ri < ringCount; ri++) {
+      const r = hasInner && ri === 0 ? zone.inner : zone.outer
+      const count = Math.min(cap, Math.max(8, Math.round((2 * Math.PI * r) / POST_SPACING)))
+      const step = (Math.PI * 2) / count
       for (let i = 0; i < count; i++) {
-        const a = (i / count) * Math.PI * 2
+        const a = i * step
         const x = zone.x + Math.cos(a) * r
         const z = zone.z + Math.sin(a) * r
         m.makeTranslation(x, this.ground.heightAt(x, z) - 0.5, z)

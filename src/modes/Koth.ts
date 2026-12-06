@@ -32,10 +32,9 @@ type LiquidTerrain = Pick<Terrain, 'liquidHeightAt'> & {
  * water, only lava does (water never sticks); where it cannot, any liquid does.
  */
 export function inStickyLiquid(terrain: LiquidTerrain, p: { x: number; y: number; z: number }): boolean {
+  if (terrain.liquidKindAt && terrain.liquidKindAt(p.x, p.z) !== 'lava') return false
   const surface = terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
-  if (!Number.isFinite(surface) || p.y >= surface + LAVA_MARGIN) return false
-  if (!terrain.liquidKindAt) return true
-  return terrain.liquidKindAt(p.x, p.z) === 'lava'
+  return Number.isFinite(surface) && p.y < surface + LAVA_MARGIN
 }
 
 /**
