@@ -201,15 +201,19 @@ export function magmaGeyserForce(
   const ceiling = geyser.lakeSurface + Math.max(14, geyser.height * 0.65)
   if (y < geyser.lakeFloor - 4 || y > ceiling) return false
 
-  const wx = nearestImage(x, geyser.x, data.size)
-  const wz = nearestImage(z, geyser.z, data.size)
+  const size = data.size
+  const halfSize = size * 0.5
+  const dgx = x - geyser.x, dgz = z - geyser.z
+  const wx = dgx <= halfSize && dgx >= -halfSize ? x : nearestImage(x, geyser.x, size)
+  const wz = dgz <= halfSize && dgz >= -halfSize ? z : nearestImage(z, geyser.z, size)
   const dx = wx - geyser.x
   const dz = wz - geyser.z
   const distFromVentSq = dx * dx + dz * dz
 
   const lake = data.lava.lake!
-  const wLx = nearestImage(x, lake.x, data.size)
-  const wLz = nearestImage(z, lake.z, data.size)
+  const dlox = x - lake.x, dloz = z - lake.z
+  const wLx = dlox <= halfSize && dlox >= -halfSize ? x : nearestImage(x, lake.x, size)
+  const wLz = dloz <= halfSize && dloz >= -halfSize ? z : nearestImage(z, lake.z, size)
   const dlx = wLx - lake.x
   const dlz = wLz - lake.z
   const distFromLakeSq = dlx * dlx + dlz * dlz
@@ -237,8 +241,9 @@ export function magmaGeyserForce(
 
   const scatter = 6 * geyser.intensity * strength * altitudeFade * radial
   if (distFromVent > 0.25) {
-    out.x += (dx / distFromVent) * scatter
-    out.z += (dz / distFromVent) * scatter
+    const invDist = 1 / distFromVent
+    out.x += dx * invDist * scatter
+    out.z += dz * invDist * scatter
   } else {
     out.x += scatter * 0.7
     out.z += scatter * 0.5

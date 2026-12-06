@@ -70,16 +70,16 @@ export class BubbleField {
     this.particles.push(b)
   }
   step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number){
-    if(!enabled){this.clear();return}
+    if(!enabled){if(this.particles.length)this.clear();return}
     let surface:number
     if(knownSurface!==undefined){
-      if(!Number.isFinite(knownSurface)){this.clear();return}
+      if(!Number.isFinite(knownSurface)){if(this.particles.length)this.clear();return}
       surface=knownSurface
     }else{
-      if(water.liquidKindAt?.(eye.x,eye.z)!=='water'){this.clear();return}
+      if(water.liquidKindAt?.(eye.x,eye.z)!=='water'){if(this.particles.length)this.clear();return}
       surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
     }
-    if(!split&&!(eye.y<surface)){this.clear();return}
+    if(!split&&!(eye.y<surface)){if(this.particles.length)this.clear();return}
     const ldx=eye.x-this.last.x,ldy=eye.y-this.last.y,ldz=eye.z-this.last.z
     if(ldx*ldx+ldy*ldy+ldz*ldz>400)this.clear()
     this.last.x=eye.x;this.last.y=eye.y;this.last.z=eye.z
@@ -223,14 +223,16 @@ export class UnderwaterBubbles {
     if (!count) return
     this.ventCarry-=count
     this.ventPulse=(this.ventPulse+1)%4
-    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size
+    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5
     const sites=this.terrain.thermalVentSites?.()
     if(!sites||sites.length===0)return
     const capacity=bubbleCapacity(graphicsLevel.value)
     const offset=this.ventPulse===1 ? -1.5 : this.ventPulse===3 ? 1.8 : 0
     for(let i=0;i<sites.length;i++) {
       const site=sites[i]
-      const x=nearestImage(site.x,eye.x,size),z=nearestImage(site.z,eye.z,size)
+      const dsx=site.x-eye.x,dsz=site.z-eye.z
+      const x=dsx<=halfSize&&dsx>=-halfSize?site.x:nearestImage(site.x,eye.x,size)
+      const z=dsz<=halfSize&&dsz>=-halfSize?site.z:nearestImage(site.z,eye.z,size)
       const dx=eye.x-x,dz=eye.z-z,dy=eye.y-site.y-site.height
       if(dx*dx+dz*dz+dy*dy>3025) continue
       let px=x,pz=z,y=site.y+site.height
@@ -261,9 +263,11 @@ export class UnderwaterBubbles {
   private jetCarry=0
   private jetSeed=977
   update(dt:number,enabled=true,split=false,knownSurface?:number){
+    const g=this.mesh.geometry
+    if(!enabled&&this.field.particles.length===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
     const capacity=bubbleCapacity(graphicsLevel.value)
     this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split,knownSurface)
-    const g=this.mesh.geometry,pos=this.posAttr,look=this.lookAttr
+    const pos=this.posAttr,look=this.lookAttr
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
     g.instanceCount=n
