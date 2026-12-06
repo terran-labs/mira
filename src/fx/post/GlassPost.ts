@@ -67,11 +67,10 @@ export class GlassPost {
       this.driving = false
       return
     }
-    const now = performance.now()
     if (!this.driving) {
       presentLiquid('lobby', false)
       this.driving = true
-      this.enteredAt = now
+      this.enteredAt = performance.now()
       this.lastReason = 'drive started'
       this.changedAt = 0
     }
@@ -121,6 +120,7 @@ export class GlassPost {
   private readonly material = uniform(new THREE.Vector4())
   private readonly sourcePerPoint = uniform(1)
   private readonly blurMipLevel = uniform(0)
+  private lastPerPoint = NaN
   private readonly buffer = new THREE.Vector2()
   private renderer?: THREE.WebGPURenderer
 
@@ -249,8 +249,11 @@ export class GlassPost {
     controls.update()
     const view = controls.viewport.value
     const perPoint = srcW / Math.max(1, view.x)
-    this.sourcePerPoint.value = perPoint
-    this.blurMipLevel.value = Math.log2(Math.max(2 * perPoint, 1))
+    if (perPoint !== this.lastPerPoint) {
+      this.lastPerPoint = perPoint
+      this.sourcePerPoint.value = perPoint
+      this.blurMipLevel.value = Math.log2(Math.max(2 * perPoint, 1))
+    }
     graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
     if (covered) {
       graph.resting?.render()

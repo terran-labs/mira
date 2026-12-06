@@ -158,9 +158,12 @@ const _twilightInterp: RGB = [1, 1, 1]
 
 export function twilightGrade(sunSine: number, strength: number, planet: RGB | null, out: RGB = [1, 1, 1]): RGB {
   const ramp = TWILIGHT_RAMP
+  if (sunSine >= ramp[ramp.length - 1][0]) {
+    out[0] = 1; out[1] = 1; out[2] = 1
+    return out
+  }
   let c: RGB
   if (sunSine <= ramp[0][0]) c = ramp[0][1]
-  else if (sunSine >= ramp[ramp.length - 1][0]) c = ramp[ramp.length - 1][1]
   else {
     let i = 1
     while (ramp[i][0] < sunSine) i++
@@ -219,7 +222,7 @@ export const LOW_SUN_LEVEL = 0.3
  */
 export function layerSunlight(sun: Vec3, lift: number, p: SkyParams, strength: number, planet: RGB | null, out: RGB = [0, 0, 0]): RGB {
   const y = Math.max(-1, Math.min(1, sun[1] + lift))
-  const flat = Math.hypot(sun[0], sun[2]), keep = Math.sqrt(Math.max(0, 1 - y * y))
+  const flat = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2]), keep = Math.sqrt(Math.max(0, 1 - y * y))
   _lifted[0] = flat > 1e-6 ? sun[0] / flat * keep : keep
   _lifted[1] = y
   _lifted[2] = flat > 1e-6 ? sun[2] / flat * keep : 0

@@ -203,21 +203,31 @@ export function burstReach(sunY: number, lengthRad: number): number {
  * phase on the world seed, so every player in a room sees the same burst; pass the previous
  * time to hold it still (reduced motion).
  */
+let lastBurstReach = NaN
+let lastBurstNegInv = -1 / 0.6
+let lastBurstCos = -1
+
 export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, nowSeconds: number, contrast: number, reach: number): void {
   ;(b.sun.value as Vector3).copy(sun)
+  b.contrast.value = contrast
+  b.reach.value = reach
+  if (reach !== lastBurstReach) {
+    lastBurstReach = reach
+    lastBurstNegInv = -1 / Math.max(1e-5, reach)
+    // exp(-6.91) < 0.001: skip acos() and exp() for any ray beyond 6.91 * reach from the sun.
+    lastBurstCos = reach > 1e-5 ? Math.cos(Math.min(Math.PI, 6.91 * reach)) : 1
+  }
+  b.negInvReach.value = lastBurstNegInv
+  b.cosCutoff.value = lastBurstCos
+  b.phase.value = ((Math.abs(seed) * 0.6180339887) % 1) * 50
+  b.time.value = nowSeconds % 86400
+  if (contrast <= 0.001) return
   // Rotate the horizontal frame from zenith onto the sun. The singularity is
   // below the horizon, where the burst is invisible.
   const across = b.across.value as Vector3
   const k = 1 / Math.max(1e-8, 1 + sun.y)
   across.set(1 - sun.x * sun.x * k, -sun.x, -sun.x * sun.z * k).normalize()
   ;(b.up.value as Vector3).crossVectors(sun, across).normalize()
-  b.phase.value = ((Math.abs(seed) * 0.6180339887) % 1) * 50
-  b.time.value = nowSeconds % 86400
-  b.contrast.value = contrast
-  b.reach.value = reach
-  b.negInvReach.value = -1 / Math.max(1e-5, reach)
-  // exp(-6.91) < 0.001: skip acos() and exp() for any ray beyond 6.91 * reach from the sun.
-  b.cosCutoff.value = reach > 1e-5 ? Math.cos(Math.min(Math.PI, 6.91 * reach)) : 1
 }
 
 function smoothCpu(e0: number, e1: number, x: number): number {

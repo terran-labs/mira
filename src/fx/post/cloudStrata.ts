@@ -242,11 +242,10 @@ export function cloudVolumeStrata(
   const radius: N = float(1).div(invR.max(1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
-  // Lattice corner hash on cell numbers already wrapped to the tile.
-  const hashWrapped = (x: N, y: N, z: N) => {
-    const p = fract(vec3(x, y, z).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
-    p.addAssign(dot(p, p.yzx.add(19.19)))
-    return fract(p.x.add(p.y).mul(p.z))
+  // Lattice corner hash on cell numbers already wrapped to the tile; factor per-axis fract() and XY sums across 8 corners.
+  const cornerHash = (cXY: N, sXY: N, py: N, px19: N, pz: N, pz19: N) => {
+    const d = cXY.add(py.mul(pz19)).add(pz.mul(px19))
+    return fract(sXY.add(d.mul(2)).mul(pz.add(d)))
   }
   /** Value noise that repeats every `period.x` cells along x and `period.y` along z. */
   const noise = Fn(([point, period, invPeriod]: N[]) => {
@@ -261,8 +260,26 @@ export function cloudVolumeStrata(
     const z1Next: N = z0.add(1)
     const z1: N = select(z1Next.greaterThanEqual(per.y), float(0), z1Next)
     const y0 = cell.y, y1 = cell.y.add(1)
-    const low = mix(mix(hashWrapped(x0, y0, z0), hashWrapped(x1, y0, z0), t.x), mix(hashWrapped(x0, y1, z0), hashWrapped(x1, y1, z0), t.x), t.y)
-    const high = mix(mix(hashWrapped(x0, y0, z1), hashWrapped(x1, y0, z1), t.x), mix(hashWrapped(x0, y1, z1), hashWrapped(x1, y1, z1), t.x), t.y)
+    const px0 = fract(x0.mul(0.1031)), px1 = fract(x1.mul(0.1031))
+    const py0 = fract(y0.mul(0.11369)), py1 = fract(y1.mul(0.11369))
+    const pz0 = fract(z0.mul(0.13787)), pz1 = fract(z1.mul(0.13787))
+    const px0_19 = px0.add(19.19), px1_19 = px1.add(19.19)
+    const py0_19 = py0.add(19.19), py1_19 = py1.add(19.19)
+    const pz0_19 = pz0.add(19.19), pz1_19 = pz1.add(19.19)
+    const c00 = px0.mul(py0_19), s00 = px0.add(py0)
+    const c10 = px1.mul(py0_19), s10 = px1.add(py0)
+    const c01 = px0.mul(py1_19), s01 = px0.add(py1)
+    const c11 = px1.mul(py1_19), s11 = px1.add(py1)
+    const low = mix(
+      mix(cornerHash(c00, s00, py0, px0_19, pz0, pz0_19), cornerHash(c10, s10, py0, px1_19, pz0, pz0_19), t.x),
+      mix(cornerHash(c01, s01, py1, px0_19, pz0, pz0_19), cornerHash(c11, s11, py1, px1_19, pz0, pz0_19), t.x),
+      t.y,
+    )
+    const high = mix(
+      mix(cornerHash(c00, s00, py0, px0_19, pz1, pz1_19), cornerHash(c10, s10, py0, px1_19, pz1, pz1_19), t.x),
+      mix(cornerHash(c01, s01, py1, px0_19, pz1, pz1_19), cornerHash(c11, s11, py1, px1_19, pz1, pz1_19), t.x),
+      t.y,
+    )
     return mix(low, high, t.z)
   })
 

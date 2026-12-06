@@ -49,6 +49,8 @@ const _size = new Vector2()
 let _rendererState: unknown
 
 const MIPS = 4
+const DOWN_NAMES = ['Bloom.down1', 'Bloom.down2', 'Bloom.down3'] as const
+const UP_NAMES = ['Bloom.up0', 'Bloom.up1', 'Bloom.up2'] as const
 
 export class FastBloomNode extends Node {
   static get type(): string { return 'FastBloomNode' }
@@ -178,7 +180,7 @@ export class FastBloomNode extends Node {
     for (let i = 0; i < downCount; i++) {
       renderer.setRenderTarget(this._downTargets[i + 1])
       _quadMesh.material = this._separableBlurMaterials[i]
-      _quadMesh.name = `Bloom.down${i + 1}`
+      _quadMesh.name = DOWN_NAMES[i]
       _quadMesh.render(renderer)
     }
 
@@ -186,7 +188,7 @@ export class FastBloomNode extends Node {
     for (let i = downCount - 1; i >= 0; i--) {
       renderer.setRenderTarget(this._upTargets[i])
       _quadMesh.material = this._separableBlurMaterials[downCount + i]
-      _quadMesh.name = `Bloom.up${i}`
+      _quadMesh.name = UP_NAMES[i]
       _quadMesh.render(renderer)
     }
 
