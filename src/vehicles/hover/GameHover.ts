@@ -113,6 +113,8 @@ export class GameHover {
   private warmingSub = false
   private warmingSubOnly = false
   private subFold = 0
+  private lastSubFold = -1
+  private lastSubPitch = Number.NaN
   private airDrive = 1
 
   /** Shared exhaust geometry for this hovercraft design: rear plume plus four pad fields. */
@@ -186,8 +188,13 @@ export class GameHover {
     const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
     this.airDrive = 1 - stage(fold, .06, .42)
-    this.subLevels[0].setSubPose(fold, pitch)
-    this.subLevels[1].setSubPose(fold, pitch)
+    // Skip redundant Torpedo fitting poses and emissive writes while retracted or unchanged.
+    if (fold !== this.lastSubFold || (fold > 0 && pitch !== this.lastSubPitch)) {
+      this.lastSubFold = fold
+      this.lastSubPitch = pitch
+      this.subLevels[0].setSubPose(fold, pitch)
+      this.subLevels[1].setSubPose(fold, pitch)
+    }
     if (switched) this.showLevel()
   }
 
@@ -202,6 +209,7 @@ export class GameHover {
     finally {
       this.warmingSub = false
       this.warmingSubOnly = false
+      this.lastSubFold = -1
       this.showLevel()
     }
   }

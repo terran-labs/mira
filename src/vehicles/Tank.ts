@@ -163,10 +163,16 @@ export class Tank extends Vehicle {
     }
     // Scratch vectors throughout: this runs for every tank every step and creates nothing.
     const q=Q.copy(this.stepPreReady ? this.stepRot : this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
-    const inv=INV.set(-qx,-qy,-qz,qw),position=POSITION.copy(this.stepPreReady ? this.stepPos : this.body.translation())
-    const up=UP.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
-    const right=RIGHT.set(1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy))
-    const down=DOWN.set(-up.x,-up.y,-up.z)
+    // Precompute the 3x3 rotation matrix once to replace 18 applyQuaternion calls across the 6 pods.
+    const x2=qx+qx,y2=qy+qy,z2=qz+qz
+    const xx=qx*x2,xy=qx*y2,xz=qx*z2,yy=qy*y2,yz=qy*z2,zz=qz*z2,qwx=qw*x2,qwy=qw*y2,qwz=qw*z2
+    const r00=1-(yy+zz),r10=xy+qwz,r20=xz-qwy
+    const r01=xy-qwz,r11=1-(xx+zz),r21=yz+qwx
+    const r02=xz+qwy,r12=yz-qwx,r22=1-(xx+yy)
+    const position=POSITION.copy(this.stepPreReady ? this.stepPos : this.body.translation())
+    const up=UP.set(r01,r11,r21)
+    const right=RIGHT.set(r00,r10,r20)
+    const down=DOWN.set(-r01,-r11,-r21)
     const velocity=VELOCITY.copy(this.stepPreReady ? this.liquidState.preV : this.body.linvel()),speed=velocity.length()
     const parked=this.input.brakes&&speed<3
     // TankMe.js 7-19: stationary braking differs from the ordinary .01 drag and 2 angular drag.
@@ -180,10 +186,16 @@ export class Tank extends Vehicle {
     const vxF=f(velocity.x),vyF=f(velocity.y),vzF=f(velocity.z)
     const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
     const climbLimit=tankClimb.value,invClimbFade=1/CLIMB_FADE,rad2deg=180/Math.PI
+    const cosClimbLimit=climbLimit>=90?-2:Math.cos(climbLimit*(Math.PI/180))
     this.groundedTracks=0
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
-      const origin=ORIGIN.set((i&1)?2:-2,CAST_Y,((i>>1)-1)*2.5).applyQuaternion(q).add(position)
+      const lx=(i&1)?2:-2,lz=((i>>1)-1)*2.5
+      const origin=ORIGIN.set(
+        position.x+r00*lx+r01*CAST_Y+r02*lz,
+        position.y+r10*lx+r11*CAST_Y+r12*lz,
+        position.z+r20*lx+r21*CAST_Y+r22*lz,
+      )
       const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
       const normal=hit?NORMAL.copy(hit.normal1).normalize():NORMAL.copy(up)
       const touching=!!hit&&normal.dot(up)>=.1
@@ -192,18 +204,25 @@ export class Tank extends Vehicle {
       this.podLift[i]+=(podTarget-this.podLift[i])*Math.min(1,dt*(podTarget<this.podLift[i]?6:25))
       // The pod turns on its arm to lie along the ground: the ground's slope in the hull's frame.
       let rockTarget=0
-      if(touching){const lie=LIE.copy(normal).applyQuaternion(inv);rockTarget=THREE.MathUtils.clamp(Math.atan2(lie.z,lie.y),-ROCK_LIMIT,ROCK_LIMIT)}
+      if(touching){
+        const lieY=r01*normal.x+r11*normal.y+r21*normal.z
+        const lieZ=r02*normal.x+r12*normal.y+r22*normal.z
+        rockTarget=THREE.MathUtils.clamp(Math.atan2(lieZ,lieY),-ROCK_LIMIT,ROCK_LIMIT)
+      }
       this.podRock[i]+=(rockTarget-this.podRock[i])*Math.min(1,dt*12)
       if(!hit||!touching)continue
       this.groundedTracks++
       const point=POINT.copy(hit.witness1)
       const rx=f(f(point.x)-comX),ry=f(f(point.y)-comY),rz=f(f(point.z)-comZ)
-      const pointVelocity=POINT_VELOCITY.set(
-        f(vxF+f(f(wy*rz)-f(wz*ry))),
-        f(vyF+f(f(wz*rx)-f(wx*rz))),
-        f(vzF+f(f(wx*ry)-f(wy*rx))),
-      )
-      const v=LOCAL.copy(pointVelocity).applyQuaternion(inv).clampLength(0,1000)
+      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry)))
+      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz)))
+      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx)))
+      const pointVelocity=POINT_VELOCITY.set(pvX,pvY,pvZ)
+      const v=LOCAL.set(
+        r00*pvX+r10*pvY+r20*pvZ,
+        r01*pvX+r11*pvY+r21*pvZ,
+        r02*pvX+r12*pvY+r22*pvZ,
+      ).clampLength(0,1000)
       // The belt runs with the ground under it, as the original scrolled its tread texture.
       this.podRun[i]-=v.z*dt
       if(!driven)continue
@@ -216,7 +235,7 @@ export class Tank extends Vehicle {
         sumTx+=sry*sfz-srz*sfy;sumTy+=srz*sfx-srx*sfz;sumTz+=srx*sfy-sry*sfx
       }
       if(parked&&!this.input.y)continue
-      const climb=climbLimit>=90?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
+      const climb=normal.y>=cosClimbLimit?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
       const motor=this.motor(i,-v.z,dt)*climb,forward=FORWARD.copy(normal).cross(right).normalize(),side=SIDE.copy(forward).cross(normal).normalize()
       // TankTrack.js 102-109: sideways150, rolling50, lift10, raised application point.
       const force=side.multiplyScalar(-v.x*150).addScaledVector(normal,10).addScaledVector(forward,Math.abs(motor)>.1?motor:v.z*50)
