@@ -593,7 +593,7 @@ export class PostChain {
     // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
     const contactStrength = P.postContact.value * fade * sunUp
-    u.contactActive.value = this.covered || contactStrength > 0.001 ? 1 : 0
+    u.contactActive.value = contactStrength > 0.001 ? 1 : 0
     if (b.sssNode) b.sssNode.shadowIntensity.value = contactStrength
     // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
     // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
@@ -1160,7 +1160,7 @@ export class PostChain {
       let sssWarmed = false
       const origSssUpdate = sssNode.updateBefore.bind(sssNode)
       sssNode.updateBefore = (frame: N) => {
-        if (!this.covered && sssWarmed && sssNode.shadowIntensity.value <= 0.001) return
+        if (sssWarmed && sssNode.shadowIntensity.value <= 0.001) return
         sssWarmed = true
         return origSssUpdate(frame)
       }
