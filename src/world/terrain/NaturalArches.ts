@@ -36,6 +36,9 @@ interface ArchEntry {
   colTileZ: number
   topAngle: number
   topAngleInvR: number
+  span: number
+  horizBase: number
+  shDSq: number
 }
 
 function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.BufferGeometry {
@@ -321,6 +324,8 @@ export class NaturalArches implements System {
         colliders.push({ collider, ox, oy: spec.ly, oz })
       }
 
+      const span = a.halfSpan + a.pierRadius * 2 + 4
+      const shD = 1040 + span
       this.entries.push({
         placement: a,
         mesh,
@@ -329,6 +334,9 @@ export class NaturalArches implements System {
         colTileZ: a.z,
         topAngle: 0,
         topAngleInvR: -1,
+        span,
+        horizBase: 0,
+        shDSq: shD * shD,
       })
     }
     markStaticCurveTree(this.group)
@@ -362,11 +370,13 @@ export class NaturalArches implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
-      const wx = nearestImage(m.x, px, size)
-      const wz = nearestImage(m.z, pz, size)
+      const dmx = m.x - px, dmz = m.z - pz
+      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
+      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -392,35 +402,46 @@ export class NaturalArches implements System {
     this.lastPlaceInvR = hsInvR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
     this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
     const size = this.sampler.data.size
-    for (const entry of this.entries) {
+    const halfSize = size * 0.5
+    const camX = cam.x, camZ = cam.z
+    const hsR = hs.R
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
+    const hsX = hs.x, hsZ = hs.z
+    const drawDist = this.drawDistance
+    const enabled = this.enabled
+    const entries = this.entries
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
       const a = entry.placement
-      const wx = nearestImage(a.x, cam.x, size)
-      const wz = nearestImage(a.z, cam.z, size)
+      const dax = a.x - camX, daz = a.z - camZ
+      const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, camX, size)
+      const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, camZ, size)
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
         entry.mesh.position.set(wx, a.y, wz)
       }
-      const span = a.halfSpan + a.pierRadius * 2 + 4
-      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
-      const maxD = this.drawDistance + span
-      let visible = this.enabled && distSq <= maxD * maxD
+      const span = entry.span
+      const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
+      const maxD = drawDist + span
+      let visible = enabled && distSq <= maxD * maxD
       if (visible && hsInvR > 0) {
         const top = a.y + a.archHeight + a.crownThick + 12
         let maxDist: number
         if (top > 0) {
           if (entry.topAngleInvR !== hsInvR) {
             entry.topAngleInvR = hsInvR
-            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            entry.topAngle = Math.acos(hsR / (hsR + top + 2))
+            entry.horizBase = entry.topAngle * hsR + span + 6
           }
-          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + span + 6
+          maxDist = eyeDist + entry.horizBase
         } else {
-          maxDist = hs.seaHorizonAngle * hs.R + span + 6
+          maxDist = seaDist + span + 6
         }
-        const hdx = wx - hs.x, hdz = wz - hs.z
+        const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.mesh.visible = visible
-      const shD = 1040 + span
-      entry.mesh.castShadow = distSq <= shD * shD
+      entry.mesh.castShadow = distSq <= entry.shDSq
     }
   }
 

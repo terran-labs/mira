@@ -45,6 +45,8 @@ interface ArchEntry {
   colTileZ: number
   topAngle: number
   topAngleInvR: number
+  horizBase: number
+  shDSq: number
 }
 
 function hash(i: number): number {
@@ -536,6 +538,7 @@ export class Monument implements System {
 
       yawQ.setFromAxisAngle(yAxis, yaw)
       const colliders = shape.colliders.map(spec => this.buildCollider(spec, a, sinY, cosY, yawQ, q, this.archEnabled))
+      const shD = 1040 + a.radius + 16
       this.archEntries.push({
         placement: a,
         mesh,
@@ -545,6 +548,8 @@ export class Monument implements System {
         colTileZ: a.z,
         topAngle: 0,
         topAngleInvR: -1,
+        horizBase: 0,
+        shDSq: shD * shD,
       })
     }
 
@@ -574,11 +579,13 @@ export class Monument implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const pos = this.colPos
     const m = this.placement
     if (m && this.colliders.length) {
-      const wx = nearestImage(m.x, px, size)
-      const wz = nearestImage(m.z, pz, size)
+      const dmx = m.x - px, dmz = m.z - pz
+      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
+      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
       if (wx !== this.colTileX || wz !== this.colTileZ) {
         this.colTileX = wx
         this.colTileZ = wz
@@ -589,8 +596,9 @@ export class Monument implements System {
     }
     for (const entry of this.archEntries) {
       const a = entry.placement
-      const wx = nearestImage(a.x, px, size)
-      const wz = nearestImage(a.z, pz, size)
+      const dax = a.x - px, daz = a.z - pz
+      const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, px, size)
+      const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, pz, size)
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -602,6 +610,7 @@ export class Monument implements System {
 
   private mainTopAngle = 0
   private mainTopAngleInvR = -1
+  private mainHorizBase = 0
   private lastPlaceX = NaN
   private lastPlaceZ = NaN
   private lastPlaceDrawDist = NaN
@@ -629,15 +638,23 @@ export class Monument implements System {
     this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
+    const camX = cam.x, camZ = cam.z
+    const hsR = hs.R
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
+    const hsX = hs.x, hsZ = hs.z
+    const drawDist = this.drawDistance
     const m = this.placement
     if (m) {
-      const wx = nearestImage(m.x, cam.x, size)
-      const wz = nearestImage(m.z, cam.z, size)
+      const dmx = m.x - camX, dmz = m.z - camZ
+      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, camX, size)
+      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, camZ, size)
       if (this.mainGroup.position.x !== wx || this.mainGroup.position.z !== wz || this.mainGroup.position.y !== m.y) {
         this.mainGroup.position.set(wx, m.y, wz)
       }
-      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
-      const maxD = this.drawDistance + m.radius
+      const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
+      const maxD = drawDist + m.radius
       let visible = distSq <= maxD * maxD
       if (visible && hsInvR > 0) {
         const top = m.y + this.height
@@ -645,13 +662,14 @@ export class Monument implements System {
         if (top > 0) {
           if (this.mainTopAngleInvR !== hsInvR) {
             this.mainTopAngleInvR = hsInvR
-            this.mainTopAngle = Math.acos(hs.R / (hs.R + top + 2))
+            this.mainTopAngle = Math.acos(hsR / (hsR + top + 2))
+            this.mainHorizBase = this.mainTopAngle * hsR + m.radius + 6
           }
-          maxDist = (hs.eyeAngleMargin + this.mainTopAngle) * hs.R + m.radius + 6
+          maxDist = eyeDist + this.mainHorizBase
         } else {
-          maxDist = hs.seaHorizonAngle * hs.R + m.radius + 6
+          maxDist = seaDist + m.radius + 6
         }
-        const hdx = wx - hs.x, hdz = wz - hs.z
+        const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       this.mainGroup.visible = visible
@@ -663,15 +681,18 @@ export class Monument implements System {
       this.mainGroup.visible = false
     }
     if (this.archEnabled) {
-      for (const entry of this.archEntries) {
+      const entries = this.archEntries
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
         const a = entry.placement
-        const wx = nearestImage(a.x, cam.x, size)
-        const wz = nearestImage(a.z, cam.z, size)
+        const dax = a.x - camX, daz = a.z - camZ
+        const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, camX, size)
+        const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, camZ, size)
         if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
           entry.mesh.position.set(wx, a.y, wz)
         }
-        const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
-        const maxD = this.drawDistance + a.radius + 16
+        const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
+        const maxD = drawDist + a.radius + 16
         let visible = distSq <= maxD * maxD
         if (visible && hsInvR > 0) {
           const top = a.y + entry.height + 6
@@ -679,18 +700,18 @@ export class Monument implements System {
           if (top > 0) {
             if (entry.topAngleInvR !== hsInvR) {
               entry.topAngleInvR = hsInvR
-              entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+              entry.topAngle = Math.acos(hsR / (hsR + top + 2))
+              entry.horizBase = entry.topAngle * hsR + a.radius + 8
             }
-            maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + a.radius + 8
+            maxDist = eyeDist + entry.horizBase
           } else {
-            maxDist = hs.seaHorizonAngle * hs.R + a.radius + 8
+            maxDist = seaDist + a.radius + 8
           }
-          const hdx = wx - hs.x, hdz = wz - hs.z
+          const hdx = wx - hsX, hdz = wz - hsZ
           if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
         }
         entry.mesh.visible = visible
-        const shD = 1040 + a.radius + 16
-        entry.mesh.castShadow = distSq <= shD * shD
+        entry.mesh.castShadow = distSq <= entry.shDSq
       }
     }
   }
