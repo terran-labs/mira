@@ -697,6 +697,8 @@ export class Jet extends Vehicle {
     }
     this.object.userData.repulsorLoad = load
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
+    // Hidden non-local bots skip purely-visual model/plume/water-outlet updates while keeping audio repulsorLoad current.
+    if (!this.object.visible && !this.isLocal) return
     this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt))
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed

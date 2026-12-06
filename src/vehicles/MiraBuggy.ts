@@ -1546,6 +1546,10 @@ export class MiraBuggy extends Vehicle {
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     this.showBody()
+    // Advance wheel spin even while culled so wheels resume smoothly when re-entering view.
+    this.spin -= (this.motorSpeed / this.wheelRadius) * dt * 0.5
+    // Hidden non-local bots (behind camera or over horizon) skip purely-visual skin/wheel/drive/wing updates.
+    if (!this.object.visible && !this.isLocal) return
     if (!this.skinReady) {
       this.ghostClock += dt
       const pulse = 0.5 + 0.5 * Math.sin(this.ghostClock * 6)
@@ -1555,7 +1559,6 @@ export class MiraBuggy extends Vehicle {
     // A grounded wheel is drawn with its tread on the contact (TYRE_VISUAL_RADIUS), 2 cm above
     // the 0.5 m physics radius at size 1, which used to leave the tyre sunk into the ground.
     // The motor is geared to the tread (m/s), so bigger tyres turn slower at the same speed.
-    this.spin -= (this.motorSpeed / this.wheelRadius) * dt * 0.5
     const visualTyreR = TYRE_VISUAL_RADIUS * this.tyreSize
     const skin = this.skin
     const setDrive = skin?.setDrive

@@ -278,6 +278,7 @@ export class Tank extends Vehicle {
   }
   override update(dt:number,alpha:number){
     super.update(dt,alpha)
+    if(!this.object.visible&&!this.isLocal)return
     const tank=this.generated
     if(!tank)return
     let podsDirty=false

@@ -711,9 +711,24 @@ export class Hovercraft extends Vehicle {
     super.update(dt,alpha)
     const rest=this.zorbed
     const activeSub = !!hoverSubMode.value && this.wingsOpen
+    const simulated=this.stepPreReady ? !this.stepKinematic : !this.body.isKinematic()
+    if (!rest) {
+      if (!this.remoteSpecialSynced) {
+        this.lastRemoteSpecial = this.input.special
+        this.remoteSpecialSynced = true
+      } else if (!simulated && this.input.special !== this.lastRemoteSpecial) {
+        this.lastRemoteSpecial = this.input.special
+        if (!activeSub && !this.lastRenderedSub) this.jumpFlare = 1
+      }
+    } else {
+      this.remoteSpecialSynced = false
+    }
+    this.lastRenderedSub = activeSub
+    this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
+    // Hidden non-local bots skip purely-visual study/pad/plume/water-outlet updates.
+    if (!this.object.visible && !this.isLocal) return
     this.study.setSubMode(activeSub && !rest, rest ? 0 : this.input.z, dt)
     const at=this.object.position
-    const simulated=this.stepPreReady ? !this.stepKinematic : !this.body.isKinematic()
     if(rest||activeSub){
       this.padPush[0]=this.padPush[1]=this.padPush[2]=this.padPush[3]=0
     }else{
@@ -743,19 +758,6 @@ export class Hovercraft extends Vehicle {
         this.padPush[i]=THREE.MathUtils.clamp(force*invWeight-1+(i<2?.45*this.lastRevEngage:0)+this.landingFlare,-.7,3)
       }
     }
-    if (!rest) {
-      if (!this.remoteSpecialSynced) {
-        this.lastRemoteSpecial = this.input.special
-        this.remoteSpecialSynced = true
-      } else if (!simulated && this.input.special !== this.lastRemoteSpecial) {
-        this.lastRemoteSpecial = this.input.special
-        if (!activeSub && !this.lastRenderedSub) this.jumpFlare = 1
-      }
-    } else {
-      this.remoteSpecialSynced = false
-    }
-    this.lastRenderedSub = activeSub
-    this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
     const ground=rest?0:this.verticalGap(at.x,at.y,at.z)
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
