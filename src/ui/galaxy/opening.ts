@@ -140,15 +140,27 @@ export function openingState(time: number, _mode: OpeningMode, lanes: number): O
   const swell = t <= 0 ? 0 : t < P ? -0.7 * smoother(held) + tremble : -0.7 * (1 - span(t, P, P + 0.12))
   const sun = t < P ? 0 : t < P + 0.5 ? 1.6 * out(span(t, P, P + 0.5)) : 1 + 0.6 * (1 - smoother(span(t, P + 0.5, P + 2)))
   const burstAt = span(t, P, P + 3)
-  const lane = Array.from({ length: lanes }, (_, i) => i)
-  const fling = lane.map(i => flingOf(flight(t, i)))
-  const flingBehind = lane.map(i => flingOf(flight(t - TRAIL_SECONDS, i)))
-  // Each orbit line draws round just ahead of its world's flight: the track it lands on.
-  const orbits = lane.map(i => ease(span(t, FIRST + GAP * i - 0.1, FIRST + GAP * i + FLIGHT * 0.6)))
-  // A small bright mote at once, growing to itself over its whole glide.
-  const arrive = lane.map(i => { const x = flight(t, i); return x <= 0 ? 0 : Math.min(1, 0.32 * out(span(x, 0, 0.05)) + 0.68 * smoother(x)) })
-  // Each label once its world has landed, and not before 7.3 s: the outermost last.
-  const labels = lane.map(i => t >= Math.max(7.3 + 0.45 * i / Math.max(1, lanes), FIRST + GAP * i + FLIGHT))
+  const fling: number[] = new Array(lanes)
+  const flingBehind: number[] = new Array(lanes)
+  const orbits: number[] = new Array(lanes)
+  const arrive: number[] = new Array(lanes)
+  const labels: boolean[] = new Array(lanes)
+  const invLanes = 1 / Math.max(1, lanes)
+  const tBehind = t - TRAIL_SECONDS
+  const orbitSpan = FLIGHT * 0.6
+  for (let i = 0; i < lanes; i++) {
+    const start = FIRST + GAP * i
+    const end = start + FLIGHT
+    const x = span(t, start, end)
+    fling[i] = flingOf(x)
+    flingBehind[i] = flingOf(span(tBehind, start, end))
+    // Each orbit line draws round just ahead of its world's flight: the track it lands on.
+    orbits[i] = ease(span(t, start - 0.1, start + orbitSpan))
+    // A small bright mote at once, growing to itself over its whole glide.
+    arrive[i] = x <= 0 ? 0 : Math.min(1, 0.32 * out(span(x, 0, 0.05)) + 0.68 * smoother(x))
+    // Each label once its world has landed, and not before 7.3 s: the outermost last.
+    labels[i] = t >= Math.max(7.3 + 0.45 * i * invLanes, end)
+  }
   const mark = smoother(span(t, MARK_FROM, MARK_FROM + markSeconds(lanes)))
   return {
     swell,
