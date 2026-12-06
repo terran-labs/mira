@@ -319,9 +319,15 @@ export class WaterfallMist {
           })
           const fbm = coarse.mul(0.62).add(fine.mul(0.38))
           const wispMask = smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7)))
-          const zBulge = float(1).sub(r2).max(0.08).sqrt().toVar()
-          // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08).
-          const invNorm = select(r2.greaterThan(0.92), inverseSqrt(r2.add(0.08)), float(1)).toVar()
+          const zBulge = float(0.28284271).toVar()
+          const invNorm = float(1).toVar()
+          // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08): skip inverseSqrt on the 92% interior
+          // and skip sqrt on the outer rim (r2 >= 0.92 -> zBulge = sqrt(0.08)).
+          If(r2.lessThan(0.92), () => {
+            zBulge.assign(float(1).sub(r2).sqrt())
+          }).Else(() => {
+            invNorm.assign(inverseSqrt(r2.add(0.08)))
+          })
           const ndotl = vMistSunDots.x.mul(q.x).add(vMistSunDots.y.mul(q.y)).add(vMistSunDots.z.mul(zBulge)).mul(invNorm).clamp(-1, 1)
           const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
           const normalY = vMistYBasis.x.mul(q.x).add(vMistYBasis.y.mul(q.y)).add(vMistYBasis.z.mul(zBulge)).mul(invNorm)
@@ -363,8 +369,8 @@ export class WaterfallMist {
       for (let i = 0; i < this.falls.length; i++) {
         const f = this.falls[i]
         const rawX = cameraX - f.x, rawZ = cameraZ - f.z
-        const dx = (rawX > -halfTile && rawX < halfTile ? f.x : f.x + Math.round(rawX * invTile) * tile) - cameraX
-        const dz = (rawZ > -halfTile && rawZ < halfTile ? f.z : f.z + Math.round(rawZ * invTile) * tile) - cameraZ
+        const dx = rawX > -halfTile && rawX < halfTile ? -rawX : Math.round(rawX * invTile) * tile - rawX
+        const dz = rawZ > -halfTile && rawZ < halfTile ? -rawZ : Math.round(rawZ * invTile) * tile - rawZ
         const dy = f.y - cameraY
         if (dx * dx + dy * dy + dz * dz < 260 * 260) { show = true; break }
       }
@@ -407,7 +413,7 @@ export function fallsFromRivers(
       const foot = r.points[Math.min(r.points.length - 1, s.end)]
       const dx = foot.x - lip.x
       const dz = foot.z - lip.z
-      const len = Math.hypot(dx, dz)
+      const len = Math.sqrt(dx * dx + dz * dz)
       falls.push({
         x: foot.x,
         y: foot.y,
