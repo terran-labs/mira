@@ -77,6 +77,9 @@ const MIN_SPAN = 9
 const SIGHT_MIN = 7
 /** The roof hitch a hook would grip, metres above the centre, for the righting effect. */
 const HITCH_UP = 0.9
+const CHOOSE_REACHES = [10, 16, 24] as const
+const RING8_COS = Float64Array.from({ length: 8 }, (_, k) => Math.cos(k * (Math.PI * 0.25)))
+const RING8_SIN = Float64Array.from({ length: 8 }, (_, k) => Math.sin(k * (Math.PI * 0.25)))
 
 export class TowRescue {
   phase: TowPhase = 'approach'
@@ -94,6 +97,9 @@ export class TowRescue {
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
   private readonly q = new Quaternion()
   private readonly up = new Vector3()
+  private readonly anchorPt: NavPoint = { x: 0, z: 0 }
+  private readonly candPt: NavPoint = { x: 0, z: 0 }
+  private readonly torqueOut = { x: 0, y: 0, z: 0 }
   private freedFor = 0
   private checkAt = 0
   private checkAlong = 0
@@ -126,6 +132,13 @@ export class TowRescue {
     return { x: p.x + this.pull.x * this.anchorDistance, z: p.z + this.pull.z * this.anchorDistance }
   }
 
+  private anchorInto(out: NavPoint): NavPoint {
+    const p = this.stuck.body.translation()
+    out.x = p.x + this.pull.x * this.anchorDistance
+    out.z = p.z + this.pull.z * this.anchorDistance
+    return out
+  }
+
   /**
    * The stuck vehicle's own controls while it is being pulled: it drives with the cord, the
    * way a stuck driver guns the engine when a friend takes up the slack. Otherwise nothing.
@@ -151,7 +164,7 @@ export class TowRescue {
     const here = this.rescuer.body.translation()
     switch (this.phase) {
       case 'approach': {
-        const a = this.anchor()
+        const a = this.anchorInto(this.anchorPt)
         const adx = a.x - here.x, adz = a.z - here.z
         const dSq = adx * adx + adz * adz
         // Far off, the planner's route (it sees cliffs and seas, not narrow notches); close in,
@@ -198,7 +211,7 @@ export class TowRescue {
         const towardX = sdx * invSpan, towardZ = sdz * invSpan
         const waterClose = wheeled && (this.wet(here.x, here.z) || this.wet(here.x + towardX * 5, here.z + towardZ * 5))
         if (span > MIN_SPAN && !waterClose) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
-        const a = this.anchor()
+        const a = this.anchorInto(this.anchorPt)
         if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
         else this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
         if (this.options.kind === 'flipped') this.rightingTorque(dt)
@@ -237,14 +250,17 @@ export class TowRescue {
     if (this.clear(here, a)) return a
     const s = this.stuck.body.translation()
     let best: NavPoint | null = null, cost = Infinity
-    for (const reach of [10, 16, 24]) for (let k = 0; k < 8; k++) {
-      const ang = k * (Math.PI * 0.25)
-      const wx = s.x + Math.cos(ang) * reach, wz = s.z + Math.sin(ang) * reach
-      const dx1 = wx - here.x, dz1 = wz - here.z, dx2 = a.x - wx, dz2 = a.z - wz
-      const c = Math.sqrt(dx1 * dx1 + dz1 * dz1) + Math.sqrt(dx2 * dx2 + dz2 * dz2)
-      if (c < cost && this.level(wx, wz)) {
-        const w = { x: wx, z: wz }
-        if (this.clear(here, w) && this.clear(w, a)) { cost = c; best = w }
+    const cand = this.candPt
+    for (let ri = 0; ri < CHOOSE_REACHES.length; ri++) {
+      const reach = CHOOSE_REACHES[ri]
+      for (let k = 0; k < 8; k++) {
+        const wx = s.x + RING8_COS[k] * reach, wz = s.z + RING8_SIN[k] * reach
+        const dx1 = wx - here.x, dz1 = wz - here.z, dx2 = a.x - wx, dz2 = a.z - wz
+        const c = Math.sqrt(dx1 * dx1 + dz1 * dz1) + Math.sqrt(dx2 * dx2 + dz2 * dz2)
+        if (c < cost && this.level(wx, wz)) {
+          cand.x = wx; cand.z = wz
+          if (this.clear(here, cand) && this.clear(cand, a)) { cost = c; best = { x: wx, z: wz } }
+        }
       }
     }
     return best ?? a
@@ -313,13 +329,14 @@ export class TowRescue {
   /** Free: upright, out of any liquid, and moved off the spot (or, flipped, simply upright). */
   private free(dt: number): boolean {
     const p = this.stuck.body.translation()
-    this.q.copy(this.stuck.body.rotation())
-    this.up.set(0, 1, 0).applyQuaternion(this.q)
+    const rot = this.stuck.body.rotation()
+    // Y component of (0, 1, 0) rotated by unit quaternion rot is 1 - 2 * (x^2 + z^2).
+    const upY = 1 - 2 * (rot.x * rot.x + rot.z * rot.z)
     const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
     // Free of the water once it is shallower than 30 cm: a vehicle can drive out of that itself.
     const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) < liquid - 0.3
     const mdx = p.x - this.start.x, mdz = p.z - this.start.z
-    const ok = this.up.y > 0.75 && !wet && (this.options.kind === 'flipped' ? true : mdx * mdx + mdz * mdz > 12.25)
+    const ok = upY > 0.75 && !wet && (this.options.kind === 'flipped' ? true : mdx * mdx + mdz * mdz > 12.25)
     this.freedFor = ok ? this.freedFor + dt : 0
     return this.freedFor > 0.5
   }
@@ -349,16 +366,20 @@ export class TowRescue {
    */
   private rightingTorque(dt: number): void {
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
+    this.q.copy(this.stuck.body.rotation())
+    this.up.set(0, 1, 0).applyQuaternion(this.q)
     let dx = r.x - s.x, dy = r.y - s.y, dz = r.z - s.z
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
     const invLen = 1 / len
     dx *= invLen; dy *= invLen; dz *= invLen
     // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
     const mass = this.stuck.body.mass()
-    const force = mass * 9.81 * 2
+    const forceDt = mass * 9.81 * 2 * dt
     const hx = this.up.x * HITCH_UP, hy = this.up.y * HITCH_UP, hz = this.up.z * HITCH_UP
     const tx = hy * dz - hz * dy, ty = hz * dx - hx * dz, tz = hx * dy - hy * dx
-    this.stuck.body.applyTorqueImpulse({ x: tx * force * dt, y: ty * force * dt, z: tz * force * dt }, true)
+    const imp = this.torqueOut
+    imp.x = tx * forceDt; imp.y = ty * forceDt; imp.z = tz * forceDt
+    this.stuck.body.applyTorqueImpulse(imp, true)
   }
 
   private drive(input: InputState, dt: number, x: number, z: number, speed: number, stopWithin?: number, noReverse?: boolean): void {
