@@ -54,8 +54,8 @@ export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedA
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
   const invRelief = 1 / (step * 6), q = step * 0.25, inv255 = 1 / 255
   const top = MAP_LUMA[1] / 1.2, lumaLo = MAP_LUMA[0], lumaHi = MAP_LUMA[1]
-  const mapColourAt = terrain.mapColourAt
-  const liquidKindAt = terrain.liquidKindAt
+  const hasMapColour = typeof terrain.mapColourAt === 'function'
+  const hasLiquidKind = typeof terrain.liquidKindAt === 'function'
   const maxIdx = pixels - 1
   for (let z = 0; z < pixels; z++) {
     const wz = ((z + .5) * invPixels - .5) * size
@@ -67,16 +67,16 @@ export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedA
       const dx = heights[row + (x < maxIdx ? x + 1 : maxIdx)] - heights[row + (x > 0 ? x - 1 : 0)]
       const dz = heights[nextRow + x] - heights[prevRow + x]
       const relief = (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
-      const liquid = liquidKindAt?.(wx, wz) ?? null
+      const liquid = hasLiquidKind ? terrain.liquidKindAt!(wx, wz) : null
       let r: number, g: number, b: number
-      if (mapColourAt) {
+      if (hasMapColour) {
         // Fit the world's colour into MAP_LUMA first (scaling keeps hue; an even grey lifts
         // black rock, which has none), then shade, so relief survives on dark worlds. Shadows
         // may fall below the band; nothing lit rises above it.
         // Average four samples a quarter pixel either side of the centre: the hook's grid is
         // finer than the map but not aligned to it, so one sample stair-steps every shoreline.
-        const c0 = mapColourAt(wx - q, wz - q), c1 = mapColourAt(wx + q, wz - q)
-        const c2 = mapColourAt(wx - q, wz + q), c3 = mapColourAt(wx + q, wz + q)
+        const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
+        const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
         r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
         g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
         b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
