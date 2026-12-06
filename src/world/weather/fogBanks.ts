@@ -42,11 +42,22 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   let lastCamX = NaN
   let lastCamZ = NaN
   let lastHadSample = false
+  let lastHour = NaN
+  let lastSunY = NaN
+  let lastAir = NaN
+  let lastBanks = NaN
+  let lastAllDay = false
+  let lastCoast = NaN
+  let lastValley = NaN
+  let lastHVal = NaN
+  let lastDetail = NaN
+  let lastHasMap = false
+  let lastWeightSum = 0
   const sample = { coast: 0, valley: 0, top: 0 }
   const hourWeights = { coast: 0, valley: 0 }
 
   const build = () => {
-    lastCamX = NaN; lastCamZ = NaN; lastHadSample = false
+    lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
     const ground = {
       size: terrain.size,
       heightAt: (x: number, z: number) => terrain.heightAt(x, z),
@@ -68,20 +79,36 @@ export function createFogBanks(terrain: Terrain): FogBanks {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow },
     get map() { return map },
     update(hour, camera, sunY = 1) {
-      // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
-      const day = Math.min(1, Math.max(0, (sunY + 0.05) * 5))
-      glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
       const air = Math.max(0, Math.min(2.5, atmosphereValue()))
-      const strength = fogBanks.value * air * FOG_BANK_DENSITY
-      const w = fogHourWeights(hour, fogAllDay.value, hourWeights)
-      const wCoast = strength * fogCoast.value * w.coast
-      const wValley = strength * fogValley.value * w.valley
-      ;(weights.value as THREE.Vector2).set(wCoast, wValley)
+      const banksVal = fogBanks.value
+      const allDayVal = fogAllDay.value
+      const coastVal = fogCoast.value
+      const valleyVal = fogValley.value
       const hVal = fogBankHeight.value
-      height.value = hVal
-      invHeight.value = 1 / Math.max(hVal, 1e-4)
-      detail.value = map ? fogBankDetail.value : 0
-      if (map && wCoast + wValley > 0.0001) {
+      const detailVal = map ? fogBankDetail.value : 0
+      const hasMap = map !== null
+      if (
+        hour !== lastHour || sunY !== lastSunY || air !== lastAir || banksVal !== lastBanks ||
+        allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley ||
+        hVal !== lastHVal || detailVal !== lastDetail || hasMap !== lastHasMap
+      ) {
+        lastHour = hour; lastSunY = sunY; lastAir = air; lastBanks = banksVal
+        lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
+        lastHVal = hVal; lastDetail = detailVal; lastHasMap = hasMap
+        // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
+        const day = Math.min(1, Math.max(0, (sunY + 0.05) * 5))
+        glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
+        const strength = banksVal * air * FOG_BANK_DENSITY
+        const w = fogHourWeights(hour, allDayVal, hourWeights)
+        const wCoast = strength * coastVal * w.coast
+        const wValley = strength * valleyVal * w.valley
+        ;(weights.value as THREE.Vector2).set(wCoast, wValley)
+        height.value = hVal
+        invHeight.value = 1 / Math.max(hVal, 1e-4)
+        detail.value = detailVal
+        lastWeightSum = wCoast + wValley
+      }
+      if (map && lastWeightSum > 0.0001) {
         if (!lastHadSample || camera.x !== lastCamX || camera.z !== lastCamZ) {
           lastCamX = camera.x; lastCamZ = camera.z; lastHadSample = true
           sampleFogMap(map, camera.x, camera.z, sample)

@@ -74,35 +74,71 @@ export function sweepTerrainShade(
   const totalPasses = cells * 2
   // Start anywhere and go round twice: the first lap seeds each cell, the second brings in
   // shadows that crossed the tile's edge. The curve's climb keeps a shadow short of a lap.
+  // Specialize power-of-two grids (SHADE_CELLS = 256) outside the inner loops to drop 4 branches/cell.
   let a = toward > 0 ? cells - 1 : 0
   if (alongX) {
+    if (isPow2) {
+      for (let n = 0; n < totalPasses; n++) {
+        if (n > 0) {
+          const from = (a + toward) & mask
+          for (let b = 0; b < cells; b++) {
+            const b0Raw = b + sideFloor
+            const i0 = (b0Raw & mask) * cells + from
+            const i1 = ((b0Raw + 1) & mask) * cells + from
+            const walked = travel[i0] + (travel[i1] - travel[i0]) * f
+            const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
+            const i = b * cells + a
+            if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
+          }
+        }
+        a = (a - toward) & mask
+      }
+    } else {
+      for (let n = 0; n < totalPasses; n++) {
+        if (n > 0) {
+          const from = ((a + toward) % cells + cells) % cells
+          for (let b = 0; b < cells; b++) {
+            const b0Raw = b + sideFloor
+            const b0 = ((b0Raw % cells) + cells) % cells
+            const b1 = (((b0Raw + 1) % cells) + cells) % cells
+            const i0 = b0 * cells + from
+            const i1 = b1 * cells + from
+            const walked = travel[i0] + (travel[i1] - travel[i0]) * f
+            const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
+            const i = b * cells + a
+            if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
+          }
+        }
+        a = ((a - toward) % cells + cells) % cells
+      }
+    }
+  } else if (isPow2) {
     for (let n = 0; n < totalPasses; n++) {
       if (n > 0) {
-        const from = isPow2 ? (a + toward) & mask : ((a + toward) % cells + cells) % cells
+        const fromRow = ((a + toward) & mask) * cells
+        const aRow = a * cells
         for (let b = 0; b < cells; b++) {
           const b0Raw = b + sideFloor
-          const b0 = isPow2 ? b0Raw & mask : ((b0Raw % cells) + cells) % cells
-          const b1 = isPow2 ? (b0Raw + 1) & mask : (((b0Raw + 1) % cells) + cells) % cells
-          const i0 = b0 * cells + from
-          const i1 = b1 * cells + from
+          const i0 = fromRow + (b0Raw & mask)
+          const i1 = fromRow + ((b0Raw + 1) & mask)
           const walked = travel[i0] + (travel[i1] - travel[i0]) * f
           const shade = out[i0] + (out[i1] - out[i0]) * f - dropBase - walked * curve2L
-          const i = b * cells + a
+          const i = aRow + b
           if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
         }
       }
-      a = isPow2 ? (a - toward) & mask : ((a - toward) % cells + cells) % cells
+      a = (a - toward) & mask
     }
   } else {
     for (let n = 0; n < totalPasses; n++) {
       if (n > 0) {
-        const from = isPow2 ? (a + toward) & mask : ((a + toward) % cells + cells) % cells
+        const from = ((a + toward) % cells + cells) % cells
         const fromRow = from * cells
         const aRow = a * cells
         for (let b = 0; b < cells; b++) {
           const b0Raw = b + sideFloor
-          const b0 = isPow2 ? b0Raw & mask : ((b0Raw % cells) + cells) % cells
-          const b1 = isPow2 ? (b0Raw + 1) & mask : (((b0Raw + 1) % cells) + cells) % cells
+          const b0 = ((b0Raw % cells) + cells) % cells
+          const b1 = (((b0Raw + 1) % cells) + cells) % cells
           const i0 = fromRow + b0
           const i1 = fromRow + b1
           const walked = travel[i0] + (travel[i1] - travel[i0]) * f
@@ -111,7 +147,7 @@ export function sweepTerrainShade(
           if (shade > ground[i]) { out[i] = shade; travel[i] = walked + length } else { out[i] = ground[i]; travel[i] = 0 }
         }
       }
-      a = isPow2 ? (a - toward) & mask : ((a - toward) % cells + cells) % cells
+      a = ((a - toward) % cells + cells) % cells
     }
   }
   return out
