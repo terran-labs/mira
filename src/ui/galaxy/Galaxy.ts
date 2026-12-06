@@ -145,6 +145,8 @@ export function lobbyFrameY(_width: number, _height: number): number {
 }
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
+const ZERO_VEC4 = new Float32Array(4)
+const ONE_VEC1 = new Float32Array([1])
 /** Each world's axis leans this far. */
 const TILT = 0.38
 /** How far the view can tilt: a little under the orbital plane, most of the way over the top. */
@@ -2046,26 +2048,39 @@ export class Galaxy {
       if (t > RETURN_SECONDS) this.returning = null; else reveal = { ...reveal, ...returningMark(t) }
     }
     if (reveal.reach !== 1) view.eye = [this.target[0] + (view.eye[0] - this.target[0]) * reveal.reach, this.target[1] + (view.eye[1] - this.target[1]) * reveal.reach, this.target[2] + (view.eye[2] - this.target[2]) * reveal.reach]
-    const arrival = places.map((_, i) => reveal.arrive[this.lanes(places)[i]] ?? 1)
+    const lanes = this.lanes(places)
+    const nPlaces = Math.min(MAX, places.length)
+    const nWorlds = Math.min(MAX, worlds.length)
+    const arrival = this.uArriveScratch
+    for (let i = 0; i < nPlaces; i++) arrival[i] = reveal.arrive[lanes[i]] ?? 1
     // The Big Bang flings each world out from the sun on a spiral: turned back along its way by
     // up to SPIRAL_TURN radians and drawn in toward the sun, passing its place a little, then settling.
     // Drawn, picked and labelled where it is shown, so a tap lands on what is seen.
     // Each also leaves a short fading trail, from where it was TRAIL_SECONDS ago (uTrail).
-    const spiral = (p: readonly number[], f: number): [number, number, number] => {
-      // Turned back against the orbits' own way, so the fling winds out the same way they run:
-      // clockwise on screen from above (as the orbits, measured), carrying straight on into the drift.
-      const turn = -(1 - Math.min(1, f)) * SPIRAL_TURN, c = Math.cos(turn), sn = Math.sin(turn)
-      return [(p[0] * c - p[2] * sn) * f, p[1] * f, (p[0] * sn + p[2] * c) * f]
+    const trailBuf = this.uTrailBuf
+    if (this.opening) {
+      for (let i = 0; i < nPlaces; i++) {
+        const place = places[i]
+        const lane = lanes[i], f = reveal.fling[lane] ?? 1, behind = reveal.flingBehind[lane] ?? 1
+        const px = place.position[0], py = place.position[1], pz = place.position[2]
+        const turnB = -(1 - Math.min(1, behind)) * SPIRAL_TURN, cB = Math.cos(turnB), sB = Math.sin(turnB)
+        const fx = (px * cB - pz * sB) * behind, fy = py * behind, fz = (px * sB + pz * cB) * behind
+        if (f !== 1) {
+          const turnF = -(1 - Math.min(1, f)) * SPIRAL_TURN, cF = Math.cos(turnF), sF = Math.sin(turnF)
+          place.position = [(px * cF - pz * sF) * f, py * f, (px * sF + pz * cF) * f]
+        }
+        // Bright while it travels, gone as it lands: by how far it moved in the trail's span.
+        const moved = Math.hypot(place.position[0] - fx, place.position[1] - fy, place.position[2] - fz)
+        const o = i * 4
+        trailBuf[o] = fx; trailBuf[o + 1] = fy; trailBuf[o + 2] = fz
+        trailBuf[o + 3] = Math.min(1, moved / Math.max(0.05, place.radius * 1.5))
+      }
+    } else {
+      for (let i = 0; i < nPlaces; i++) {
+        const p = places[i].position, o = i * 4
+        trailBuf[o] = p[0]; trailBuf[o + 1] = p[1]; trailBuf[o + 2] = p[2]; trailBuf[o + 3] = 0
+      }
     }
-    const trails: number[] = []
-    places.forEach((place, i) => {
-      const lane = this.lanes(places)[i], f = this.opening ? reveal.fling[lane] ?? 1 : 1, behind = this.opening ? reveal.flingBehind[lane] ?? 1 : 1
-      const from = spiral(place.position, behind)
-      if (f !== 1) place.position = spiral(place.position, f)
-      // Bright while it travels, gone as it lands: by how far it moved in the trail's span.
-      const moved = Math.hypot(place.position[0] - from[0], place.position[1] - from[1], place.position[2] - from[2])
-      trails.push(...from, Math.min(1, moved / Math.max(0.05, place.radius * 1.5)))
-    })
     const mark = this.stepMark(elapsed, still, view)
     this.markView = view; this.markPlaced = mark.placement
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
@@ -2084,65 +2099,136 @@ export class Galaxy {
     // The wordmark's field is baked (first, and if drawn much larger) before the frame starts.
     if (mark.placement) this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null)
     gl.useProgram(this.program); this.upload(gl)
+    // Pack per-world uniform arrays once into reusable typed scratch buffers (shared by main and crisp passes).
+    const popBuf = this.uPopBuf, worldBuf = this.uWorldBuf, orbitBuf = this.uOrbitBuf, pulseBuf = this.uPulseBuf
+    const landBuf = this.uLandBuf, seaBuf = this.uSeaBuf, airBuf = this.uAirBuf, cloudBuf = this.uCloudBuf
+    const lookBuf = this.uLookBuf, pathNBuf = this.uPathNBuf, pathPBuf = this.uPathPBuf
+    const siteBuf = this.uSiteBuf, rotBuf = this.uRotBuf, kindBuf = this.uKindBuf
+    const paintedNow = performance.now()
+    const glowVal = siteGlow.value
+    const activeScale = sunSpatialScale.value, defaultScale = sunSpatialScale.def.default
+    const activeTilt = sunTilt.value, defaultTilt = sunTilt.def.default
+    let hasPulse = false
+    for (let i = 0; i < nWorlds; i++) {
+      const w = worlds[i]
+      popBuf[i] = w.id === 'custom' || w.mapVariant?.startsWith('saved:') ? -1 : this.population.get(w.recipe ?? w.id)?.active ?? -1
+      const p = this.pulses[i] ?? 0
+      pulseBuf[i] = p
+      if (p > 0) hasPulse = true
+      const l = this.lookOf(w), o3 = i * 3, o4 = i * 4
+      const lc = rgb(l.land), sc = rgb(l.sea)
+      landBuf[o3] = lc[0]; landBuf[o3 + 1] = lc[1]; landBuf[o3 + 2] = lc[2]
+      seaBuf[o3] = sc[0]; seaBuf[o3 + 1] = sc[1]; seaBuf[o3 + 2] = sc[2]
+      airBuf[o4] = l.air[0]; airBuf[o4 + 1] = l.air[1]; airBuf[o4 + 2] = l.air[2]; airBuf[o4 + 3] = l.airDepth
+      cloudBuf[o3] = l.cloudTint[0]; cloudBuf[o3 + 1] = l.cloudTint[1]; cloudBuf[o3 + 2] = l.cloudTint[2]
+      lookBuf[o4] = l.cloud; lookBuf[o4 + 1] = l.gloss; lookBuf[o4 + 2] = l.night; lookBuf[o4 + 3] = l.landShare
+      const map = this.maps.get(this.layers[i] ?? '') ?? (i === this.closeIndex && this.closeKey ? this.maps.get(this.closeKey) : undefined)
+      if (!map || w.forming) {
+        rotBuf[o4] = 0; rotBuf[o4 + 1] = 0; rotBuf[o4 + 2] = 0; rotBuf[o4 + 3] = 1
+        siteBuf[o4] = 0; siteBuf[o4 + 1] = 0; siteBuf[o4 + 2] = 0; siteBuf[o4 + 3] = 0
+      } else {
+        const active = this.roomPlanet === w.id
+        const scale = active ? activeScale : Number(w.overrides?.['sun.spatialScale'] ?? defaultScale)
+        const tilt = active ? activeTilt : Number(w.overrides?.['sun.tilt'] ?? defaultTilt)
+        if (!map.alignment || map.alignment.scale !== scale || map.alignment.tilt !== tilt) {
+          map.alignment = { scale, tilt, rotation: siteMapRotation(map.site, scale, tilt) }
+        }
+        const rot = map.alignment.rotation
+        rotBuf[o4] = rot[0]; rotBuf[o4 + 1] = rot[1]; rotBuf[o4 + 2] = rot[2]; rotBuf[o4 + 3] = rot[3]
+        const fade = Math.min(1, (paintedNow - map.paintedAt) / 300)
+        if (fade < 1) this.wake = 2
+        siteBuf[o4] = map.site[0]; siteBuf[o4 + 1] = map.site[1]; siteBuf[o4 + 2] = map.site[2]; siteBuf[o4 + 3] = glowVal * fade
+      }
+      kindBuf[o4] = w.forming ? 2 : w.glow ? 1 : 0
+      kindBuf[o4 + 1] = this.layers[i] || i === this.closeIndex ? 1 : 0
+      kindBuf[o4 + 2] = this.spin(i, time, places[i].position)
+      kindBuf[o4 + 3] = (w.seed % 97) + i * 3.1
+    }
+    for (let i = 0; i < nPlaces; i++) {
+      const p = places[i], o4 = i * 4
+      worldBuf[o4] = p.position[0]; worldBuf[o4 + 1] = p.position[1]; worldBuf[o4 + 2] = p.position[2]
+      worldBuf[o4 + 3] = Math.max(1e-3, p.radius * arrival[i])
+      orbitBuf[i] = reveal.orbits[lanes[i]] ?? 1
+      if (p.path) {
+        pathNBuf[o4] = p.path.normal[0]; pathNBuf[o4 + 1] = p.path.normal[1]; pathNBuf[o4 + 2] = p.path.normal[2]; pathNBuf[o4 + 3] = p.orbit
+        pathPBuf[o4] = p.path.nearest[0]; pathPBuf[o4 + 1] = p.path.nearest[1]; pathPBuf[o4 + 2] = p.path.nearest[2]; pathPBuf[o4 + 3] = p.path.eccentricity
+      } else {
+        pathNBuf[o4] = 0; pathNBuf[o4 + 1] = 1; pathNBuf[o4 + 2] = 0; pathNBuf[o4 + 3] = 0
+        pathPBuf[o4] = 1; pathPBuf[o4 + 1] = 0; pathPBuf[o4 + 2] = 0; pathPBuf[o4 + 3] = 0
+      }
+    }
+    if (hasPulse) {
+      const pcBuf = this.uPulseColBuf
+      for (let i = 0; i < MAX; i++) {
+        const w = worlds[i], o3 = i * 3
+        if (w) { const gc = glowColour(w.land, w.sea, w); pcBuf[o3] = gc[0]; pcBuf[o3 + 1] = gc[1]; pcBuf[o3 + 2] = gc[2] }
+        else { pcBuf[o3] = 0; pcBuf[o3 + 1] = 0; pcBuf[o3 + 2] = 0 }
+      }
+    }
+    const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
+    const diveTint = diveWarpColours(activeDiveLook)
+    const glowAt = this.glow.id ? worlds.findIndex(w => w.id === this.glow.id) : -1, glowWorld = worlds[glowAt]
+    const glowCol = glowWorld ? glowColour(glowWorld.land, glowWorld.sea, glowWorld) : null
+    const shed1 = qualityShed(1), shed2 = qualityShed(2), shed3 = qualityShed(3)
+    const trailView = nPlaces > 0 ? trailBuf.subarray(0, nPlaces * 4) : ZERO_VEC4
+    const popView = popBuf.subarray(0, nWorlds)
+    const worldView = worldBuf.subarray(0, nPlaces * 4)
+    const orbitView = nPlaces > 0 ? orbitBuf.subarray(0, nPlaces) : ONE_VEC1
+    const arriveView = nPlaces > 0 ? arrival.subarray(0, nPlaces) : ONE_VEC1
+    const pulseView = pulseBuf.subarray(0, nWorlds)
+    const landView = landBuf.subarray(0, nWorlds * 3)
+    const seaView = seaBuf.subarray(0, nWorlds * 3)
+    const airView = airBuf.subarray(0, nWorlds * 4)
+    const cloudView = cloudBuf.subarray(0, nWorlds * 3)
+    const lookView = lookBuf.subarray(0, nWorlds * 4)
+    const pathNView = pathNBuf.subarray(0, nPlaces * 4)
+    const pathPView = pathPBuf.subarray(0, nPlaces * 4)
+    const siteView = siteBuf.subarray(0, nWorlds * 4)
+    const rotView = rotBuf.subarray(0, nWorlds * 4)
+    const kindView = kindBuf.subarray(0, nWorlds * 4)
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
-      gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, ...reveal.burst); gl.uniform4fv(u.uTrail, trails.length ? trails : [0, 0, 0, 0]); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
+      gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, reveal.burst[0], reveal.burst[1]); gl.uniform4fv(u.uTrail, trailView); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
       gl.uniform1i(u.uMarkMode, mark.placement ? mark.mode : 0); gl.uniform1f(u.uMarkCrisp, crisp); gl.uniform2f(u.uMarkOrigin, 0, 0); gl.uniform1f(u.uMarkSolid, wordmarkSolid.value ? 1 : 0); { const m = metalUniforms(); gl.uniform4fv(u.uMetalA, m[0]); gl.uniform4fv(u.uMetalB, m[1]); gl.uniform4fv(u.uMetalC, m[2]); gl.uniform4fv(u.uMetalD, m[3]) }
       if (mark.placement) {
         const p = mark.placement
-        gl.uniform3f(u.uMarkCentre, ...p.centre); gl.uniform3f(u.uMarkRight, ...p.right); gl.uniform3f(u.uMarkUp, ...p.up)
+        gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
         gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance); gl.uniform1f(u.uMarkWipe, mark.wipe)
         gl.uniform4f(u.uMarkShape, p.shape.kind, p.shape.radius, p.shape.bearing, p.shape.size); gl.uniform4f(u.uMarkShape2, p.shape.offset, p.shape.flip, p.shape.axisX, p.shape.axisZ)
         bindField()
       }
-      gl.uniform3f(u.uFrame, ...this.framing)
+      gl.uniform3f(u.uFrame, this.framing[0], this.framing[1], this.framing[2])
       gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.hostWidth))
-      gl.uniform3f(u.uEye, ...view.eye); gl.uniform3f(u.uRight, ...view.right); gl.uniform3f(u.uUp, ...view.up); gl.uniform3f(u.uForward, ...view.forward); gl.uniform1f(u.uTan, view.tan)
-      const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
-      const diveTint = diveWarpColours(activeDiveLook)
-      gl.uniform2f(u.uShed, qualityShed(2), qualityShed(3)); gl.uniform1f(u.uAmbience, 1 - qualityShed(1)); gl.uniform1f(u.uDive, this.dive); gl.uniform3f(u.uDiveVeil, ...diveTint.veil); gl.uniform3f(u.uDiveStreak, ...diveTint.streak); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
+      gl.uniform3f(u.uEye, view.eye[0], view.eye[1], view.eye[2]); gl.uniform3f(u.uRight, view.right[0], view.right[1], view.right[2]); gl.uniform3f(u.uUp, view.up[0], view.up[1], view.up[2]); gl.uniform3f(u.uForward, view.forward[0], view.forward[1], view.forward[2]); gl.uniform1f(u.uTan, view.tan)
+      gl.uniform2f(u.uShed, shed2, shed3); gl.uniform1f(u.uAmbience, 1 - shed1); gl.uniform1f(u.uDive, this.dive); gl.uniform3f(u.uDiveVeil, diveTint.veil[0], diveTint.veil[1], diveTint.veil[2]); gl.uniform3f(u.uDiveStreak, diveTint.streak[0], diveTint.streak[1], diveTint.streak[2]); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
       gl.uniform1i(u.uOnly, this.editing ? this.chosen : -1)
-      gl.uniform1fv(u.uPopulation, worlds.slice(0, MAX).map(w => w.id === 'custom' || w.mapVariant?.startsWith('saved:') ? -1 : this.population.get(w.recipe ?? w.id)?.active ?? -1))
-      gl.uniform1i(u.uCount, Math.min(MAX, worlds.length))
-      gl.uniform4fv(u.uWorld, places.flatMap((p, i) => [...p.position, Math.max(1e-3, p.radius * arrival[i])]))
+      if (nWorlds > 0) gl.uniform1fv(u.uPopulation, popView)
+      gl.uniform1i(u.uCount, nWorlds)
+      if (nPlaces > 0) gl.uniform4fv(u.uWorld, worldView)
       const settled = reveal === SETTLED
       gl.uniform4f(u.uReveal, reveal.sun, settled ? 99 : reveal.front, reveal.stars, reveal.sun > 0 ? 0 : reveal.swell); gl.uniform1f(u.uRevealMark, settled ? 99 : reveal.markFront)
-      gl.uniform1fv(u.uOrbit, places.length ? places.map((_, i) => reveal.orbits[this.lanes(places)[i]] ?? 1) : [1])
+      gl.uniform1fv(u.uOrbit, orbitView)
       gl.uniform1f(u.uOrbitLine, orbitLineOpacity.value)
-      gl.uniform1fv(u.uArrive, arrival.length ? arrival : [1])
-      const glowAt = this.glow.id ? worlds.findIndex(w => w.id === this.glow.id) : -1, glowWorld = worlds[glowAt]
-      gl.uniform1i(u.uGlowIndex, glowAt < MAX ? glowAt : -1); gl.uniform1f(u.uGlowTime, (performance.now() / 1000) % 1000)
+      gl.uniform1fv(u.uArrive, arriveView)
+      gl.uniform1i(u.uGlowIndex, glowAt < MAX ? glowAt : -1); gl.uniform1f(u.uGlowTime, (paintedNow / 1000) % 1000)
       gl.uniform4f(u.uGlow, this.glow.strength, hoverGlowSpeed.value, this.reduced.matches ? 1 : this.glow.chosen ? 0.55 : 0, hoverGlowIntensity.value * (this.glow.chosen ? 1.25 : 1))
-      if (glowWorld) gl.uniform3f(u.uGlowColour, ...glowColour(glowWorld.land, glowWorld.sea, glowWorld))
-      gl.uniform1fv(u.uPulse, this.pulses.slice(0, MAX))
+      if (glowCol) gl.uniform3f(u.uGlowColour, glowCol[0], glowCol[1], glowCol[2])
+      if (nWorlds > 0) gl.uniform1fv(u.uPulse, pulseView)
       gl.uniform1f(u.uNight, nightSide.value)
-      if (this.pulses.some(v => v > 0)) gl.uniform3fv(u.uPulseColour, Array.from({ length: MAX }, (_, i) => worlds[i] ? glowColour(worlds[i].land, worlds[i].sea, worlds[i]) : [0, 0, 0]).flat())
+      if (hasPulse) gl.uniform3fv(u.uPulseColour, this.uPulseColBuf)
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
       gl.uniform1f(u.uSunPoint, Math.min(1, Math.max(0.02, 6.6 * (width / Math.max(1, this.hostWidth)) / (Math.min(width, height) * this.framing[2] * 0.0374))))
-      const looks = worlds.slice(0, MAX).map(w => this.lookOf(w))
-      gl.uniform3fv(u.uLand, looks.flatMap(l => rgb(l.land))); gl.uniform3fv(u.uSea, looks.flatMap(l => rgb(l.sea)))
-      gl.uniform4fv(u.uAir, looks.flatMap(l => [...l.air, l.airDepth])); gl.uniform3fv(u.uCloud, looks.flatMap(l => l.cloudTint))
-      gl.uniform4fv(u.uLook, looks.flatMap(l => [l.cloud, l.gloss, l.night, l.landShare]))
-      gl.uniform4fv(u.uPathN, places.flatMap(p => p.path ? [...p.path.normal, p.orbit] : [0, 1, 0, 0])); gl.uniform4fv(u.uPathP, places.flatMap(p => p.path ? [...p.path.nearest, p.path.eccentricity] : [1, 0, 0, 0]))
-      const paintedNow = performance.now()
-      const rotations: number[] = []
-      gl.uniform4fv(u.uSite, worlds.slice(0, MAX).flatMap((world, i) => {
-        const map = this.maps.get(this.layers[i] ?? '') ?? (i === this.closeIndex && this.closeKey ? this.maps.get(this.closeKey) : undefined)
-        if (!map || world.forming) { rotations.push(0, 0, 0, 1); return [0, 0, 0, 0] }
-        const active = this.roomPlanet === world.id
-        const scale = active ? sunSpatialScale.value : Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default)
-        const tilt = active ? sunTilt.value : Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default)
-        if (!map.alignment || map.alignment.scale !== scale || map.alignment.tilt !== tilt) {
-          map.alignment = { scale, tilt, rotation: siteMapRotation(map.site, scale, tilt) }
-        }
-        rotations.push(...map.alignment.rotation)
-        const fade = Math.min(1, (paintedNow - map.paintedAt) / 300)
-        if (fade < 1) this.wake = 2
-        return [...map.site, siteGlow.value * fade]
-      }))
-      gl.uniform4fv(u.uMapRotation, rotations)
-      gl.uniform4fv(u.uKind, worlds.slice(0, MAX).flatMap((w, i) => [w.forming ? 2 : w.glow ? 1 : 0, this.layers[i] || i === this.closeIndex ? 1 : 0, this.spin(i, time, places[i].position), (w.seed % 97) + i * 3.1]))
+      if (nWorlds > 0) {
+        gl.uniform3fv(u.uLand, landView); gl.uniform3fv(u.uSea, seaView)
+        gl.uniform4fv(u.uAir, airView); gl.uniform3fv(u.uCloud, cloudView)
+        gl.uniform4fv(u.uLook, lookView)
+        gl.uniform4fv(u.uSite, siteView); gl.uniform4fv(u.uMapRotation, rotView)
+        gl.uniform4fv(u.uKind, kindView)
+      }
+      if (nPlaces > 0) {
+        gl.uniform4fv(u.uPathN, pathNView); gl.uniform4fv(u.uPathP, pathPView)
+      }
     }
     // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
     // Glass samples this framebuffer. A separate high-resolution logo plane would
@@ -2161,9 +2247,11 @@ export class Galaxy {
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.useProgram(this.program)
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
+    const cx = width * this.framing[0], cy = height * (1 - this.framing[1]), halfShort = short * 0.5
     this.screen = places.map((place, i) => {
       const d = sub(place.position, view.eye), z = dot(d, view.forward)
-      return { id: worlds[i].id, x: width * this.framing[0] + (dot(d, view.right) / (Math.max(z, 0.001) * view.tan)) * short / 2, y: height * (1 - this.framing[1]) - (dot(d, view.up) / (Math.max(z, 0.001) * view.tan)) * short / 2, radius: (place.radius / (Math.max(z, 0.001) * view.tan)) * short / 2, visible: z > 0 && arrival[i] >= 0.3, labelled: reveal.labels[this.lanes(places)[i]] ?? true, depth: z }
+      const invZTan = halfShort / (Math.max(z, 0.001) * view.tan)
+      return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
@@ -2224,6 +2312,23 @@ export class Galaxy {
   private readonly glow = new GlowState()
   /** The lobby at rest: each world's pulse this frame, 0 to idlePeak, and their clock and generator. */
   pulses: number[] = new Array(MAX).fill(0)
+  private readonly uArriveScratch = new Float32Array(MAX)
+  private readonly uTrailBuf = new Float32Array(MAX * 4)
+  private readonly uPopBuf = new Float32Array(MAX)
+  private readonly uWorldBuf = new Float32Array(MAX * 4)
+  private readonly uOrbitBuf = new Float32Array(MAX)
+  private readonly uPulseBuf = new Float32Array(MAX)
+  private readonly uPulseColBuf = new Float32Array(MAX * 3)
+  private readonly uLandBuf = new Float32Array(MAX * 3)
+  private readonly uSeaBuf = new Float32Array(MAX * 3)
+  private readonly uAirBuf = new Float32Array(MAX * 4)
+  private readonly uCloudBuf = new Float32Array(MAX * 3)
+  private readonly uLookBuf = new Float32Array(MAX * 4)
+  private readonly uPathNBuf = new Float32Array(MAX * 4)
+  private readonly uPathPBuf = new Float32Array(MAX * 4)
+  private readonly uSiteBuf = new Float32Array(MAX * 4)
+  private readonly uRotBuf = new Float32Array(MAX * 4)
+  private readonly uKindBuf = new Float32Array(MAX * 4)
   private readonly rest = new IdlePulse(REST_SEED, MAX)
   private restClock = 0
   /** When the lobby last had any input: a pointer moving or pressed, a key, a wheel. */
