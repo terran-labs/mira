@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, smoothstep, step, uniform, uv, vec2, vec3,
+  positionView, smoothstep, step, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -190,10 +190,13 @@ export class MaterializationPad implements System {
       })
       return out
     })()
-    // Per-mote fade and tint are constant across the quad; evaluate in the vertex stage.
-    const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive).toVarying('vPadMoteFade')
-    fxMat.opacityNode = disc2.mul(fade)
-    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vPadMoteCol')
+    // Pack per-mote tint and fade into one vec4 varying.
+    const vPadMote = vec4(
+      mix(this.fxColor, vec3(1, 1, 1), float(0.25)),
+      smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive),
+    ).toVarying('vPadMote')
+    fxMat.opacityNode = disc2.mul(vPadMote.w)
+    fxMat.colorNode = vPadMote.xyz
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 

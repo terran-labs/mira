@@ -352,14 +352,17 @@ export function polypGlow(o: PolypInputs): N {
         // One polyp to a cell, off centre by its own hash, so the lattice does not show.
         const cell = floor(o.cells)
         const h = hash3(cell), h2 = fract(h.mul(61.7)), h3 = fract(h.mul(113.3))
-        const d = length(fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)))
-        // Three cells in ten are bare, and none sits on the lattice.
-        const polypVal = fall(0.09, 0.24, d).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))).toVar()
-        polyp.assign(polypVal)
-        // Skip per-polyp pulse sin() on the ~70% of coral surface between polyps.
-        If(polypVal.greaterThan(0.001), () => {
-          const open = unit(sin(time.mul(h2.mul(0.5).add(0.35)).add(h.add(o.colony).mul(TAU))))
-          polypLight.assign(polypVal.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
+        const dp = fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6))
+        const d2 = dp.dot(dp)
+        // Skip sqrt(), both smoothsteps, and per-polyp pulse sin() on the ~94% of cell volume outside radius 0.24.
+        If(d2.lessThan(0.0576), () => {
+          // Three cells in ten are bare, and none sits on the lattice.
+          const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))).toVar()
+          polyp.assign(polypVal)
+          If(polypVal.greaterThan(0.001), () => {
+            const open = unit(sin(time.mul(h2.mul(0.5).add(0.35)).add(h.add(o.colony).mul(TAU))))
+            polypLight.assign(polypVal.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
+          })
         })
       })
       // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
@@ -438,13 +441,18 @@ export function mineralGlow(o: MineralInputs): N {
       const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
-        const deep = fall(0.0, 0.22, abs(second))
+        const deep = fall(0.0, 0.22, abs(second)).toVar()
         const into = o.facing.clamp(0, 1)
         const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
         const charge = swellLevel(rise)
-        const t1 = t0.sub(1.1)
-        const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
-        glowLevel.assign(seam.mul(0.75).mul(charge).add(deep.mul(0.45).mul(swellLevel(riseDeep))).add(core.mul(0.2).mul(charge)).add(0.03))
+        const deepTerm = float(0).toVar()
+        // Skip both lagged crystal swell sin() calls on the ~75% of crystal pixels outside the deep fracture sheet.
+        If(deep.greaterThan(0.001), () => {
+          const t1 = t0.sub(1.1)
+          const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
+          deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
+        })
+        glowLevel.assign(seam.mul(0.75).mul(charge).add(deepTerm).add(core.mul(0.2).mul(charge)).add(0.03))
       }).Else(() => {
         const heat = unit(second)
         const hot = still(heat.mul(heat), 0.3)
@@ -633,10 +641,12 @@ export function crystalGlow(o: CrystalInputs): N {
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
         const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth))
-        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1)))))
-        const t1 = t0.sub(1.1)
-        const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
-        deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
+        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1))))).toVar()
+        If(deep.greaterThan(0.001), () => {
+          const t1 = t0.sub(1.1)
+          const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
+          deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
+        })
         const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(o.organ.mul(TAU))))
         surge.assign(mix(float(0.5), wave.mul(wave), near))
       })
@@ -776,10 +786,14 @@ export function shoalGlow(o: ShoalInputs): N {
       // Skip lateral-line photophore sin() and smoothsteps on fin-only pixels.
       const organs = float(0).toVar()
       If(body.greaterThan(0.001), () => {
-        const spot = smoothstep(0.55, 0.95, unit(sin(o.tailward.mul(TAU * 9))))
         const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(smoothstep(0.1, 0.2, o.tailward)).mul(fall(0.68, 0.8, o.tailward))
         const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(smoothstep(0.2, 0.3, o.tailward)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
-        organs.assign(spot.mul(flank.add(keel)).mul(body))
+        const band = flank.add(keel).toVar()
+        // Skip photophore sin() outside the narrow lateral-line and belly strips (~80% of fish body pixels).
+        If(band.greaterThan(0.001), () => {
+          const spot = smoothstep(0.55, 0.95, unit(sin(o.tailward.mul(TAU * 9))))
+          organs.assign(spot.mul(band).mul(body))
+        })
       })
       // The call: about one fish in seven is signalling at a time, and its pulse takes a second
       // and a half to run its length.

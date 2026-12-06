@@ -218,57 +218,70 @@ export class ChargeField {
     const spin: N = flow.mul(0.9).add(seed.y).mul(Math.PI * 2)
     const outside: N = isEmber.select(seed.z.mul(0.5).add(0.16), seed.z.mul(0.05))
     const stream = (u: N): N => wall(u, spin.add(u.mul(Math.PI * 2 * 0.85)), outside.mul(float(1).sub(u.mul(0.6))))
-    const along: N = run.sub(float(1).sub(s).mul(tail)).max(0)
-    const streamAt: N = stream(along), streamNext: N = stream(along.add(0.015))
 
     // Arcs: a new thread several times a second, between two points on the funnel a part turn apart.
     const tick: N = floor(this.clock.mul(17).add(seed.x.mul(9)))
     const strike: N = hash(tick.mul(0.731).add(seed.y.mul(57.1)))
-    const from: N = hash(tick.mul(1.931).add(seed.y.mul(23.7))).mul(0.7)
-    const start: N = hash(tick.mul(0.377).add(seed.y.mul(91.3))).mul(Math.PI * 2)
-    const sweep: N = hash(tick.mul(2.417).add(seed.y.mul(13.9))).sub(0.5).mul(2.6)
-    const arc = (k: N): N => {
-      const t: N = k.mul(1 / SEGMENTS).clamp(0, 1), knot: N = floor(k.mul(0.5).add(0.25))
-      const jag: N = sin(t.mul(Math.PI)).mul(0.11)
-      const n: N = tick.mul(3.1).add(knot.mul(7.31)).add(seed.y.mul(29))
-      return wall(from.add(t.mul(0.26)), start.add(sweep.mul(t)), hash(n).sub(0.5).mul(jag))
-        .add(axis.mul(hash(n.add(4.7)).sub(0.5).mul(jag)))
-    }
-    const arcAt: N = arc(step), arcSide: N = arc(step.add(2)).sub(arc(step.sub(2)))
     const arcOn: N = strike.lessThan(charge.pow(1.4).mul(0.8)).select(float(1), float(0))
-
-    // The lance: straight along the aim, through the focus.
-    const lanceAt: N = O.add(axis.mul(mix(float(FUNNEL_NEAR * 0.5), length.mul(charge.mul(0.25).add(1.05)), s)))
-
-    const centre: N = isArc.select(arcAt, isLance.select(lanceAt, streamAt))
-    const heading: N = normalize(isArc.select(arcSide, isLance.select(axis, streamNext.sub(streamAt))).add(vec3(0, 1e-5, 0)))
-    const toCamera: N = cameraPosition.sub(centre), away: N = toCamera.length()
-    const side: N = normalize(cross(heading, toCamera))
     const drawn: N = rank.lessThan(this.detail.mul(charge.mul(0.45).add(0.55))).select(float(1), float(0))
-    const base: N = isArc.select(float(0.07), isLance.select(charge.mul(0.5).add(0.4), isEmber.select(float(0.08), charge.mul(0.08).add(0.16))))
-    // Never narrower than a few pixels, so a far charge is still a line of light and not a shimmer.
-    // From the driver's own seat the ribbons pass within a metre or two of the eye: drawn finer
-    // there, as threads of light round the view and not bars across it.
-    const width: N = base.mul(mix(float(1), float(0.4), eye)).max(away.mul(0.006))
-    const ribbon: N = centre.add(side.mul(corner.x.mul(width)))
-
-    // The focus and the glow: one soft round each, facing the camera.
-    const round: N = isGlow.select(O.add(axis.mul(0.1)), O.add(axis.mul(length)))
-    const face: N = normalize(cameraPosition.sub(round))
-    const right: N = normalize(cross(vec3(0.13, 1, 0.07), face)), up: N = cross(face, right)
-    const throb: N = mix(sin(this.clock.mul(40)).mul(0.04).add(1), sin(this.clock.mul(22)).mul(0.14).add(1), full)
-    const size: N = isGlow.select(charge.mul(0.9).add(0.5), charge.mul(1.5).add(0.5)).mul(throb)
-    const disc: N = round.add(right.mul(corner.x.mul(size))).add(up.mul(corner.y.mul(size)))
-
     const isRound: N = isFocus.or(isGlow)
     const shown: N = on.mul(isRound.or(isLance).select(float(1), drawn)).mul(isArc.select(arcOn, float(1)))
-    // What is not drawn collapses to a point and is never rasterised.
-    const positionNode: N = mix(O, isRound.select(disc, ribbon), shown)
+
+    // Branch vertex position by shown and instance kind so inactive instances skip all funnel ALU,
+    // and each active kind only computes its own geometry (instead of evaluating stream + 3x arc + disc per vertex).
+    const positionNode: N = Fn(() => {
+      const out = vec3(O).toVar()
+      If(shown.greaterThan(0.5), () => {
+        If(isRound, () => {
+          const round: N = isGlow.select(O.add(axis.mul(0.1)), O.add(axis.mul(length)))
+          const face: N = normalize(cameraPosition.sub(round))
+          const right: N = normalize(cross(vec3(0.13, 1, 0.07), face)), up: N = cross(face, right)
+          const throb: N = mix(sin(this.clock.mul(40)).mul(0.04).add(1), sin(this.clock.mul(22)).mul(0.14).add(1), full)
+          const size: N = isGlow.select(charge.mul(0.9).add(0.5), charge.mul(1.5).add(0.5)).mul(throb)
+          out.assign(round.add(right.mul(corner.x.mul(size))).add(up.mul(corner.y.mul(size))))
+        }).Else(() => {
+          const centre = vec3(O).toVar()
+          const rawHeading = vec3(axis).toVar()
+          If(isArc, () => {
+            const from: N = hash(tick.mul(1.931).add(seed.y.mul(23.7))).mul(0.7)
+            const start: N = hash(tick.mul(0.377).add(seed.y.mul(91.3))).mul(Math.PI * 2)
+            const sweep: N = hash(tick.mul(2.417).add(seed.y.mul(13.9))).sub(0.5).mul(2.6)
+            const arc = (k: N): N => {
+              const t: N = k.mul(1 / SEGMENTS).clamp(0, 1), knot: N = floor(k.mul(0.5).add(0.25))
+              const jag: N = sin(t.mul(Math.PI)).mul(0.11)
+              const n: N = tick.mul(3.1).add(knot.mul(7.31)).add(seed.y.mul(29))
+              return wall(from.add(t.mul(0.26)), start.add(sweep.mul(t)), hash(n).sub(0.5).mul(jag))
+                .add(axis.mul(hash(n.add(4.7)).sub(0.5).mul(jag)))
+            }
+            centre.assign(arc(step))
+            rawHeading.assign(arc(step.add(2)).sub(arc(step.sub(2))))
+          }).ElseIf(isLance, () => {
+            centre.assign(O.add(axis.mul(mix(float(FUNNEL_NEAR * 0.5), length.mul(charge.mul(0.25).add(1.05)), s))))
+            rawHeading.assign(axis)
+          }).Else(() => {
+            const along: N = run.sub(float(1).sub(s).mul(tail)).max(0)
+            const sAt: N = stream(along)
+            centre.assign(sAt)
+            rawHeading.assign(stream(along.add(0.015)).sub(sAt))
+          })
+          const heading: N = normalize(rawHeading.add(vec3(0, 1e-5, 0)))
+          const toCamera: N = cameraPosition.sub(centre), away: N = toCamera.length()
+          const side: N = normalize(cross(heading, toCamera))
+          const base: N = isArc.select(float(0.07), isLance.select(charge.mul(0.5).add(0.4), isEmber.select(float(0.08), charge.mul(0.08).add(0.16))))
+          // Never narrower than a few pixels, so a far charge is still a line of light and not a shimmer.
+          // From the driver's own seat the ribbons pass within a metre or two of the eye: drawn finer
+          // there, as threads of light round the view and not bars across it.
+          const width: N = base.mul(mix(float(1), float(0.4), eye)).max(away.mul(0.006))
+          out.assign(centre.add(side.mul(corner.x.mul(width))))
+        })
+      })
+      return out
+    })()
 
     // Brightness, worked out per vertex. In at the cockpit end and out at the tip without a pop;
     // near the camera a ribbon fades, so nothing sweeps across the lens.
     const ends: N = smoothstep(0, 0.1, run).mul(float(1).sub(smoothstep(0.86, 1, run)))
-    const lens: N = smoothstep(0.6, 1.7, away)
+    const lens: N = smoothstep(0.6, 1.7, cameraPosition.sub(positionWorld).length())
     const outsideOnly: N = float(1).sub(eye)
     const build: N = charge.mul(charge).mul(0.48).add(0.52)
     const vPower: N = shown.mul(build).mul(mix(float(1), sin(this.clock.mul(22)).mul(0.18).add(1), full)).mul(
@@ -280,27 +293,38 @@ export class ChargeField {
     const power: N = vMeta.x, vKind: N = vMeta.y, flicker: N = vMeta.z, scaleGlow: N = vMeta.w
 
     // The fragment's place on its quad: across (-1 to 1) and along (0 at the tail to 1 at the head).
-    // Branch on fRound so ribbon pixels skip 3 round exp()s and round pixels skip ribbon sin/pow/exp()s.
+    // Branch on fRound and ribbon kind so round corners skip 3 exp()s and ribbons skip unused pow()/sin() calls.
     const x: N = corner.x.mul(2), h: N = corner.y.add(0.5)
     const light: N = Fn(([xv, hv, kv, flk]: [N, N, N, N]) => {
       const out = vec3(0, 0, 0).toVar()
       const white = vec3(6.5, 5.2, 4.2), plasma = vec3(2.9, 0.2, 0.09), ember = vec3(1.5, 0.09, 0.02), spark = vec3(5.6, 3.3, 3.9)
       const fRound: N = kv.greaterThan(4.5).or(kv.sub(KIND.focus).abs().lessThan(0.5))
       If(fRound, () => {
-        const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5)
         const hm: N = hv.mul(2).sub(1)
         const r2: N = xv.mul(xv).add(hm.mul(hm))
-        const edge: N = sq(float(1).sub(r2.min(1)))
-        const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
-        out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
+        If(r2.lessThan(1.0), () => {
+          const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5)
+          const edge: N = sq(float(1).sub(r2))
+          const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
+          out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
+        })
       }).Else(() => {
         const fEmber: N = kv.sub(KIND.ember).abs().lessThan(0.5), fArc: N = kv.sub(KIND.arc).abs().lessThan(0.5)
         const fLance: N = kv.sub(KIND.lance).abs().lessThan(0.5)
-        const hm: N = hv.mul(2).sub(1), hm2: N = hm.mul(hm)
-        const taper: N = fArc.or(fLance).select(sin(hv.mul(Math.PI)).max(0).pow(0.6), fEmber.select(float(1).sub(hm2).max(0), hv.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, hv)))))
-        const thin: N = fArc.or(fLance).or(fEmber).select(float(1), mix(float(0.45), float(1), hv))
         const x2: N = xv.mul(xv)
-        const d2: N = fEmber.select(x2.add(hm2), x2)
+        const taper = float(0).toVar()
+        const thin = float(1).toVar()
+        const d2 = float(x2).toVar()
+        If(fArc.or(fLance), () => {
+          taper.assign(sin(hv.mul(Math.PI)).max(0).pow(0.6))
+        }).ElseIf(fEmber, () => {
+          const hm: N = hv.mul(2).sub(1), hm2: N = hm.mul(hm)
+          taper.assign(float(1).sub(hm2).max(0))
+          d2.assign(x2.add(hm2))
+        }).Else(() => {
+          taper.assign(hv.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, hv))))
+          thin.assign(mix(float(0.45), float(1), hv))
+        })
         const negD2InvThin2: N = d2.negate().mul(float(1).div(thin.mul(thin)))
         const thread: N = exp(negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03))))
         const halo: N = exp(negD2InvThin2.mul(1 / 0.22)).mul(sq(float(1).sub(d2.min(1))))
