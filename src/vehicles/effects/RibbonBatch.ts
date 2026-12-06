@@ -51,7 +51,6 @@ export class RibbonBatch {
   private readonly data:T.BufferAttribute
   private readonly tint:T.BufferAttribute
   private readonly run:T.BufferAttribute
-  private readonly normal:T.BufferAttribute
   /** Facing trails: each vertex's direction along the trail and signed half width. */
   private readonly side?:T.BufferAttribute
   private readonly keepLive:boolean
@@ -70,9 +69,8 @@ export class RibbonBatch {
     this.data=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
     this.tint=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage)
     this.run=new T.BufferAttribute(new Float32Array(capacity*8).fill(OPEN_END),2).setUsage(T.StreamDrawUsage)
-    this.normal=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
     g.setAttribute('position',this.position);g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',this.data);g.setAttribute('fxColor',this.tint);g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
-    if(mark){g.setAttribute('fxRun',this.run);g.setAttribute('normal',this.normal)}
+    if(mark)g.setAttribute('fxRun',this.run)
     if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage);g.setAttribute('fxSide',this.side)}
     // Tyre marks multiply the picture already drawn: out = 2 x src x dst, so a shader colour
     // of 0.5 leaves the ground as it is, less darkens it and more lightens it.
@@ -106,7 +104,7 @@ export class RibbonBatch {
             // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
             If(viewDist.lessThan(70),()=>{
               const fade70=smoothstep(20,70,viewDist).toVar()
-              filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w),float(.7)))
+              filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w,viewDist),float(.7)))
               rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
             })
             const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
@@ -167,17 +165,14 @@ export class RibbonBatch {
     if(i===-1)return -1
     const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
-    // The ground's normal, from the quad's own sides: side = along x normal.
-    const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),invNl=1/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1)
-    const nnx=nx*invNl,nny=ny*invNl,nnz=nz*invNl
     for(let j=0;j<4;j++){
       const end=j<2?a:b,s=j%2?-half:half,k=i*4+j
       this.position.setXYZ(k,end.x+side.x*s,end.y+side.y*s,end.z+side.z*s);this.data.setXYZ(k,j<2?bornA:now,life,j<2?alphaA:alphaB);const c=j<2?colorA:colorB;this.tint.setXYZW(k,c.r,c.g,c.b,tread)
-      this.run.setXY(k,j<2?startA:startB,OPEN_END);this.normal.setXYZ(k,nnx,nny,nnz)
+      this.run.setXY(k,j<2?startA:startB,OPEN_END)
     }
     this.expiry[i]=now+life
     this.position.addUpdateRange(i*12,12);this.position.needsUpdate=true;this.data.addUpdateRange(i*12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(i*16,16);this.tint.needsUpdate=true
-    this.run.addUpdateRange(i*8,8);this.run.needsUpdate=true;this.normal.addUpdateRange(i*12,12);this.normal.needsUpdate=true
+    this.run.addUpdateRange(i*8,8);this.run.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6)
     return i+this.capacity*serial
   }
@@ -272,7 +267,7 @@ export class RibbonBatch {
   }
   clear(){
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
-    this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.normal.clearUpdateRanges();this.side?.clearUpdateRanges()
+    this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.side?.clearUpdateRanges()
   }
   dispose(){this.detachHalf();this.beyond.dispose();(this.beyond.material as T.Material).dispose();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

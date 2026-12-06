@@ -132,7 +132,7 @@ class EffectWorld implements System {
     applyCurve(this.lamps.material, 'vehicle')
     this.lamps.setColorAt(0,new T.Color(0,0,0))
     this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index,night,bright);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -205,6 +205,10 @@ class EffectWorld implements System {
       const n=Math.max(1,this.cones.count)
       this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
       if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
+      const lampEye=this.cones.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute | undefined
+      if(lampEye){lampEye.clearUpdateRanges();lampEye.addUpdateRange(0,n*4);lampEye.needsUpdate=true}
+      const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
+      if(lampWater){lampWater.clearUpdateRanges();lampWater.addUpdateRange(0,n*2);lampWater.needsUpdate=true}
   }
   /** Both cone halves draw the same number of instances. */
   setConeCount(n:number){this.cones.count=this.conesBeyond.count=n}

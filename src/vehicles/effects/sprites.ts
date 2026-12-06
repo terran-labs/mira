@@ -26,12 +26,12 @@ export interface SpriteLook { rgb: N; alpha: N }
  * `octaves` the noise detail, 1 at the safe graphics level and 2 or 3 above it. `life` is the
  * share of its life the particle has spent, 0 to 1 (fire cools along it; older looks ignore it).
  */
-export type Sprite = (p: N, seed: N, age: N, octaves: number, life?: N) => SpriteLook
+export type Sprite = (p: N, seed: N, age: N, octaves: number, life?: N, pLen?: N) => SpriteLook
 /**
  * Pattern over a ribbon quad, multiplied into its alpha: `u` 0 to 1 across the mark, `v` 0 to 1
  * along the quad, `tread` the per-quad surface response (0 a scuff, 1 a deep print).
  */
-export type MarkAlpha = (u: N, v: N, tread: N) => N
+export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N) => N
 
 /**
  * Soft, irregular dust puff. The old dust.png peaked at alpha .29 with a lumpy edge.
@@ -40,9 +40,9 @@ export type MarkAlpha = (u: N, v: N, tread: N) => N
  * (brown for wheel dust, the sampled ground colour for hovercraft dust). This one is near white
  * with a little noise shading for volume, so the tint now shows. That is a deliberate fix.
  */
-export const dustSprite: Sprite = (p, seed, age, octaves) => {
+export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   const n = mx_fractal_noise_float(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5)
-  const r = p.length().add(n.mul(.38))
+  const r = (pLen ?? p.length()).add(n.mul(.38))
   const body = float(1).sub(smoothstep(.12, .95, r))
   return { rgb: vec3(n.mul(.3).add(.88)), alpha: body.mul(n.mul(.5).add(.8).clamp(.35, 1.15)).mul(.31) }
 }
@@ -53,9 +53,9 @@ export const dustSprite: Sprite = (p, seed, age, octaves) => {
  * ramp serves both. `red` picks which channel carries the colour.
  */
 export function plasmaSprite(red: boolean): Sprite {
-  return (p, seed, age, octaves) => {
+  return (p, seed, age, octaves, _life, pLen) => {
     const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55)
-    const heat = float(1).sub(smoothstep(.05, .92, p.length().add(n.mul(.32)))).mul(n.mul(.35).add(1))
+    const heat = float(1).sub(smoothstep(.05, .92, (pLen ?? p.length()).add(n.mul(.32)))).mul(n.mul(.35).add(1))
     const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1)
     return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
   }
@@ -66,7 +66,14 @@ export function plasmaSprite(red: boolean): Sprite {
  * alpha never above about .1, now with a soft round body and a small hot core. Mean coverage
  * matches the old image's .028, so additive exhaust is no brighter overall than it was.
  */
-export const glowSprite: Sprite = (p, seed, age, octaves) => {
+export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
+  if (pLen) {
+    const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
+    const r = pLen.add(n.mul(.22)).clamp(0, 1)
+    const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
+    const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
+    return { rgb, alpha: body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16) }
+  }
   const out = Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()
     const r2 = p.dot(p).toVar()
@@ -94,9 +101,9 @@ export const glowSprite: Sprite = (p, seed, age, octaves) => {
  * finer than a few pixels, so far marks are a soft smear with no shimmer or moire. The soft
  * edges and ends are `markEnvelope`, applied by the ribbon.
  */
-export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
-  // The pattern gives way to a plain smear from 8 to 30 m away; evaluate view distance per vertex.
-  const viewDist = positionView.length().toVarying('vMarkDist')
+export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
+  // The pattern gives way to a plain smear from 8 to 30 m away; reuse caller's view-distance varying when provided.
+  const viewDist = distNode ?? positionView.length().toVarying('vMarkDist')
   const near = float(1).sub(smoothstep(8, 30, viewDist))
   const depth = tread.mul(near)
   const ribs = 6, lugs = 3
@@ -379,7 +386,13 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
  * A spark or ember: a pinpoint with a faint halo, drawn stretched along its flight by the batch
  * (ParticleBatch `streak`). It cools from yellow white to dull red over its life and flickers.
  */
-export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0)) => {
+export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLen) => {
+  if (pLen) {
+    const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
+    const haloBase = float(1).sub(smoothstep(0, 1, pLen)), halo = haloBase.mul(haloBase).mul(.22)
+    const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
+    return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }
+  }
   // Skip sqrt, flicker sin(), and 5-stop fireRamp where both core (|x|<0.5) and halo (d2<1) are zero.
   const rgb = Fn(() => {
     const out = vec3(0, 0, 0).toVar()

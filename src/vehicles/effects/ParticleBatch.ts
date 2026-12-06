@@ -97,11 +97,16 @@ export class ParticleBatch {
         return r
       })()
       : float(1)
+    const seedVert = particleSeed(cfg.x, float(instanceIndex))
     let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).mul(1/drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
-    if(wander){const s=particleSeed(cfg.x,float(instanceIndex));positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(s.x.mul(40))),0,sin(t.mul(1.7).add(s.y.mul(40)))).mul(t.mul(wander)))}
+    if(wander){positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(seedVert.x.mul(40))),0,sin(t.mul(1.7).add(seedVert.y.mul(40)))).mul(t.mul(wander)))}
     // On screen flight direction and speed, for sparks drawn as streaks along their path.
-    const flight=streak?cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0,t.mul(lift),0)),0)).xy:null
+    const flight=streak?Fn(()=>{
+      const v=vec2(0,0).toVar()
+      If(aliveBool,()=>{v.assign(cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0,t.mul(lift),0)),0)).xy)})
+      return v
+    })():null
     // One material per noise octave count, so the shader compiler sees a literal count at each
     // level. The mesh swaps materials rather than one material swapping graphs: three releases a
     // pipeline when its last material moves to another graph, so switching back (a drop to Minimal
@@ -122,17 +127,21 @@ export class ParticleBatch {
         return w
       })()
       const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0)))
-      const alive = aliveBool.select(float(1), float(0))
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
       // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication.
       const vertTint = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
-      const vertAlpha = fire
-        ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(alive).mul(this.opacity).mul(halfWeight)
-        : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive ? .8 : .4)).mul(halfWeight)
+      const vertAlpha = Fn(() => {
+        const a = float(0).toVar()
+        If(aliveBool, () => {
+          a.assign(fire
+            ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(this.opacity).mul(halfWeight)
+            : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight))
+        })
+        return a
+      })()
       const vPart = vec4(vertTint, vertAlpha).toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
-      const seedVert = particleSeed(cfg.x, float(instanceIndex))
       const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       m.scaleNode=flight?vec2(visibleSize,visibleSize.mul(float(aspect).add(flight.length().mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
@@ -144,8 +153,9 @@ export class ParticleBatch {
       const looked = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0), () => {
-          const round = float(1).sub(smoothstep(.84, 1, pLenSq.sqrt()))
-          const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w)
+          const pLen = pLenSq.sqrt()
+          const round = float(1).sub(smoothstep(.84, 1, pLen))
+          const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
           if (fire) {
             const w = vPart.w.mul(round)
             out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))

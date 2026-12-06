@@ -293,11 +293,22 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   m.clearcoatNode = lens
   m.clearcoatRoughnessNode = float(.03)
   m.clearcoatNormalNode = normalView
-  const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), smoothstep(SHROUD, BOWL, r))).mul(inBowl)
-    .add(vec3(.16, .2, .26).mul(inCore)).add(vec3(.2, .21, .22).mul(smoothstep(BOWL - .03, BOWL + .03, r))).add(vec3(.015)) as N
-  m.colorNode = mix(vec3(.84, .86, .89), interior, lens)
+  // Guard lens interior albedo + roughness smoothsteps behind lens > 0.5 so chrome bezels and jet pods skip them.
+  const surfaceCR = Fn(() => {
+    const out = vec4(.84, .86, .89, .16).toVar() as N
+    If(lens.greaterThan(0.5), () => {
+      const inB = inBowl.toVar() as N
+      const inC = inCore.toVar() as N
+      const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), smoothstep(SHROUD, BOWL, r))).mul(inB)
+        .add(vec3(.16, .2, .26).mul(inC)).add(vec3(.2, .21, .22).mul(smoothstep(BOWL - .03, BOWL + .03, r))).add(vec3(.015)) as N
+      const rough = mix(float(.35), float(.07), inB.add(inC).min(1)) as N
+      out.assign(vec4(interior, rough))
+    })
+    return out
+  })() as N
+  m.colorNode = surfaceCR.xyz
   m.metalnessNode = float(1)
-  m.roughnessNode = mix(float(.16), mix(float(.35), float(.07), inBowl.add(inCore).min(1)), lens)
+  m.roughnessNode = surfaceCR.w
   m.emissiveNode = vHotLight.mul(lensShade.w)
   applyCurve(m, 'vehicle')
   return m
@@ -375,6 +386,14 @@ export class HeadlampBatch {
   readonly pods: T.InstancedMesh
   readonly glare: T.InstancedMesh
   readonly glareBeyond: T.InstancedMesh
+  private readonly housingQuat: T.InstancedBufferAttribute
+  private readonly housingAim: T.InstancedBufferAttribute
+  private readonly housingLight: T.InstancedBufferAttribute
+  private readonly podQuat: T.InstancedBufferAttribute
+  private readonly podAim: T.InstancedBufferAttribute
+  private readonly podLight: T.InstancedBufferAttribute
+  private readonly glareLightAttr: T.InstancedBufferAttribute
+  private readonly glareAtAttr: T.InstancedBufferAttribute
   private readonly detach: () => void
   private readonly eye = new T.Vector3()
   private readonly eyeQuat = new T.Quaternion()
@@ -416,6 +435,14 @@ export class HeadlampBatch {
     this.housing.receiveShadow = this.pods.receiveShadow = true
     this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)
     this.glareBeyond.count = 0
+    this.housingQuat = this.housing.geometry.getAttribute('lampQuat') as T.InstancedBufferAttribute
+    this.housingAim = this.housing.geometry.getAttribute('lampAim') as T.InstancedBufferAttribute
+    this.housingLight = this.housing.geometry.getAttribute('lampLight') as T.InstancedBufferAttribute
+    this.podQuat = this.pods.geometry.getAttribute('lampQuat') as T.InstancedBufferAttribute
+    this.podAim = this.pods.geometry.getAttribute('lampAim') as T.InstancedBufferAttribute
+    this.podLight = this.pods.geometry.getAttribute('lampLight') as T.InstancedBufferAttribute
+    this.glareLightAttr = this.glare.geometry.getAttribute('glareLight') as T.InstancedBufferAttribute
+    this.glareAtAttr = this.glare.geometry.getAttribute('glareAt') as T.InstancedBufferAttribute
   }
 
   /** The draws to put in the scene; the glare's far half hangs from its near half. */
@@ -444,33 +471,35 @@ export class HeadlampBatch {
     vehicle.decompose(at, worldQuat, scale)
     aimWorld.copy(axis).applyQuaternion(worldQuat)
     const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
+    const detailFarSq = HEADLAMP_DETAIL_FAR * HEADLAMP_DETAIL_FAR
     for (const mount of mounts) {
       at.copy(mount.at).applyMatrix4(vehicle)
       toEye.copy(this.eye).sub(at)
-      const distance = toEye.length()
-      if (distance < HEADLAMP_DETAIL_FAR && this.lamp < this.housing.count) {
+      const distSq = toEye.lengthSq()
+      if (distSq < detailFarSq && this.lamp < this.housing.count) {
         const i = this.lamp++
         world.multiplyMatrices(vehicle, mount.local)
         this.housing.setMatrixAt(i, world)
         writeCurvePivot(this.housing.geometry, i, vehicle)
         lampQuat.multiplyQuaternions(worldQuat, mount.quat)
-        aimLocal.copy(axis).applyQuaternion(inverse.copy(mount.quat).invert())
-        const g = this.housing.geometry
-        ;(g.getAttribute('lampQuat') as T.InstancedBufferAttribute).setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
-        ;(g.getAttribute('lampAim') as T.InstancedBufferAttribute).setXYZ(i, aimLocal.x, aimLocal.y, aimLocal.z)
+        aimLocal.copy(axis).applyQuaternion(inverse.copy(mount.quat).conjugate())
+        this.housingQuat.setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
+        this.housingAim.setXYZ(i, aimLocal.x, aimLocal.y, aimLocal.z)
         const e = HEADLAMP_EMISSION * glow
-        ;(g.getAttribute('lampLight') as T.InstancedBufferAttribute).setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, lit)
+        this.housingLight.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, lit)
         if (mount.pod && this.pod < this.pods.count) {
-          const k = this.pod++, pg = this.pods.geometry
+          const k = this.pod++
           this.pods.setMatrixAt(k, world)
           writeCurvePivot(this.pods.geometry, k, vehicle)
-          ;(pg.getAttribute('lampQuat') as T.InstancedBufferAttribute).setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
-          ;(pg.getAttribute('lampAim') as T.InstancedBufferAttribute).setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
-          ;(pg.getAttribute('lampLight') as T.InstancedBufferAttribute).setXYZW(k, 0, 0, 0, 0)
+          this.podQuat.setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
+          this.podAim.setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
+          this.podLight.setXYZW(k, 0, 0, 0, 0)
         }
       }
-      const seen = glareGain > 0 && distance > 1e-3 ? glareFacing(toEye.dot(aimWorld) / distance) : 0
-      if (seen > 0 && this.flare < this.glare.count) {
+      if (glareGain <= 0 || distSq <= 1e-6 || this.flare >= this.glare.count) continue
+      const distance = Math.sqrt(distSq)
+      const seen = glareFacing(toEye.dot(aimWorld) / distance)
+      if (seen > 0) {
         const i = this.flare++
         // Wide enough to show from far off, and dimmer by as much as it was widened.
         const natural = GLARE_RADIUS * size, radius = Math.max(natural, distance * GLARE_MIN_ANGLE)
@@ -480,9 +509,8 @@ export class HeadlampBatch {
         this.glare.setMatrixAt(i, world)
         writeCurvePivot(this.glare.geometry, i, vehicle)
         const e = seen * glareGain * natural / radius
-        const g = this.glare.geometry
-        ;(g.getAttribute('glareLight') as T.InstancedBufferAttribute).setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)
-        ;(g.getAttribute('glareAt') as T.InstancedBufferAttribute).setXYZ(i, at.x, at.y, at.z)
+        this.glareLightAttr.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)
+        this.glareAtAttr.setXYZ(i, at.x, at.y, at.z)
       }
     }
   }
