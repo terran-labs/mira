@@ -53,13 +53,13 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
   const key = JSON.stringify(sources.map(s => [s.roughness, s.metalness, s.emissiveIntensity]))
   const cached = nearGraphs.get(key)
   if (cached) return cached
-  const index = attribute('surfaceId', 'float').round()
+  const index = attribute('surfaceId', 'float').round().toVar()
   let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0)
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   for (const [i, surface] of sources.entries()) {
     const read = (field: 'color' | 'emissive') => uniform(new THREE.Color()).onObjectUpdate(
       ({material}) => nearOf(material)?.[i]?.[field] || fallback)
-    const mask = index.equal(i).select(1, 0)
+    const mask = index.equal(i).select(1, 0).toVar()
     color = color.add(read('color').mul(mask))
     if (surface.emissiveIntensity !== 0) {
       emission = emission.add(read('emissive').mul(surface.emissiveIntensity).mul(mask))
@@ -86,11 +86,11 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
   const previous = distanceGraphs.get(key)
   if (previous) return previous
 
-  const index = attribute('surfaceId', 'float').round()
+  const index = attribute('surfaceId', 'float').round().toVar()
   let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0)
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   for (const [i, surface] of layout.entries()) {
-    const mask = index.equal(i).select(1, 0)
+    const mask = index.equal(i).select(1, 0).toVar()
     const tint = typeof surface.color === 'string' ? paint[surface.color] : vec3(...surface.color)
     color = color.add(tint.mul(mask))
     if (surface.intensity !== 0 && (surface.emissive[0] !== 0 || surface.emissive[1] !== 0 || surface.emissive[2] !== 0)) {

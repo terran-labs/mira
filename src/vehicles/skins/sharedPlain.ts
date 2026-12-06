@@ -30,11 +30,11 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
   const cached = packedGraphs.get(key)
   if (cached) return cached
 
-  const idx = attribute('surfaceId', 'float')
+  const idx = attribute('surfaceId', 'float').round().toVar()
   let colorNode: Node<'vec3'> = vec3(0), emissiveNode: Node<'vec3'> = vec3(0)
   let roughnessNode: Node<'float'> = float(0), metalnessNode: Node<'float'> = float(0)
   for (const [i, source] of sources.entries()) {
-    const mask = idx.round().equal(i).select(1, 0)
+    const mask = idx.equal(i).select(1, 0).toVar()
     const own = (object: T.Object3D | null | undefined) => object ? packedSources.get(object)?.[i] : undefined
     const fallbackColor = source.color.clone(), fallbackEmission = source.emissive.clone()
     const fallbackIntensity = source.emissiveIntensity

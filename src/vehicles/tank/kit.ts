@@ -646,10 +646,10 @@ function surfaces(color: T.ColorRepresentation, accent: T.ColorRepresentation, t
   by.track.userData.trackWidth = trackWidth
   // The plain tier of the packed material, as mergeStatic builds it: each vertex picks its
   // surface by `surfaceId`. The shared shading reads the same list for the richer tiers.
-  const list = SOLIDS.map(k => by[k]), id: N = attribute('surfaceId', 'float').round()
+  const list = SOLIDS.map(k => by[k]), id: N = attribute('surfaceId', 'float').round().toVar()
   let colour: N = vec3(0), emission: N = vec3(0), roughness: N = float(0), metalness: N = float(0)
   list.forEach((m, i) => {
-    const mask: N = id.equal(i).select(1, 0)
+    const mask: N = id.equal(i).select(1, 0).toVar()
     colour = colour.add(uniform(m.color).mul(mask)); emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
     roughness = roughness.add(mask.mul(m.roughness)); metalness = metalness.add(mask.mul(m.metalness))
   })

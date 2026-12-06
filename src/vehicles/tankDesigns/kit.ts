@@ -30,11 +30,11 @@ function forceField(tint: unknown) {
   type N = any
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
   mat.fog = false
-  const rim: N = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.2)
-  const b1: N = sin(positionLocal.z.mul(9).add(positionLocal.y.mul(4)).sub(time.mul(1.6))).mul(.5).add(.5)
-  const b2: N = b1.mul(b1), b4: N = b2.mul(b2)
+  const rim: N = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.2).toVar()
+  const b1: N = sin(positionLocal.z.mul(9).add(positionLocal.y.mul(4)).sub(time.mul(1.6))).mul(.5).add(.5).toVar()
+  const b2: N = b1.mul(b1).toVar(), b4: N = b2.mul(b2).toVar()
   const bands: N = b4.mul(b4).mul(b2)
-  const glow: N = rim.mul(1.2).add(bands.mul(rim.add(.25)).mul(.4)).add(.09)
+  const glow: N = rim.mul(1.2).add(bands.mul(rim.add(.25)).mul(.4)).add(.09).toVar()
   mat.colorNode = (tint as N).mul(glow).mul(.8); mat.opacityNode = glow.clamp(0, 1)
   return mat
 }

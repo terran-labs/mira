@@ -37,10 +37,10 @@ export const hoverBuilds = { count: 0 }
 
 /** The one-draw material mergeStatic makes for packed surfaces, made again over another craft's own materials. */
 function mergedMaterial(materials: T.MeshStandardMaterial[]): T.MeshStandardNodeMaterial {
-  const idx = attribute('surfaceId', 'float')
+  const idx = attribute('surfaceId', 'float').round().toVar()
   let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   materials.forEach((m, i) => {
-    const mask = idx.round().equal(i).select(1, 0)
+    const mask = idx.equal(i).select(1, 0).toVar()
     color = color.add(uniform(m.color).mul(mask)); emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
     roughness = roughness.add(mask.mul(m.roughness)); metalness = metalness.add(mask.mul(m.metalness))
   })
