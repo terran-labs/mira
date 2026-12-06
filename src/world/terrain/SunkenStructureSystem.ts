@@ -40,6 +40,9 @@ interface Placed {
   tileZ: number
   topAngle: number
   topAngleInvR: number
+  horizBase: number
+  deepMaxSq: number
+  beamMaxSq: number
 }
 
 /** A ring gate's centre above its site, metres before scale (`ringGate` in sunkenStructures.ts). */
@@ -423,7 +426,13 @@ export class SunkenStructures implements System {
         colliders.push({ collider: this.world.createCollider(desc) })
       }
       const tunnel = site.kind === SUNKEN_KIND.starship ? starshipRearTunnel(site) : null
-      this.placed.push({ site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders, tileX: site.x, tileZ: site.z, topAngle: 0, topAngleInvR: -1 })
+      const deepMax = 320 + site.radius
+      const beamMax = 520 + site.radius
+      this.placed.push({
+        site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders,
+        tileX: site.x, tileZ: site.z, topAngle: 0, topAngleInvR: -1, horizBase: 0,
+        deepMaxSq: deepMax * deepMax, beamMaxSq: beamMax * beamMax,
+      })
     }
     markStaticCurveTree(this.group)
     this.place()
@@ -438,10 +447,12 @@ export class SunkenStructures implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const pos = this.colPos
     for (const p of this.placed) {
-      const wx = nearestImage(p.site.x, px, size)
-      const wz = nearestImage(p.site.z, pz, size)
+      const dpx = p.site.x - px, dpz = p.site.z - pz
+      const wx = dpx <= halfSize && dpx >= -halfSize ? p.site.x : nearestImage(p.site.x, px, size)
+      const wz = dpz <= halfSize && dpz >= -halfSize ? p.site.z : nearestImage(p.site.z, pz, size)
       if (wx === p.tileX && wz === p.tileZ) continue
       p.tileX = wx
       p.tileZ = wz
@@ -483,40 +494,50 @@ export class SunkenStructures implements System {
     this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
+    const camX = cam.x, camZ = cam.z
+    const hsR = hs.R
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
+    const hsX = hs.x, hsZ = hs.z
+    const drawDist = this.drawDistance
     const aboveSea = cam.y > sea + 1.5
     const deepCutoffY = sea - Math.max(16, clarity * 1.6)
-    for (const p of this.placed) {
-      const wx = nearestImage(p.site.x, cam.x, size)
-      const wz = nearestImage(p.site.z, cam.z, size)
-      if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== p.site.y) {
-        p.mesh.position.set(wx, p.site.y, wz)
-        if (p.beam) p.beam.position.set(wx, p.site.y, wz)
+    const placed = this.placed
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i]
+      const site = p.site
+      const dpx = site.x - camX, dpz = site.z - camZ
+      const wx = dpx <= halfSize && dpx >= -halfSize ? site.x : nearestImage(site.x, camX, size)
+      const wz = dpz <= halfSize && dpz >= -halfSize ? site.z : nearestImage(site.z, camZ, size)
+      if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== site.y) {
+        p.mesh.position.set(wx, site.y, wz)
+        if (p.beam) p.beam.position.set(wx, site.y, wz)
       }
-      const dx = wx - cam.x, dz = wz - cam.z
+      const dx = wx - camX, dz = wz - camZ
       const distSq = dx * dx + dz * dz
-      const maxD = this.drawDistance + p.site.radius
+      const maxD = drawDist + site.radius
       let inRange = distSq <= maxD * maxD
       if (inRange && hsInvR > 0) {
-        const top = p.site.y + Math.max(p.height, 42)
+        const top = site.y + (p.height > 42 ? p.height : 42)
         let maxDist: number
         if (top > 0) {
           if (p.topAngleInvR !== hsInvR) {
             p.topAngleInvR = hsInvR
-            p.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            p.topAngle = Math.acos(hsR / (hsR + top + 2))
+            p.horizBase = p.topAngle * hsR + site.radius + 6
           }
-          maxDist = (hs.eyeAngleMargin + p.topAngle) * hs.R + p.site.radius + 6
+          maxDist = eyeDist + p.horizBase
         } else {
-          maxDist = hs.seaHorizonAngle * hs.R + p.site.radius + 6
+          maxDist = seaDist + site.radius + 6
         }
-        const hdx = wx - hs.x, hdz = wz - hs.z
+        const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) inRange = false
       }
-      const deepMax = 320 + p.site.radius
-      const deepHidden = aboveSea && (p.site.y + p.height < deepCutoffY) && distSq > deepMax * deepMax
+      const deepHidden = aboveSea && (site.y + p.height < deepCutoffY) && distSq > p.deepMaxSq
       p.mesh.visible = inRange && !deepHidden
       if (p.beam) {
-        const beamMax = 520 + p.site.radius
-        p.beam.visible = inRange && glowActive && (!aboveSea || distSq <= beamMax * beamMax)
+        p.beam.visible = inRange && glowActive && (!aboveSea || distSq <= p.beamMaxSq)
       }
     }
   }

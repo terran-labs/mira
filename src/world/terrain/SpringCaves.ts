@@ -7,7 +7,7 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, smoothstep as smoothstepNode, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, smoothstep as smoothstepNode, uniform, vec2, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -44,6 +44,8 @@ interface CaveEntry {
   baseY: number
   topAngle: number
   topAngleInvR: number
+  horizBase: number
+  shDSq: number
 }
 
 interface GridNode {
@@ -385,14 +387,17 @@ export class SpringCaves implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const camDist = positionView.length().toVarying('vCaveCamDist')
+    const camDist = positionView.length().toVar()
+    const vCaveFade = vec2(
+      float(1).sub(smoothstepNode(150, 280, camDist)),
+      float(1).sub(smoothstepNode(60, 120, camDist)),
+    ).toVarying('vCaveFade')
     const grain = Fn(() => {
       const g = float(0.94).toVar()
-      const d = camDist.toVar()
-      const wCoarse = float(1).sub(smoothstepNode(150, 280, d)).toVar()
+      const wCoarse = vCaveFade.x.toVar()
       If(wCoarse.greaterThan(0.001), () => {
         g.addAssign(mx_noise_float(p.mul(0.55)).mul(0.08).mul(wCoarse))
-        const wFine = float(1).sub(smoothstepNode(60, 120, d)).toVar()
+        const wFine = vCaveFade.y.toVar()
         If(wFine.greaterThan(0.001), () => {
           g.addAssign(mx_noise_float(p.mul(1.6)).mul(0.04).mul(wFine))
         })
@@ -517,6 +522,7 @@ export class SpringCaves implements System {
         colliders.push({ collider, ox, oy: spec.ly, oz })
       }
 
+      const shD = 1040 + c.clearRadius
       this.entries.push({
         placement: c,
         mesh,
@@ -526,6 +532,8 @@ export class SpringCaves implements System {
         baseY: c.y,
         topAngle: 0,
         topAngleInvR: -1,
+        horizBase: 0,
+        shDSq: shD * shD,
       })
     }
     markStaticCurveTree(this.group)
@@ -553,7 +561,8 @@ export class SpringCaves implements System {
       .setTranslation(c.x, 0, c.z)
     const collider = this.world.createCollider(desc)
     collider.setEnabled(this.enabled)
-    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1 })
+    const shD = 1040 + c.clearRadius
+    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1, horizBase: 0, shDSq: shD * shD })
   }
 
   private syncEnabled(): boolean {
@@ -581,11 +590,13 @@ export class SpringCaves implements System {
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
-      const wx = nearestImage(m.x, px, size)
-      const wz = nearestImage(m.z, pz, size)
+      const dmx = m.x - px, dmz = m.z - pz
+      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
+      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -611,35 +622,46 @@ export class SpringCaves implements System {
     this.lastPlaceInvR = hsInvR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
     this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
     const size = this.sampler.data.size
-    for (const entry of this.entries) {
+    const halfSize = size * 0.5
+    const camX = cam.x, camZ = cam.z
+    const hsR = hs.R
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
+    const hsX = hs.x, hsZ = hs.z
+    const drawDist = this.drawDistance
+    const enabled = this.enabled
+    const entries = this.entries
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
       const c = entry.placement
-      const wx = nearestImage(c.x, cam.x, size)
-      const wz = nearestImage(c.z, cam.z, size)
+      const dcx = c.x - camX, dcz = c.z - camZ
+      const wx = dcx <= halfSize && dcx >= -halfSize ? c.x : nearestImage(c.x, camX, size)
+      const wz = dcz <= halfSize && dcz >= -halfSize ? c.z : nearestImage(c.z, camZ, size)
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
         entry.mesh.position.set(wx, entry.baseY, wz)
       }
-      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
-      const maxD = this.drawDistance + c.clearRadius
-      let visible = this.enabled && distSq <= maxD * maxD
+      const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
+      const maxD = drawDist + c.clearRadius
+      let visible = enabled && distSq <= maxD * maxD
       if (visible && hsInvR > 0) {
         const top = c.y + c.archHeight + c.roofThick + 12
         let maxDist: number
         if (top > 0) {
           if (entry.topAngleInvR !== hsInvR) {
             entry.topAngleInvR = hsInvR
-            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            entry.topAngle = Math.acos(hsR / (hsR + top + 2))
+            entry.horizBase = entry.topAngle * hsR + c.clearRadius + 6
           }
-          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + c.clearRadius + 6
+          maxDist = eyeDist + entry.horizBase
         } else {
-          maxDist = hs.seaHorizonAngle * hs.R + c.clearRadius + 6
+          maxDist = seaDist + c.clearRadius + 6
         }
-        const hdx = wx - hs.x, hdz = wz - hs.z
+        const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.mesh.visible = visible
       // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
-      const shD = 1040 + c.clearRadius
-      entry.mesh.castShadow = entry.baseY === 0 || distSq <= shD * shD
+      entry.mesh.castShadow = entry.baseY === 0 || distSq <= entry.shDSq
     }
   }
 
