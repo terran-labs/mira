@@ -302,14 +302,21 @@ export class ContactLimiter {
   admit(key: unknown, strength: number, time: number): number {
     const before = this.last.get(key)
     if (before && time - before.time < this.pair && strength < before.strength * 1.6 + 0.05) return 0
-    this.recent = this.recent.filter(t => time - t < this.window)
-    if (this.recent.length >= this.most) return 0
-    const level = 1 / (1 + 0.45 * this.recent.length)
-    this.recent.push(time); this.last.set(key, { time, strength })
+    const recent = this.recent, win = this.window
+    let write = 0
+    for (let i = 0; i < recent.length; i++) {
+      if (time - recent[i] < win) recent[write++] = recent[i]
+    }
+    recent.length = write
+    if (write >= this.most) return 0
+    const level = 1 / (1 + 0.45 * write)
+    recent.push(time)
+    if (before) { before.time = time; before.strength = strength }
+    else this.last.set(key, { time, strength })
     if (this.last.size > 64) for (const [k, v] of this.last) if (time - v.time > 1) this.last.delete(k)
     return level
   }
-  reset(): void { this.last.clear(); this.recent = [] }
+  reset(): void { this.last.clear(); this.recent.length = 0 }
 }
 
 /**
@@ -381,18 +388,35 @@ export class ScrapeVoice {
  * system has already made a sound for this one (a vehicle against a vehicle).
  */
 export class CrashWatcher {
-  private last: { x: number; y: number; z: number; vx: number; vy: number; vz: number } | null = null
+  private hasLast = false
+  private lx = 0
+  private ly = 0
+  private lz = 0
+  private lvx = 0
+  private lvy = 0
+  private lvz = 0
   private quietUntil = -Infinity
-  constructor(private readonly threshold = 3.5, private readonly gap = 0.18) {}
+  private readonly thresholdSq: number
+  constructor(private readonly threshold = 3.5, private readonly gap = 0.18) {
+    this.thresholdSq = threshold * threshold
+  }
   suppress(time: number): void { this.quietUntil = Math.max(this.quietUntil, time + this.gap) }
-  reset(): void { this.last = null }
+  reset(): void { this.hasLast = false }
   step(p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, time: number): number {
-    const last = this.last
-    this.last = { x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z }
-    if (!last) return 0
-    if (Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) > 6) return 0
-    const lost = Math.hypot(v.x - last.vx, v.y - last.vy, v.z - last.vz)
-    if (lost < this.threshold || time < this.quietUntil || !Number.isFinite(lost)) return 0
+    const had = this.hasLast
+    const px = this.lx, py = this.ly, pz = this.lz
+    const vx = this.lvx, vy = this.lvy, vz = this.lvz
+    this.hasLast = true
+    this.lx = p.x; this.ly = p.y; this.lz = p.z
+    this.lvx = v.x; this.lvy = v.y; this.lvz = v.z
+    if (!had || time < this.quietUntil) return 0
+    const dx = p.x - px, dy = p.y - py, dz = p.z - pz
+    if (dx * dx + dy * dy + dz * dz > 36) return 0
+    const dvx = v.x - vx, dvy = v.y - vy, dvz = v.z - vz
+    const lostSq = dvx * dvx + dvy * dvy + dvz * dvz
+    if (!(lostSq >= this.thresholdSq) || !Number.isFinite(lostSq)) return 0
+    const lost = Math.sqrt(lostSq)
+    if (lost < this.threshold) return 0
     this.quietUntil = time + this.gap
     return lost
   }
