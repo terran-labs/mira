@@ -28,19 +28,27 @@ export interface SkipRule {
  * at `bounce` of itself and the speed along it keeps `keep`. Otherwise it detonates. Returns
  * the new velocity, or null to detonate.
  */
+const RAD_TO_DEG = 180 / Math.PI
+const INV_2_SQRT_PI = 1 / (2 * Math.sqrt(Math.PI))
+const EFFECT_CONTACT: Readonly<DetonationEffect> = Object.freeze({ tag: true, contact: true })
+const EFFECT_FUSE: Readonly<DetonationEffect> = Object.freeze({ tag: false, contact: true })
+const EFFECT_END: Readonly<DetonationEffect> = Object.freeze({ tag: false, contact: false })
+
 export function skipOff(v: Readonly<V3>, n: Readonly<V3>, rule: SkipRule): V3 | null {
   if (!(rule.left > 0)) return null
-  const speedSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+  const vx = v[0], vy = v[1], vz = v[2]
+  const speedSq = vx * vx + vy * vy + vz * vz
   if (!(speedSq > 1e-12)) return null
   const speed = Math.sqrt(speedSq)
-  const into = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
+  const nx = n[0], ny = n[1], nz = n[2]
+  const into = vx * nx + vy * ny + vz * nz
   // Moving away from the surface (grazing out of it): nothing to skip.
   if (into >= 0) return null
-  const angle = Math.asin(Math.min(1, -into / speed)) * 180 / Math.PI
+  const angle = Math.asin(Math.min(1, -into / speed)) * RAD_TO_DEG
   if (angle >= rule.maxAngle) return null
-  const along: V3 = [v[0] - into * n[0], v[1] - into * n[1], v[2] - into * n[2]]
+  const ax = vx - into * nx, ay = vy - into * ny, az = vz - into * nz
   const out = -into * rule.bounce
-  return [along[0] * rule.keep + n[0] * out, along[1] * rule.keep + n[1] * out, along[2] * rule.keep + n[2] * out]
+  return [ax * rule.keep + nx * out, ay * rule.keep + ny * out, az * rule.keep + nz * out]
 }
 
 /** True once the bolt has flown long enough for its proximity fuse. */
@@ -58,12 +66,13 @@ export function fuseRadius(clearance: number, rule: { ground: number; air: numbe
  * fuse's test for one physics step of flight.
  */
 export function nearestOnSegment(a: Readonly<V3>, b: Readonly<V3>, c: Readonly<V3>): { distance: number; point: V3 } {
-  const ab: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-  const len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((c[0] - a[0]) * ab[0] + (c[1] - a[1]) * ab[1] + (c[2] - a[2]) * ab[2]) / len2)) : 0
-  const point: V3 = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]
-  const dx = c[0] - point[0], dy = c[1] - point[1], dz = c[2] - point[2]
-  return { distance: Math.sqrt(dx * dx + dy * dy + dz * dz), point }
+  const ax = a[0], ay = a[1], az = a[2]
+  const abx = b[0] - ax, aby = b[1] - ay, abz = b[2] - az
+  const len2 = abx * abx + aby * aby + abz * abz
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((c[0] - ax) * abx + (c[1] - ay) * aby + (c[2] - az) * abz) / len2)) : 0
+  const px = ax + abx * t, py = ay + aby * t, pz = az + abz * t
+  const dx = c[0] - px, dy = c[1] - py, dz = c[2] - pz
+  return { distance: Math.sqrt(dx * dx + dy * dy + dz * dz), point: [px, py, pz] }
 }
 
 /** What a detonation does to the vehicle it was set off by, in a mode. */
@@ -76,9 +85,9 @@ export interface DetonationEffect {
 
 /** Contact tags and is contact, as a hit always was. A fuse never tags; it is a knock. An end catches nobody. */
 export function detonationEffect(cause: ThunderCause): DetonationEffect {
-  if (cause === 'contact') return { tag: true, contact: true }
-  if (cause === 'fuse') return { tag: false, contact: true }
-  return { tag: false, contact: false }
+  if (cause === 'contact') return EFFECT_CONTACT
+  if (cause === 'fuse') return EFFECT_FUSE
+  return EFFECT_END
 }
 
 /**
@@ -130,8 +139,9 @@ export const BURST_MARGIN = 200
  * a jet bursts where everyone accepts it.
  */
 export function burstPointPlausible(at: V3, size: number, flareHeight: number, reach = 0): boolean {
-  const half = size / 2 + BURST_MARGIN, ceiling = size / (2 * Math.sqrt(Math.PI)) + flareHeight + Math.max(0, reach) + BURST_MARGIN
-  return at.every(Number.isFinite) && Math.abs(at[0]) <= half && Math.abs(at[2]) <= half && at[1] >= -BURST_MARGIN && at[1] <= ceiling
+  const half = size * 0.5 + BURST_MARGIN, ceiling = size * INV_2_SQRT_PI + flareHeight + Math.max(0, reach) + BURST_MARGIN
+  const x = at[0], y = at[1], z = at[2]
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && Math.abs(x) <= half && Math.abs(z) <= half && y >= -BURST_MARGIN && y <= ceiling
 }
 
 /**
@@ -158,15 +168,21 @@ export function underLiquid(at: Readonly<V3>, level: number, margin = 0): boolea
  * `samples` points so a crest between the ends is caught, then narrowed by bisection.
  */
 export function submergedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number, z: number) => number, samples = 4): number | null {
-  const at = (t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-  const below = (t: number) => { const p = at(t); return underLiquid(p, level(p[0], p[2])) }
-  if (below(0)) return 0
+  const ax = a[0], ay = a[1], az = a[2]
+  const dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az
+  const l0 = level(ax, az)
+  if (Number.isFinite(l0) && ay < l0) return 0
   let prev = 0
   for (let i = 1; i <= samples; i++) {
     const t = i / samples
-    if (below(t)) {
+    const lv = level(ax + dx * t, az + dz * t)
+    if (Number.isFinite(lv) && ay + dy * t < lv) {
       let lo = prev, hi = t
-      for (let k = 0; k < 10; k++) { const mid = (lo + hi) / 2; if (below(mid)) hi = mid; else lo = mid }
+      for (let k = 0; k < 10; k++) {
+        const mid = (lo + hi) * 0.5
+        const mlv = level(ax + dx * mid, az + dz * mid)
+        if (Number.isFinite(mlv) && ay + dy * mid < mlv) hi = mid; else lo = mid
+      }
       return hi
     }
     prev = t
