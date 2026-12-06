@@ -145,6 +145,8 @@ export class Tank extends Vehicle {
     if((right&&this.input.x>0)||(!right&&this.input.x<0))return 0
     return m.speed
   }
+  protected override bodyMass(): number { return 241 }
+
   protected applyForces(dt:number){
     // A copy driven by the network is not pushed, but its pods still follow the ground.
     const driven=!(this.stepPreReady ? this.stepKinematic : this.body.isKinematic())
@@ -160,8 +162,8 @@ export class Tank extends Vehicle {
       return
     }
     // Scratch vectors throughout: this runs for every tank every step and creates nothing.
-    const q=Q.copy(this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
-    const inv=INV.set(-qx,-qy,-qz,qw),position=POSITION.copy(this.body.translation())
+    const q=Q.copy(this.stepPreReady ? this.stepRot : this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
+    const inv=INV.set(-qx,-qy,-qz,qw),position=POSITION.copy(this.stepPreReady ? this.stepPos : this.body.translation())
     const up=UP.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
     const right=RIGHT.set(1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy))
     const down=DOWN.set(-up.x,-up.y,-up.z)

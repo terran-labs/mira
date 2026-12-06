@@ -291,11 +291,16 @@ export abstract class Vehicle implements System {
   /** The port of the original FixedUpdate. Called once per fixed step for every vehicle. */
   protected abstract applyForces(dt: number): void
 
+  /** Cached chassis mass (kg) when available; subclasses override to avoid per-step Rapier FFI calls. */
+  protected bodyMass(): number { return this.body.mass() }
+
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
-  /** True while inside fixedUpdate after preV/preW and kinematic flag are populated for this step. */
+  /** True while inside fixedUpdate after preV/preW, pose, and kinematic flag are populated for this step. */
   protected stepPreReady = false
   protected stepKinematic = false
+  protected readonly stepPos = { x: 0, y: 0, z: 0 }
+  protected readonly stepRot = { x: 0, y: 0, z: 0, w: 1 }
 
   fixedUpdate(dt: number): void {
     // Ignore all new input while held, including rescue and mechanism toggles. The current
@@ -311,6 +316,7 @@ export abstract class Vehicle implements System {
       return
     }
     let entryPos: { x: number; y: number; z: number } | null = null
+    let entryRot: { x: number; y: number; z: number; w: number } | null = null
     let entryVelocity: { x: number; y: number; z: number } | null = null
     const kinematic = this.body.isKinematic()
     if (this.isLocal) {
@@ -331,6 +337,7 @@ export abstract class Vehicle implements System {
         this.flipReadyFor = this.flipPossible() ? this.flipReadyFor + dt : 0
       } else {
         entryPos = safety.t
+        entryRot = safety.r
         entryVelocity = safety.v
         const canFlipNow = !this.zorbed
           && safety.upY < Vehicle.FLIP_TILT
@@ -347,6 +354,10 @@ export abstract class Vehicle implements System {
     this.liquidState.entrySpeed = Math.sqrt(entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z)
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
+    if (!entryPos) entryPos = this.body.translation()
+    if (!entryRot) entryRot = this.body.rotation()
+    this.stepPos.x = entryPos.x; this.stepPos.y = entryPos.y; this.stepPos.z = entryPos.z
+    this.stepRot.x = entryRot.x; this.stepRot.y = entryRot.y; this.stepRot.z = entryRot.z; this.stepRot.w = entryRot.w
     // Forward means launch thrust while the escape field owns motion. Feeding it
     // into the flight pitch filter would leave a nose-down command at handover.
     const escapeThrottle=this.input.y
@@ -359,8 +370,8 @@ export abstract class Vehicle implements System {
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
-    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,entryPos,kinematic)
-    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, entryPos)
+    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic)
+    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, this.stepPos)
     else if (this.sanctuaryPainted) {
       this.setColors(this.colors.body, this.colors.accent)
       this.sanctuaryPainted = false
@@ -375,16 +386,16 @@ export abstract class Vehicle implements System {
       let mass=-1
       const fv=this.forceScratch
       if(hasWind){
-        mass=this.body.mass()
+        mass=this.bodyMass()
         fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
         this.body.addForce(fv,true)
       }
       if(hasWorldForce){
-        const p=entryPos??this.body.translation();const v=this.body.linvel()
+        const p=this.stepPos;const v=this.body.linvel()
         this.terrain.worldForceAt!(p.x,p.y,p.z,this.worldForce,v.x,v.z)
         const f=this.worldForce
         if(f.x!==0||f.y!==0||f.z!==0){
-          if(mass<0)mass=this.body.mass()
+          if(mass<0)mass=this.bodyMass()
           fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
           this.body.addForce(fv,true)
         }
@@ -414,9 +425,9 @@ export abstract class Vehicle implements System {
    *    no terrain beneath, put it back on the surface 3 m up (the prefab CamOffset).
    *  - Speed clamp (Mars Explorer VehicleMe.js 77): above 500 m/s, halve the velocity.
    */
-  private readonly safetyOut = { t: { x: 0, y: 0, z: 0 }, v: { x: 0, y: 0, z: 0 }, speedSq: 0, upY: 1 }
+  private readonly safetyOut = { t: { x: 0, y: 0, z: 0 }, r: { x: 0, y: 0, z: 0, w: 1 }, v: { x: 0, y: 0, z: 0 }, speedSq: 0, upY: 1 }
 
-  protected localSafety(): { t: { x: number; y: number; z: number }; v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
+  protected localSafety(): { t: { x: number; y: number; z: number }; r: { x: number; y: number; z: number; w: number }; v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
     const b = this.body
     let t = b.translation()
     if (t.y < -300) {
@@ -454,7 +465,7 @@ export abstract class Vehicle implements System {
     if (this.zorbed) this.stuckSteps = 0
     else if (this.uprightRescue(t, upY, speedSq, ground)) return null
     const out = this.safetyOut
-    out.t = t; out.v = v; out.speedSq = speedSq; out.upY = upY
+    out.t = t; out.r = r; out.v = v; out.speedSq = speedSq; out.upY = upY
     return out
   }
 

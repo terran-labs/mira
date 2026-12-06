@@ -370,12 +370,14 @@ export class Jet extends Vehicle {
     if(!grounded)this.input.z=jetNeutralThrottle.value
   }
 
+  protected override bodyMass(): number { return this.cachedMass }
+
   protected applyForces(dt:number):void {
     // A hold written last step and not replaced since (a non-local/test jet nobody re-polled) is no command.
     if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
     const kinematic=this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
-    const posNow=this.body.translation()
+    const posNow=this.stepPreReady ? this.stepPos : this.body.translation()
     const submerged=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water' && (this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity)>posNow.y+.5
     if(!submerged)this.neutralThrottle(posNow, kinematic)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
@@ -414,9 +416,10 @@ export class Jet extends Vehicle {
       if(this.zorbed){this.stallFactor=0;this.smoothed.set(0,0,0,0)}
       return
     }
-    const q=this.qBuf.copy(this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
+    const q=this.qBuf.copy(this.stepPreReady ? this.stepRot : this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
     const inv=this.invQ.set(-qx,-qy,-qz,qw)
     const velocity=this.vBuf1.copy(velNow), speed=velocity.length()
+    const rawW=this.stepPreReady ? this.liquidState.preW : this.body.angvel()
     const local=this.vBuf2.copy(velocity).applyQuaternion(inv)
     const up=this.vBuf3.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
     const position=this.vBuf4.copy(posNow), mass=this.cachedMass
@@ -501,7 +504,7 @@ export class Jet extends Vehicle {
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       const steerLocal=unityTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
       let localTx=steerLocal.x,localTy=steerLocal.y,localTz=steerLocal.z
-      const angVelLocal=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
+      const angVelLocal=this.vBuf6.copy(rawW).applyQuaternion(inv)
       const stick=this.smoothed.y
       if(stick!==0&&throttle>0&&jetVectorPitch.value>0){
         const rate=angVelLocal.x*-Math.sign(stick)
@@ -539,7 +542,7 @@ export class Jet extends Vehicle {
       this.body.addForce(this.vBuf5.set(sumFx,sumFy,sumFz),true)
       this.body.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz),true)
       if(this.stallFactor>=.5){
-        const forward=this.vBuf5.set(0,0,-1).applyQuaternion(q)
+        const forward=this.vBuf5.set(-2*(qx*qz+qw*qy),-2*(qy*qz-qw*qx),-(1-2*(qx*qx+qy*qy)))
         const angle=speed>1e-8?velocity.angleTo(forward)*(180/Math.PI):0
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle*(1/90))*this.atmosDensity
       }else{
@@ -552,7 +555,7 @@ export class Jet extends Vehicle {
       }
     }
     if(drag>0)this.body.setLinvel(this.vBuf5.copy(velNow).multiplyScalar(Math.max(0,1-drag*dt)),true)
-    if(angularDrag>0)this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
+    if(angularDrag>0)this.body.setAngvel(this.vBuf5.copy(rawW).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
   }
   /**
    * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the
@@ -616,8 +619,8 @@ export class Jet extends Vehicle {
     out.z-=jetRollDamping.value*mass*w.z*dampAuth
     // Wings level when no roll is held: right wing up (right.y > 0) rolls back down.
     if(Math.abs(this.smoothed.x*jetControlResponse.value)<.05){
-      const right=this.vBuf5.set(1,0,0).applyQuaternion(q)
-      out.z-=jetRollLevel.value*mass*right.y*airAuthority
+      const rightY=2*(q.x*q.y+q.w*q.z)
+      out.z-=jetRollLevel.value*mass*rightY*airAuthority
     }
     return out
   }

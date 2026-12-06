@@ -628,13 +628,18 @@ export class MiraBuggy extends Vehicle {
   private readonly v4 = new THREE.Vector3()
   private readonly vFly = new THREE.Vector3()
 
+  protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
+
   protected applyForces(dt: number): void {
     const ub = this.ub
     const b = this.body
     const kinematic = this.stepPreReady ? this.stepKinematic : b.isKinematic()
-    this.updateTyres(dt, kinematic)
-    if (this.stepPreReady) ub.begin(this.liquidState.preV, this.liquidState.preW)
+    const tyreMoved = this.updateTyres(dt, kinematic)
+    if (this.stepPreReady) ub.begin(this.liquidState.preV, this.liquidState.preW, tyreMoved ? undefined : this.stepPos, this.stepRot)
     else ub.begin()
+    if (tyreMoved) {
+      this.stepPos.x = ub.pos.x; this.stepPos.y = ub.pos.y; this.stepPos.z = ub.pos.z
+    }
     const q = ub.q
     const pos = ub.pos
     this.up.copy(UP).applyQuaternion(q)
@@ -960,9 +965,9 @@ export class MiraBuggy extends Vehicle {
    * springs see the same compression and nothing is thrown upward. A kinematic copy takes its
    * height from its owner's snapshots, which already include the lift.
    */
-  private updateTyres(dt: number, kinematic: boolean, snap = false): void {
+  private updateTyres(dt: number, kinematic: boolean, snap = false): boolean {
     const target = buggyTyreSize.value
-    if (this.tyreSize === target) return
+    if (this.tyreSize === target) return false
     const next = snap ? target : moveToward(this.tyreSize, target, TYRE_GROW_RATE * dt)
     const g = tyreGeometry(next)
     const lift = g.radius - this.wheelRadius
@@ -977,10 +982,13 @@ export class MiraBuggy extends Vehicle {
     for (const eff of this.wheelEffects) eff.width = g.widthScale
     for (const w of this.fbWheels) w.scale.set(g.widthScale, next, next)
     if (!snap && !kinematic && this.wheelsGrounded > 0) {
-      const t = this.body.translation(), r = this.body.rotation()
+      const t = this.stepPreReady ? this.stepPos : this.body.translation()
+      const r = this.stepPreReady ? this.stepRot : this.body.rotation()
       const up = this.v3.copy(UP).applyQuaternion(this.qDrive.set(r.x, r.y, r.z, r.w)).multiplyScalar(lift)
       this.body.setTranslation({ x: t.x + up.x, y: t.y + up.y, z: t.z + up.z }, true)
+      return true
     }
+    return false
   }
 
   private readonly blowLast = new THREE.Vector3()

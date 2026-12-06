@@ -86,11 +86,16 @@ export class UnityBody {
     return this.cachedMass
   }
 
-  /** Call at the start of FixedUpdate. Optionally accepts pre-read linear and angular velocity to skip duplicate WASM reads. */
-  begin(knownLv?: { x: number; y: number; z: number }, knownAv?: { x: number; y: number; z: number }): void {
+  /** Call at the start of FixedUpdate. Optionally accepts pre-read velocities and pose to skip duplicate WASM reads. */
+  begin(
+    knownLv?: { x: number; y: number; z: number },
+    knownAv?: { x: number; y: number; z: number },
+    knownPos?: { x: number; y: number; z: number },
+    knownRot?: { x: number; y: number; z: number; w: number },
+  ): void {
     const b = this.body
-    const r = b.rotation()
-    const t = b.translation()
+    const r = knownRot ?? b.rotation()
+    const t = knownPos ?? b.translation()
     const c = b.worldCom()
     const lv = knownLv ?? b.linvel()
     const av = knownAv ?? b.angvel()

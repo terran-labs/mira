@@ -419,6 +419,8 @@ export class Hovercraft extends Vehicle {
     this.study.drawCoveredSub(draw, subOnly)
   }
 
+  protected override bodyMass(): number { return this.cachedMass }
+
   protected applyForces(dt: number): void {
     if (this.stepPreReady ? this.stepKinematic : this.body.isKinematic()) return
     this.configureMass()
@@ -432,7 +434,7 @@ export class Hovercraft extends Vehicle {
       this.specialSynced = true
       this.wasZorbed = false
     }
-    const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=this.cachedMass
+    const b=this.body,q=this.q.copy(this.stepPreReady ? this.stepRot : b.rotation()),pos=this.stepPreReady ? this.stepPos : b.translation(),mass=this.cachedMass
     const qx=q.x,qy=q.y,qz=q.z,qw=q.w
     const up=this.up.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
     const down=this.down.set(-up.x,-up.y,-up.z)
@@ -490,7 +492,12 @@ export class Hovercraft extends Vehicle {
     const avgNormal=this.avgNormal.set(0,0,0)
     const com=b.worldCom()
     for(let i=0;i<this.pads.length&&i<4;i++){
-      const at=this.padPoints[i].copy(this.pads[i]).applyQuaternion(q).add(pos)
+      const pad=this.pads[i]
+      const at=this.padPoints[i].set(
+        pos.x+right.x*pad.x+up.x*pad.y-forward.x*pad.z,
+        pos.y+right.y*pad.x+up.y*pad.y-forward.y*pad.z,
+        pos.z+right.z*pad.x+up.z*pad.y-forward.z*pad.z,
+      )
       const gap=this.gapAlong(at,down),n=this.hitNormal
       const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
       const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
@@ -617,8 +624,9 @@ export class Hovercraft extends Vehicle {
     if(speed>0){
       const dk=-hoverDragCoefficient()*scale*speed
       const dfx=v.x*dk,dfy=v.y*dk,dfz=v.z*dk
-      const dp=this.point.set(0,hoverComHeight.value,finArm).applyQuaternion(q).add(pos)
-      const drx=dp.x-com.x,dry=dp.y-com.y,drz=dp.z-com.z
+      const ch=hoverComHeight.value
+      const dpx=pos.x+up.x*ch-forward.x*finArm,dpy=pos.y+up.y*ch-forward.y*finArm,dpz=pos.z+up.z*ch-forward.z*finArm
+      const drx=dpx-com.x,dry=dpy-com.y,drz=dpz-com.z
       sumFx+=dfx;sumFy+=dfy;sumFz+=dfz
       sumTx+=dry*dfz-drz*dfy;sumTy+=drz*dfx-drx*dfz;sumTz+=drx*dfy-dry*dfx
     }
@@ -643,9 +651,10 @@ export class Hovercraft extends Vehicle {
       ductForce=hoverThrust.value*scale*Math.min(1,this.input.y)
     }
     if(ductForce!==0){
-      const duct=this.point.set(0,THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,ductSupport),this.duct.z).applyQuaternion(q).add(pos)
+      const dy=THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,ductSupport),dz=this.duct.z
+      const ductX=pos.x+up.x*dy-forward.x*dz,ductY=pos.y+up.y*dy-forward.y*dz,ductZ=pos.z+up.z*dy-forward.z*dz
       const tfx=forward.x*ductForce,tfy=forward.y*ductForce,tfz=forward.z*ductForce
-      const trx=duct.x-com.x,try_=duct.y-com.y,trz=duct.z-com.z
+      const trx=ductX-com.x,try_=ductY-com.y,trz=ductZ-com.z
       sumFx+=tfx;sumFy+=tfy;sumFz+=tfz
       sumTx+=try_*tfz-trz*tfy;sumTy+=trz*tfx-trx*tfz;sumTz+=trx*tfy-try_*tfx
     }
