@@ -112,6 +112,7 @@ export class AcrossSurface {
       return
     }
     if (!part) { part = { base: mesh.renderOrder, applied: mesh.renderOrder, far: false }; parts.set(mesh, part) }
+    else if (part.far && mesh.renderOrder === part.applied) return
     else if (mesh.renderOrder !== part.applied) part.base = mesh.renderOrder
     part.far = true
     mesh.renderOrder = part.applied = part.base - BELOW_WATER_SHIFT
@@ -160,13 +161,23 @@ export class AcrossSurface {
 
   /** One object whose height is known, against the surface given (falling back to camera water level when submerged over dry land). */
   place(object: THREE.Object3D, y: number, surface: number): void {
+    const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
     let part = parts.get(object)
+    if (!Number.isFinite(refSurface)) {
+      if (!part || !part.far) return
+      if (object.renderOrder !== part.applied) part.base = object.renderOrder
+      part.far = false
+      object.renderOrder = part.applied = part.base
+      return
+    }
     if (!part) { part = { base: object.renderOrder, applied: object.renderOrder, far: false }; parts.set(object, part) }
     // Someone else set the order since (a tier change, a skin rebuild): that is the new base.
     else if (object.renderOrder !== part.applied) part.base = object.renderOrder
-    const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
-    part.far = farSide(y, refSurface, this.cameraBelow, part.far)
-    object.renderOrder = part.applied = orderFor(part.base, part.far)
+    const nextFar = farSide(y, refSurface, this.cameraBelow, part.far)
+    const nextOrder = orderFor(part.base, nextFar)
+    if (nextFar === part.far && object.renderOrder === nextOrder && part.applied === nextOrder) return
+    part.far = nextFar
+    object.renderOrder = part.applied = nextOrder
   }
 }
 
