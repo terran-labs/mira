@@ -138,25 +138,29 @@ function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: numb
     }
     for (let i = 0; i < n; i++) y[i] = buf[i]
   }
-  const ds = (i: number, j: number) => Math.sqrt(sq(pts[i].x - pts[j].x) + sq(pts[i].z - pts[j].z))
-  const clampTo = (i: number, j: number) => {
-    const lim = MAX_GRADE * ds(i, j)
+  // Precompute MAX_GRADE * segment length for each edge once (reused across all enforceGrade passes).
+  const edgeLim = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    edgeLim[i] = MAX_GRADE * Math.sqrt(sq(pts[i].x - pts[j].x) + sq(pts[i].z - pts[j].z))
+  }
+  const clampTo = (i: number, j: number, lim: number) => {
     if (y[i] > y[j] + lim) y[i] = y[j] + lim
     else if (y[i] < y[j] - lim) y[i] = y[j] - lim
   }
   const enforceGrade = () => {
     if (closed) {
       for (let round = 0; round < 4; round++) {
-        for (let i = 0; i < n; i++) clampTo(i, (i - 1 + n) % n)
-        for (let i = n - 1; i >= 0; i--) clampTo(i, (i + 1) % n)
+        for (let i = 0; i < n; i++) { const p = i === 0 ? n - 1 : i - 1; clampTo(i, p, edgeLim[p]) }
+        for (let i = n - 1; i >= 0; i--) clampTo(i, i === n - 1 ? 0 : i + 1, edgeLim[i])
       }
     } else {
       if (startY !== undefined) y[0] = startY
-      for (let i = 1; i < n; i++) clampTo(i, i - 1)
+      for (let i = 1; i < n; i++) clampTo(i, i - 1, edgeLim[i - 1])
       if (endY !== undefined) y[n - 1] = endY
-      for (let i = n - 2; i >= 0; i--) clampTo(i, i + 1)
+      for (let i = n - 2; i >= 0; i--) clampTo(i, i + 1, edgeLim[i])
       // The backward pass may pull the start off its pin only if the pins are incompatible.
-      for (let i = 1; i < n; i++) clampTo(i, i - 1)
+      for (let i = 1; i < n; i++) clampTo(i, i - 1, edgeLim[i - 1])
     }
   }
   for (let outer = 0; outer < 3; outer++) {
@@ -535,6 +539,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         [l3x, l3z], [r3x, r3z], [l4x, l4z], [r4x, r4z], [l5x, l5z], [r5x, r5z],
       ]
       const gCur = s.heightAt(px, pz)
+      const valley = perlin(px / 170, pz / 170, data.seed)
       const turnRate = (distTarget < 72 && phase === 1) ? TURN_HAIRPIN : TURN_GENTLE
 
       let bestScore = -Infinity
@@ -543,7 +548,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       let bestNx = 0
       let bestNz = 0
 
-      for (const [cdx, cdz] of dirs) {
+      for (let di = 0; di < dirs.length; di++) {
+        const [cdx, cdz] = dirs[di]
         const [nhx, nhz] = steer(hx, hz, cdx, cdz, turnRate)
         const nx = px + nhx * STEP
         const nz = pz + nhz * STEP
@@ -557,22 +563,22 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
         const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
         const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-        const dA = Math.sqrt(sq(nx - start.x) + sq(nz - start.z))
-        const dB = Math.sqrt(sq(nx - goal.x) + sq(nz - goal.z))
-        const nearEnd = dA <= 52 || dB <= 56
+        const dASq = sq(nx - start.x) + sq(nz - start.z)
+        const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
+        const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
         if (nr < fR + (nearEnd ? -2 : 20)) continue
         if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
 
         if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
 
-        const skipA = dA <= 52 ? anchorA.roadRef : dB <= 58 ? anchorB.roadRef : undefined
+        const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
         const skipB = nearEnd ? foot : undefined
         if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
 
         // Avoid crossing earlier segments of this same route.
         let selfClose = false
         for (let j = 0; j < points.length - 16; j++) {
-          if (sq(nx - points[j].x) + sq(nz - points[j].z) < sq(44)) { selfClose = true; break }
+          if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
         }
         if (selfClose) continue
 
@@ -588,10 +594,10 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const wallPen = (dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0) + (dh2 > 34 ? 80 + (dh2 - 34) * 3 : 0)
         const stepSteep = Math.abs(gCur - nh) > 4 ? 30 : 0
         const spawnPen = clearOfSpawns(lx, lz, 22) ? 0 : 14
-        const footPen = Math.sqrt(sq(lx - v.x) + sq(lz - v.z)) < fR + 24 ? 14 : 0
+        const fLim = fR + 24
+        const footPen = sq(lx - v.x) + sq(lz - v.z) < fLim * fLim ? 14 : 0
         const goalAlign = cdx * gx + cdz * gz
         const smoothAlign = nhx * hx + nhz * hz
-        const valley = perlin(px / 170, pz / 170, data.seed)
         const elevBonus = Math.min(70, Math.max(0, lh - SPAWN_LEVEL)) * valley * 0.2
         const score = goalAlign * 10 + smoothAlign * 3.5 + elevBonus - excess1 * 2.2 - excess2 * 1.4 - wallPen - stepSteep - spawnPen - footPen
         if (score > bestScore) {
@@ -605,7 +611,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
       // If straight TURN_GENTLE got wedged against a sheer cliff/road, try TURN_HAIRPIN around the bend.
       if (bestScore === -Infinity || bestScore < -40) {
-        for (const [cdx, cdz] of dirs) {
+        for (let di = 0; di < dirs.length; di++) {
+          const [cdx, cdz] = dirs[di]
           const [nhx, nhz] = steer(hx, hz, cdx, cdz, TURN_HAIRPIN)
           const nx = px + nhx * STEP
           const nz = pz + nhz * STEP
@@ -615,18 +622,18 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
           if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
           const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
           const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-          const dA = Math.sqrt(sq(nx - start.x) + sq(nz - start.z))
-          const dB = Math.sqrt(sq(nx - goal.x) + sq(nz - goal.z))
-          const nearEnd = dA <= 52 || dB <= 56
+          const dASq = sq(nx - start.x) + sq(nz - start.z)
+          const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
+          const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
           if (nr < fR + (nearEnd ? -2 : 20)) continue
           if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
           if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
-          const skipA = dA <= 52 ? anchorA.roadRef : dB <= 58 ? anchorB.roadRef : undefined
+          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
           const skipB = nearEnd ? foot : undefined
           if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
           let selfClose = false
           for (let j = 0; j < points.length - 16; j++) {
-            if (sq(nx - points[j].x) + sq(nz - points[j].z) < sq(44)) { selfClose = true; break }
+            if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
           }
           if (selfClose) continue
           const nh = s.heightAt(nx, nz)
@@ -905,15 +912,16 @@ function chooseSpillway(
   let bestScore = -Infinity
   let bestDir: { dirX: number; dirZ: number } | null = null
 
-  const rayDist = (px: number, pz: number, dx: number, dz: number): number => {
+  const rayDistSq = (px: number, pz: number, dx: number, dz: number): number => {
     const t = Math.max(0, px * dx + pz * dz)
-    return Math.hypot(px - dx * t, pz - dz * t)
+    return sq(px - dx * t) + sq(pz - dz * t)
   }
+  const gap25Sq = sq(gapClearance + 25), gap8Sq = sq(gapClearance + 8)
 
   for (let i = 0; i < 24; i++) {
     const jitter = next()
     // Keep the summit junction of the volcano road well inside the surviving C-arc.
-    if (rayDist(mx, mz, ux, uz) >= gapClearance + 25 && rayDist(sxTest, szTest, ux, uz) >= gapClearance + 8) {
+    if (rayDistSq(mx, mz, ux, uz) >= gap25Sq && rayDistSq(sxTest, szTest, ux, uz) >= gap8Sq) {
       let clearLen = 0
       for (let r = ringR; r <= footR; r += 6) {
         if (distanceToPolyline(main.points, false, v.x + ux * r, v.z + uz * r) < 36) break
@@ -938,12 +946,15 @@ function chooseSpillway(
 function openRimSpillway(rimFull: Road, vx: number, vz: number, sx: number, sz: number, gapClearance: number): Road | null {
   const pts = rimFull.points
   const n = pts.length
-  const keep = pts.map((p) => {
+  const gapSq = gapClearance * gapClearance
+  const keep = new Uint8Array(n)
+  for (let i = 0; i < n; i++) {
+    const p = pts[i]
     const rx = p.x - vx
     const rz = p.z - vz
     const t = Math.max(0, rx * sx + rz * sz)
-    return Math.hypot(rx - sx * t, rz - sz * t) >= gapClearance
-  })
+    keep[i] = sq(rx - sx * t) + sq(rz - sz * t) >= gapSq ? 1 : 0
+  }
   let start = -1
   for (let i = 0; i < n; i++) {
     if (keep[i] && !keep[(i - 1 + n) % n]) { start = i; break }
