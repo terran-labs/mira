@@ -46,21 +46,48 @@ export const HANDLES = [
 export type HandleId = typeof HANDLES[number]['id']
 export type Shape = Record<HandleId, number>
 
-export const defaultShape = (): Shape => Object.fromEntries(HANDLES.map(h => [h.id, 0])) as Shape
+export const defaultShape = (): Shape => ({
+  noseLength: 0,
+  noseDroop: 0,
+  tailLength: 0,
+  tailHeight: 0,
+  width: 0,
+  height: 0,
+  cockpitLength: 0,
+  cockpitWidth: 0,
+  frontFlare: 0,
+  rearFlare: 0,
+  haunchHeight: 0,
+  spoilerHeight: 0,
+  spoilerRake: 0,
+  scoopSize: 0,
+  belly: 0,
+})
 
 /** Clamp every value into its range and onto its step. */
 export function clampShape(s: Partial<Shape>): Shape {
   const out = defaultShape()
-  for (const h of HANDLES) {
+  for (let i = 0; i < HANDLES.length; i++) {
+    const h = HANDLES[i]
     const v = Number(s[h.id] ?? 0)
     out[h.id] = Number.isFinite(v) ? Math.min(h.max, Math.max(h.min, Math.round(v / h.step) * h.step)) : 0
   }
   return out
 }
 
-const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+const smooth = (a: number, b: number, x: number) => {
+  const raw = (x - a) / (b - a)
+  const t = raw < 0 ? 0 : raw > 1 ? 1 : raw
+  return t * t * (3 - 2 * t)
+}
 /** A smooth bump: 1 at c, 0 beyond c +- r. */
-const bump = (c: number, r: number, x: number) => { const t = Math.min(1, Math.abs(x - c) / r); return (1 - t * t) ** 2 }
+const bump = (c: number, r: number, x: number) => {
+  const d = x - c
+  const raw = (d < 0 ? -d : d) / r
+  if (raw >= 1) return 0
+  const u = 1 - raw * raw
+  return u * u
+}
 
 /** Landmarks of the fitted body (metres, game frame). */
 const AXLE_Z = 1.237, FLOOR = -.08, NOSE = -1.96, TAIL = 2.05, COCKPIT_Z = .03, SPOILER_Y = .88
@@ -70,38 +97,67 @@ const AXLE_Z = 1.237, FLOOR = -.08, NOSE = -1.96, TAIL = 2.05, COCKPIT_Z = .03, 
  * `frame` marks points of dark frame faces, which carry the scoops.
  */
 export function deform(p: Float64Array, frame: Uint8Array, s: Shape): void {
+  const scoopSize = s.scoopSize
+  const cockpitWidth = s.cockpitWidth, cockpitLength = s.cockpitLength
+  const frontFlare = s.frontFlare, rearFlare = s.rearFlare
+  const haunchHeight = s.haunchHeight
+  const spoilerHeight = s.spoilerHeight
+  const tanRake = s.spoilerRake !== 0 ? Math.tan(s.spoilerRake * (Math.PI / 180)) : 0
+  const tailHeight = s.tailHeight, noseDroop = s.noseDroop
+  const belly = s.belly, height = s.height, width = s.width
+  const noseLength = s.noseLength, tailLength = s.tailLength
+  const needUp = haunchHeight !== 0 || tailHeight !== 0 || noseDroop !== 0
+  const hasCockpit = cockpitWidth !== 0 || cockpitLength !== 0
+  const hasFlare = frontFlare !== 0 || rearFlare !== 0
+  const hasSpoiler = spoilerHeight !== 0 || tanRake !== 0
+  if (
+    !scoopSize && !hasCockpit && !hasFlare && !needUp && !hasSpoiler &&
+    !belly && !height && !width && !noseLength && !tailLength
+  ) return
+
+  const widthScale = 1 + width
   const n = p.length / 3
   for (let i = 0; i < n; i++) {
-    let x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]
+    const i3 = i * 3
+    let x = p[i3], y = p[i3 + 1], z = p[i3 + 2]
     const x0 = x, y0 = y, z0 = z
-    const up = smooth(FLOOR, .9, y0) // 0 at the floor, 1 on the deck
+    const up = needUp ? smooth(FLOOR, .9, y0) : 0 // 0 at the floor, 1 on the deck
     // Scoops: scale the frame points of the side scoops about each scoop's centre.
     // The field covers the scoop and the paint around it, fading out, so the rim moves with the hole.
-    if (x0 > .5) { const k = s.scoopSize * bump(0, .7, z0) * bump(.3, .4, y0) * (frame[i] ? 1 : .6); z += z0 * k; y += (y0 - .3) * k }
+    if (scoopSize !== 0 && x0 > .5) {
+      const k = scoopSize * bump(0, .7, z0) * bump(.3, .4, y0) * (frame[i] ? 1 : .6)
+      z += z0 * k; y += (y0 - .3) * k
+    }
     // Cockpit: scale the rim region about the opening's centre in plan.
-    const rim = smooth(.5, .62, y0) * bump(COCKPIT_Z, 1.0, z0) * (1 - smooth(.55, .75, x0))
-    x += x0 * s.cockpitWidth * rim
-    z += (z0 - COCKPIT_Z) * s.cockpitLength * rim
+    if (hasCockpit) {
+      const rim = smooth(.5, .62, y0) * bump(COCKPIT_Z, 1.0, z0) * (1 - smooth(.55, .75, x0))
+      x += x0 * cockpitWidth * rim
+      z += (z0 - COCKPIT_Z) * cockpitLength * rim
+    }
     // Fender flares: push outward over each axle, fading to nothing at the centre line.
-    const side = smooth(.35, .75, x0) * bump(.42, .45, y0)
-    x += side * (s.frontFlare * bump(-AXLE_Z, .6, z0) + s.rearFlare * bump(AXLE_Z, .6, z0))
+    if (hasFlare) {
+      const side = smooth(.35, .75, x0) * bump(.42, .45, y0)
+      x += side * ((frontFlare !== 0 ? frontFlare * bump(-AXLE_Z, .6, z0) : 0) + (rearFlare !== 0 ? rearFlare * bump(AXLE_Z, .6, z0) : 0))
+    }
     // Haunches: lift the outer rear deck and its fins.
-    y += s.haunchHeight * smooth(.45, .75, x0) * bump(1.25, .55, z0) * up
+    if (haunchHeight !== 0) y += haunchHeight * smooth(.45, .75, x0) * bump(1.25, .55, z0) * up
     // Spoiler: lift the wing and the top of its plates; rake tilts it about the leading edge.
-    const wing = smooth(1.45, 1.62, z0) * smooth(.62, SPOILER_Y, y0)
-    y += wing * (s.spoilerHeight + Math.tan(s.spoilerRake * Math.PI / 180) * Math.max(0, z0 - 1.62))
+    if (hasSpoiler) {
+      const wing = smooth(1.45, 1.62, z0) * smooth(.62, SPOILER_Y, y0)
+      y += wing * (spoilerHeight + tanRake * (z0 > 1.62 ? z0 - 1.62 : 0))
+    }
     // Tail kick, then nose droop: deck heights that grow toward each end.
-    y += s.tailHeight * smooth(.6, TAIL, z0) * up
-    y -= s.noseDroop * smooth(-.9, NOSE, z0) * up
+    if (tailHeight !== 0) y += tailHeight * smooth(.6, TAIL, z0) * up
+    if (noseDroop !== 0) y -= noseDroop * smooth(-.9, NOSE, z0) * up
     // Belly: lift the floor between the axles, nothing at the ends.
-    y += s.belly * (1 - smooth(FLOOR, .2, y0)) * (1 - smooth(.8, 1.3, Math.abs(z0)))
+    if (belly !== 0) y += belly * (1 - smooth(FLOOR, .2, y0)) * (1 - smooth(.8, 1.3, z0 < 0 ? -z0 : z0))
     // Overall height and width, about the floor and the centre line.
     // Only the deck rises, so the sides that carry the sockets and shock tops stay put.
-    y += (y0 - FLOOR) * s.height * smooth(.4, .7, y0)
-    x *= 1 + s.width
+    if (height !== 0) y += (y0 - FLOOR) * height * smooth(.4, .7, y0)
+    if (width !== 0) x *= widthScale
     // Nose and tail length: stretch only beyond the axles, so the wheelbase stays.
-    if (z0 < -AXLE_Z) z -= s.noseLength * smooth(-AXLE_Z, NOSE, z0)
-    if (z0 > AXLE_Z) z += s.tailLength * smooth(AXLE_Z, TAIL, z0)
-    p[i * 3] = x0 === 0 ? 0 : x; p[i * 3 + 1] = y; p[i * 3 + 2] = z
+    if (noseLength !== 0 && z0 < -AXLE_Z) z -= noseLength * smooth(-AXLE_Z, NOSE, z0)
+    if (tailLength !== 0 && z0 > AXLE_Z) z += tailLength * smooth(AXLE_Z, TAIL, z0)
+    p[i3] = x0 === 0 ? 0 : x; p[i3 + 1] = y; p[i3 + 2] = z
   }
 }
