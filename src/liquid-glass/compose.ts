@@ -88,18 +88,22 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           // Skip exterior hairline/halo shading on fully covered interior pixels (~90% of button area).
           If(clear.not().and(coverage.lessThan(0.999)), () => {
             const d = max(distance, 0).toVar()
-            const luma = dot(under, vec3(.2126, .7152, .0722)).toVar()
-            const lightOpacity = float(.90).sub(luma.mul(.59)).toVar()
-            const lOver = max(luma.sub(.5), 0).toVar()
-            const darkOpacity = lightOpacity.add(lOver.mul(lOver).mul(1.22).div(max(luma, .001)))
             // The half-point contour ends at half coverage. Its antialiasing
             // footprint is one backing pixel, including at fractional scale.
-            const hair = clamp(float(.5).sub(d).mul(pixelsPerPoint).add(.5), 0, 1)
-            const pole = gradient.y.mul(gradient.y)
-            const direction = float(1).sub(pole.mul(mix(.69, 1, dark)))
+            const hair = clamp(float(.5).sub(d).mul(pixelsPerPoint).add(.5), 0, 1).toVar()
+            const opacity = float(0).toVar()
+            // Hairline spans ~1 px of the 14 px halo ring: skip luma/div/direction on ~93% of halo pixels.
+            If(hair.greaterThan(0.001), () => {
+              const luma = dot(under, vec3(.2126, .7152, .0722)).toVar()
+              const lightOpacity = float(.90).sub(luma.mul(.59)).toVar()
+              const lOver = max(luma.sub(.5), 0).toVar()
+              const darkOpacity = lightOpacity.add(lOver.mul(lOver).mul(1.22).div(max(luma, .001)))
+              const pole = gradient.y.mul(gradient.y)
+              const direction = float(1).sub(pole.mul(mix(.69, 1, dark)))
+              opacity.assign(mix(lightOpacity, darkOpacity, dark).mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))
+            })
             const halo = float(.014).mul(max(gradient.y.add(.2).mul(1 / 1.2), 0))
               .mul(clamp(float(1).sub(d.mul(1 / 14)), 0, 1))
-            const opacity = mix(lightOpacity, darkOpacity, dark).mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)
             under.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity)))
           })
           If(coverage.greaterThan(0), () => {
