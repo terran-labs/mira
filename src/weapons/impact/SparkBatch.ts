@@ -117,10 +117,10 @@ export class SparkBatch {
     const cfg: N = attribute('sparkSettings', 'vec4') // birth, life, width, drag
     const plane: N = attribute('sparkPlane', 'vec4') // normal, bounce
     const motion: N = attribute('sparkMotion', 'vec2') // gravity share, streak seconds
-    const age: N = this.clock.sub(cfg.x), t: N = age.max(0), life: N = cfg.y.max(0.001)
-    const aliveBool: N = age.greaterThanEqual(0).and(age.lessThan(life))
-    const alive: N = aliveBool.select(float(1), float(0))
-    const k: N = cfg.w.max(0.01)
+    const age: N = this.clock.sub(cfg.x).toVar(), t: N = age.max(0).toVar(), life: N = cfg.y.max(0.001).toVar()
+    const aliveBool: N = age.greaterThanEqual(0).and(age.lessThan(life)).toVar()
+    const alive: N = aliveBool.select(float(1), float(0)).toVar()
+    const k: N = cfg.w.max(0.01).toVar()
     // Skip exp(-k*t) on expired/unborn spark slots in the ring buffer.
     const keep: N = Fn(() => {
       const r = float(1).toVar()
@@ -144,13 +144,13 @@ export class SparkBatch {
     const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
     const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive).toVar()
     const corner: N = positionGeometry
-    const u: N = t.div(life).clamp(0, 1)
+    const u: N = t.div(life).clamp(0, 1).toVar()
     const tint: N = attribute('sparkTint', 'vec3')
     const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
     const vertColor: N = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
-    const remU: N = float(1).sub(u).max(0)
+    const remU: N = float(1).sub(u).max(0).toVar()
     const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
-    const across: N = float(1).sub(corner.x.mul(2).abs()).max(0)
+    const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
     const head: N = corner.y.add(0.5)
     const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
     const makeMaterial = (half: 'near' | 'far') => {
@@ -177,7 +177,7 @@ export class SparkBatch {
         const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
         const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
         const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
-        const id: N = instanceIndex.toFloat()
+        const id: N = instanceIndex.toFloat().toVar()
         // Its own shimmer, and a sputter as it dies: no two stars burn alike.
         const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
         const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
@@ -200,9 +200,9 @@ export class SparkBatch {
         const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
         // Distance back from the quad's leading edge, in widths. The head is a round cap half a
         // width in; behind it the trail runs to the tail.
-        const back: N = float(1).sub(head).mul(aspect)
-        const cap: N = back.min(0.5).sub(0.5).mul(2)
-        const x: N = corner.x.mul(2), q2: N = x.mul(x).add(cap.mul(cap))
+        const back: N = float(1).sub(head).mul(aspect).toVar()
+        const cap: N = back.min(0.5).sub(0.5).mul(2).toVar()
+        const x: N = corner.x.mul(2).toVar(), q2: N = x.mul(x).add(cap.mul(cap))
         const trail: N = back.sub(0.5).max(0).mul(invTrailSpan).clamp(0, 1)
         // Skip 3 exp() + pow() on outer quad corners where window == (1 - min(q2, 1))^2 == 0.
         const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {

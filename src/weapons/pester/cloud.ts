@@ -90,11 +90,11 @@ export class PesterCloud {
     const centre: N = attribute('pcCentre', 'vec4'), motion: N = attribute('pcMotion', 'vec4'), role: N = attribute('pcRole', 'vec4')
     const energy = centre.w, scatter = motion.w
     const a = role.x, b = role.y, kind = role.z, lag = role.w
-    const isCore = kind.lessThan(0.5)
+    const isCore = kind.lessThan(0.5).toVar()
     // Each Pester breathes on its own slow clock.
     const orb = floor(float(instanceIndex).mul(1 / STRIDE))
-    const breathe = sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1)
-    const live = kind.greaterThan(-0.5).select(1, 0).mul(energy.greaterThan(0).select(1, 0))
+    const breathe = sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1).toVar()
+    const live = kind.greaterThan(-0.5).select(1, 0).mul(energy.greaterThan(0).select(1, 0)).toVar()
     // Skip mote wander trig and wake math on core slots and unused/dead mote slots.
     const lightPos = Fn(() => {
       const out = centre.xyz.toVar()

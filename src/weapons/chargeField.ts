@@ -191,7 +191,7 @@ export class ChargeField {
     const where: N = origins.element(slot), way: N = aims.element(slot)
     const corner: N = positionGeometry
     /** Along the ribbon, 0 at its tail to 1 at its head, and which vertex of it this is. */
-    const s: N = corner.y.add(0.5), step: N = floor(s.mul(SEGMENTS).add(0.5))
+    const s: N = corner.y.add(0.5).toVar(), step: N = floor(s.mul(SEGMENTS).add(0.5)).toVar()
     const kind: N = floor(seed.w.add(0.001)).toVar(), rank: N = fract(seed.w).mul(1 / 0.9)
     const is = (k: number): N => kind.sub(k).abs().lessThan(0.5)
     const isEmber = is(KIND.ember).toVar(), isArc = is(KIND.arc).toVar(), isFocus = is(KIND.focus).toVar(), isLance = is(KIND.lance).toVar(), isGlow = is(KIND.glow).toVar()
@@ -215,10 +215,6 @@ export class ChargeField {
     // Streamers and embers: each runs the length of the funnel and starts again, winding as it goes.
     const pace: N = isEmber.select(seed.z.mul(0.2).add(0.28), seed.z.mul(0.6).add(0.7))
     const run: N = fract(seed.x.add(flow.mul(pace))).toVar()
-    const tail: N = isEmber.select(float(0.012), charge.mul(0.16).add(0.15))
-    const spin: N = flow.mul(0.9).add(seed.y).mul(Math.PI * 2)
-    const outside: N = isEmber.select(seed.z.mul(0.5).add(0.16), seed.z.mul(0.05))
-    const stream = (u: N): N => wall(u, spin.add(u.mul(Math.PI * 2 * 0.85)), outside.mul(float(1).sub(u.mul(0.6))))
 
     // Arcs: a new thread several times a second, between two points on the funnel a part turn apart.
     const tick: N = floor(this.clock.mul(17).add(seed.x.mul(9))).toVar()
@@ -260,6 +256,10 @@ export class ChargeField {
             centre.assign(O.add(axis.mul(mix(float(FUNNEL_NEAR * 0.5), length.mul(charge.mul(0.25).add(1.05)), s))))
             rawHeading.assign(axis)
           }).Else(() => {
+            const tail: N = isEmber.select(float(0.012), charge.mul(0.16).add(0.15))
+            const spin: N = flow.mul(0.9).add(seed.y).mul(Math.PI * 2).toVar()
+            const outside: N = isEmber.select(seed.z.mul(0.5).add(0.16), seed.z.mul(0.05)).toVar()
+            const stream = (u: N): N => wall(u, spin.add(u.mul(Math.PI * 2 * 0.85)), outside.mul(float(1).sub(u.mul(0.6))))
             const along: N = run.sub(float(1).sub(s).mul(tail)).max(0).toVar()
             const sAt: N = stream(along).toVar()
             centre.assign(sAt)
@@ -294,54 +294,61 @@ export class ChargeField {
     const power: N = vMeta.x, vKind: N = vMeta.y, flicker: N = vMeta.z, scaleGlow: N = vMeta.w
 
     // The fragment's place on its quad: across (-1 to 1) and along (0 at the tail to 1 at the head).
-    // Branch on fRound and ribbon kind so round corners skip 3 exp()s and ribbons skip unused pow()/sin() calls.
+    // Guard behind power*waterHalfWeight and branch on fRound/kind so inactive water-half passes,
+    // faded quads, and round corners skip all exp()/pow()/sin() ALU.
     const x: N = corner.x.mul(2), h: N = corner.y.add(0.5)
-    const light: N = Fn(([xv, hv, kv, flk]: [N, N, N, N]) => {
-      const out = vec3(0, 0, 0).toVar()
-      const white = vec3(6.5, 5.2, 4.2), plasma = vec3(2.9, 0.2, 0.09), ember = vec3(1.5, 0.09, 0.02), spark = vec3(5.6, 3.3, 3.9)
-      const fRound: N = kv.greaterThan(4.5).or(kv.sub(KIND.focus).abs().lessThan(0.5))
-      If(fRound, () => {
-        const hm: N = hv.mul(2).sub(1).toVar()
-        const r2: N = xv.mul(xv).add(hm.mul(hm)).toVar()
-        If(r2.lessThan(1.0), () => {
-          const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5).toVar()
-          const edge: N = sq(float(1).sub(r2))
-          const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
-          out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
-        })
-      }).Else(() => {
-        const fEmber: N = kv.sub(KIND.ember).abs().lessThan(0.5).toVar(), fArc: N = kv.sub(KIND.arc).abs().lessThan(0.5).toVar()
-        const fLance: N = kv.sub(KIND.lance).abs().lessThan(0.5).toVar()
-        const x2: N = xv.mul(xv).toVar()
-        const taper = float(0).toVar()
-        const thin = float(1).toVar()
-        const d2 = float(x2).toVar()
-        If(fArc.or(fLance), () => {
-          taper.assign(sin(hv.mul(Math.PI)).max(0).pow(0.6))
-        }).ElseIf(fEmber, () => {
-          const hm: N = hv.mul(2).sub(1).toVar(), hm2: N = hm.mul(hm).toVar()
-          taper.assign(float(1).sub(hm2).max(0))
-          d2.assign(x2.add(hm2))
+    const evalCharge: N = Fn(([xv, hv, kv, flk, sg, pw, hw]: [N, N, N, N, N, N, N]) => {
+      const res = vec4(0, 0, 0, 0).toVar()
+      const op: N = pw.mul(hw).toVar()
+      If(op.greaterThan(0.001), () => {
+        const out = vec3(0, 0, 0).toVar()
+        const white = vec3(6.5, 5.2, 4.2), plasma = vec3(2.9, 0.2, 0.09), ember = vec3(1.5, 0.09, 0.02), spark = vec3(5.6, 3.3, 3.9)
+        const fRound: N = kv.greaterThan(4.5).or(kv.sub(KIND.focus).abs().lessThan(0.5))
+        If(fRound, () => {
+          const hm: N = hv.mul(2).sub(1).toVar()
+          const r2: N = xv.mul(xv).add(hm.mul(hm)).toVar()
+          If(r2.lessThan(1.0), () => {
+            const fFocus: N = kv.sub(KIND.focus).abs().lessThan(0.5).toVar()
+            const edge: N = sq(float(1).sub(r2))
+            const pin: N = exp(r2.mul(-250)), heart: N = exp(r2.mul(-1 / 0.035)), bloom: N = exp(r2.mul(-5)).mul(edge)
+            out.assign(white.mul(pin.mul(fFocus.select(float(1.6), float(0.5)))).add(mix(plasma.mul(1.8), white, 0.25).mul(heart.mul(fFocus.select(float(0.9), float(0.55))))).add(plasma.mul(bloom.mul(0.55))))
+          })
         }).Else(() => {
-          taper.assign(hv.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, hv))))
-          thin.assign(mix(float(0.45), float(1), hv))
+          const fEmber: N = kv.sub(KIND.ember).abs().lessThan(0.5).toVar(), fArc: N = kv.sub(KIND.arc).abs().lessThan(0.5).toVar()
+          const fLance: N = kv.sub(KIND.lance).abs().lessThan(0.5).toVar()
+          const x2: N = xv.mul(xv).toVar()
+          const taper = float(0).toVar()
+          const thin = float(1).toVar()
+          const d2 = float(x2).toVar()
+          If(fArc.or(fLance), () => {
+            taper.assign(sin(hv.mul(Math.PI)).max(0).pow(0.6))
+          }).ElseIf(fEmber, () => {
+            const hm: N = hv.mul(2).sub(1).toVar(), hm2: N = hm.mul(hm).toVar()
+            taper.assign(float(1).sub(hm2).max(0))
+            d2.assign(x2.add(hm2))
+          }).Else(() => {
+            taper.assign(hv.pow(1.7).mul(float(1).sub(smoothstep(0.93, 1, hv))))
+            thin.assign(mix(float(0.45), float(1), hv))
+          })
+          const negD2InvThin2: N = d2.negate().mul(float(1).div(thin.mul(thin))).toVar()
+          const thread: N = exp(negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03)))).toVar()
+          const halo: N = exp(negD2InvThin2.mul(1 / 0.22)).mul(sq(float(1).sub(d2.min(1)))).toVar()
+          const ribbonLight: N = fArc.select(spark.mul(thread).add(plasma.mul(halo.mul(0.5))),
+            fLance.select(plasma.mul(halo.mul(0.5)).add(mix(plasma, white, 0.5).mul(thread.mul(0.5))),
+              mix(ember, plasma, hv).mul(halo.mul(fEmber.select(float(0.9), float(0.85)))).add(mix(plasma.mul(1.6), white, hv.mul(hv)).mul(thread)))).mul(taper)
+          out.assign(ribbonLight.mul(flk))
         })
-        const negD2InvThin2: N = d2.negate().mul(float(1).div(thin.mul(thin))).toVar()
-        const thread: N = exp(negD2InvThin2.mul(fArc.select(float(20), float(1 / 0.03)))).toVar()
-        const halo: N = exp(negD2InvThin2.mul(1 / 0.22)).mul(sq(float(1).sub(d2.min(1)))).toVar()
-        const ribbonLight: N = fArc.select(spark.mul(thread).add(plasma.mul(halo.mul(0.5))),
-          fLance.select(plasma.mul(halo.mul(0.5)).add(mix(plasma, white, 0.5).mul(thread.mul(0.5))),
-            mix(ember, plasma, hv).mul(halo.mul(fEmber.select(float(0.9), float(0.85)))).add(mix(plasma.mul(1.6), white, hv.mul(hv)).mul(thread)))).mul(taper)
-        out.assign(ribbonLight.mul(flk))
+        res.assign(vec4(out.mul(sg), op))
       })
-      return out
-    })(x, h, vKind, flicker)
+      return res
+    })
 
     const material = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'thunder charge beyond water' : 'thunder charge', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
       m.positionNode = positionNode
-      m.colorNode = light.mul(scaleGlow)
-      m.opacityNode = power.mul(waterHalfWeight(positionWorld, half))
+      const evaluated: N = evalCharge(x, h, vKind, flicker, scaleGlow, power, waterHalfWeight(positionWorld, half)).toVar()
+      m.colorNode = evaluated.xyz
+      m.opacityNode = evaluated.w
       m.fog = false
       return m
     }
