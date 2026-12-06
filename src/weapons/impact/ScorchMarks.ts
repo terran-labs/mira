@@ -48,7 +48,6 @@ export class ScorchMarks {
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
     const vScorch: N = vec4(heat, fade.mul(dark), float(1).sub(smoothstep(40, 80, positionView.length())), s.z).toVarying('vScorch')
     const vGlow: N = attribute('scorchGlow', 'vec3').mul(hotExposureNode()).toVarying('vScorchGlow')
-    const p: N = uv().mul(2).sub(1), rSq: N = p.lengthSq()
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
@@ -56,33 +55,35 @@ export class ScorchMarks {
       // scorch life and inscribed disc (rSq < 1.0) so outer corners and expired slots skip all math.
       const halfShaped: N = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
-        If(vScorch.x.add(vScorch.y).greaterThan(0.001).and(rSq.lessThan(1.0)), () => {
+        const pv: N = uv().mul(2).sub(1).toVar()
+        const r2v: N = pv.dot(pv).toVar()
+        If(vScorch.x.add(vScorch.y).greaterThan(0.001).and(r2v.lessThan(1.0)), () => {
           const hw = waterHalfWeight(positionWorld, half).toVar()
           If(hw.greaterThan(0.001), () => {
-            const r: N = rSq.sqrt()
-            const a: N = atan(p.y, p.x.add(1e-6))
+            const r: N = r2v.sqrt().toVar()
+            const a: N = atan(pv.y, pv.x.add(1e-6)).toVar()
             const seed: N = vScorch.w
-            const ground: N = positionWorld.xz.add(seed.mul(37))
-            const coarse: N = mx_noise_float(ground.mul(1.3))
+            const ground: N = positionWorld.xz.add(seed.mul(37)).toVar()
+            const coarse: N = mx_noise_float(ground.mul(1.3)).toVar()
             const fine: N = float(0).toVar()
             const fineW: N = vScorch.z.toVar()
             If(fineW.greaterThan(0.001), () => {
               fine.assign(mx_noise_float(ground.mul(5.5)).mul(fineW))
             })
             const edge: N = float(0.36).add(a.mul(5).add(seed.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(seed.mul(17)).sin().mul(0.015))
-              .add(coarse.mul(0.09)).add(fine.mul(0.035))
+              .add(coarse.mul(0.09)).add(fine.mul(0.035)).toVar()
             const soft: N = float(1).sub(smoothstep(edge.sub(0.3), edge.add(0.04), r))
-            const patchy: N = smoothstep(-0.55, 0.65, fine.mul(0.7).add(coarse.mul(0.5))).mul(0.75).add(0.25)
+            const patchy: N = smoothstep(-0.55, 0.65, fine.mul(0.7).add(coarse.mul(0.5))).mul(0.75).add(0.25).toVar()
             const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
             const inside: N = soft.mul(patchy).mul(core)
             const rim: N = float(0).toVar()
             If(vScorch.x.greaterThan(0.001), () => {
-              const band: N = r.sub(edge.sub(0.04)).mul(1 / 0.035)
+              const band: N = r.sub(edge.sub(0.04)).mul(1 / 0.035).toVar()
               rim.assign(exp(band.mul(band).negate()))
             })
             // 16th power as 4 squarings instead of pow(16) log2/exp2 per pixel.
-            const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs()
-            const r2: N = rSin.mul(rSin), r4: N = r2.mul(r2), r8: N = r4.mul(r4), r16: N = r8.mul(r8)
+            const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
+            const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
             const rays: N = r16.mul(float(1).sub(smoothstep(edge, edge.add(0.5), r))).mul(smoothstep(edge.sub(0.1), edge, r))
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)
@@ -90,7 +91,7 @@ export class ScorchMarks {
           })
         })
         return out
-      })()
+      })().toVar()
       m.colorNode = halfShaped.xyz
       m.opacityNode = halfShaped.w
       m.fog = false

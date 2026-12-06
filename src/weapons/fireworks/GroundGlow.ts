@@ -64,12 +64,12 @@ export class GroundGlow {
           name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
           transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         })
-        const p: N = uv().mul(2).sub(1)
-        const rSq: N = p.lengthSq()
         const vGlowTint: N = (tint as N).mul(fade).mul(hotExposureNode()).toVarying(half === 'far' ? 'vGgFarTint' : 'vGgNearTint')
         // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on the 21.5% outer disc corners (r >= 1) and inactive water half.
         const shape: N = Fn(() => {
           const out = float(0).toVar()
+          const p: N = uv().mul(2).sub(1).toVar()
+          const rSq: N = p.dot(p).toVar()
           If(rSq.lessThan(1.0), () => {
             const w = waterHalfWeight(positionWorld, half).toVar()
             If(w.greaterThan(0.001), () => {
@@ -77,7 +77,7 @@ export class GroundGlow {
             })
           })
           return out
-        })()
+        })().toVar()
         material.colorNode = vGlowTint.mul(shape)
         material.opacityNode = shape.mul(fade)
         material.fog = false

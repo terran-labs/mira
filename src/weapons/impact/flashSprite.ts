@@ -11,15 +11,15 @@ export const flashSprite: Sprite = (p) => {
   // Skip sqrt and smoothstep in the 21.5% outer quad corners outside unit radius.
   const res = Fn(() => {
     const out = vec2(1, 0).toVar() // (brightness, alpha)
-    const r2 = p.dot(p)
+    const r2 = p.dot(p).toVar()
     If(r2.lessThan(1.0), () => {
-      const r = r2.sqrt()
-      const core = float(1).sub(smoothstep(0, 0.16, r))
-      const invR = float(1).sub(r)
+      const r = r2.sqrt().toVar()
+      const core = float(1).sub(smoothstep(0, 0.16, r)).toVar()
+      const invR = float(1).sub(r).toVar()
       const halo = invR.mul(invR).mul(invR)
       out.assign(vec2(core.mul(2.5).add(1), core.add(halo.mul(0.6)).clamp(0, 1)))
     })
     return out
-  })()
+  })().toVar()
   return { rgb: vec3(res.x, res.x, res.x), alpha: res.y }
 }
