@@ -66,6 +66,7 @@ export interface Placement { centre: Vec3; right: Vec3; up: Vec3; /** Distance f
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k]
+const len3 = (a: Vec3) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
 
 /**
  * Between the letters' feet and the underline bar, in wordmark units. The shafts' mask leaves
@@ -121,7 +122,7 @@ export function placeWordmark(mode: number, view: View, box: ScreenBox, system =
   else { z = sunZ * 1.9; unit *= 1.1 }
   const ray = add(view.forward, add(scale(view.right, x), view.up, y), view.tan)
   const centre = add(view.eye, ray, z), size = unit * view.tan * z
-  return { centre, right: scale(view.right, size), up: scale(view.up, size), sunDistance: Math.hypot(...centre), shape: FLAT }
+  return { centre, right: scale(view.right, size), up: scale(view.up, size), sunDistance: len3(centre), shape: FLAT }
 }
 const FLAT: Shape = { kind: 0, radius: 0, bearing: 0, size: 1, offset: 0, flip: 1, axisX: 0, axisZ: 0 }
 
@@ -143,7 +144,7 @@ function placeInSystem(mode: number, view: View, system: number, below: boolean,
   // out there (Galaxy, the plane test; the owner, 25 November 2026). `below` gives where it would
   // have gone, for that test.
   const level = below ? planeSide(view) : Math.max(0, planeSide(view))
-  const panel = (centre: Vec3, size: number): Placement => ({ centre, right: scale(sideways, size), up: scale(up, size), sunDistance: Math.hypot(...centre), shape: FLAT })
+  const panel = (centre: Vec3, size: number): Placement => ({ centre, right: scale(sideways, size), up: scale(up, size), sunDistance: len3(centre), shape: FLAT })
   if (mode === 4) {
     // Rays, far: a distant structure well behind the sun, its foot a little off the plane.
     const size = system * 0.62
@@ -170,7 +171,7 @@ function placeInSystem(mode: number, view: View, system: number, below: boolean,
   const curveBearing = Math.atan2(far[2] * kind, far[0] * kind)
   const curveFlip = dot([-Math.sin(curveBearing), 0, Math.cos(curveBearing)], view.right) >= 0 ? 1 : -1
   const shape: Shape = { kind, radius, bearing: curveBearing, size, offset, flip: curveFlip, axisX, axisZ }
-  return { centre, right: scale(sideways, size), up: scale(up, size), sunDistance: Math.hypot(...centre), shape }
+  return { centre, right: scale(sideways, size), up: scale(up, size), sunDistance: len3(centre), shape }
 }
 
 /**
@@ -186,14 +187,14 @@ function placeInSystem(mode: number, view: View, system: number, below: boolean,
 export const LIFT_SCALE = 0.45, LIFT_RISE = 0.3
 export function liftPlacement(p: Placement, lift: number): Placement {
   if (!(lift > 0)) return p
-  const k = 1 - (1 - LIFT_SCALE) * lift, height = Math.hypot(...p.up), rise = height * LIFT_RISE * lift
+  const k = 1 - (1 - LIFT_SCALE) * lift, height = len3(p.up), rise = height * LIFT_RISE * lift
   if (p.shape.kind !== 0) {
     const shape: Shape = { ...p.shape, size: p.shape.size * k, offset: p.shape.offset + rise }
     const centre: Vec3 = [p.centre[0], shape.offset, p.centre[2]]
-    return { centre, right: scale(p.right, k), up: scale(p.up, k), sunDistance: Math.hypot(...centre), shape }
+    return { centre, right: scale(p.right, k), up: scale(p.up, k), sunDistance: len3(centre), shape }
   }
   const centre = add(p.centre, scale(p.up, 1 / height), rise)
-  return { centre, right: scale(p.right, k), up: scale(p.up, k), sunDistance: Math.hypot(...centre), shape: p.shape }
+  return { centre, right: scale(p.right, k), up: scale(p.up, k), sunDistance: len3(centre), shape: p.shape }
 }
 
 /** The placement moved `d` world units straight up (along the placement's own up), size unchanged. */
@@ -202,17 +203,17 @@ export function raisePlacement(p: Placement, d: number): Placement {
   if (p.shape.kind !== 0) {
     const shape: Shape = { ...p.shape, offset: p.shape.offset + d }
     const centre: Vec3 = [p.centre[0], shape.offset, p.centre[2]]
-    return { ...p, centre, sunDistance: Math.hypot(...centre), shape }
+    return { ...p, centre, sunDistance: len3(centre), shape }
   }
-  const centre = add(p.centre, scale(p.up, 1 / Math.hypot(...p.up)), d)
-  return { ...p, centre, sunDistance: Math.hypot(...centre) }
+  const centre = add(p.centre, scale(p.up, 1 / len3(p.up)), d)
+  return { ...p, centre, sunDistance: len3(centre) }
 }
 
 /** The band of the camera's elevation, in radians either side of edge-on, the name glides through the plane over. */
 export const PLANE_BAND = 0.12
 /** +1 with the camera above the plane, -1 below, eased through edge-on. */
 export function planeSide(view: View): number {
-  const elevation = Math.asin(Math.max(-1, Math.min(1, view.eye[1] / (Math.hypot(...view.eye) || 1))))
+  const elevation = Math.asin(Math.max(-1, Math.min(1, view.eye[1] / (len3(view.eye) || 1))))
   const x = Math.max(0, Math.min(1, (elevation + PLANE_BAND) / (2 * PLANE_BAND)))
   return x * x * (3 - 2 * x) * 2 - 1
 }
@@ -230,8 +231,8 @@ export interface Pose { yaw: number; pitch: number; reach: number; target: Vec3 
 /** Pose to view, the galaxy's own formula (Galaxy.camera). */
 export function poseView(pose: Pose, tan: number): View {
   const cp = Math.cos(pose.pitch), eye: Vec3 = [pose.target[0] + Math.sin(pose.yaw) * cp * pose.reach, pose.target[1] + Math.sin(pose.pitch) * pose.reach, pose.target[2] + Math.cos(pose.yaw) * cp * pose.reach]
-  const f = add(pose.target, eye, -1), fl = Math.hypot(...f), forward = scale(f, 1 / fl)
-  const r: Vec3 = [-forward[2], 0, forward[0]], rl = Math.hypot(...r) || 1, right = scale(r, 1 / rl)
+  const f = add(pose.target, eye, -1), fl = len3(f), forward = scale(f, 1 / fl)
+  const r: Vec3 = [-forward[2], 0, forward[0]], rl = Math.sqrt(r[0] * r[0] + r[2] * r[2]) || 1, right = scale(r, 1 / rl)
   const up: Vec3 = [right[1] * forward[2] - right[2] * forward[1], right[2] * forward[0] - right[0] * forward[2], right[0] * forward[1] - right[1] * forward[0]]
   return { eye, forward, right, up, tan }
 }
@@ -256,28 +257,39 @@ export class WordmarkRig {
    * of snapping rapidly back. Comes to an exact rest so an idle lobby stops drawing.
    */
   step(goal: Pose, dt: number, instant: boolean): boolean {
-    if (!this.pose || instant) { this.pose = { ...goal, target: [...goal.target] }; this.speed = [0, 0]; this.trail = [0, 0]; return false }
-    const p = this.pose, k = 1 - Math.exp(-Math.max(0, dt) / WordmarkRig.SECONDS)
-    const omega = logoSpring.value, zeta = logoDamping.value, lags = [logoLag.value, logoLag.value * 0.55]
+    if (!this.pose || instant) {
+      this.pose = { yaw: goal.yaw, pitch: goal.pitch, reach: goal.reach, target: [goal.target[0], goal.target[1], goal.target[2]] }
+      this.speed[0] = 0; this.speed[1] = 0
+      this.trail[0] = 0; this.trail[1] = 0
+      return false
+    }
+    const clampedDt = dt > 0 ? dt : 0
+    const p = this.pose, k = 1 - Math.exp(-clampedDt / WordmarkRig.SECONDS)
+    const omega = logoSpring.value, zeta = logoDamping.value, lag0 = logoLag.value, lag1 = lag0 * 0.55
     // How far the goal moved since the last step, distributed evenly across 240 Hz sub-steps.
-    let turn = goal.yaw - (p.yaw + this.trail[0]!); turn = Math.atan2(Math.sin(turn), Math.cos(turn))
-    const moved = [turn, goal.pitch - (p.pitch + this.trail[1]!)]
-    const steps = Math.max(1, Math.ceil(Math.max(0, dt) * 240)), h = Math.max(0, dt) / steps
+    let turn = goal.yaw - (p.yaw + this.trail[0]!)
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+    const move1 = goal.pitch - (p.pitch + this.trail[1]!)
+    const steps = Math.max(1, Math.ceil(clampedDt * 240)), invSteps = 1 / steps, h = clampedDt * invSteps
+    const omegaSq = omega * omega, twoZetaOmega = 2 * zeta * omega, threeOmega = 3 * omega
     for (let a = 0; a < 2; a++) {
-      const lag = lags[a]!, stepMove = moved[a]! / steps, soft = lag * 0.9
+      const lag = a === 0 ? lag0 : lag1, invLag = 1 / lag, stepMove = (a === 0 ? turn : move1) * invSteps
+      const soft = lag * 0.9, invSoft = 1 / soft, maxX = lag * 0.998
       let x = this.trail[a]!, v = this.speed[a]!
       for (let i = 0; i < steps; i++) {
         // Outward motion cushions smoothly to 0 as |x| -> lag; inward motion responds immediately.
-        const u = Math.min(1, Math.abs(x) / lag)
-        const cushion = x * stepMove > 0 ? 1 - u * u : 1
+        const absX = Math.abs(x)
+        const u = absX < lag ? absX * invLag : 1
+        const u2 = u * u
+        const cushion = x * stepMove > 0 ? 1 - u2 : 1
         x += stepMove * cushion
         // Bounded restoring pull keeps large deflections returning gracefully instead of whipping back.
-        const pull = soft * Math.tanh(x / soft)
-        const edgeBrake = x * v > 0 ? 3 * omega * u * u : 0
-        v += (-omega * omega * pull - (2 * zeta * omega + edgeBrake) * v) * h
+        const pull = soft * Math.tanh(x * invSoft)
+        const edgeBrake = x * v > 0 ? threeOmega * u2 : 0
+        v += (-omegaSq * pull - (twoZetaOmega + edgeBrake) * v) * h
         x += v * h
-        if (Math.abs(x) >= lag * 0.998) {
-          x = Math.sign(x) * lag * 0.998
+        if (Math.abs(x) >= maxX) {
+          x = Math.sign(x) * maxX
           if (x * v > 0) v = 0
         }
       }
@@ -286,12 +298,19 @@ export class WordmarkRig {
     }
     p.yaw = goal.yaw; p.pitch = goal.pitch
     p.reach += (goal.reach - p.reach) * k
-    p.target = [p.target[0] + (goal.target[0] - p.target[0]) * k, p.target[1] + (goal.target[1] - p.target[1]) * k, p.target[2] + (goal.target[2] - p.target[2]) * k]
-    const still = this.trail.every((t, a) => Math.abs(t) < 2e-4 && Math.abs(this.speed[a]!) < 2e-3)
-    const settled = still && Math.abs(goal.reach - p.reach) < 1e-4 * goal.reach && Math.hypot(...add(goal.target, p.target, -1)) < 1e-4 * goal.reach
-    if (still) { this.trail = [0, 0]; this.speed = [0, 0] }
-    if (settled) this.pose = { ...goal, target: [...goal.target] }
-    else { p.yaw = goal.yaw - this.trail[0]!; p.pitch = goal.pitch - this.trail[1]! }
+    p.target[0] += (goal.target[0] - p.target[0]) * k
+    p.target[1] += (goal.target[1] - p.target[1]) * k
+    p.target[2] += (goal.target[2] - p.target[2]) * k
+    const still = Math.abs(this.trail[0]!) < 2e-4 && Math.abs(this.speed[0]!) < 2e-3
+      && Math.abs(this.trail[1]!) < 2e-4 && Math.abs(this.speed[1]!) < 2e-3
+    const tol = 1e-4 * goal.reach
+    const tdx = goal.target[0] - p.target[0], tdy = goal.target[1] - p.target[1], tdz = goal.target[2] - p.target[2]
+    const settled = still && Math.abs(goal.reach - p.reach) < tol && tdx * tdx + tdy * tdy + tdz * tdz < tol * tol
+    if (still) { this.trail[0] = 0; this.trail[1] = 0; this.speed[0] = 0; this.speed[1] = 0 }
+    if (settled) {
+      p.yaw = goal.yaw; p.pitch = goal.pitch; p.reach = goal.reach
+      p.target[0] = goal.target[0]; p.target[1] = goal.target[1]; p.target[2] = goal.target[2]
+    } else { p.yaw = goal.yaw - this.trail[0]!; p.pitch = goal.pitch - this.trail[1]! }
     return !settled
   }
 }
@@ -366,10 +385,15 @@ float markShadow(vec2 from, vec2 to) {
   // The shadow is sharp just past a letter and widens with distance beyond it, and the
   // samples are jittered per pixel so their spacing never shows as bands.
   float blocked = 0.0, span = length(dir), jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-  for (int i = 0; i < 20; i++) {
-    float t = mix(enter, leave, (float(i) + jitter) / 20.0), soft = 0.008 + 0.05 * (1.0 - t) * span;
+  float tStep = (leave - enter) * 0.05;
+  float t = enter + jitter * tStep;
+  for (int i = 0; i < 20; i++, t += tStep) {
     vec2 p = from + dir * t;
-    if (p.y > ${BAR_LINE.toFixed(4)}) blocked = max(blocked, 1.0 - smoothstep(-soft, soft, wordmarkDistance(p)));
+    if (p.y > ${BAR_LINE.toFixed(4)}) {
+      float soft = 0.008 + 0.05 * (1.0 - t) * span;
+      blocked = max(blocked, 1.0 - smoothstep(-soft, soft, wordmarkDistance(p)));
+      if (blocked >= 0.999) break;
+    }
   }
   return blocked;
 }
