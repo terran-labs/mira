@@ -175,7 +175,11 @@ class QualitySunShadow extends CSMShadowNode {
     // The cascade frusta still follow the camera every frame.
     const n = this.updates++
     const redraw = flashSwitches.shadowOnce ? n === 0 : flashSwitches.shadowEvery2 ? n % 2 === 0 : true
-    for (const cascade of this.lights) if (cascade.shadow) cascade.shadow.autoUpdate = redraw
+    const lights = this.lights
+    for (let i = 0; i < lights.length; i++) {
+      const sh = lights[i].shadow
+      if (sh) sh.autoUpdate = redraw
+    }
     if (!this.stabilizeSun) return super.updateBefore(frame)
     // CSM reads local positions synchronously. Only its placeholder lights
     // receive new world matrices here. Direct lighting keeps its true bearing.
@@ -490,6 +494,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   }
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
+  let lastAuroraLook = -1, lastAuroraStorm = false
+  let lastIonoOn = true
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -613,9 +619,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const confluence = skyAuroraConfluence.value > 0
     sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
     const lunarStorm = confluence && lookIdx === 7
-    const [aurA, aurB] = lunarStorm ? LUNAR_STORM_PALETTE : AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
-    sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
-    sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
+    if (lookIdx !== lastAuroraLook || lunarStorm !== lastAuroraStorm) {
+      lastAuroraLook = lookIdx
+      lastAuroraStorm = lunarStorm
+      const [aurA, aurB] = lunarStorm ? LUNAR_STORM_PALETTE : AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
+      sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
+      sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
+    }
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
     const dayLength = effectiveDayLength()
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
@@ -668,7 +678,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         atmo.shape.radius, skyIonosphereBase.value, skyIonosphereTop.value, pole.x, pole.y, auroraSeed(worldSeed.value), camera.x, camera.z, atmoLive.altitude)
       ionoDepth = ionoInside(atmoLive.altitude, iono)
     }
-    writeIonoUniforms(sky.iono, iono, ionoOn)
+    if (ionoOn || lastIonoOn) {
+      lastIonoOn = ionoOn
+      writeIonoUniforms(sky.iono, iono, ionoOn)
+    }
     sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
     sky.position.copy(game.camera.position)
 
