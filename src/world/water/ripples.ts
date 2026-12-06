@@ -208,13 +208,13 @@ export class Ripples {
         // Uniform-guard each slot on e.w != 0 so 1-4 disturbance frames skip the remaining 28-31 sqrts.
         for(const e of this.events) {
           If(e.w.notEqual(0),()=>{
-            const deltaE = world.sub(e.xy)
-            const r = e.z.abs()
+            const deltaE = world.sub(e.xy).toVar()
+            const r = e.z.abs().toVar()
             const d2 = deltaE.dot(deltaE).toVar()
             // Guard sqrt/div/select behind d2 < r^2 (skips ~98% of 256x256 texels per active disturbance).
             If(d2.lessThan(r.mul(r)),()=>{
-              const fall=float(1).sub(d2.sqrt().div(r))
-              const kick=fall.mul(fall).mul(e.w)
+              const fall=float(1).sub(d2.sqrt().div(r)).toVar()
+              const kick=fall.mul(fall).mul(e.w).toVar()
               sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
             })
           })
@@ -222,9 +222,9 @@ export class Ripples {
         impulse.assign(sum)
       })
       const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv()))).toVar()
-      const edge=e2.x.mul(e2.y)
-      const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
-      const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
+      const edge=e2.x.mul(e2.y).toVar()
+      const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
+      const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
       return vec4(current.x,prior.x,current.y,prior.y)
     })()
     this.quad=new T.QuadMesh(material)
