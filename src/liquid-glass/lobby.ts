@@ -24,11 +24,12 @@ void main() {
   vec3 sum = vec3(0);
   ${glassBlurTaps.map(t => `sum += texture(source, uv + axis * ${t.offset.toFixed(8)}).rgb * ${t.weight.toFixed(10)};`).join('\n')}
   float previous = texture(history, uv).a;
+  if (horizontalPass) { color = vec4(sum, previous); return; }
   float current = dot(sum, vec3(.2126, .7152, .0722));
   // One code value is the smallest update representable in this RGBA8 target.
   float difference = current - previous;
   float increment = min(abs(difference), max(abs(difference)*response, 1./255.));
-  color = vec4(sum, horizontalPass ? previous : previous + sign(difference)*increment);
+  color = vec4(sum, previous + sign(difference)*increment);
 }`
 // Settings owns one surface. The other sheets are text directly over the galaxy.
 const surfaces = '.lobby-gear-dock > button, .lobby-sheet[open] button, #lobby-settings, .update-banner'
@@ -73,7 +74,21 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return { tex, fb }
+    const paint = (s: Shape, sx: number, sy: number) => {
+    if (!canMark(s.el)) return
+    const x = Math.floor((s.x - s.w - 14) * sx), y = Math.floor(height - (s.y + s.h + 14) * sy)
+    const right = x + Math.ceil((s.w * 2 + 28) * sx) + 1, top = y + Math.ceil((s.h * 2 + 28) * sy) + 1
+    if (s.clip) {
+      const left = Math.max(x, Math.floor(s.clip.left * sx)), bottom = Math.max(y, Math.floor(height - s.clip.bottom * sy))
+      gl.scissor(left, bottom, Math.max(0, Math.min(right, Math.ceil(s.clip.right * sx)) - left),
+        Math.max(0, Math.min(top, Math.ceil(height - s.clip.top * sy)) - bottom))
+    } else gl.scissor(x, y, right - x, top - y)
+    gl.uniform4f(u.box, s.x, s.y, s.w, s.h); gl.uniform1f(u.radius, s.radius)
+    gl.uniform1f(u.panel, Number(s.panel)); gl.uniform1f(u.opacity, s.alpha); gl.uniform1f(u.pressed, Number(s.pressed))
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    mark(s.el, 'shader')
+  }
+  return { tex, fb }
   }
   let blur: WebGLProgram, face: WebGLProgram
   try { blur = program(blurSource); face = program(faceSource) }
@@ -90,7 +105,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   let revision = -1, growth = 0
   const reduced = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)')
   let changed = true, observing = false, registered: HTMLElement[] = [], observed: HTMLElement[] = [], shapes: Shape[] = []
-  let width = 0, height = 0, pw = 1, ph = 1, tw = 1, th = 1, active = false
+  let width = 0, height = 0, pw = 1, ph = 1, tw = 1, th = 1, active = false, hasPanel = false
   const dirty = () => { changed = true }
   const scrollFaces = new ScrollFaces()
   const scrollHosts = new Map<HTMLElement, HTMLElement>()
@@ -191,7 +206,9 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     }
     // Captions and dock labels are DOM siblings of the galaxy. Cut the panel's
     // rounded outline out of that layer so it cannot write across the glass.
-    const card = shapes.find(s => s.panel)
+    let card: Shape | undefined
+    for (let i = 0; i < shapes.length; i++) if (shapes[i].panel) { card = shapes[i]; break }
+    hasPanel = card !== undefined
     if (captions && card) {
       const box = captions.getBoundingClientRect()
       const l = card.x - card.w + rect.left - box.left, t = card.y - card.h + rect.top - box.top
@@ -220,6 +237,20 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D,vertical.tex)
   gl.uniform2f(u.pixels,width,height); gl.uniform2f(u.points,pw,ph); gl.drawArrays(gl.TRIANGLES,0,3)
   gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,width,height)
+  const paint = (s: Shape, sx: number, sy: number) => {
+    if (!canMark(s.el)) return
+    const x = Math.floor((s.x - s.w - 14) * sx), y = Math.floor(height - (s.y + s.h + 14) * sy)
+    const right = x + Math.ceil((s.w * 2 + 28) * sx) + 1, top = y + Math.ceil((s.h * 2 + 28) * sy) + 1
+    if (s.clip) {
+      const left = Math.max(x, Math.floor(s.clip.left * sx)), bottom = Math.max(y, Math.floor(height - s.clip.bottom * sy))
+      gl.scissor(left, bottom, Math.max(0, Math.min(right, Math.ceil(s.clip.right * sx)) - left),
+        Math.max(0, Math.min(top, Math.ceil(height - s.clip.top * sy)) - bottom))
+    } else gl.scissor(x, y, right - x, top - y)
+    gl.uniform4f(u.box, s.x, s.y, s.w, s.h); gl.uniform1f(u.radius, s.radius)
+    gl.uniform1f(u.panel, Number(s.panel)); gl.uniform1f(u.opacity, s.alpha); gl.uniform1f(u.pressed, Number(s.pressed))
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    mark(s.el, 'shader')
+  }
   return {
     get available() { return !(tuning.respectReducedTransparency && reduced.matches) },
     get dirty() { return changed || clock.active || (active && shapes.length > 0 && revision !== tuning.revision()) },
@@ -239,7 +270,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       active = true
       if (!shapes.length) { scrollFaces.clear(); presentLiquid('lobby', true); return }
       const sx = width/pw, sy = height/ph
-      if (phone.matches && shapes.some(s => s.panel)) {
+      if (hasPanel && phone.matches) {
         gl.useProgram(face); gl.uniform1f(u.veil,.78)
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
         gl.drawArrays(gl.TRIANGLES,0,3)
@@ -247,10 +278,20 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       }
       // Copy only the visible shapes plus their three-sigma sampling support.
       const pad = Math.max(64, 4 + 48 * tuning.width())
-      const x0 = Math.max(0,Math.floor(Math.min(...shapes.map(s=>s.x-s.w-pad))*sx))
-      const x1 = Math.min(width,Math.ceil(Math.max(...shapes.map(s=>s.x+s.w+pad))*sx))
-      const y0 = Math.max(0,Math.floor(height-Math.max(...shapes.map(s=>s.y+s.h+pad))*sy))
-      const y1 = Math.min(height,Math.ceil(height-Math.min(...shapes.map(s=>s.y-s.h-pad))*sy))
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      for (let i = 0; i < shapes.length; i++) {
+        const s = shapes[i]
+        const lx = s.x - s.w - pad, rx = s.x + s.w + pad
+        const ty = s.y - s.h - pad, by = s.y + s.h + pad
+        if (lx < minX) minX = lx
+        if (rx > maxX) maxX = rx
+        if (ty < minY) minY = ty
+        if (by > maxY) maxY = by
+      }
+      const x0 = Math.max(0, Math.floor(minX * sx))
+      const x1 = Math.min(width, Math.ceil(maxX * sx))
+      const y0 = Math.max(0, Math.floor(height - maxY * sy))
+      const y1 = Math.min(height, Math.ceil(height - minY * sy))
       gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,scene)
       gl.copyTexSubImage2D(gl.TEXTURE_2D,0,x0,y0,x0,y0,x1-x0,y1-y0)
       gl.useProgram(blur); gl.uniform2f(b.targetSize,tw,th)
@@ -277,22 +318,8 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         gl.uniform3f(u.edgeStrength,edges.x,edges.y,edges.z)
       }
       gl.enable(gl.SCISSOR_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
-      const paint = (s: Shape) => {
-        if (!canMark(s.el)) return
-        const x=Math.floor((s.x-s.w-14)*sx), y=Math.floor(height-(s.y+s.h+14)*sy)
-        const right = x + Math.ceil((s.w*2+28)*sx)+1, top = y + Math.ceil((s.h*2+28)*sy)+1
-        if (s.clip) {
-          const left = Math.max(x,Math.floor(s.clip.left*sx)), bottom = Math.max(y,Math.floor(height-s.clip.bottom*sy))
-          gl.scissor(left,bottom,Math.max(0,Math.min(right,Math.ceil(s.clip.right*sx))-left),
-            Math.max(0,Math.min(top,Math.ceil(height-s.clip.top*sy))-bottom))
-        } else gl.scissor(x,y,right-x,top-y)
-        gl.uniform4f(u.box,s.x,s.y,s.w,s.h); gl.uniform1f(u.radius,s.radius)
-        gl.uniform1f(u.panel,Number(s.panel)); gl.uniform1f(u.opacity,s.alpha); gl.uniform1f(u.pressed,Number(s.pressed))
-        gl.drawArrays(gl.TRIANGLES,0,3)
-        mark(s.el, 'shader')
-      }
       if (scrollHosts.size) {
-        for (const shape of shapes) if (scrollHosts.has(shape.el)) paint(shape)
+        for (let i = 0; i < shapes.length; i++) if (scrollHosts.has(shapes[i].el)) paint(shapes[i], sx, sy)
         scrollFaces.draw(canvas, scrollHosts)
         gl.disable(gl.SCISSOR_TEST)
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneRead)
@@ -300,7 +327,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         gl.enable(gl.SCISSOR_TEST)
       } else scrollFaces.clear()
-      for (const shape of shapes) if (!scrollHosts.has(shape.el)) paint(shape)
+      for (let i = 0; i < shapes.length; i++) if (!scrollHosts.has(shapes[i].el)) paint(shapes[i], sx, sy)
       gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND)
       presentLiquid('lobby', true)
     },
