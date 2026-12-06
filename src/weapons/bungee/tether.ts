@@ -248,9 +248,13 @@ export class TetherLook {
         const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest)).toVar()
         const dist = vMeta.y
         const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
-        const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half))
-        const c = max(float(0), float(1).sub(across.div(core))).toVar()
-        const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
+        const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half)).toVar()
+        const filament = float(0).toVar()
+        // Filament vanishes for across >= core (~84% of ribbon width): skip division and mix outside core.
+        If(across.lessThan(core), () => {
+          const c = float(1).sub(across.div(core)).toVar()
+          filament.assign(c.mul(c).mul(mix(0.9, 1.5, tension)))
+        })
         const pulse = float(0).toVar()
         // Slack cords (tension == 0) skip pulse fract/smoothstep.
         If(tension.greaterThan(0.001), () => {
@@ -269,10 +273,15 @@ export class TetherLook {
           })
           sheath.assign(soft2.mul(soft).mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32))
         })
-        const f = s.add(col.w).mul(1 / BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING / BEAD_HALF)
-        const along1 = max(float(0), float(1).sub(f)).toVar()
-        const wide = max(float(0), float(1).sub(across.div(this.core.mul(2.6)))).toVar()
-        const bead = along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends)
+        const bead = float(0).toVar()
+        const beadBand = this.core.mul(2.6).toVar()
+        // Beads vanish for across >= 2.6 * core (~58% of ribbon width): skip fract and division outside band.
+        If(across.lessThan(beadBand), () => {
+          const f = s.add(col.w).mul(1 / BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING / BEAD_HALF)
+          const along1 = max(float(0), float(1).sub(f)).toVar()
+          const wide = float(1).sub(across.div(beadBand)).toVar()
+          bead.assign(along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends))
+        })
         const light = col.xyz.mul(filament.mul(pulse.mul(0.8).add(0.9)).add(sheath).add(bead))
         const nightA = soft2.mul(0.42)
         const dayA = soft4.mul(DAY_DARKEN)
@@ -402,13 +411,15 @@ export class TetherLook {
       this.segDist[i] = total
     }
     const base = slot * CORD_VERTS
+    const minW = this.width * (1 + TAUT_WIDEN * tension)
+    const distScale = this.width * (MIN_SCREEN + TAUT_SCREEN * tension)
     for (let i = 0; i <= n; i++) {
       const p = points[i]
       const s = this.segDist[i]
       this.tan.subVectors(points[Math.min(n, i + 1)], points[Math.max(0, i - 1)])
       this.view.subVectors(this.camPos, p)
       // Kept in step with the cord shader, which rebuilds this width per pixel.
-      const w = Math.max(this.width * (1 + TAUT_WIDEN * tension), this.view.length() * this.width * (MIN_SCREEN + TAUT_SCREEN * tension))
+      const w = Math.max(minW, this.view.length() * distScale)
       this.side.crossVectors(this.tan, this.view)
       const len = this.side.length()
       if (len > 1e-8) this.side.multiplyScalar(w / 2 / len)
@@ -548,7 +559,8 @@ export class TetherLook {
         if (top > 0) { a.addUpdateRange(0, top * CORD_VERTS * size); a.needsUpdate = true }
       }
     }
-    const markers = this.markerShown.some(Boolean)
+    let markers = false
+    for (let i = 0; i < this.markerShown.length; i++) if (this.markerShown[i]) { markers = true; break }
     const sparks = top > 0 || markers ? MARKERS + top * PER_CORD : 0
     if (sparks > 0 || this.wasSparkLive) {
       this.wasSparkLive = sparks > 0

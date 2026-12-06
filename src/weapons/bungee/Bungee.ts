@@ -218,6 +218,9 @@ export class CordView {
   readonly group = new THREE.Group()
   readonly points = Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3())
   private readonly layers: { geo: THREE.BufferGeometry; width: number }[] = []
+  private readonly side = new THREE.Vector3()
+  private readonly tan = new THREE.Vector3()
+  private readonly view = new THREE.Vector3()
 
   constructor(mats: THREE.Material[], widths: number[]) {
     const index: number[] = []
@@ -238,9 +241,7 @@ export class CordView {
   }
 
   draw(camera: THREE.Vector3): void {
-    const side = new THREE.Vector3()
-    const tan = new THREE.Vector3()
-    const view = new THREE.Vector3()
+    const { side, tan, view } = this
     for (const { geo, width } of this.layers) {
       const pos = geo.getAttribute('position') as THREE.BufferAttribute
       for (let i = 0; i <= SEGMENTS; i++) {
