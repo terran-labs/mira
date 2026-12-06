@@ -60,6 +60,13 @@ export interface Navigator {
   invalidate(): void
 }
 
+/** Snapshot of the vehicle's rigid-body pose already read this step by Mind, avoiding duplicate Rapier FFI calls in pilots. */
+export interface PilotPose {
+  pos: { x: number; y: number; z: number }
+  linvel: { x: number; y: number; z: number }
+  rot: { x: number; y: number; z: number; w: number }
+}
+
 /** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
   /** The point to head for now (already a look-ahead point on the route, not the far goal). */
@@ -86,6 +93,8 @@ export interface DriveGoal {
   matchSpeed?: number
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
+  /** Optional rigid-body pose snapshot from Mind to skip redundant WASM FFI reads inside the pilot. */
+  pose?: PilotPose
 }
 
 /** What the pilot reports back, so the mind can replan or ask for a rescue. */

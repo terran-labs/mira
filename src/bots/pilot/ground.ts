@@ -39,9 +39,14 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
     profile: GROUND_PROFILE,
     reset() { status.stuckFor = 0; checkTime = reverseTime = brakeTime = 0; lastX = lastZ = NaN; steer = throttle = 0; braking = false },
     drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
-      const here = vehicle.body.translation(), v = vehicle.body.linvel()
-      q.copy(vehicle.body.rotation())
-      forward.set(0, 0, -1).applyQuaternion(q); up.set(0, 1, 0).applyQuaternion(q)
+      const pose = goal.pose
+      const here = pose ? pose.pos : vehicle.body.translation()
+      const v = pose ? pose.linvel : vehicle.body.linvel()
+      const r = pose ? pose.rot : vehicle.body.rotation()
+      const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+      q.set(qx, qy, qz, qw)
+      forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+      up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
       const flat = Math.sqrt(forward.x * forward.x + forward.z * forward.z) || 1
       const forwardSpeed = (v.x * forward.x + v.z * forward.z) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
       const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)

@@ -291,7 +291,7 @@ export class BotBrain implements System {
   /** Roaming: the mind drives. The brain only watches for the cases that need a rescue. */
   private roam(dt: number, input: InputState, here: { x: number; y: number; z: number }) {
     this.duck.active = false
-    const status = this.mind!.step(dt, input)
+    const status = this.mind!.step(dt, input, here)
     // Being over liquid is trouble only for wheels: a hovercraft rides on it and a jet is above it.
     const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
     let afloat = false

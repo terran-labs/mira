@@ -113,6 +113,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const gearHeight = GEAR_HEIGHT_AT_DESIGN * ((vehicle as { size?: number }).size ?? 1)
   const inertia = new THREE.Vector3()
   const inertiaFrame = new THREE.Quaternion(), inverseInertiaFrame = new THREE.Quaternion()
+  let inertiaCached = false
   // Rapier reports principal moments in their own frame, not the vehicle's XYZ axes.
   const applyInertia = (acceleration: THREE.Vector3) => acceleration.applyQuaternion(inverseInertiaFrame).multiply(inertia).applyQuaternion(inertiaFrame)
   // Progress tracking for stuckFor.
@@ -129,7 +130,11 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const fd = new THREE.Vector3(), fu = new THREE.Vector3(), fr = new THREE.Vector3(), fNose = new THREE.Vector3(), fUp = new THREE.Vector3()
   const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion(), localSpin = new THREE.Vector3()
 
-  const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const surface = (x: number, z: number) => {
+    const ground = terrain.heightAt(x, z)
+    const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
+    return liq !== undefined && liq > ground ? liq : ground
+  }
 
   /**
    * Height to fly at: the surface a little ahead (to cancel lag) plus the altitude, raised
@@ -158,12 +163,20 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
     const body = vehicle.body
-    q.copy(body.rotation()); inv.copy(q).invert()
-    pos.copy(body.translation()); vel.copy(body.linvel()); angvel.copy(body.angvel())
-    up.set(0, 1, 0).applyQuaternion(q)
-    forward.set(0, 0, -1).applyQuaternion(q)
-    inertia.copy(body.principalInertia())
-    inertiaFrame.copy(body.principalInertiaLocalFrame()); inverseInertiaFrame.copy(inertiaFrame).invert()
+    const pose = goal.pose
+    const r = pose ? pose.rot : body.rotation()
+    const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    q.set(qx, qy, qz, qw); inv.set(-qx, -qy, -qz, qw)
+    pos.copy(pose ? pose.pos : body.translation())
+    vel.copy(pose ? pose.linvel : body.linvel())
+    angvel.copy(body.angvel())
+    up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
+    forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    if (!inertiaCached) {
+      inertia.copy(body.principalInertia())
+      inertiaFrame.copy(body.principalInertiaLocalFrame()); inverseInertiaFrame.copy(inertiaFrame).invert()
+      inertiaCached = inertia.lengthSq() > 0
+    }
     input.brakes = false
     input.fire = false
 

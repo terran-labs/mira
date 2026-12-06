@@ -14,7 +14,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
-import type { DriveGoal, Navigator, NavPoint, Pilot, PilotStatus, Route } from '../pilot/types'
+import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route } from '../pilot/types'
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage, wrapDistance } from '../../../shared/wrap'
@@ -103,6 +103,11 @@ export class Mind {
   private readonly trail: NavPoint[] = []
   private bestTime = 0
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
+  private readonly pilotPose: PilotPose = {
+    pos: { x: 0, y: 0, z: 0 },
+    linvel: { x: 0, y: 0, z: 0 },
+    rot: { x: 0, y: 0, z: 0, w: 1 },
+  }
   private readonly q = new Quaternion()
   private readonly forward = new Vector3()
   private readonly normal = new Vector3()
@@ -188,13 +193,20 @@ export class Mind {
   }
 
   /** One physics step: decide, then write the controls into `input`. */
-  step(dt: number, input: InputState): PilotStatus {
+  step(dt: number, input: InputState, knownPos?: { x: number; y: number; z: number }): PilotStatus {
     const body = this.vehicle.body
     if (!body.isValid()) return this.idle
     this.time += dt
     this.budget?.enter(this)
-    const here = body.translation(), v = body.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
-    this.q.copy(body.rotation()); this.forward.set(0, 0, -1).applyQuaternion(this.q)
+    const here = knownPos ?? body.translation(), v = body.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const r = body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    this.q.set(qx, qy, qz, qw)
+    this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    const pp = this.pilotPose
+    pp.pos.x = here.x; pp.pos.y = here.y; pp.pos.z = here.z
+    pp.linvel.x = v.x; pp.linvel.y = v.y; pp.linvel.z = v.z
+    pp.rot.x = qx; pp.rot.y = qy; pp.rot.z = qz; pp.rot.w = qw
+    this.goal.pose = pp
     // A jump in one step is a teleport. Across the seam of a wrapping world it is a whole
     // tile, and the plan is still good once it is moved the same way; otherwise start afresh.
     const jx = here.x - this.lastX, jz = here.z - this.lastZ

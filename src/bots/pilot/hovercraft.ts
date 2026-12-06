@@ -79,9 +79,14 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
     const tune = hovercraftPilotTuning
     const body = vehicle.body
-    const p = body.translation(), v = body.linvel()
-    q.copy(body.rotation())
-    forward.set(0, 0, -1).applyQuaternion(q); up.set(0, 1, 0).applyQuaternion(q)
+    const pose = goal.pose
+    const p = pose ? pose.pos : body.translation()
+    const v = pose ? pose.linvel : body.linvel()
+    const r = pose ? pose.rot : body.rotation()
+    const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    q.set(qx, qy, qz, qw)
+    forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     const fLen = Math.sqrt(forward.x * forward.x + forward.z * forward.z) || 1
     const invFLen = 1 / fLen
     const fx = forward.x * invFLen, fz = forward.z * invFLen
@@ -97,7 +102,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = invDist > 0 ? dx * invDist : fx, uz = invDist > 0 ? dz * invDist : fz
     const scale = gravityScale(vehicle.worldGravityY)
-    const invMass = 1 / body.mass()
+    const invMass = 1 / vehicle.mass
     const accel = hoverThrust.value * scale * invMass
     const turnRate = hoverTurnRate.value * (Math.PI / 180)
 
