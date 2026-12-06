@@ -43,24 +43,25 @@ type N = any // TSL node; the published types are too strict for shader code wri
 // Gradient noise with a sinless hash, as in SkyMesh. Shared Fn factors the 4-corner
 // lattice hashes across shared x/y coordinates and avoids inlining 12 copies into the sky shader.
 const noise = Fn(([p]: [N]) => {
-  const i = floor(p) as N
-  const f = fract(p) as N
-  const u = f.mul(f).mul(f).mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0)) as N
+  const i = floor(p).toVar() as N
+  const f = fract(p).toVar() as N
+  const u = f.mul(f).mul(f).mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0)).toVar() as N
   const ix01 = vec2(i.x, i.x.add(1.0)) as N
   const iy01 = vec2(i.y, i.y.add(1.0)) as N
-  const px = fract(ix01.mul(0.1031)) as N
-  const py = fract(iy01.mul(0.103)) as N
-  const pz = fract(ix01.mul(0.0973)) as N
-  const s0 = px.x.add(pz.x), s1 = px.y.add(pz.y)
-  const b0 = px.x.mul(pz.x).add(s0.mul(33.33)), b1 = px.y.mul(pz.y).add(s1.mul(33.33))
-  const c0 = s0.add(33.33), c1 = s1.add(33.33)
+  const px = fract(ix01.mul(0.1031)).toVar() as N
+  const py = fract(iy01.mul(0.103)).toVar() as N
+  const pz = fract(ix01.mul(0.0973)).toVar() as N
+  const s0 = px.x.add(pz.x).toVar(), s1 = px.y.add(pz.y).toVar()
+  const b0 = px.x.mul(pz.x).add(s0.mul(33.33)).toVar(), b1 = px.y.mul(pz.y).add(s1.mul(33.33)).toVar()
+  const c0 = s0.add(33.33).toVar(), c1 = s1.add(33.33).toVar()
   const gradDot = (pxv: N, pyv: N, pzv: N, dv: N, fxv: N, fyv: N): N => {
-    const qx = pxv.add(dv), qy = pyv.add(dv), qz = pzv.add(dv)
+    const d = dv.toVar()
+    const qx = pxv.add(d).toVar(), qy = pyv.add(d).toVar(), qz = pzv.add(d).toVar()
     const gx = fract(qx.add(qy).mul(qz)).mul(2.0).sub(1.0)
     const gy = fract(qx.add(qz).mul(qy)).mul(2.0).sub(1.0)
     return gx.mul(fxv).add(gy.mul(fyv))
   }
-  const fx1 = f.x.sub(1.0), fy1 = f.y.sub(1.0)
+  const fx1 = f.x.sub(1.0).toVar(), fy1 = f.y.sub(1.0).toVar()
   const a = gradDot(px.x, py.x, pz.x, b0.add(py.x.mul(c0)), f.x, f.y)
   const b = gradDot(px.y, py.x, pz.y, b1.add(py.x.mul(c1)), fx1, f.y)
   const cc = gradDot(px.x, py.y, pz.x, b0.add(py.y.mul(c0)), f.x, fy1)
@@ -94,22 +95,22 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
   If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
     const elevation = mix(1.0, 0.1, c.elevation)
-    const toward = select(atmoOn, shell.dir, direction) as N
+    const toward = select(atmoOn, shell.dir, direction).toVar() as N
     const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
-    const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0)
+    const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0).toVar()
     If(cov.greaterThan(0.001), () => {
-      const evolve = time.mul(c.speed).mul(300.0)
+      const evolve = time.mul(c.speed).mul(300.0).toVar()
       const th = sub(1.0, cov).toVar() as N
       threshold.assign(th)
       // Progressive exact FBM bound: |noise(p)| <= 1.6, so |oct3 + oct4| <= 0.6 and |oct4| <= 0.2.
       // Clear sky patches guaranteed <= th skip 1-2 fine octaves (4-8 gradient hashes) plus exp().
       const req = th.sub(0.5).mul(1 / 0.7).toVar() as N
-      const p1 = cloudUV.mul(1000.0)
-      const p2 = p1.mul(2.0).add(evolve)
+      const p1 = cloudUV.mul(1000.0).toVar()
+      const p2 = p1.mul(2.0).add(evolve).toVar()
       const sum2 = noise(p1).add(noise(p2).mul(0.5)).toVar() as N
       If(sum2.add(0.6).greaterThan(req), () => {
-        const p3 = p2.mul(2.0).add(evolve)
+        const p3 = p2.mul(2.0).add(evolve).toVar()
         const sum3 = sum2.add(noise(p3).mul(0.25)).toVar() as N
         If(sum3.add(0.2).greaterThan(req), () => {
           const p4 = p3.mul(2.0).add(evolve)
@@ -147,33 +148,33 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
   const sunDir = s.sunDirection as N, vBetaR = s.betaR as N, vBetaM = s.betaM as N, vSunE = s.sunE as N, g = s.mieDirectionalG as N
 
   // Optical length; the cutoff at 90 degrees avoids the formula's singularity.
-  const cosZenith = max(0.0, direction.y) as N
+  const cosZenith = max(0.0, direction.y).toVar() as N
   const zenithAngle = acos(cosZenith) as N
-  const inverse = float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(RAD_TO_DEG)), -1.253))))
+  const inverse = float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(RAD_TO_DEG)), -1.253)))).toVar()
   const sR = float(RAYLEIGH_ZENITH_LENGTH).mul(inverse)
   const sM = float(MIE_ZENITH_LENGTH).mul(inverse)
   const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate()).toVar() as N
 
   const cosTheta = dot(direction, sunDir).toVar() as N
-  const c = cosTheta.mul(0.5).add(0.5)
+  const c = cosTheta.mul(0.5).add(0.5).toVar()
   const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(c.mul(c)))
-  const betaRTheta = vBetaR.mul(rPhase)
-  const g2 = g.mul(g)
+  const betaRTheta = vBetaR.mul(rPhase).toVar()
+  const g2 = g.mul(g).toVar()
   const mie = (cosT: N) => {
     const denom = max(1e-6, float(1.0).sub(float(2.0).mul(g).mul(cosT)).add(g2))
-    const invSqrtD = inverseSqrt(denom)
+    const invSqrtD = inverseSqrt(denom).toVar()
     return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
   }
-  const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON)))
-  const h1 = sub(1.0, sunDir.y)
-  const h2 = h1.mul(h1)
-  const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0)
-  const L0 = vec3(0.1).mul(Fex)
-  const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
+  const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))).toVar()
+  const h1 = sub(1.0, sunDir.y).toVar()
+  const h2 = h1.mul(h1).toVar()
+  const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0).toVar()
+  const L0 = vec3(0.1).mul(Fex).toVar()
+  const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)).toVar()
   const sky = (mPhase: N): N => {
     const ratio = add(betaRTheta, vBetaM.mul(mPhase)).mul(invBeta) as N
-    const sr = vSunE.mul(ratio)
-    const term1 = max(sr.mul(sub(1.0, Fex)), vec3(0.0))
+    const sr = vSunE.mul(ratio).toVar()
+    const term1 = max(sr.mul(sub(1.0, Fex)), vec3(0.0)).toVar()
     const term2 = max(sr.mul(Fex), vec3(0.0))
     const Lin = term1.mul(sqrt(term1)).mul(mix(vec3(1.0), sqrt(term2), horizon))
     return lowSunGraded(add(Lin, L0).mul(SKY_SCALE).add(vec3(...SKY_FLOOR)) as N, grade, s.glowTint as N)
@@ -198,12 +199,12 @@ function lowSunGraded(base: N, grade: N, glowTint: N): N {
     const out = vec3(b).toVar()
     // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
     If(g.greaterThan(0.001), () => {
-      const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9) as N
-      const lumRatio = lum.mul(1 / GLOW_KNEE)
+      const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9).toVar() as N
+      const lumRatio = lum.mul(1 / GLOW_KNEE).toVar()
       const above = max(lumRatio, 1.0)
       const gradedLum = float(GLOW_KNEE).mul(min(lumRatio, 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
-      const hi = max(b.x, max(b.y, b.z)), lo = min(b.x, min(b.y, b.z))
-      const invHi = float(1.0).div(max(hi, 1e-9))
+      const hi = max(b.x, max(b.y, b.z)).toVar(), lo = min(b.x, min(b.y, b.z))
+      const invHi = float(1.0).div(max(hi, 1e-9)).toVar()
       const sat = hi.sub(lo).mul(invHi)
       // skyMath.coolness: only cold hues (green or blue over red) take the saturation lean.
       const cool = smoothstep(0.0, 0.25, max(b.y, b.z).sub(b.x).mul(invHi))
@@ -529,11 +530,11 @@ export class AlienSkyMesh extends Mesh {
     const colorNode = Fn(() => {
       const sunAngularDiameterCos = float(0.9999566769464484)
 
-      const direction = normalize((positionWorld as N).sub(cameraPosition)) as N
+      const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
       // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       const medium = (mediumHere(this.underwaterMix) as N).toVar()
-      const skyNeed = medium.lessThan(0.999).or(direction.y.greaterThan(0.45))
+      const skyNeed = medium.lessThan(0.999).or(direction.y.greaterThan(0.45)).toVar()
       const cosTheta = float(0.0).toVar() as N
       const grade = float(0.0).toVar() as N
       const graded = vec3(0.0).toVar() as N
@@ -544,7 +545,7 @@ export class AlienSkyMesh extends Mesh {
       const limb = atmoU.light.z as N
       const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
-      const raysStrength = (this.rays.strength as N).mul(this.raysOn)
+      const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
       const night = vec3(0.0).toVar() as N
       const texColor = vec3(0.0).toVar() as N
@@ -561,11 +562,11 @@ export class AlienSkyMesh extends Mesh {
           const tint = this.glowTint as N
           const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
           // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
-          const rayLightSafe = max(ray.light, vec3(0.0))
+          const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
           const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
           const scattered = rayPow.mul(atmoU.light.x).mul(warm).toVar() as N
           // Deep air glows pale: the light scattered more than once that single scattering leaves out.
-          const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column)
+          const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column).toVar()
           const lit = mix(scattered, vec3(dot(scattered, vec3(0.2126, 0.7152, 0.0722))), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
           const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
           graded.assign(lowSunGraded(base, grade, this.glowTint as N))
@@ -597,7 +598,7 @@ export class AlienSkyMesh extends Mesh {
             nightBase.assign(nColor.mul(nightShape))
           })
           If(hasTwi, () => {
-            const c = cosTheta.mul(0.5).add(0.5)
+            const c = cosTheta.mul(0.5).add(0.5).toVar()
             nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
           })
           night.assign(nightBase.mul(air))
@@ -609,11 +610,11 @@ export class AlienSkyMesh extends Mesh {
         If(atmoOn.and(open.lessThan(0.5)), () => {
           const radius = atmoU.shape.x as N
           const altitude = atmoU.shape.z as N
-          const centerDistance = radius.add(altitude)
-          const impact = centerDistance.mul(length(direction.xz))
+          const centerDistance = radius.add(altitude).toVar()
+          const impact = centerDistance.mul(length(direction.xz)).toVar()
           const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
           const hit = direction.y.negate().mul(centerDistance).sub(chord)
-          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius) as N
+          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius).toVar() as N
           // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
           const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
           const tile = this.orbitTile as N
@@ -633,8 +634,9 @@ export class AlienSkyMesh extends Mesh {
           const moved = vec3(0.0).toVar() as N
           If(atmoOn, () => {
             // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
-            const near = max(cosTheta, 0.0).mul(max(cosTheta, 0.0))
-            moved.assign(graded.mul((this.rays.share as N).mul(min(near.mul(near).add(this.rays.fill), 1.0))))
+            const nearC = max(cosTheta, 0.0).toVar()
+            const near2 = nearC.mul(nearC).toVar()
+            moved.assign(graded.mul((this.rays.share as N).mul(min(near2.mul(near2).add(this.rays.fill), 1.0))))
           }).Else(() => {
             moved.assign(cheapRayLight)
           })
@@ -654,21 +656,21 @@ export class AlienSkyMesh extends Mesh {
         const starsHere = select(atmoOn, max(field, (atmoU.extra.y as N).mul(dark)).mul(open), field).toVar() as N
         const sp = direction.mul(STAR_CELLS).toVar() as N
         // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
-        const spDx = dFdx(sp) as N, spDy = dFdy(sp) as N
+        const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
         const pixel = max(dot(spDx, spDx), dot(spDy, spDy)).sqrt().toVar() as N
         If(skyNeed.and(starsHere.greaterThan(0.0)).and(skyY.greaterThan(-0.05)), () => {
           const cell = floor(sp)
-          const h = hash3(cell)
+          const h = hash3(cell).toVar()
           // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
           If(h.x.greaterThan(0.93), () => {
-            const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER)) as N
-            const offsetSq = dot(offset, offset) as N
+            const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER)).toVar() as N
+            const offsetSq = dot(offset, offset).toVar() as N
             const footprint = this.starSize
-            const wanted = max(this.starCellRadius, pixel.mul(footprint).mul(0.5))
-            const radius = min(wanted, STAR_MAX_RADIUS)
+            const wanted = max(this.starCellRadius, pixel.mul(footprint).mul(0.5)).toVar()
+            const radius = min(wanted, STAR_MAX_RADIUS).toVar()
             // ~70% of occupied star cells lie outside the star disc (offsetSq >= radius^2): skip sqrt/sin/smoothstep.
             If(offsetSq.lessThan(radius.mul(radius)), () => {
-              const spread = this.starCellRadius.div(wanted)
+              const spread = this.starCellRadius.div(wanted).toVar()
               const core = float(1.0).sub(smoothstep(0.0, radius, offsetSq.sqrt())).mul(spread.mul(spread))
               const present = smoothstep(0.93, 0.98, h.x)
               const rate = mix(STAR_TWINKLE_RATE[0], STAR_TWINKLE_RATE[1], h.z)
@@ -687,32 +689,32 @@ export class AlienSkyMesh extends Mesh {
       })
 
       If(this.celestialEnabled.greaterThan(0), () => {
-        const visibility = smoothstep(-0.015, 0.08, skyY).mul(mix(1, 0.24, smoothstep(-0.1, 0.35, sunDir.y)))
+        const visibility = smoothstep(-0.015, 0.08, skyY).mul(mix(1, 0.24, smoothstep(-0.1, 0.35, sunDir.y))).toVar()
         for (const slot of this.bodies) {
           const disk = slot.disk as N
           // Uniform guard skips unused moon slots (dot, length, dFdx/dFdy, smoothstep) on every sky pixel.
           If(disk.w.greaterThan(0), () => {
-            const along = dot(direction, disk.xyz)
-            const tanSq = max(0.0, float(1.0).sub(along.mul(along)))
-            const distance = sqrt(tanSq)
-            const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
-            const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
+            const along = dot(direction, disk.xyz).toVar()
+            const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
+            const distance = sqrt(tanSq).toVar()
+            const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
+            const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
               const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
               const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
-              const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
-              const coarse = field(n.mul(4.2))
-              const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7)))
-              const terrain = coarse.add(fine.mul(0.34))
+              const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
+              const coarse = field(n.mul(4.2)).toVar()
+              const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
+              const terrain = coarse.add(fine.mul(0.34)).toVar()
               const color = slot.color as N
               const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), smoothstep(-0.8, 0.44, terrain)).mul(fine.mul(0.06).add(1))
               const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
               const globe = mix(vec3(0.035, 0.17, 0.34), land, smoothstep(-0.1, 0.12, terrain))
               const clouds = smoothstep(0.58, 1.42, fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)))
               const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
-              const lit = max(dot(n, slot.light), 0)
-              const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1))
+              const lit = max(dot(n, slot.light), 0).toVar()
+              const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
               const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(color.w)
               const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
@@ -749,19 +751,19 @@ export class AlienSkyMesh extends Mesh {
           const aGate = this.aurora.gate as N
           If(aGate.greaterThan(0.001), () => {
             const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
-            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
-            const t1 = curtainTime.mul(0.032)
-            const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
-            const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
+            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N).toVar()
+            const t1 = curtainTime.mul(0.032).toVar()
+            const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6)))).toVar()
+            const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9)))).toVar()
             const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
             const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
-            const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5)
-            const r1_2 = r1.mul(r1)
+            const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
+            const r1_2 = r1.mul(r1).toVar()
             const ridge1 = r1_2.mul(r1_2).mul(r1.sqrt())
-            const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5)
-            const r2_2 = r2.mul(r2)
+            const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
+            const r2_2 = r2.mul(r2).toVar()
             const ridge2 = r2_2.mul(r2_2).mul(r2)
-            const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
+            const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
             const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
             const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
             const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
@@ -774,14 +776,14 @@ export class AlienSkyMesh extends Mesh {
         // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
         const cometStr = this.cometStrength as N
         If(vCometHead.w.greaterThan(0.001).and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
-          const rel = direction.sub(vCometHead.xyz)
+          const rel = direction.sub(vCometHead.xyz).toVar()
           const relSq = dot(rel, rel).toVar()
           // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
           If(relSq.lessThan(0.08), () => {
-            const along = dot(rel, vCometTail.xyz)
+            const along = dot(rel, vCometTail.xyz).toVar()
             const perpSq = max(relSq.sub(along.mul(along)), 0.0)
             const tailLen = vCometTail.w
-            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
+            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048)).toVar()
             const coma = exp(relSq.mul(-24000.0)).mul(0.55)
             const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
             const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
@@ -800,15 +802,15 @@ export class AlienSkyMesh extends Mesh {
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
           for (const m of vMeteors) {
             If(m.head.w.greaterThan(0.001), () => {
-              const rel = direction.sub(m.head.xyz)
+              const rel = direction.sub(m.head.xyz).toVar()
               const relSq = dot(rel, rel).toVar()
               // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
               If(relSq.lessThan(0.012), () => {
-                const along = dot(rel, m.tan.xyz)
+                const along = dot(rel, m.tan.xyz).toVar()
                 const perpSq = max(0.0, relSq.sub(along.mul(along)))
                 const invSizeSq = m.pack.x
                 const tailLen = m.tan.w
-                const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+                const behind = clamp(along.negate().div(tailLen), 0.0, 1.0).toVar()
                 const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
                 const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
                 const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
@@ -834,10 +836,10 @@ export class AlienSkyMesh extends Mesh {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
 
               // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
-              const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
+              const dayFactor = smoothstep(-0.08, 0.3, sunDir.y).toVar()
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
-              const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04) as N
-              const sunColor = rawSun.toVar() as N
+              const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04).toVar() as N
+              const sunColor = vec3(rawSun).toVar() as N
               // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
               If(grade.greaterThan(0.001), () => {
                 const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
@@ -845,29 +847,29 @@ export class AlienSkyMesh extends Mesh {
                 const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
                 sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)))
               })
-              const skyAmbient = graded.add(night)
+              const skyAmbient = graded.add(night).toVar()
 
               const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
               const beer = exp(depth.mul(-4.0)).toVar() as N
               const powder = sub(1.0, beer.mul(beer))
-              const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
+              const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0)).toVar()
               const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-              const invSqrtSd = inverseSqrt(sd)
+              const invSqrtSd = inverseSqrt(sd).toVar()
               const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
-              const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
+              const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
 
-              const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
-              const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
+              const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02)).toVar()
+              const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow).toVar()
               const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
-              const cloudColor = dayCloud.toVar() as N
+              const cloudColor = vec3(dayCloud).toVar() as N
               // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
               If(nightWeight.greaterThan(0.001), () => {
                 const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
                 const moonCos = dot(direction, moonDir)
                 const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-                const invSqrtMd = inverseSqrt(md)
+                const invSqrtMd = inverseSqrt(md).toVar()
                 const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
-                const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
+                const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
                 const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
                 cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
               })
@@ -898,15 +900,15 @@ export class AlienSkyMesh extends Mesh {
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
       // Guard underwater path/transmission/scatter behind medium > 0 so dry-air sky pixels skip exp().
-      const baseOut = max(texColor, vec3(0.0))
-      const outColor = baseOut.toVar() as N
+      const baseOut = max(texColor, vec3(0.0)).toVar()
+      const outColor = vec3(baseOut).toVar() as N
       If(medium.greaterThan(0.001), () => {
         const level = this.underwaterShaftState.x
         const depthCam = level.sub(cameraPosition.y).max(0)
         const pathToAir = float(SHAFT_REACH).toVar()
         const transmission = float(0).toVar()
         If(direction.y.greaterThan(0), () => {
-          const distSurf = depthCam.div(direction.y.max(1e-5))
+          const distSurf = depthCam.div(direction.y.max(1e-5)).toVar()
           pathToAir.assign(distSurf.min(SHAFT_REACH))
           // Outside Snell's window (direction.y <= 0.45), smoothstep is 0; skip exp().
           If(direction.y.greaterThan(0.45), () => {
