@@ -267,7 +267,8 @@ export class Engine {
     const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch)
     const motor=motorLevel(motion)
     const oscs=this.oscillators
-    for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18,5e-4)
+    this.setTarget(0,oscs[0].frequency,p.pitch,now,.18,5e-4)
+    this.setTarget(1,oscs[1].frequency,p.pitch*2.003,now,.18,5e-4)
     const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
     this.setTarget(2,this.filter.frequency,p.cutoff,now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)

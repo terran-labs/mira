@@ -32,6 +32,8 @@ import { kRate } from './kRate'
 /** Airspeed (m/s) where the wind starts to be heard, and where it is at full voice. */
 export const WIND_QUIET = 2
 export const WIND_LOUD = 32
+const INV_WIND_SPAN = 1 / (WIND_LOUD - WIND_QUIET)
+const INV_FULL_STRENGTH = 1 / FULL_STRENGTH
 /** Seconds the camera velocity is smoothed over, so a cut or a shake does not gust. */
 const CAMERA_SMOOTH = 0.15
 /** Faster than this between frames is a teleport or a seam crossing, not motion. */
@@ -46,9 +48,17 @@ export const OWN_MOTION = 0.35
 
 /** Loudness 0..1, body cutoff and whistle frequency (Hz) and whistle level for an airspeed. */
 export function windVoice(airspeed: number, air: number, out = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }) {
-  const s = unit((airspeed - WIND_QUIET) / (WIND_LOUD - WIND_QUIET))
+  const airScale = 1 / (1 + Math.max(0, air - 1) * 0.25)
+  if (!(airspeed > WIND_QUIET)) {
+    out.level = 0
+    out.body = 160 * airScale
+    out.whistle = 320
+    out.whistleLevel = 0
+    return out
+  }
+  const s = unit((airspeed - WIND_QUIET) * INV_WIND_SPAN)
   out.level = unit(air) * s * Math.sqrt(s)
-  out.body = (160 + 2600 * (s > 0 ? s ** 1.2 : 0)) / (1 + Math.max(0, air - 1) * 0.25)
+  out.body = (160 + 2600 * (s > 0 ? s ** 1.2 : 0)) * airScale
   out.whistle = 320 + 1300 * s
   out.whistleLevel = 0.3 * s * s
   return out
@@ -149,7 +159,9 @@ export class WeatherWind {
       const panTarget = windPan(rel, this.right, this.airspeed)
       if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
     }
-    return unit(Math.sqrt(w.x * w.x + w.z * w.z) / FULL_STRENGTH) * unit(air)
+    const airUnit = unit(air)
+    if (airUnit <= 0 || (w.x === 0 && w.z === 0)) return 0
+    return unit(Math.sqrt(w.x * w.x + w.z * w.z) * INV_FULL_STRENGTH) * airUnit
   }
 
   /** Stop and release every node. */
