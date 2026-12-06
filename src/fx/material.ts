@@ -145,7 +145,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const swellLen = uniform(new Vector4(1000, 1000, 1000, 1000))
   const shoalDepth = uniform(1.6), shoalFloor = uniform(0.35), shoalLip = uniform(0.3)
   let source: WaveSource | null = null
-  const shoal = (d: Node<'float'>) => smoothstep(0, shoalLip, d).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(smoothstep(0, shoalDepth, d))))
+  const shoal = (d: Node<'float'>) => {
+    const dv = d.toVar()
+    return smoothstep(0, shoalLip, dv).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(smoothstep(0, shoalDepth, dv))))
+  }
   const swellLanes = [swellLen.x, swellLen.y, swellLen.z, swellLen.w] as const
   const swellAt = (w: Node<'vec2'>, cell: Node<'float'>, depth: Node<'float'>) => Fn(() => {
     const out = float(0).toVar()
@@ -174,7 +177,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell, altitude.sub(bedAt(w, true))), grid.local.y)
   } else {
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
-    const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz
+    const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz.toVar()
     material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacing, positionGeometry.y.sub(bedAt(w, true))), 0))
   }
 
@@ -690,9 +693,10 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
   // and the tapered flame envelope (env <= 0.001 skips 2x fireNoise + 2x pow() on ~40% of empty upper corners).
   const res = Fn(() => {
     const out = vec3(0, 0, 0).toVar()
-    const absX = q.x.abs().toVar()
+    const qv = q.toVar()
+    const absX = qv.x.abs().toVar()
     If(absX.lessThan(0.98), () => {
-      const y = q.y.clamp(0, 1).toVar()
+      const y = qv.y.clamp(0, 1).toVar()
       const t = flow.mul(L.flow).toVar()
       const edgeFade = float(1).sub(smoothstep(0.6, 0.98, absX)).toVar()
       const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y).toVar()
@@ -700,16 +704,16 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
         // The whole column sways and folds, more the higher it is: slow, large, never a shear.
-        const w1 = fireNoise(vec2(q.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
-        const w2 = fireNoise(vec2(q.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
+        const w1 = fireNoise(vec2(qv.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
+        const w2 = fireNoise(vec2(qv.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
         const foldGain = float(0.7).toVar()
         If(loose.lessThan(0.999), () => { foldGain.assign(mix(y.pow(0.8), float(0.7), loose)) })
-        const x = q.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(foldGain).mul(turbulence)).toVar()
+        const x = qv.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(foldGain).mul(turbulence)).toVar()
         // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
         // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
         const sideCore = float(0).toVar()
         If(spread.greaterThan(0.5), () => {
-          sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
+          sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(qv.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
         }).Else(() => {
           const column = x.div(mix(float(0.5), float(0.22), y)).toVar()
           sideCore.assign(exp(column.mul(column).mul(-1.6)))
@@ -735,8 +739,8 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
       If(loose.lessThan(0.999).and(y.lessThan(0.95)), () => {
-        const waver = fireNoise(vec2(q.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
-        out.z.assign(exp(q.x.mul(q.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
+        const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
+        out.z.assign(exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
       })
     })
     return out
