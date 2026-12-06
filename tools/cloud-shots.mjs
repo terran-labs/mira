@@ -148,20 +148,25 @@ try {
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
       await page.evaluate(helpers)
-      await page.evaluate(({ level, extraParams }) => {
-        const { params, game } = window.mira
+      await page.evaluate(level => {
+        const { game } = window.mira
         game.quality.setAuto(false)
-        game.quality.manualChange = (_level, apply) => apply()
         game.quality.setLevel(level)
+      }, level)
+      // The player's quality veil prepares dormant passes and applies preset defaults.
+      // Apply shot overrides only once that work has finished.
+      await page.waitForFunction(level => window.mira.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
+      await page.evaluate(extraParams => {
+        const { params } = window.mira
         params.set('sun.dayLength', 0)
         // One sun for the whole world, so a shot's hour means the same wherever the camera is.
         params.set('sun.spatialScale', 0)
         params.set('bots.keepCount', true); params.set('bots.count', 0)
         for (const [id, value] of Object.entries(extraParams)) params.set(id, value)
         window.hideUi()
-      }, { level, extraParams })
-      // The level change rebuilds the chain; count only what is built after it has settled.
-      await page.waitForFunction(level => window.mira.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
+      }, extraParams)
+      // Shot overrides can trigger their own covered post-chain rebuild.
+      await page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
       await ticks(page, 90)
       await page.evaluate(() => window.countBuilds())
       for (const name of shots) {

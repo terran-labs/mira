@@ -32,6 +32,33 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
+  it('draws both underwater focus passes under the veil even when the camera is dry', () => {
+    const previous = P.postUnderwaterFocus.value
+    const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const renderer = {
+      toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as THREE.WebGPURenderer
+    const draws: boolean[][] = []
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {
+      const graph = chain['built']!
+      draws.push([graph.focusHorizontal.autoUpdate, graph.focusTex.autoUpdate])
+    })
+    try {
+      P.postUnderwaterFocus.value = 1
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+      chain.setCovered(true)
+      chain.render(renderer, scene, camera)
+      chain.setCovered(false)
+      chain.render(renderer, scene, camera)
+      expect(draws).toEqual([[true, true], [false, false]])
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      P.postUnderwaterFocus.value = previous
+    }
+  })
+
   it('retains both distinct neighbors, reuses the selected graph, and evicts a distant neighbor', async () => {
     const patched = [
       [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0],
