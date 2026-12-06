@@ -21,13 +21,22 @@ export class Mesh {
   quad(a: number, b: number, c: number, d: number): void { this.i.push(a, b, c, a, c, d) }
   /** A convex polygon as a fan. */
   poly(ring: number[], reverse = false): void {
-    const r = reverse ? [...ring].reverse() : ring
-    for (let k = 1; k < r.length - 1; k++) this.tri(r[0], r[k], r[k + 1])
+    const len = ring.length
+    if (reverse) {
+      const last = len - 1
+      for (let k = 1; k < last; k++) this.tri(ring[last], ring[last - k], ring[last - k - 1])
+    } else {
+      for (let k = 1; k < len - 1; k++) this.tri(ring[0], ring[k], ring[k + 1])
+    }
   }
   /** Quads between two rings of equal length, closed round. */
   skin(a: number[], b: number[], closed = true): void {
     const n = a.length
-    for (let k = 0; k < (closed ? n : n - 1); k++) this.quad(a[k], a[(k + 1) % n], b[(k + 1) % n], b[k])
+    const limit = closed ? n : n - 1
+    for (let k = 0; k < limit; k++) {
+      const next = k + 1 < n ? k + 1 : 0
+      this.quad(a[k], a[next], b[next], b[k])
+    }
   }
   /**
    * Mark the end of a closed solid begun at the last `begin`: if its signed volume is negative
@@ -36,9 +45,9 @@ export class Mesh {
   begin(): void { this.start = this.i.length }
   closeSolid(): void {
     let vol = 0
-    const p = this.p
-    for (let t = this.start; t < this.i.length; t += 3) {
-      const a = this.i[t] * 3, b = this.i[t + 1] * 3, c = this.i[t + 2] * 3
+    const p = this.p, idx = this.i
+    for (let t = this.start; t < idx.length; t += 3) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
       vol += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])
     }
     if (vol < 0) this.flip(this.start)
@@ -46,12 +55,14 @@ export class Mesh {
   /** For an open shell: turn faces over so that, on balance, they face away from `c`. */
   orientAway(c: V3, from = this.start): void {
     let s = 0
-    const p = this.p
-    for (let t = from; t < this.i.length; t += 3) {
-      const a = this.i[t] * 3, b = this.i[t + 1] * 3, d = this.i[t + 2] * 3
-      const u = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], v = [p[d] - p[a], p[d + 1] - p[a + 1], p[d + 2] - p[a + 2]]
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-      s += n[0] * (p[a] - c[0]) + n[1] * (p[a + 1] - c[1]) + n[2] * (p[a + 2] - c[2])
+    const p = this.p, idx = this.i, cx = c[0], cy = c[1], cz = c[2]
+    for (let t = from; t < idx.length; t += 3) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, d = idx[t + 2] * 3
+      const ax = p[a], ay = p[a + 1], az = p[a + 2]
+      const ux = p[b] - ax, uy = p[b + 1] - ay, uz = p[b + 2] - az
+      const vx = p[d] - ax, vy = p[d + 1] - ay, vz = p[d + 2] - az
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+      s += nx * (ax - cx) + ny * (ay - cy) + nz * (az - cz)
     }
     if (s < 0) this.flip(from)
   }
@@ -60,9 +71,21 @@ export class Mesh {
   }
   get triangles(): number { return this.i.length / 3 }
   /** Positions mapped through `f`, as a three.js geometry with smooth normals. */
-  geometry(f: (x: number, y: number, z: number) => V3 = (x, y, z) => [x, y, z], flip = false): THREE.BufferGeometry {
-    const out = new Float32Array(this.p.length)
-    for (let k = 0; k < this.p.length; k += 3) out.set(f(this.p[k], this.p[k + 1], this.p[k + 2]), k)
+  geometry(f?: (x: number, y: number, z: number) => V3, flip = false): THREE.BufferGeometry {
+    const p = this.p
+    const out = new Float32Array(p.length)
+    if (!f) {
+      for (let k = 0; k < p.length; k++) out[k] = p[k]
+    } else if (f === toGame) {
+      for (let k = 0; k < p.length; k += 3) { out[k] = -p[k]; out[k + 1] = p[k + 2]; out[k + 2] = p[k + 1] }
+    } else if (f === toOwn) {
+      for (let k = 0; k < p.length; k += 3) { out[k] = p[k]; out[k + 1] = p[k + 2]; out[k + 2] = -p[k + 1] }
+    } else {
+      for (let k = 0; k < p.length; k += 3) {
+        const mapped = f(p[k], p[k + 1], p[k + 2])
+        out[k] = mapped[0]; out[k + 1] = mapped[1]; out[k + 2] = mapped[2]
+      }
+    }
     const idx = this.i.slice()
     if (flip) for (let t = 0; t < idx.length; t += 3) { const s = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = s }
     const g = new THREE.BufferGeometry()
@@ -89,32 +112,49 @@ export type Station = [number, number, number, number, number]
  */
 export function lensLoft(m: Mesh, stations: Station[], n = 8, cap = true): void {
   m.begin()
-  const rings = stations.map(([z, c, th, ox, oy]) => Array.from({ length: n }, (_, k) => {
-    const a = 2 * Math.PI * k / n
-    return m.vert(ox + c / 2 * Math.cos(a), oy + th / 2 * sgnpow(Math.sin(a), .8), z)
-  }))
-  for (let j = 0; j + 1 < rings.length; j++) m.skin(rings[j], rings[j + 1])
-  if (cap) { m.poly(rings[0], true); m.poly(rings[rings.length - 1]) }
+  const cosT = new Float64Array(n), sinT = new Float64Array(n)
+  const step = (2 * Math.PI) / n
+  for (let k = 0; k < n; k++) {
+    const a = step * k
+    cosT[k] = Math.cos(a)
+    sinT[k] = sgnpow(Math.sin(a), .8)
+  }
+  const sLen = stations.length
+  const rings = new Array<number[]>(sLen)
+  for (let j = 0; j < sLen; j++) {
+    const [z, c, th, ox, oy] = stations[j]
+    const hc = c * 0.5, ht = th * 0.5
+    const ring = new Array<number>(n)
+    for (let k = 0; k < n; k++) ring[k] = m.vert(ox + hc * cosT[k], oy + ht * sinT[k], z)
+    rings[j] = ring
+  }
+  for (let j = 0; j + 1 < sLen; j++) m.skin(rings[j], rings[j + 1])
+  if (cap) { m.poly(rings[0], true); m.poly(rings[sLen - 1]) }
   m.closeSolid()
 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const norm = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
 export const lerp3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
 /** A capped round bar from p0 to p1 with `n` sides. */
 export function tube(m: Mesh, p0: V3, p1: V3, r0: number, r1: number, n = 6): void {
   m.begin()
-  const axis = norm(sub(p1, p0))
-  let side = cross(axis, [1, 0, 0])
-  side = Math.hypot(...side) > 1e-3 ? norm(side) : [0, 1, 0]
-  const other = cross(axis, side)
-  const ring = (p: V3, r: number) => Array.from({ length: n }, (_, k) => {
-    const c = Math.cos(2 * Math.PI * k / n) * r, s = Math.sin(2 * Math.PI * k / n) * r
-    return m.vert(p[0] + side[0] * c + other[0] * s, p[1] + side[1] * c + other[1] * s, p[2] + side[2] * c + other[2] * s)
-  })
-  const a = ring(p0, r0), b = ring(p1, r1)
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]
+  const al = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
+  const ax = dx / al, ay = dy / al, az = dz / al
+  // cross(axis, [1, 0, 0]) = [0, az, -ay]
+  let sx = 0, sy = az, sz = -ay
+  const sl = Math.sqrt(sy * sy + sz * sz)
+  if (sl > 1e-3) { sy /= sl; sz /= sl } else { sy = 1; sz = 0 }
+  const ox = ay * sz - az * sy, oy = az * sx - ax * sz, oz = ax * sy - ay * sx
+  const a = new Array<number>(n), b = new Array<number>(n)
+  const step = (2 * Math.PI) / n
+  for (let k = 0; k < n; k++) {
+    const ang = step * k
+    const ca = Math.cos(ang), sa = Math.sin(ang)
+    const dirX = sx * ca + ox * sa, dirY = sy * ca + oy * sa, dirZ = sz * ca + oz * sa
+    a[k] = m.vert(p0[0] + dirX * r0, p0[1] + dirY * r0, p0[2] + dirZ * r0)
+    b[k] = m.vert(p1[0] + dirX * r1, p1[1] + dirY * r1, p1[2] + dirZ * r1)
+  }
   m.skin(a, b); m.poly(a, true); m.poly(b)
   m.closeSolid()
 }
@@ -126,11 +166,14 @@ export function tube(m: Mesh, p0: V3, p1: V3, r0: number, r1: number, n = 6): vo
 export function helix(m: Mesh, turns: number, per: number, R: number, r: number, z0: number, z1: number): void {
   m.begin()
   const count = Math.floor(turns * per)
-  const st: number[][] = []
+  const st = new Array<number[]>(count + 1)
+  const aStep = (2 * Math.PI) / per
+  const zSpan = (z1 - z0) / count
+  const r6 = r * .6
   for (let k = 0; k <= count; k++) {
-    const a = 2 * Math.PI * k / per, c = Math.cos(a), s = Math.sin(a), z = z0 + (z1 - z0) * k / count
+    const a = aStep * k, c = Math.cos(a), s = Math.sin(a), z = z0 + zSpan * k
     const x = R * c, y = R * s
-    st.push([m.vert(x + c * r * .6, y + s * r * .6, z + r), m.vert(x + c * r * .6, y + s * r * .6, z - r), m.vert(x - c * r, y - s * r, z)])
+    st[k] = [m.vert(x + c * r6, y + s * r6, z + r), m.vert(x + c * r6, y + s * r6, z - r), m.vert(x - c * r, y - s * r, z)]
   }
   for (let k = 0; k < count; k++) m.skin(st[k], st[k + 1])
   m.poly(st[0], true); m.poly(st[count])
@@ -139,8 +182,11 @@ export function helix(m: Mesh, turns: number, per: number, R: number, r: number,
 
 /** Points of an ellipse-ish superellipse outline: half sizes a and b, exponent e (1 ellipse, below 1 squarer). */
 export function superellipse(n: number, a: number, b: number, e = 1, phase = 0): [number, number][] {
-  return Array.from({ length: n }, (_, k) => {
-    const t = 2 * Math.PI * k / n + phase, c = Math.cos(t), s = Math.sin(t)
-    return [a * sgnpow(c, e), b * sgnpow(s, e)]
-  })
+  const out = new Array<[number, number]>(n)
+  const step = (2 * Math.PI) / n
+  for (let k = 0; k < n; k++) {
+    const t = step * k + phase
+    out[k] = [a * sgnpow(Math.cos(t), e), b * sgnpow(Math.sin(t), e)]
+  }
+  return out
 }
