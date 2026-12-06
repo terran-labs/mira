@@ -268,7 +268,12 @@ export class TailFold {
 
   /** As built: exactly the design's ring. */
   private rest(): void {
-    for (const g of [...this.bars.map(b => b.group), this.nt.group, this.nb.group]) { g.matrix.identity(); g.matrixWorldNeedsUpdate = true; g.visible = true }
+    for (let i = 0; i < this.bars.length; i++) {
+      const g = this.bars[i].group
+      g.matrix.identity(); g.matrixWorldNeedsUpdate = true; g.visible = true
+    }
+    this.nt.group.matrix.identity(); this.nt.group.matrixWorldNeedsUpdate = true; this.nt.group.visible = true
+    this.nb.group.matrix.identity(); this.nb.group.matrixWorldNeedsUpdate = true; this.nb.group.visible = true
   }
 
   /**

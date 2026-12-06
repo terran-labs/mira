@@ -365,7 +365,9 @@ export class Materialize implements System {
       this.holds.push(hold)
     }
     hold.silent=options.silent??false
-    hold.elapsed=0;hold.seconds=seconds;hold.wallStart=now()
+    const wallNow=now()
+    if(this.holds.length===1)this.lastWall=wallNow
+    hold.elapsed=0;hold.seconds=seconds;hold.wallStart=wallNow
     hold.last.set(NaN,NaN,NaN)
     if(moving&&carry)hold.motion.copy(carry.linvel);else if(!carry)hold.motion.set(0,0,0)
     const t=body.translation(),at=options.at??t
@@ -437,6 +439,7 @@ export class Materialize implements System {
   }
 
   fixedUpdate(dt:number):void {
+    if(this.holds.length===0)return
     for(let i=this.holds.length-1;i>=0;i--){
       const hold=this.holds[i]
       if(!this.alive(hold)){this.finish(hold);continue}
@@ -450,12 +453,30 @@ export class Materialize implements System {
   }
 
   postPhysics():void {
+    if(this.holds.length===0)return
     for(const hold of this.holds)if(hold.holds&&this.alive(hold))this.pin(hold)
   }
 
   /** Feed the cloud round every vehicle materializing. Allocates nothing. */
   update(dt:number):void {
     if(arrivalLevel()!==this.level)this.build()
+    const hasHolds=this.holds.length>0
+    let hasActiveLook=false
+    for(let i=0;i<this.looks.length;i++){if(this.looks[i].active){hasActiveLook=true;break}}
+    const cloud=this.cloud
+    const clampedDt=Math.min(.1,Math.max(0,dt))
+    this.clock+=clampedDt
+    if(!hasHolds&&!hasActiveLook){
+      if(this.lastPadGlow!==0){this.lastPadGlow=0;this.terrain.setPadArrivalGlow?.(0)}
+      if(this.clock<this.aliveUntil){
+        cloud.clock.value=this.clock
+        if(!cloud.mesh.visible)cloud.mesh.visible=true
+      }else if(cloud.mesh.visible){
+        cloud.clock.value=this.clock
+        cloud.mesh.visible=false
+      }
+      return
+    }
     // Wall-clock bounds: a hold that physics has not finished in its time plus WALL_SLACK ends
     // now, and the look runs on real time, so a slow frame rate cannot stretch either.
     const t=now(),wallDt=Math.min(.5,Math.max(0,(t-this.lastWall)/1000));this.lastWall=t
@@ -463,39 +484,39 @@ export class Materialize implements System {
       const hold=this.holds[i]
       if(!hold.staged&&(t-hold.wallStart)/1000>=hold.seconds+WALL_SLACK)this.release(hold,!hold.departing)
     }
-    this.clock+=Math.min(.1,Math.max(0,dt))
-    const cloud=this.cloud
     cloud.clock.value=this.clock
-    // About two thirds of the slots alive at once, shared between holds.
-    const rate=cloud.capacity*.65/CLOUD_LIFE/Math.max(1,this.holds.length)
-    const arcs=Number(materializeArcs.value)
-    const pad=this.holds.length ? this.terrain.materializationPoint?.().position : undefined
     let padGlow=0
-    for(const hold of this.holds){
-      if(hold.staged)continue
-      hold.shown+=dt
-      hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
-      const centre=hold.holds?hold.point:hold.vehicle.object.position
-      if(pad&&!hold.departing&&hold.seconds>0){
-        const size=this.terrain.wrapSize
-        const distance=size ? wrapDistance(centre.x,centre.z,pad.x,pad.z,size) : Math.hypot(centre.x-pad.x,centre.z-pad.z)
-        const edge=Math.min(FADE_IN,hold.seconds/2)
-        const fade=T.MathUtils.smoothstep(Math.min(hold.elapsed,hold.seconds-hold.elapsed),0,edge)
-        if(distance<=PAD_DECK_RADIUS)padGlow=Math.max(padGlow,fade)
+    if(this.holds.length>0){
+      // About two thirds of the slots alive at once, shared between holds.
+      const rate=cloud.capacity*.65/CLOUD_LIFE/this.holds.length
+      const arcs=Number(materializeArcs.value)
+      const pad=this.terrain.materializationPoint?.().position
+      for(const hold of this.holds){
+        if(hold.staged)continue
+        hold.shown+=dt
+        hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
+        const centre=hold.holds?hold.point:hold.vehicle.object.position
+        if(pad&&!hold.departing&&hold.seconds>0){
+          const size=this.terrain.wrapSize
+          const distance=size ? wrapDistance(centre.x,centre.z,pad.x,pad.z,size) : Math.hypot(centre.x-pad.x,centre.z-pad.z)
+          const edge=Math.min(FADE_IN,hold.seconds/2)
+          const fade=T.MathUtils.smoothstep(Math.min(hold.elapsed,hold.seconds-hold.elapsed),0,edge)
+          if(distance<=PAD_DECK_RADIUS)padGlow=Math.max(padGlow,fade)
+        }
+        this.track(hold,centre,dt)
+        inherited.copy(hold.motion)
+        this.colorsOf(hold.vehicle)
+        // Arriving, the cloud is drawn in; departing, it drifts out, at half the rate.
+        if(hold.departing)hold.owed-=rate*dt*.5*Math.min(1,hold.shown/FADE_IN)
+        while(hold.owed>=1){hold.owed--;this.puff(centre,hold.departing)}
+        inherited.set(0,0,0)
+        if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
+        if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
       }
-      this.track(hold,centre,dt)
-      inherited.copy(hold.motion)
-      this.colorsOf(hold.vehicle)
-      // Arriving, the cloud is drawn in; departing, it drifts out, at half the rate.
-      if(hold.departing)hold.owed-=rate*dt*.5*Math.min(1,hold.shown/FADE_IN)
-      while(hold.owed>=1){hold.owed--;this.puff(centre,hold.departing)}
-      inherited.set(0,0,0)
-      if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
-      if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
     }
     if(padGlow!==this.lastPadGlow){this.lastPadGlow=padGlow;this.terrain.setPadArrivalGlow?.(padGlow)}
     cloud.mesh.visible=this.clock<this.aliveUntil
-    this.updateLooks(wallDt)
+    if(hasActiveLook)this.updateLooks(wallDt)
   }
 
   /** Ease the cloud's inherited motion toward its centre's motion this frame. */

@@ -95,6 +95,9 @@ export interface SkipContact {
 /** Force per unit of the hull's whole mass, and the lift over weight it came from (0 when none). */
 export interface SkipForce { x: number; y: number; z: number; q: number; /** The friction part of it, along the surface. */ fx?: number; fy?: number; fz?: number }
 
+let lastKeepVal = -1
+let lastKeepZeta = 0
+
 /** The planing lift at one contact, per unit of the hull's mass. Writes into and returns `out`. */
 export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   out.x = out.y = out.z = out.q = out.fx = out.fy = out.fz = 0
@@ -116,8 +119,16 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   const lift = c.g * q * wet * c.share
   // Damping of the spring (lift grows by g q share over `full` of depth) for the chosen
   // restitution: a spring-damper keeps exp(-zeta pi / sqrt(1 - zeta^2)) of its speed.
-  const le = 0.5 * Math.log(THREE.MathUtils.clamp(skipKeep.value * (c.keep ?? 1), 0.01, 0.99))
-  const zeta = -le / Math.sqrt(Math.PI * Math.PI + le * le)
+  const keepArg = THREE.MathUtils.clamp(skipKeep.value * (c.keep ?? 1), 0.01, 0.99)
+  let zeta: number
+  if (keepArg === lastKeepVal) {
+    zeta = lastKeepZeta
+  } else {
+    const le = 0.5 * Math.log(keepArg)
+    zeta = -le / Math.sqrt(Math.PI * Math.PI + le * le)
+    lastKeepVal = keepArg
+    lastKeepZeta = zeta
+  }
   // The water pushes, never pulls: the damper only eases the push as the hull leaves.
   const push = Math.max(0, lift - 2 * zeta * Math.sqrt(c.g * q / c.full) * c.share * un)
   const drag = vt > 1e-6 ? skipFriction.value * (c.friction ?? 1) * push / vt : 0
@@ -540,13 +551,11 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
       netTx += -w.x * k; netTz += -w.z * k
     }
     if (!tyres && bowPitch > 0 && totalPushN > 0) {
-      fwdH.set(0, 0, -1).applyQuaternion(rq)
-      const nosePitch = Math.asin(THREE.MathUtils.clamp(fwdH.y, -1, 1))
+      const nosePitch = Math.asin(THREE.MathUtils.clamp(-bzY, -1, 1))
       if (nosePitch < 0.14) {
         const tauMag = bowPitch * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * Math.min(0.35, 0.14 - nosePitch) * I.x * 18
         if (Number.isFinite(tauMag) && tauMag > 0) {
-          fwdH.set(1, 0, 0).applyQuaternion(rq)
-          netTx += fwdH.x * tauMag; netTy += fwdH.y * tauMag; netTz += fwdH.z * tauMag
+          netTx += tyreAxle.x * tauMag; netTy += tyreAxle.y * tauMag; netTz += tyreAxle.z * tauMag
         }
       }
     }
@@ -567,7 +576,7 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
         // Aft passive skeg: bounded overdamped yaw alignment toward travel + optional turn lead
         // (scaled by weight-bounded contact so high-g bounces never inject rotational impulses).
         if (keel.skeg > 0) {
-          fwdH.set(0, 0, -1).applyQuaternion(rq)
+          fwdH.set(-bzX, -bzY, -bzZ)
           const fn = fwdH.dot(meanN)
           fwdH.addScaledVector(meanN, -fn)
           if (fwdH.lengthSq() > 1e-6) {

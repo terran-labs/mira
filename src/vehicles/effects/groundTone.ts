@@ -33,10 +33,11 @@ function hexMix(a: number, b: number, t: number, out: RGB): RGB {
 export function luminance(c: readonly number[]): number { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
 
 const cache = new Map<number, RGB>()
+const kindIndex = new Map<SurfaceKind, number>(SURFACE_KINDS.map((k, i) => [k, i]))
 
 /** Linear colour of the bare ground of `kind` on planet look `look`, from that look's palette. */
 export function groundColour(look: number, kind: SurfaceKind): Readonly<RGB> {
-  const key = look * 16 + SURFACE_KINDS.indexOf(kind)
+  const key = look * 16 + (kindIndex.get(kind) ?? -1)
   let c = cache.get(key)
   if (c) return c
   const p = paletteFor(look), mid = (a: number, b: number) => hexMix(a, b, 0.5, [0, 0, 0])
@@ -91,7 +92,7 @@ const toned = new Map<number, RGB>()
  * nothing. `table` tells apart tones from different tables (0 marks, 1 dust).
  */
 export function surfaceTone(look: number, kind: SurfaceKind, t: Tone, table: number): Readonly<RGB> {
-  const k = (table * 64 + look) * 16 + SURFACE_KINDS.indexOf(kind)
+  const k = (table * 64 + look) * 16 + (kindIndex.get(kind) ?? -1)
   let c = toned.get(k)
   if (!c) { c = tone(groundColour(look, kind), t, [0, 0, 0]); toned.set(k, c) }
   return c
@@ -106,7 +107,7 @@ const ratios = new Map<number, RGB>()
  * does not read as a black stripe. Cached per planet and surface, so a wheel allocates nothing.
  */
 export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RGB> {
-  const k = look * 16 + SURFACE_KINDS.indexOf(kind)
+  const k = look * 16 + (kindIndex.get(kind) ?? -1)
   let r = ratios.get(k)
   if (r) return r
   const ground = groundColour(look, kind), mark = tone(ground, t, [0, 0, 0]), l = luminance(ground)

@@ -9,7 +9,9 @@ export interface Eased { x: number; v: number }
 export function criticalEase(state: Eased, target: number, time: number, dt: number): number {
   if (time <= 0) { state.x = target; state.v = 0; return target }
   if (dt <= 0) return state.x
-  const w = 2 / time, e = Math.exp(-w * dt), x = state.x - target, k = (state.v + w * x) * dt
+  const x = state.x - target
+  if (x === 0 && state.v === 0) return target
+  const w = 2 / time, e = Math.exp(-w * dt), k = (state.v + w * x) * dt
   state.x = target + (x + k) * e; state.v = (state.v - w * k) * e
   return state.x
 }

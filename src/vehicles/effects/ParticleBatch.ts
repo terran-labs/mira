@@ -280,11 +280,18 @@ export class ParticleBatch {
     let vx=velocity.x,vz=velocity.z
     if(this.windShare>0&&this.drift){const g=this.gust;g.x=g.y=g.z=0;this.drift(position.x,position.y,position.z,g);if(Number.isFinite(g.x)&&Number.isFinite(g.z)){vx+=g.x*this.windShare;vz+=g.z*this.windShare}}
     const { origin, velocity: motion, settings, tint } = this.buffers
-    origin.setXYZ(i,position.x,position.y,position.z);motion.setXYZ(i,vx,velocity.y,vz)
-    settings.setXYZW(i,this.clock.value+delay,life,size,grow);tint.setXYZ(i,color.r,color.g,color.b)
+    const o3 = i * 3, o4 = i * 4
+    const oa = origin.array as Float32Array
+    oa[o3] = position.x; oa[o3 + 1] = position.y; oa[o3 + 2] = position.z
+    const ma = motion.array as Float32Array
+    ma[o3] = vx; ma[o3 + 1] = velocity.y; ma[o3 + 2] = vz
+    const sa = settings.array as Float32Array
+    sa[o4] = this.clock.value + delay; sa[o4 + 1] = life; sa[o4 + 2] = size; sa[o4 + 3] = grow
+    const ta = tint.array as Float32Array
+    ta[o3] = color.r; ta[o3 + 1] = color.g; ta[o3 + 2] = color.b
     // Spelled out: a tuple list here allocated five arrays for every particle born.
-    origin.addUpdateRange(i*3,3);origin.needsUpdate=true;motion.addUpdateRange(i*3,3);motion.needsUpdate=true
-    settings.addUpdateRange(i*4,4);settings.needsUpdate=true;tint.addUpdateRange(i*3,3);tint.needsUpdate=true
+    origin.addUpdateRange(o3,3);origin.needsUpdate=true;motion.addUpdateRange(o3,3);motion.needsUpdate=true
+    settings.addUpdateRange(o4,4);settings.needsUpdate=true;tint.addUpdateRange(o3,3);tint.needsUpdate=true
   }
   /**
    * Move every stored birth position by (dx, dz), for a world seam: the world is redrawn one
@@ -295,6 +302,7 @@ export class ParticleBatch {
    * later emit would have to subtract the running offset; a shift is a rare event.
    */
   shift(dx:number,dz:number){
+    if (this.emitted === 0 || this.clock.value > this.maxExpiry) return
     const { origin } = this.buffers
     const a=origin.array as Float32Array
     for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}

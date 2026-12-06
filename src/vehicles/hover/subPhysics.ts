@@ -42,18 +42,22 @@ export class SubPhysics {
     const steer = MathUtils.clamp(input.x, -1, 1)
     const speed = velocity.dot(forward)
     const throttle = input.brakes ? 0 : MathUtils.clamp(input.y, -.4, 1)
-    const drive = thrust.value * throttle
-    const axialDrag = thrust.value * speed * Math.abs(speed) / topSpeed.value ** 2
-    const braking = input.brakes ? speed * grip.value : 0
+    const thrustVal = thrust.value
+    const gripVal = grip.value
+    const topVal = topSpeed.value
+    const drive = thrustVal * throttle
+    const axialDrag = thrustVal * speed * Math.abs(speed) / (topVal * topVal)
+    const braking = input.brakes ? speed * gripVal : 0
     const force = this.force.copy(forward).multiplyScalar(drive - axialDrag - braking)
-      .addScaledVector(right, -velocity.dot(right) * grip.value)
-      .addScaledVector(up, -velocity.dot(up) * grip.value)
+      .addScaledVector(right, -velocity.dot(right) * gripVal)
+      .addScaledVector(up, -velocity.dot(up) * gripVal)
     force.y += gravity * (1 + trim * ballast.value) - velocity.y * .6
     // Negative ballast can start a dive while the hull is still riding on its hover cushion.
     body.addForce(force.multiplyScalar(wet * mass), true)
 
-    const targetPitch = Math.sin(trim * pitch.value * MathUtils.DEG2RAD)
-    const targetBank = Math.sin(MathUtils.clamp(-steer * .65 + input.w, -1, 1) * bank.value * MathUtils.DEG2RAD)
+    const targetPitch = trim === 0 ? 0 : Math.sin(trim * pitch.value * MathUtils.DEG2RAD)
+    const bankInput = MathUtils.clamp(-steer * .65 + input.w, -1, 1)
+    const targetBank = bankInput === 0 ? 0 : Math.sin(bankInput * bank.value * MathUtils.DEG2RAD)
     const yawRate = -steer * yaw.value * MathUtils.DEG2RAD
     const pitchAccel = (targetPitch - forward.y) * 12 - spin.dot(right) * 5
     const rollAccel = (right.y - targetBank) * 12 - spin.dot(forward) * 5
