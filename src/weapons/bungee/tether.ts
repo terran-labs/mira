@@ -155,6 +155,8 @@ export class TetherLook {
   private readonly core: N = uniform(0.16)
   /** The ribbon's width in metres at this level (the shader rebuilds each pixel's width). */
   private readonly ribbon: N = uniform(WIDTH)
+  private readonly cordAttrs: readonly THREE.BufferAttribute[]
+  private readonly sparkAttrs: readonly THREE.InstancedBufferAttribute[]
   private readonly pos: Float32Array
   private readonly along: Float32Array
   private readonly color: Float32Array
@@ -194,17 +196,27 @@ export class TetherLook {
     const cordGeo = cordGeometry(TETHER_CORDS * CORD_VERTS)
     const index = new Uint16Array(TETHER_CORDS * TETHER_SEGMENTS * 6)
     cordGeo.setIndex(new THREE.BufferAttribute(index, 1))
-    this.pos = cordGeo.getAttribute('position').array as Float32Array
-    this.along = cordGeo.getAttribute('gtAlong').array as Float32Array
-    this.color = cordGeo.getAttribute('gtColor').array as Float32Array
-    this.fade = cordGeo.getAttribute('gtFade').array as Float32Array
+    const cordPosAttr = cordGeo.getAttribute('position') as THREE.BufferAttribute
+    const cordAlongAttr = cordGeo.getAttribute('gtAlong') as THREE.BufferAttribute
+    const cordColorAttr = cordGeo.getAttribute('gtColor') as THREE.BufferAttribute
+    const cordFadeAttr = cordGeo.getAttribute('gtFade') as THREE.BufferAttribute
+    this.cordAttrs = [cordPosAttr, cordAlongAttr, cordColorAttr, cordFadeAttr]
+    this.pos = cordPosAttr.array as Float32Array
+    this.along = cordAlongAttr.array as Float32Array
+    this.color = cordColorAttr.array as Float32Array
+    this.fade = cordFadeAttr.array as Float32Array
     cordGeo.setDrawRange(0, 0)
 
     const sparkGeo = sparkGeometry(MARKERS + TETHER_CORDS * PER_CORD)
-    this.sC = sparkGeo.getAttribute('gsCentre').array as Float32Array
-    this.sU = sparkGeo.getAttribute('gsAxisU').array as Float32Array
-    this.sV = sparkGeo.getAttribute('gsAxisV').array as Float32Array
-    this.sK = sparkGeo.getAttribute('gsColor').array as Float32Array
+    const sparkCAttr = sparkGeo.getAttribute('gsCentre') as THREE.InstancedBufferAttribute
+    const sparkUAttr = sparkGeo.getAttribute('gsAxisU') as THREE.InstancedBufferAttribute
+    const sparkVAttr = sparkGeo.getAttribute('gsAxisV') as THREE.InstancedBufferAttribute
+    const sparkKAttr = sparkGeo.getAttribute('gsColor') as THREE.InstancedBufferAttribute
+    this.sparkAttrs = [sparkCAttr, sparkUAttr, sparkVAttr, sparkKAttr]
+    this.sC = sparkCAttr.array as Float32Array
+    this.sU = sparkUAttr.array as Float32Array
+    this.sV = sparkVAttr.array as Float32Array
+    this.sK = sparkKAttr.array as Float32Array
     sparkGeo.instanceCount = 0
 
     this.cord = new THREE.Mesh(cordGeo, this.cordMaterial('near'))
@@ -404,26 +416,30 @@ export class TetherLook {
   writeCord(slot: number, points: readonly THREE.Vector3[], tension: number, phase: number, rgb: readonly number[], surface?: CordSurface, fade = 1): void {
     if (slot < 0) return
     const n = this.segments
+    const segDist = this.segDist
     let total = 0
-    this.segDist[0] = 0
+    segDist[0] = 0
     for (let i = 1; i <= n; i++) {
       total += points[i].distanceTo(points[i - 1])
-      this.segDist[i] = total
+      segDist[i] = total
     }
     const base = slot * CORD_VERTS
     const minW = this.width * (1 + TAUT_WIDEN * tension)
     const distScale = this.width * (MIN_SCREEN + TAUT_SCREEN * tension)
+    const pos = this.pos, along = this.along, color = this.color, fadeArr = this.fade
+    const r0 = rgb[0], r1 = rgb[1], r2 = rgb[2]
+    const edges0 = this.edges[0], edges1 = this.edges[1]
     for (let i = 0; i <= n; i++) {
       const p = points[i]
-      const s = this.segDist[i]
-      this.tan.subVectors(points[Math.min(n, i + 1)], points[Math.max(0, i - 1)])
+      const s = segDist[i]
+      this.tan.subVectors(points[i < n ? i + 1 : n], points[i > 0 ? i - 1 : 0])
       this.view.subVectors(this.camPos, p)
       // Kept in step with the cord shader, which rebuilds this width per pixel.
       const w = Math.max(minW, this.view.length() * distScale)
       this.side.crossVectors(this.tan, this.view)
       const len = this.side.length()
-      if (len > 1e-8) this.side.multiplyScalar(w / 2 / len)
-      else this.side.set(w / 2, 0, 0)
+      if (len > 1e-8) this.side.multiplyScalar(w * 0.5 / len)
+      else this.side.set(w * 0.5, 0, 0)
       // Preserve full width when airborne and clear. At surface contact (including
       // a wide ribbon whose edge would hit the ground), taper this endpoint to its
       // unchanged centre BEFORE edge draping. The adjoining triangles provide the
@@ -434,25 +450,31 @@ export class TetherLook {
         const rightGap = p.y + this.side.y - surface.heightAt(p.x + this.side.x, p.z + this.side.z)
         if (Math.min(leftGap, rightGap) <= CORD_CLEARANCE) this.side.set(0, 0, 0)
       }
-      for (let k = 0; k < 2; k++) {
-        const v = base + i * 2 + k, sign = k ? 1 : -1
-        this.edges[k][i].set(p.x + this.side.x * sign, p.y + this.side.y * sign, p.z + this.side.z * sign)
-        this.pos[v * 3] = p.x + this.side.x * sign
-        this.pos[v * 3 + 1] = p.y + this.side.y * sign
-        this.pos[v * 3 + 2] = p.z + this.side.z * sign
-        this.along[v * 4] = s; this.along[v * 4 + 1] = total - s; this.along[v * 4 + 2] = sign; this.along[v * 4 + 3] = tension
-        this.color[v * 4] = rgb[0]; this.color[v * 4 + 1] = rgb[1]; this.color[v * 4 + 2] = rgb[2]; this.color[v * 4 + 3] = phase
-        this.fade[v] = fade
-      }
+      const sx = this.side.x, sy = this.side.y, sz = this.side.z
+      const px = p.x, py = p.y, pz = p.z
+      const restS = total - s
+      const v0 = base + i * 2, v1 = v0 + 1
+      edges0[i].set(px - sx, py - sy, pz - sz)
+      edges1[i].set(px + sx, py + sy, pz + sz)
+      const p0 = v0 * 3, p1 = v1 * 3
+      pos[p0] = px - sx; pos[p0 + 1] = py - sy; pos[p0 + 2] = pz - sz
+      pos[p1] = px + sx; pos[p1 + 1] = py + sy; pos[p1 + 2] = pz + sz
+      const a0 = v0 * 4, a1 = v1 * 4
+      along[a0] = s; along[a0 + 1] = restS; along[a0 + 2] = -1; along[a0 + 3] = tension
+      along[a1] = s; along[a1 + 1] = restS; along[a1 + 2] = 1; along[a1 + 3] = tension
+      color[a0] = r0; color[a0 + 1] = r1; color[a0 + 2] = r2; color[a0 + 3] = phase
+      color[a1] = r0; color[a1 + 1] = r1; color[a1 + 2] = r2; color[a1 + 3] = phase
+      fadeArr[v0] = fade; fadeArr[v1] = fade
     }
     if (surface) {
       for (let k = 0; k < 2; k++) {
         // False means visual-clearance fallback, not untouched geometry. Keep
         // writing it: physical anchors stay fixed and attachment is not certified.
-        drapeCord(this.edges[k], n + 1, surface)
+        const edge = this.edges[k]
+        drapeCord(edge, n + 1, surface)
         for (let i = 0; i <= n; i++) {
-          const p = this.edges[k][i], v = (base + i * 2 + k) * 3
-          this.pos[v] = p.x; this.pos[v + 1] = p.y; this.pos[v + 2] = p.z
+          const p = edge[i], v = (base + i * 2 + k) * 3
+          pos[v] = p.x; pos[v + 1] = p.y; pos[v + 2] = p.z
         }
       }
     }
@@ -553,10 +575,12 @@ export class TetherLook {
       const g = this.cord.geometry
       g.setDrawRange(0, top * this.segments * 6)
       this.cord.visible = top > 0
-      for (const [name, size] of [['position', 3], ['gtAlong', 4], ['gtColor', 4], ['gtFade', 1]] as const) {
-        const a = g.getAttribute(name) as THREE.BufferAttribute
+      const attrs = this.cordAttrs
+      const verts = top * CORD_VERTS
+      for (let i = 0; i < attrs.length; i++) {
+        const a = attrs[i]
         a.clearUpdateRanges()
-        if (top > 0) { a.addUpdateRange(0, top * CORD_VERTS * size); a.needsUpdate = true }
+        if (top > 0) { a.addUpdateRange(0, verts * a.itemSize); a.needsUpdate = true }
       }
     }
     let markers = false
@@ -566,10 +590,12 @@ export class TetherLook {
       this.wasSparkLive = sparks > 0
       this.sparks.geometry.instanceCount = sparks
       this.sparks.visible = sparks > 0
-      for (const name of ['gsCentre', 'gsAxisU', 'gsAxisV', 'gsColor']) {
-        const a = this.sparks.geometry.getAttribute(name) as THREE.InstancedBufferAttribute
+      const sAttrs = this.sparkAttrs
+      const sCount = sparks * 4
+      for (let i = 0; i < sAttrs.length; i++) {
+        const a = sAttrs[i]
         a.clearUpdateRanges()
-        if (sparks > 0) { a.addUpdateRange(0, sparks * 4); a.needsUpdate = true }
+        if (sparks > 0) { a.addUpdateRange(0, sCount); a.needsUpdate = true }
       }
     }
   }
