@@ -65,8 +65,14 @@ export function loopStep(vertexCount: number, faces: ArrayLike<number>, tags: Ar
   // Vertex rings: neighbours with the sharpness of the edge to each.
   const ringCount = new Uint32Array(n), sharpCount = new Uint32Array(n), sharpSum = new Float64Array(n)
   for (let e = 0; e < edgeCount; e++) {
-    ringCount[ea[e]]++; ringCount[eb[e]]++
-    if (sharp[e] > 0) for (const v of [ea[e], eb[e]]) { sharpCount[v]++; sharpSum[v] += Math.min(sharp[e], 1e3) }
+    const va = ea[e], vb = eb[e]
+    ringCount[va]++; ringCount[vb]++
+    const se = sharp[e]
+    if (se > 0) {
+      const clamped = se < 1e3 ? se : 1e3
+      sharpCount[va]++; sharpSum[va] += clamped
+      sharpCount[vb]++; sharpSum[vb] += clamped
+    }
   }
   const ringStart = new Uint32Array(n + 1)
   for (let v = 0; v < n; v++) ringStart[v + 1] = ringStart[v] + ringCount[v]
@@ -111,10 +117,15 @@ export function loopStep(vertexCount: number, faces: ArrayLike<number>, tags: Ar
   // Four children per face; children inherit the role.
   const outFaces = new Uint32Array(faceCount * 12), outTags = new Uint8Array(faceCount * 4)
   for (let f = 0; f < faceCount; f++) {
-    const a = faces[f * 3], b = faces[f * 3 + 1], c = faces[f * 3 + 2]
-    const ab = n + faceEdges[f * 3], bc = n + faceEdges[f * 3 + 1], ca = n + faceEdges[f * 3 + 2]
-    outFaces.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], f * 12)
-    outTags.fill(tags[f], f * 4, f * 4 + 4)
+    const f3 = f * 3, o = f * 12, t4 = f * 4
+    const a = faces[f3], b = faces[f3 + 1], c = faces[f3 + 2]
+    const ab = n + faceEdges[f3], bc = n + faceEdges[f3 + 1], ca = n + faceEdges[f3 + 2]
+    outFaces[o] = a; outFaces[o + 1] = ab; outFaces[o + 2] = ca
+    outFaces[o + 3] = ab; outFaces[o + 4] = b; outFaces[o + 5] = bc
+    outFaces[o + 6] = ca; outFaces[o + 7] = bc; outFaces[o + 8] = c
+    outFaces[o + 9] = ab; outFaces[o + 10] = bc; outFaces[o + 11] = ca
+    const tag = tags[f]
+    outTags[t4] = tag; outTags[t4 + 1] = tag; outTags[t4 + 2] = tag; outTags[t4 + 3] = tag
   }
   // Each crease edge becomes two crease edges through its new midpoint, one step less sharp;
   // role borders and open edges are found again from the topology.
@@ -128,11 +139,16 @@ export function loopStep(vertexCount: number, faces: ArrayLike<number>, tags: Ar
 
 /** Applies a stencil to xyz data. */
 export function applyStencil(s: Stencil, data: ArrayLike<number>): Float32Array {
-  const out = new Float32Array(s.rows * 3)
-  for (let i = 0; i < s.rows; i++) {
+  const rows = s.rows, start = s.start, index = s.index, weight = s.weight
+  const out = new Float32Array(rows * 3)
+  for (let i = 0; i < rows; i++) {
     let x = 0, y = 0, z = 0
-    for (let k = s.start[i]; k < s.start[i + 1]; k++) { const j = s.index[k] * 3, w = s.weight[k]; x += w * data[j]; y += w * data[j + 1]; z += w * data[j + 2] }
-    out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z
+    for (let k = start[i], end = start[i + 1]; k < end; k++) {
+      const j = index[k] * 3, w = weight[k]
+      x += w * data[j]; y += w * data[j + 1]; z += w * data[j + 2]
+    }
+    const o = i * 3
+    out[o] = x; out[o + 1] = y; out[o + 2] = z
   }
   return out
 }
@@ -141,7 +157,7 @@ export function applyStencil(s: Stencil, data: ArrayLike<number>): Float32Array 
 export function subdivide(cage: Cage, levels: number, limit = false): { positions: Float32Array; faces: Uint32Array; tags: Uint8Array } {
   let positions: Float32Array = Float32Array.from(cage.positions), faces: Uint32Array = Uint32Array.from(cage.faces)
   let tags: Uint8Array = Uint8Array.from(cage.tags), creases: Uint32Array = Uint32Array.from(cage.creases)
-  let sharpness: Float32Array = cage.sharpness ? Float32Array.from(cage.sharpness) : Float32Array.from(creases.filter((_, i) => i % 2 === 0), () => Infinity)
+  let sharpness: Float32Array = cage.sharpness ? Float32Array.from(cage.sharpness) : new Float32Array(creases.length >> 1).fill(Infinity)
   for (let l = 0; l < levels; l++) {
     const step = loopStep(positions.length / 3, faces, tags, creases, false, sharpness)
     positions = applyStencil(step.stencil, positions); faces = step.faces; tags = step.tags; creases = step.creases; sharpness = step.sharpness!
