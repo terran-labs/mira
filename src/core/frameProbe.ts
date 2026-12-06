@@ -118,7 +118,10 @@ export class FrameProbe {
     const test = this.nanRestore !== null || this.black > 0
     this.checkValues(frame, test)
     this.nanRestore?.(); this.nanRestore = null
-    const slot = this.slots.find(s => !s.busy)
+    let slot: Slot | undefined
+    for (let i = 0; i < this.slots.length; i++) {
+      if (!this.slots[i].busy) { slot = this.slots[i]; break }
+    }
     if (!slot) { this.skipped++; if (this.black) this.black--; return }
     let output: GPUTexture
     try { output = this.context.getCurrentTexture() } catch { return }
@@ -184,29 +187,41 @@ export class FrameProbe {
 
   /** Not-finite values the frame's lighting rests on, by where. Cheap: a few matrices. */
   private checkValues(frame: number, test: boolean): void {
-    const where: string[] = []
-    if (!Number.isFinite(this.host.exposure())) where.push('exposure')
+    let where: string[] | null = null
+    if (!Number.isFinite(this.host.exposure())) (where ??= []).push('exposure')
     const camera = this.host.camera()
-    if (!Number.isFinite(camera.aspect) || !finite(camera.projectionMatrix.elements) || !finite(camera.matrixWorld.elements)) where.push('camera')
+    if (!Number.isFinite(camera.aspect) || !finite(camera.projectionMatrix.elements) || !finite(camera.matrixWorld.elements)) (where ??= []).push('camera')
     const sun = this.host.sun()
     if (sun) {
-      if (!Number.isFinite(sun.intensity) || !finite(sun.color.toArray()) || !finite(sun.position.toArray()) || !finite(sun.target.position.toArray())) where.push('sun light')
+      const c = sun.color, sp = sun.position, tp = sun.target.position
+      if (!Number.isFinite(sun.intensity) ||
+          !Number.isFinite(c.r) || !Number.isFinite(c.g) || !Number.isFinite(c.b) ||
+          !Number.isFinite(sp.x) || !Number.isFinite(sp.y) || !Number.isFinite(sp.z) ||
+          !Number.isFinite(tp.x) || !Number.isFinite(tp.y) || !Number.isFinite(tp.z)) {
+        (where ??= []).push('sun light')
+      }
       const csm = (sun.shadow as { shadowNode?: CascadeNode }).shadowNode
       if (sun.castShadow && csm) {
-        if (csm.breaks && !finite(csm.breaks)) where.push('cascade splits')
-        for (const cascade of csm.lights ?? []) {
-          const shadow = cascade.shadow
-          if (!shadow) continue
-          if (!finite(shadow.camera.projectionMatrix.elements) || !finite(shadow.camera.matrixWorldInverse.elements) || !finite(shadow.matrix.elements)) { where.push('cascade matrices'); break }
+        if (csm.breaks && !finite(csm.breaks)) (where ??= []).push('cascade splits')
+        const lights = csm.lights
+        if (lights) {
+          for (let i = 0; i < lights.length; i++) {
+            const shadow = lights[i].shadow
+            if (!shadow) continue
+            if (!finite(shadow.camera.projectionMatrix.elements) || !finite(shadow.camera.matrixWorldInverse.elements) || !finite(shadow.matrix.elements)) { (where ??= []).push('cascade matrices'); break }
+          }
         }
-        if (!finite(sun.shadow.matrix.elements)) where.push('shadow matrix')
+        if (!finite(sun.shadow.matrix.elements)) (where ??= []).push('shadow matrix')
         const s = sun.shadow
-        if (!finite([s.bias, s.normalBias, s.radius, s.intensity])) where.push('shadow settings')
+        if (!Number.isFinite(s.bias) || !Number.isFinite(s.normalBias) || !Number.isFinite(s.radius) || !Number.isFinite(s.intensity)) (where ??= []).push('shadow settings')
       }
     }
-    if (!where.length) return
+    if (!where) return
     this.nonFiniteFrames++
-    for (const w of where) this.nonFinite[w] = (this.nonFinite[w] ?? 0) + 1
+    for (let i = 0; i < where.length; i++) {
+      const w = where[i]
+      this.nonFinite[w] = (this.nonFinite[w] ?? 0) + 1
+    }
     this.record(frame, `non-finite ${where.join(', ')}`, test)
   }
 
@@ -252,15 +267,20 @@ function finite(values: ArrayLike<number>): boolean {
 
 /** The grid's texels as [r, g, b, a] in 0..1 (8-bit formats) or as stored (half float); null for a format not read. */
 function readTexels(bytes: Uint8Array, base: number, format: GPUTextureFormat): number[][] | null {
-  const out: number[][] = []
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const isBgra = format === 'bgra8unorm' || format === 'bgra8unorm-srgb'
+  const isRgba = format === 'rgba8unorm' || format === 'rgba8unorm-srgb'
+  const isF16 = format === 'rgba16float'
+  const isF32 = format === 'rgba32float'
+  if (!isBgra && !isRgba && !isF16 && !isF32) return null
+  const out: number[][] = new Array(POINTS)
+  const view = (isF16 || isF32) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null
+  const inv255 = 1 / 255
   for (let i = 0; i < POINTS; i++) {
     const o = (base + i) * ROW
-    if (format === 'bgra8unorm' || format === 'bgra8unorm-srgb') out.push([bytes[o + 2] / 255, bytes[o + 1] / 255, bytes[o] / 255, bytes[o + 3] / 255])
-    else if (format === 'rgba8unorm' || format === 'rgba8unorm-srgb') out.push([bytes[o] / 255, bytes[o + 1] / 255, bytes[o + 2] / 255, bytes[o + 3] / 255])
-    else if (format === 'rgba16float') out.push([0, 1, 2, 3].map(k => half(view.getUint16(o + k * 2, true))))
-    else if (format === 'rgba32float') out.push([0, 1, 2, 3].map(k => view.getFloat32(o + k * 4, true)))
-    else return null
+    if (isBgra) out[i] = [bytes[o + 2] * inv255, bytes[o + 1] * inv255, bytes[o] * inv255, bytes[o + 3] * inv255]
+    else if (isRgba) out[i] = [bytes[o] * inv255, bytes[o + 1] * inv255, bytes[o + 2] * inv255, bytes[o + 3] * inv255]
+    else if (isF16) out[i] = [half(view!.getUint16(o, true)), half(view!.getUint16(o + 2, true)), half(view!.getUint16(o + 4, true)), half(view!.getUint16(o + 6, true))]
+    else out[i] = [view!.getFloat32(o, true), view!.getFloat32(o + 4, true), view!.getFloat32(o + 8, true), view!.getFloat32(o + 12, true)]
   }
   return out
 }
