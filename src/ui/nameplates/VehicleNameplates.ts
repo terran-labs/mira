@@ -3,7 +3,7 @@ import { badgedName } from '../playerMarks'
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { compactAt, distanceOpacity, DISTANCE, easeOpacity, GAP, hold, HOLD_MS, namePx, NUDGE, overlaps, placeLabels, plateLeft, plateRect, snapPx, spring, type Candidate, type Hold, type Spring } from './layout'
+import { compactAt, distanceOpacity, DISTANCE, easeOpacity, GAP, hold, HOLD_MS, namePx, NUDGE, overlaps, placeLabels, plateLeft, plateRect, snapPx, spring, type Candidate, type Hold, type Placement, type Rect, type Spring } from './layout'
 import type { Point } from './occlusion'
 import { copyCurveState, overHorizon } from '../../world/curve'
 import { viewportSize } from '../viewportSize'
@@ -157,6 +157,8 @@ export class VehicleNameplates {
   private last = 0
   private nextAllocation = 0
   private readonly candidates: Candidate[] = []
+  private readonly placedIds = new Map<string, Placement>()
+  private readonly scratchRect: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
   private readonly stackedBehind = new Map<string, string>()
   private readonly stacked = new Map<string, number>()
 
@@ -226,6 +228,7 @@ export class VehicleNameplates {
     const mode = nameplateMode.value, visible = this.options.visible() && mode !== 2
     this.hideAll(!visible)
     if (!visible) { for (const p of this.plates.values()) this.reset(p); this.stats.drawMs = performance.now() - drawStarted; return }
+    if (list.length === 0 && this.plates.size === 0) { this.stats.drawMs = performance.now() - drawStarted; return }
     const view = viewportSize(), w = view.width, h = view.height, presentation = this.options.presentation(), size = this.options.wrapSize()
     const dpr = globalThis.devicePixelRatio || 1
     const screenSize = Math.max(SMALLEST_SCREEN, Math.min(1, w / REFERENCE_SCREEN[0], h / REFERENCE_SCREEN[1]))
@@ -251,6 +254,11 @@ export class VehicleNameplates {
       p.stamp = this.stamp
       if (p.vehicle !== t.vehicle) { p.vehicle = t.vehicle; this.reset(p) }
       const object = t.vehicle.object
+      // Fast-skip hidden vehicles and mode-filtered bots before computing world envelope / projection.
+      if ((!object.visible || (mode === 1 && t.bot)) && !p.displayed) {
+        p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
+        continue
+      }
       // Network/vehicle interpolation already chose the rendered tile relative to the player.
       renderedEnvelope(t.vehicle, this.center, this.rotation, this.anchor, body)
       const distance = this.center.distanceTo(this.eye)
@@ -348,11 +356,16 @@ export class VehicleNameplates {
     if (allocate) {
       const hud = this.hud.read(w, h)
       const placed = placeLabels(this.candidates, hud, w, h, this.stackedBehind)
-      const ids = new Map(placed.map(at => [at.id, at]))
+      const ids = this.placedIds
+      ids.clear()
+      for (const at of placed) ids.set(at.id, at)
       for (const c of this.candidates) {
         const p = this.plates.get(c.id)!, at = ids.get(c.id)
         // A label may hold its place against a neighbour, never over a HUD control: it leaves at once.
-        if (!at && p.shown.value && hud.some(b => !b.soft && overlaps(plateRect(c, c.nudged), b))) { p.shown.value = false; p.shown.since = now }
+        if (!at && p.shown.value) {
+          const rect = plateRect(c, c.nudged, this.scratchRect)
+          if (hud.some(b => !b.soft && overlaps(rect, b))) { p.shown.value = false; p.shown.since = now }
+        }
         c.held = hold(p.shown, Boolean(at), now)
         // A label that just appeared takes its place at once; a shown one keeps its step until held.
         if (at) { if (!p.displayed) { p.lifted.value = at.nudged; p.lifted.since = now; p.nudge.x = at.nudged ? NUDGE : 0 } else hold(p.lifted, at.nudged, now) }

@@ -49,10 +49,16 @@ export const DISTANCE = {
 } as const
 export const FAR_BOTS = 6
 
+const INV_LOG_SPAN_PERSON = 1 / Math.log(DISTANCE.person.smallAt / DISTANCE.person.largeAt)
+const INV_LOG_SPAN_BOT = 1 / Math.log(DISTANCE.bot.smallAt / DISTANCE.bot.largeAt)
+
 /** The name's ideal size in CSS pixels at `distance` (not yet snapped). */
 export function namePx(distance: number, bot: boolean): number {
   const d = bot ? DISTANCE.bot : DISTANCE.person
-  const t = Math.max(0, Math.min(1, Math.log(Math.max(distance, 1) / d.largeAt) / Math.log(d.smallAt / d.largeAt)))
+  if (distance <= d.largeAt) return d.namePx
+  if (distance >= d.smallAt) return MIN_TEXT_PX
+  const invSpan = bot ? INV_LOG_SPAN_BOT : INV_LOG_SPAN_PERSON
+  const t = Math.log(distance / d.largeAt) * invSpan
   return d.namePx + (MIN_TEXT_PX - d.namePx) * t
 }
 /**
@@ -91,6 +97,7 @@ export function hold(state: Hold, want: boolean, now: number, ms = HOLD_MS): boo
  */
 export interface Spring { x: number; v: number }
 export function spring(s: Spring, target: number, dt: number, omega = 22): number {
+  if (s.x === target && s.v === 0) return target
   const x = s.x - target, e = Math.exp(-omega * dt), t = (s.v + omega * x) * dt
   s.x = target + (x + t) * e
   s.v = (s.v - omega * t) * e
@@ -104,7 +111,7 @@ export function spring(s: Spring, target: number, dt: number, omega = 22): numbe
  * one value per label, two causes (fading in while dimming) cannot fight or add up.
  */
 export function easeOpacity(alpha: number, target: number, dt: number, instant = false): number {
-  if (instant || !Number.isFinite(alpha)) return target
+  if (alpha === target || instant || !Number.isFinite(alpha)) return target
   const next = target + (alpha - target) * Math.exp(-dt * 3000 / FADE_MS)
   return Math.abs(next - target) < .004 ? target : next
 }

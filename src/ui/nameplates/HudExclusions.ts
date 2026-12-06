@@ -69,13 +69,21 @@ export class HudExclusions {
     this.stale = false; this.measuredAt = performance.now()
     if (this.listDirty) { this.elements = [...new Set([...this.root.querySelectorAll(SELECTORS), ...this.root.ownerDocument.querySelectorAll('.touch-actions,.touch-stick')])]; this.listDirty = false }
     const boxes: Exclusion[] = []
-    for (const element of this.elements) {
-      let visible = true
-      for (let p: Element | null = element; p; p = p.parentElement) {
-        const s = getComputedStyle(p)
-        if (p.hasAttribute('hidden') || s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < .02) { visible = false; break }
+    const visCache = new Map<Element, boolean>()
+    const isVisible = (el: Element): boolean => {
+      const cached = visCache.get(el)
+      if (cached !== undefined) return cached
+      let ok = !el.hasAttribute('hidden')
+      if (ok) {
+        const s = getComputedStyle(el)
+        if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < .02) ok = false
+        else if (el.parentElement) ok = isVisible(el.parentElement)
       }
-      if (!visible) continue
+      visCache.set(el, ok)
+      return ok
+    }
+    for (const element of this.elements) {
+      if (!isVisible(element)) continue
       const b = element.getBoundingClientRect()
       const box: Exclusion = { left: Math.max(0, b.left - 6), top: Math.max(0, b.top - 6), right: Math.min(width, b.right + 6), bottom: Math.min(height, b.bottom + 6) }
       if (element.matches(SOFT)) box.soft = true

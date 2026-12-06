@@ -82,9 +82,12 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
 /** Bilinear read of a per-sample grid (roadDist, volcanic) at a world position, wrapped. */
 export function sampleGrid(data: TerrainData, grid: Float32Array, x: number, z: number): number {
   const { cell, resolution: n, size } = data
-  const half = size / 2
-  const gx = (wrapCoord(x, size) + half) / cell
-  const gz = (wrapCoord(z, size) + half) / cell
+  const half = size * 0.5
+  const invCell = 1 / cell
+  const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+  const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+  const gx = (wx + half) * invCell
+  const gz = (wz + half) * invCell
   const ix = Math.min(n - 2, Math.floor(gx))
   const iz = Math.min(n - 2, Math.floor(gz))
   const fx = gx - ix

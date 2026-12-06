@@ -43,6 +43,11 @@ export class CameraDirector {
   }
   private next(): void { this.index = (this.index + 1) % SEQUENCE.length; this.begin() }
 
+  private surface(terrain: DirectorTerrain, x: number, z: number): number {
+    const liquid = terrain.liquidHeightAt?.(x, z)
+    return Math.max(terrain.heightAt(x, z), liquid != null && Number.isFinite(liquid) ? liquid : -Infinity)
+  }
+
   /**
    * Advance and, for a cinematic shot, write the wanted camera position and look target.
    * Returns false when the ordinary chase camera should be used this frame.
@@ -51,18 +56,14 @@ export class CameraDirector {
     if (!this.active) return false
     this.shotTime += dt
     const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
-    const speed = Math.sqrt(speedSq)
+    const speed = speedSq > 1 ? Math.sqrt(speedSq) : 0
     // Keep the last real heading while stopped, so shots do not swing about at rest.
     if (speed > 1) { const invSpeed = 1 / speed; this.heading.set(velocity.x * invSpeed, 0, velocity.z * invSpeed) }
     const h = this.heading, px = -h.z * this.side, pz = h.x * this.side
     if (this.shotTime >= SEQUENCE[this.index][1]) this.next()
     // A fly-by needs something flying by.
-    if (this.shot === 'flyby' && !this.placed && speed < 5) this.next()
+    if (this.shot === 'flyby' && !this.placed && speedSq < 25) this.next()
     if (this.shot === 'chase') return false
-    const surface = (x: number, z: number) => {
-      const liquid = terrain.liquidHeightAt?.(x, z)
-      return Math.max(terrain.heightAt(x, z), liquid != null && Number.isFinite(liquid) ? liquid : -Infinity)
-    }
     // Lead the subject a little: the camera eases toward its pose, so it trails a moving car.
     target.set(vehicle.x + velocity.x * 0.45, vehicle.y + 1, vehicle.z + velocity.z * 0.45)
     if (this.shot === 'orbit') {
@@ -74,7 +75,7 @@ export class CameraDirector {
         // Stand beside the path ahead and let the vehicle come through the frame.
         const lead = Math.max(25, Math.min(55, speed * 3.5))
         this.anchor.set(vehicle.x + h.x * lead + px * 7, 0, vehicle.z + h.z * lead + pz * 7)
-        this.anchor.y = surface(this.anchor.x, this.anchor.z) + 2.2
+        this.anchor.y = this.surface(terrain, this.anchor.x, this.anchor.z) + 2.2
         this.placed = true
       }
       position.copy(this.anchor)
@@ -85,13 +86,13 @@ export class CameraDirector {
       position.set(vehicle.x - h.x * 16, vehicle.y + 13, vehicle.z - h.z * 16)
     } else {
       position.set(vehicle.x + px * 7 + h.x * 3, 0, vehicle.z + pz * 7 + h.z * 3)
-      position.y = Math.max(surface(position.x, position.z) + 1.1, vehicle.y - 0.5)
+      position.y = Math.max(this.surface(terrain, position.x, position.z) + 1.1, vehicle.y - 0.5)
     }
     // A hill between camera and car is a shot of a hill. Give it a moment, then cut.
     let blocked = false
     for (let i = 1; i < 8 && !blocked; i++) {
       const t = i / 8, x = position.x + (target.x - position.x) * t, z = position.z + (target.z - position.z) * t
-      blocked = position.y + (target.y - position.y) * t < surface(x, z)
+      blocked = position.y + (target.y - position.y) * t < this.surface(terrain, x, z)
     }
     this.blockedTime = blocked ? this.blockedTime + dt : 0
     if (this.blockedTime > 0.7) { this.next(); return false }
