@@ -66,9 +66,19 @@ export function loft(rings: THREE.Vector3[][], capStart = true, capEnd = true, i
   if (capStart) cap(0, false)
   if (capEnd) cap(m - 1, true)
   // Signed volume about the centroid tells us whether the faces point in; flip if so.
-  const centre = new V(); for (let i = 0; i < pos.length; i += 3) centre.add(new V(pos[i], pos[i + 1], pos[i + 2])); centre.divideScalar(pos.length / 3)
-  let volume = 0; const P = (i: number) => new V(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).sub(centre)
-  for (let i = 0; i < idx.length; i += 3) volume += P(idx[i]).dot(P(idx[i + 1]).cross(P(idx[i + 2])))
+  let cx = 0, cy = 0, cz = 0
+  const posLen = pos.length
+  const invVerts = 3 / posLen
+  for (let i = 0; i < posLen; i += 3) { cx += pos[i]; cy += pos[i + 1]; cz += pos[i + 2] }
+  cx *= invVerts; cy *= invVerts; cz *= invVerts
+  let volume = 0
+  for (let i = 0; i < idx.length; i += 3) {
+    const i0 = idx[i] * 3, i1 = idx[i + 1] * 3, i2 = idx[i + 2] * 3
+    const ax = pos[i0] - cx, ay = pos[i0 + 1] - cy, az = pos[i0 + 2] - cz
+    const bx = pos[i1] - cx, by = pos[i1 + 1] - cy, bz = pos[i1 + 2] - cz
+    const dx = pos[i2] - cx, dy = pos[i2 + 1] - cy, dz = pos[i2 + 2] - cz
+    volume += ax * (by * dz - bz * dy) + ay * (bz * dx - bx * dz) + az * (bx * dy - by * dx)
+  }
   if (!o.open && (volume < 0) !== inside) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx)
@@ -76,8 +86,15 @@ export function loft(rings: THREE.Vector3[][], capStart = true, capEnd = true, i
   // The seam column is duplicated for UVs; share its normals so no crease shows.
   const nr = g.getAttribute('normal')
   if (!o.open) for (let j = 0; j < m; j++) {
-    const a = j * w, b = a + n, s = new V(nr.getX(a) + nr.getX(b), nr.getY(a) + nr.getY(b), nr.getZ(a) + nr.getZ(b)).normalize()
-    nr.setXYZ(a, s.x, s.y, s.z); nr.setXYZ(b, s.x, s.y, s.z)
+    const a = j * w, b = a + n
+    const nx = nr.getX(a) + nr.getX(b), ny = nr.getY(a) + nr.getY(b), nz = nr.getZ(a) + nr.getZ(b)
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz)
+    if (len > 0) {
+      const inv = 1 / len
+      nr.setXYZ(a, nx * inv, ny * inv, nz * inv); nr.setXYZ(b, nx * inv, ny * inv, nz * inv)
+    } else {
+      nr.setXYZ(a, 0, 0, 0); nr.setXYZ(b, 0, 0, 0)
+    }
   }
   return g
 }
@@ -87,15 +104,34 @@ export function loft(rings: THREE.Vector3[][], capStart = true, capEnd = true, i
 export function bodyRings(keys: number[][], x = 0, seg = 10, around = 28, mirror = false, linear = false, bump?: (z: number, angle: number) => number, angles?: (z: number) => number[]): THREE.Vector3[][] {
   const at = linear ? lerpRows : cr
   const rings: THREE.Vector3[][] = [], N = (keys.length - 1) * seg
+  const sx = mirror ? -1 : 1
+  let defaultAngles: Float64Array | null = null
+  let defaultCos: Float64Array | null = null
+  let defaultSin: Float64Array | null = null
+  if (!angles) {
+    defaultAngles = new Float64Array(around)
+    defaultCos = new Float64Array(around)
+    defaultSin = new Float64Array(around)
+    const step = (Math.PI * 2) / around
+    for (let i = 0; i < around; i++) {
+      const a = i * step
+      defaultAngles[i] = a
+      defaultCos[i] = Math.cos(a)
+      defaultSin[i] = Math.sin(a)
+    }
+  }
   for (let j = 0; j <= N; j++) {
     const [z, w, t, b, y, e] = at(keys, j / N), ring: THREE.Vector3[] = [], p = 2 / Math.max(e, 1.2)
+    const wMax = Math.max(w, .002), tMax = Math.max(t, .002), bMax = Math.max(b, .002)
     const list = angles?.(z)
     for (let i = 0; i < around; i++) {
-      const a = list ? list[i] : i / around * Math.PI * 2, c = Math.cos(a), s = Math.sin(a)
-      let px = Math.max(w, .002) * Math.sign(c) * Math.abs(c) ** p, py = Math.max(s >= 0 ? t : b, .002) * Math.sign(s) * Math.abs(s) ** p
+      const a = list ? list[i] : defaultAngles![i]
+      const c = list ? Math.cos(a) : defaultCos![i]
+      const s = list ? Math.sin(a) : defaultSin![i]
+      let px = wMax * Math.sign(c) * Math.abs(c) ** p, py = (s >= 0 ? tMax : bMax) * Math.sign(s) * Math.abs(s) ** p
       const d = bump ? bump(z, a) : 0
-      if (d > 0) { const l = Math.hypot(px, py) || 1; px += px / l * d; py += py / l * d }
-      ring.push(new V((mirror ? -1 : 1) * (x + px), y + py, z))
+      if (d > 0) { const l = Math.sqrt(px * px + py * py) || 1; const scale = d / l; px += px * scale; py += py * scale }
+      ring.push(new V(sx * (x + px), y + py, z))
     }
     rings.push(ring)
   }
@@ -112,14 +148,24 @@ export function surfRings(keys: number[][], n = 22, around = 20, mirror = false,
   // Straight-edged surfaces put a ring on every row so the cranks stay crisp, and keep square tips.
   const ts = linear ? Array.from({ length: K * stepsPerRow + 1 }, (_, j) => j / (K * stepsPerRow)) : Array.from({ length: n + 1 }, (_, j) => 1 - (1 - j / n) ** 1.5)
   if (linear) roundTip = false
+  const sx = mirror ? -1 : 1
+  const uTable = new Float64Array(around)
+  const hTable = new Float64Array(around)
+  const step = (Math.PI * 2) / around
+  for (let i = 0; i < around; i++) {
+    const a = i * step
+    const u = (1 - Math.cos(a)) * 0.5
+    uTable[i] = u
+    hTable[i] = 1.3 * Math.sqrt(u) * (1 - u) * Math.sign(Math.sin(a))
+  }
   const rings = ts.map(t => {
     const [x, y, z, ch, tk] = cr(keys, t), [x2, y2] = cr(keys, Math.min(1, t + .002)), [x1, y1] = cr(keys, Math.max(0, t - .002))
-    let tx = x2 - x1, ty = y2 - y1; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+    let tx = x2 - x1, ty = y2 - y1; const l = Math.sqrt(tx * tx + ty * ty) || 1; tx /= l; ty /= l
     // Round the tip off instead of ending in a flat slab.
-    const r = roundTip && t > .92 ? Math.max(.12, Math.sqrt(1 - ((t - .92) / .08) ** 2)) : 1, c = ch * r, z0 = z + (ch - c) * .5, ring: THREE.Vector3[] = []
+    const r = roundTip && t > .92 ? Math.max(.12, Math.sqrt(1 - ((t - .92) / .08) ** 2)) : 1, c = ch * r, z0 = z + (ch - c) * .5, tkc = tk * c, ring: THREE.Vector3[] = []
     for (let i = 0; i < around; i++) {
-      const a = i / around * Math.PI * 2, u = (1 - Math.cos(a)) / 2, h = tk * c * 1.3 * Math.sqrt(u) * (1 - u) * Math.sign(Math.sin(a))
-      ring.push(new V((mirror ? -1 : 1) * (x - ty * h), y + tx * h, z0 + u * c))
+      const h = tkc * hTable[i]
+      ring.push(new V(sx * (x - ty * h), y + tx * h, z0 + uTable[i] * c))
     }
     return ring
   })
@@ -360,9 +406,25 @@ export class Builder {
 
   /** Hull section at z: [halfWidth, top, bottom, centreY, exponent]. */
   at(z: number): number[] {
-    const f = this.fus; if (z <= f[0][0]) return f[0].slice(1); if (z >= f[f.length - 1][0]) return f[f.length - 1].slice(1)
-    let i = 0; while (f[i + 1][0] < z) i++
-    const k = (z - f[i][0]) / (f[i + 1][0] - f[i][0]); return f[i].slice(1).map((v, j) => v + (f[i + 1][j + 1] - v) * k)
+    const f = this.fus
+    const last = f.length - 1
+    if (z <= f[0][0]) return [f[0][1], f[0][2], f[0][3], f[0][4], f[0][5]]
+    if (z >= f[last][0]) return [f[last][1], f[last][2], f[last][3], f[last][4], f[last][5]]
+    let lo = 0, hi = last - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (f[mid + 1][0] < z) lo = mid + 1
+      else hi = mid
+    }
+    const a = f[lo], b = f[lo + 1]
+    const k = (z - a[0]) / (b[0] - a[0])
+    return [
+      a[1] + (b[1] - a[1]) * k,
+      a[2] + (b[2] - a[2]) * k,
+      a[3] + (b[3] - a[3]) * k,
+      a[4] + (b[4] - a[4]) * k,
+      a[5] + (b[5] - a[5]) * k,
+    ]
   }
   /** Height of the hull's skin above (side 1) or below (side -1) the point x at station z. */
   skin(z: number, x = 0, side: 1 | -1 = 1): number {
