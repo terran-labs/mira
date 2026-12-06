@@ -141,7 +141,7 @@ export interface SkyScatterInputs { sunDirection: N; betaR: N; betaM: N; sunE: N
  * `forward(share)` is the same glow scaled by any share (a node): the rays pass
  * skyMath.rayGlowShare, which keeps some of it with the sun high.
  */
-export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): { graded: N; glow: N; forward: (share: N) => N; Fex: N; L0: N; cosTheta: N; grade: N; c: N } {
+export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true, preCosTheta?: N, preGrade?: N): { graded: N; glow: N; forward: (share: N) => N; Fex: N; L0: N; cosTheta: N; grade: N; c: N } {
   const RAD_TO_DEG = float(180.0 / Math.PI)
   const THREE_OVER_SIXTEENPI = float(0.05968310365946075)
   const ONE_OVER_FOURPI = float(0.07957747154594767)
@@ -155,22 +155,23 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
   const sM = float(MIE_ZENITH_LENGTH).mul(inverse)
   const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate()).toVar() as N
 
-  const cosTheta = dot(direction, sunDir).toVar() as N
+  const cosTheta = (preCosTheta ?? dot(direction, sunDir).toVar()) as N
   const c = cosTheta.mul(0.5).add(0.5).toVar()
   const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(c.mul(c)))
   const betaRTheta = vBetaR.mul(rPhase).toVar()
   const g2 = g.mul(g).toVar()
+  const mieScale = ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).toVar()
   const mie = (cosT: N) => {
     const denom = max(1e-6, float(1.0).sub(float(2.0).mul(g).mul(cosT)).add(g2))
     const invSqrtD = inverseSqrt(denom).toVar()
-    return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
+    return mieScale.mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
   }
   const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))).toVar()
   const h1 = sub(1.0, sunDir.y).toVar()
   const h2 = h1.mul(h1).toVar()
   const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0).toVar()
   const L0 = vec3(0.1).mul(Fex).toVar()
-  const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)).toVar()
+  const grade = (preGrade ?? float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)).toVar()) as N
   const sky = (mPhase: N): N => {
     const ratio = add(betaRTheta, vBetaM.mul(mPhase)).mul(invBeta) as N
     const sr = vSunE.mul(ratio).toVar()
@@ -520,6 +521,15 @@ export class AlienSkyMesh extends Mesh {
         m.tan.set(tnx, tny, tnz, (0.03 + (0.085 - 0.03) * hCy) * sizeScale)
       }
     }
+    const uSunTerms = new Vector4(0, 1, 0, 0) // (grade, dayFactor, nightGlow, celestialSunVis)
+    const sunTerms = uniform(uSunTerms).setGroup(renderGroup).onRenderUpdate(() => {
+      const sy = this.sunDirection.value.y
+      const g = 1.0 - smoothstepCpu(0.02, 0.45, sy)
+      const df = smoothstepCpu(-0.08, 0.3, sy)
+      const ng = (1.0 - smoothstepCpu(-0.2, 0.0, sy)) * this.cloudNightGlow.value
+      const cv = 1.0 + (0.24 - 1.0) * smoothstepCpu(-0.1, 0.35, sy)
+      return uSunTerms.set(g, df, ng, cv)
+    }) as N
     const vCometHead = uniform(uCometHead).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometHead }) as N
     const vCometTail = uniform(uCometTail).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometTail }) as N
     const vMeteors = uMeteors.map((m) => ({
@@ -552,7 +562,7 @@ export class AlienSkyMesh extends Mesh {
       const texColor = vec3(0.0).toVar() as N
       If(skyNeed, () => {
         cosTheta.assign(dot(direction, sunDir))
-        grade.assign(float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)))
+        grade.assign(sunTerms.x)
         const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
           const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
@@ -574,7 +584,7 @@ export class AlienSkyMesh extends Mesh {
           graded.assign(lowSunGraded(base, grade, this.glowTint as N))
           Fex.assign(ray.through)
         }).Else(() => {
-          const scatter = skyScatter(direction, this, false)
+          const scatter = skyScatter(direction, this, false, cosTheta, grade)
           graded.assign(scatter.graded)
           Fex.assign(scatter.Fex)
           If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
@@ -691,7 +701,6 @@ export class AlienSkyMesh extends Mesh {
       })
 
       If(this.celestialEnabled.greaterThan(0), () => {
-        const visibility = smoothstep(-0.015, 0.08, skyY).mul(mix(1, 0.24, smoothstep(-0.1, 0.35, sunDir.y))).toVar()
         for (const slot of this.bodies) {
           const disk = slot.disk as N
           // Uniform guard skips unused moon slots (dot, length, dFdx/dFdy, smoothstep) on every sky pixel.
@@ -702,6 +711,7 @@ export class AlienSkyMesh extends Mesh {
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
+              const visibility = smoothstep(-0.015, 0.08, skyY).mul(sunTerms.w)
               const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
               const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
@@ -838,7 +848,7 @@ export class AlienSkyMesh extends Mesh {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
 
               // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
-              const dayFactor = smoothstep(-0.08, 0.3, sunDir.y).toVar()
+              const dayFactor = sunTerms.y
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04).toVar() as N
               const sunColor = vec3(rawSun).toVar() as N
@@ -861,7 +871,7 @@ export class AlienSkyMesh extends Mesh {
               const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
 
               const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02)).toVar()
-              const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow).toVar()
+              const nightGlow = sunTerms.z
               const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
               const cloudColor = vec3(dayCloud).toVar() as N
               // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
