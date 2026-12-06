@@ -115,12 +115,20 @@ export class LossRecorder {
     device.createCommandEncoder = (descriptor?: GPUCommandEncoderDescriptor) => {
       const encoder = create(descriptor)
       counts.encoders++
-      const finish = encoder.finish.bind(encoder)
-      encoder.finish = (d?: GPUCommandBufferDescriptor) => { counts.finished++; return finish(d) }
+      const finish = encoder.finish
+      encoder.finish = (d?: GPUCommandBufferDescriptor) => { counts.finished++; return finish.call(encoder, d) }
       return encoder
     }
     const queue = device.queue, submit = queue.submit.bind(queue)
-    queue.submit = (buffers: Iterable<GPUCommandBuffer>) => { counts.submitted += Array.from(buffers).length; return submit(buffers) }
+    queue.submit = (buffers: Iterable<GPUCommandBuffer>) => {
+      if (Array.isArray(buffers)) {
+        counts.submitted += buffers.length
+        return submit(buffers)
+      }
+      const list = Array.from(buffers)
+      counts.submitted += list.length
+      return submit(list)
+    }
     if (!trace) return
     this.liveBytes = 0
     const live = new WeakMap<object, number>()
@@ -128,13 +136,13 @@ export class LossRecorder {
     device.createTexture = (d: GPUTextureDescriptor) => {
       const t = texture(d), bytes = textureBytes(d)
       live.set(t, bytes); this.liveBytes! += bytes
-      const destroy = t.destroy.bind(t); t.destroy = () => { this.liveBytes! -= live.get(t) ?? 0; live.delete(t); destroy() }
+      const destroy = t.destroy; t.destroy = () => { this.liveBytes! -= live.get(t) ?? 0; live.delete(t); destroy.call(t) }
       return t
     }
     device.createBuffer = (d: GPUBufferDescriptor) => {
       const b = buffer(d)
       live.set(b, d.size); this.liveBytes! += d.size
-      const destroy = b.destroy.bind(b); b.destroy = () => { this.liveBytes! -= live.get(b) ?? 0; live.delete(b); destroy() }
+      const destroy = b.destroy; b.destroy = () => { this.liveBytes! -= live.get(b) ?? 0; live.delete(b); destroy.call(b) }
       return b
     }
   }
