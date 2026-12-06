@@ -118,10 +118,16 @@ function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
   return liquidHeightKnown(terrain, x, z, Boolean(waterUnderwater.value))
 }
 /** `y`, where the caller has one, is the lens's height: over a cavern it picks the roof or the floor. */
-function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number): number {
+function surfaceHeightKnown(terrain: CameraTerrain, x: number, z: number, skipLiquid: boolean, underwater: boolean, y?: number): number {
   const ground = y !== undefined && terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
-  if (cameraIgnoresLiquid(terrain)) return ground
-  return Math.max(ground, liquidHeightKnown(terrain, x, z, Boolean(waterUnderwater.value)))
+  if (skipLiquid) return ground
+  const liq = liquidHeightKnown(terrain, x, z, underwater)
+  return liq > ground ? liq : ground
+}
+function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number): number {
+  const underwater = Boolean(waterUnderwater.value)
+  const skipLiquid = Boolean(underwater && terrain.hasLava && !terrain.hasLava())
+  return surfaceHeightKnown(terrain, x, z, skipLiquid, underwater, y)
 }
 
 const constrainStart = new THREE.Vector3()
@@ -255,6 +261,8 @@ export class ChaseCamera implements System {
   private lastProjNear = Number.NaN
   private lastProjFar = Number.NaN
   private lastProjAspect = Number.NaN
+  private lastNearTanFov = Number.NaN
+  private cachedNearTan = 0
   /** Share of the full arm length in use, 1 unless something forced the camera in. */
   private arm = 1
   /** The vehicle's own clearance behind the pivot (camOffset, or a zorb ball's radius), eased so a switch never cuts the framing. */
@@ -581,11 +589,15 @@ export class ChaseCamera implements System {
         // following it makes the horizon nod. In the air (a jump, a drop) the car's own
         // path is the only guide, so blend back to it with height.
         const p = target.position
-        const air = clamp((p.y - surfaceHeight(this.terrain, p.x, p.z) - 2) * 0.25, 0, 1)
+        const uw = Boolean(waterUnderwater.value)
+        const skipLiq = Boolean(uw && this.terrain.hasLava && !this.terrain.hasLava())
+        const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw) - 2) * 0.25, 0, 1)
         if (air < 1) {
           const invFlat = 1 / (Math.sqrt(this.direction.x * this.direction.x + this.direction.z * this.direction.z) || 1)
           const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
-          const slope = Math.atan2(surfaceHeight(this.terrain, p.x + ux * 7, p.z + uz * 7) - surfaceHeight(this.terrain, p.x - ux * 4, p.z - uz * 4), 11)
+          const hAhead = surfaceHeightKnown(this.terrain, p.x + ux * 7, p.z + uz * 7, skipLiq, uw)
+          const hBehind = surfaceHeightKnown(this.terrain, p.x - ux * 4, p.z - uz * 4, skipLiq, uw)
+          const slope = Math.atan2(hAhead - hBehind, 11)
           wantedPitch = THREE.MathUtils.lerp(slope, wantedPitch, air) * camPitchDamping.value
         } else {
           wantedPitch *= camPitchDamping.value
@@ -726,7 +738,11 @@ export class ChaseCamera implements System {
     if (close > 0) {
       // Sample the actual near plane after pitch, zoom and aspect have been applied.
       // Moving vertically translates every corner equally, so one correction suffices.
-      const halfHeight = camera.near * Math.tan(camera.fov * (Math.PI / 360))
+      if (camera.fov !== this.lastNearTanFov) {
+        this.lastNearTanFov = camera.fov
+        this.cachedNearTan = Math.tan(camera.fov * (Math.PI / 360))
+      }
+      const halfHeight = camera.near * this.cachedNearTan
       const halfWidth = halfHeight * camera.aspect
       const margin = camera.near * 0.1
       const cq = camera.quaternion, cp = camera.position
@@ -737,12 +753,14 @@ export class ChaseCamera implements System {
       const rxX = (1 - (yy + zz)) * halfWidth, rxY = (xy + wz) * halfWidth, rxZ = (xz - wy) * halfWidth
       const ryX = (xy - wz) * halfHeight, ryY = (1 - (xx + zz)) * halfHeight, ryZ = (yz + wx) * halfHeight
       const nearX = cp.x - (xz + wy) * camera.near, nearY = cp.y - (yz - wx) * camera.near, nearZ = cp.z - (1 - (xx + yy)) * camera.near
+      const uw = Boolean(waterUnderwater.value)
+      const skipLiq = Boolean(uw && this.terrain.hasLava && !this.terrain.hasLava())
       let correction = 0
       for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
         const cx = nearX + rxX * sx + ryX * sy
         const cy = nearY + rxY * sx + ryY * sy
         const cz = nearZ + rxZ * sx + ryZ * sy
-        const c = surfaceHeight(this.terrain, cx, cz) + margin - cy
+        const c = surfaceHeightKnown(this.terrain, cx, cz, skipLiq, uw) + margin - cy
         if (c > correction) correction = c
       }
       camera.position.y += correction
