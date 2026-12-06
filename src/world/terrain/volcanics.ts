@@ -64,6 +64,7 @@ const LAVA_BODY: LiquidBody = { kind: 'sea', liquid: 'lava', frozen: false }
 
 /** How far past the simulated square the sea is drawn. Beyond the fog in every direction. */
 const SEA_REACH = 24000
+const EMPTY_COMPONENTS: readonly never[] = []
 
 type Ground = { size: number; heightAt(x: number, z: number): number }
 
@@ -277,6 +278,10 @@ export class Volcanics implements System {
   private readonly seaIceClip = createSeaIceMaterial({ clipmap: true })
   /** Lake, pools and rivers, with their canonical centres and whether their uvs are world metres. */
   private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; worldUv: boolean }[] = []
+  private hasStillMesh = false
+  private hasRiverMesh = false
+  private hasFalls = false
+  private geyserActive = false
   private readonly emitters: Emitters
   /** Flames, embers, shore sparks and wisps over a lava sea. */
   readonly ambient: LavaAmbient
@@ -458,8 +463,8 @@ export class Volcanics implements System {
     if (!hot) {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       const still = this.newStill.material
-      if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true)
-      for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+      if (lava.lake) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
+      for (const p of lava.pools) { add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const waterAt = receivingWater(lava, seaLevel)
@@ -494,19 +499,23 @@ export class Volcanics implements System {
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
         add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
+        this.hasRiverMesh = true
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
         drawn.push({ ...pieces, width: r.width })
       }
-      this.mist.set(fallsFromRivers(drawn), data.size)
+      const falls = fallsFromRivers(drawn)
+      this.hasFalls = falls.length > 0
+      this.mist.set(falls, data.size)
       this.placedVents = []
       this.place()
       return
     }
+    this.hasFalls = false
     this.mist.clear()
     const still = this.lavaStill.material
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
-    for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+    if (lava.lake) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
+    for (const p of lava.pools) { add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
     // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground
@@ -521,12 +530,14 @@ export class Volcanics implements System {
         const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
         ribbon.computeVertexNormals()
         add(ribbon, this.lavaRiver.material, false, riverStep)
+        this.hasRiverMesh = true
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
       const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
       ribbon.computeVertexNormals()
       add(ribbon, this.lavaRiver.material, false, riverStep)
+      this.hasRiverMesh = true
     }
     this.placedVents = []
     this.placedCamX = NaN
@@ -644,7 +655,7 @@ export class Volcanics implements System {
       updateDrawnSea(opts)
     } else {
       opts.level = level
-      opts.components = []
+      opts.components = EMPTY_COMPONENTS
       opts.shoal = 0
       opts.cell = 1
       opts.near = false
@@ -692,15 +703,31 @@ export class Volcanics implements System {
     }
     // Hold lava fissures readable at night while keeping dark basalt crust genuinely low-emissive
     // under high night exposure.
-    const over = this.exposure() / Math.max(1e-3, this.dayExposure())
-    const dim = over > 1 ? 1 / (over * 1.15 - 0.15) : 1
-    const crustDim = over > 1 ? 1 / (over * 2.8 - 1.8) : 1
-    const mistDim = over > 1 ? 1 / (over * 1.8 - 0.8) : 1
-    const seaWaterActive = !this.seaIsLava && !seaFrozen()
-    const flowsWaterActive = !this.flowsAreLava
-    if (this.seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
-    this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
-    if (seaWaterActive || flowsWaterActive) {
+    const seaIsLava = this.seaIsLava
+    const flowsAreLava = this.flowsAreLava
+    const dry = !!this.sampler.data.settings.dry
+    const lavaSeaLive = seaIsLava && !dry
+    this.ambient.on = (seaIsLava || getLavaContacts().length > 0) && !dry
+    const needExposureDim = seaIsLava || flowsAreLava || this.hasFalls || this.ambient.on
+    let dim = 1
+    let crustDim = 1
+    let mistDim = 1
+    if (needExposureDim) {
+      const over = this.exposure() / Math.max(1e-3, this.dayExposure())
+      if (over > 1) {
+        dim = 1 / (over * 1.15 - 0.15)
+        crustDim = 1 / (over * 2.8 - 1.8)
+        mistDim = 1 / (over * 1.8 - 0.8)
+      }
+    }
+    const seaWaterActive = !seaIsLava && !seaFrozen() && this.clip !== null
+    const stillWaterActive = !flowsAreLava && this.hasStillMesh
+    const riverWaterActive = !flowsAreLava && this.hasRiverMesh
+    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
+    if (this.hasFalls) {
+      this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
+    }
+    if (seaWaterActive || stillWaterActive || riverWaterActive) {
       if (!this.sunLight || this.sunLight.parent !== this.scene) {
         this.sunLight = null
         for (const o of this.scene.children) {
@@ -720,34 +747,37 @@ export class Volcanics implements System {
         this.newSea.setSun(this.sunDirScratch, this.sunColScratch)
         this.newSea.update(level)
       }
-      if (flowsWaterActive) {
+      if (stillWaterActive) {
         this.newStill.setSun(this.sunDirScratch, this.sunColScratch)
         this.newStill.update(0)
+      }
+      if (riverWaterActive) {
         this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
         this.newRiver.update(0)
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
-    if (this.flowsAreLava) {
-      this.lavaStill.update(dt, 0, dim, crustDim)
-      this.lavaRiver.update(dt, 0, dim, crustDim)
+    if (flowsAreLava) {
+      if (this.hasStillMesh) this.lavaStill.update(dt, 0, dim, crustDim)
+      if (this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
     }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
-    const dry = !!this.sampler.data.settings.dry
-    const lavaSeaLive = this.seaIsLava && !dry
-    this.ambient.on = (this.seaIsLava || getLavaContacts().length > 0) && !dry
     const cam = this.camera?.position
-    if (cam && (this.ambient.on || this.flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
+    if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     this.ambient.update(dt, level, dim, this.wind, lavaSeaLive ? liquidWaves(LAVA_BODY) : null, lavaSeaLive)
-    const nowSec = weatherTime()
-    const gState = this.flowsAreLava ? sampleMagmaGeyser(this.sampler.data, nowSec) : null
-    if (gState) {
-      const gx = nearestImage(gState.x, cam?.x ?? 0, this.sampler.data.size)
-      const gz = nearestImage(gState.z, cam?.z ?? 0, this.sampler.data.size)
-      this.geyser.update(gState, gx, gz, dim, this.wind, nowSec)
-    } else {
-      this.geyser.update(null, 0, 0, dim, this.wind, nowSec)
+    if (flowsAreLava || this.geyserActive) {
+      const nowSec = weatherTime()
+      const gState = flowsAreLava ? sampleMagmaGeyser(this.sampler.data, nowSec) : null
+      if (gState) {
+        const gx = nearestImage(gState.x, cam?.x ?? 0, this.sampler.data.size)
+        const gz = nearestImage(gState.z, cam?.z ?? 0, this.sampler.data.size)
+        this.geyser.update(gState, gx, gz, dim, this.wind, nowSec)
+        this.geyserActive = true
+      } else {
+        this.geyser.update(null, 0, 0, dim, this.wind, nowSec)
+        this.geyserActive = false
+      }
     }
   }
 
@@ -769,6 +799,9 @@ export class Volcanics implements System {
       retire(mesh)
     }
     this.meshes.length = 0
+    this.hasStillMesh = false
+    this.hasRiverMesh = false
+    this.hasFalls = false
     this.emitters.clear()
   }
 

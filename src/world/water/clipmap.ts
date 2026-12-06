@@ -133,6 +133,8 @@ export class Clipmap {
   private readonly lastSnapX: Float64Array
   private readonly lastSnapZ: Float64Array
   private readonly lastSnapY: Float64Array
+  private _material: THREE.Material
+  private _renderOrder = 0
   private lastMinGround: ((cx: number, cz: number, halfExtent: number) => number) | undefined
   private lastInX = Number.NaN
   private lastInZ = Number.NaN
@@ -141,6 +143,7 @@ export class Clipmap {
 
   constructor(layout: ClipmapLayout, material: THREE.Material) {
     this.layout = layout
+    this._material = material
     this.group.name = 'liquid-clipmap'
     this.lastSnapX = new Float64Array(layout.levels).fill(Number.NaN)
     this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
@@ -168,12 +171,26 @@ export class Clipmap {
     }
   }
 
+  get renderOrder(): number {
+    return this._renderOrder
+  }
+
   set renderOrder(order: number) {
-    for (const mesh of this.meshes) mesh.renderOrder = order
+    if (order === this._renderOrder) return
+    this._renderOrder = order
+    for (let i = 0; i < this.meshes.length; i++) this.meshes[i].renderOrder = order
+  }
+
+  get material(): THREE.Material {
+    return this._material
   }
 
   set material(m: THREE.Material) {
-    for (const mesh of this.meshes) if (mesh.material !== m) mesh.material = m
+    if (m === this._material) return
+    this._material = m
+    for (let i = 0; i < this.meshes.length; i++) {
+      if (this.meshes[i].material !== m) this.meshes[i].material = m
+    }
   }
 
   /**
