@@ -50,10 +50,17 @@ const TYPOS: Record<string, string> = {
 
 /** Lower case, accents and punctuation off, letters stretched for emphasis shortened. */
 export function normalize(text: string): string {
-  const words = text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/[''`]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean)
-    .map((w) => w.replace(/([a-z])\1{2,}/g, '$1$1'))
-  return words.map((w) => TYPOS[w] ?? TYPOS[w.replace(/([a-z])\1/g, '$1')] ?? w).join(' ').replace(/\s+/g, ' ').trim()
+  const cleaned = text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[''`]/g, '').replace(/[^a-z0-9\s]/g, ' ').trim()
+  if (!cleaned) return ''
+  const raw = cleaned.split(/\s+/)
+  let out = ''
+  for (let i = 0; i < raw.length; i++) {
+    const w = raw[i].replace(/([a-z])\1{2,}/g, '$1$1')
+    const mapped = TYPOS[w] ?? TYPOS[w.replace(/([a-z])\1/g, '$1')] ?? w
+    out = i === 0 ? mapped : `${out} ${mapped}`
+  }
+  return out.replace(/\s+/g, ' ').trim()
 }
 
 const GROUP = /\b(you guys|you all|guys|everyone|everybody|all of you|bots|robots|gang|folks|crew|yall)\b/
@@ -92,16 +99,27 @@ function matchNames(norm: string, bots: readonly NamedBot[]): { ids: number[]; w
   const words = norm.split(' ')
   const ids: number[] = []
   const used = new Set<string>()
-  for (const bot of bots) {
+  for (let b = 0; b < bots.length; b++) {
+    const bot = bots[b]
     // "hey clerk" still reaches the clerk: the job words come from the hidden role.
-    const parts = `${bot.name} ${bot.role ?? ''}`.trim().toLowerCase().split(/\s+/)
+    const parts = (bot.role ? `${bot.name} ${bot.role}` : bot.name).trim().toLowerCase().split(/\s+/)
     const first = parts[0]
-    const jobWords = parts.slice(1).filter((w) => w.length > 3)
     let hit = false
-    for (const w of words) {
-      const byName = w.length >= 4 && (first.startsWith(w) || (w.length >= first.length - 1 && near(w, first)))
-      const byJob = jobWords.includes(w) || jobWords.some((j) => w === `${j}s`)
-      if (byName || byJob) { hit = true; used.add(w) }
+    for (let wi = 0; wi < words.length; wi++) {
+      const w = words[wi]
+      const wLen = w.length
+      let matched = wLen >= 4 && (first.startsWith(w) || (wLen >= first.length - 1 && near(w, first)))
+      if (!matched) {
+        for (let pi = 1; pi < parts.length; pi++) {
+          const j = parts[pi]
+          if (j.length <= 3) continue
+          if (w === j || (wLen === j.length + 1 && w.charCodeAt(wLen - 1) === 115 && w.startsWith(j))) {
+            matched = true
+            break
+          }
+        }
+      }
+      if (matched) { hit = true; used.add(w) }
     }
     if (hit) ids.push(bot.id)
   }
@@ -130,16 +148,35 @@ export function parseIntent(text: string, bots: readonly NamedBot[]): Intent | n
   if (!norm || norm.length > 160) return null
   const { ids: to, words: names } = matchNames(norm, bots)
   // Remove the names before matching, so "Temolin, stop" reads as "stop".
-  let body = ` ${norm.split(' ').filter((w) => !names.has(w)).join(' ')} `
+  let stripped = norm
+  if (names.size > 0) {
+    const words = norm.split(' ')
+    let joined = ''
+    for (let i = 0; i < words.length; i++) {
+      if (names.has(words[i])) continue
+      joined = joined ? `${joined} ${words[i]}` : words[i]
+    }
+    stripped = joined
+  }
+  let body = ` ${stripped} `
   body = body.replace(/\b(please|hey|ok|okay|so|um|uh|now|just|can you|could you|would you|will you|lets|let us|and)\b/g, (m) => m === 'hey' ? m : ' ').replace(/\s+/g, ' ')
   const all = GROUP.test(` ${norm} `)
-  body = ` ${body.trim()} `
-  for (const [kind, yes, no] of PATTERNS) {
+  const trimmed = body.trim()
+  body = ` ${trimmed} `
+  let wordCount = -1
+  for (let i = 0; i < PATTERNS.length; i++) {
+    const [kind, yes, no] = PATTERNS[i]
     if (!yes.test(body)) continue
     if (no?.test(body)) continue
     // Words that are requests only when said to the bots: an unaddressed long line that
     // merely contains them is ordinary chat.
-    if (LOOSE.has(kind) && !to.length && !all && body.trim().split(' ').length > 6) continue
+    if (LOOSE.has(kind) && !to.length && !all) {
+      if (wordCount < 0) {
+        wordCount = trimmed ? 1 : 0
+        for (let k = 0; k < trimmed.length; k++) if (trimmed.charCodeAt(k) === 32) wordCount++
+      }
+      if (wordCount > 6) continue
+    }
     return { kind, to, all }
   }
   return null
