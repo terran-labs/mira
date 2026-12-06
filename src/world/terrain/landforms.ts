@@ -36,14 +36,24 @@ const BIOME_ODDS: readonly Readonly<Record<PeakType, number>>[] = [
   { cone: 0.4, horn: 0, mesa: 0.5, crater: 0.1 }, // Mire
 ]
 
+const PEAK_TYPES: readonly PeakType[] = ['cone', 'horn', 'mesa', 'crater']
+const PEAK_COS6 = new Float64Array(6)
+const PEAK_SIN6 = new Float64Array(6)
+for (let a = 0; a < 6; a++) {
+  PEAK_COS6[a] = Math.cos(a)
+  PEAK_SIN6[a] = Math.sin(a)
+}
+
 function pickType(look: number, roll: number): PeakType {
   const odds = BIOME_ODDS[look] ?? BIOME_ODDS[0]
-  const types = Object.keys(odds) as PeakType[]
-  let total = 0
-  for (const t of types) total += odds[t]
+  const total = odds.cone + odds.horn + odds.mesa + odds.crater
   let r = roll * total
-  for (const t of types) { r -= odds[t]; if (r < 0) return t }
-  return types[types.length - 1]
+  for (let i = 0; i < 4; i++) {
+    const t = PEAK_TYPES[i]
+    r -= odds[t]
+    if (r < 0) return t
+  }
+  return 'crater'
 }
 
 /** The shortest signed offset from b to a on a tile `size` wide. */
@@ -52,8 +62,10 @@ export function wrapDelta(a: number, b: number, size: number): number {
   return d - size * Math.round(d / size)
 }
 
-const dist = (ax: number, az: number, bx: number, bz: number, size: number) =>
-  Math.hypot(wrapDelta(ax, bx, size), wrapDelta(az, bz, size))
+function distSq(ax: number, az: number, bx: number, bz: number, size: number): number {
+  const dx = wrapDelta(ax, bx, size), dz = wrapDelta(az, bz, size)
+  return dx * dx + dz * dz
+}
 
 /** Sea between two neighbouring landmasses, metres. */
 const CHANNEL = 60
@@ -65,14 +77,22 @@ const CHANNEL = 60
 export function placeIsles(seed: number, count: number, size: number, homeReach: number, homeZ = 0): Isle[] {
   const next = rng(subSeed(seed, 21))
   const isles: Isle[] = []
-  for (let tries = 0; isles.length < count && tries < count * 40; tries++) {
+  const maxTries = count * 40
+  for (let tries = 0; isles.length < count && tries < maxTries; tries++) {
     const radius = size * (0.045 + 0.07 * next())
     const x = (next() - 0.5) * size
     const z = (next() - 0.5) * size
     // Room for its own capes (the coast wobbles out by up to a third) and a channel.
     const reach = radius * 1.35
-    if (dist(x, z, 0, homeZ, size) < homeReach + reach + CHANNEL) continue
-    if (isles.some((o) => dist(x, z, o.x, o.z, size) < o.radius * 1.35 + reach + CHANNEL)) continue
+    const homeMin = homeReach + reach + CHANNEL
+    if (distSq(x, z, 0, homeZ, size) < homeMin * homeMin) continue
+    let overlap = false
+    for (let i = 0; i < isles.length; i++) {
+      const o = isles[i]
+      const minD = o.radius * 1.35 + reach + CHANNEL
+      if (distSq(x, z, o.x, o.z, size) < minD * minD) { overlap = true; break }
+    }
+    if (overlap) continue
     isles.push({ x, z, radius, seed: subSeed(seed, 200 + isles.length) })
   }
   return isles
@@ -81,15 +101,18 @@ export function placeIsles(seed: number, count: number, size: number, homeReach:
 /** The island mask value (`rr`, 1 at the waterline, lower inland) of the nearest isle at (x, z). */
 export function isleMask(isles: readonly Isle[], x: number, z: number, size: number, wobble: number, coastWobble: number): number {
   let best = Infinity
-  for (const i of isles) {
+  for (let k = 0; k < isles.length; k++) {
+    const i = isles[k]
+    const lim = i.radius * 2
     const dx = wrapDelta(x, i.x, size)
+    if (dx > lim || dx < -lim) continue
     const dz = wrapDelta(z, i.z, size)
-    // Cheap reject: beyond any cape this isle could have.
-    if (dx > i.radius * 2 || dx < -i.radius * 2 || dz > i.radius * 2 || dz < -i.radius * 2) continue
+    if (dz > lim || dz < -lim) continue
     // The world's broad coast field barely varies across a small isle, so each has its own
     // capes and bays as well, at its own scale.
     const f = 2.2 / i.radius
-    const own = perlin(dx * f, dz * f, i.seed) + 0.25 * perlin(dx * f * 2, dz * f * 2, i.seed + 1)
+    const fx = dx * f, fz = dz * f
+    const own = perlin(fx, fz, i.seed) + 0.25 * perlin(fx * 2, fz * 2, i.seed + 1)
     const rr = Math.sqrt(dx * dx + dz * dz) / i.radius - coastWobble * (wobble + 1.3 * own)
     if (rr < best) best = rr
   }
@@ -114,7 +137,14 @@ export function placePeaks(seed: number, count: number, size: number, look: numb
   const next = rng(subSeed(seed, 22))
   const k = Math.min(1.25, Math.max(0.6, size / 2048))
   const peaks: Peak[] = []
-  for (let tries = 0; peaks.length < count && tries < count * 200; tries++) {
+  const centreZ = keep.centreZ ?? 0
+  const padInfo = keep.pads.map((p) => {
+    const padZ = p.z - centreZ
+    const len = Math.hypot(p.x, padZ)
+    return { x: p.x, z: p.z, padZ, len }
+  })
+  const maxTries = count * 200
+  for (let tries = 0; peaks.length < count && tries < maxTries; tries++) {
     const type = pickType(look, next())
     const x = (next() - 0.5) * size
     const z = (next() - 0.5) * size
@@ -123,27 +153,39 @@ export function placePeaks(seed: number, count: number, size: number, look: numb
       ? radius * (0.25 + 0.1 * next())
       : Math.min(radius * 1.4, Math.max(40, scale * (1.1 + 0.9 * next())))
     const s = next()
-    const localZ = wrapDelta(z, keep.centreZ ?? 0, size)
-    if (Math.hypot(x, localZ) < keep.centre + radius) continue
+    const localZ = wrapDelta(z, centreZ, size)
+    const centreMin = keep.centre + radius
+    if (x * x + localZ * localZ < centreMin * centreMin) continue
     // The pads, and the road from each pad in toward the centre.
     let blocked = false
-    for (const p of keep.pads) {
+    const padClear = 110 + radius * 0.8
+    const padClearSq = padClear * padClear
+    const corrClear = 70 + radius * 0.8
+    for (let pi = 0; pi < padInfo.length; pi++) {
+      const p = padInfo[pi]
       // The same clearances the massifs keep (shapeHeight): the pad's clearing and a corridor in.
-      if (dist(x, z, p.x, p.z, size) < 110 + radius * 0.8) { blocked = true; break }
-      const padZ = p.z - (keep.centreZ ?? 0)
-      const len = Math.hypot(p.x, padZ)
-      const along = (x * p.x + localZ * padZ) / len
-      if (along > 0 && along < len) {
-        const across = Math.abs(x * padZ - localZ * p.x) / len
-        if (across < 70 + radius * 0.8) { blocked = true; break }
+      if (distSq(x, z, p.x, p.z, size) < padClearSq) { blocked = true; break }
+      const along = (x * p.x + localZ * p.padZ) / p.len
+      if (along > 0 && along < p.len) {
+        const across = Math.abs(x * p.padZ - localZ * p.x) / p.len
+        if (across < corrClear) { blocked = true; break }
       }
     }
     if (blocked) continue
-    if (peaks.some((o) => dist(x, z, o.x, o.z, size) < o.radius + radius)) continue
+    let peakOverlap = false
+    for (let i = 0; i < peaks.length; i++) {
+      const o = peaks[i]
+      const minD = o.radius + radius
+      if (distSq(x, z, o.x, o.z, size) < minD * minD) { peakOverlap = true; break }
+    }
+    if (peakOverlap) continue
     // Its centre well inland, and most of its foot on land.
     if (keep.maskAt(x, z) > 0.75) continue
     let wet = 0
-    for (let a = 0; a < 6; a++) if (keep.maskAt(x + Math.cos(a) * radius * 0.8, z + Math.sin(a) * radius * 0.8) > 1) wet++
+    const footR = radius * 0.8
+    for (let a = 0; a < 6; a++) {
+      if (keep.maskAt(x + PEAK_COS6[a] * footR, z + PEAK_SIN6[a] * footR) > 1 && ++wet > 2) break
+    }
     if (wet > 2) continue
     peaks.push({ x, z, radius, height, type, seed: subSeed(seed, 100 + peaks.length) + Math.floor(s * 1000) })
   }
@@ -180,12 +222,16 @@ export let peaksVolcanic = 0
 export function peaksHeight(peaks: readonly Peak[], x: number, z: number, size: number, roughness: number, volcanicLook: boolean): number {
   let h = 0
   let rock = 0
-  for (const p of peaks) {
+  for (let i = 0; i < peaks.length; i++) {
+    const p = peaks[i]
+    const rad = p.radius
     const dx = wrapDelta(x, p.x, size)
-    if (dx > p.radius || dx < -p.radius) continue
+    if (dx > rad || dx < -rad) continue
     const dz = wrapDelta(z, p.z, size)
-    if (dz > p.radius || dz < -p.radius) continue
-    const t = Math.sqrt(dx * dx + dz * dz) / p.radius
+    if (dz > rad || dz < -rad) continue
+    const d2 = dx * dx + dz * dz
+    if (d2 >= rad * rad) continue
+    const t = Math.sqrt(d2) / rad
     if (t >= 1) continue
     let f = profile(p.type, t)
     if (p.type !== 'mesa' && p.type !== 'crater') {
