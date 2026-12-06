@@ -222,6 +222,13 @@ export class GameHover {
   private lastLookBobSeed = NaN
   private lastLookPortPulse = NaN
   private lastLookRearGlow = NaN
+  private lastUpStep = -1
+  private lastUpSmooth = -1
+  private lastUpScale = -1
+  private cachedUpAlpha = 0
+  private lastDownStep = -1
+  private lastDownSmooth = -1
+  private cachedDownAlpha = 0
 
   /**
    * The exhaust's look and levels. Lift effort grows with throttle; the rings reach the ground
@@ -274,14 +281,24 @@ export class GameHover {
     const padResp = hoverPadResponse.value
     const padSmooth = hoverPadSmoothing.value
     const upScale = jumpFlare > .2 ? .25 : 1
-    let upAlpha = -1, downAlpha = -1
     for (let i = 0; i < 4; i++) {
       // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
       const p = (push?.[i] ?? 0) + 2.8 * jumpFlare, target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
       if (step > 0 && target !== pads[i]) {
-        const alpha = target > pads[i]
-          ? (upAlpha < 0 ? (upAlpha = 1 - Math.exp(-step / (padSmooth * upScale))) : upAlpha)
-          : (downAlpha < 0 ? (downAlpha = 1 - Math.exp(-step / (padSmooth * 3))) : downAlpha)
+        let alpha: number
+        if (target > pads[i]) {
+          if (step !== this.lastUpStep || padSmooth !== this.lastUpSmooth || upScale !== this.lastUpScale) {
+            this.lastUpStep = step; this.lastUpSmooth = padSmooth; this.lastUpScale = upScale
+            this.cachedUpAlpha = 1 - Math.exp(-step / (padSmooth * upScale))
+          }
+          alpha = this.cachedUpAlpha
+        } else {
+          if (step !== this.lastDownStep || padSmooth !== this.lastDownSmooth) {
+            this.lastDownStep = step; this.lastDownSmooth = padSmooth
+            this.cachedDownAlpha = 1 - Math.exp(-step / (padSmooth * 3))
+          }
+          alpha = this.cachedDownAlpha
+        }
         pads[i] += (target - pads[i]) * alpha
       }
     }
