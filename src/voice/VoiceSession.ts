@@ -59,12 +59,12 @@ function candidateType(value: unknown): CandidateType | undefined {
   if (value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay') return value
 }
 
-const connectionStates = ['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed']
-const iceStates = ['new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed']
-const signalingStates = ['stable', 'have-local-offer', 'have-remote-offer', 'have-local-pranswer', 'have-remote-pranswer', 'closed']
+const connectionStates = new Set<string>(['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed'])
+const iceStates = new Set<string>(['new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'])
+const signalingStates = new Set<string>(['stable', 'have-local-offer', 'have-remote-offer', 'have-local-pranswer', 'have-remote-pranswer', 'closed'])
 
-function label(value: string | null | undefined, allowed: readonly string[]): string {
-  return value && allowed.includes(value) ? value : 'unavailable'
+function label(value: string | null | undefined, allowed: ReadonlySet<string>): string {
+  return value && allowed.has(value) ? value : 'unavailable'
 }
 
 /** Byte and packet counters for the audio this connection sent and received (diagnostics, tests). */
@@ -116,8 +116,20 @@ export class VoiceSession {
     ].join('\n')
   }
 
+  private hasPeerMid(id: number): boolean {
+    for (const peer of this.mids.values()) if (peer === id) return true
+    return false
+  }
+
+  private liveAudioTrack(): MediaStreamTrack | undefined {
+    const tracks = this.stream?.getAudioTracks()
+    if (!tracks) return undefined
+    for (let i = 0; i < tracks.length; i++) if (tracks[i].readyState === 'live') return tracks[i]
+    return undefined
+  }
+
   micSettings(): VoiceMicSettings | undefined {
-    const settings = this.stream?.getAudioTracks().find(track => track.readyState === 'live')?.getSettings?.()
+    const settings = this.liveAudioTrack()?.getSettings?.()
     if (!settings) return
     const { noiseSuppression, autoGainControl, sampleRate } = settings
     const echoCancellation: unknown = settings.echoCancellation
@@ -231,7 +243,7 @@ export class VoiceSession {
       case 'voice-session': {
         const connection = this.connect(msg.iceServers)
         this.scheduleRefresh(msg.ttl)
-        const track = this.stream?.getAudioTracks().find(t => t.readyState === 'live')
+        const track = this.liveAudioTrack()
         if (!track) return // Listening only: the SFU's first subscription offer starts the connection.
         const transceiver = connection.addTransceiver(track, { direction: 'sendonly', streams: [this.stream!] })
         const offer = await connection.createOffer()
@@ -267,7 +279,7 @@ export class VoiceSession {
           const id = this.mids.get(mid)
           this.mids.delete(mid)
           this.counts.drops++
-          if (id !== undefined && ![...this.mids.values()].includes(id) && this.playing.delete(id)) this.options.onRemoteAudio(id, null)
+          if (id !== undefined && !this.hasPeerMid(id) && this.playing.delete(id)) this.options.onRemoteAudio(id, null)
         }
         return
       case 'voice-ice': {
@@ -415,6 +427,7 @@ export class VoiceSession {
       source.connect(analyser)
       if (!shared && context.state === 'suspended') void context.resume().catch(() => {})
       const samples = new Float32Array(analyser.fftSize)
+      const speechEnergyThreshold = 0.025 * 0.025 * samples.length
       let lastSpeech = -Infinity
       const timer = setInterval(() => {
         if (this.current.muted) {
@@ -423,9 +436,12 @@ export class VoiceSession {
         }
         analyser.getFloatTimeDomainData(samples)
         let energy = 0
-        for (const sample of samples) energy += sample * sample
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i]
+          energy += s * s
+        }
         const now = performance.now()
-        if (Math.sqrt(energy / samples.length) >= 0.025) lastSpeech = now
+        if (energy >= speechEnergyThreshold) lastSpeech = now
         const speaking = lastSpeech === now || (this.current.speaking && now - lastSpeech < 200)
         if (speaking !== this.current.speaking) this.update({ speaking })
       }, 50)
