@@ -57,12 +57,23 @@ interface DisplayRow extends ScoreRow {
   mutedForAll: boolean
 }
 
+interface RowEntry {
+  element: HTMLElement
+  label: string
+  rich: boolean
+  nameEl: HTMLElement
+  flagsEl: HTMLElement
+  scoreEl: HTMLElement
+  metaEl?: HTMLElement
+  mutedEl?: HTMLElement
+}
+
 export class Scoreboard {
   private detailSignature: string | undefined
   private rowLines: string | undefined
   private players?: readonly SessionPlayer[]
   private previousEvents = new Set<string>()
-  private rows = new Map<string, { element: HTMLElement; label: string }>()
+  private rows = new Map<string, RowEntry>()
 
   private fitQueued = 0
   private readonly measure = document.createElement('canvas').getContext('2d')
@@ -140,19 +151,23 @@ export class Scoreboard {
       }
     }
 
-    const next = new Map<string, { element: HTMLElement; label: string }>()
-    display.forEach((row, index) => {
+    const next = new Map<string, RowEntry>()
+    const ordered: RowEntry[] = new Array(display.length)
+    for (let index = 0; index < display.length; index++) {
+      const row = display[index]
       const { player, name, self } = row
       const key = player ? `player-${player.id}` : `text-${index}`
-      const label = JSON.stringify([name, self, player?.bot, player?.color, player?.kind, player?.role])
+      const label = `${name}\0${self ? 1 : 0}\0${player?.bot ? 1 : 0}\0${player?.color ?? ''}\0${player?.kind ?? ''}\0${player?.role ?? ''}`
       const previous = this.rows.get(key)
-      const entry = previous?.label === label ? previous : { element: this.rowElement(row), label }
-      this.updateRow(entry.element, row)
+      const entry = previous?.label === label ? previous : this.rowEntry(row, label)
+      this.updateRow(entry, row)
       next.set(key, entry)
-    })
+      ordered[index] = entry
+    }
     for (const [key, old] of this.rows) if (next.get(key) !== old) old.element.remove()
     let anchor: Element | null = this.host.querySelector(':scope > .score-detail[data-after-rows]')
-    for (const { element } of [...next.values()].reverse()) {
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const element = ordered[i].element
       if (element.parentNode !== this.host || element.nextSibling !== anchor) this.host.insertBefore(element, anchor)
       anchor = element
     }
@@ -180,11 +195,11 @@ export class Scoreboard {
     this.host.prepend(...before); this.host.append(...after)
   }
 
-  private rowElement(row: DisplayRow): HTMLElement {
+  private rowEntry(row: DisplayRow, label: string): RowEntry {
+    const { player } = row
+    if (this.panel && player) return this.richRowEntry(row, player, label)
     const element = document.createElement('div')
     element.className = 'score-row'
-    const { player } = row
-    if (this.panel && player) return this.richRowElement(row, player)
     const name = document.createElement(player && !row.self ? 'button' : 'span')
     name.className = 'score-name'; name.append(...markedName(player ?? { name: row.name, bot: false })); name.title = row.name
     if (player) element.dataset.playerId = String(player.id)
@@ -192,25 +207,25 @@ export class Scoreboard {
       name.type = 'button'; name.dataset.id = String(player.id); name.dataset.name = row.name
       name.title = `Options for ${row.name}`
     }
-    element.append(name, document.createElement('small'), document.createElement('strong'))
-    return element
+    const flagsEl = document.createElement('small')
+    const scoreEl = document.createElement('strong')
+    element.append(name, flagsEl, scoreEl)
+    return { element, label, rich: false, nameEl: name, flagsEl, scoreEl }
   }
 
-  private updateRow(element: HTMLElement, row: DisplayRow): void {
+  private updateRow(entry: RowEntry, row: DisplayRow): void {
+    const { element, rich, flagsEl, scoreEl } = entry
     element.classList.toggle('is-it', row.it)
     element.classList.toggle('is-self', row.self)
-    const flags = element.children[1], score = element.children[2]
-    const rich = element.classList.contains('is-rich')
-    const label = [
-      row.flags.includes('[KING]') ? 'KING' : row.it ? 'IT' : '',
-      row.self ? 'YOU' : '', row.flags.includes('(host)') ? 'HOST' : '',
-      // The rich row shows muting as the crossed speaker instead of the word.
-      row.paused ? 'PAUSED' : '', row.muted && !rich ? 'MUTED' : '',
-    ].filter(Boolean).join(' · ')
-    setLiveText(flags as HTMLElement, label)
-    const reading = formatInt(row.score)
-    setLiveText(score as HTMLElement, reading)
-    if (rich && row.player) this.updateRich(element, row, row.player)
+    let label = row.flags.includes('[KING]') ? 'KING' : row.it ? 'IT' : ''
+    if (row.self) label = label ? `${label} · YOU` : 'YOU'
+    if (row.flags.includes('(host)')) label = label ? `${label} · HOST` : 'HOST'
+    // The rich row shows muting as the crossed speaker instead of the word.
+    if (row.paused) label = label ? `${label} · PAUSED` : 'PAUSED'
+    if (row.muted && !rich) label = label ? `${label} · MUTED` : 'MUTED'
+    setLiveText(flagsEl, label)
+    setLiveText(scoreEl, formatInt(row.score))
+    if (rich && row.player) this.updateRich(entry, row, row.player)
   }
 
   /**
@@ -218,7 +233,7 @@ export class Scoreboard {
    * after the name, flags and score (whose places other code relies on) come the device and place
    * label, the muted speaker, and the vehicle silhouette, which CSS pins to the far edge.
    */
-  private richRowElement(row: DisplayRow, player: RosterPlayer): HTMLElement {
+  private richRowEntry(row: DisplayRow, player: RosterPlayer, label: string): RowEntry {
     const element = document.createElement('div')
     element.className = 'score-row is-rich'
     element.dataset.playerId = String(player.id)
@@ -228,16 +243,18 @@ export class Scoreboard {
     name.setAttribute('aria-expanded', 'false'); name.setAttribute('aria-controls', 'player-panel')
     name.setAttribute('aria-haspopup', 'dialog')
     name.append(...slottedName(player)); name.title = row.self ? 'What others see about you' : `About ${row.name}`
+    const flagsEl = document.createElement('small')
+    const scoreEl = document.createElement('strong')
     const meta = document.createElement('span'); meta.className = 'score-meta'
     const muted = document.createElement('span'); muted.className = 'score-muted'
     const vehicle = document.createElement('span'); vehicle.className = 'score-vehicle'
     const icon = vehicleIcon(player.kind); if (icon) vehicle.append(icon)
-    element.append(name, document.createElement('small'), document.createElement('strong'), meta, muted, vehicle)
-    return element
+    element.append(name, flagsEl, scoreEl, meta, muted, vehicle)
+    return { element, label, rich: true, nameEl: name, flagsEl, scoreEl, metaEl: meta, mutedEl: muted }
   }
 
-  private updateRich(element: HTMLElement, row: DisplayRow, player: RosterPlayer): void {
-    const meta = element.querySelector<HTMLElement>('.score-meta')!
+  private updateRich(entry: RowEntry, row: DisplayRow, player: RosterPlayer): void {
+    const meta = entry.metaEl!
     // Bots have no device or place; a person's label is chosen by width (fit).
     const labels = player.bot ? [] : rowLabels(player)
     const key = labels.join('\n')
@@ -245,7 +262,7 @@ export class Scoreboard {
     // Muted for everyone: the bright speaker, seen by all. Muted for me: the same speaker dimmed,
     // on my screen only. Both: bright.
     const state = row.mutedForAll ? 'all' : row.muted ? 'me' : ''
-    const muted = element.querySelector<HTMLElement>('.score-muted')!
+    const muted = entry.mutedEl!
     if (muted.dataset.state !== state) {
       muted.dataset.state = state
       muted.replaceChildren(...state ? [mutedIcon(state === 'all' ? 'Muted for everyone' : 'Muted for you')] : [])
