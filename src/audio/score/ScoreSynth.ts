@@ -23,6 +23,8 @@
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
 import { kRate } from '../kRate'
 
+const BRAAM_RATIOS = [1, 1.5, 1, 2] as const
+
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
   for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 512 - 1) * 2.5)
@@ -631,14 +633,16 @@ export class ScoreSynth {
 
   /** Tune the pads, organ and halo to four chord voices, gliding over `glide` seconds. */
   private voice(pad: number[], time: number, glide: number): void {
-    this.chordHz = pad.map(midiHz)
+    for (let i = 0; i < pad.length; i++) this.chordHz[i] = midiHz(pad[i])
+    this.chordHz.length = pad.length
     this.sing(glide)
-    pad.forEach((midi, voice) => {
-      const hz = midiHz(midi)
-      for (const o of this.padOscs[voice]) o.frequency.setTargetAtTime(hz, time, glide)
+    for (let voice = 0; voice < pad.length; voice++) {
+      const hz = this.chordHz[voice]
+      const oscs = this.padOscs[voice]
+      for (let oi = 0; oi < oscs.length; oi++) oscs[oi].frequency.setTargetAtTime(hz, time, glide)
       this.organOscs[voice].frequency.setTargetAtTime(hz, time, glide)
       this.haloOscs[voice]?.frequency.setTargetAtTime(hz * 4, time, glide)
-    })
+    }
   }
 
   /** Give the sung choir its four parts: men on the root and fifth, women on the third and colour an octave up. */
@@ -663,12 +667,17 @@ export class ScoreSynth {
     if (!rising) return
     // One octave every twelve seconds, faster as the climb nears its top.
     this.risePhase = (this.risePhase + dt * (0.06 + 0.08 * arc.tension)) % 1
-    this.rise.forEach(({ osc: o, vca }, n) => {
-      const place = (n + this.risePhase) / this.rise.length
+    const rise = this.rise, len = rise.length
+    if (!len) return
+    const invLen = 1 / len
+    for (let n = 0; n < len; n++) {
+      const entry = rise[n]
+      const place = (n + this.risePhase) * invLen
       // A partial that wraps from the top to the bottom is silent at both ends, so it can jump.
-      o.frequency.setTargetAtTime(27.5 * 2 ** (place * this.rise.length), now, place < 0.02 ? 0.001 : 0.05)
-      vca.gain.setTargetAtTime(0.5 * Math.sin(Math.PI * place) ** 2, now, 0.05)
-    })
+      entry.osc.frequency.setTargetAtTime(27.5 * (2 ** (place * len)), now, place < 0.02 ? 0.001 : 0.05)
+      const s = Math.sin(Math.PI * place)
+      entry.vca.gain.setTargetAtTime(0.5 * s * s, now, 0.05)
+    }
   }
 
   /**
@@ -691,8 +700,7 @@ export class ScoreSynth {
 
   /** A low brass hit on the current bass note. */
   braam(time: number = this.context.currentTime + 0.02, strength = 1): void {
-    const ratios = [1, 1.5, 1, 2]
-    this.braamOscs.forEach((o, n) => o.frequency.setValueAtTime(this.rootHz * ratios[n], time))
+    for (let n = 0; n < this.braamOscs.length; n++) this.braamOscs[n].frequency.setValueAtTime(this.rootHz * BRAAM_RATIOS[n], time)
     this.braamFilter.frequency.setValueAtTime(140, time); this.braamFilter.frequency.linearRampToValueAtTime(1200, time + 0.22); this.braamFilter.frequency.setTargetAtTime(220, time + 0.22, 0.5)
     if (this.braamUntil < 0) for (const to of this.braamOut) this.braamVca.connect(to)
     this.braamUntil = time + 5
