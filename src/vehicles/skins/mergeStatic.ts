@@ -91,14 +91,14 @@ export function detailDistances():{near:number;far:number;paint:number} {
 /** 0 full, 1 reduced, 2 silhouette. The player's own vehicle is always 0. Hysteresis is the caller's, keyed on its last level. */
 export function detailLevel(distance:number,remote:boolean,last:0|1|2=0):0|1|2 {
   if(!remote)return 0
-  const d=detailDistances(),k=1+DETAIL_HYSTERESIS
-  const near=d.near*(last<1?k:1),far=d.far*(last<2?k:1)
+  const base=Math.max(1,vehicleDetailNear.value),k=1+DETAIL_HYSTERESIS
+  const near=base*(last<1?k:1),far=base*DETAIL_FAR_RATIO*(last<2?k:1)
   return distance>far?2:distance>near?1:0
 }
 /** Whether another vehicle at `distance` wears plain paint, given whether it did last frame (with the same hysteresis). */
 export function paintFar(distance:number,remote:boolean,wasFar:boolean):boolean {
   if(!remote)return false
-  const out=detailDistances().paint
+  const out=Math.max(1,vehicleDetailNear.value)*DETAIL_PAINT_RATIO
   return distance>(wasFar?out:out*(1+DETAIL_HYSTERESIS))
 }
 /** Whether another vehicle at `distance` should skip shadow casting (with hysteresis). */

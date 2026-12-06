@@ -45,36 +45,43 @@ export class MovingBatch {
   /** Call after the handles have moved. Does not allocate. */
   update(): void {
     const positions = this.mesh.geometry.attributes.position as THREE.BufferAttribute, normals = this.mesh.geometry.attributes.normal as THREE.BufferAttribute
-    let from = Infinity, to = -Infinity
+    let posFrom = Infinity, posTo = -Infinity
+    let norFrom = Infinity, norTo = -Infinity
     for (const part of this.parts) {
       const { source, offset } = part
-      // The handle's transform relative to the root, from local matrices only.
-      this.matrix.identity()
+      // Check ancestor visibility first so already-hidden stowed parts skip matrix premultiplies.
       let hidden = false
-      for (let o: THREE.Object3D | null = source; o && o !== this.root; o = o.parent) {
-        if (o.matrixAutoUpdate) o.updateMatrix()
-        this.matrix.premultiply(o.matrix)
-        if (o !== source && !o.visible) hidden = true
+      for (let o: THREE.Object3D | null = source.parent; o && o !== this.root; o = o.parent) {
+        if (!o.visible) { hidden = true; break }
       }
-      const e = this.matrix.elements, last = part.last
-      if (part.hidden === hidden) {
-        // A stowed part stays stowed wherever its handle is; a shown one is unchanged if its handle is.
-        let same = true
-        if (!hidden) for (let i = 0; i < 16; i++) if (e[i] !== last[i]) { same = false; break }
-        if (same) continue
-      }
-      part.hidden = hidden
-      last.set(e)
-      from = Math.min(from, offset); to = Math.max(to, offset + part.count)
+      if (hidden && part.hidden === true) continue
       const g = source.geometry, p = g.attributes.position, n = g.attributes.normal
       const idx = g.index
       const count = idx ? idx.count : p.count
       const posDst = positions.array as Float32Array
       if (hidden) {
+        part.hidden = true
+        posFrom = Math.min(posFrom, offset); posTo = Math.max(posTo, offset + part.count)
         // Zero-area triangles at the root's origin: nothing is drawn. The normals keep their last values.
         posDst.fill(0, offset * 3, (offset + count) * 3)
         continue
       }
+      // The handle's transform relative to the root, from local matrices only.
+      this.matrix.identity()
+      for (let o: THREE.Object3D | null = source; o && o !== this.root; o = o.parent) {
+        if (o.matrixAutoUpdate) o.updateMatrix()
+        this.matrix.premultiply(o.matrix)
+      }
+      const e = this.matrix.elements, last = part.last
+      if (part.hidden === false) {
+        let same = true
+        for (let i = 0; i < 16; i++) if (e[i] !== last[i]) { same = false; break }
+        if (same) continue
+      }
+      part.hidden = false
+      last.set(e)
+      posFrom = Math.min(posFrom, offset); posTo = Math.max(posTo, offset + part.count)
+      norFrom = Math.min(norFrom, offset); norTo = Math.max(norTo, offset + part.count)
       this.normalMatrix.getNormalMatrix(this.matrix)
       const nm = this.normalMatrix.elements
       const m00 = e[0], m01 = e[4], m02 = e[8], m03 = e[12]
@@ -108,25 +115,25 @@ export class MovingBatch {
         norDst[dst + 2] = rz
       }
     }
-    if (to < 0) return
-    this.send(positions, from, to); this.send(normals, from, to)
+    if (posTo >= 0) { this.send(positions, posFrom, posTo, this.posSent); this.posSent = true }
+    if (norTo >= 0) { this.send(normals, norFrom, norTo, this.norSent); this.norSent = true }
   }
 
   /**
    * Mark vertices `from` to `to` for upload. One range per attribute at most: a range the
    * renderer has not taken yet (the mesh was not drawn) is widened, never queued behind.
    */
-  private send(attribute: THREE.BufferAttribute, from: number, to: number): void {
+  private send(attribute: THREE.BufferAttribute, from: number, to: number, alreadySent: boolean): void {
     const size = attribute.itemSize, pending = attribute.updateRanges[0]
     if (pending) {
       const start = Math.min(pending.start, from * size), end = Math.max(pending.start + pending.count, to * size)
       pending.start = start; pending.count = end - start
-    } else if (this.sent) attribute.addUpdateRange(from * size, (to - from) * size)
+    } else if (alreadySent) attribute.addUpdateRange(from * size, (to - from) * size)
     // The first upload creates the buffer and sends it whole.
     attribute.needsUpdate = true
-    if (attribute === this.mesh.geometry.attributes.normal) this.sent = true
   }
-  private sent = false
+  private posSent = false
+  private norSent = false
 
   dispose(): void { this.mesh.geometry.dispose() }
 }

@@ -11,6 +11,7 @@ import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+const clampRange = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
 
 interface BuiltLeg { spec: Leg; pivot: THREE.Group; piston: THREE.Group; foot: THREE.Group; doors: { group: THREE.Group; axis: 'x' | 'z'; sign: number }[]; upper: number; travel: number }
@@ -300,7 +301,7 @@ export class NextJet {
    * turns the right one's exhaust up) and sideways with yaw.
    */
   setVector(pitch: number, yaw: number, roll = 0, limit = .35, pods = 1): void {
-    const c = (v: number) => Math.min(limit, Math.max(-limit, v)), x = c(pitch), y = c(yaw), r = c(roll)
+    const x = clampRange(pitch, -limit, limit), y = clampRange(yaw, -limit, limit), r = clampRange(roll, -limit, limit)
     if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && pods === this.podVector.y && this.vectorSet) return
     this.vectorSet = true
     this.vector.set(x, y); this.podVector.set(r, pods)
@@ -309,7 +310,7 @@ export class NextJet {
       else v.group.rotation.y = y
     }
     // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
-    for (const p of this.pods) p.group.rotation.set(-c(x + r * p.side) * pods, y * pods, 0, 'YXZ')
+    for (const p of this.pods) p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, y * pods, 0, 'YXZ')
     this.nozzleBatch?.update()
   }
 
@@ -322,7 +323,7 @@ export class NextJet {
    * radians (20 degrees by default).
    */
   setControls(pitch: number, roll: number, yaw: number, travel = .35): void {
-    const c = (v: number) => Math.min(1, Math.max(-1, v)), p = c(pitch), r = c(roll), y = c(yaw)
+    const p = clampRange(pitch, -1, 1), r = clampRange(roll, -1, 1), y = clampRange(yaw, -1, 1)
     if (p === this.controls.x && r === this.controls.y && y === this.controls.z && travel === this.travel) return
     this.controls.set(p, r, y); this.travel = travel
     this.turnFlaps()
@@ -330,12 +331,12 @@ export class NextJet {
   private travel = .35
 
   private turnFlaps(): void {
-    const c = (v: number) => Math.min(1, Math.max(-1, v)), { x: p, y: r, z: y } = this.controls
+    const { x: p, y: r, z: y } = this.controls
     // The ring's surfaces centre and lock as its fold begins (TailFold.controlGain).
     const gain = this.tail?.controlGain ?? 1
     for (const f of this.flaps) {
       const wanted = f.normal.y * (p + r * f.side) + f.normal.x * y
-      f.group.quaternion.setFromAxisAngle(f.axis, this.travel * c(wanted) * (f.tail ? gain : 1))
+      f.group.quaternion.setFromAxisAngle(f.axis, this.travel * clampRange(wanted, -1, 1) * (f.tail ? gain : 1))
     }
     for (const batch of this.flapBatches) batch.update()
   }
