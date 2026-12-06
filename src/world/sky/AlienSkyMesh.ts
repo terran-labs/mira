@@ -56,19 +56,6 @@ const noise = (p: N): N => {
   const d = dot(gradient(i.add(vec2(1.0, 1.0))), f.sub(vec2(1.0, 1.0)))
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
 }
-// Per octave drift makes clouds billow instead of scrolling as a rigid stamp.
-const fbm = (position: N, drift: N): N => {
-  let p: N = vec2(position)
-  let result: N = noise(p)
-  p = p.mul(2.0).add(drift)
-  result = result.add(noise(p).mul(0.5))
-  p = p.mul(2.0).add(drift)
-  result = result.add(noise(p).mul(0.25))
-  p = p.mul(2.0).add(drift)
-  result = result.add(noise(p).mul(0.125))
-  return result
-}
-
 const hash3 = (q: N): N => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
@@ -102,14 +89,26 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
     const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0)
     If(cov.greaterThan(0.001), () => {
       const evolve = time.mul(c.speed).mul(300.0)
-      const n = fbm(cloudUV.mul(1000.0), evolve).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
       const th = sub(1.0, cov).toVar() as N
-      cloudNoise.assign(n)
       threshold.assign(th)
-      // Skip smoothstep and Beer-Lambert exp on clear sky pixels where cloudNoise <= threshold.
-      If(n.greaterThan(th), () => {
-        mask.assign(smoothstep(th, th.add(0.3), n).mul(fade))
-        opacity.assign(sub(1.0, exp(n.sub(th).mul(c.density).mul(-12.0))).mul(fade))
+      // Progressive exact FBM bound: |noise(p)| <= 1.6, so |oct3 + oct4| <= 0.6 and |oct4| <= 0.2.
+      // Clear sky patches guaranteed <= th skip 1-2 fine octaves (4-8 gradient hashes) plus exp().
+      const req = th.sub(0.5).mul(1 / 0.7).toVar() as N
+      const p1 = cloudUV.mul(1000.0)
+      const p2 = p1.mul(2.0).add(evolve)
+      const sum2 = noise(p1).add(noise(p2).mul(0.5)).toVar() as N
+      If(sum2.add(0.6).greaterThan(req), () => {
+        const p3 = p2.mul(2.0).add(evolve)
+        const sum3 = sum2.add(noise(p3).mul(0.25)).toVar() as N
+        If(sum3.add(0.2).greaterThan(req), () => {
+          const p4 = p3.mul(2.0).add(evolve)
+          const n = sum3.add(noise(p4).mul(0.125)).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
+          cloudNoise.assign(n)
+          If(n.greaterThan(th), () => {
+            mask.assign(smoothstep(th, th.add(0.3), n).mul(fade))
+            opacity.assign(sub(1.0, exp(n.sub(th).mul(c.density).mul(-12.0))).mul(fade))
+          })
+        })
       })
     })
   })
@@ -864,11 +863,13 @@ export class AlienSkyMesh extends Mesh {
         // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
         const haze = this.haze as Record<string, N>
         If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
-          const tau = skyHazeDepth(direction, haze as never)
-          const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
-          // Faded out before the test's edge, so no line is drawn across the sky there.
-          const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-          texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
+          const tau = skyHazeDepth(direction, haze as never).toVar()
+          If(tau.greaterThan(1e-5), () => {
+            const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
+            // Faded out before the test's edge, so no line is drawn across the sky there.
+            const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+            texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
+          })
         })
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.

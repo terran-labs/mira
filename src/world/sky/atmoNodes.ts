@@ -157,28 +157,31 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
 export function cloudShellNode(direction: N): { dir: N; fade: N } {
   const res = Fn(([d]: [N]) => {
     const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
-    const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
-    const rc = R.add(h0), shell = R.add(cloud)
-    const mu = d.y as N
-    const rs = rc.mul(length(d.xz))
-    const disc = shell.sub(rs).mul(shell.add(rs))
-    const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
-    const under = h0.lessThan(cloud)
-    const b = rc.mul(mu)
-    // Guard sqrt, 1/shell, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
-    If(disc.greaterThan(0.0).and(under.and(ground).not()), () => {
-      const root = sqrt(disc)
-      const t = select(under, root.sub(b), b.negate().sub(root))
-      If(t.greaterThan(0.0), () => {
-        // The crossing's angle round the planet from the camera's own radius, as arc over sine:
-        // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
-        const invShell = float(1.0).div(shell)
-        const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
-        const s2 = float(1.0).sub(up.mul(up))
-        const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
-        const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
-        const grazing = abs(t.add(b)).mul(invShell)
-        out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
+    // Uniform guard skips ray-sphere intersection, sqrt, and Horner arc series when planetaryAtmo is off.
+    If(atmoOn, () => {
+      const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
+      const rc = R.add(h0), shell = R.add(cloud)
+      const mu = d.y as N
+      const rs = rc.mul(length(d.xz))
+      const disc = shell.sub(rs).mul(shell.add(rs))
+      const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
+      const under = h0.lessThan(cloud)
+      const b = rc.mul(mu)
+      // Guard sqrt, 1/shell, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
+      If(disc.greaterThan(0.0).and(under.and(ground).not()), () => {
+        const root = sqrt(disc)
+        const t = select(under, root.sub(b), b.negate().sub(root))
+        If(t.greaterThan(0.0), () => {
+          // The crossing's angle round the planet from the camera's own radius, as arc over sine:
+          // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
+          const invShell = float(1.0).div(shell)
+          const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
+          const s2 = float(1.0).sub(up.mul(up))
+          const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
+          const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
+          const grazing = abs(t.add(b)).mul(invShell)
+          out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
+        })
       })
     })
     return out
