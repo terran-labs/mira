@@ -27,70 +27,125 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
   const cellVertex = new Int32Array(cx * cy * cz).fill(-1)
   const positions: number[] = []
   const indices: number[] = []
-  const corner = new Float32Array(8)
-  const sx = 1, sy = nx, sz = nx * ny
+  const sy = nx, sz = nx * ny
+  const sy1 = sy + 1, sz1 = sz + 1, szSy = sz + sy, szSy1 = sz + sy + 1
+  let vertCount = 0
 
   for (let z = 0; z < cz; z++) {
+    const zField = z * ny
+    const zCell = z * cy
     for (let y = 0; y < cy; y++) {
-      let i = (z * ny + y) * nx
+      let i = (zField + y) * nx
+      const cellRow = (zCell + y) * cx
       for (let x = 0; x < cx; x++, i++) {
-        corner[0] = field[i]; corner[1] = field[i + sx]
-        corner[2] = field[i + sy]; corner[3] = field[i + sy + sx]
-        corner[4] = field[i + sz]; corner[5] = field[i + sz + sx]
-        corner[6] = field[i + sz + sy]; corner[7] = field[i + sz + sy + sx]
-        let mask = 0
-        for (let c = 0; c < 8; c++) if (corner[c] > 0) mask |= 1 << c
-        if (mask === 0 || mask === 255) continue
-        // Mean of the crossings on the twelve edges. Corner c sits at (c & 1, c >> 1 & 1, c >> 2).
+        const c0 = field[i], s0 = c0 > 0 ? 1 : 0
+        const c1 = field[i + 1], s1 = c1 > 0 ? 1 : 0
+        const c2 = field[i + sy], s2 = c2 > 0 ? 1 : 0
+        const c3 = field[i + sy1], s3 = c3 > 0 ? 1 : 0
+        const c4 = field[i + sz], s4 = c4 > 0 ? 1 : 0
+        const c5 = field[i + sz1], s5 = c5 > 0 ? 1 : 0
+        const c6 = field[i + szSy], s6 = c6 > 0 ? 1 : 0
+        const c7 = field[i + szSy1], s7 = c7 > 0 ? 1 : 0
+        const solidCount = s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7
+        if (solidCount === 0 || solidCount === 8) continue
+        // Mean of the crossings on the twelve edges.
         let px = 0, py = 0, pz = 0, count = 0
-        for (let a = 0; a < 8; a++) {
-          for (let axis = 0; axis < 3; axis++) {
-            const bit = 1 << axis
-            if (a & bit) continue
-            const b = a | bit
-            const va = corner[a], vb = corner[b]
-            if ((va > 0) === (vb > 0)) continue
-            const t = va / (va - vb)
-            px += (a & 1) + (axis === 0 ? t : 0)
-            py += ((a >> 1) & 1) + (axis === 1 ? t : 0)
-            pz += ((a >> 2) & 1) + (axis === 2 ? t : 0)
-            count++
-          }
-        }
-        cellVertex[(z * cy + y) * cx + x] = positions.length / 3
-        positions.push(x + px / count, y + py / count, z + pz / count)
+        if (s0 !== s1) { px += c0 / (c0 - c1); count++ }
+        if (s2 !== s3) { px += c2 / (c2 - c3); py += 1; count++ }
+        if (s4 !== s5) { px += c4 / (c4 - c5); pz += 1; count++ }
+        if (s6 !== s7) { px += c6 / (c6 - c7); py += 1; pz += 1; count++ }
+        if (s0 !== s2) { py += c0 / (c0 - c2); count++ }
+        if (s1 !== s3) { px += 1; py += c1 / (c1 - c3); count++ }
+        if (s4 !== s6) { py += c4 / (c4 - c6); pz += 1; count++ }
+        if (s5 !== s7) { px += 1; py += c5 / (c5 - c7); pz += 1; count++ }
+        if (s0 !== s4) { pz += c0 / (c0 - c4); count++ }
+        if (s1 !== s5) { px += 1; pz += c1 / (c1 - c5); count++ }
+        if (s2 !== s6) { py += 1; pz += c2 / (c2 - c6); count++ }
+        if (s3 !== s7) { px += 1; py += 1; pz += c3 / (c3 - c7); count++ }
+        cellVertex[cellRow + x] = vertCount++
+        const invCount = 1 / count
+        positions.push(x + px * invCount, y + py * invCount, z + pz * invCount)
       }
     }
   }
 
   // One quad for every lattice edge the surface crosses, joining the four cells round it.
-  const cellAt = (x: number, y: number, z: number) => cellVertex[(z * cy + y) * cx + x]
-  const quad = (a: number, b: number, c: number, d: number, flip: boolean) => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return
-    if (flip) indices.push(a, c, b, a, d, c)
-    else indices.push(a, b, c, a, c, d)
-  }
   for (let z = 0; z < nz; z++) {
+    const zField = z * ny
+    const zLessCz = z < cz
+    const zMid = z > 0 && zLessCz
+    const cZ = z * cy
+    const cZm1 = (z - 1) * cy
     for (let y = 0; y < ny; y++) {
-      for (let x = 0; x < nx; x++) {
-        const i = (z * ny + y) * nx + x
+      const yLessCy = y < cy
+      const yMid = y > 0 && yLessCy
+      const canX = yMid && zMid
+      const canY = yLessCy && zMid
+      const canZ = zLessCz && yMid
+      if (!canX && !canY && !canZ) continue
+      let i = (zField + y) * nx
+      const rZY = (cZ + y) * cx
+      const rZYm1 = (cZ + y - 1) * cx
+      const rZm1Y = (cZm1 + y) * cx
+      const rZm1Ym1 = (cZm1 + y - 1) * cx
+      for (let x = 0; x < nx; x++, i++) {
         const solid = field[i] > 0
         // Edge along +x: cells differ in y and z.
-        if (x < cx && y > 0 && y < cy && z > 0 && z < cz && solid !== (field[i + sx] > 0)) {
-          quad(cellAt(x, y - 1, z - 1), cellAt(x, y, z - 1), cellAt(x, y, z), cellAt(x, y - 1, z), !solid)
+        if (canX && x < cx && solid !== (field[i + 1] > 0)) {
+          const a = cellVertex[rZm1Ym1 + x]
+          const b = cellVertex[rZm1Y + x]
+          const c = cellVertex[rZY + x]
+          const d = cellVertex[rZYm1 + x]
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (!solid) indices.push(a, c, b, a, d, c)
+            else indices.push(a, b, c, a, c, d)
+          }
         }
         // Edge along +y: cells differ in z and x.
-        if (y < cy && x > 0 && x < cx && z > 0 && z < cz && solid !== (field[i + sy] > 0)) {
-          quad(cellAt(x - 1, y, z - 1), cellAt(x - 1, y, z), cellAt(x, y, z), cellAt(x, y, z - 1), !solid)
+        if (canY && x > 0 && x < cx && solid !== (field[i + sy] > 0)) {
+          const a = cellVertex[rZm1Y + x - 1]
+          const b = cellVertex[rZY + x - 1]
+          const c = cellVertex[rZY + x]
+          const d = cellVertex[rZm1Y + x]
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (!solid) indices.push(a, c, b, a, d, c)
+            else indices.push(a, b, c, a, c, d)
+          }
         }
         // Edge along +z: cells differ in x and y.
-        if (z < cz && x > 0 && x < cx && y > 0 && y < cy && solid !== (field[i + sz] > 0)) {
-          quad(cellAt(x - 1, y - 1, z), cellAt(x, y - 1, z), cellAt(x, y, z), cellAt(x - 1, y, z), !solid)
+        if (canZ && x > 0 && x < cx && solid !== (field[i + sz] > 0)) {
+          const a = cellVertex[rZYm1 + x - 1]
+          const b = cellVertex[rZYm1 + x]
+          const c = cellVertex[rZY + x]
+          const d = cellVertex[rZY + x - 1]
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (!solid) indices.push(a, c, b, a, d, c)
+            else indices.push(a, b, c, a, c, d)
+          }
         }
       }
     }
   }
   return { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
+}
+
+function sampleField(
+  field: Float32Array, nx: number, ny: number,
+  maxX: number, maxY: number, maxZ: number, sy: number, sz: number,
+  px: number, py: number, pz: number,
+): number {
+  px = px < 0 ? 0 : px > maxX ? maxX : px
+  py = py < 0 ? 0 : py > maxY ? maxY : py
+  pz = pz < 0 ? 0 : pz > maxZ ? maxZ : pz
+  const x0 = px | 0, y0 = py | 0, z0 = pz | 0
+  const fx = px - x0, fy = py - y0, fz = pz - z0
+  const i = (z0 * ny + y0) * nx + x0
+  const a = field[i] + (field[i + 1] - field[i]) * fx
+  const b = field[i + sy] + (field[i + sy + 1] - field[i + sy]) * fx
+  const c = field[i + sz] + (field[i + sz + 1] - field[i + sz]) * fx
+  const d = field[i + sz + sy] + (field[i + sz + sy + 1] - field[i + sz + sy]) * fx
+  const lo = a + (b - a) * fy, hi = c + (d - c) * fy
+  return lo + (hi - lo) * fz
 }
 
 /**
@@ -102,27 +157,15 @@ export function fieldGradient(
   field: Float32Array, nx: number, ny: number, nz: number,
   x: number, y: number, z: number, out: { x: number; y: number; z: number },
 ): { x: number; y: number; z: number } {
-  const sample = (px: number, py: number, pz: number): number => {
-    px = px < 0 ? 0 : px > nx - 1.001 ? nx - 1.001 : px
-    py = py < 0 ? 0 : py > ny - 1.001 ? ny - 1.001 : py
-    pz = pz < 0 ? 0 : pz > nz - 1.001 ? nz - 1.001 : pz
-    const x0 = Math.floor(px), y0 = Math.floor(py), z0 = Math.floor(pz)
-    const fx = px - x0, fy = py - y0, fz = pz - z0
-    const i = (z0 * ny + y0) * nx + x0
-    const sy = nx, sz = nx * ny
-    const a = field[i] + (field[i + 1] - field[i]) * fx
-    const b = field[i + sy] + (field[i + sy + 1] - field[i + sy]) * fx
-    const c = field[i + sz] + (field[i + sz + 1] - field[i + sz]) * fx
-    const d = field[i + sz + sy] + (field[i + sz + sy + 1] - field[i + sz + sy]) * fx
-    const lo = a + (b - a) * fy, hi = c + (d - c) * fy
-    return lo + (hi - lo) * fz
-  }
+  const maxX = nx - 1.001, maxY = ny - 1.001, maxZ = nz - 1.001
+  const sy = nx, sz = nx * ny
   const e = 0.75
-  const gx = sample(x + e, y, z) - sample(x - e, y, z)
-  const gy = sample(x, y + e, z) - sample(x, y - e, z)
-  const gz = sample(x, y, z + e) - sample(x, y, z - e)
+  const gx = sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x + e, y, z) - sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x - e, y, z)
+  const gy = sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y + e, z) - sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y - e, z)
+  const gz = sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y, z + e) - sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y, z - e)
   const l = Math.sqrt(gx * gx + gy * gy + gz * gz)
   if (l < 1e-9) { out.x = 0; out.y = -1; out.z = 0; return out }
-  out.x = gx / l; out.y = gy / l; out.z = gz / l
+  const invL = 1 / l
+  out.x = gx * invL; out.y = gy * invL; out.z = gz * invL
   return out
 }
