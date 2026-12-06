@@ -95,17 +95,20 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   // skipping wander trig, the 6-vehicle scare loop, and blink math on daytime vertices,
   // empty treadmill cells, un-emerged dusk flies, storm-grounded flies, and out-of-reach cells.
   const flyState = Fn(() => {
-    const out = vec4(origin, float(0)).toVar()
+    // Sentinel w = -1 marks culled/daytime/empty flies so flyLook skips duplicate reach & emergence checks.
+    const out = vec4(origin, float(-1)).toVar()
     If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
       const h4 = fract(turn.mul(11.9))
       const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
       const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
-      // Coarse origin reach reject before 4x wander trig + 6-vehicle scare loop.
+      // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
+      const h1 = fract(turn.mul(1.37))
       const oRel = origin.sub(cameraPosition)
       const drawnReach = reachScale.mul(reach)
-      const maxReach = drawnReach.add(f.wander).add(16)
+      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReach)
+      const maxReach: Node = goneAt.add(f.wander).add(8)
       If(emerge.greaterThan(0.001).and(flying.greaterThan(0.001)).and(oRel.dot(oRel).lessThan(maxReach.mul(maxReach))), () => {
-        const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71))
+        const h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71))
         const t = time
 
         // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
@@ -159,7 +162,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const centre = flyState.xyz
   const flyLook = Fn(() => {
     const out = vec2(0, 0).toVar()
-    If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
+    // Fast-exit on any fly already culled by flyState (daytime, empty, un-emerged, grounded, or out of reach).
+    If(flyState.w.greaterThanEqual(0), () => {
       const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
       const t = time
       const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)

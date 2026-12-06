@@ -381,8 +381,8 @@ export class MiraBuggySkin implements BuggySkin {
       const dx = b.x - a.x, dy = b.y - a.y
       outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, invLenSq: 1 / Math.max(1e-6, dx * dx + dy * dy) })
     }
-    const outlineDist = () => {
-      // Accumulate squared distance inside the loop so we only take one sqrt() per fragment.
+    const outlineRim = () => {
+      // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let distSq: any = float(1e8)
       for (let i = 0; i < outlineSegs.length; i++) {
@@ -392,7 +392,16 @@ export class MiraBuggySkin implements BuggySkin {
         const d = ap.sub(ab.mul(t))
         distSq = min(distSq, dot(d, d))
       }
-      return distSq.sqrt()
+      const d2 = distSq.toVar()
+      const out = vec2(0, 0).toVar() // (edge, rim)
+      If(d2.lessThan(0.2025), () => {
+        const dist = d2.sqrt()
+        const edge = float(1).sub(smoothstep(0, .45, dist))
+        const rim = float(0).toVar()
+        If(d2.lessThan(0.0064), () => { rim.assign(float(1).sub(smoothstep(0, .08, dist))) })
+        out.assign(vec2(edge, rim))
+      })
+      return out
     }
     // The shared force field parts: off-angle opacity, the canopy's lattice at wing scale, a
     // glow where a wing meets the ground, another vehicle or its own hull, and the flash and
@@ -410,9 +419,9 @@ export class MiraBuggySkin implements BuggySkin {
     const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
       const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
       If(w.greaterThan(0.001), () => {
-        const dist = outlineDist()
-        const edge = float(1).sub(smoothstep(0, .45, dist))
-        const rim = float(1).sub(smoothstep(0, .08, dist))
+        const er = outlineRim()
+        const edge = er.x
+        const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
         const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
@@ -446,9 +455,9 @@ export class MiraBuggySkin implements BuggySkin {
     const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
       const out = float(0).toVar()
       If(w.greaterThan(0.001), () => {
-        const dist = outlineDist()
-        const edge = float(1).sub(smoothstep(0, .45, dist))
-        const rim = float(1).sub(smoothstep(0, .08, dist))
+        const er = outlineRim()
+        const edge = er.x
+        const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
         const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)

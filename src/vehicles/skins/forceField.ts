@@ -130,9 +130,13 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           const reach: N = length(positionLocal.sub(impact.xyz))
           const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH)
           const df: N = reach.mul(1 / FLASH_REACH)
-          const ring = exp(dr.mul(dr).negate().sub(age.mul(1 / RING_FADE)))
-          const flash = exp(df.mul(df).negate().sub(age.mul(1 / FLASH_FADE))).mul(1.8)
-          sum.addAssign(ring.add(flash).mul(strength))
+          const ringArg: N = dr.mul(dr).add(age.mul(1 / RING_FADE)).toVar()
+          const flashArg: N = df.mul(df).add(age.mul(1 / FLASH_FADE)).toVar()
+          // exp(-12) < 6.2e-6: skip exp() outside the narrow ring and after the 0.14 s flash decays.
+          const hitLight = float(0).toVar()
+          If(ringArg.lessThan(12.0), () => { hitLight.addAssign(exp(ringArg.negate())) })
+          If(flashArg.lessThan(12.0), () => { hitLight.addAssign(exp(flashArg.negate()).mul(1.8)) })
+          sum.addAssign(hitLight.mul(strength))
         })
       }
     })
