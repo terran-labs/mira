@@ -21,13 +21,28 @@ export const EDGE_MIN_PX = 1.5, EDGE_MAX_PX = 3
 /** At night, inside your beam: the edge at this share of its daytime strength (and 0.6 of its width). */
 const EDGE_NIGHT_ALPHA = 0.7
 
+/** Read the canvas CSS height from the backing buffer without forcing a DOM layout reflow. */
+function canvasCssHeight(game: Game): number {
+  const renderer = game.renderer as unknown as {
+    domElement?: HTMLCanvasElement
+    getPixelRatio?: () => number
+  } | undefined
+  const el = renderer?.domElement
+  if (el) {
+    const pr = renderer.getPixelRatio?.()
+    if (el.height > 0 && pr && pr > 0) return el.height / pr
+    return el.clientHeight || 800
+  }
+  return 800
+}
+
 /** Metres one pixel spans at `at`, from the camera's field of view and the canvas height. */
 export function metresPerPixel(game: Game, at: THREE.Vector3): number {
   const cam = game.camera as THREE.PerspectiveCamera | undefined
   // No camera (a unit test): no floor or cap; the band keeps its share of the ring.
   if (!cam) return 0
   const distance = Math.max(0.1, cam.position.distanceTo(at))
-  const height = (game.renderer as unknown as { domElement?: HTMLCanvasElement })?.domElement?.clientHeight || 800
+  const height = canvasCssHeight(game)
   return 2 * distance * Math.tan(((cam.fov ?? 60) * Math.PI) / 360) / height
 }
 const UP = new THREE.Vector3(0, 0, 1)
@@ -238,7 +253,11 @@ export class ImpactPulses {
     this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
   }
 
-  get active(): number { return this.entries.filter(e => e.age < e.seconds).length }
+  get active(): number {
+    let n = 0
+    for (let i = 0; i < CAPACITY; i++) if (this.entries[i].age < this.entries[i].seconds) n++
+    return n
+  }
 
   /** Frames left to write zeros after the last entry ended; then the pool sits idle. */
   private settle = 0
@@ -269,7 +288,7 @@ export class ImpactPulses {
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
     const cam = this.edges ? (this.game.camera as THREE.PerspectiveCamera | undefined) : undefined
     const mPerPxScale = cam
-      ? 2 * Math.tan(((cam.fov ?? 60) * Math.PI) / 360) / ((this.game.renderer as unknown as { domElement?: HTMLCanvasElement })?.domElement?.clientHeight || 800)
+      ? 2 * Math.tan(((cam.fov ?? 60) * Math.PI) / 360) / canvasCssHeight(this.game)
       : 0
     for (let i = 0; i < CAPACITY; i++) {
       const e = this.entries[i]
