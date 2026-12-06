@@ -467,6 +467,24 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
+  // Cache SkyParams-only and (sun, SkyParams) atmospheric scattering outputs so steady-hour frames
+  // skip ~10 full skyRadiance / Preetham evaluations + exp/pow calls while staying bit-identical.
+  let spRC0 = NaN, spRC1 = NaN, spRC2 = NaN, spR = NaN, spT = NaN, spMC = NaN, spMG = NaN, spNB = NaN, spAt = NaN
+  let sunC0 = NaN, sunC1 = NaN, sunC2 = NaN
+  let midFlatValid = false
+  let sunlightValid = false
+  const cachedBetaR: RGB = [0, 0, 0], cachedBetaM: RGB = [0, 0, 0], cachedGlowTint: RGB = [0, 0, 0]
+  const cachedNightTint: RGB = [0, 0, 0], cachedTwilightTint: RGB = [0, 0, 0], cachedSunlight: RGB = [0, 0, 0]
+  const cachedMidFlat: RGB = [0, 0, 0]
+  const hcCached = {
+    toward: [0, 0, 0] as RGB,
+    away: [0, 0, 0] as RGB,
+    side: [0, 0, 0] as RGB,
+    zenith: [0, 0, 0] as RGB,
+    mean: [0, 0, 0] as RGB,
+  }
+  let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
+  let cachedHazeExp = 1, cachedAerExp = 1
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -540,24 +558,40 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     }
 
     // Sky uniforms: the per sky terms the shader used to compute per vertex.
-    betaR(sp, rgb)
-    sky.betaR.value.set(rgb[0], rgb[1], rgb[2])
-    betaM(sp, rgb)
-    sky.betaM.value.set(rgb[0], rgb[1], rgb[2])
+    const curAtmo = sp.atmosphere ?? 1
+    const spSame =
+      sp.rayleighColor[0] === spRC0 && sp.rayleighColor[1] === spRC1 && sp.rayleighColor[2] === spRC2 &&
+      sp.rayleigh === spR && sp.turbidity === spT && sp.mieCoefficient === spMC &&
+      sp.mieDirectionalG === spMG && sp.nightBrightness === spNB && curAtmo === spAt
+    if (!spSame) {
+      spRC0 = sp.rayleighColor[0]; spRC1 = sp.rayleighColor[1]; spRC2 = sp.rayleighColor[2]
+      spR = sp.rayleigh; spT = sp.turbidity; spMC = sp.mieCoefficient
+      spMG = sp.mieDirectionalG; spNB = sp.nightBrightness; spAt = curAtmo
+      betaR(sp, cachedBetaR)
+      sky.betaR.value.set(cachedBetaR[0], cachedBetaR[1], cachedBetaR[2])
+      betaM(sp, cachedBetaM)
+      sky.betaM.value.set(cachedBetaM[0], cachedBetaM[1], cachedBetaM[2])
+      glowTint(sp, cachedGlowTint)
+      sky.glowTint.value.set(cachedGlowTint[0], cachedGlowTint[1], cachedGlowTint[2])
+      nightTint(sp, cachedNightTint)
+      twilightTint(sp, cachedTwilightTint)
+      cloudSky.twilight[0] = cachedTwilightTint[0]; cloudSky.twilight[1] = cachedTwilightTint[1]; cloudSky.twilight[2] = cachedTwilightTint[2]
+    }
+    const sunSpSame = spSame && sun[0] === sunC0 && sun[1] === sunC1 && sun[2] === sunC2
+    if (!sunSpSame) {
+      sunC0 = sun[0]; sunC1 = sun[1]; sunC2 = sun[2]
+      midFlatValid = false
+      sunlightValid = false
+    }
     sky.sunE.value = sunE(sun[1])
     sky.sunDirection.value.copy(sunDirection)
-    glowTint(sp, rgb)
-    sky.glowTint.value.set(rgb[0], rgb[1], rgb[2])
     const night = nightAmount(sun[1])
     const moon = moonAmount(sun[1])
-    nightTint(sp, tint)
     const diffuse = diffuseSkyLevel(sun[1], sp)
-    sky.nightColor.value.set(tint[0] * diffuse, tint[1] * diffuse, tint[2] * diffuse)
+    sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
     const twAmt = twilightAmount(sun[1])
     const tw = twAmt * TWILIGHT_LEVEL
-    twilightTint(sp, tint)
-    sky.twilightColor.value.set(tint[0] * tw, tint[1] * tw, tint[2] * tw)
-    cloudSky.twilight[0] = tint[0]; cloudSky.twilight[1] = tint[1]; cloudSky.twilight[2] = tint[2]
+    sky.twilightColor.value.set(cachedTwilightTint[0] * tw, cachedTwilightTint[1] * tw, cachedTwilightTint[2] * tw)
     sky.starSize.value = P.skyStarSize.value
     const air = Math.max(0, atmosphereValue())
     const airVis = air > 1 ? 1 : air
@@ -635,9 +669,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const starlight = vacuumStarlight + skyFill
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     if (moon <= 0) {
-      sanitizeRGB(sunlightColor(sun, sp, rgb), 1)
+      if (!sunlightValid) {
+        sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
+        sunlightValid = true
+      }
       const k = P.sunIntensity.value
-      sunColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k, THREE.LinearSRGBColorSpace)
+      sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else {
       const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
@@ -667,7 +704,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The sun's light, the sky's light and the exposure keep the flat-world sky's numbers with
     // the planetary atmosphere on: it changes what the sky and the far air look like, not how
     // the ground is lit.
-    horizonColors(sun, sp, hc)
+    if (!sunSpSame) horizonColors(sun, sp, hcCached)
+    hc.toward[0] = hcCached.toward[0]; hc.toward[1] = hcCached.toward[1]; hc.toward[2] = hcCached.toward[2]
+    hc.away[0] = hcCached.away[0]; hc.away[1] = hcCached.away[1]; hc.away[2] = hcCached.away[2]
+    hc.side[0] = hcCached.side[0]; hc.side[1] = hcCached.side[1]; hc.side[2] = hcCached.side[2]
+    hc.zenith[0] = hcCached.zenith[0]; hc.zenith[1] = hcCached.zenith[1]; hc.zenith[2] = hcCached.zenith[2]
+    hc.mean[0] = hcCached.mean[0]; hc.mean[1] = hcCached.mean[1]; hc.mean[2] = hcCached.mean[2]
     const amb = Math.PI * P.sunAmbient.value
     const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
     const z = sanitizeRGB(hc.zenith, 50)
@@ -719,7 +761,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
-      const nightSky = diffuseSkyLevel(-1, sp) * luminance(nightTint(sp, tint))
+      const nightSky = diffuseSkyLevel(-1, sp) * luminance(cachedNightTint)
       const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(nightSky, P.skyAutoExposure.value) / expAdapted))
       atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost
       // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
@@ -760,7 +802,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const bearing = fogState.sunXZ
       midDirScratch[0] = -bearing.y * HORIZONTAL_MID
       midDirScratch[2] = bearing.x * HORIZONTAL_MID
-      const mid = capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, midRgbScratch), 1e3), FOG_MAX)
+      if (!midFlatValid) {
+        capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, cachedMidFlat), 1e3), FOG_MAX)
+        midFlatValid = true
+      }
+      midRgbScratch[0] = cachedMidFlat[0]; midRgbScratch[1] = cachedMidFlat[1]; midRgbScratch[2] = cachedMidFlat[2]
+      const mid = midRgbScratch
       if (leftAir > 0) {
         const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
         for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
@@ -774,8 +821,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       hz.height.value = h.height
       hz.aerialDensity.value = aer
       hz.aerialHeight.value = aerialH
-      hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
-      hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
+      if (camAbove !== lastExpCamAbove || h.height !== lastExpHazeH || aerialH !== lastExpAerH) {
+        lastExpCamAbove = camAbove; lastExpHazeH = h.height; lastExpAerH = aerialH
+        cachedHazeExp = Math.exp(-camAbove / Math.max(h.height, 1e-6))
+        cachedAerExp = Math.exp(-camAbove / Math.max(aerialH, 1e-6))
+      }
+      hz.camDensity.value = h.density > 0 ? h.density * cachedHazeExp : 0
+      hz.camAerialDensity.value = aer > 0 ? aer * cachedAerExp : 0
       hz.curvedK.value = h.height * invR * EIGHT_INV_PI
       hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
       // The uniform fog thins with the air too, as it does on the land (fog.ts).
