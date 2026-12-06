@@ -348,9 +348,16 @@ export class BenthicReef implements System {
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
-    // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel; evaluate fade per vertex to skip per-fragment length().
+    // Pack fine-mottle fade, colony phase, and wake flare into one vec3 varying to stay well under WebGPU's 16-varying limit.
     const viewDist = positionView.length()
-    const fineMottleW = float(1).sub(smoothstep(35, 75, viewDist)).toVarying('vReefFineW')
+    const vReefVert = vec3(
+      float(1).sub(smoothstep(35, 75, viewDist)),
+      float(instanceIndex).mul(0.6180339887).fract(),
+      wakeFlare(positionWorld),
+    ).toVarying('vReefVert')
+    const fineMottleW = vReefVert.x
+    const colony = vReefVert.y
+    const flare = vReefVert.z
     const fineMottle = Fn(() => {
       const out = float(0).toVar()
       const w = fineMottleW.toVar()
@@ -364,25 +371,22 @@ export class BenthicReef implements System {
     // instance put the vertex, so every boulder has its own grain, staining and silt; its beds
     // are laid out in the shape's own metres, where the mesh has its ledges.
     const tint = attribute('color', 'vec3')
+    const surf = attribute('surf', 'vec2')
     const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
     this.rockMaterial.colorNode = stone.paint(tint)
     this.rockMaterial.roughnessNode = stone.roughness
     this.rockMaterial.normalNode = stone.normal()
     // A crystal's host rock and a chimney's crust are the same stone, by the share each vertex
     // says is bare (`Ring.gloss`); quartz and the open throat keep their polish.
-    const bare = attribute('surf', 'vec2').y
+    const bare = surf.y
     this.mineralMaterial.colorNode = mix(vec3(mottle), stone.gain, bare)
     this.mineralMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
     this.mineralMaterial.normalNode = stone.normal(bare)
 
     // The living light (bioGlow.ts). What a vertex's `bio` means is its family's business: see
     // `BioCoords` in reefShapes.ts.
-    const glow = attribute('surf', 'vec2').x
+    const glow = surf.x
     const bio = attribute('bio', 'vec4')
-    // Every colony its own clock, from its place in the patch; and how stirred its water is.
-    // Both in one varying.
-    const carried = vec2(float(instanceIndex).mul(0.6180339887).fract(), wakeFlare(positionWorld)).toVarying('vReefBio')
-    const colony = carried.x, flare = carried.y
     this.polypMaterial.emissiveNode = polypGlow({
       color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
       along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,

@@ -35,8 +35,10 @@ export class CurvedVelocity extends VelocityNode {
     const previous: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
     const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
-    const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix).mul(now)
-    const previousClip: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix).mul(then)
+    // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
+    // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
+    const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix).mul(now).toVarying('vVelCur')
+    const previousClip: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix).mul(then).toVarying('vVelPrev')
     return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
   }
 }

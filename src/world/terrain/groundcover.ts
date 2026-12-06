@@ -1316,24 +1316,13 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const pick = fract(param.x.mul(1.37))
   // Half-space and wide-cone vertex cull: collapse grass tufts behind or far outside the camera
   // frustum to zero size so the GPU discards >55% of the 360-degree treadmill without rasterizing.
-  // Guard sqrt() and smoothstep() behind the cone and squared-reach checks to skip them on >60% of vertices,
-  // returning vec2(size, dist) so colour fade ramps reuse the same guarded distance.
   const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
+  const dist = viewOrigin.xyz.length()
   const drawnReach = reachScale.mul(reach)
-  const sizeAndDist = Fn(() => {
-    const out = vec2(0, 0).toVar()
-    If(viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0))), () => {
-      const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-      const distSq = viewOrigin.xyz.dot(viewOrigin.xyz)
-      If(distSq.lessThan(goneAt.mul(goneAt)), () => {
-        const d = distSq.sqrt()
-        out.assign(vec2(param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, d))), d))
-      })
-    })
-    return out
-  })()
-  const size = sizeAndDist.x
-  const dist = sizeAndDist.y
+  const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
+  const inFront = step(viewOrigin.z, float(2.5))
+  const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
+  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
   const tipness = sway.min(1)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).

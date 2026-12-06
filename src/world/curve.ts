@@ -31,7 +31,7 @@
  */
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
-import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, mat4, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -346,10 +346,18 @@ export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: 
 
 type BatchPivot = 'instance' | 'vehicle'
 // The instance matrix has already transformed positionLocal when the view hook runs.
-const instanceCenter = mat4(referenceAttribute('instanceMatrix', 'mat4') as never).mul(vec4(0, 0, 0, 1))
+// Bind only column 3 (translation, offset 12, 1 vec4) instead of all 4 mat4 columns so
+// multi-attribute InstancedMeshes (e.g. BenthicReef with Velocity MRT) stay within WebGPU's 16-input limit.
+const instanceMatrixRef = referenceAttribute('instanceMatrix', 'mat4') as unknown as {
+  setup: (builder: unknown) => { nodes?: unknown[]; mul?: (v: unknown) => unknown }
+}
+const instanceCenter = Fn(([]: unknown[], builder: unknown) => {
+  const built = instanceMatrixRef.setup(builder)
+  return built?.nodes ? built.nodes[3] : (built as any).mul(vec4(0, 0, 0, 1))
+})() as any
 export function batchCurvePivot(kind?: BatchPivot, model: Pick<typeof modelWorldMatrix, 'mul'> = modelWorldMatrix) {
   if (kind === 'vehicle') return attribute('curvePivot', 'vec3')
-  if (kind === 'instance') return model.mul(instanceCenter).xyz
+  if (kind === 'instance') return (model.mul(instanceCenter) as any).xyz
   return undefined
 }
 

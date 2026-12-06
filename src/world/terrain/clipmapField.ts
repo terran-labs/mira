@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -104,16 +104,13 @@ export class ClipmapField {
       const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1)
       return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
     }
-    const normalVert = interpolate(unpackNormal(a, fa), unpackNormal(b, fb), unpackNormal(c, fc), unpackNormal(d, fd)).normalize()
-    const normal = normalVert.toVarying()
-    // Hoist the linear cameraViewMatrix rotation to the vertex stage; fragment only re-normalizes.
-    const viewNormal = cameraViewMatrix.mul(vec4(normalVert, 0)).xyz.toVarying().normalize()
+    const normal = interpolate(unpackNormal(a, fa), unpackNormal(b, fb), unpackNormal(c, fc), unpackNormal(d, fd)).normalize().toVarying()
     return {
       position: vec3(local.x, elevation, local.y),
       volcanic: sample.y.toVarying(),
       road: sample.z.toVarying(),
       normal,
-      viewNormal,
+      viewNormal: vec3(normal).transformDirection(cameraViewMatrix),
     }
   }
 }
