@@ -120,7 +120,10 @@ describe('the portal cut', () => {
     for (let s = c.portal; s <= c.length + c.chamberLong - 3; s += 2) {
       for (const t of [-3, 0, 3]) {
         toWorld(c, s, centreline(c, s) + t, w)
-        expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(0.01)
+        // A ground triangle can straddle the join between the 2% ramp and flat chamber.
+        const nearJoin = Math.abs(s - c.length) <= data.cell * Math.SQRT2
+        const tolerance = nearJoin ? 0.02 * data.cell * Math.SQRT2 / 4 : 0.01
+        expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(tolerance)
       }
     }
     // In front of the portal the ground is the slope it was, or lower: nothing to climb over.

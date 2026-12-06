@@ -249,6 +249,18 @@ class GeyserPlume {
   }
 }
 
+function clearCascadeBed(ribbon: THREE.BufferGeometry): void {
+  const positions = ribbon.getAttribute("position")
+  const bed = ribbon.getAttribute("groundHeight")
+  const slope = ribbon.getAttribute("slope")
+  const edge = ribbon.getAttribute("edge")
+  for (let i = 0; i < positions.count; i++) {
+    if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
+      positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
+    }
+  }
+}
+
 export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
@@ -494,15 +506,7 @@ export class Volcanics implements System {
           ground, seated ? confluenceLine(pieces.points, waterAt, bodyAt) : pieces.points, r.width + 1.5,
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing, seated ? { seat: seatLevel(r, waterAt) } : {},
         )
-        const positions = ribbon.getAttribute("position")
-        const bed = ribbon.getAttribute("groundHeight")
-        const slope = ribbon.getAttribute("slope")
-        const edge = ribbon.getAttribute("edge")
-        for (let i = 0; i < positions.count; i++) {
-          if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
-            positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
-          }
-        }
+        clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
@@ -536,6 +540,7 @@ export class Volcanics implements System {
       if (lines) {
         if (lines[ri].length < 2) continue
         const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
+        clearCascadeBed(ribbon)
         ribbon.computeVertexNormals()
         add(ribbon, this.lavaRiver.material, false, riverStep)
         this.hasRiverMesh = true

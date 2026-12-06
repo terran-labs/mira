@@ -6,7 +6,8 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_VOLCANIC } from '../../src/world/terrain/settings'
 
 it.each(PLANETS)('$id has finite terrain and a drivable route out of its summit lake', recipe => {
-  const settings = settingsForRecipe(recipe)
+  // This radial profile belongs to the circular crater. massif-routes covers the open overlooks.
+  const settings = { ...settingsForRecipe(recipe), massifStyle: 0 }
   for (const macroShapes of [0, 1]) {
     const start = performance.now()
     const data = generateTerrain(1, { ...settings, macroShapes })
