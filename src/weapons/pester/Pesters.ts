@@ -178,8 +178,16 @@ export class Pesters implements System {
   /** Start a Pester. `age` is how long ago it was launched; that much is replayed. */
   spawn(shooter: number, shot: ShotInfo, age = 0): void {
     // A shooter's own oldest Pester gives way if a relayed one would go past the cap here.
-    const theirs = this.orbs.filter((o) => o.shooter === shooter && o.popped < 0)
-    if (theirs.length >= pesterMax.value) this.pop(theirs[0])
+    let owned = 0
+    let oldest: Orb | null = null
+    for (let i = 0; i < this.orbs.length; i++) {
+      const o = this.orbs[i]
+      if (o.shooter === shooter && o.popped < 0) {
+        if (!oldest) oldest = o
+        owned++
+      }
+    }
+    if (oldest && owned >= pesterMax.value) this.pop(oldest)
     const speed = pesterSpeed.value
     const d = new THREE.Vector3(...shot.d).normalize()
     const o: Orb = {
@@ -236,21 +244,30 @@ export class Pesters implements System {
   }
 
   private wasDrawing = true
+  private hadOutlines = true
 
   update(dt: number, alpha: number): void {
     if (this.orbs.length === 0) {
       if (this.wasDrawing) {
         this.wasDrawing = false
-        for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+        if (this.hadOutlines) {
+          for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+          this.hadOutlines = false
+          this.edges.look.commit()
+        }
         this.cloud.update(this.game.time)
-        this.edges.look.commit()
       }
       return
     }
     this.wasDrawing = true
     const size = this.hooks.wrapSize(), day = 1 - vehicleNightAmount(this.game.scene)
+    const showOutlines = day > 0.001
     // Slots whose Chaser ended last frame are cleared here; live ones are written below.
-    for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+    const needEdgeCommit = showOutlines || this.hadOutlines
+    if (needEdgeCommit) {
+      for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+    }
+    this.hadOutlines = showOutlines
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const o = this.orbs[i]
       const x = o.prev.x + (o.pos.x - o.prev.x) * alpha, y = o.prev.y + (o.pos.y - o.prev.y) * alpha, z = o.prev.z + (o.pos.z - o.prev.z) * alpha
@@ -264,7 +281,7 @@ export class Pesters implements System {
           continue
         }
         this.cloud.set(o.slot, x, y, z, 0, 0, 0, 1, k)
-        this.outline(o.slot, x, y, z, k, day)
+        if (showOutlines) this.outline(o.slot, x, y, z, k, day)
         continue
       }
       // Brighter and tighter the closer it is to catching its target.
@@ -277,10 +294,10 @@ export class Pesters implements System {
         energy = Math.max(0.3, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) * (1 / FAR))
       }
       this.cloud.set(o.slot, x, y, z, o.vel[0], o.vel[1], o.vel[2], energy, 0)
-      this.outline(o.slot, x, y, z, 0, day)
+      if (showOutlines) this.outline(o.slot, x, y, z, 0, day)
     }
     this.cloud.update(this.game.time)
-    this.edges.look.commit()
+    if (needEdgeCommit) this.edges.look.commit()
   }
 
   /** Chaser `slot`'s outline this frame, at its centre, as it scatters (`k`) and by daylight. */
