@@ -486,23 +486,29 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const grid = clipmapNodes()
     const w = grid.world
     const bedHere = sampleBedHeight(w)
-    const h = Fn(() => {
-      const sum = float(0).toVar()
-      for (let i = 0; i < WAVE_COUNT; i++) {
-        const u = wave[i]
-        const len = waveMeta[i].z
-        // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
-        If(u.w.greaterThan(0.0001), () => {
-          const fade = smoothstep(grid.fadeCell.mul(3), grid.fadeCell.mul(5), len)
-          sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-        })
-      }
-      return sum
+    // Evaluate shoaling first so buried/dry clipmap vertices under land skip all swell/chop/ripple sines.
+    const shoal = shoalNode(level.sub(bedHere)).toVar()
+    const lift = Fn(() => {
+      const out = float(0).toVar()
+      If(shoal.greaterThan(0.0001), () => {
+        const sum = float(0).toVar()
+        const c3 = grid.fadeCell.mul(3).toVar(), c5 = grid.fadeCell.mul(5).toVar()
+        for (let i = 0; i < WAVE_COUNT; i++) {
+          const u = wave[i]
+          const len = waveMeta[i].z
+          // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
+          If(u.w.greaterThan(0.0001), () => {
+            const fade = smoothstep(c3, c5, len)
+            sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+          })
+        }
+        // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
+        // so ripples and noise never lift water mesh above shallow shoreline sandbars.
+        out.assign(sum.add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)).mul(shoal))
+      })
+      return out
     })()
-    // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
-    // so ripples and noise never lift water mesh above shallow shoreline sandbars.
-    const shoal = shoalNode(level.sub(bedHere))
-    material.positionNode = vec3(grid.local.x, h.add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)).mul(shoal), grid.local.y)
+    material.positionNode = vec3(grid.local.x, lift, grid.local.y)
   } else {
     // Lakes, pools and rivers: their own meshes, at their own surface heights, displaced by
     // whatever wave source they are given (`setWaveSource`; flat until one is). The mesh
@@ -510,20 +516,24 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz.toVar()
     const bedHere = sampleBedHeight(w)
-    const h = Fn(() => {
-      const sum = float(0).toVar()
-      for (let i = 0; i < WAVE_COUNT; i++) {
-        const u = wave[i]
-        const len = waveMeta[i].z
-        If(u.w.greaterThan(0.0001), () => {
-          sum.addAssign(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), len)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-        })
-      }
-      return sum
-    })()
-    const shoal = shoalNode(positionGeometry.y.sub(bedHere))
+    const shoal = shoalNode(positionGeometry.y.sub(bedHere)).toVar()
     // A river's small detail grows to the still water's as it settles into it.
-    const lift = h.add(detailHeight(w, spacing).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal)
+    const lift = Fn(() => {
+      const out = float(0).toVar()
+      If(shoal.greaterThan(0.0001), () => {
+        const sum = float(0).toVar()
+        const s3 = spacing.mul(3).toVar(), s5 = spacing.mul(5).toVar()
+        for (let i = 0; i < WAVE_COUNT; i++) {
+          const u = wave[i]
+          const len = waveMeta[i].z
+          If(u.w.greaterThan(0.0001), () => {
+            sum.addAssign(u.w.mul(smoothstep(s3, s5, len)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+          })
+        }
+        out.assign(sum.add(detailHeight(w, spacing).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal))
+      })
+      return out
+    })()
     material.positionNode = positionLocal.add(vec3(0, lift, 0))
   }
 
@@ -536,7 +546,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const near = float(1).sub(smoothstep(60, 500, dist)).toVar()
   const pDx = dFdx(p.xz).toVar(), pDy = dFdy(p.xz).toVar()
   const footprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().max(1e-4).toVar()
-  const resolved = (length: THREE.Node<'float'> | number) => smoothstep(footprint.mul(FOOTPRINT_GONE), footprint.mul(FOOTPRINT_WHOLE), length)
+  const fpGone = footprint.mul(FOOTPRINT_GONE).toVar()
+  const fpWhole = footprint.mul(FOOTPRINT_WHOLE).toVar()
+  const resolved = (length: THREE.Node<'float'> | number) => smoothstep(fpGone, fpWhole, length)
   let lost: Sum = float(0)
   /** Fade one wave's slope (s, its peak slope) by the filter and record what was removed. */
   const filtered = (length: THREE.Node<'float'> | number, s: THREE.Node<'float'>) => {
@@ -674,7 +686,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const n1 = mx_noise_float(q).toVar(), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
           const rippleSeen = float(1).sub(smoothstep(RIPPLE_SEEN[0], RIPPLE_SEEN[1], dist)).toVar()
           nx.assign(n1)
-          const rippleResolved = (length: number) => smoothstep(footprint.mul(RIPPLE_FOOTPRINTS[0]), footprint.mul(RIPPLE_FOOTPRINTS[1]), float(length))
+          const rFpGone = footprint.mul(RIPPLE_FOOTPRINTS[0]).toVar()
+          const rFpWhole = footprint.mul(RIPPLE_FOOTPRINTS[1]).toVar()
+          const rippleResolved = (length: number) => smoothstep(rFpGone, rFpWhole, float(length))
           const facet = mix(float(1), mix(float(0.45), float(1), glitter), smoothstep(30, 150, dist)).toVar()
           const add = (gx: THREE.Node<'float'>, gz: THREE.Node<'float'>, length: number, slope: THREE.Node<'float'>, keep: THREE.Node<'float'>) => {
             const sl = slope.toVar(), kp = keep.toVar()
@@ -682,6 +696,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             cx.addAssign(gx.mul(sl).mul(kp))
             cz.addAssign(gz.mul(sl).mul(kp))
           }
+          // Accumulate chop and fine-ripple slopes in the wind frame and rotate once into world XZ.
+          const cAlong = float(0).toVar(), cAcross = float(0).toVar()
           let firstRippleIdx = -1
           for (let i = 0; i < CHOP.length; i++) {
             const [length, offset, steepness] = CHOP[i]
@@ -693,15 +709,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const slope = chopShare.mul(steepness).mul(weight).toVar()
             const keep = resolved(length).mul(facet).toVar()
             lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
-            // Skip cos(arg) and wind-frame rotation for sub-pixel chop whose keep weight is zero.
+            // Skip cos(arg) for sub-pixel chop whose keep weight is zero.
             If(keep.greaterThan(0.001), () => {
-              const dx = seaWindDir.x.mul(cOff).sub(seaWindDir.y.mul(sOff))
-              const dz = seaWindDir.y.mul(cOff).add(seaWindDir.x.mul(sOff))
               const bend = Math.sqrt(CHOP[0][0] / length)
               const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
               const c = cos(arg).mul(slope).mul(keep).toVar()
-              cx.addAssign(c.mul(dx))
-              cz.addAssign(c.mul(dz))
+              cAlong.addAssign(c.mul(cOff))
+              cAcross.addAssign(c.mul(sOff))
             })
           }
           if (firstRippleIdx >= 0) {
@@ -721,19 +735,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
                 const keep = resolved(length).mul(facet).mul(rippleSeen.mul(rippleResolved(length))).toVar()
                 lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
                 If(keep.greaterThan(0.001), () => {
-                  const dx = seaWindDir.x.mul(cOff).sub(seaWindDir.y.mul(sOff))
-                  const dz = seaWindDir.y.mul(cOff).add(seaWindDir.x.mul(sOff))
                   const bend = Math.sqrt(CHOP[0][0] / length)
                   const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend)).add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
                   const c = cos(arg).mul(slope).mul(keep).toVar()
-                  cx.addAssign(c.mul(dx))
-                  cz.addAssign(c.mul(dz))
+                  cAlong.addAssign(c.mul(cOff))
+                  cAcross.addAssign(c.mul(sOff))
                 })
               }
             }).Else(() => {
               lostDetail.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y))
             })
           }
+          cx.assign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)))
+          cz.assign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)))
           // A little noise in the slope near the camera, scaled down cleanly in calm air.
           add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still), resolved(3))
         }).Else(() => {
@@ -1332,26 +1346,33 @@ export function buildRiverSurface(
     // Let the flow texture and foam settle over the final channel width at the pool.
     const mdx = p.x - last.x, mdz = p.z - last.z
     const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) / width)
+    const invLen = 1 / len, sideX = -dz * invLen, sideZ = dx * invLen
+    const colSpeed = speedAt(slope) * mouthBlend
+    const colChurn = churns[i] * mouthBlend
+    const seatFn = options.seat
     // A centre sample keeps bank heights from making the entire channel look like foam.
-    for (const offset of across) {
-      const x = p.x - (dz / len) * offset
-      const z = p.z + (dx / len) * offset
+    for (let ci = 0; ci < cols; ci++) {
+      const offset = across[ci]
+      const x = p.x + sideX * offset
+      const z = p.z + sideZ * offset
       const g = ground.heightAt(x, z)
       // Across the river itself the water is level at its surface, as physics floats things on
       // it (lavaSurfaceAt). Only the skirt beyond, on the banks, is laid on a bank lower than the
       // water, so the edge spills over rather than floating past it.
-      const skirt = Math.abs(offset) > inner + 1e-6
+      const absOff = Math.abs(offset)
+      const skirt = absOff > inner + 1e-6
+      const seatY = seatFn ? seatFn(x, z) : -Infinity
       // Seated, the liquid also sinks with a bank that falls away under it: it lies on the
       // ground it has, never level in the air beside its channel.
-      const held = options.seat ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, options.seat(x, z))) : p.y
+      const held = seatFn ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, seatY)) : p.y
       // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
-      positions.push(x, skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, options.seat?.(x, z) ?? -Infinity)) : held, z)
+      positions.push(x, skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held, z)
       uvs.push(offset, distance)
       bed.push(g)
-      speed.push(speedAt(slope) * mouthBlend)
+      speed.push(colSpeed)
       slopes.push(slope)
-      churn.push(churns[i] * mouthBlend)
-      edge.push(half - Math.abs(offset))
+      churn.push(colChurn)
+      edge.push(half - absOff)
       confluence.push(p.blend, p.fade)
     }
     if (i) {
