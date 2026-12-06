@@ -6,6 +6,30 @@ export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
   default: 0, betaDefault: 1.45, min: 0, max: 2, step: 0.05,
 })
+export const fogDayDensity = defineParam<number>({
+  id: 'weather.fogDayDensity', label: 'Daytime haze density', group: 'Weather', scope: 'world',
+  default: 1, betaDefault: 0.32, min: 0, max: 3, step: 0.01,
+})
+export const fogNightDensity = defineParam<number>({
+  id: 'weather.fogNightDensity', label: 'Nighttime haze density', group: 'Weather', scope: 'world',
+  default: 1, betaDefault: 1.65, min: 0, max: 3, step: 0.01,
+})
+export const fogNightLight = defineParam<number>({
+  id: 'weather.fogNightLight', label: 'Night mist radiance', group: 'Weather', scope: 'world',
+  default: 0, betaDefault: 0.024, min: 0, max: 0.12, step: 0.001,
+})
+export const fogNightBankShare = defineParam<number>({
+  id: 'weather.fogNightBankShare', label: 'Night bank share of dawn peak', group: 'Weather', scope: 'world',
+  default: 0.35, betaDefault: 0.95, min: 0, max: 1, step: 0.01,
+})
+export const fogValleyFalloff = defineParam<number>({
+  id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
+  default: 12, betaDefault: 28, min: 1, max: 80, step: 1,
+})
+export const fogLavaCoast = defineParam<boolean>({
+  id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
+  default: false, betaDefault: true,
+})
 
 export const waterDepthZones = defineParam<number>({
   id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',

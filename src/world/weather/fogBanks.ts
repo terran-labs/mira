@@ -61,6 +61,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
     invSize.value = 1 / map.size
   }
   build()
+  const stopCoastChange = params.onChange(id => { if (id === 'weather.fogLavaCoast') build() })
   const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
 
   const banks: FogBanks = {
@@ -92,7 +93,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
         ;(atCamera.value as THREE.Vector3).set(0, 0, 0)
       }
     },
-    dispose() { unsubscribe(); tex.dispose(); if (active === banks) active = null },
+    dispose() { stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },
   }
   active = banks
   return banks

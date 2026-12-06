@@ -35,7 +35,7 @@ import { curveFactor } from '../../world/curve'
 import { seaLevel } from '../../world/seaLevel'
 import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
-import { VALLEY_TOP_SOFTNESS } from '../../world/weather/fogMap'
+import { fogValleyFalloff } from '../../../shared/previewParams'
 import type { SunSource } from './PostChain'
 import {
   postVolumetricFog, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity,
@@ -205,7 +205,7 @@ export function volumetricFog(
   const haze = { density: 0, height: 70, sea: 0 }
   const paramsState = {
     density: 0, invFalloff: 1, reach: 600, shafts: 1, shadeDepth: 1, fill: 1,
-    g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, invR: 0, radius: 1e6,
+    g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, valleySlope: -1 / 12, invR: 0, radius: 1e6,
   }
   const sync = (frame?: { renderId?: number }) => {
     const id = frame?.renderId ?? -2
@@ -236,6 +236,7 @@ export function volumetricFog(
     hazeNow(haze)
     paramsState.hazeDensity = haze.density
     paramsState.hazeInvHeight = 1 / Math.max(1, haze.height)
+    paramsState.valleySlope = -1 / Math.max(1, fogValleyFalloff.value)
     const cf = curveFactor()
     paramsState.invR = cf
     paramsState.radius = 1 / Math.max(cf, 1e-6)
@@ -256,6 +257,7 @@ export function volumetricFog(
   const invPeak = synced(1, () => paramsState.invPeak)
   const sea = synced(0, () => paramsState.sea)
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
+  const valleySlope = synced(-1 / 12, () => paramsState.valleySlope)
   const hazeDensity = synced(0, () => paramsState.hazeDensity)
   const hazeInvHeight = synced(1 / 70, () => paramsState.hazeInvHeight)
   const banks = source.fogBanks?.input
@@ -393,7 +395,7 @@ export function volumetricFog(
               })
               const w2 = banks.weights.y.mul(bank.g).toVar()
               If(w2.greaterThan(1e-5), () => {
-                drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
+                drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(valleySlope))))
               })
             })
           }

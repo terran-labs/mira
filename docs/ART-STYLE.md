@@ -102,6 +102,8 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 
 In the confluence preview, most dark nights pass without an aurora. Short substorms share their timing across a room. The magnetic oval brightens toward high latitudes and fades through twilight or cloud. Ice Moon, Alpine and Obsidian show the strongest displays, each in its own colours. Volcanic, Archipelago and Mire glow during stronger storms. Desert, Badlands and the barren Moon show light only at extreme peaks (owner, 5 December 2026, #317).
 
+Daytime haze should leave mid-distance terrain readable. At night, mist is warm ash on Volcanic, smoky violet on Obsidian, and cool moonlight on Alpine. Valley mist thins gradually above the basin without drawing a white line across slopes (owner, 6 December 2026, issue #378).
+
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; beta preview `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the preview on (`src/fx/post/volumetricFog.ts`):
 
 - Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.

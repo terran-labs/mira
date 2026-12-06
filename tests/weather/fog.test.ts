@@ -6,13 +6,13 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { params } from '../../shared/params'
+import { applyChannelDefaults, params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
-import { aerial, aerialWeights, AERIAL_DENSITY, AERIAL_HEIGHT, hazeDepth, hazeNow } from '../../src/world/weather/fog'
+import { aerial, aerialWeights, AERIAL_DENSITY, AERIAL_HEIGHT, fogLighting, hazeDepth, hazeNow, updateFogLighting } from '../../src/world/weather/fog'
 import { atmosphereValue, storminess } from '../../src/world/weather/params'
 import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
 
@@ -21,6 +21,26 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
+  it('keeps shipping haze steady and gives beta volcanic night mist visible warm light', () => {
+    applyPlanet('volcanic', 4, { source: 'preset' })
+    try {
+      applyChannelDefaults('production')
+      updateFogLighting(0)
+      const shipped = hazeNow().density
+      updateFogLighting(1)
+      expect(hazeNow().density).toBe(shipped)
+      applyChannelDefaults('beta')
+      updateFogLighting(0)
+      expect(hazeNow().density).toBeLessThan(shipped)
+      updateFogLighting(1)
+      expect(hazeNow().density).toBeGreaterThan(shipped)
+      expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
+      expect(fogLighting.scatter.z).toBeGreaterThan(0)
+    } finally {
+      applyChannelDefaults('production')
+      updateFogLighting(0)
+    }
+  })
   it('is thick at sea level and thin at the summit', () => {
     const h = { density: 0.0009, height: 90, sea: 0 }
     const low = hazeDepth(h, new Vector3(0, 2, 0), new Vector3(1000, 2, 0))

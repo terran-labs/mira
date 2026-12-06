@@ -4,6 +4,7 @@
  * or NaN; banks that are not the world's own (same for every seed).
  */
 import { describe, expect, it } from 'vitest'
+import { fogLavaCoast } from '../../shared/previewParams'
 import { buildFogMap, fogHourWeights, sampleFogMap } from '../../src/world/weather/fogMap'
 
 /** A round island 600 m across in a 2 km sea, a bowl valley in its middle, a lava pool east. */
@@ -41,6 +42,18 @@ describe('fog map', () => {
   it('pools valley fog in the bowl and not on the open slope', () => {
     expect(sampleFogMap(map, -150, 0).valley).toBeGreaterThan(sampleFogMap(map, 250, 250).valley)
     expect(sampleFogMap(map, 800, 800).valley).toBe(0)
+  })
+  it('allows coastal mist above the lava sea while inland lava pools remain clear', () => {
+    const previous = fogLavaCoast.value
+    const lavaSea = { ...island, liquidAt(x: number, z: number) { return island.liquidAt(x, z) ? 'lava' : null } }
+    try {
+      fogLavaCoast.value = false
+      expect(sampleFogMap(buildFogMap(lavaSea, 0, 7), 700, 0).coast).toBe(0)
+      fogLavaCoast.value = true
+      const mist = buildFogMap(lavaSea, 0, 7)
+      expect(sampleFogMap(mist, 700, 0).coast).toBeGreaterThan(0)
+      expect(sampleFogMap(mist, 300, 0).coast).toBe(0)
+    } finally { fogLavaCoast.value = previous }
   })
   it('is each world\'s own', () => {
     const other = buildFogMap(island, 0, 8)
