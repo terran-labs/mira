@@ -48,7 +48,7 @@ import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime 
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
-  Fn, If, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -316,6 +316,8 @@ export class ZorbBall {
   private restitution = -1
   /** Restitution last set on the collider (see `sync`). */
   private applied = -1
+  /** Friction last set on the collider (avoids per-step Rapier FFI friction() read). */
+  private appliedFriction = ZORB_FRICTION
   /** 0 to 1: how far holding brake has damped the bounce (see BRAKE_RESTITUTION). */
   damp = 0
   /** Ball centre in the vehicle's local frame, fixed when the ball is built. */
@@ -586,6 +588,7 @@ export class ZorbBall {
       )
       this.restitution = zorbBounce.value
       this.applied = 0
+      this.appliedFriction = ZORB_FRICTION
     }
     // Vehicle.js 175-176: Lerp(scale, target, fixedDeltaTime), then stop within .01 of scale
     // (.005 of radius).
@@ -782,7 +785,8 @@ export class ZorbBall {
     const grip = this.on && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
       ? zorbAnchor.value * 0.1 * this.damp : 0
     const friction = Math.max(ZORB_FRICTION, grip)
-    if (this.collider.friction() !== Math.fround(friction)) this.collider.setFriction(friction)
+    const f32 = Math.fround(friction)
+    if (this.appliedFriction !== f32) { this.appliedFriction = f32; this.collider.setFriction(friction) }
     if (!this.on || this.body.isKinematic()) return
     let brakeAcceleration = 0
     if (grip > 0 && dt > 0) {
@@ -801,8 +805,11 @@ export class ZorbBall {
     }
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
-    const rimSpeed = this.radius * Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
-    const brakeDrag = rimSpeed > 0 ? brakeAcceleration * dt / rimSpeed : 0
+    let brakeDrag = 0
+    if (brakeAcceleration > 0) {
+      const rimSpeed = this.radius * Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
+      if (rimSpeed > 0) brakeDrag = brakeAcceleration * dt / rimSpeed
+    }
     const drag = Math.max(0, 1 - zorbSpinDrag.value * dt - brakeDrag)
     const x = w.x * drag, y = w.y * drag, z = w.z * drag
     const magSq = x * x + y * y + z * z
@@ -888,6 +895,8 @@ export class ZorbBall {
    * vehicle inside hangs from the ball, and a push at the ball's base would only spin it.
    */
   private skim(terrain: ZorbLiquidTerrain, kind: string, p: THREE.Vector3, r: number, surface: number): number {
+    // Reject well-airborne balls before crossing Rapier WASM FFI for mass/linvel/gravity.
+    if (!(r > 0) || p.y - surface > r * 3) return 0
     const mass = this.body.mass()
     const f = zorbSkimAt(terrain, kind, p, r, surface, this.body.linvel(), -this.world.gravity.y, mass, skimOut)
     if (!Number.isFinite(f.x + f.y + f.z + f.share)) return 0
@@ -913,9 +922,14 @@ export class ZorbBall {
     if (this.hasVelocity && this.on) {
       tmpN.copy(velocity).sub(this.lastVelocity)
       tmpN.x -= gravity.x * dt; tmpN.y -= gravity.y * dt; tmpN.z -= gravity.z * dt
-      const i = tmpN.length() / (1 + this.restitution * 0.5)
-      // RamoSphere.js: `if(i > 3)` flares the shield.
-      if (i > 3) { this.impact = Math.max(this.impact, i); this.impacts++ }
+      const denom = 1 + this.restitution * 0.5
+      const thresh = 3 * denom
+      const lenSq = tmpN.lengthSq()
+      // RamoSphere.js: `if(i > 3)` flares the shield; squared-threshold skips sqrt on ~99% of steps.
+      if (lenSq > thresh * thresh) {
+        const i = Math.sqrt(lenSq) / denom
+        this.impact = Math.max(this.impact, i); this.impacts++
+      }
     }
     this.lastVelocity.copy(velocity)
     this.hasVelocity = true
@@ -1033,7 +1047,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
     If(alpha.greaterThan(0.001).and(w.greaterThan(0.001)), () => {
       // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
       // world direction from the centre: no UVs, so no pinching at the poles.
-      const dir = positionLocal.normalize()
+      const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8)))
       const patch = float(0).toVar()
       // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
       If(contact.greaterThan(0.001), () => {
@@ -1125,13 +1139,19 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
-  const dir = positionLocal.normalize()
+  const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8)))
   const w = MORPH_EDGE
   const weight = waterHalfWeight(positionWorld, half)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
-  // Keep derivative outside uniform/weight branches and evaluate only the active morph style & half.
-  const dirFootprint: N = length(fwidth(dir))
+  // Keep derivative in uniform control flow (style is uniform per draw) so styles 1 & 3 skip fwidth+length.
+  const dirFootprint: N = Fn(() => {
+    const out = float(0).toVar()
+    If(abs(style.sub(2)).lessThan(0.5), () => {
+      out.assign(length(fwidth(dir)))
+    })
+    return out
+  })()
   const styleResult: N = Fn(() => {
     const out = vec2(0, 0).toVar() // (hot, strength)
     If(light.greaterThan(0.001).and(weight.greaterThan(0.001)), () => {
@@ -1141,10 +1161,21 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
       const sweep = (u: N, span: number) => {
         const at: N = u.add(wisp.mul(0.035))
         const front: N = fold.mul(span + 4 * w).sub(2 * w)
-        const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at))
+        const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at)).toVar()
         const d: N = at.sub(front).mul(1 / w)
-        const behind: N = max(front.sub(at), 0)
-        return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: () => exp(behind.mul(-9)) }
+        const d2: N = d.mul(d).toVar()
+        const edge: N = float(0).toVar()
+        // exp(-12.25) < 5e-6: skip exp() on ~85% of sphere away from the thin morph edge.
+        If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
+        const behind: N = max(front.sub(at), 0).toVar()
+        const trail: N = float(0).toVar()
+        If(covered.greaterThan(0.001), () => { trail.assign(exp(behind.mul(-3.5))) })
+        const fresh = () => {
+          const fVal: N = float(0).toVar()
+          If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
+          return fVal
+        }
+        return { covered, edge, trail, fresh }
       }
       const pat = vec2(0, 0).toVar()
       If(abs(style.sub(1)).lessThan(0.5), () => {

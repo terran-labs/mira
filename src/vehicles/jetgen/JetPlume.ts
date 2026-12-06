@@ -270,17 +270,18 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   }
   // Saturated and not too light: added light this bright clips blue first under tone mapping and
   // turns pink, so the colours stay deep and the brightness comes from how much is added.
-  // All 5 HSL->RGB conversions and hotExposure/dayBoost depend only on object uniforms: hoist to vertex varyings.
+  // All 5 HSL->RGB conversions and hotExposure/dayBoost depend only on object uniforms: hoist & pack
+  // the 4 exposure scalars into the .w lanes of the 4 colour varyings (saves 1 varying slot).
   const tag = half === 'far' ? 'Far' : 'Near'
   const hotExp: N = hotExposureNode()
   const dayFactor: N = smoothstep(.35, .95, hotExp)
   const dayBoost: N = dayFactor.mul(look4.y)
-  const core: N = hsl(0, 1, .5).toVarying(`vPlumeCore${tag}`)
-  const shock: N = hsl(-10, 1, .6).toVarying(`vPlumeShock${tag}`)
-  const deepTint: N = mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)).toVarying(`vPlumeDeep${tag}`)
-  const glow: N = hsl(8, 1, .45).toVarying(`vPlumeGlow${tag}`)
-  const vPlumeExp: N = vec4(hotExp, dayBoost, float(1).add(dayBoost.mul(1.35)), float(1).add(dayBoost.mul(.45))).toVarying(`vPlumeExp${tag}`)
-  const hotExpV: N = vPlumeExp.x, dayBoostV: N = vPlumeExp.y, coverScale: N = vPlumeExp.z, addedScale: N = vPlumeExp.w
+  const vPlumeCore: N = vec4(hsl(0, 1, .5), hotExp).toVarying(`vPlumeCore${tag}`)
+  const vPlumeShock: N = vec4(hsl(-10, 1, .6), dayBoost).toVarying(`vPlumeShock${tag}`)
+  const vPlumeDeep: N = vec4(mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)), float(1).add(dayBoost.mul(1.35))).toVarying(`vPlumeDeep${tag}`)
+  const vPlumeGlow: N = vec4(hsl(8, 1, .45), float(1).add(dayBoost.mul(.45))).toVarying(`vPlumeGlow${tag}`)
+  const core: N = vPlumeCore.xyz, shock: N = vPlumeShock.xyz, deepTint: N = vPlumeDeep.xyz, glow: N = vPlumeGlow.xyz
+  const hotExpV: N = vPlumeCore.w, dayBoostV: N = vPlumeShock.w, coverScale: N = vPlumeDeep.w, addedScale: N = vPlumeGlow.w
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port)))
   const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
@@ -298,15 +299,20 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     })
     return out
   })()
-  // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area).
+  // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area),
+  // and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandPair: N = Fn(() => {
     const out = vec2(0, 0).toVar()
     const m = bandMask.toVar()
     If(m.greaterThan(0.001), () => {
       const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
-      const bandRaw: N = bandBase.max(1e-5).pow(sharp)
-      out.assign(vec2(bandRaw.mul(m), bandRaw.sqrt().sqrt().mul(m)))
+      const bandRaw: N = bandBase.max(1e-5).pow(sharp).toVar()
+      const haloVal = float(0).toVar()
+      If(solid.lessThan(0.999).and(dayBoostV.greaterThan(0.001)), () => {
+        haloVal.assign(bandRaw.sqrt().sqrt().mul(m))
+      })
+      out.assign(vec2(bandRaw.mul(m), haloVal))
     })
     return out
   })()
@@ -321,9 +327,15 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
   // so it never glows on the hull or outside the petals.
   // A look with a rear-view glow (rearGlow) swells its sheath as the view comes round behind:
-  // how end-on this rear cone is seen, from its axis in view space. Nothing from the side.
-  const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
-  const astern: N = smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rearView.x.min(1)).mul(rear)
+  // how end-on this rear cone is seen, from its axis in view space. Skip 2x mat4 mul + 2x normalize when rearGlow == 0 (all jets) or on belly ports.
+  const astern: N = Fn(([rv]: [N]) => {
+    const out = float(0).toVar()
+    If(rv.x.greaterThan(0.001).and(rear.greaterThan(0.001)), () => {
+      const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
+      out.assign(smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rv.x.min(1)).mul(rear))
+    })
+    return out
+  })(rearView)
   const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
@@ -356,8 +368,10 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // pass skips flicker sines, core/sheath pows, rear halo length, and underwater propulsor math.
   // Also skip air-flame math when fully submerged (sub >= 0.999) and underwater math in air (sub <= 0.001).
   // Pass hw and rearView as explicit Fn parameters so node-graph inspections still discover rearView.
-  const lit: N = varying(astern)
-  const offAxis: N = varying(radial.xy.mul(across).mul(rearView.yz))
+  // Pack offAxis (xy) and astern (z) into one vec3 varying (saves 1 varying slot).
+  const vPlumeRear: N = varying(vec3(radial.xy.mul(across).mul(rearView.yz), astern), `vPlumeRear${tag}`)
+  const offAxis: N = vPlumeRear.xy
+  const lit: N = vPlumeRear.z
   const w: N = waterHalfWeight(positionWorld, half)
   const shaded: N = Fn(([hw, rv]: [N, N]) => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -386,31 +400,30 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
           haloShapeVar.assign(smoothstep(REAR_HALO_CLEAR, REAR_HALO_LIP, radius).mul(haloSq).mul(smoothstep(0, .3, facing)).mul(l))
         })
         const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
-        const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
-        const coreA = float(0).toVar()
-        const coreL = float(0).toVar()
-        const sheathL = float(0).toVar()
-        const coreFade = float(0).toVar()
-        const sheathFade = float(0).toVar()
-        const inn = inner.toVar()
-        const sh = sheath.toVar()
-        If(inn.greaterThan(0.001), () => {
+        // Each sub-mesh is strictly core (sheath == 0) or outer sheath (sheath == 1): split into one branch
+        // so outer sheath skips root/hot/band/coreCover and core skips sheathAlpha/glow.
+        const alphaBase = float(0).toVar()
+        const flameRgb = vec3(0, 0, 0).toVar()
+        const haloFade = float(0).toVar()
+        If(sheath.lessThan(0.5), () => {
+          const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
           const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
           const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
-          coreA.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inn).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
-          coreL.assign(fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid))).mul(inn))
-          coreFade.assign(fade.mul(inn))
-        })
-        If(sh.greaterThan(0.001), () => {
+          alphaBase.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
+          const coreL: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
+          const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
+          flameRgb.assign(hot.mul(coreL))
+          haloFade.assign(fade)
+        }).Else(() => {
           const sFade: N = oneMinusAlong.pow(1.8)
-          sheathL.assign(sFade.mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sh).mul(sheathHaloMul))
-          sheathFade.assign(sFade.mul(sh))
+          const sheathL: N = sFade.mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheathHaloMul)
+          alphaBase.assign(clamp(sheathL.mul(.55).mul(dayBoostV), 0, .55))
+          flameRgb.assign(vec3(glow).mul(sheathL))
+          haloFade.assign(sFade)
         })
-        const sheathAlpha: N = clamp(sheathL.mul(.55).mul(dayBoostV), 0, .55)
-        const halo: N = haloBase.mul(coreFade.add(sheathFade))
-        const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
-        const alpha: N = clamp(coreA.add(sheathAlpha), 0, .95).mul(under.w)
-        const added: N = hot.mul(coreL).add(vec3(glow).mul(sheathL)).add(mix(vec3(core), vec3(glow), sheath).mul(halo)).mul(ADDED).mul(hotExpV).mul(addedScale)
+        const halo: N = haloBase.mul(haloFade)
+        const alpha: N = alphaBase.min(.95).mul(under.w)
+        const added: N = flameRgb.add(mix(vec3(core), vec3(glow), sheath).mul(halo)).mul(ADDED).mul(hotExpV).mul(addedScale)
         airOut.assign(vec4(deepTint.mul(alpha).add(added), alpha))
       })
       const waterOut = vec4(0, 0, 0, 0).toVar()

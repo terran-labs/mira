@@ -92,61 +92,67 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   // Four unrelated numbers in 0..1 from the one random turn.
   const f = fireflies
   // Keep fireflies in the draw list by day (zero-size quads, precompiled pipeline) while
-  // skipping wander trig, the 6-vehicle scare loop, and blink math on 100% of daytime vertices
-  // and empty treadmill cells.
+  // skipping wander trig, the 6-vehicle scare loop, and blink math on daytime vertices,
+  // empty treadmill cells, un-emerged dusk flies, storm-grounded flies, and out-of-reach cells.
   const flyState = Fn(() => {
     const out = vec4(origin, float(0)).toVar()
     If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
-      const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
-      const t = time
-
-      // Each comes out at its own point in the dusk.
+      const h4 = fract(turn.mul(11.9))
       const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
+      const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
+      // Coarse origin reach reject before 4x wander trig + 6-vehicle scare loop.
+      const oRel = origin.sub(cameraPosition)
+      const drawnReach = reachScale.mul(reach)
+      const maxReach = drawnReach.add(f.wander).add(16)
+      If(emerge.greaterThan(0.001).and(flying.greaterThan(0.001)).and(oRel.dot(oRel).lessThan(maxReach.mul(maxReach))), () => {
+        const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71))
+        const t = time
 
-      // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
-      const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
-      const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
-      const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
-      // Branch firefly vs ember displacement so embers skip bob sin() and fireflies skip ember age math.
-      const clustered = float(param.w.greaterThan(0))
-      const atOff = vec2(0, 0).toVar()
-      const upVal = float(0).toVar()
-      If(ember.lessThan(0.5), () => {
-        const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
-        const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
-        atOff.assign(vec2(wx, wz).mul(f.wander))
-        upVal.assign(f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge)))
-      }).Else(() => {
-        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
-        atOff.assign(vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4)))
-        upVal.assign(age.mul(h3.mul(2).add(2.5)).add(0.15))
-      })
-      let at: Node = vec2(origin.x, origin.z).add(atOff)
-      let up: Node = upVal
-
-      // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
-      // at the edge, gently enough that flies never cross over one another even where a vehicle's
-      // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
-      // Uniform-guard each scare slot so unused slots skip length/div/smoothstep.
-      const calm = mix(float(1), float(1).sub(smoothstep(GLADE_SCARE_HEIGHT.full, GLADE_SCARE_HEIGHT.calm, up)).mul(0.65), clustered)
-      const radiusScale = mix(float(1), float(0.72), clustered)
-      const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
-      for (const s of f.scare) {
-        If(s.w.greaterThan(0.001), () => {
-          const d = at.sub(vec2(s.x, s.y))
-          const radius = s.z.mul(radiusScale)
-          const d2 = d.dot(d)
-          If(d2.lessThan(radius.mul(radius)), () => {
-            const len = d2.sqrt()
-            const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
-            push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).div(len.max(0.2))))
-            If(w.greaterThan(fear), () => { fear.assign(w) })
-          })
+        // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
+        const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
+        const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
+        const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
+        // Branch firefly vs ember displacement so embers skip bob sin() and fireflies skip ember age math.
+        const clustered = float(param.w.greaterThan(0))
+        const atOff = vec2(0, 0).toVar()
+        const upVal = float(0).toVar()
+        If(ember.lessThan(0.5), () => {
+          const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
+          const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
+          atOff.assign(vec2(wx, wz).mul(f.wander))
+          upVal.assign(f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge)))
+        }).Else(() => {
+          const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+          atOff.assign(vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4)))
+          upVal.assign(age.mul(h3.mul(2).add(2.5)).add(0.15))
         })
-      }
-      at = at.add(push)
-      up = up.add(fear.mul(0.7))
-      out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
+        let at: Node = vec2(origin.x, origin.z).add(atOff)
+        let up: Node = upVal
+
+        // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
+        // at the edge, gently enough that flies never cross over one another even where a vehicle's
+        // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
+        // Uniform-guard each scare slot so unused slots skip length/div/smoothstep.
+        const calm = mix(float(1), float(1).sub(smoothstep(GLADE_SCARE_HEIGHT.full, GLADE_SCARE_HEIGHT.calm, up)).mul(0.65), clustered)
+        const radiusScale = mix(float(1), float(0.72), clustered)
+        const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
+        for (const s of f.scare) {
+          If(s.w.greaterThan(0.001), () => {
+            const d = at.sub(vec2(s.x, s.y))
+            const radius = s.z.mul(radiusScale)
+            const d2 = d.dot(d)
+            If(d2.lessThan(radius.mul(radius)), () => {
+              const len = d2.sqrt()
+              const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
+              push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).div(len.max(0.2))))
+              If(w.greaterThan(fear), () => { fear.assign(w) })
+            })
+          })
+        }
+        at = at.add(push)
+        up = up.add(fear.mul(0.7))
+        out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
+      })
     })
     return out
   })()
@@ -197,8 +203,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   // The quad is five cores wide: the core, and a faint halo round it.
   material.scaleNode = vec2(flyLook.x, flyLook.x)
   const flyGain: Node = f.glow.mul(f.brightness).mul(8)
-  const lit: Node = varying(vec4(tint as Node, flyLook.y) as Node, 'vFirefly')
-  const vGain: Node = flyGain.toVarying('vFireflyGain')
+  // Pre-multiply uniform flyGain into tint in the vertex stage (drops extra vFireflyGain varying slot).
+  const lit: Node = varying(vec4(tint.mul(flyGain) as Node, flyLook.y) as Node, 'vFirefly')
   // Guard radial sqrt/smoothstep behind r2 < 1.0 (skips 21.5% outer quad corners).
   const pUv = uv().mul(2).sub(1)
   const shape = Fn(() => {
@@ -213,7 +219,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     })
     return out
   })()
-  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), shape.x.mul(0.35)).mul(vGain)
+  material.colorNode = mix(lit.xyz, vec3(flyGain, flyGain, flyGain), shape.x.mul(0.35))
   material.opacityNode = shape.y.mul(lit.w)
   material.name = 'fireflies'
   applyCurve(material)
