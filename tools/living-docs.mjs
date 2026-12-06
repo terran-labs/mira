@@ -98,7 +98,7 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.microDisplacementScale', 'gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.underwaterFocus', 'post.underwaterFocusScale', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.microDisplacementScale', 'gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
   levels: () => levelsTable(read('src/core/quality.ts')),
