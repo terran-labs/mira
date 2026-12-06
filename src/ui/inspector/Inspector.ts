@@ -445,9 +445,10 @@ export class Inspector {
   private lastVehicleCurrent = ''
   private lastVehiclePending: string | null | undefined = undefined
   private lastVehicleNote: string | undefined = undefined
+  private lastPlayerName: string | undefined = undefined
   private readonly cardSumCache = new WeakMap<HTMLElement, HTMLElement>()
   private readonly sectionFallbackSum = new Map<string, string>()
-  private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string }[] = []
+  private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string; lastText?: string }[] = []
   private clockRow: { sync(value: ParamValue): void } | undefined
 
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
@@ -460,7 +461,7 @@ export class Inspector {
     for (let i = 0; i < rows.length; i++) {
       const entry = rows[i]!
       const text = entry.extra ? entry.extra.summary() : this.options.summary(entry.id) || entry.fallback
-      setLiveText(entry.sum, text)
+      if (text !== entry.lastText) { entry.lastText = text; setLiveText(entry.sum, text) }
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
     const clock = this.clockRow
@@ -470,7 +471,10 @@ export class Inspector {
     }
     this.syncVehicles()
     const name = this.options.playerName?.() ?? ''
-    if (this.nameInput && this.nameInput.value !== name && document.activeElement !== this.nameInput) this.nameInput.value = name
+    if (this.nameInput && name !== this.lastPlayerName && document.activeElement !== this.nameInput) {
+      this.lastPlayerName = name
+      if (this.nameInput.value !== name) this.nameInput.value = name
+    }
     const colors = this.options.colors?.()
     // Written on a change only: this runs every frame while the panels are open.
     if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent)) {
@@ -496,7 +500,7 @@ export class Inspector {
     for (const s of this.tree) this.sectionFallbackSum.set(s.id, `${formatInt(s.count)} properties`)
     this.lastClockHour = NaN
     this.lastColorBody = ''; this.lastColorAccent = ''
-    this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined
+    this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined; this.lastPlayerName = undefined
     this.rows.clear(); this.presetSyncs.length = 0; this.editing = null; this.settle()
     const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
     for (const section of this.tree) {
