@@ -537,8 +537,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
-  const id = merged ? attribute<'float'>('surfaceId', 'float').round() : null
-  const masks: N[] = sources.map((_, i) => (id ? id.equal(i).select(1, 0) : float(1)))
+  const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
+  const masks: N[] = sources.map((_, i) => (id ? id.equal(i).select(1, 0).toVar() : float(1)))
   const cellMasks = new Map<string, N>()
   let tyreMask: N | null = null
   if (id) {
@@ -701,7 +701,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
  * picked: keep the hue, lift it to full brightness, and add a little white.
  */
 function glowTint(color: N, white: number): N {
-  const hue: N = vec3(color)
+  const hue: N = vec3(color).toVar()
   const brightest: N = max(max(hue.x, hue.y), max(hue.z, float(.02)))
   return mix(hue.mul(float(1).div(brightest)), vec3(1), white)
 }
