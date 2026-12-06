@@ -140,9 +140,15 @@ export function cloudVolumeStrata(
   const s = {
     id: -1 as number | undefined, strata: strataFor(2, 1), thickness: 0, invThickness: 1, base: 0, altitude: { mid: 0, cirrus: 0 },
     dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
-    zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1,
+    zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1, invCells: 1,
     planetCover: 0, cover: 0, density: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
-    night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0,
+    night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0,
+    roundness: 0.3, anvil: 0, midAmount: 0, cirrusAmount: 0, lastCells: -1,
+    cirrusPatch: 2, invCirrusPatch: 0.5, warpCells: 2, invWarpCells: 0.5,
+    cirrusLong: 3, invCirrusLong: 1 / 3, cirrusAcross: 6, invCirrusAcross: 1 / 6,
+    midPatch: 2, invMidPatch: 0.5, midAcross: 4, invMidAcross: 0.25,
+    midLong: 2, invMidLong: 0.5, midLumps: 3, invMidLumps: 1 / 3,
+    lensLong: 3, invLensLong: 1 / 3, lensAcross: 5, invLensAcross: 0.2,
   }
   const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
   const shares = { sun: 0, moon: 0 }
@@ -159,20 +165,41 @@ export function cloudVolumeStrata(
     strataAltitudes(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, s.altitude)
     s.invTileSize = 1 / Math.max(1, clouds.worldSize)
     s.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+    if (s.cells !== s.lastCells) {
+      s.lastCells = s.cells
+      s.invCells = 1 / s.cells
+      const wave = (Math.PI * 2) * s.invCells
+      s.wave3 = wave * 3
+      s.wave4 = wave * 4
+      s.cirrusPatch = Math.max(2, Math.round(s.cells * 0.2)); s.invCirrusPatch = 1 / s.cirrusPatch
+      s.warpCells = Math.max(2, Math.round(s.cells * 0.3)); s.invWarpCells = 1 / s.warpCells
+      s.cirrusLong = Math.max(3, Math.round(s.cells * 0.5)); s.invCirrusLong = 1 / s.cirrusLong
+      s.cirrusAcross = Math.max(6, Math.round(s.cells * 2.2)); s.invCirrusAcross = 1 / s.cirrusAcross
+      s.midPatch = s.cirrusPatch; s.invMidPatch = s.invCirrusPatch
+      s.midAcross = Math.max(4, Math.round(s.cells * 1.6)); s.invMidAcross = 1 / s.midAcross
+      s.midLong = Math.max(2, Math.round(s.cells * 0.35)); s.invMidLong = 1 / s.midLong
+      s.midLumps = Math.max(3, Math.round(s.cells * 0.8)); s.invMidLumps = 1 / s.midLumps
+      s.lensLong = Math.max(3, Math.round(s.cells * 0.45)); s.invLensLong = 1 / s.lensLong
+      s.lensAcross = Math.max(5, Math.round(s.cells * 1.2)); s.invLensAcross = 1 / s.lensAcross
+    }
+    const postCloudVal = postClouds.value
+    const atmoCap = Math.min(1, clouds.atmosphere)
+    const cloudCap = Math.min(1, postCloudVal)
     s.planetCover = clouds.coverage
     s.cover = Math.min(1, clouds.coverage * s.strata.cumulus)
-    s.density = clouds.density * clouds.atmosphere * postClouds.value
+    s.density = clouds.density * clouds.atmosphere * postCloudVal
     s.threshold = 0.85 - s.cover * 0.65
     s.frequency = s.cells * s.invTileSize
     s.speed = clouds.speed
+    s.roundness = 0.3 * Math.min(1.5, s.strata.billow * postCloudBillow.value)
+    s.anvil = 0.1 * s.strata.anvil
+    s.midAmount = s.strata.mid * postCloudMid.value * Math.min(1, clouds.coverage * (1 / 0.35)) * atmoCap * cloudCap
+    s.cirrusAmount = s.strata.cirrus * postCloudCirrus.value * (0.55 + 0.45 * Math.min(1, clouds.coverage * 2.5)) * atmoCap * cloudCap
     const cf = curveFactor()
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
-    s.night = nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value
+    s.night = nightClouds.value > 0 ? nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value : 0
     s.drift.set(clouds.offset.x * 1000, clouds.offset.y * 1000)
-    const wave = (Math.PI * 2) / s.cells
-    s.wave3 = wave * 3
-    s.wave4 = wave * 4
     const sunDirection = source.sunDirection, moonDirection = source.lightDirection ?? sunDirection
     const lamp = source.sunColor, horizon = source.horizonColor
     sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
@@ -190,6 +217,7 @@ export function cloudVolumeStrata(
       }
     }
     s.lightStep = (s.thickness * 0.25) / Math.max(Math.abs(s.dir[0].y), 0.35)
+    s.lightK = s.lightStep * SUN_EXTINCTION
     s.horizon.set(horizon?.r ?? 0, horizon?.g ?? 0, horizon?.b ?? 0)
     if (sky) {
       // Tops take the zenith, and a trace of an aurora when one is out.
@@ -218,12 +246,12 @@ export function cloudVolumeStrata(
   const invThickness = frameNumber(f => f.invThickness)
   const threshold = frameNumber(f => f.threshold)
   const lightStepUniform = frameNumber(f => f.lightStep)
-  const lightKUniform = frameNumber(f => f.lightStep * SUN_EXTINCTION)
-  const roundness = frameNumber(f => 0.3 * Math.min(1.5, f.strata.billow * postCloudBillow.value))
-  const anvil = frameNumber(f => 0.1 * f.strata.anvil)
+  const lightKUniform = frameNumber(f => f.lightK)
+  const roundness = frameNumber(f => f.roundness)
+  const anvil = frameNumber(f => f.anvil)
   // The shells thin with the planet's coverage, cirrus less than the mid layer.
-  const midAmount = frameNumber(f => f.strata.mid * postCloudMid.value * Math.min(1, source.clouds.coverage * (1 / 0.35)) * Math.min(1, source.clouds.atmosphere) * Math.min(1, postClouds.value))
-  const cirrusAmount = frameNumber(f => f.strata.cirrus * postCloudCirrus.value * (0.55 + 0.45 * Math.min(1, source.clouds.coverage * 2.5)) * Math.min(1, source.clouds.atmosphere) * Math.min(1, postClouds.value))
+  const midAmount = frameNumber(f => f.midAmount)
+  const cirrusAmount = frameNumber(f => f.cirrusAmount)
   const lens = frameNumber(f => f.strata.lens)
   const midAltitude = frameNumber(f => f.altitude.mid)
   const cirrusAltitude = frameNumber(f => f.altitude.cirrus)
@@ -240,20 +268,18 @@ export function cloudVolumeStrata(
   // each octave repeats at the tile boundary, including while wind moves the field.
   const invTileSize = frameNumber(f => f.invTileSize)
   const cells = frameNumber(f => f.cells)
-  const invCells = frameNumber(f => 1 / f.cells)
-  // Whole cells across the tile for each shell pattern, so every one of them wraps with it.
-  const count = (share: number, least: number) => frameNumber(f => Math.max(least, Math.round(f.cells * share)))
-  const invCount = (share: number, least: number) => frameNumber(f => 1 / Math.max(least, Math.round(f.cells * share)))
-  const cirrusPatch = count(0.2, 2), invCirrusPatch = invCount(0.2, 2)
-  const warpCells = count(0.3, 2), invWarpCells = invCount(0.3, 2)
-  const cirrusLong = count(0.5, 3), invCirrusLong = invCount(0.5, 3)
-  const cirrusAcross = count(2.2, 6), invCirrusAcross = invCount(2.2, 6)
-  const midPatch = count(0.2, 2), invMidPatch = invCount(0.2, 2)
-  const midAcross = count(1.6, 4), invMidAcross = invCount(1.6, 4)
-  const midLong = count(0.35, 2), invMidLong = invCount(0.35, 2)
-  const midLumps = count(0.8, 3), invMidLumps = invCount(0.8, 3)
-  const lensLong = count(0.45, 3), invLensLong = invCount(0.45, 3)
-  const lensAcross = count(1.2, 5), invLensAcross = invCount(1.2, 5)
+  const invCells = frameNumber(f => f.invCells)
+  // Whole cells across the tile for each shell pattern, cached in refresh() when cells changes.
+  const cirrusPatch = frameNumber(f => f.cirrusPatch), invCirrusPatch = frameNumber(f => f.invCirrusPatch)
+  const warpCells = frameNumber(f => f.warpCells), invWarpCells = frameNumber(f => f.invWarpCells)
+  const cirrusLong = frameNumber(f => f.cirrusLong), invCirrusLong = frameNumber(f => f.invCirrusLong)
+  const cirrusAcross = frameNumber(f => f.cirrusAcross), invCirrusAcross = frameNumber(f => f.invCirrusAcross)
+  const midPatch = frameNumber(f => f.midPatch), invMidPatch = frameNumber(f => f.invMidPatch)
+  const midAcross = frameNumber(f => f.midAcross), invMidAcross = frameNumber(f => f.invMidAcross)
+  const midLong = frameNumber(f => f.midLong), invMidLong = frameNumber(f => f.invMidLong)
+  const midLumps = frameNumber(f => f.midLumps), invMidLumps = frameNumber(f => f.invMidLumps)
+  const lensLong = frameNumber(f => f.lensLong), invLensLong = frameNumber(f => f.invLensLong)
+  const lensAcross = frameNumber(f => f.lensAcross), invLensAcross = frameNumber(f => f.invLensAcross)
   const frequency = frameNumber(f => f.frequency)
   const speed = frameNumber(f => f.speed)
   const invR = frameNumber(f => f.invR)
@@ -514,17 +540,20 @@ export function cloudVolumeStrata(
         overPlanet.assign(smoothstep(0, 0.06, planetShareFrom(direction, relSq, b)))
       })
       const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(smoothstep(0.04, 0.22, across)).mul(overPlanet).min(THIN_LAYER_CAP).toVar()
-      const direct = vec3(0).toVar()
-      If(max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001), () => {
-        const cos = dot(direction, lightDir).toVar()
-        // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
-        const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
-        direct.assign(sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend)))
+      // Skip Henyey-Greenstein scattering, 2x exp(), ambient, and haze mix on zero-alpha limb/space pixels.
+      If(alpha.greaterThan(0.0005), () => {
+        const direct = vec3(0).toVar()
+        If(max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001), () => {
+          const cos = dot(direction, lightDir).toVar()
+          // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
+          const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
+          direct.assign(sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend)))
+        })
+        const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
+        // The horizon's haze lies under the layer: none of it is in the way from above.
+        const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
+        out.assign(vec4(colour.mul(alpha), alpha))
       })
-      const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
-      // The horizon's haze lies under the layer: none of it is in the way from above.
-      const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
-      out.assign(vec4(colour.mul(alpha), alpha))
     })
     return out
   })
@@ -551,7 +580,7 @@ export function cloudVolumeStrata(
     const out = vec4(0, 0, 0, 0).toVar()
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const p = uv()
-      const view = getViewPosition(p, depth.sample(p).r, camera.projInv).toVar()
+      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -704,10 +733,16 @@ export function cloudVolumeStrata(
                   depthToSun = depthToSun ? depthToSun.add(tap) : tap
                 }
                 const tau = depthToSun.mul(lightK).toVar()
-                const expNegTau = exp(tau.negate()).toVar()
-                // DEEP_REACH = 0.25 -> exp(-0.25 * tau) === sqrt(sqrt(exp(-tau))) (saves 1 exp per lit step).
-                const deepExp = DEEP_REACH === 0.25 ? sqrt(sqrt(expNegTau)) : exp(tau.mul(-DEEP_REACH))
-                const beer = max(expNegTau, deepExp.mul(DEEP_SHARE)).toVar()
+                const expNegTau = float(1).toVar()
+                const beer = float(Math.max(1, DEEP_SHARE)).toVar()
+                // Sunlit cloud tops/edges with zero shadow depth skip exp() and 2x sqrt().
+                If(tau.greaterThan(0.0001), () => {
+                  const e = exp(tau.negate()).toVar()
+                  expNegTau.assign(e)
+                  // DEEP_REACH = 0.25 -> exp(-0.25 * tau) === sqrt(sqrt(exp(-tau))) (saves 1 exp per lit step).
+                  const deepExp = DEEP_REACH === 0.25 ? sqrt(sqrt(e)) : exp(tau.mul(-DEEP_REACH))
+                  beer.assign(max(e, deepExp.mul(DEEP_SHARE)))
+                })
                 const energy = beer.toVar()
                 If(hasPowder, () => {
                   const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
