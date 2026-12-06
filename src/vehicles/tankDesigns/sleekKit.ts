@@ -84,22 +84,54 @@ function crown(ring: number[][], x: number, z: number): number {
   let i = 0
   while (i < ring.length - 2 && ring[i + 1][0] < z) i++
   const a = ring[i], b = ring[i + 1], t = Math.min(1, Math.max(0, (z - a[0]) / Math.max(1e-6, b[0] - a[0])))
-  const s = a.map((q, k) => q + (b[k] - q) * t), u = Math.min(1, Math.abs(x - s[6]) / s[1])
-  return s[4] + s[2] * Math.max(0, 1 - u ** s[5]) ** (1 / s[5])
+  const s1 = a[1] + (b[1] - a[1]) * t
+  const s2 = a[2] + (b[2] - a[2]) * t
+  const s4 = a[4] + (b[4] - a[4]) * t
+  const s5 = a[5] + (b[5] - a[5]) * t
+  const s6 = a[6] + (b[6] - a[6]) * t
+  const u = Math.min(1, Math.abs(x - s6) / s1)
+  return s4 + s2 * Math.max(0, 1 - u ** s5) ** (1 / s5)
 }
 
 /** Smooth normals for a grid of points: rings by columns, the columns closing on themselves when `wrap`. */
 export function normals(P: T.Vector3[][], wrap: boolean, flip: boolean): T.Vector3[][] {
-  const N = P.map(row => row.map(() => v(0, 0, 0))), cols = P[0].length, e1 = v(0, 0, 0), e2 = v(0, 0, 0), n = v(0, 0, 0)
-  for (let i = 0; i < P.length - 1; i++) for (let j = 0; j < (wrap ? cols : cols - 1); j++) {
-    const k = (j + 1) % cols
-    for (const [a, b, c] of [[[i, j], [i, k], [i + 1, j]], [[i, k], [i + 1, k], [i + 1, j]]]) {
-      n.crossVectors(e1.subVectors(P[b[0]][b[1]], P[a[0]][a[1]]), e2.subVectors(P[c[0]][c[1]], P[a[0]][a[1]]))
-      if (flip) n.negate()
-      N[a[0]][a[1]].add(n); N[b[0]][b[1]].add(n); N[c[0]][c[1]].add(n)
+  const rows = P.length, cols = P[0].length
+  const N: T.Vector3[][] = new Array(rows)
+  for (let i = 0; i < rows; i++) {
+    const row: T.Vector3[] = new Array(cols)
+    for (let j = 0; j < cols; j++) row[j] = v(0, 0, 0)
+    N[i] = row
+  }
+  const jEnd = wrap ? cols : cols - 1
+  const sign = flip ? -1 : 1
+  for (let i = 0; i < rows - 1; i++) {
+    const p0 = P[i], p1 = P[i + 1], n0 = N[i], n1 = N[i + 1]
+    for (let j = 0; j < jEnd; j++) {
+      const k = j + 1 === cols ? 0 : j + 1
+      const a0 = p0[j], b0 = p0[k], a1 = p1[j], b1 = p1[k]
+      // Triangle 1: (a0, b0, a1)
+      let e1x = b0.x - a0.x, e1y = b0.y - a0.y, e1z = b0.z - a0.z
+      let e2x = a1.x - a0.x, e2y = a1.y - a0.y, e2z = a1.z - a0.z
+      let nx = (e1y * e2z - e1z * e2y) * sign, ny = (e1z * e2x - e1x * e2z) * sign, nz = (e1x * e2y - e1y * e2x) * sign
+      n0[j].x += nx; n0[j].y += ny; n0[j].z += nz
+      n0[k].x += nx; n0[k].y += ny; n0[k].z += nz
+      n1[j].x += nx; n1[j].y += ny; n1[j].z += nz
+      // Triangle 2: (b0, b1, a1)
+      e1x = b1.x - b0.x; e1y = b1.y - b0.y; e1z = b1.z - b0.z
+      e2x = a1.x - b0.x; e2y = a1.y - b0.y; e2z = a1.z - b0.z
+      nx = (e1y * e2z - e1z * e2y) * sign; ny = (e1z * e2x - e1x * e2z) * sign; nz = (e1x * e2y - e1y * e2x) * sign
+      n0[k].x += nx; n0[k].y += ny; n0[k].z += nz
+      n1[k].x += nx; n1[k].y += ny; n1[k].z += nz
+      n1[j].x += nx; n1[j].y += ny; n1[j].z += nz
     }
   }
-  for (const row of N) for (const q of row) { if (q.lengthSq() < 1e-20) q.copy(UP); else q.normalize() }
+  for (let i = 0; i < rows; i++) {
+    const row = N[i]
+    for (let j = 0; j < cols; j++) {
+      const q = row[j]
+      if (q.lengthSq() < 1e-20) q.copy(UP); else q.normalize()
+    }
+  }
   return N
 }
 
@@ -125,14 +157,46 @@ function split(poly: Corner[], ax: number, az: number, bx: number, bz: number): 
  * their outlines whatever the grid; where two overlap the earlier one wins.
  */
 export function skin(batch: Batch, P: T.Vector3[][], wrap: boolean, flip: boolean, surface: (i: number, j: number) => Surface, patches: Patch[] = [], given?: T.Vector3[][]) {
-  const N = given ?? normals(P, wrap, flip), cols = P[0].length
+  const N = given ?? normals(P, wrap, flip), rows = P.length, cols = P[0].length, jEnd = wrap ? cols : cols - 1
+  if (!patches.length) {
+    for (let i = 0; i < rows - 1; i++) {
+      const p0 = P[i], p1 = P[i + 1], n0 = N[i], n1 = N[i + 1]
+      for (let j = 0; j < jEnd; j++) {
+        const k = j + 1 === cols ? 0 : j + 1, s = surface(i, j)
+        if (flip) {
+          batch.smooth(s, p0[j], p1[j], p0[k], n0[j], n1[j], n0[k])
+          batch.smooth(s, p0[k], p1[j], p1[k], n0[k], n1[j], n1[k])
+        } else {
+          batch.smooth(s, p0[j], p0[k], p1[j], n0[j], n0[k], n1[j])
+          batch.smooth(s, p0[k], p1[k], p1[j], n0[k], n1[k], n1[j])
+        }
+      }
+    }
+    return
+  }
   const emit = (s: Surface, a: Corner, b: Corner, c: Corner) => flip ? batch.smooth(s, a.p, c.p, b.p, a.n, c.n, b.n) : batch.smooth(s, a.p, b.p, c.p, a.n, b.n, c.n)
-  const boxes = patches.map(p => [Math.min(...p.outline.map(h => h[0])), Math.max(...p.outline.map(h => h[0])), Math.min(...p.outline.map(h => h[1])), Math.max(...p.outline.map(h => h[1]))])
+  const boxes: [number, number, number, number][] = new Array(patches.length)
+  for (let pIdx = 0; pIdx < patches.length; pIdx++) {
+    const out = patches[pIdx].outline
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let h = 0; h < out.length; h++) {
+      const ox = out[h][0], oz = out[h][1]
+      if (ox < x0) x0 = ox; if (ox > x1) x1 = ox
+      if (oz < z0) z0 = oz; if (oz > z1) z1 = oz
+    }
+    boxes[pIdx] = [x0, x1, z0, z1]
+  }
   // Peel a polygon apart patch by patch: what lies inside an outline takes that patch's surface.
   const cut = (poly: Corner[], from: number, s: Surface) => {
     for (let k = from; k < patches.length; k++) {
       const [x0, x1, z0, z1] = boxes[k]
-      if (!poly.some(c => c.p.x >= x0) || !poly.some(c => c.p.x <= x1) || !poly.some(c => c.p.z >= z0) || !poly.some(c => c.p.z <= z1)) continue
+      let geX0 = false, leX1 = false, geZ0 = false, leZ1 = false
+      for (let c = 0; c < poly.length; c++) {
+        const px = poly[c].p.x, pz = poly[c].p.z
+        if (px >= x0) geX0 = true; if (px <= x1) leX1 = true
+        if (pz >= z0) geZ0 = true; if (pz <= z1) leZ1 = true
+      }
+      if (!geX0 || !leX1 || !geZ0 || !leZ1) continue
       const outline = patches[k].outline
       let rest = poly
       for (let e = 0; e < outline.length && rest.length >= 3; e++) {
@@ -146,11 +210,16 @@ export function skin(batch: Batch, P: T.Vector3[][], wrap: boolean, flip: boolea
     }
     for (let f = 1; f < poly.length - 1; f++) emit(s, poly[0], poly[f], poly[f + 1])
   }
-  for (let i = 0; i < P.length - 1; i++) for (let j = 0; j < (wrap ? cols : cols - 1); j++) {
-    const k = (j + 1) % cols, s = surface(i, j)
-    const at = (r: number, c: number): Corner => ({ p: P[r][c], n: N[r][c] })
-    for (const tri of [[at(i, j), at(i, k), at(i + 1, j)], [at(i, k), at(i + 1, k), at(i + 1, j)]]) {
-      if (patches.length && tri.every(c => c.n.y > 0)) cut(tri, 0, s); else emit(s, tri[0], tri[1], tri[2])
+  for (let i = 0; i < rows - 1; i++) {
+    const p0 = P[i], p1 = P[i + 1], n0 = N[i], n1 = N[i + 1]
+    for (let j = 0; j < jEnd; j++) {
+      const k = j + 1 === cols ? 0 : j + 1, s = surface(i, j)
+      if (n0[j].y > 0 && n0[k].y > 0 && n1[j].y > 0) cut([{ p: p0[j], n: n0[j] }, { p: p0[k], n: n0[k] }, { p: p1[j], n: n1[j] }], 0, s)
+      else if (flip) batch.smooth(s, p0[j], p1[j], p0[k], n0[j], n1[j], n0[k])
+      else batch.smooth(s, p0[j], p0[k], p1[j], n0[j], n0[k], n1[j])
+      if (n0[k].y > 0 && n1[k].y > 0 && n1[j].y > 0) cut([{ p: p0[k], n: n0[k] }, { p: p1[k], n: n1[k] }, { p: p1[j], n: n1[j] }], 0, s)
+      else if (flip) batch.smooth(s, p0[k], p1[j], p1[k], n0[k], n1[j], n1[k])
+      else batch.smooth(s, p0[k], p1[k], p1[j], n0[k], n1[k], n1[j])
     }
   }
 }
@@ -160,10 +229,25 @@ interface Build { segs: number; spans: number; matrix?: T.Matrix4; hole?: Outlin
 /** One lofted body. In its own frame it runs along Z; `matrix` stands it up as a pylon or a fin. */
 function loft(batch: Batch, l: Loft, o: Build, mirror = false) {
   const ring = rings(mirror ? l.stations.map(s => { const c = [...s]; c[6] = -(s[6] ?? 0); return c }) : l.stations, o.spans), segs = o.segs
-  const P = ring.map(([z, w, top, bot, cy, n, cx]) => Array.from({ length: segs }, (_, j) => {
-    const a = j / segs * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), e = 2 / n
-    return v(cx + w * Math.sign(c) * Math.abs(c) ** e, cy + (s >= 0 ? top : bot) * Math.sign(s) * Math.abs(s) ** e, z)
-  }))
+  const absCos = new Float64Array(segs), absSin = new Float64Array(segs)
+  const sgnCos = new Int8Array(segs), sgnSin = new Int8Array(segs)
+  const step = Math.PI * 2 / segs
+  for (let j = 0; j < segs; j++) {
+    const a = j * step, c = Math.cos(a), s = Math.sin(a)
+    absCos[j] = Math.abs(c); absSin[j] = Math.abs(s)
+    sgnCos[j] = c > 0 ? 1 : c < 0 ? -1 : 0
+    sgnSin[j] = s > 0 ? 1 : s < 0 ? -1 : 0
+  }
+  const P: T.Vector3[][] = new Array(ring.length)
+  for (let r = 0; r < ring.length; r++) {
+    const [z, w, top, bot, cy, n, cx] = ring[r], e = 2 / n
+    const row: T.Vector3[] = new Array(segs)
+    for (let j = 0; j < segs; j++) {
+      const ss = sgnSin[j]
+      row[j] = v(cx + w * sgnCos[j] * absCos[j] ** e, cy + (ss >= 0 ? top : bot) * ss * absSin[j] ** e, z)
+    }
+    P[r] = row
+  }
   if (o.matrix) for (const row of P) for (const p of row) p.applyMatrix4(o.matrix)
   const base = l.surface ?? 'paint', last = ring.length - 2
   skin(batch, P, true, false, (i, j) => {
