@@ -22,7 +22,6 @@ import { MotorSparks } from './motorSparks'
 import { motorSparkAmount } from './motorDrive'
 import { decorateBuggyDistance } from './buggyDistanceShading'
 
-const up = new THREE.Vector3(0, 1, 0)
 /** Axle mounts: Unity `axelPos`/`AxelPos` mirrored per wheel, z flipped to our -Z forward. */
 const axleMounts = (x: number, y: number, z: number) =>
   [new THREE.Vector3(-x, y, -z), new THREE.Vector3(x, y, -z), new THREE.Vector3(-x, y, z), new THREE.Vector3(x, y, z)]
@@ -236,7 +235,7 @@ export class MiraBuggySkin implements BuggySkin {
     this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? this.lampNight * headlightScale().lamp * headlightBrightness.value : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
-    if ([buggyHeadlights.def.id, headlightsEnabled.def.id, headlightBrightness.def.id, headlightCones.def.id].includes(id)) this.updateHeadLamps()
+    if (id === buggyHeadlights.def.id || id === headlightsEnabled.def.id || id === headlightBrightness.def.id || id === headlightCones.def.id) this.updateHeadLamps()
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)
@@ -385,11 +384,12 @@ export class MiraBuggySkin implements BuggySkin {
     }
     const outlineRim = () => {
       // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
+      const pv = p.toVar()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let distSq: any = float(1e8)
       for (let i = 0; i < outlineSegs.length; i++) {
         const s = outlineSegs[i]
-        const ab = vec2(s.dx, s.dy), ap = p.sub(vec2(s.ax, s.ay))
+        const ab = vec2(s.dx, s.dy), ap = pv.sub(vec2(s.ax, s.ay))
         const t = clamp(dot(ap, ab).mul(s.invLenSq), 0, 1)
         const d = ap.sub(ab.mul(t))
         distSq = min(distSq, dot(d, d))
@@ -660,7 +660,8 @@ export class MiraBuggySkin implements BuggySkin {
     const span = scratch.span.copy(mount).sub(hub), length = span.length()
     if (length < 1e-6) { out.makeTranslation(hub.x, hub.y, hub.z); return }
     span.multiplyScalar(1 / length)
-    const thick = scratch.thick.copy(up).addScaledVector(span, -up.dot(span)).normalize().negate()
+    const sy = span.y
+    const thick = scratch.thick.set(span.x * sy, sy * sy - 1, span.z * sy).normalize()
     const chord = scratch.chord.crossVectors(span, thick)
     const stretch = Math.max(1, (length + STRUT_SPAN - this.strutRest) * INV_STRUT_SPAN)
     out.makeBasis(chord, span.multiplyScalar(stretch), thick).setPosition(hub)
@@ -796,10 +797,12 @@ export class MiraBuggySkin implements BuggySkin {
       this.lastHaloOn[index] = haloSize > 0
       if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
       const hr = c.r * lit, hg = c.g * lit, hb = c.b * lit
-      for (let tip = 0; tip < 2; tip++) {
-        const p = scratch.point.set(out * STATOR_FACE, 0, tip ? STATOR_TIP : -STATOR_TIP).applyMatrix4(wheel.matrix)
-        this.sparks.setHalo(index * 2 + tip, p.x, p.y, p.z, haloSize, hr, hg, hb)
-      }
+      const we = wheel.matrix.elements
+      const faceX = out * STATOR_FACE
+      const bx = we[0] * faceX + we[12], by = we[1] * faceX + we[13], bz = we[2] * faceX + we[14]
+      const tx = we[8] * STATOR_TIP, ty = we[9] * STATOR_TIP, tz = we[10] * STATOR_TIP
+      this.sparks.setHalo(index * 2, bx - tx, by - ty, bz - tz, haloSize, hr, hg, hb)
+      this.sparks.setHalo(index * 2 + 1, bx + tx, by + ty, bz + tz, haloSize, hr, hg, hb)
     }
     // Sparks: only at the motor's peak load (the caller's `sparks`), a few per second rising
     // to a spray, from a random tip.
@@ -909,9 +912,13 @@ export class MiraBuggySkin implements BuggySkin {
       mesh.visible = true
       const position = mesh.geometry.attributes.position as THREE.BufferAttribute
       const arr = position.array
-      for (let i = 0; i < position.count; i++) {
-        const o = i * 3
-        wingVertexMiraInto(base[o], base[o + 1], base[o + 2], clampedShape, steer, pitch, arr, o)
+      if (clampedShape >= 1 && steer === 0 && pitch === 0) {
+        (arr as Float32Array).set(base)
+      } else {
+        for (let i = 0; i < position.count; i++) {
+          const o = i * 3
+          wingVertexMiraInto(base[o], base[o + 1], base[o + 2], clampedShape, steer, pitch, arr, o)
+        }
       }
       position.needsUpdate = true
       mesh.geometry.computeVertexNormals()
