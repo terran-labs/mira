@@ -88,12 +88,21 @@ export class Motes {
     material.positionNode = displaced
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
     // Collapse motes above the liquid surface or at zero alpha to zero area in the vertex shader
-    // so they rasterize zero fragments.
-    const localLen = local.length()
-    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
-    const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
-    const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface)))
-    const moteAlphaVert = edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
+    // so they rasterize zero fragments, and skip twinkle sin() + plankton lamp loops on culled motes.
+    const localLenSq = local.dot(local)
+    const moteAlphaVert = Fn(() => {
+      const out = float(0).toVar()
+      If(localLenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(localLenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)), () => {
+        const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface))).toVar()
+        If(inLiquid.greaterThan(0.001), () => {
+          const localLen = localLenSq.sqrt()
+          const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
+          const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
+          out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)))
+        })
+      })
+      return out
+    })()
     const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0))
     material.scaleNode = vec2(size, size)
     const pUv = uv().sub(0.5)
@@ -108,7 +117,7 @@ export class Motes {
     // Pack per-instance colour and opacity into one vec4 varying so fragments only evaluate the radial disc.
     const moteCol = Fn(() => {
       const col = mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava).toVar()
-      If(this.plankton.greaterThan(0), () => {
+      If(this.plankton.greaterThan(0).and(moteAlphaVert.greaterThan(0.001)), () => {
         const flare = float(0).toVar()
         for (const source of sources) for (const lamp of source.lamps) {
           If(lamp.w.greaterThan(0.001), () => {

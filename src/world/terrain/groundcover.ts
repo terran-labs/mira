@@ -32,7 +32,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, step, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -1331,15 +1331,26 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   // at its own distance between half the treadmill's reach and its edge, so the edge of
   // the cover is a gradual thinning, not a ring.
   const pick = fract(param.x.mul(1.37))
-  // Half-space and wide-cone vertex cull: collapse grass tufts behind or far outside the camera
-  // frustum to zero size so the GPU discards >55% of the 360-degree treadmill without rasterizing.
+  // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
+  // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
   const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
-  const dist = viewOrigin.xyz.length()
   const drawnReach = reachScale.mul(reach)
   const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-  const inFront = step(viewOrigin.z, float(2.5))
-  const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
-  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
+  const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
+  const sizeDist = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    If(inView, () => {
+      const d2 = viewOrigin.xyz.dot(viewOrigin.xyz)
+      If(d2.lessThan(goneAt.mul(goneAt)), () => {
+        const d = d2.sqrt()
+        const sz = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, d)))
+        out.assign(vec2(sz, d))
+      })
+    })
+    return out
+  })()
+  const size = sizeDist.x
+  const dist = sizeDist.y
   const tipness = sway.min(1)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
@@ -1416,8 +1427,11 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const calm = float(1).sub(lying.mul(0.75))
       const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
       // Seated on the slope under it and sunk a little (terrain.vegBlend; nothing while it is off).
-      const seat = vec3(0, seatDropNode(turned.x, turned.z, groundAttr), 0)
-      out.addAssign(turned.add(lean).add(blown).add(shove).add(seat))
+      const seatY = float(0).toVar()
+      If(blendU.x.greaterThan(0.5), () => {
+        seatY.assign(seatDropNode(turned.x, turned.z, groundAttr))
+      })
+      out.addAssign(turned.add(lean).add(blown).add(shove).add(vec3(0, seatY, 0)))
     })
     return out
   })()
@@ -1425,11 +1439,20 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   material.positionNode = worldPos as any
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
-  // for the upper parts so tall stems catch some sky. Evaluate view-space transform per vertex.
-  // n is already unit-length and cameraViewMatrix is orthonormal: skip vertex transformDirection normalize().
-  const groundN = vec3(groundAttr.x, groundAttr.y, groundAttr.z)
-  const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
-  material.normalNode = normalize(varying(cameraViewMatrix.mul(vec4(n, 0)).xyz))
+  // for the upper parts so tall stems catch some sky. Evaluate view-space transform per vertex,
+  // guarded by size > 0.001 so culled tufts skip normalize + mat3*vec3 (pass groundAttr explicitly
+  // so node graph traversals still inspect aGround).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vNormal = varying(Fn(([gAttr]: [any]) => {
+    const out = vec3(0, 1, 0).toVar()
+    If(size.greaterThan(0.001), () => {
+      const groundN = vec3(gAttr.x, gAttr.y, gAttr.z)
+      const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
+      out.assign(cameraViewMatrix.mul(vec4(n, 0)).xyz)
+    })
+    return out
+  })(groundAttr))
+  material.normalNode = normalize(vNormal)
 
   // All colour inputs (baseColor, plantTint, soil, size, far, local.y) are per-vertex or
   // per-instance: they are worked out in the vertex stage, guarded by size > 0.001, and the
@@ -1510,11 +1533,30 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     })
     return out
   })())
-  // The pixel. With the preview off every weight is 0: the colour is vSoil's and the roughness 1.
-  const showMine = rootMixNode(vPack.x).mul(vPack.z)
-  const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
-  material.colorNode = mix(soilShaded, vMine.xyz, showMine).mul(clumpShadeNode(vPack.y, vPack.w))
-  material.roughnessNode = mix(vSoil.w, float(1), showMine)
+  // The pixel. With the preview off every weight is 0: skip rootMixNode pow(), clumpShade, and
+  // both mixes via a uniform branch so default grass pixels output vSoil directly.
+  const showMine = Fn(() => {
+    const out = float(0).toVar()
+    If(blendU.x.greaterThan(0.5).and(vPack.z.greaterThan(0.001)).and(vPack.x.greaterThan(0.001)), () => {
+      out.assign(rootMixNode(vPack.x).mul(vPack.z))
+    })
+    return out
+  })()
+  material.colorNode = Fn(() => {
+    const out = vSoil.xyz.toVar()
+    If(blendU.x.greaterThan(0.5), () => {
+      const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
+      out.assign(mix(soilShaded, vMine.xyz, showMine).mul(clumpShadeNode(vPack.y, vPack.w)))
+    })
+    return out
+  })()
+  material.roughnessNode = Fn(() => {
+    const out = float(1).toVar()
+    If(blendU.x.greaterThan(0.5), () => {
+      out.assign(mix(vSoil.w, float(1), showMine))
+    })
+    return out
+  })()
   usePlantLighting(material, vMine.w)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.

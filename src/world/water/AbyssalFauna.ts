@@ -143,6 +143,8 @@ export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
 
 /** Where a jelly's slow drift takes it round its home, metres. */
 const DRIFT_RING: readonly (readonly [number, number])[] = [[4, 0], [-4, 0], [0, 4], [0, -4]]
+const MANTA_RING_COS = Float64Array.from({ length: 10 }, (_, k) => Math.cos((k / 10) * Math.PI * 2))
+const MANTA_RING_SIN = Float64Array.from({ length: 10 }, (_, k) => Math.sin((k / 10) * Math.PI * 2))
 const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.(x, z) ?? water.liquidHeightAt?.(x, z) ?? -Infinity
 /** Metres of water over the bed at (x, z); 0 on land, over lava and on a frozen sea. */
 export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
@@ -168,17 +170,24 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
   const depth = waterDepthAt(water, cx, cz)
   if (swarm && depth >= JELLY_MIN_DEPTH) {
     const count = 3 + Math.floor(next() * 5), lead = hue(), level = next()
+    const minJellyDepth = JELLY_MIN_DEPTH - 1
     for (let i = 0; i < count; i++) {
       const a = next() * Math.PI * 2, r = Math.sqrt(next()) * cell * 0.2
       const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
       const scale = 0.35 + 0.65 * next() ** 2, u = next(), rank = next(), phase = next(), own = next() < 0.75 ? lead : hue()
-      // Deep enough here and a few metres round it, where it will drift.
-      let least = waterDepthAt(water, x, z)
-      for (const [ox, oz] of DRIFT_RING) least = Math.min(least, waterDepthAt(water, x + ox, z + oz))
-      if (least < JELLY_MIN_DEPTH - 1) continue
-      // Room for the bell under the surface and for most of its tentacles over the bed.
-      const top = still(water, x, z) - SURFACE_CLEAR - scale, floor = water.heightAt(x, z) + scale * 3 + 1
+      // Deep enough here and a few metres round it, where it will drift. Reuse centre still/bed reads and break early.
+      if (water.liquidKindAt?.(x, z) !== 'water') continue
+      const cStill = still(water, x, z), cBed = water.heightAt(x, z)
+      const cDepth = cStill - cBed
+      if (!Number.isFinite(cDepth) || cDepth < minJellyDepth) continue
+      const top = cStill - SURFACE_CLEAR - scale, floor = cBed + scale * 3 + 1
       if (floor > top) continue
+      let deepEnough = true
+      for (let d = 0; d < DRIFT_RING.length; d++) {
+        const ring = DRIFT_RING[d]
+        if (waterDepthAt(water, x + ring[0], z + ring[1]) < minJellyDepth) { deepEnough = false; break }
+      }
+      if (!deepEnough) continue
       // The swarm keeps one depth, each member within a few metres of it.
       const y = Math.max(floor, Math.min(top, floor + (top - floor) * level + (u - 0.5) * 6))
       jellies.push({ ...rest, x, z, y, scale, phase, rank, hue: own, sway: Math.min(1.2, (top - floor) * 0.5) })
@@ -189,16 +198,23 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
     const scale = 1.6 + 1.6 * next(), speed = 1.7 + 1.2 * next(), sign = next() < 0.5 ? -1 : 1
     const u = next(), phase = next(), rank = next(), own = hue()
     // The whole circuit must run over deep water: its shallowest point sets the height.
-    let least = depth, ceiling = Infinity, bed = -Infinity
+    // Reuse each ring point's still/bed samples and break early when any point fails depth or headroom.
+    const minMantaDepth = MANTA_MIN_DEPTH - 3
+    let ceiling = Infinity, bed = -Infinity, ok = depth >= minMantaDepth
     const ct = Math.cos(turn), st = Math.sin(turn)
-    for (let k = 0; k < 10; k++) {
-      const t = k / 10 * Math.PI * 2, ex = Math.cos(t) * a, ez = Math.sin(t) * b
+    for (let k = 0; ok && k < 10; k++) {
+      const ex = MANTA_RING_COS[k] * a, ez = MANTA_RING_SIN[k] * b
       const x = cx + ex * ct - ez * st, z = cz + ex * st + ez * ct
-      least = Math.min(least, waterDepthAt(water, x, z))
-      ceiling = Math.min(ceiling, still(water, x, z)); bed = Math.max(bed, water.heightAt(x, z))
+      if (water.liquidKindAt?.(x, z) !== 'water') { ok = false; break }
+      const sH = still(water, x, z), gH = water.heightAt(x, z)
+      const dH = sH - gH
+      if (!Number.isFinite(dH) || dH < minMantaDepth) { ok = false; break }
+      if (sH < ceiling) ceiling = sH
+      if (gH > bed) bed = gH
+      if ((ceiling - SURFACE_CLEAR - 1) - (bed + 3) < 1) { ok = false; break }
     }
     const top = ceiling - SURFACE_CLEAR - 1, floor = bed + 3
-    if (least >= MANTA_MIN_DEPTH - 3 && top - floor >= 1) {
+    if (ok && top - floor >= 1) {
       const heave = Math.min(1.5, (top - floor) * 0.4)
       mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
     }
