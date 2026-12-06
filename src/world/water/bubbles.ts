@@ -224,14 +224,22 @@ export class UnderwaterBubbles {
     this.ventCarry-=count
     this.ventPulse=(this.ventPulse+1)%4
     const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size
-    for(const site of this.terrain.thermalVentSites?.()??[]) {
+    const sites=this.terrain.thermalVentSites?.()
+    if(!sites||sites.length===0)return
+    const capacity=bubbleCapacity(graphicsLevel.value)
+    const offset=this.ventPulse===1 ? -1.5 : this.ventPulse===3 ? 1.8 : 0
+    for(let i=0;i<sites.length;i++) {
+      const site=sites[i]
       const x=nearestImage(site.x,eye.x,size),z=nearestImage(site.z,eye.z,size)
-      if((eye.x-x)**2+(eye.z-z)**2+(eye.y-site.y-site.height)**2>55**2) continue
-      const offset=this.ventPulse===1 ? -1.5 : this.ventPulse===3 ? 1.8 : 0
-      const angle=site.height*3
-      const px=x+Math.cos(angle)*offset,pz=z+Math.sin(angle)*offset
-      const y=offset ? this.terrain.heightAt(px,pz)+site.height*0.38 : site.y+site.height
-      this.field.emit(px,y,pz,count,0.45,this.terrain,bubbleCapacity(graphicsLevel.value),0,true)
+      const dx=eye.x-x,dz=eye.z-z,dy=eye.y-site.y-site.height
+      if(dx*dx+dz*dz+dy*dy>3025) continue
+      let px=x,pz=z,y=site.y+site.height
+      if(offset!==0){
+        const angle=site.height*3
+        px=x+Math.cos(angle)*offset;pz=z+Math.sin(angle)*offset
+        y=this.terrain.heightAt(px,pz)+site.height*0.38
+      }
+      this.field.emit(px,y,pz,count,0.45,this.terrain,capacity,0,true)
     }
   }
   private trailCarry=0

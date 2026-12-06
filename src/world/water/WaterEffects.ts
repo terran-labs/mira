@@ -145,8 +145,9 @@ export class WaterEffects implements System {
     const cachedSurf=this.vehicleWaterSurf
     cachedSurf.clear()
     const camPos=game.camera.position
+    let vehicles:readonly Vehicle[]|null=null
     if(sprayOrRipples){
-      const vehicles=this.collectVehicles(activeVehicles)
+      vehicles=this.collectVehicles(activeVehicles)
       const player=this.player
       for(let vi=0;vi<vehicles.length;vi++){
         const v=vehicles[vi]
@@ -180,16 +181,21 @@ export class WaterEffects implements System {
             lavaHitCount++
           }
         }
-        // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged
-        // with wake already faded to 0.
-        if((p.y>surface+18)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
+        // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged.
+        const deepSubmerged=p.y<surface-8&&!v.zorbed&&v.kind!=='hovercraft'&&v.kind!=='jet'
+        if((p.y>surface+18)||deepSubmerged||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
           const existingId=this.ids.get(v)
           if(p.y>surface+18&&!existingId)continue
+          let presence=0
+          if(deepSubmerged){
+            const prev=this.wake.get(v)??1
+            if(prev>0){presence=easeWake(prev,0,dt);this.wake.set(v,presence)}
+          }
           if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
           this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
           this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.mass
           let id=existingId;if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
-          ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
+          ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,presence,dt,this.shape,false)
           if(p.y<surface){
             this.wheelSplashes(v,x-p.x,z-p.z,p,velocity)
             if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface,p,velocity)
@@ -279,7 +285,7 @@ export class WaterEffects implements System {
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
     const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
-    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
+    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
     shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
     this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
     let splitView=false
@@ -307,7 +313,7 @@ export class WaterEffects implements System {
     else this.sinkInLava(dt,activeVehicles)
     if (thermalVents.value && (splitView || camPos.y < camWaterSurface)) this.bubbles.fissures(dt)
     this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
-    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
+    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,vehicles ?? activeVehicles)
     this.sortedFrame=this.game.frames
   }
   private sortedFrame=-1
@@ -347,7 +353,12 @@ export class WaterEffects implements System {
     out.length=0
     const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)*2.5,0,1)
     this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night,playerPos,playerVel)
-    for(const v of activeVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
+    const list=activeVehicles??(net?net.audibleVehicles():this.bots.vehicles)
+    if(Array.isArray(list)){
+      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)}
+    }else{
+      for(const v of list)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
+    }
     return out
   }
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
@@ -485,7 +496,12 @@ export class WaterEffects implements System {
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object,camX,camZ,size))this.sortVehicleAcross(this.player.object)
-    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)
+    const list=knownVehicles??(net?net.audibleVehicles():this.bots.vehicles)
+    if(Array.isArray(list)){
+      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)}
+    }else{
+      for(const v of list)if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)
+    }
     const sceneChildren=game.scene.children
     for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size))across.visit(o)}
     for(const [o,mode] of trackedAcrossWater()){
