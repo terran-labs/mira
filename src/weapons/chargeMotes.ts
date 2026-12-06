@@ -29,6 +29,8 @@ export class ChargeMotes {
   /** Turns the spiral has made: advanced by the charge, so it winds up as the charge builds. */
   private turn = 0
   private last = 0
+  private lastClearDeg = NaN
+  private cachedClearTan = 0
 
   constructor(game: Game, material: THREE.Material, private readonly seed = 23) {
     this.mesh = new THREE.InstancedMesh(this.geometry, material, COUNT)
@@ -69,7 +71,12 @@ export class ChargeMotes {
     const c = Math.max(0, Math.min(1, charge))
     // It winds up: a slow turn as the charge starts, the full rate when it is ready.
     this.turn = (this.turn + dt * thunderMoteTurns.value * (0.35 + 0.65 * c)) % 1
-    const clear = Math.tan(Math.max(5, Math.min(40, thunderMoteClear.value)) * Math.PI / 180)
+    const clearDeg = Math.max(5, Math.min(40, thunderMoteClear.value))
+    if (clearDeg !== this.lastClearDeg) {
+      this.lastClearDeg = clearDeg
+      this.cachedClearTan = Math.tan(clearDeg * Math.PI / 180)
+    }
+    const clear = this.cachedClearTan
     const size = thunderMoteSize.value / 100 / 0.08
     const arr = this.mesh.instanceMatrix.array as Float32Array
     const invCount = 1 / Math.max(1, count)
@@ -89,10 +96,8 @@ export class ChargeMotes {
       const fade = Math.min(1, along * 5, (1 - along) * 5)
       const sc = active && i < count ? sizeScale * fade : 0
       const o = i * 16
-      arr[o] = sc; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0
-      arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0
-      arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = sc; arr[o + 11] = 0
-      arr[o + 12] = Math.cos(angle) * radius; arr[o + 13] = Math.sin(angle) * radius; arr[o + 14] = -ahead; arr[o + 15] = 1
+      arr[o] = sc; arr[o + 5] = sc; arr[o + 10] = sc
+      arr[o + 12] = Math.cos(angle) * radius; arr[o + 13] = Math.sin(angle) * radius; arr[o + 14] = -ahead
     }
     this.mesh.instanceMatrix.clearUpdateRanges()
     this.mesh.instanceMatrix.addUpdateRange(0, this.mesh.count * 16)
