@@ -29,6 +29,8 @@ export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * Math.min(1, Math.max(0, t))
 }
 
+const wrapDeg = (r: number) => ((r * DEG) % 360 + 360) % 360
+
 /**
  * Unity `transform.eulerAngles` (degrees, each in 0..360) from our rotation. Mirroring Z turns
  * our quaternion (x, y, z, w) into Unity's (-x, -y, z, w); Unity composes Y then X then Z,
@@ -37,8 +39,7 @@ export function lerp(a: number, b: number, t: number): number {
 export function unityEulerAngles(q: THREE.Quaternion, out = new THREE.Vector3()): THREE.Vector3 {
   tmpQ.set(-q.x, -q.y, q.z, q.w)
   tmpE.setFromQuaternion(tmpQ, 'YXZ')
-  const wrap = (r: number) => ((r * DEG) % 360 + 360) % 360
-  return out.set(wrap(tmpE.x), wrap(tmpE.y), wrap(tmpE.z))
+  return out.set(wrapDeg(tmpE.x), wrapDeg(tmpE.y), wrapDeg(tmpE.z))
 }
 
 /** Unity's `eulerAngles.n > 180 ? n - 360 : n`. */
@@ -193,7 +194,7 @@ export class UnityBody {
   }
 
   addForce(f: THREE.Vector3): void {
-    this.accF.add(f)
+    this.accF.x += f.x; this.accF.y += f.y; this.accF.z += f.z
   }
 
   addForceAtPosition(f: THREE.Vector3, p: THREE.Vector3): void {
@@ -222,7 +223,7 @@ export class UnityBody {
 
   /** AddTorque, world frame, ForceMode.Force. */
   addTorque(t: THREE.Vector3): void {
-    this.accT.add(t)
+    this.accT.x += t.x; this.accT.y += t.y; this.accT.z += t.z
   }
 
   /** AddTorque, world frame, ForceMode.Acceleration: angular acceleration, inertia ignored. */
@@ -282,14 +283,16 @@ export class UnityBody {
     f.x = this.accF.x * kv + m * g.x * (kv - 1)
     f.y = this.accF.y * kv + m * g.y * (kv - 1)
     f.z = this.accF.z * kv + m * g.z * (kv - 1)
-    b.addForce(f, true)
+    if (f.x !== 0 || f.y !== 0 || f.z !== 0) b.addForce(f, true)
     // A zero cap means no rotation at all this step (Mira parks with maxAngularVelocity 0).
     const tk = cap === 0 ? 0 : kw
-    const t = this.flushT
-    t.x = this.accT.x * tk
-    t.y = this.accT.y * tk
-    t.z = this.accT.z * tk
-    b.addTorque(t, true)
+    if (tk !== 0 && (this.accT.x !== 0 || this.accT.y !== 0 || this.accT.z !== 0)) {
+      const t = this.flushT
+      t.x = this.accT.x * tk
+      t.y = this.accT.y * tk
+      t.z = this.accT.z * tk
+      b.addTorque(t, true)
+    }
     this.accF.set(0, 0, 0)
     this.accT.set(0, 0, 0)
     this.accDV.set(0, 0, 0)
