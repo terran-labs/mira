@@ -230,6 +230,8 @@ export class Materialize implements System {
   private serial=0
   private lastWall=now()
   private lastPadGlow=-1
+  private lastTrackDt=-1
+  private lastTrackAlpha=0
   /** Pooled arrival looks for the current graphics level. */
   private looks:ArrivalLook[]=[]
   private buggyStatorGeometry?:T.BufferGeometry
@@ -524,7 +526,10 @@ export class Materialize implements System {
     if(hold.holds){hold.motion.set(0,0,0);hold.last.copy(centre);return}
     if(dt>1e-4&&Number.isFinite(hold.last.x)){
       velocity.subVectors(centre,hold.last).divideScalar(dt)
-      if(velocity.length()<MOTION_LIMIT)hold.motion.lerp(velocity,1-Math.exp(-dt/MOTION_EASE))
+      if(velocity.lengthSq()<MOTION_LIMIT*MOTION_LIMIT){
+        if(dt!==this.lastTrackDt){this.lastTrackDt=dt;this.lastTrackAlpha=1-Math.exp(-dt/MOTION_EASE)}
+        hold.motion.lerp(velocity,this.lastTrackAlpha)
+      }
     }
     hold.last.copy(centre)
   }
@@ -572,20 +577,23 @@ export class Materialize implements System {
     const size=Number(materializeCloudSize.value),angle=this.noise()*Math.PI*2
     const motion=this.calm?.3:1
     const life=burst?BURST_LIFE*(.7+this.noise()*.6):CLOUD_LIFE*(.8+this.noise()*.4)
-    const speed=inherited.length()
-    if(burst&&speed>Number(materializeMovingSpeed.value)){
-      // A moving arrival lets go as a small firework: a shell thrown out every way round the
-      // vehicle, travelling on with it as it spreads and thins.
-      const u=this.noise()*2-1,s=Math.sqrt(1-u*u),radius=.6*size*Math.sqrt(this.noise())
-      const dx=Math.cos(angle)*s,dz=Math.sin(angle)*s
-      at.set(centre.x+dx*radius,centre.y+u*radius,centre.z+dz*radius)
-      const out=(4+this.noise()*4)*motion*Number(materializeFirework.value)
-      velocity.set(dx*out,u*out+.6*motion,dz*out)
-    }else if(burst){
-      const radius=1.4*size*Math.sqrt(this.noise())
-      at.set(centre.x+Math.cos(angle)*radius,centre.y+(this.noise()-.45)*1.3*size,centre.z+Math.sin(angle)*radius)
-      const out=(2.5+this.noise()*3)*motion
-      velocity.set(Math.cos(angle)*out,(1.2+this.noise()*1.8)*motion,Math.sin(angle)*out)
+    if(burst){
+      const moveSpeed=Number(materializeMovingSpeed.value)
+      if(moveSpeed<0||inherited.lengthSq()>moveSpeed*moveSpeed){
+        // A moving arrival lets go as a small firework: a shell thrown out every way round the
+        // vehicle, travelling on with it as it spreads and thins.
+        const u=this.noise()*2-1,s=Math.sqrt(1-u*u),radius=.6*size*Math.sqrt(this.noise())
+        const dx=Math.cos(angle)*s,dz=Math.sin(angle)*s
+        at.set(centre.x+dx*radius,centre.y+u*radius,centre.z+dz*radius)
+        const out=(4+this.noise()*4)*motion*Number(materializeFirework.value)
+        velocity.set(dx*out,u*out+.6*motion,dz*out)
+      }else{
+        const radius=1.4*size*Math.sqrt(this.noise())
+        const cx=Math.cos(angle),cz=Math.sin(angle)
+        at.set(centre.x+cx*radius,centre.y+(this.noise()-.45)*1.3*size,centre.z+cz*radius)
+        const out=(2.5+this.noise()*3)*motion
+        velocity.set(cx*out,(1.2+this.noise()*1.8)*motion,cz*out)
+      }
     }else{
       // Born on a wide shell and drawn in, swirling, to the centre: the cloud gathers.
       const lift=(this.noise()-.5)*1.2,radius=(2.2+this.noise()*.8)*size

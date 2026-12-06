@@ -21,15 +21,18 @@ let lanes: ReturnType<typeof orbitalPaths> | undefined
 function layout() {
   return lanes ??= orbitalPaths(PLANETS.map(planet => ({ ...(planet.body ?? { size: 1, heat: 0.5 }), id: planet.id })), true)
 }
+const planetIndexByRef = new Map(PLANETS.map((planet, index) => [planet, index]))
 /** Last camera coordinates, used when the lobby camera lifts off the surface. */
 export const surfaceObserver = { longitude: 0, latitude: 0 }
 export function currentDeclination(now = dayNow()): number {
-  const orbit = layout()[PLANETS.indexOf(currentPlanet())]
+  const index = planetIndexByRef.get(currentPlanet())
+  const orbit = index !== undefined ? layout()[index] : undefined
   return orbit ? solarDeclination(orbit.positionAt(now)) : 0
 }
 
 let cachedOrbitsRange: { inner: number; outer: number } | undefined
 const orbitDayLengthCache = new Map<string, number>()
+const planetOrbitCache = new Map<string, number>()
 
 /** The innermost and outermost orbits round the sun, in lobby units. */
 export function systemOrbits(): { inner: number; outer: number } {
@@ -57,9 +60,12 @@ export function dayLengthForOrbit(orbit: number, range = systemOrbits()): number
 
 /** A recipe's distance from the sun in lobby units: a moon's is its planet's. The middle for an unknown id. */
 export function planetOrbit(id: string): number {
+  const cached = planetOrbitCache.get(id)
+  if (cached !== undefined) return cached
   const index = PLANETS.findIndex(planet => planet.id === id), places = layout()
-  if (index < 0 || !places[index]) { const { inner, outer } = systemOrbits(); return (inner + outer) / 2 }
-  return places[index].orbit
+  const value = index < 0 || !places[index] ? (() => { const { inner, outer } = systemOrbits(); return (inner + outer) / 2 })() : places[index].orbit
+  planetOrbitCache.set(id, value)
+  return value
 }
 /** Model periods for fictional planets, in Earth hours. Equatorial speed scales with
  * sqrt(bulk density); circumference scales with radius. The reference rocky body takes
@@ -138,11 +144,17 @@ export function currentHour(now: number = dayNow()): number {
  * landing a frame before its partner, the clock's first sync) it glides the short way round
  * in about half a second rather than snapping the sky.
  */
+let lastFollowDt = -1, lastFollowSec = -1, lastFollowK = 0
+
 export function followHour(shown: number | undefined, target: number, dt: number, seconds = 0.35): number {
   if (shown === undefined || !Number.isFinite(shown)) return wrapHour(target)
   const diff = ((((target - shown) % 24) + 36) % 24) - 12
   if (Math.abs(diff) < 0.05 || !(dt > 0)) return wrapHour(target)
-  return wrapHour(shown + diff * (1 - Math.exp(-dt / seconds)))
+  if (dt !== lastFollowDt || seconds !== lastFollowSec) {
+    lastFollowDt = dt; lastFollowSec = seconds
+    lastFollowK = 1 - Math.exp(-dt / seconds)
+  }
+  return wrapHour(shown + diff * lastFollowK)
 }
 
 /**
