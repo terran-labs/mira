@@ -88,7 +88,18 @@ type N = any
  * metres. Wraps setupOutput, after the fog, so the water's own colour is fogged as before.
  */
 export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N): void {
-  const on = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => refractionOn(renderer as never) ? 1 : 0)
+  let lastRenderId = -1
+  let lastRenderer: unknown = null
+  let cachedOn = 0
+  const on = uniform(0).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: unknown; renderId?: number }) => {
+    const rid = frame?.renderId
+    const renderer = frame?.renderer
+    if (rid !== undefined && rid === lastRenderId && renderer === lastRenderer) return cachedOn
+    lastRenderId = rid ?? -1
+    lastRenderer = renderer
+    cachedOn = refractionOn(renderer as never) ? 1 : 0
+    return cachedOn
+  })
   const aboveScale = uniform(waterRefraction.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => waterRefraction.value * REFRACT_SCALE)
   const underScale = uniform(-waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => -waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE)
   const colour = new GatedViewportTexture(); colour.gate = refractGate

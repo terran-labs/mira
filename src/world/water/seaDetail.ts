@@ -130,6 +130,13 @@ let cachedSeedOz = 0
 let cachedGustSeedA = 0
 let cachedGustSeedB = 0
 const cachedChopSeedTau = new Float64Array(CHOP.length)
+let cachedWindStrIn = Number.NaN
+let cachedWindPowOut = 0
+let cachedBaseHeading = Number.NaN
+let cachedWindCos = 1
+let cachedWindSin = 0
+let cachedDriftDelta = Number.NaN
+const cachedChopWeights = new Float64Array(CHOP.length).fill(1)
 
 function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: number): MutableSeaDetailSnapshot {
   const seed = worldSeed.value | 0
@@ -145,24 +152,38 @@ function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: num
   const liveHeading = prevailingWindHeading(tw) + waterWaveTurn.value
   const driftDelta = liveHeading - baseHeading
   const windStrength = prevailingWindStrength()
-  const chopStrength = waterChop.value * (0.06 + 1.44 * Math.pow(windStrength, 0.85))
+  if (windStrength !== cachedWindStrIn) {
+    cachedWindStrIn = windStrength
+    cachedWindPowOut = Math.pow(windStrength, 0.85)
+  }
+  if (baseHeading !== cachedBaseHeading) {
+    cachedBaseHeading = baseHeading
+    cachedWindCos = Math.cos(baseHeading)
+    cachedWindSin = Math.sin(baseHeading)
+  }
+  if (driftDelta !== cachedDriftDelta) {
+    cachedDriftDelta = driftDelta
+    for (let i = 0; i < CHOP.length; i++) {
+      cachedChopWeights[i] = 0.6 + 0.4 * (0.5 + 0.5 * Math.cos(CHOP[i][1] - driftDelta))
+    }
+  }
+  const chopStrength = waterChop.value * (0.06 + 1.44 * cachedWindPowOut)
   const patchDepth = waterGusts.value * Math.min(1, prevailingWindGustiness() * 1.35)
   const noiseT = sharedNoiseTime(t, NOISE_HALF_PERIOD)
 
   const phases = out.phases
   const weights = out.weights
   for (let i = 0; i < CHOP.length; i++) {
-    const offset = CHOP[i][1]
     phases[i] = modTau(cachedChopSeedTau[i] - CHOP_OMEGA[i] * t)
-    weights[i] = 0.6 + 0.4 * (0.5 + 0.5 * Math.cos(offset - driftDelta))
+    weights[i] = cachedChopWeights[i]
   }
 
   out.seed = seed
   out.baseHeading = baseHeading
   out.liveHeading = liveHeading
   out.driftDelta = driftDelta
-  out.windCos = Math.cos(baseHeading)
-  out.windSin = Math.sin(baseHeading)
+  out.windCos = cachedWindCos
+  out.windSin = cachedWindSin
   out.windStrength = windStrength
   out.chopStrength = chopStrength
   out.patchDepth = patchDepth
