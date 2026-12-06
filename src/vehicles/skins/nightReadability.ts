@@ -33,7 +33,7 @@ const nightFillFn = Fn(([paint, night]: [Node<'vec3'>, Node<'float'>]) => {
  const out=vec3(0).toVar()
  // Uniform guard skips normalView/viewDir dot and rim shading across every vehicle pixel in daylight.
  If(night.greaterThan(.001),()=>{
-  const edge=float(1).sub(dot(normalView,positionViewDirection).abs())
+  const edge=float(1).sub(dot(normalView,positionViewDirection).abs()).toVar()
   const rim=edge.mul(edge)
   out.assign(paint.mul(.025).add(vec3(.009,.012,.018).mul(rim)).mul(night))
  })

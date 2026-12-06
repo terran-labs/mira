@@ -84,7 +84,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const out = float(0).toVar()
       const lf = latticeFade.toVar()
       If(lf.greaterThan(0.001), () => {
-        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+        const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
         const p = positionLocal.mul(invCell).toVar()
         const edge = float(0).toVar()
         If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -125,11 +125,11 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
     If(clock.lessThan(activeUntil), () => {
       for (let i = 0; i < ABSORB_SLOTS; i++) {
         const strength: N = strengthNodes.element(i)
-        const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w)
+        const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w).toVar()
         If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
-          const reach: N = length(positionLocal.sub(impact.xyz))
-          const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH)
-          const df: N = reach.mul(1 / FLASH_REACH)
+          const reach: N = length(positionLocal.sub(impact.xyz)).toVar()
+          const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH).toVar()
+          const df: N = reach.mul(1 / FLASH_REACH).toVar()
           const ringArg: N = dr.mul(dr).add(age.mul(1 / RING_FADE)).toVar()
           const flashArg: N = df.mul(df).add(age.mul(1 / FLASH_FADE)).toVar()
           // exp(-12) < 6.2e-6: skip exp() outside the narrow ring and after the 0.14 s flash decays.

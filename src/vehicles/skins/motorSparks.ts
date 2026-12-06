@@ -11,15 +11,15 @@ let materialUsers = 0
 
 function makeMaterial(): T.SpriteNodeMaterial {
   const clock=uniform(0).onObjectUpdate(({object})=>object ? clocks.get(object)?.value ?? 0 : 0)
-  const info=attribute('sparkInfo','vec4'),halo=info.w,spark=float(1).sub(halo)
-  const age=clock.sub(info.x).max(0),unit=age.div(info.y).clamp(0,1)
-  const alive=halo.max(clock.sub(info.x).greaterThanEqual(0).and(age.lessThan(info.y)).select(1,0))
+  const info=attribute('sparkInfo','vec4'),halo=info.w,spark=float(1).sub(halo).toVar()
+  const age=clock.sub(info.x).max(0).toVar(),unit=age.div(info.y).clamp(0,1).toVar()
+  const alive=halo.max(clock.sub(info.x).greaterThanEqual(0).and(age.lessThan(info.y)).select(1,0)).toVar()
   const m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending})
   m.fog=false
   // Halos stay put; sparks fly out along their launch velocity and fall in the vehicle frame.
   m.positionNode=attribute('sparkOrigin','vec3').add(attribute('sparkVelocity','vec3').mul(age).add(vec3(0,-GRAVITY*.5,0).mul(age.mul(age))).mul(spark))
   // Degenerate expired spark slots to 0x0 at the vertex stage so they rasterize zero fragments.
-  const size=info.z.mul(float(1).sub(unit.mul(.6).mul(spark))).mul(alive)
+  const size=info.z.mul(float(1).sub(unit.mul(.6).mul(spark))).mul(alive).toVar()
   m.scaleNode=vec2(size,size)
   // Per-particle tint * exposure, fade alpha, and kind are uniform across the quad: hoist to varyings.
   const vSparkCol=attribute('sparkTint','vec3').mul(hotExposureNode()).toVarying('vSparkCol')
@@ -29,16 +29,16 @@ function makeMaterial(): T.SpriteNodeMaterial {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const opacity=Fn(([meta]:[any])=>{
     const out=float(0).toVar()
-    const p=uv().mul(2).sub(1)
-    const r2=p.dot(p)
+    const p=uv().mul(2).sub(1).toVar()
+    const r2=p.dot(p).toVar()
     const alpha=meta.x
     If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)),()=>{
-      const r=r2.sqrt()
+      const r=r2.sqrt().toVar()
       If(meta.y.greaterThan(.5),()=>{
-        const hr=float(1).sub(r)
+        const hr=float(1).sub(r).toVar()
         out.assign(hr.mul(hr).mul(hr.sqrt()).mul(alpha))
       }).Else(()=>{
-        const sf=float(1).sub(smoothstep(.2,1,r))
+        const sf=float(1).sub(smoothstep(.2,1,r)).toVar()
         out.assign(sf.mul(sf).mul(alpha))
       })
     })
