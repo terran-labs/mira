@@ -47,6 +47,7 @@ import { refractThrough, refractionOn } from './refraction'
 import { useWaterLighting } from './headlightGlint'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { LAND_SHADE_SEA, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
@@ -961,9 +962,15 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = underside.rgb
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
+  // The land's shadow on the water (weather/terrainShade.ts, issue 357): one lookup, skipped while it is off.
+  const landLit = Fn(() => {
+    const out = float(1).toVar()
+    If(landShadowNow.greaterThan(0.001).and(faceDirection.greaterThan(0)), () => { out.assign(landSunlight(p)) })
+    return out
+  })()
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    If(faceDirection.greaterThan(0), () => { out.assign(above) })
+    If(faceDirection.greaterThan(0), () => { out.assign(above.mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1))) })
     return out
   })()
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
@@ -997,7 +1004,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const foamMask = float(1).sub(foam.mul(0.85)).max(0)
         const depthMask = mode === 'sea' ? shoreClear : riverFade
         const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
-        out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
+        out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(landLit.mul(landLit)))
       })
     })
     return out

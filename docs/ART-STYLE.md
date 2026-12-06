@@ -105,11 +105,23 @@ In the confluence preview, most dark nights pass without an aurora. Short substo
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; beta preview `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the preview on (`src/fx/post/volumetricFog.ts`):
 
 - Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.
-- It adds almost no fog of its own. An open sunlit view looks as it did: the sky keeps its colour and far ridges their contrast. A milky veil over the frame is a fault (builder's review of the first frames, 5 December 2026).
 - The land shades the air as well as what stands on it. Terrain does not cast into the sun's shadow maps, so the land's shadow comes from the terrain itself (`src/world/weather/terrainShade.ts`); monoliths, arches and vehicles come from the shadow maps.
 - The shafts are deepest where the haze is: valley mist at dawn takes a ridge's shadow strongly, thin high air barely. The pass's own thin mist is densest at the sea and thins with height.
 - The effect is strongest looking toward a low sun and faint with the sun behind the camera.
 - No pattern from the renderer shows in it: no bands, checkers or grain.
+
+**Sun shafts are bold, and a volcano's shadow crosses the world (owner direction, 5 December 2026, `#357`; beta previews `post.volumetricFogLook` and `light.landShadow`).** The owner found the first fog too subtle. The direction is bold, unmistakable sun rays, not barely visible haze, and, in the owner's words, "the shadow of the volcano cast across the rest of the landscape to the horizon at low sun angles". With the previews on:
+
+- Sunlit air glows as well as shadowed air going dark. The glow is strongly forward: the beams gather round the sun, and a view away from the sun keeps its sky and its far ridges. The beams are bright without the mist being thick: a milky veil over an open sunlit view is still a fault.
+- A beam is seen against a shadow. A sight line that crosses shadow keeps the whole glow of its sunlit stretches; one through open sunlit air keeps a small share of it. The light beside a ridge's, a monument's or a monolith's shadow stands out, and an open sky is not veiled.
+- A peak's shadow shows as a dark ray across the bright sky round a low sun, whatever the haze: a sight line whose air lies in shadow beyond sunlit air is darkened toward the sun. The shade the camera itself stands in does not dull its whole view, and the ray is fainter over land and sea than across the sky, where the land's own shadow already darkens the ground.
+- The scene's own valley mist and fog banks glow in the sun with the pass's mist, so the thickest mist carries the brightest beams. That glow is not scaled by the glow slider: a fog bank at dawn must not go white (builder's review of frames, 5 December 2026).
+- A monument's or a monolith's shaft is found by steps gathered near the camera (`post.volumetricFogNear`), where such a shadow is a few metres wide.
+- The land casts its shadow on surfaces as well as into the air (`src/world/weather/terrainShade.ts`): a volcano or a ridge shades the ground, the sea and whatever stands on them, out to where the planet curves away. The shadow lengthens as the sun lowers and fades out as it sets. In it the sea loses its sun glitter and keeps the sky's reflection.
+- The shadow takes a share of the sky's light as well as the sun's (`light.landShadowSky`). Under a low sun most of a world's light is the sky's, and the mountain hides the bright sky round the sun too: with the sun's share alone a volcano's shadow at sunset did not show (builder's frames, Volcanic, 5 December 2026).
+- A land shadow's edge is a soft curve, never the steps of the cells it is computed on, and the sunward side of a crest stays lit to the crest.
+- A shadow inside a shadow is not darker: a surface takes the lesser of the land's shadow and the shadow maps', never their product. A land shadow is never black (at most 0.97 of the sun), and lit ground never shades itself.
+- Three looks are built for the owner to choose from, switched without a rebuild (`src/world/weather/shaftLooks.ts`): 1 crisp alpine rays, 2 golden hour beams, 3 volcano and monument shafts. Each is a set of scales on the same sliders.
 - A vehicle, a tree, a monolith's edge and the horizon keep a crisp edge against it: no halo and no blocks along a silhouette.
 - By night the moon lights it faintly. A world with no air has none.
 - With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.

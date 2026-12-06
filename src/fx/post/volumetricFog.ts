@@ -1,13 +1,29 @@
 /**
- * Volumetric fog (issue 328): the air between the camera and what it sees, lit by the sun where
- * the sun reaches it and dark where a ridge, an arch or a monolith stands in the way, so their
- * shadows show as shafts through the haze and the gaps between them carry light.
+ * Volumetric fog (issues 328 and 357): the air between the camera and what it sees, lit by the
+ * sun where the sun reaches it and dark where a ridge, a volcano, an arch or a monolith stands
+ * in the way, so the light between their shadows shows as beams through the haze.
  *
- * The scene already has its haze and its fog banks (weather/fog.ts), and the sky its glow, all
- * drawn as if nothing shaded the air. So this pass adds almost no fog of its own. Its main work
- * is to find how much of that haze along each sight line lies in shadow and to take the sun's
- * light back out of it: dense valley mist at dawn takes a ridge's shadow strongly, thin high
- * air barely. On top it adds a thin mist of its own, which glows where the sun is on it.
+ * Two things draw a beam. Sunlit air glows: the pass's own mist, and the scene's haze and fog
+ * banks (weather/fog.ts) where they are thick, scatter the sun toward the eye by the
+ * Henyey-Greenstein phase, strongly forward, so the beams gather round the sun and a view away
+ * from it stays clear. And shadowed air is dark: the scene's haze and the sky's glow were drawn
+ * as if nothing shaded the air, so the pass takes the sun's light back out of the haze that
+ * lies in shadow. The glow is many times what the pass's thin mist would scatter by itself
+ * (post.volumetricFogShafts), while its opacity stays the thin mist's: bright beams, and what
+ * is behind them is not washed out.
+ *
+ * A beam is seen against a shadow. So a sight line that crosses shadow keeps the whole glow of
+ * its sunlit stretches, and one through open sunlit air keeps only a look's `open` share of it:
+ * the light beside a ridge's, a monolith's or an arch's shadow stands out as a beam, and an
+ * open sky is not veiled. And a sight line much of whose far air lies in shadow is darkened
+ * toward the sun by a look's `rays` share, whatever the haze there: the shadow of a peak shows
+ * as a dark ray across the bright sky round a low sun, as it does in thin clear air.
+ *
+ * The steps gather toward the camera (post.volumetricFogNear), where a monolith's or an arch's
+ * shadow is a few metres wide; far steps are long, where a ridge's shadow is too.
+ *
+ * post.volumetricFogLook chooses one of three looks (weather/shaftLooks.ts): sets of scales on
+ * the sliders, every one a uniform.
  *
  * One sub-resolution pass marches each sight line in a few steps. Every step asks whether the
  * sun reaches it, of two sources: the sun shadow cascades (Environment's QualitySunShadow) for
@@ -28,7 +44,7 @@
  */
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, max, min, renderGroup, rtt, screenCoordinate,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, max, min, pow, renderGroup, rtt, screenCoordinate,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
@@ -36,10 +52,11 @@ import { seaLevel } from '../../world/seaLevel'
 import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
 import { VALLEY_TOP_SOFTNESS } from '../../world/weather/fogMap'
+import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
 import {
   postVolumetricFog, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity,
-  postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShade, postVolumetricFogShafts,
+  postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogNear, postVolumetricFogShade, postVolumetricFogShafts,
 } from './params'
 
 type N = any // TSL node
@@ -48,10 +65,41 @@ type N = any // TSL node
 export const FOG_CASCADE_SLOTS = 4
 /** Share of the sea-level density that remains at any height, so high ground still shows shafts. */
 export const FOG_ALTITUDE_FLOOR = 0.2
-/** The phase toward the sun is capped here: looking into the sun must not flood the frame. */
-export const FOG_PHASE_CAP = 0.6
-/** Shadowed air darkens a sight line by at most this share, and off to the side of the sun by at least this share of its depth toward it. */
-export const FOG_SHADE_MOST = 0.7, FOG_SHADE_FLOOR = 0.3
+/** The phase toward the sun is capped at a look's phaseCap, never above this: looking into the sun must not flood the frame. */
+export const FOG_PHASE_CAP = 1.2
+/** Shadowed air darkens a sight line by at most a look's troughMost, never above this, and off to the side of the sun by at least the floor's share of its depth toward it. */
+export const FOG_SHADE_MOST = 0.9, FOG_SHADE_FLOOR = 0.3
+/**
+ * Share of the scene's own haze and fog banks that glows in the sun on top of how the scene drew
+ * them: thick valley mist carries the brightest beams. It is not multiplied by the glow slider,
+ * which is for the pass's thin mist: a fog bank at dawn must not go white.
+ */
+export const FOG_HAZE_GLOW = 0.5
+/** Share of a sight line's glowing air that must lie in shadow for its sunlit stretches to glow in full. */
+export const FOG_BEAM_KNEE = 0.3
+/** Shares of a sight line's far air in shadow between which a dark ray goes from nothing to its full depth. */
+export const FOG_RAY_FROM = 0.12, FOG_RAY_TO = 0.7
+/**
+ * A dark ray is a shadow seen from outside it, across sunlit air. Shade counts in full once the
+ * sight line has crossed this share of the reach in sunlight, and at FOG_RAY_INSIDE of that
+ * before: the shade the camera itself stands in does not dull its whole view.
+ */
+export const FOG_RAY_LIT_FIRST = 0.05, FOG_RAY_INSIDE = 0.4
+/** A dark ray's depth over land and sea, as a share of its depth across the sky: the land's shadow already darkens the ground. */
+export const FOG_RAY_ON_SURFACE = 0.2
+/** The land's shadow top is softened by this share of a step's length, so a long far step does not flip between sun and shade from one pixel to the next. */
+export const FOG_SHADE_STEP_SOFT = 0.3
+/**
+ * Share of its sunlit glow a sight line keeps, for the share of its glowing air that lies in
+ * shadow: `open` with none, rising to all of it by FOG_BEAM_KNEE.
+ */
+export function beamShare(shadowed: number, open: number): number {
+  const o = Number.isFinite(open) ? Math.min(1, Math.max(0, open)) : 1
+  const t = Math.min(1, Math.max(0, (Number.isFinite(shadowed) ? shadowed : 0) / FOG_BEAM_KNEE))
+  return o + (1 - o) * t * t * (3 - 2 * t)
+}
+/** The glow one sight line may add, in scene radiance: a slider at its top must not white the frame out. */
+export const FOG_GLOW_MOST = 24
 /** Metres over which the air goes from the land's shadow to sunlight at the shadow's top: a soft shaft edge. */
 export const TERRAIN_SHADE_SOFT = 5
 /** How fast a low resolution sample loses weight as its distance departs from the pixel's (per unit of relative difference). */
@@ -76,6 +124,15 @@ export function henyeyGreenstein(cosine: number, g: number): number {
   const c = Number.isFinite(cosine) ? Math.max(-1, Math.min(1, cosine)) : 0
   const base = Math.max(1 + k * k - 2 * k * c, 1e-4)
   return (1 - k * k) / (4 * Math.PI * base * Math.sqrt(base))
+}
+
+/**
+ * Where the march's step boundaries stand, as shares of the sight line: `steps + 1` values from
+ * 0 to 1, never decreasing. `near` 1 spaces them evenly; above 1 they gather toward the camera.
+ */
+export function marchShare(index: number, steps: number, near: number): number {
+  const n = Math.max(1, steps), k = Number.isFinite(near) ? Math.min(3, Math.max(1, near)) : 1
+  return Math.min(1, Math.max(0, index / n)) ** k
 }
 
 /** The fog's extinction per metre at a height above the sea: densest at the sea, thinning to the floor share. */
@@ -204,13 +261,23 @@ export function volumetricFog(
   const biases = slots.map(slot => synced(0, () => slot.bias))
 
   const air = () => Math.min(1.5, Math.max(0, atmosphereValue()))
-  const density = live(() => postVolumetricFogDensity.value * postVolumetricFog.value * air())
+  // A look scales the sliders (weather/shaftLooks.ts): all uniforms, so a change of look builds nothing.
+  const density = live(() => postVolumetricFogDensity.value * postVolumetricFog.value * air() * shaftLook().mist)
   const invFalloff = live(() => 1 / Math.max(1, postVolumetricFogHeight.value))
   const reach = live(() => Math.max(20, postVolumetricFogDistance.value))
-  const shafts = live(() => postVolumetricFogShafts.value)
+  const shafts = live(() => Math.max(0, postVolumetricFogShafts.value * shaftLook().glow))
   const shadeDepth = live(() => postVolumetricFogShade.value)
-  const fill = live(() => postVolumetricFogAmbient.value)
-  const g = live(() => Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value)))
+  const trough = live(() => Math.max(0, shaftLook().trough))
+  const troughMost = live(() => Math.min(FOG_SHADE_MOST, Math.max(0, shaftLook().troughMost)))
+  const rays = live(() => Math.min(1, Math.max(0, shaftLook().rays)))
+  const open = live(() => Math.min(1, Math.max(0, shaftLook().open)))
+  const phaseCap = live(() => Math.min(FOG_PHASE_CAP, Math.max(0.05, shaftLook().phaseCap)))
+  const fill = live(() => postVolumetricFogAmbient.value * shaftLook().fill)
+  const g = live(() => Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value + shaftLook().forward)))
+  const near = live(() => Math.min(3, Math.max(1, postVolumetricFogNear.value)))
+  const tint = uniform(new Vector3(1, 1, 1)).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
+    const t = shaftLook().tint; self.value.set(t[0], t[1], t[2])
+  })
   const sea = live(() => seaLevel())
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
   const haze = { density: 0, height: 70, sea: 0 }
@@ -246,22 +313,30 @@ export function volumetricFog(
       const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen)), 0)).xyz
       const origin = camera.camPos
       const end = min(viewLen, reach)
-      const step = end.mul(1 / marchSteps)
       const cosine = dot(direction, towardLight)
       const base = float(1).add(g.mul(g)).sub(g.mul(cosine).mul(2)).max(1e-4)
-      const phase = float(1).sub(g.mul(g)).div(base.mul(base.sqrt()).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
+      const phase = float(1).sub(g.mul(g)).div(base.mul(base.sqrt()).mul(4 * Math.PI)).min(phaseCap)
       // The phase straight at the sun, for the share of it a sight line has.
-      const peak = float(1).add(g).div(float(1).sub(g).mul(float(1).sub(g)).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
+      const peak = float(1).add(g).div(float(1).sub(g).mul(float(1).sub(g)).mul(4 * Math.PI)).min(phaseCap)
       // The moon lights the fog too; a light at or under the horizon lights none of it.
       const lightUp = towardLight.y.mul(12).clamp(0, 1)
       const hasShadow = count.greaterThan(0.5)
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
-      const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0))
+      const sunTerm = sunlight.mul(tint).mul(phase).mul(lightUp).mul(hasShadow.select(1, 0))
       const skyTerm = skylight.mul(fill)
       const radius = float(1).div(invR.max(1e-6))
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
-      const distance = step.mul(marchOffset()).toVar()
+      const glowLit = float(0).toVar(), glowAll = float(0).toVar()
+      const farShaded = float(0).toVar(), litSoFar = float(0).toVar()
+      // Step boundaries at end * (i / steps) ^ near: short steps by the camera, long ones far off.
+      // Each step is sampled at a point inside it that differs from pixel to pixel.
+      const offset = marchOffset()
+      const from = float(0).toVar(), index = float(0).toVar()
       Loop(marchSteps, () => {
+        index.addAssign(1)
+        const to = end.mul(pow(index.mul(1 / marchSteps), near))
+        const step = to.sub(from)
+        const distance = from.add(step.mul(offset))
         // Where this step stands in the world the shadow maps were drawn in. A round planet is
         // only drawn bent (curve.ts): shadows, heights and the sea are the flat world's. So the
         // step is taken off the sphere under the camera, the inverse of the bend: its height is
@@ -284,7 +359,8 @@ export function volumetricFog(
         If(hasShadow, () => {
           if (shade) {
             const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r
-            lit.assign(smoothstep(ceiling.sub(TERRAIN_SHADE_SOFT), ceiling.add(TERRAIN_SHADE_SOFT), world.y))
+            const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT))
+            lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
           }
           const found = float(0).toVar()
           for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
@@ -303,31 +379,42 @@ export function volumetricFog(
           }
         })
         const alpha = float(1).sub(exp(sigma.mul(step).negate()))
-        radiance.addAssign(sunTerm.mul(lit).add(skyTerm).mul(alpha).mul(transmission))
         // The haze the scene drew here, by the same profiles its fog node integrates: the height
-        // haze and, where a bank lies, the bank. Only what is in shadow counts.
-        If(lit.lessThan(0.999), () => {
-          const above = max(world.y.sub(sea), 0)
-          const drawn = hazeDensity.mul(exp(above.mul(hazeInvHeight).negate())).add(sigma).toVar()
-          if (banks) {
-            If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
-              const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0))
-              drawn.addAssign(banks.weights.x.mul(bank.r).mul(exp(above.div(banks.height.max(1)).negate())))
-              drawn.addAssign(banks.weights.y.mul(bank.g).mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
-            })
-          }
-          shaded.addAssign(lit.oneMinus().mul(drawn).mul(step))
-        })
+        // haze and, where a bank lies, the bank. In the sun it glows with the pass's own mist;
+        // in shadow it is what the trough is cut from.
+        const above = max(world.y.sub(sea), 0)
+        const drawn = hazeDensity.mul(exp(above.mul(hazeInvHeight).negate())).toVar()
+        if (banks) {
+          If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
+            const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0))
+            drawn.addAssign(banks.weights.x.mul(bank.r).mul(exp(above.div(banks.height.max(1)).negate())))
+            drawn.addAssign(banks.weights.y.mul(bank.g).mul(exp(max(above.sub(bank.b), 0).mul(-1 / VALLEY_TOP_SOFTNESS))))
+          })
+        }
+        const glowing = alpha.mul(shafts).add(float(1).sub(exp(drawn.mul(step).negate())).mul(FOG_HAZE_GLOW)).mul(transmission)
+        glowLit.addAssign(glowing.mul(lit))
+        glowAll.addAssign(glowing)
+        const outside = smoothstep(float(0), reach.mul(FOG_RAY_LIT_FIRST), litSoFar).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE)
+        farShaded.addAssign(glowing.mul(lit.oneMinus()).mul(outside))
+        litSoFar.addAssign(lit.mul(step))
+        radiance.addAssign(skyTerm.mul(alpha).mul(transmission))
+        shaded.addAssign(lit.oneMinus().mul(drawn.add(sigma)).mul(step))
         transmission.mulAssign(float(1).sub(alpha))
-        distance.addAssign(step)
+        from.assign(to)
       })
+      // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
+      const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).clamp(0, 1)
+      radiance.addAssign(sunTerm.mul(glowLit).mul(open.add(open.oneMinus().mul(smoothstep(float(0), float(FOG_BEAM_KNEE), crossed)))))
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
       const towardSun = phase.div(peak).max(FOG_SHADE_FLOOR)
-      const darken = float(1).sub(exp(shaded.negate())).mul(shadeDepth).mul(towardSun).mul(lightUp).clamp(0, FOG_SHADE_MOST)
+      const onSky = smoothstep(reach.mul(0.95), reach.mul(1.5), viewLen).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE)
+      const ray: N = smoothstep(float(FOG_RAY_FROM), float(FOG_RAY_TO), farShaded.div(glowAll.max(1e-6))).mul(rays).mul(phase.div(peak))
+        .mul(onSky).mul(hasShadow.select(float(1), float(0)))
+      const darken: N = float(1).sub(exp(shaded.mul(trough).negate())).mul(towardSun).add(ray).mul(shadeDepth).mul(lightUp).clamp(0, troughMost)
       // Never hand a non-finite or negative value to the filters: one would spread through them.
-      const opacity = float(1).sub(transmission.mul(darken.oneMinus())).clamp(0, 1)
-      out.assign(vec4(radiance.clamp(0, 64), opacity).mul(inputs.amount))
+      const opacity: N = float(1).sub(transmission.mul(darken.oneMinus())).clamp(0, 1)
+      out.assign(vec4(radiance.clamp(0, FOG_GLOW_MOST), opacity).mul(inputs.amount))
     })
     return out
   })
