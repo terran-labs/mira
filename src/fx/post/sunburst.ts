@@ -72,15 +72,15 @@ export function sunburstPatternCpu(x: number, y: number, time: number, phase: nu
 // ---- GPU ------------------------------------------------------------------------------
 const noise = (x: N): N => {
   const i = floor(x).toVar() as N
-  const f0 = fract(x)
+  const f0 = fract(x).toVar() as N
   const f = f0.mul(f0).mul(float(3.0).sub(f0.mul(2.0))).toVar() as N
   // Share the two per-axis corner hash coordinates across all 8 corners (2 fract3 vs 8 fract3).
   const q0 = fract(i.mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
   const q1 = fract(i.add(1.0).mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
-  const p00 = q0.x.mul(q0.y), s00 = q0.x.add(q0.y)
-  const p10 = q1.x.mul(q0.y), s10 = q1.x.add(q0.y)
-  const p01 = q0.x.mul(q1.y), s01 = q0.x.add(q1.y)
-  const p11 = q1.x.mul(q1.y), s11 = q1.x.add(q1.y)
+  const p00 = q0.x.mul(q0.y).toVar(), s00 = q0.x.add(q0.y).toVar()
+  const p10 = q1.x.mul(q0.y).toVar(), s10 = q1.x.add(q0.y).toVar()
+  const p01 = q0.x.mul(q1.y).toVar(), s01 = q0.x.add(q1.y).toVar()
+  const p11 = q1.x.mul(q1.y).toVar(), s11 = q1.x.add(q1.y).toVar()
   const z0 = q0.z, z1 = q1.z
   const h000 = fract(p00.mul(z0).mul(s00.add(z0)))
   const h100 = fract(p10.mul(z0).mul(s10.add(z0)))
@@ -107,7 +107,7 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N
     const k = OCTAVES[o]
     const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase17))
     const n = noise(p).toVar()
-    const n2 = n.mul(n)
+    const n2 = n.mul(n).toVar()
     const powered = k.power === 2 ? n2 : k.power === 3 ? n2.mul(n) : n2.mul(n2)
     sum = sum.add(powered.mul(k.weight))
   }
@@ -166,18 +166,18 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
       const cosA = clamp(dot(r, b.sun), -1, 1).toVar()
       // Skip acos(), exp(), and all hashes inside the sun core (angle < 0.012) or outside the burst cone.
       If(cosA.greaterThan(b.cosCutoff).and(cosA.lessThan(0.99993)), () => {
-        const angle = acos(cosA)
+        const angle = acos(cosA).toVar()
         const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.mul(b.negInvReach))).toVar()
         If(reach.greaterThan(0.001), () => {
-          const around = vec2(dot(r, b.across), dot(r, b.up))
-          const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))), b.time, b.phase, octaves)
+          const around = vec2(dot(r, b.across), dot(r, b.up)).toVar()
+          const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))).toVar(), b.time, b.phase, octaves)
           out.assign(burst.sub(1).mul(b.contrast).mul(reach))
         })
       })
     })
     return out
   })
-  return compute(ray)
+  return compute(ray).toVar()
 }
 
 /** Fresh burst uniforms. */
@@ -227,7 +227,8 @@ export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, no
   const across = b.across.value as Vector3
   const k = 1 / Math.max(1e-8, 1 + sun.y)
   across.set(1 - sun.x * sun.x * k, -sun.x, -sun.x * sun.z * k).normalize()
-  ;(b.up.value as Vector3).crossVectors(sun, across).normalize()
+  // sun and across are orthogonal unit vectors, so their cross product is already unit length.
+  ;(b.up.value as Vector3).crossVectors(sun, across)
 }
 
 function smoothCpu(e0: number, e1: number, x: number): number {

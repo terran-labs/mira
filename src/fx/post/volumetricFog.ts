@@ -101,10 +101,10 @@ interface CascadeNode { enabled?: { value: boolean }; lights?: { shadow?: Cascad
  * The cascades usable this frame: none while shadows are off, the node has not been set up, or
  * a map is missing. Cascades are used in order, so the count stops at the first gap.
  */
-export function usableCascades(light: DirectionalLight | null, shadowsEnabled: boolean): CascadeShadow[] {
+export function usableCascades(light: DirectionalLight | null, shadowsEnabled: boolean, out: CascadeShadow[] = []): CascadeShadow[] {
+  out.length = 0
   const node = (light?.shadow as unknown as { shadowNode?: CascadeNode } | undefined)?.shadowNode
-  if (!light?.castShadow || !shadowsEnabled || !node || node.enabled?.value === false) return []
-  const out: CascadeShadow[] = []
+  if (!light?.castShadow || !shadowsEnabled || !node || node.enabled?.value === false) return out
   for (const cascade of node.lights ?? []) {
     const shadow = cascade.shadow
     const map = shadow?.map?.depthTexture as (Texture & { image?: { width?: number } }) | null | undefined
@@ -129,25 +129,25 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
   return Fn(() => {
     const p = uv()
     const out = vec4(0).toVar()
-    const quick = volume.sample(p).level(float(0))
+    const quick = volume.sample(p).level(float(0)).toVar()
     If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
-      const size = vec2(volume.size())
-      const invSize = vec2(1).div(size)
-      const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = pixel.sub(cell)
+      const size = vec2(volume.size()).toVar()
+      const invSize = vec2(1).div(size).toVar()
+      const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
       const within = (at: N): N => getViewPosition(at, depth.sample(at).level(float(0)).r, projInv).length().min(reach)
-      const here = within(p)
-      const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1))
+      const here = within(p).toVar()
+      const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
       const sum = vec4(0).toVar(), weights = float(0).toVar()
       for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
-        const tap = cell.add(vec2(x + 0.5, y + 0.5)).mul(invSize)
+        const tap = cell.add(vec2(x + 0.5, y + 0.5)).mul(invSize).toVar()
         const alike = float(1).div(within(tap).sub(here).abs().mul(scale).add(0.02))
-        const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike)
+        const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike).toVar()
         sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
       }
       out.assign(sum.div(weights.max(1e-6)).mul(visibility))
     })
     return out
-  })()
+  })().toVar()
 }
 
 export interface VolumetricFogInputs {
@@ -181,11 +181,12 @@ export function volumetricFog(
   })
   let cascadeCount = 0
   let syncedRender = -1
+  const cascadeScratch: CascadeShadow[] = []
   const sync = (frame?: { renderId?: number }) => {
     const id = frame?.renderId ?? -2
     if (id === syncedRender) return
     syncedRender = id
-    const cascades = usableCascades(inputs.light(), inputs.shadowsEnabled())
+    const cascades = usableCascades(inputs.light(), inputs.shadowsEnabled(), cascadeScratch)
     cascadeCount = cascades.length
     // The land's shadow follows the light the fog is lit by; swept only while the sun's share shows.
     const toLight = source.lightDirection ?? source.sunDirection
@@ -241,24 +242,25 @@ export function volumetricFog(
     const out = vec4(0, 0, 0, 0).toVar()
     If(density.add(hazeDensity).greaterThan(1e-7).and(inputs.amount.greaterThan(0.001)), () => {
       const p = uv()
-      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv)
-      const viewLen = view.length().max(1e-4)
-      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen)), 0)).xyz
+      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
+      const viewLen = view.length().max(1e-4).toVar()
+      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen)), 0)).xyz.toVar()
       const origin = camera.camPos
       const end = min(viewLen, reach)
-      const step = end.mul(1 / marchSteps)
-      const cosine = dot(direction, towardLight)
-      const base = float(1).add(g.mul(g)).sub(g.mul(cosine).mul(2)).max(1e-4)
-      const phase = float(1).sub(g.mul(g)).div(base.mul(base.sqrt()).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
+      const step = end.mul(1 / marchSteps).toVar()
+      const cosine = dot(direction, towardLight).toVar()
+      const g2 = g.mul(g).toVar()
+      const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
+      const phase = float(1).sub(g2).div(base.mul(base.sqrt()).mul(4 * Math.PI)).min(FOG_PHASE_CAP).toVar()
       // The phase straight at the sun, for the share of it a sight line has.
       const peak = float(1).add(g).div(float(1).sub(g).mul(float(1).sub(g)).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
       // The moon lights the fog too; a light at or under the horizon lights none of it.
       const lightUp = towardLight.y.mul(12).clamp(0, 1)
       const hasShadow = count.greaterThan(0.5)
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
-      const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0))
-      const skyTerm = skylight.mul(fill)
-      const radius = float(1).div(invR.max(1e-6))
+      const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0)).toVar()
+      const skyTerm = skylight.mul(fill).toVar()
+      const radius = float(1).div(invR.max(1e-6)).toVar()
       const originYPlusR = origin.y.add(radius).toVar()
       // Hoist ray-horizontal invariants out of the march loop so curved-world inverse projection
       // skips radial.xz.length() (sqrt) and 2 divisions on every step.
@@ -277,10 +279,10 @@ export function volumetricFog(
         // its distance from the sphere, its ground distance the arc under it.
         const world = origin.add(direction.mul(distance)).toVar()
         If(invR.greaterThan(0), () => {
-          const across = dirHorizLen.mul(distance)
-          const radialY = originYPlusR.add(direction.y.mul(distance))
-          const length = across.mul(across).add(radialY.mul(radialY)).sqrt().max(1e-4)
-          const arc = acos(radialY.div(length).clamp(-1, 1)).mul(radius)
+          const across = dirHorizLen.mul(distance).toVar()
+          const radialY = originYPlusR.add(direction.y.mul(distance)).toVar()
+          const length = across.mul(across).add(radialY.mul(radialY)).sqrt().max(1e-4).toVar()
+          const arc = acos(radialY.div(length).clamp(-1, 1)).mul(radius).toVar()
           world.assign(vec3(
             origin.x.add(dirHorizUnit.x.mul(arc)),
             length.sub(radius),
@@ -295,7 +297,7 @@ export function volumetricFog(
         const lit = float(1).toVar()
         If(hasShadow, () => {
           if (shade) {
-            const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r
+            const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r.toVar()
             lit.assign(smoothstep(ceiling.sub(TERRAIN_SHADE_SOFT), ceiling.add(TERRAIN_SHADE_SOFT), world.y))
           }
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
@@ -303,7 +305,7 @@ export function volumetricFog(
             const found = float(0).toVar()
             for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
               If(found.lessThan(0.5).and(count.greaterThan(i + 0.5)), () => {
-                const c = matrices[i].mul(vec4(world, 1)).xyz
+                const c = matrices[i].mul(vec4(world, 1)).xyz.toVar()
                 const inside = c.x.greaterThan(CASCADE_EDGE).and(c.x.lessThan(1 - CASCADE_EDGE))
                   .and(c.y.greaterThan(CASCADE_EDGE)).and(c.y.lessThan(1 - CASCADE_EDGE))
                   .and(c.z.greaterThan(0)).and(c.z.lessThan(1))
@@ -318,7 +320,7 @@ export function volumetricFog(
           })
         })
         If(hasVolume, () => {
-          const alpha = float(1).sub(exp(sigma.mul(step).negate()))
+          const alpha = float(1).sub(exp(sigma.mul(step).negate())).toVar()
           radiance.addAssign(sunTerm.mul(lit).add(skyTerm).mul(alpha).mul(transmission))
           transmission.mulAssign(float(1).sub(alpha))
         })
@@ -331,7 +333,7 @@ export function volumetricFog(
           })
           if (banks && banksActive && invBankHeight) {
             If(banksActive, () => {
-              const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0))
+              const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
               const w1 = banks.weights.x.mul(bank.r).toVar()
               If(w1.greaterThan(1e-5), () => {
                 drawn.addAssign(w1.mul(exp(above.mul(invBankHeight).negate())))
