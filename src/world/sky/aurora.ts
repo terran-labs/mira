@@ -22,7 +22,7 @@ import { auroraNoise as unit } from './auroraNoise'
  * lowest graphics levels.
  */
 import { Vector2 } from 'three/webgpu'
-import { Fn, If, abs, dot, exp, float, mix, normalize, pow, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, dot, exp, float, mix, normalize, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
 const S = { group: 'Sky', scope: 'world' } as const
@@ -105,7 +105,9 @@ export function auroraPoleHeading(x: number, z: number, fallback: number): numbe
 
 /** `from` turned the short way toward `to` by `share` (0..1) of the angle between them. */
 export function turnToward(from: number, to: number, share: number): number {
-  const d = Math.atan2(Math.sin(to - from), Math.cos(to - from))
+  let d = (to - from) % (2 * Math.PI)
+  if (d > Math.PI) d -= 2 * Math.PI
+  else if (d < -Math.PI) d += 2 * Math.PI
   return from + d * Math.min(1, Math.max(0, share))
 }
 
@@ -133,29 +135,33 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       const toward = dot(flat, pole).toVar() as N
       If(toward.greaterThan(0.05), () => {
         const round = flat.x.mul(pole.y).sub(flat.y.mul(pole.x)).toVar() as N
-        const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
-        const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
-        const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
-        const d = y.sub(centre).toVar() as N
-        // Evaluate below-hem noise/div/exp only when d < 0.01 and above-hem exp only when d > -0.01.
-        const below = float(0.0).toVar() as N
-        const above = float(0.0).toVar() as N
-        If(d.lessThan(0.01), () => {
-          const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
-          const df = d.div(feather).toVar() as N
-          below.assign(exp(df.mul(df).negate()))
-        })
-        If(d.greaterThan(-0.01), () => {
-          above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
-        })
-        const band = mix(below, above, smoothstep(-0.01, 0.01, d)).toVar() as N
-        // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
-        If(band.greaterThan(0.001), () => {
-          const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
-          const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
-          const reach = smoothstep(0.05, 0.6, toward)
-          const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
-          light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+        const baseCentre = float(0.3).sub(round.mul(round).mul(0.34)).toVar() as N
+        const dRough = y.sub(baseCentre).toVar() as N
+        // swell + sag stay within +-0.07; outside dRough in (-0.42, 1.00) band < 0.001, so skip both noises.
+        If(dRough.greaterThan(-0.42).and(dRough.lessThan(1.0)), () => {
+          const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
+          const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
+          const d = dRough.sub(swell.add(sag)).toVar() as N
+          // Evaluate below-hem noise/div/exp only when d < 0.01 and above-hem exp only when d > -0.01.
+          const below = float(0.0).toVar() as N
+          const above = float(0.0).toVar() as N
+          If(d.lessThan(0.01), () => {
+            const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
+            const df = d.div(feather).toVar() as N
+            below.assign(exp(df.mul(df).negate()))
+          })
+          If(d.greaterThan(-0.01), () => {
+            above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
+          })
+          const band = mix(below, above, smoothstep(-0.01, 0.01, d)).toVar() as N
+          // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
+          If(band.greaterThan(0.001), () => {
+            const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
+            const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
+            const reach = smoothstep(0.05, 0.6, toward)
+            const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
+            light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+          })
         })
       })
       })
