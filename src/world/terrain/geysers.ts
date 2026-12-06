@@ -210,19 +210,21 @@ export function magmaGeyserForce(
   const dz = wz - geyser.z
   const distFromVentSq = dx * dx + dz * dz
 
-  const lake = data.lava.lake!
-  const dlox = x - lake.x, dloz = z - lake.z
-  const wLx = dlox <= halfSize && dlox >= -halfSize ? x : nearestImage(x, lake.x, size)
-  const wLz = dloz <= halfSize && dloz >= -halfSize ? z : nearestImage(z, lake.z, size)
-  const dlx = wLx - lake.x
-  const dlz = wLz - lake.z
-  const distFromLakeSq = dlx * dlx + dlz * dlz
-
-  // Submerged anywhere in the central caldera magma pool OR rising inside the hot updraft column.
-  const lakeR92 = geyser.lakeRadius * 0.92
-  const submergedInCaldera = y <= geyser.lakeSurface + 1.5 && distFromLakeSq <= lakeR92 * lakeR92
   const plumeRadius = geyser.radius * 1.45
   const inPlumeColumn = distFromVentSq <= plumeRadius * plumeRadius
+  let submergedInCaldera = false
+  let distFromLakeSq = 0
+  if (y <= geyser.lakeSurface + 1.5) {
+    const lake = data.lava.lake!
+    const dlox = x - lake.x, dloz = z - lake.z
+    const wLx = dlox <= halfSize && dlox >= -halfSize ? x : nearestImage(x, lake.x, size)
+    const wLz = dloz <= halfSize && dloz >= -halfSize ? z : nearestImage(z, lake.z, size)
+    const dlx = wLx - lake.x
+    const dlz = wLz - lake.z
+    distFromLakeSq = dlx * dlx + dlz * dlz
+    const lakeR92 = geyser.lakeRadius * 0.92
+    submergedInCaldera = distFromLakeSq <= lakeR92 * lakeR92
+  }
   if (!submergedInCaldera && !inPlumeColumn) return false
 
   const distFromVent = Math.sqrt(distFromVentSq)
