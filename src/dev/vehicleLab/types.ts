@@ -69,6 +69,8 @@ export interface LabModel {
   object: THREE.Object3D
   /** Height of the ground contact relative to the origin (negative when the origin is above the ground). */
   groundY: number
+  /** Local centre of the fitting for a close inspection camera. */
+  inspectionTarget?: THREE.Vector3
   /** Detail levels this model can show, nearest first, for example ['Near', 'Far']. */
   lods?: string[]
   /** Shows level `index` of `lods`. */

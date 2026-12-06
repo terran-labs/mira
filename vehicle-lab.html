@@ -144,6 +144,12 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
   #hud .submorph .seg-track label{font-size:12px;padding:0}
 }
 body.still #side,body.still #status,body.still #hud{display:none}
+.lamp-study{display:flex;flex-wrap:wrap;align-items:end;gap:6px}
+.lamp-study label{display:grid;gap:2px;flex:1 1 130px;font-size:11px;color:var(--muted)}
+.lamp-study select{width:100%;max-width:100%;height:36px;font-size:13px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px}
+.lamp-study label:first-child{flex-grow:1.6}
+#hud .lamp-study{max-width:680px;padding:8px 12px}
+.lamp-study .btn{min-height:34px}
 </style></head><body>
 <div id="view"></div>
 <aside id="side" aria-label="Vehicle lab">

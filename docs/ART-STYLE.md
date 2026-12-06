@@ -73,6 +73,8 @@ surface (6 December 2026, #372).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+Recess the jet’s headlights inside the streamlined airframe. Keep the glass flush with the skin and the optics below the pilot’s sightline. Owner direction, 6 December 2026, issue #380.
+
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.
 
 The low-sun shadow preview fades terrain shadows near the horizon and raises the

@@ -99,6 +99,7 @@ export function selectionFromSearch(search: string): Wanted {
   // game-skins showed the Mira and classic skins. The classic buggy is retired, so both old
   // links, and a link to its own exhibit, open the Mira buggy.
   if (wanted.vehicle === 'game-skins' || wanted.vehicle === 'game-buggy-classic') return { vehicle: 'game-buggy' }
+  if (wanted.vehicle === 'jet-headlights') wanted.design = q.get('scheme') ?? wanted.design
   return wanted
 }
 
@@ -106,6 +107,8 @@ export function selectionFromSearch(search: string): Wanted {
 export function selectionToSearch(selection: Selection, search = ''): string {
   const q = new URLSearchParams(search)
   q.delete('round')
+  if (selection.vehicle === 'jet-headlights') q.set('scheme', selection.design)
+  else if (q.get('vehicle') === 'jet-headlights') { q.delete('scheme'); q.delete('pair'); q.delete('angle') }
   q.set('vehicle', selection.vehicle)
   if (selection.group === undefined) q.delete('group'); else q.set('group', selection.group)
   q.set('design', selection.design)
