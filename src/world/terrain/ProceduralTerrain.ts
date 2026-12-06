@@ -386,12 +386,18 @@ export class ProceduralTerrain implements Terrain {
     const px = p.x + dx
     const pz = p.z + dz
     const pv = f.player.body.linvel()
-    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.sqrt(pv.x * pv.x + pv.y * pv.y + pv.z * pv.z), pv.x, pv.z)
-    for (const v of f.others()) {
+    const wpx = px >= -half && px < half ? px : wrapCoord(px, size)
+    const wpz = pz >= -half && pz < half ? pz : wrapCoord(pz, size)
+    this.seabed.setVehicle(wpx, p.y, wpz, Math.sqrt(pv.x * pv.x + pv.y * pv.y + pv.z * pv.z), pv.x, pv.z)
+    const others = f.others()
+    for (let i = 0; i < others.length; i++) {
+      const v = others[i]
       if (v === f.player || !v.body.isValid()) continue
       const t = v.body.translation()
-      const ox = nearestImage(t.x, px, size) - t.x
-      const oz = nearestImage(t.z, pz, size) - t.z
+      const dxo = t.x - px
+      const dzo = t.z - pz
+      const ox = dxo >= -half && dxo < half ? 0 : nearestImage(t.x, px, size) - t.x
+      const oz = dzo >= -half && dzo < half ? 0 : nearestImage(t.z, pz, size) - t.z
       if (ox || oz) v.shiftBy(ox, oz)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
@@ -491,16 +497,18 @@ export class ProceduralTerrain implements Terrain {
     const style = terrainRoadStyle.value as number
     let padDistSq = Infinity
     const spawns = data.layout.spawns
+    const halfSize = size * 0.5
     for (let s = 0; s < spawns.length; s++) {
       const sp = spawns[s]
-      const dx = wrapDelta(x, sp.x, size)
-      const dz = wrapDelta(z, sp.z, size)
+      let dx = sp.x - x
+      if (dx > halfSize || dx < -halfSize) dx = wrapDelta(x, sp.x, size)
+      let dz = sp.z - z
+      if (dz > halfSize || dz < -halfSize) dz = wrapDelta(z, sp.z, size)
       const d2 = dx * dx + dz * dz
       if (d2 < padDistSq) padDistSq = d2
     }
     // Share wrapped cell coordinates across both volcanic and roadDist bilinear grid samples.
     const n = data.resolution
-    const halfSize = size * 0.5
     const invCell = 1 / data.cell
     const wx = x >= -halfSize && x < halfSize ? x : wrapCoord(x, size)
     const wz = z >= -halfSize && z < halfSize ? z : wrapCoord(z, size)
@@ -766,7 +774,10 @@ export class ProceduralTerrain implements Terrain {
 
   /** The ground: on a frozen sea, the ice is the ground (the HUD, bots and everything that stands on it). */
   heightAt(x: number, z: number): number {
-    const h = this.sampleHeightWrapped(wrapCoord(x, this.data.size), wrapCoord(z, this.data.size))
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const h = this.sampleHeightWrapped(wx, wz)
     return this.iceTop > -Infinity && this.iceTop > h ? this.iceTop : h
   }
 
@@ -795,7 +806,12 @@ export class ProceduralTerrain implements Terrain {
   get iceSurfaceLevel(): number { return this.iceTop }
 
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-    if (this.iceTop > -Infinity && this.sampleHeightWrapped(wrapCoord(x, this.data.size), wrapCoord(z, this.data.size)) < this.iceTop) return out.set(0, 1, 0)
+    if (this.iceTop > -Infinity) {
+      const size = this.data.size, half = size * 0.5
+      const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+      const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+      if (this.sampleHeightWrapped(wx, wz) < this.iceTop) return out.set(0, 1, 0)
+    }
     return this.sampler.normalAt(x, z, out)
   }
 
@@ -850,8 +866,9 @@ export class ProceduralTerrain implements Terrain {
       && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
       && seated === this.liquidCacheSeated
     ) return this.liquidCacheBody
-    const wx = wrapCoord(x, this.data.size)
-    const wz = wrapCoord(z, this.data.size)
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ground = this.sampleHeightWrapped(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     const surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
@@ -878,8 +895,9 @@ export class ProceduralTerrain implements Terrain {
       && waterSeaFrozen.value === this.liquidCacheFrozen
       && Boolean(this.data.settings.riverSeating) === this.liquidCacheSeated
     ) return this.restSurface
-    const wx = wrapCoord(x, this.data.size)
-    const wz = wrapCoord(z, this.data.size)
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     return lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampleHeightWrapped(wx, wz) : undefined)
   }
 
@@ -942,7 +960,10 @@ export class ProceduralTerrain implements Terrain {
   private mapKey = ''
   /** Velocity of the water or lava at (x, z), m/s: rivers flow, the sea, lake and pools do not. */
   liquidFlowAt(x: number, z: number, out: { x: number; z: number }): { x: number; z: number } {
-    return liquidFlowAt(this.data.lava, wrapCoord(x, this.data.size), wrapCoord(z, this.data.size), waterRiverMaxSpeed.value, out)
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    return liquidFlowAt(this.data.lava, wx, wz, waterRiverMaxSpeed.value, out)
   }
 
   /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers, landmarks, arches and sunken gates. */
