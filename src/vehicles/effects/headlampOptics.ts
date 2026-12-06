@@ -346,7 +346,15 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
     const r2 = dot(p, p).toVar() as N
     // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
     If(r2.lessThan(1).and(vGlare.w.greaterThan(0.001)), () => {
-      const core = exp(r2.mul(-60)) as N
+      // exp(-60 * 0.25) = exp(-15) < 3.1e-7: skip core exp() on the outer 75% of the glare disc,
+      // and skip edge sqrt()+smoothstep() on the inner 25% where r <= 0.5 gives edge == 1.
+      const core = float(0).toVar() as N
+      const edge = float(1).toVar() as N
+      If(r2.lessThan(0.25), () => {
+        core.assign(exp(r2.mul(-60)))
+      }).Else(() => {
+        edge.assign(float(1).sub(smoothstep(.5, 1, r2.sqrt())))
+      })
       const halo = exp(r2.mul(-7)).mul(.16) as N
       // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
       const streak = float(0).toVar() as N
@@ -358,7 +366,6 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
       If(px2.lessThan(0.01), () => {
         streak.addAssign(exp(px2.mul(-1400).sub(abs(p.y).mul(7))).mul(.1))
       })
-      const edge = float(1).sub(smoothstep(.5, 1, r2.sqrt())) as N
       // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
       const soft = float(1).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
@@ -411,7 +418,9 @@ export class HeadlampBatch {
   private readonly glareAtAttr: T.InstancedBufferAttribute
   private readonly detach: () => void
   private readonly eye = new T.Vector3()
-  private readonly eyeQuat = new T.Quaternion()
+  private eyeRx = 1; private eyeRy = 0; private eyeRz = 0
+  private eyeUx = 0; private eyeUy = 1; private eyeUz = 0
+  private eyeFx = 0; private eyeFy = 0; private eyeFz = 1
   private lamp = 0
   private pod = 0
   private flare = 0
@@ -472,8 +481,15 @@ export class HeadlampBatch {
   /** Start a frame's lamps as `camera` sees them. */
   begin(camera: T.Camera): void {
     this.lamp = this.pod = this.flare = 0
-    this.eye.setFromMatrixPosition(camera.matrixWorld)
-    camera.getWorldQuaternion(this.eyeQuat)
+    const ce = camera.matrixWorld.elements
+    this.eye.set(ce[12], ce[13], ce[14])
+    // Extract orthonormal camera basis once per frame instead of Matrix4.decompose() + per-lamp compose().
+    const rl = Math.hypot(ce[0], ce[1], ce[2]) || 1
+    const ul = Math.hypot(ce[4], ce[5], ce[6]) || 1
+    const fl = Math.hypot(ce[8], ce[9], ce[10]) || 1
+    this.eyeRx = ce[0] / rl; this.eyeRy = ce[1] / rl; this.eyeRz = ce[2] / rl
+    this.eyeUx = ce[4] / ul; this.eyeUy = ce[5] / ul; this.eyeUz = ce[6] / ul
+    this.eyeFx = ce[8] / fl; this.eyeFy = ce[9] / fl; this.eyeFz = ce[10] / fl
     this.sparkle.value = Number(headlampScintillation.value)
   }
 
@@ -527,7 +543,11 @@ export class HeadlampBatch {
         const natural = GLARE_RADIUS * size, radius = Math.max(natural, distance * GLARE_MIN_ANGLE)
         // Stood off toward the eye, clear of the lamp's own nose, and never past the eye.
         glareAt.copy(at).addScaledVector(toEye, Math.min(.3 * size, distance * .5) / distance)
-        world.compose(glareAt, this.eyeQuat, scale.set(radius, radius, 1))
+        const we = world.elements
+        we[0] = this.eyeRx * radius; we[1] = this.eyeRy * radius; we[2] = this.eyeRz * radius; we[3] = 0
+        we[4] = this.eyeUx * radius; we[5] = this.eyeUy * radius; we[6] = this.eyeUz * radius; we[7] = 0
+        we[8] = this.eyeFx; we[9] = this.eyeFy; we[10] = this.eyeFz; we[11] = 0
+        we[12] = glareAt.x; we[13] = glareAt.y; we[14] = glareAt.z; we[15] = 1
         this.glare.setMatrixAt(i, world)
         writeCurvePivot(this.glare.geometry, i, vehicle)
         const e = seen * glareGain * natural / radius
