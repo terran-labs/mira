@@ -183,6 +183,6 @@ export class AcrossSurface {
 
 function transparent(material: THREE.Material | THREE.Material[]): boolean {
   if (!Array.isArray(material)) return material.transparent
-  for (const m of material) if (m.transparent) return true
+  for (let i = 0; i < material.length; i++) if (material[i].transparent) return true
   return false
 }

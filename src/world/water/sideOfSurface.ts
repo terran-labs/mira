@@ -242,14 +242,19 @@ export function syncWaterHalves(cameraY?: number): void {
   for (const { parent, beyond, boundsRadius } of trackedHalves) {
     if (!parent.visible) continue
     if (boundsRadius === undefined || (!camAbove && !camBelow)) {
-      beyond.visible = true
+      if (!beyond.visible) beyond.visible = true
       continue
     }
-    parent.updateWorldMatrix(true, false)
-    const objY = parent.matrixWorld.elements[13]
-    if (camAbove && objY - boundsRadius > hi) beyond.visible = false
-    else if (camBelow && objY + boundsRadius < lo) beyond.visible = false
-    else beyond.visible = true
+    let objY: number
+    const p = parent.parent
+    if (p === null || (p.parent === null && (p as { isScene?: boolean }).isScene && p.position.y === 0 && p.quaternion.x === 0 && p.quaternion.z === 0)) {
+      objY = parent.position.y
+    } else {
+      parent.updateWorldMatrix(true, false)
+      objY = parent.matrixWorld.elements[13]
+    }
+    const want = !(camAbove && objY - boundsRadius > hi) && !(camBelow && objY + boundsRadius < lo)
+    if (beyond.visible !== want) beyond.visible = want
   }
 }
 
