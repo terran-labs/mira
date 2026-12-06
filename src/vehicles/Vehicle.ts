@@ -293,6 +293,9 @@ export abstract class Vehicle implements System {
 
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
+  /** True while inside fixedUpdate after preV/preW and kinematic flag are populated for this step. */
+  protected stepPreReady = false
+  protected stepKinematic = false
 
   fixedUpdate(dt: number): void {
     // Ignore all new input while held, including rescue and mechanism toggles. The current
@@ -308,13 +311,14 @@ export abstract class Vehicle implements System {
       return
     }
     let entryVelocity: { x: number; y: number; z: number } | null = null
+    const kinematic = this.body.isKinematic()
     if (this.isLocal) {
       const controls = this.game.input
       const st = controls.state
       const inp = this.input
       inp.x = st.x; inp.y = st.y; inp.z = st.z; inp.w = st.w
       inp.brakes = st.brakes; inp.special = st.special; inp.fire = st.fire; inp.zorb = st.zorb
-      if (controls.suspended || controls.typing || inp.zorb || this.object.userData.autopilot || this.body.isKinematic()) {
+      if (controls.suspended || controls.typing || inp.zorb || this.object.userData.autopilot || kinematic) {
         controls.takeThrottlePresses?.()
         this.throttleGesture.reset()
       }
@@ -347,7 +351,9 @@ export abstract class Vehicle implements System {
     if(Number.isFinite(this.liquidState.wingLiftSurface))this.input.y=0
     // Zorb mode: the controller sees its mechanisms at rest (zorb.ts hold); Space leaves the ball (Input.pressSpecial).
     this.zorb.hold(this.input, this.isLocal ? this.game.input.state : null, dt)
-    try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
+    this.stepPreReady = true
+    this.stepKinematic = kinematic
+    try {this.applyForces(dt)} finally {this.stepPreReady = false; this.zorb.release(this.input);this.input.y=escapeThrottle}
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
@@ -363,7 +369,7 @@ export abstract class Vehicle implements System {
     const w=this.wind
     const hasWind=w.x!==0||w.y!==0||w.z!==0
     const hasWorldForce=!!this.terrain.worldForceAt
-    if((hasWind||hasWorldForce)&&!this.body.isKinematic()){
+    if((hasWind||hasWorldForce)&&!kinematic){
       let mass=-1
       const fv=this.forceScratch
       if(hasWind){
