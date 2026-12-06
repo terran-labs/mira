@@ -29,18 +29,52 @@ export function createIonoUniforms() {
   return {
     shell: uniform(new Vector4(450, 830, 0, 0)), sheet: uniform(new Vector4(0.055, 0.045, 0.65, 0.03)), look: uniform(new Vector4(2.4, 0.5, 0, 1)),
     fold: uniform(new Vector4(0, 1 / 520, 1 / 676, 0)), place: uniform(new Vector4(0, 0, 0, -1)), clock: uniform(0),
+    // Frame-constant reciprocals, origins, and wave base phases precomputed on CPU in writeIonoUniforms.
+    derived: uniform(new Vector4(1 / 380, 1, 0, 0)),
+    sheetDerived: uniform(new Vector4(1 / 0.055, 1 / 0.045, 0, 0)),
+    origins: uniform(new Vector4(0, 0, 0, 0)),
+    waveInit0: uniform(new Vector4(0, 0, 0, 0)),
+    waveInit1: uniform(new Vector4(0, 0, 0.055 * 0.055 * 0.1 + 1 / 6, 0.045 * 0.045 * 0.1 + 1 / 6)),
   }
 }
 export type IonoUniforms = ReturnType<typeof createIonoUniforms>
 
+const WAVE_SCALES = IONO_WAVES.map((_, index) => TAU / IONO_WARP_WAVELENGTH[index])
+
 /** Copy a state to the uniforms. `on` false leaves the shell undrawn (layers 0). */
 export function writeIonoUniforms(u: IonoUniforms, s: IonoState, on: boolean): void {
-  u.shell.value.set(s.base, s.top, on ? s.layers : 0, on ? s.gain : 0)
+  const layers = on ? s.layers : 0
+  u.shell.value.set(s.base, s.top, layers, on ? s.gain : 0)
   u.sheet.value.set(s.width, s.width2, s.second, s.diffuse)
   u.look.value.set(s.fadeInverse, s.rays, s.pole, s.warp)
   u.fold.value.set(s.fold1[0], s.fold1[1], s.fold2[0], s.fold2[1])
   u.place.value.set(s.origin[0], s.origin[1], s.poleHeading[0], s.poleHeading[1])
   u.clock.value = s.clock
+  const thick = s.top - s.base
+  u.derived.value.set(thick !== 0 ? 1 / thick : 0, 1 / Math.max(layers - 1, 1), s.clock * 0.45, s.clock * 0.3)
+  u.sheetDerived.value.set(1 / s.width, 1 / s.width2, s.width >= 0.25 ? 1 : 0, s.width2 >= 0.25 ? 1 : 0)
+  const ox = s.origin[0], oy = s.origin[1]
+  u.origins.value.set(
+    s.fold1[0] * ox + s.fold1[1] * oy,
+    s.fold2[0] * ox + s.fold2[1] * oy - s.clock * 0.0095,
+    (s.fold1[0] * oy - s.fold1[1] * ox) * IONO_RAY_FREQUENCY,
+    (s.fold2[0] * oy - s.fold2[1] * ox) * IONO_RAY_FREQUENCY,
+  )
+  const d0 = IONO_WAVES[0], s0 = WAVE_SCALES[0], p0x = ox * s0, p0y = oy * s0
+  const d1 = IONO_WAVES[1], s1 = WAVE_SCALES[1], p1x = ox * s1, p1y = oy * s1
+  const d2 = IONO_WAVES[2], s2 = WAVE_SCALES[2], p2x = ox * s2, p2y = oy * s2
+  u.waveInit0.value.set(
+    p0x * d0.bendK[0] + p0y * d0.bendK[1] + s.clock * d0.bendDrift,
+    p0x * d0.k[0] + p0y * d0.k[1] + s.clock * d0.drift,
+    p1x * d1.bendK[0] + p1y * d1.bendK[1] + s.clock * d1.bendDrift,
+    p1x * d1.k[0] + p1y * d1.k[1] + s.clock * d1.drift,
+  )
+  u.waveInit1.value.set(
+    p2x * d2.bendK[0] + p2y * d2.bendK[1] + s.clock * d2.bendDrift,
+    p2x * d2.k[0] + p2y * d2.k[1] + s.clock * d2.drift,
+    s.width * s.width * 0.1 + 1 / 6,
+    s.width2 * s.width2 * 0.1 + 1 / 6,
+  )
 }
 
 /**
@@ -69,40 +103,41 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
     If(reaches, () => {
     const b = rc.mul(mu).toVar() as N
     const thick = top.sub(base).toVar() as N
-    const invThick = float(1.0).div(thick).toVar() as N
+    const invThick = u.derived.x as N
     const hDir = direction.xz.mul(invHoriz).toVar() as N
-    const fold = u.fold as N, place = u.place as N, clock = u.clock as N
+    const fold = u.fold as N, place = u.place as N
     const widths = vec2(u.sheet.x, u.sheet.y).toVar() as N
-    const invWidths = vec2(1.0).div(widths).toVar() as N
+    const invWidths = vec2(u.sheetDerived.x, u.sheetDerived.y).toVar() as N
     const third = widths.mul(1 / 3).toVar() as N
     const fade = u.look.x as N, rays = u.look.y as N, poleSide = u.look.z as N, warp = u.look.w as N
     const toward = dot(hDir, place.zw).toVar() as N
     // A family's light in a piece: (the first, the second at its strength).
     const families = vec2(1.0, u.sheet.z).toVar() as N
     const glow = float(u.sheet.w).toVar() as N
-    const levelScale = float(1.0).div(max(layers.sub(1.0), 1.0)).toVar() as N
+    const levelScale = u.derived.y as N
     // The mean of the second antiderivative over a period, which it is drawn without (ionosphere.sheetPulseIntegral2).
-    const g2Mean = widths.mul(widths).mul(0.1).add(1 / 6).toVar() as N
+    const g2Mean = vec2(u.waveInit1.z, u.waveInit1.w).toVar() as N
     const w2 = widths.mul(widths).toVar() as N
     // A sheet whose pulse fills its spacing (the glow) is always taken straight: its neighbours touch it.
-    const wide = step(vec2(0.25), widths).toVar() as N
+    const wide = vec2(u.sheetDerived.z, u.sheetDerived.w).toVar() as N
     // Loop-invariant projections along the ray w(rho) = place.xy + hDir * rho.
-    const foldOrigin = vec2(dot(fold.xy, place.xy), dot(fold.zw, place.xy)).sub(vec2(0.0, clock.mul(0.0095))).toVar() as N
+    const foldOrigin = vec2(u.origins.x, u.origins.y).toVar() as N
     const foldRate = vec2(dot(fold.xy, hDir), dot(fold.zw, hDir)).toVar() as N
-    const alongOrigin = vec2(fold.x.mul(place.y).sub(fold.y.mul(place.x)), fold.z.mul(place.y).sub(fold.w.mul(place.x))).mul(IONO_RAY_FREQUENCY).toVar() as N
+    const alongOrigin = vec2(u.origins.z, u.origins.w).toVar() as N
     const alongRate = vec2(fold.x.mul(hDir.y).sub(fold.y.mul(hDir.x)), fold.z.mul(hDir.y).sub(fold.w.mul(hDir.x))).mul(IONO_RAY_FREQUENCY).toVar() as N
-    const clockRay1 = clock.mul(0.45).toVar() as N
-    const clockRay2 = clock.mul(0.3).toVar() as N
+    const clockRay1 = u.derived.z as N
+    const clockRay2 = u.derived.w as N
+    const waveIn0 = [u.waveInit0.x, u.waveInit0.z, u.waveInit1.x] as const
+    const wavePh0 = [u.waveInit0.y, u.waveInit0.w, u.waveInit1.y] as const
     const waveRays = IONO_WAVES.map((def, index) => {
-      const scale = TAU / IONO_WARP_WAVELENGTH[index]
-      const p0x = place.x.mul(scale), p0y = place.y.mul(scale)
+      const scale = WAVE_SCALES[index]
       const pRx = hDir.x.mul(scale), pRy = hDir.y.mul(scale)
       const phR = pRx.mul(def.k[0]).add(pRy.mul(def.k[1])).toVar() as N
       const inR = pRx.mul(def.bendK[0]).add(pRy.mul(def.bendK[1])).toVar() as N
       return {
-        in0: p0x.mul(def.bendK[0]).add(p0y.mul(def.bendK[1])).add(clock.mul(def.bendDrift)).toVar() as N,
+        in0: waveIn0[index] as N,
         inR,
-        ph0: p0x.mul(def.k[0]).add(p0y.mul(def.k[1])).add(clock.mul(def.drift)).toVar() as N,
+        ph0: wavePh0[index] as N,
         phR,
         bDir: inR.mul(def.bend).toVar() as N,
         bend: def.bend,
@@ -132,10 +167,9 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
      * ionosphere.curvedMoments for one family: the pulse's three means along the fold curve
      * u0 + slope s + curve s squared, as (mean, with s, with s squared).
      */
-    const curvedMoments = (u0: N, slope: N, curve: N, width: N): N => {
+    const curvedMoments = (u0: N, slope: N, curve: N, width: N, invWidth: N): N => {
       const sum = vec3(0.0).toVar() as N
       const at = (v: N): N => u0.add(slope.add(curve.mul(v)).mul(v))
-      const invWidth = float(1.0).div(width).toVar() as N
       const slope2 = slope.mul(slope).toVar() as N
       const curve4 = curve.mul(4.0).toVar() as N
       const invCurve2 = float(1.0).div(select(abs(curve).lessThan(1e-9), 1e-9, curve).mul(2.0)).toVar() as N
@@ -204,8 +238,8 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       If(min(straight.x, straight.y).lessThan(1.0), () => {
         const start = f0.sub(nearest).toVar() as N, lean = d.sub(bend).toVar() as N
         const first = vec3(0.0).toVar() as N, second = vec3(0.0).toVar() as N
-        If(straight.x.lessThan(1.0), () => { first.assign(curvedMoments(start.x, lean.x, bend.x, widths.x)) })
-        If(straight.y.lessThan(1.0).and(families.y.greaterThan(0.001)), () => { second.assign(curvedMoments(start.y, lean.y, bend.y, widths.y)) })
+        If(straight.x.lessThan(1.0), () => { first.assign(curvedMoments(start.x, lean.x, bend.x, widths.x, invWidths.x)) })
+        If(straight.y.lessThan(1.0).and(families.y.greaterThan(0.001)), () => { second.assign(curvedMoments(start.y, lean.y, bend.y, widths.y, invWidths.y)) })
         m0.assign(vec2(first.x, second.x)); m1.assign(vec2(first.y, second.y)); m2.assign(vec2(first.z, second.z))
       })
       const flat = vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)).toVar() as N
