@@ -267,6 +267,18 @@ export const buggyCornerDownforce = defineParam({
   default: 0, betaDefault: 0.2, min: 0, max: 1, step: 0.05,
 })
 
+/**
+ * Issue 311. The lava sea seen from far off (src/fx/material.ts): past the distance where its
+ * near pattern is smaller than a pixel it was one flat orange. 1 to 3 give it a pattern hundreds
+ * of metres across instead: 1 dark plates parted by glowing rifts, 2 slow convection bands and
+ * upwellings, 3 a dark crust laced with thin bright veins. 0 is the flat glow as shipped. A world
+ * setting like the other lava looks: everyone in a room sees the same sea.
+ */
+export const lavaFarTexture = defineParam<number>({
+  id: 'lava.farTexture', label: 'Distant lava (preview): 0 flat glow, 1 tectonic rifts, 2 convection swirls, 3 ash-veined crust',
+  group: 'Lava', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
 export const fireflyGlades = defineParam<number>({
   id: 'terrain.fireflyGlades', label: 'Firefly swarm glades', group: 'Terrain', scope: 'world',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
