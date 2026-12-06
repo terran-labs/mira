@@ -37,7 +37,7 @@ function compass(dx: number, dz: number): string {
 }
 
 function liquidAt(terrain: Terrain, x: number, z: number): number {
-  const l = terrain.liquidHeightAt?.(x, z)
+  const l = terrain.liquidLevelAt ? terrain.liquidLevelAt(x, z) : terrain.liquidHeightAt?.(x, z)
   return l == null || Number.isNaN(l) ? -Infinity : l
 }
 
@@ -106,6 +106,7 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) heights[j * n + i] = terrain.heightAt(at(i), at(j))
   const peaks: number[] = []
   const exclusion = summit ? summit.rimRadius * 1.6 : 0
+  const exclusionSq = exclusion * exclusion
   for (let j = 1; j < n - 1; j++) {
     for (let i = 1; i < n - 1; i++) {
       const h = heights[j * n + i]
@@ -115,7 +116,8 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
       }
       if (!top) continue
       const x = at(i), z = at(j)
-      if (!dry(terrain, x, z) || Math.hypot(x - centreX, z - centreZ) < exclusion) continue
+      const dx = x - centreX, dz = z - centreZ
+      if (dx * dx + dz * dz < exclusionSq || !dry(terrain, x, z)) continue
       peaks.push(j * n + i)
     }
   }
@@ -171,6 +173,7 @@ const ROUTE_TRIES = 3
 /** A coarse grid of where one vehicle has been. */
 export class ExplorationMap {
   readonly cell: number
+  private readonly invCell: number
   readonly n: number
   readonly points: readonly PointOfInterest[]
   private readonly half: number
@@ -185,7 +188,8 @@ export class ExplorationMap {
 
   constructor(private readonly terrain: Terrain, options: ExplorationOptions = {}) {
     this.cell = options.cellSize ?? 64
-    this.n = Math.max(1, Math.floor(terrain.size / this.cell))
+    this.invCell = 1 / this.cell
+    this.n = Math.max(1, Math.floor(terrain.size * this.invCell))
     this.half = terrain.size / 2
     const cells = this.n * this.n
     this.visits = new Uint16Array(cells)
@@ -209,8 +213,8 @@ export class ExplorationMap {
 
   /** Cell index of a position, or -1 outside the grid. */
   cellAt(x: number, z: number): number {
-    const i = Math.floor((x + this.half) / this.cell)
-    const j = Math.floor((z + this.half) / this.cell)
+    const i = Math.floor((x + this.half) * this.invCell)
+    const j = Math.floor((z + this.half) * this.invCell)
     return i < 0 || j < 0 || i >= this.n || j >= this.n ? -1 : j * this.n + i
   }
 
