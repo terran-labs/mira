@@ -748,7 +748,7 @@ export class AbyssalFauna {
     const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
     /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
     const front = (x: Node, at: Node, tail: number): Node => {
-      const fade = smoothstep(at.sub(tail), at, x)
+      const fade = smoothstep(at.sub(tail), at, x).toVar()
       return float(1).sub(smoothstep(at, at.add(0.06), x)).mul(fade).mul(fade)
     }
     // A second colour a step round the wheel, for gradients along a tentacle or a wing.
@@ -776,8 +776,8 @@ export class AbyssalFauna {
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
     // keeps its own tempo.
     {
-      const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(own1.mul(0.7).add(1.15)).add(phase)
-      const squeeze = sin(beat.add(sin(beat).mul(0.7))).mul(0.5).add(0.5)
+      const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(own1.mul(0.7).add(1.15)).add(phase).toVar()
+      const squeeze = sin(beat.add(sin(beat).mul(0.7))).mul(0.5).add(0.5).toVar()
       // Branch bell vs ribbon vertex deformation so bell vertices skip radial length/div and 3 ribbon trig waves.
       const bodyPos = Fn(() => {
         const out = vec3(0, 0, 0).toVar()
@@ -788,12 +788,12 @@ export class AbyssalFauna {
           out.assign(vec3(bellXZ.x, bellY, bellXZ.y))
         }).Else(() => {
           // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
-          const radial = positionLocal.xz.mul(inverseSqrt(positionLocal.xz.dot(positionLocal.xz).max(1e-8)))
+          const radial = positionLocal.xz.mul(inverseSqrt(positionLocal.xz.dot(positionLocal.xz).max(1e-8))).toVar()
           const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
           const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
           const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
             .add(radial.mul(wave.mul(along).mul(0.3)))
-            .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22)))
+            .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22))).toVar()
           const ribbonY = positionLocal.y.mul(sin(beat.sub(along.mul(3))).mul(0.08).add(1))
           out.assign(vec3(ribbonXZ.x, ribbonY, ribbonXZ.y))
         })
@@ -805,13 +805,13 @@ export class AbyssalFauna {
       // The pulse. Where a point is on the way light travels through the body, 0..1: down the
       // bell from the crown (0) to the margin (0.4), then out along the oral arms under the
       // crown (0.42..0.7) and down the tentacles from the rim (0.45..1).
-      const isArm = float(1).sub(smoothstep(float(0.4), float(0.7), part.w)).mul(isRibbon)
+      const isArm = float(1).sub(smoothstep(float(0.4), float(0.7), part.w)).mul(isRibbon).toVar()
       const path = along.mul(0.4).mul(float(1).sub(isRibbon))
         .add(along.mul(0.55).add(0.45).mul(isRibbon.sub(isArm)))
         .add(along.mul(0.28).add(0.42).mul(isArm))
       // Every 9 to 20 seconds, the jelly's own period, a front leaves the crown and takes
       // about three and a half seconds to reach the tips. Between pulses it rests.
-      const period = own2.mul(0.06).add(0.05)
+      const period = own2.mul(0.06).add(0.05).toVar()
       // Hoist per-instance colour, pulse fronts, emission, and vertex-linear path into packed varyings
       // so fragment pixels skip fract/div/smoothstep setup across every jelly bell and ribbon.
       const vJellyHueEmit = vec4(hue2, emission).toVarying('vJellyHueEmit')
@@ -841,11 +841,11 @@ export class AbyssalFauna {
           // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
           // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
           // flashes round the margin as it arrives there.
-          const toCam = cameraPosition.sub(positionWorld)
+          const toCam = cameraPosition.sub(positionWorld).toVar()
           const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
-          const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)), rim = graze.mul(graze)
-          const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
-          const margin = smoothstep(float(0.8), float(1), along)
+          const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
+          const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs()).toVar()
+          const margin = smoothstep(float(0.8), float(1), along).toVar()
           const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
           // The whole dome holds a little light, like a lantern's paper.
           const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
@@ -856,9 +856,9 @@ export class AbyssalFauna {
           // A ribbon slides from the first colour to the second toward its tip. The broad arms
           // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
           // each node lights as the pulse reaches it.
-          const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
+          const tip = float(1).sub(smoothstep(float(0.7), float(1), along)).toVar()
           // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
-          const node = smoothstep(float(0), float(0.9), sin(along.mul(Math.PI * 14).add(part.y.mul(40))))
+          const node = smoothstep(float(0), float(0.9), sin(along.mul(Math.PI * 14).add(part.y.mul(40)))).toVar()
           const ribLight = float(0).toVar()
           // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
           If(vJellyFrontPath.w.greaterThan(0.5), () => {
@@ -875,7 +875,7 @@ export class AbyssalFauna {
       })().toVar()
       const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
       const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
-      const shine = jellyOut.xyz.mul(vJellyHueEmit.w)
+      const shine = jellyOut.xyz.mul(vJellyHueEmit.w).toVar()
       const film = jellyOut.w
       m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
       m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vJellyCS.y)
@@ -903,18 +903,18 @@ export class AbyssalFauna {
       })().toVar()
       const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
       // Bank about the spine, then turn to the heading.
-      const cb = cos(pose.y), sb = sin(pose.y), ch = cos(pose.x), sh = sin(pose.x)
-      const bx = lx.mul(cb).sub(ly.mul(sb)), by = lx.mul(sb).add(ly.mul(cb))
+      const cb = cos(pose.y).toVar(), sb = sin(pose.y).toVar(), ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
+      const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
       m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
       // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = smoothstep(float(-0.3), float(0.3), positionWorld.y.sub(cameraPosition.y))
+      const belly = smoothstep(float(-0.3), float(0.3), positionWorld.y.sub(cameraPosition.y)).toVar()
       const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
       const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = float(1).sub(smoothstep(float(0), float(0.16), inside)).mul(float(1).sub(isTail.mul(0.65)))
       // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
-      const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
+      const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5).toVar()
       const swell = tide.mul(tide).max(flare).mul(0.55).add(0.45)
       const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
       const vMantaWave = vec4(
@@ -923,7 +923,7 @@ export class AbyssalFauna {
         phase.sub(time.mul(own1.mul(0.9).add(1.7))),
         glow.mul(night.mul(0.9).add(0.1)).mul(0.55),
       ).toVarying('vMantaWave')
-      const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5), run = pulse.mul(pulse).mul(vMantaWave.y)
+      const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar(), run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
       // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/smoothsteps.
       const shine = Fn(() => {
         const out = hue.mul(edge.mul(run.mul(0.45).add(0.22))).mul(vMantaWave.x).toVar()
