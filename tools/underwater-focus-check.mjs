@@ -158,7 +158,7 @@ async function rig(page) {
     }
     const index = s.game.systems.findIndex((system) => system.underwater)
     if (index < 0) throw new Error('no underwater system to place the camera ahead of')
-    s.game.systems.splice(index, 0, hold)
+    s.game.add(hold, s.game.systems[index])
     return { seaLevel, groveSea: sea(grove.x, grove.z), kelpInRange: kelp.length, grove: { ...grove, plantsWithin14m: most, depth: depth(grove.x, grove.z) }, deep: { ...deep, depth: depth(deep.x, deep.z) } }
   })
 }

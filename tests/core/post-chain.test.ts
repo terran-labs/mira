@@ -2,11 +2,17 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Param, ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
-import { PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
+import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
 describe('post chain hook', () => {
+  it('keeps bilinear lobes contiguous and some sharp detail halfway through the focal range', () => {
+    // Beyond two texels a bright point can skip the adjacent lobe entirely.
+    expect(FOCUS_BILINEAR_OFFSET).toBeGreaterThan(0)
+    expect(FOCUS_BILINEAR_OFFSET).toBeLessThan(2)
+    expect(THREE.MathUtils.smoothstep(0.5, 0, FOCUS_FULL)).toBeLessThan(1)
+  })
   it('parks underwater focus after resizing in air and resumes on the next dive', () => {
     const pass = { autoUpdate: true, textureNeedsUpdate: true }
     updateFocusPass(pass, 0)

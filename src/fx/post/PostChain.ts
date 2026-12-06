@@ -40,7 +40,7 @@ import { longFrames } from '../../core/longFrames'
  *                   flickers it; in clear view nothing changes.
  *   lens flare      an anamorphic streak and three ghosts, from the sun's screen position,
  *                   scaled by the same disc reading: the volcano or a jet eclipses it.
- *   murk focus      under water only: a separable blur whose reach grows with the metres
+ *   murk focus      under water only: a prefiltered blur whose reach grows with the metres
  *                   of water along each sight line (post.underwaterFocus). Not redrawn, and
  *                   its composite skipped, while the camera is in air.
  *   tone map        the renderer's own ACES and exposure, as renderer.render would.
@@ -113,8 +113,10 @@ export const STRATA_THIN = 0.35, STRATA_SOLID = 0.85
  * starts to dim it.
  */
 export const SUN_TAPS = 16, SUN_PROBE = 0.012
-/** Maximum filter reach relative to screen height (24 pixels at 900p). */
-const FOCUS_RADIUS = 24 / 900
+/** Maximum filter reach relative to screen height (8 pixels at 900p). */
+const FOCUS_RADIUS = 8 / 900
+/** Bilinear pair for the adjacent 4 and 1 lobes of a binomial filter. */
+export const FOCUS_BILINEAR_OFFSET = 1 + 1 / 5
 /**
  * The watched vehicle, to the murk focus: a sphere this many metres round it. A sight line
  * through it has crossed no more water than lies in front of the sphere, whatever its depth
@@ -124,7 +126,7 @@ const FOCUS_RADIUS = 24 / 900
  */
 export const FOCUS_SUBJECT_RADIUS = 3.6, FOCUS_SUBJECT_CORE = 0.6
 /** Share of full softness at which a pixel shows the blurred picture alone. */
-export const FOCUS_FULL = 0.5
+export const FOCUS_FULL = 1
 /** RTTNode can request an extra draw after a resize even with autoUpdate off. */
 export function updateFocusPass(pass: { autoUpdate: boolean; textureNeedsUpdate: boolean } | null, strength: number) {
   if (!pass) return
@@ -1390,29 +1392,28 @@ export class PostChain {
         const inside = float(1).sub(smoothstep(radius.mul(FOCUS_SUBJECT_CORE), radius.max(1e-3), off)).mul(step(0, along))
         return smoothstep(u.focusNear, u.focusFar, path).mul(float(1).sub(inside))
       }
-      // Carry weighted radiance and weight through both axes. A dry or focused
-      // sample then contributes neither colour nor weight during interpolation.
+      // Average each reduced pixel's full source footprint before blurring.
       const options = { resolutionScale: focusScale, type: THREE.HalfFloatType }
       const horizontal = Fn(() => {
         const p = uv().toVar()
         const sum = vec4(0).toVar()
+        const footprint = fwidth(p).toVar()
+        const size = vec2(color.size()).toVar()
         const centreLenSq = dot(u.focusSubject.xyz, u.focusSubject.xyz).toVar()
-        const here = softnessHere(p, centreLenSq).toVar()
-        If(here.greaterThan(0.001), () => {
-          const reach: N = here.mul(FOCUS_RADIUS / 4).mul(u.invAspect).toVar()
-          const size = vec2(color.size()).toVar()
-          const invSize = vec2(1, 1).div(size).toVar()
-          const maxIdx = size.sub(1).toVar()
-          for (let i = -4; i <= 4; i++) {
-            // Classify the source texel itself, before interpolating across a waterline.
-            const q = p.add(vec2(reach.mul(i), 0)).mul(size).floor().clamp(vec2(0), maxIdx).add(0.5).mul(invSize).toVar()
-            const w = softnessHere(q, centreLenSq).mul((5 - Math.abs(i)) / 25).toVar()
-            If(u.focusSplit.greaterThan(0.5), () => {
-              w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
-            })
+        const gather = (count: number, split: boolean) => {
+          for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) {
+            const offset = vec2((x + 0.5) / count - 0.5, (y + 0.5) / count - 0.5)
+            const at = p.add(footprint.mul(offset))
+            // At the waterline, classify the texel before interpolating any sky colour.
+            const q = (split ? at.mul(size).floor().add(0.5).div(size) : at).toVar()
+            const w = softnessHere(q, centreLenSq).div(count * count).toVar()
+            if (split) w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
             sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
           }
-        })
+        }
+        const width = Math.ceil(1 / focusScale)
+        If(u.focusSplit.greaterThan(0.5), () => gather(width, true))
+          .Else(() => gather(Math.ceil(width / 2), false))
         return sum
       })
       const first: N = rtt(horizontal(), null, null, options)
@@ -1420,11 +1421,12 @@ export class PostChain {
         const p = uv().toVar()
         const sum = vec4(0).toVar()
         const here = softnessHere(p).toVar()
-        // Sharp near-vehicle and Snell's-window pixels have zero softness: skip all 7 taps.
         If(here.greaterThan(0.001), () => {
-          const reach = here.mul(FOCUS_RADIUS / 3).toVar()
-          for (let i = -3; i <= 3; i++) {
-            sum.addAssign(first.sample(p.add(vec2(0, reach.mul(i)))).mul((4 - Math.abs(i)) / 16))
+          const texel = vec2(1).div(vec2(first.size())).toVar()
+          const stride = min(texel.mul(FOCUS_BILINEAR_OFFSET), vec2(u.invAspect, 1).mul(FOCUS_RADIUS).mul(here)).toVar()
+          for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+            const weight = (x === 0 ? 6 : 5) * (y === 0 ? 6 : 5) / 256
+            sum.addAssign(first.sample(p.add(vec2(x, y).mul(stride))).mul(weight))
           }
         })
         return sum
