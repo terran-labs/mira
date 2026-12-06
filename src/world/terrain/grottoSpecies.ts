@@ -106,21 +106,39 @@ const BIOME_GRADE: readonly { tint: RGB; colour: number; light: number }[] = [
   { tint: [0.94, 1.04, 0.92], colour: 0.95, light: 0.86 }, // swamp: damp and mossy
 ]
 
-const grade = (c: RGB, look: number): RGB => {
-  const g = BIOME_GRADE[Math.max(0, Math.min(BIOME_GRADE.length - 1, Math.round(look)))] ?? BIOME_GRADE[3]
+const grade = (c: RGB, g: { tint: RGB; colour: number; light: number }): RGB => {
   const grey = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-  return [0, 1, 2].map(k => Math.max(0, (grey + (c[k] - grey) * g.colour) * g.tint[k] * g.light)) as unknown as RGB
+  const col = g.colour
+  const light = g.light
+  const r = (grey + (c[0] - grey) * col) * g.tint[0] * light
+  const gr = (grey + (c[1] - grey) * col) * g.tint[1] * light
+  const b = (grey + (c[2] - grey) * col) * g.tint[2] * light
+  return [r > 0 ? r : 0, gr > 0 ? gr : 0, b > 0 ? b : 0]
 }
+
+const speciesCache = new Array<GrottoSpecies | undefined>(BIOME_GRADE.length * GROTTO_SPECIES.length)
 
 /** Species `index` as it grows on a planet of `look`. The light after dark keeps its own colour. */
 export function grottoSpeciesFor(index: number, look: number): GrottoSpecies {
-  const s = GROTTO_SPECIES[((index % GROTTO_SPECIES.length) + GROTTO_SPECIES.length) % GROTTO_SPECIES.length]
-  return { ...s, stem: grade(s.stem, look), cap: grade(s.cap, look), rim: grade(s.rim, look), gill: grade(s.gill, look), mark: grade(s.mark, look) }
+  const n = GROTTO_SPECIES.length
+  const specIdx = ((index % n) + n) % n
+  const rounded = Math.round(look)
+  const lookIdx = Number.isNaN(rounded) ? 3 : rounded < 0 ? 0 : rounded >= BIOME_GRADE.length ? BIOME_GRADE.length - 1 : rounded
+  const cacheIdx = lookIdx * n + specIdx
+  let cached = speciesCache[cacheIdx]
+  if (!cached) {
+    const s = GROTTO_SPECIES[specIdx]
+    const g = BIOME_GRADE[lookIdx]
+    cached = { ...s, stem: grade(s.stem, g), cap: grade(s.cap, g), rim: grade(s.rim, g), gill: grade(s.gill, g), mark: grade(s.mark, g) }
+    speciesCache[cacheIdx] = cached
+  }
+  return cached
 }
 
 /** `count` things in an order of its own for each seed: the same seed, the same order. */
 export function shuffled(count: number, seed: number): number[] {
-  const order = Array.from({ length: count }, (_, i) => i)
+  const order = new Array<number>(count)
+  for (let i = 0; i < count; i++) order[i] = i
   for (let i = count - 1; i > 0; i--) {
     const j = (hash2(i, 173, seed) >>> 0) % (i + 1)
     const t = order[i]; order[i] = order[j]; order[j] = t
