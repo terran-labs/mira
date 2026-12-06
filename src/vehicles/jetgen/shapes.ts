@@ -107,10 +107,10 @@ export function bodyRings(keys: number[][], x = 0, seg = 10, around = 28, mirror
  * root to tip; the span may curve, so a wing can crank up or drop into a tip pod.
  * Returns the parameter of each ring so the caller can split the tip off as chrome.
  */
-export function surfRings(keys: number[][], n = 22, around = 20, mirror = false, roundTip = true, linear = false): { rings: THREE.Vector3[][]; t: number[] } {
+export function surfRings(keys: number[][], n = 22, around = 20, mirror = false, roundTip = true, linear = false, stepsPerRow = 2): { rings: THREE.Vector3[][]; t: number[] } {
   const cr = linear ? lerpRows : crSmooth, K = keys.length - 1
   // Straight-edged surfaces put a ring on every row so the cranks stay crisp, and keep square tips.
-  const ts = linear ? Array.from({ length: K * 2 + 1 }, (_, j) => j / (K * 2)) : Array.from({ length: n + 1 }, (_, j) => 1 - (1 - j / n) ** 1.5)
+  const ts = linear ? Array.from({ length: K * stepsPerRow + 1 }, (_, j) => j / (K * stepsPerRow)) : Array.from({ length: n + 1 }, (_, j) => 1 - (1 - j / n) ** 1.5)
   if (linear) roundTip = false
   const rings = ts.map(t => {
     const [x, y, z, ch, tk] = cr(keys, t), [x2, y2] = cr(keys, Math.min(1, t + .002)), [x1, y1] = cr(keys, Math.max(0, t - .002))
@@ -465,7 +465,7 @@ export class Builder {
   }
 
   private surfSide(keys: number[][], o: { mat?: Mat; tip?: Mat; tipFrom?: number; mirror?: boolean; round?: boolean }, m: boolean): void {
-    const { rings, t } = surfRings(keys, Math.max(4, Math.round(24 * this.detail)), this.ring(this.hard ? 8 : 22), m, o.round !== false, this.hard)
+    const { rings, t } = surfRings(keys, Math.max(4, Math.round(24 * this.detail)), this.ring(this.hard ? 8 : 22), m, o.round !== false, this.hard, this.detail < .4 ? 1 : 2)
     // A surface whose last row is on the centre line meets its mirror image there. Slide its
     // end section along the span onto the centre plane, so the two halves mitre exactly.
     const end = keys[keys.length - 1], before = keys[keys.length - 2], dx = (end[0] - before[0]) * (m ? -1 : 1), dy = end[1] - before[1]

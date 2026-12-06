@@ -841,6 +841,7 @@ export class MiraBuggySkin implements BuggySkin {
       }
     }
     for (const body of this.distantBodies) {
+      if (body === this.distantBodies[0] && this.scanOpen.value < .999) continue
       const tips = body.userData.wingTips as WingTipAnchors | undefined
       if (tips?.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
         out.copy(this.tipPoint); found = true
