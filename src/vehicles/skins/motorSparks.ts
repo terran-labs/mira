@@ -97,10 +97,17 @@ export class MotorSparks {
   }
 
   emit(x:number,y:number,z:number,vx:number,vy:number,vz:number,life:number,size:number,r:number,g:number,b:number):void {
-    const i=this.halos+this.next;this.next=(this.next+1)%this.sparks
-    this.origin.setXYZ(i,x,y,z);this.velocity.setXYZ(i,vx,vy,vz)
-    this.info.setXYZW(i,this.clock.value,life,size,0);this.tint.setXYZ(i,r,g,b)
-    this.sparksUntil=Math.max(this.sparksUntil,this.clock.value+life)
+    const i=this.halos+this.next
+    let next=this.next+1;if(next===this.sparks)next=0
+    this.next=next
+    const oa=this.origin.array as Float32Array, va=this.velocity.array as Float32Array, ia=this.info.array as Float32Array, ta=this.tint.array as Float32Array
+    const i3=i*3, i4=i*4
+    oa[i3]=x;oa[i3+1]=y;oa[i3+2]=z
+    va[i3]=vx;va[i3+1]=vy;va[i3+2]=vz
+    ia[i4]=this.clock.value;ia[i4+1]=life;ia[i4+2]=size;ia[i4+3]=0
+    ta[i3]=r;ta[i3+1]=g;ta[i3+2]=b
+    const end=this.clock.value+life
+    if(end>this.sparksUntil)this.sparksUntil=end
     this.sparksDirty=true
   }
 
@@ -112,7 +119,7 @@ export class MotorSparks {
     this.mesh.visible=active
     if(active){
       const count=hasSparks?this.halos+this.sparks:this.halos
-      this.mesh.geometry.instanceCount=count
+      if(this.mesh.geometry.instanceCount!==count)this.mesh.geometry.instanceCount=count
       if(this.halosDirty||this.sparksDirty){
         const uploadCount=this.sparksDirty?count:this.halos
         this.origin.clearUpdateRanges();this.origin.addUpdateRange(0,uploadCount*3);this.origin.needsUpdate=true
