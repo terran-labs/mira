@@ -14,6 +14,7 @@ import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { nightAmount } from '../../world/sky/skyMath'
 import { nightClouds } from '../../world/weather/params'
+import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
@@ -124,6 +125,7 @@ export function cloudVolume(
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
   const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
+  const nightGlow = live(() => nightClouds.value)
   const radius: N = float(1).div(invR.max(1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
@@ -255,7 +257,13 @@ export function cloudVolume(
         const step = end.sub(start).mul(1 / marchSteps)
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
-        const gDen = float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05)
+        // The light of the place the ray enters the layer (sky.orbitalTerminator): the sun's height
+        // over it, not over the camera. Off, the camera's light as it was.
+        const sunHere = float(0).toVar()
+        If(terminatorOn, () => { sunHere.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
+        const here = placeLight(sunHere, sunlight, towardLight)
+        const lightHere = here.sunlight.toVar(), towardHere = here.toward.toVar()
+        const gDen = float(1.3025).sub(dot(direction, towardHere).mul(1.1)).max(0.05)
         const invSqrtG = inverseSqrt(gDen)
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
@@ -271,20 +279,20 @@ export function cloudVolume(
           })
         }
         const lightStep = thickness.mul(0.25)
-        const lightVec = towardLight.mul(lightStep)
+        const lightVec = towardHere.mul(lightStep)
         const lightOff0 = lightVec.mul(0.5)
         const lightOff1 = lightVec.mul(1.5)
         const lightOff2 = lightVec.mul(2.5)
         const negLightK = lightStep.mul(-0.025)
         const negStepK = step.mul(-0.025)
-        const nightBlend = night.min(1.5)
+        const nightBlend = select(terminatorOn, here.night.mul(nightGlow), night).min(1.5)
         const ambWeight = mix(float(0.08), float(0.75), nightBlend)
         const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
-        const sunDirect = sunlight.mul(directScale)
-        const ambTerm = ambient.mul(ambWeight)
-        const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001)
+        const sunDirect = lightHere.mul(directScale)
+        const ambTerm = ambient.mul(ambWeight).mul(here.ambient)
+        const hasSun = max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001)
         const invEnd = float(1).div(end.max(1))
         const stepVec = direction.mul(step)
         const distance = start.add(jitter.mul(step)).toVar()

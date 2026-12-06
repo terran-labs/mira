@@ -78,6 +78,8 @@ export const atmoLive = {
   tauR: [0, 0, 0] as RGB, tauM: [0, 0, 0] as RGB,
   /** What a sky ray that ends on the planet sees there, behind the terrain. */
   ground: [0, 0, 0] as RGB,
+  /** 1 while each stretch of air takes the sun's strength over its own ground (sky.orbitalTerminator), 0 for one strength for the whole sky. */
+  local: 0,
 }
 
 /** Ground projection stays fixed. Add the climb beyond the shell to the depth range. */
@@ -124,7 +126,8 @@ export interface AtmoLut {
   /**
    * ATMO_LUT_SIZE squared texels of (Rayleigh column, Mie column, 0, 1), by
    * (altitude / H, cosine of the sun's zenith angle from -1 to 1). Columns are to the top of
-   * the air toward the sun, in scale heights.
+   * the air toward the sun, in scale heights. The third channel is localSunlight by the same
+   * cosine alone.
    */
   data: Float32Array
 }
@@ -167,7 +170,8 @@ export function buildAtmoLut(shape: AtmoShape, out?: AtmoLut): AtmoLut {
       const o = (j * n + i) * 4
       lut.data[o] = Math.min(colR * invHr, ATMO_COLUMN_MAX)
       lut.data[o + 1] = Math.min(colM * invHm, ATMO_COLUMN_MAX)
-      lut.data[o + 2] = 0
+      // The sun's strength where its height is mu, for sky.orbitalTerminator. Read only with that on.
+      lut.data[o + 2] = localSunlight(mu)
       lut.data[o + 3] = 1
     }
   }
@@ -205,10 +209,16 @@ export interface AtmoState {
   sunScale: number
   /** The planet's own air, 0 none to 1 (world.atmosphere up to 1): scales what is not scattered sunlight. */
   air: number
+  /**
+   * sky.orbitalTerminator: above 0, each step of a sky ray takes the sun's strength over its own
+   * ground (localSunlight), so the air is in daylight where the land under it is, and
+   * atmoSunlight's one number for the whole sky is not applied.
+   */
+  local: number
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1 }
+  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0 }
 }
 
 interface AtmoCacheKey {
@@ -317,6 +327,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   const tauRP0 = tauR0 * rPhase, tauRP1 = tauR1 * rPhase, tauRP2 = tauR2 * rPhase
   const tauMP0 = tauM0 * mPhase, tauMP1 = tauM1 * mPhase, tauMP2 = tauM2 * mPhase
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
+  const local = a.local > 0
   let colR = 0, colM = 0
   let light0 = 0, light1 = 0, light2 = 0
   for (let i = 0; i < n; i++) {
@@ -331,9 +342,10 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const sunCos = (rcSunY + t * cosTheta) / pr
     const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
-    light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM))
-    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM))
-    light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM))
+    const lit = local ? localSunlight(sunCos) : 1
+    light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
+    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
+    light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
   out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
@@ -400,6 +412,14 @@ export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): 
   return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) * INV_ATMO_SUN_STEEPNESS)) * INV_ATMO_SUN_ZENITH
 }
 
+/**
+ * The sun's strength over ground where the cosine of its zenith angle is `sunCos`: atmoSunlight
+ * without the camera's altitude, for sky.orbitalTerminator. 1 at noon, 0 at Preetham's cutoff.
+ */
+export function localSunlight(sunCos: number): number {
+  return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(sunCos, -1, 1))) * INV_ATMO_SUN_STEEPNESS)) * INV_ATMO_SUN_ZENITH
+}
+
 /** Preetham's sun intensity for the sun's disc, lit from high above until it meets the planet's edge. */
 export function atmoDiscE(sunY: number, shape: AtmoShape, altitude: number): number {
   return sunE(sunAboveLimb(sunY, shape, altitude))
@@ -415,7 +435,8 @@ const MATCH_DIR: Vec3 = [0, 1, 0]
  */
 export function atmoSunScale(a: AtmoState, p: SkyParams): number {
   const ray = atmoMarch(MATCH_DIR, MATCH_SUN, 0, a, _ray)
-  const sunlight = atmoSunlight(MATCH_SUN[1], a.shape, 0)
+  // Straight up from the ground every step has the camera's own sun, so the two agree.
+  const sunlight = a.local > 0 ? 1 : atmoSunlight(MATCH_SUN[1], a.shape, 0)
   for (let i = 0; i < 3; i++) {
     const v = Math.max(0, ray.light[i] * sunlight)
     _rgb[i] = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
@@ -438,7 +459,7 @@ const _ref: RGB = [0, 0, 0]
 export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0], ray: AtmoRay = _ray): RGB {
   atmoMarch(dir, sun, altitude, a, ray)
   const air = Math.min(1, ray.column) * a.air
-  const sunlight = atmoSunlight(sun[1], a.shape, altitude)
+  const sunlight = a.local > 0 ? 1 : atmoSunlight(sun[1], a.shape, altitude)
   const grade = lowSunGrade(sun[1])
   const tint = grade > 0 ? glowTint(p, _glow) : _glow
   const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)

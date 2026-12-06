@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -28,6 +28,8 @@ export const atmoU = {
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
   ground: liveU(groundValue, () => groundValue.set(atmoLive.ground[0], atmoLive.ground[1], atmoLive.ground[2])),
 }
+/** 1 while each step of a sky ray takes its own share of the sun (planetaryAtmo's `local`, sky.orbitalTerminator). */
+const localU: N = liveU(0, () => atmoLive.local)
 /** True while sky.planetaryAtmo is on. */
 export const atmoOn: N = atmoU.shape.w.greaterThan(0.5)
 
@@ -133,7 +135,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
         const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
         const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
-        light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone))
+        // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
+        light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(mix(1.0, toSun.z, localU)))
         colR.addAssign(dR)
         colM.addAssign(dM)
         t.addAssign(ds)

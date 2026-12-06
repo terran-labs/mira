@@ -448,3 +448,52 @@ export const lavaCrustCracks = defineParam<number>({
   id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 358 (the owner, 5 December 2026). Day and night as the round planet has them
+ * (src/world/sky/terminator.ts): every point of the land, sea, clouds and air is lit by the sun's
+ * height over that point, so from high up a curved terminator rolls across the globe; the sun,
+ * moons, companion planets and stars are hidden by the planet's sphere and by nothing else; and
+ * the sun is drawn with a corona and rays. 0 is one sun height for the whole world, as shipped.
+ * Read only with sky.planetaryAtmo on. A world setting: everyone in a room sees the same day.
+ */
+export const skyOrbitalTerminator = defineParam<number>({
+  id: 'sky.orbitalTerminator', label: 'Round-planet day and night, and true eclipses (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Width of the twilight belt between day and night, as a multiple of the ground's own dusk. */
+export const skyTerminatorSoftness = defineParam<number>({
+  id: 'sky.terminatorSoftness', label: 'Terminator: twilight belt width', group: 'Sky', scope: 'world',
+  default: 1, min: 0.4, max: 3, step: 0.05,
+})
+/** How far the twilight belt's light leans to the planet's sunset colour. 1 is the ground's own low sun. */
+export const skyTerminatorWarmth = defineParam<number>({
+  id: 'sky.terminatorWarmth', label: 'Terminator: twilight warmth', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Moonlight and sky light on the far night side, as a multiple of the ground's own night. */
+export const skyTerminatorNight = defineParam<number>({
+  id: 'sky.terminatorNight', label: 'Terminator: night side light', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/**
+ * The sun's look with the preview on: 0 the plain disc, 1 the lobby's sun (core, bloom, haze and
+ * moving shafts), 2 an eclipse corona of streamers, 3 a starburst of fine spikes. The planet's
+ * edge cuts across all of it. A client setting: it is a look.
+ */
+export const skySunLook = defineParam<number>({
+  id: 'sky.sunLook', label: 'Sun look (preview): 0 disc, 1 lobby sun, 2 corona streamers, 3 starburst',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+export const skySunGlow = defineParam<number>({
+  id: 'sky.sunGlow', label: 'Sun: corona brightness', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const skySunRays = defineParam<number>({
+  id: 'sky.sunRays', label: 'Sun: ray strength', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const skySunSize = defineParam<number>({
+  id: 'sky.sunSize', label: 'Sun: corona size', group: 'Sky', scope: 'client',
+  default: 1, min: 0.3, max: 3, step: 0.05,
+})
