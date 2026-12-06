@@ -405,6 +405,7 @@ export class Monument implements System {
     landmarkResonance.active = false
     clearSanctuary()
     landmarkResonance.swell = 0
+    this.lastPlaceX = NaN
   }
 
   rebuild(): void {
@@ -598,13 +599,33 @@ export class Monument implements System {
 
   private mainTopAngle = 0
   private mainTopAngleInvR = -1
+  private lastPlaceX = NaN
+  private lastPlaceZ = NaN
+  private lastPlaceDrawDist = NaN
+  private lastPlaceArch = false
+  private lastPlaceInvR = NaN
+  private lastPlaceHsX = NaN
+  private lastPlaceHsZ = NaN
+  private lastPlaceEyeM = NaN
+  private lastPlaceSeaA = NaN
 
   private place(): void {
     const cam = this.camera?.position
     if (!cam) return
-    const size = this.sampler.data.size
     const hs = horizonState()
     const hsInvR = hs.invR
+    if (
+      cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
+      && this.drawDistance === this.lastPlaceDrawDist
+      && this.archEnabled === this.lastPlaceArch
+      && hsInvR === this.lastPlaceInvR
+      && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
+    ) return
+    this.lastPlaceX = cam.x; this.lastPlaceZ = cam.z
+    this.lastPlaceDrawDist = this.drawDistance; this.lastPlaceArch = this.archEnabled
+    this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
+    this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
+    const size = this.sampler.data.size
     const m = this.placement
     if (m) {
       const wx = nearestImage(m.x, cam.x, size)

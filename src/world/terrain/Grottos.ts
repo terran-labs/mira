@@ -456,6 +456,7 @@ export class Grottos implements System {
     this.footprints = undefined
     this.count = 0
     this.inView = 0
+    this.lastUpdX = NaN
   }
 
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
@@ -603,18 +604,44 @@ export class Grottos implements System {
     this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.set(pl.scale * s.girth, pl.scale * s.tall, pl.scale * s.girth))
   }
 
+  private lastUpdX = NaN
+  private lastUpdY = NaN
+  private lastUpdZ = NaN
+  private lastUpdGfx = -1
+  private lastUpdDrawDist = NaN
+  private lastUpdInvR = NaN
+  private lastUpdHsX = NaN
+  private lastUpdHsZ = NaN
+  private lastUpdEyeM = NaN
+  private lastUpdSeaA = NaN
+
   update(): void {
     if (this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const c = this.camera?.position, size = this.sampler.data.size
+    const hs = horizonState()
+    const hsInvR = hs.invR
+    if (c && this.lean.size === 0
+      && c.x === this.lastUpdX && c.y === this.lastUpdY && c.z === this.lastUpdZ
+      && graphics === this.lastUpdGfx && this.drawDistance === this.lastUpdDrawDist
+      && hsInvR === this.lastUpdInvR
+      && (hsInvR <= 0 || (hs.x === this.lastUpdHsX && hs.z === this.lastUpdHsZ && hs.eyeAngleMargin === this.lastUpdEyeM && hs.seaHorizonAngle === this.lastUpdSeaA))
+    ) return
+    if (c) {
+      this.lastUpdX = c.x; this.lastUpdY = c.y; this.lastUpdZ = c.z
+      this.lastUpdGfx = graphics; this.lastUpdDrawDist = this.drawDistance
+      this.lastUpdInvR = hsInvR; this.lastUpdHsX = hs.x; this.lastUpdHsZ = hs.z
+      this.lastUpdEyeM = hs.eyeAngleMargin; this.lastUpdSeaA = hs.seaHorizonAngle
+    } else {
+      this.lastUpdX = NaN
+    }
     const drawDistSq = this.drawDistance * this.drawDistance
     const lodScale = LOD_SCALE[graphics]
     const lodCap = LOD_CAP[graphics]
     const qualityShare = QUALITY_SHARE[graphics]
-    const farCutSq = (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2
-    const hs = horizonState()
-    const hsInvR = hs.invR
+    const farCut = LOD_REACH[0] * (1 + LOD_HYSTERESIS)
+    const farCutSq = farCut * farCut
     let count = 0, inView = 0
     for (let si = 0; si < this.stands.length; si++) {
       const s = this.stands[si]

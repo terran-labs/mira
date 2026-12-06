@@ -99,11 +99,29 @@ export const blendU = uniform(new THREE.Vector4(0, ROOT_SHARPNESS, 1, 0))
 /** x: 1 while the preview is on (seat on the slope), y: metres sunk (0 while off). */
 export const seatU = uniform(new THREE.Vector2(0, 0))
 
+let lastVegOn = -1
+let lastVegRoot = NaN
+let lastVegContact = NaN
+let lastVegBack = NaN
+let lastVegSeat = NaN
+
 /** Take up the settings. Called every frame by whatever draws plants; cheap enough to call twice. */
 export function syncVegBlend(): boolean {
   const on = vegBlend.value > 0
-  blendU.value.set(on ? 1 : 0, rootPower(vegRootBlend.value), on ? vegContactShade.value : 0, on ? vegBacklight.value : 0)
-  seatU.value.set(on ? 1 : 0, on ? vegSeat.value * 0.01 : 0)
+  const onNum = on ? 1 : 0
+  const rootVal = vegRootBlend.value
+  const contactVal = on ? vegContactShade.value : 0
+  const backVal = on ? vegBacklight.value : 0
+  const seatVal = on ? vegSeat.value : 0
+  if (onNum !== lastVegOn || rootVal !== lastVegRoot || contactVal !== lastVegContact || backVal !== lastVegBack || seatVal !== lastVegSeat) {
+    lastVegOn = onNum
+    lastVegRoot = rootVal
+    lastVegContact = contactVal
+    lastVegBack = backVal
+    lastVegSeat = seatVal
+    blendU.value.set(onNum, rootPower(rootVal), contactVal, backVal)
+    seatU.value.set(onNum, seatVal * 0.01)
+  }
   return on
 }
 

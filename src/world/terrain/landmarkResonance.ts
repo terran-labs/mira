@@ -74,14 +74,18 @@ export function stepResonance(
 ): void {
   const step = Math.max(0, Math.min(0.25, finite(dt)))
   if (step > 0 && last.set) {
-    const moved = Math.hypot(cx - last.x, cy - last.y, cz - last.z) / step
+    const mdx = cx - last.x, mdy = cy - last.y, mdz = cz - last.z
+    const moved = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / step
     if (moved < MAX_SPEED) s.speed += (moved - s.speed) * Math.min(1, step / SPEED_SMOOTH)
   }
   last.x = cx; last.y = cy; last.z = cz; last.set = true
   s.speed = finite(s.speed)
-  s.distance = Math.hypot(cx - s.x, cy - s.y, cz - s.z)
+  const dx = cx - s.x, dy = cy - s.y, dz = cz - s.z
+  s.distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
   s.clock = finite(s.clock + step)
   const want = s.active && s.effect > 0 ? resonanceDrive(s.distance, s.speed, s.radius) : 0
-  const tau = want > s.swell ? SWELL_ATTACK : SWELL_RELEASE
-  s.swell = Math.max(0, Math.min(1, finite(s.swell + (want - s.swell) * (1 - Math.exp(-step / tau)))))
+  if (want !== s.swell) {
+    const tau = want > s.swell ? SWELL_ATTACK : SWELL_RELEASE
+    s.swell = Math.max(0, Math.min(1, finite(s.swell + (want - s.swell) * (1 - Math.exp(-step / tau)))))
+  }
 }

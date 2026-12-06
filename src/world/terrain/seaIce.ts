@@ -23,9 +23,12 @@ export const SEA_ICE_FRICTION = 0.06
 /** Half the slab's thickness. Thick enough that nothing tunnels through it at speed. */
 const SLAB = 2
 
+let seaFrozenParam: ReturnType<typeof params.get> | undefined
+
 /** True when the world's sea is frozen. */
 export function seaFrozen(): boolean {
-  return params.get('world.seaFrozen')?.value === true
+  if (!seaFrozenParam) seaFrozenParam = params.get('world.seaFrozen')
+  return seaFrozenParam?.value === true
 }
 
 /**

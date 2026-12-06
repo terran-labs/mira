@@ -830,6 +830,7 @@ class Layer {
     const subCells = gx1 >= gx0 && gz1 >= gz0 ? (gx1 - gx0 + 1) * (gz1 - gz0 + 1) : 0
     if (this.filled && subCells > 0 && subCells < this.activeCount) {
       const activePos = this.activePos
+      const sameGrid = this.cover === cover
       for (let gz = gz0; gz <= gz1; gz++) {
         let j = gz % n
         if (j < 0) j += n
@@ -842,11 +843,17 @@ class Layer {
           const o3 = s * 3, x = O[o3], z = O[o3 + 2]
           const dx = x - cx, dz = z - cz
           if (dx * dx + dz * dz > r2) continue
-          let ci = Math.floor(x * invSpacing) % SHADE_N
-          if (ci < 0) ci += SHADE_N
-          let cj = Math.floor(z * invSpacing) % SHADE_N
-          if (cj < 0) cj += SHADE_N
-          const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
+          let covByte: number
+          if (sameGrid) {
+            covByte = cover[s]
+          } else {
+            let ci = Math.floor(x * invSpacing) % SHADE_N
+            if (ci < 0) ci += SHADE_N
+            let cj = Math.floor(z * invSpacing) % SHADE_N
+            if (cj < 0) cj += SHADE_N
+            covByte = cover[cj * SHADE_N + ci]
+          }
+          const raw = covByte * invRange - floorOffset
           const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
           field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
         }
@@ -1855,6 +1862,10 @@ export class GroundCover implements System {
       || wildflowers.value !== this.plantedWildflowers
   }
 
+  private lastHeading = NaN
+  private lastCosH = 1
+  private lastSinH = 0
+
   update(dt = 1 / 60): void {
     this.applyBudget()
     const blended = syncVegBlend()
@@ -1878,8 +1889,13 @@ export class GroundCover implements System {
     }
     // The room's wind: its heading, and its strength from a calm to a gale.
     const heading = prevailingWindHeading(), strength = prevailingWindStrength()
-    const cosH = Math.cos(heading), sinH = Math.sin(heading)
-    windDir.value.set(cosH, sinH)
+    if (heading !== this.lastHeading) {
+      this.lastHeading = heading
+      this.lastCosH = Math.cos(heading)
+      this.lastSinH = Math.sin(heading)
+      windDir.value.set(this.lastCosH, this.lastSinH)
+    }
+    const cosH = this.lastCosH, sinH = this.lastSinH
     windAmp.value = 0.35 + 1.25 * strength
     // Kept within a turn so the shader's sine stays exact however long the game runs.
     gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
@@ -1980,10 +1996,14 @@ export class GroundCover implements System {
     }
     while (trail.length && this.clock - trail[0].t > 1) this.trailPool.push(trail.shift()!)
     const last = trail[trail.length - 1]
-    if (lead.o && (!last || (lead.x - last.x) ** 2 + (lead.z - last.z) ** 2 > 0.09)) {
-      const rec = this.trailPool.pop() ?? { x: 0, z: 0, t: 0, r: 0, w: 0 }
-      rec.x = lead.x; rec.z = lead.z; rec.t = this.clock; rec.r = lead.r; rec.w = lead.w
-      trail.push(rec)
+    if (lead.o) {
+      const ldx = last ? lead.x - last.x : 1
+      const ldz = last ? lead.z - last.z : 0
+      if (!last || ldx * ldx + ldz * ldz > 0.09) {
+        const rec = this.trailPool.pop() ?? { x: 0, z: 0, t: 0, r: 0, w: 0 }
+        rec.x = lead.x; rec.z = lead.z; rec.t = this.clock; rec.r = lead.r; rec.w = lead.w
+        trail.push(rec)
+      }
     }
     let k = slots.length
     for (let ti = 0; ti < TRAIL_TAPS.length; ti++) {

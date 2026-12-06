@@ -364,6 +364,7 @@ export class SunkenStructures implements System {
     this.clear()
     this.syncX = NaN
     this.syncZ = NaN
+    this.lastPlaceX = NaN
     const data = this.sampler.data
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
@@ -444,16 +445,42 @@ export class SunkenStructures implements System {
     }
   }
 
+  private lastPlaceX = NaN
+  private lastPlaceY = NaN
+  private lastPlaceZ = NaN
+  private lastPlaceDrawDist = NaN
+  private lastPlaceSea = NaN
+  private lastPlaceGlow = false
+  private lastPlaceClarity = NaN
+  private lastPlaceInvR = NaN
+  private lastPlaceHsX = NaN
+  private lastPlaceHsZ = NaN
+  private lastPlaceEyeM = NaN
+  private lastPlaceSeaA = NaN
+
   private place(): void {
     if (!this.camera || !this.placed.length) return
     const cam = this.camera.position
-    const size = this.sampler.data.size
     const glowActive = this.glowScale.value > 0.01
     const sea = this.seaUniform.value
-    const aboveSea = cam.y > sea + 1.5
-    const deepCutoffY = sea - Math.max(16, waterClarity.value * 1.6)
+    const clarity = waterClarity.value
     const hs = horizonState()
     const hsInvR = hs.invR
+    if (
+      cam.x === this.lastPlaceX && cam.y === this.lastPlaceY && cam.z === this.lastPlaceZ
+      && this.drawDistance === this.lastPlaceDrawDist
+      && sea === this.lastPlaceSea && glowActive === this.lastPlaceGlow && clarity === this.lastPlaceClarity
+      && hsInvR === this.lastPlaceInvR
+      && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
+    ) return
+    this.lastPlaceX = cam.x; this.lastPlaceY = cam.y; this.lastPlaceZ = cam.z
+    this.lastPlaceDrawDist = this.drawDistance; this.lastPlaceSea = sea
+    this.lastPlaceGlow = glowActive; this.lastPlaceClarity = clarity
+    this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
+    this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
+    const size = this.sampler.data.size
+    const aboveSea = cam.y > sea + 1.5
+    const deepCutoffY = sea - Math.max(16, clarity * 1.6)
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, cam.x, size)
       const wz = nearestImage(p.site.z, cam.z, size)
