@@ -126,26 +126,26 @@ export function buildItMarkerMaterial() {
     const out = vec4(0, 0, 0, 0).toVar()
     If(part.lessThan(0.5), () => {
       // Gem: brightest in the middle of each facet and where it faces you, dark along the edges.
-      const facing = normalView.dot(positionViewDirection).abs()
+      const facing = normalView.dot(positionViewDirection).abs().toVar()
       const centre = smoothstep(0, 1, min(mark.x, min(mark.y, mark.z)).mul(3))
-      const glow = centre.mul(0.55).add(facing.mul(facing).mul(facing).mul(0.6)).mul(mark.w).clamp(0, 1)
-      const invF = float(1).sub(facing)
+      const glow = centre.mul(0.55).add(facing.mul(facing).mul(facing).mul(0.6)).mul(mark.w).clamp(0, 1).toVar()
+      const invF = float(1).sub(facing).toVar()
       const gem = mix(vec3(GEM_EDGE.r, GEM_EDGE.g, GEM_EDGE.b), vec3(GEM_CORE.r, GEM_CORE.g, GEM_CORE.b), glow.mul(glow))
         .add(vec3(GEM_RIM.r, GEM_RIM.g, GEM_RIM.b).mul(invF.mul(invF)))
       out.assign(vec4(gem, float(1)))
     }).ElseIf(part.lessThan(1.5), () => {
       // Halo: soft on both edges of the band.
-      const across = float(1).sub(mark.x.mul(mark.x))
+      const across = float(1).sub(mark.x.mul(mark.x)).toVar()
       out.assign(vec4(HALO.r, HALO.g, HALO.b, across.mul(across).mul(0.75)))
     }).Else(() => {
       // Beam: soft at the sides, a short ramp in at the foot, then a long smooth fade to nothing.
-      const facing = normalView.dot(positionViewDirection).abs()
+      const facing = normalView.dot(positionViewDirection).abs().toVar()
       const along = mark.y
       const beamAlpha = facing.mul(facing.sqrt()).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
       out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
     })
     return out
-  })(partId, mk)
+  })(partId, mk).toVar()
   m.colorNode = evalPart.xyz.mul(scale)
   m.opacityNode = evalPart.w.mul(fade)
   return { material: m, scale, fade, beam }

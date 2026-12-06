@@ -301,23 +301,23 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare squared distance against reach^2 before taking sqrt for the cone falloff.
-      const toLamp = lampA.xyz.sub(positionGeometry) as N
-      const distSq = dot(toLamp, toLamp) as N
+      const toLamp = lampA.xyz.sub(positionGeometry).toVar() as N
+      const distSq = dot(toLamp, toLamp).toVar() as N
       If(distSq.lessThan(axisA.w.mul(axisA.w)), () => {
-        const invDist = inverseSqrt(max(distSq, float(1e-10))) as N
-        const distance = distSq.mul(invDist) as N
-        const l = toLamp.mul(invDist) as N
-        const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
+        const invDist = inverseSqrt(max(distSq, float(1e-10))).toVar() as N
+        const distance = distSq.mul(invDist).toVar() as N
+        const l = toLamp.mul(invDist).toVar() as N
+        const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)).toVar() as N
         If(spot.greaterThan(0.001), () => {
           // A rising slope can face the lamp even above its elevation.
           const upward = normalize(vec3(slope.x.negate(), 1, slope.y.negate()))
           const facing = max(dot(l, upward), float(0)) as N
-          const dRatio = distance.div(axisA.w) as N
-          const dRatio2 = dRatio.mul(dRatio) as N
-          const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1) as N
+          const dRatio = distance.div(axisA.w).toVar() as N
+          const dRatio2 = dRatio.mul(dRatio).toVar() as N
+          const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
           const cutoff = cutBase.mul(cutBase) as N
           // decay 1, as the player's own spots: a linear fall with distance.
-          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(1 / POOL_REFERENCE), 0, 1.5) as N
+          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
           out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
         })
       })

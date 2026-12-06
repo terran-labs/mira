@@ -289,16 +289,16 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
   const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow))).toVar()
   const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7)))).toVar()
   const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))).toVar() : mid
-  // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
-  // flame stays planted) and most at the tip.
-  const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
-  const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
-  const x = p.x.add(curl)
-  // Guard single-tongue (pow+div) and wall-line branches separately so tongues skip wall math and fire lines skip tongue pow/div.
+  // Guard single-tongue (sin/pow+div) and wall-line branches separately so tongues skip wall math and fire lines skip tongue curl/pow/div.
   const bodyShape = Fn(() => {
     const out = float(0).toVar()
     const sp = spread.toVar()
     If(sp.lessThan(0.999), () => {
+      // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
+      // flame stays planted) and most at the tip.
+      const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
+      const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
+      const x = p.x.add(curl)
       // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
       const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
       const tongue = float(1).sub(x.abs().div(half)).mul(1.45)

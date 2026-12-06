@@ -115,11 +115,12 @@ export class RibbonBatch {
         m.opacityNode=float(1)
       }else{
         const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
-        const trailAlive=age.lessThan(1).and(d.z.greaterThan(0.001))
+        const trailAge=age.toVar()
+        const trailAlive=trailAge.lessThan(1).and(d.z.greaterThan(0.001)).toVar()
         const vertOpacity=Fn(()=>{
           const a=float(0).toVar()
           If(trailAlive,()=>{
-            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age)))
+            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,trailAge)))
             a.assign(this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base)
           })
           return a
