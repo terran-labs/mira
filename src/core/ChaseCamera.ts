@@ -265,6 +265,9 @@ export class ChaseCamera implements System {
   private shownYaw = 0
   private shownPitch = 0
   private shownRoll = 0
+  private lastRotPitch = NaN
+  private lastRotYaw = NaN
+  private lastRotRoll = NaN
   private distance = camDistance.value
   private speed = 0
   private elapsed = 0
@@ -505,7 +508,7 @@ export class ChaseCamera implements System {
     if (reset) {
       this.direction.set(0, 0, -1).applyQuaternion(target.quaternion)
       this.yaw = Math.atan2(-this.direction.x, -this.direction.z); this.pitch = 0
-      this.shownYaw = this.yaw; this.shownPitch = 0; this.shownRoll = 0
+      this.shownYaw = this.yaw; this.shownPitch = 0; this.shownRoll = 0; this.lastRotPitch = NaN
       this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ')); this.velocity.set(0, 0, 0)
       this.distance = clamp(camDistance.value, ...zoomLimits(vehicle?.kind)); this.speed = 0; this.lastManual = -Infinity
     }
@@ -565,9 +568,11 @@ export class ChaseCamera implements System {
         const against = clamp(-(this.direction.x * this.nose.x + this.direction.z * this.nose.z) * 2, 0, 1)
         this.backingFor = against > 0.5 && pace < 12 ? this.backingFor + dt : Math.max(0, this.backingFor - dt * 2)
         const hold = against * clamp(3.5 - this.backingFor, 0, 1) * clamp((12 - pace) * 0.25, 0, 1)
-        this.direction.lerp(this.nose, Math.max(hold, slow * 0.6))
+        const blendNose = Math.max(hold, slow * 0.6)
+        if (blendNose > 0) {
+          this.direction.lerp(this.nose, blendNose).normalize()
+        }
       }
-      this.direction.normalize()
       const wantedYaw = Math.atan2(-this.direction.x, -this.direction.z)
       let wantedPitch = Math.asin(clamp(this.direction.y, -1, 1))
       if (!first && !flight) {
@@ -575,12 +580,16 @@ export class ChaseCamera implements System {
         // going, not from the car's vertical speed: that is mostly suspension and bumps, and
         // following it makes the horizon nod. In the air (a jump, a drop) the car's own
         // path is the only guide, so blend back to it with height.
-        const invFlat = 1 / (Math.sqrt(this.direction.x * this.direction.x + this.direction.z * this.direction.z) || 1)
-        const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
         const p = target.position
-        const slope = Math.atan2(surfaceHeight(this.terrain, p.x + ux * 7, p.z + uz * 7) - surfaceHeight(this.terrain, p.x - ux * 4, p.z - uz * 4), 11)
         const air = clamp((p.y - surfaceHeight(this.terrain, p.x, p.z) - 2) * 0.25, 0, 1)
-        wantedPitch = THREE.MathUtils.lerp(slope, wantedPitch, air) * camPitchDamping.value
+        if (air < 1) {
+          const invFlat = 1 / (Math.sqrt(this.direction.x * this.direction.x + this.direction.z * this.direction.z) || 1)
+          const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
+          const slope = Math.atan2(surfaceHeight(this.terrain, p.x + ux * 7, p.z + uz * 7) - surfaceHeight(this.terrain, p.x - ux * 4, p.z - uz * 4), 11)
+          wantedPitch = THREE.MathUtils.lerp(slope, wantedPitch, air) * camPitchDamping.value
+        } else {
+          wantedPitch *= camPitchDamping.value
+        }
       }
       // Turn toward the direction of travel through a critically damped spring on each angle.
       // A plain exponential ease starts turning at full rate the instant the target moves,
@@ -626,10 +635,15 @@ export class ChaseCamera implements System {
       this.shownYaw -= turns
       this.yaw -= turns
     }
-    this.rotation.setFromEuler(this.euler.set(this.shownPitch, this.shownYaw, this.shownRoll, 'YXZ'))
+    if (this.shownPitch !== this.lastRotPitch || this.shownYaw !== this.lastRotYaw || this.shownRoll !== this.lastRotRoll) {
+      this.lastRotPitch = this.shownPitch; this.lastRotYaw = this.shownYaw; this.lastRotRoll = this.shownRoll
+      this.rotation.setFromEuler(this.euler.set(this.shownPitch, this.shownYaw, this.shownRoll, 'YXZ'))
+    }
     if (mode === 4 && !first) {
-      const axis = (positive: string, negative: string) => Number(this.keys.has(positive)) - Number(this.keys.has(negative))
-      this.direction.set(axis('KeyD', 'KeyA'), axis('KeyE', 'KeyQ'), -axis('KeyW', 'KeyS')).applyQuaternion(this.rotation)
+      const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
+      const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
+      const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
+      this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
     } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
@@ -684,7 +698,7 @@ export class ChaseCamera implements System {
       if (camera.position.y < floor) { this.lift += (1 - close) * (floor - camera.position.y); camera.position.y = floor }
     }
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
-    else camera.quaternion.copy(this.rotation)
+    else if (!camera.quaternion.equals(this.rotation)) camera.quaternion.copy(this.rotation)
     if (Number.isFinite(armRadius)) {
       const dx = target.position.x - camera.position.x, dz = target.position.z - camera.position.z
       const arcSq = dx * dx + dz * dz
