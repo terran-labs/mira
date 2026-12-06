@@ -40,7 +40,11 @@ export function stickVector(origin: Readonly<StickPoint>, fingerX: number, finge
   return out
 }
 /** True once a touch has moved far enough from where it went down to be a drag. */
-export const isDrag = (fromX: number, fromY: number, x: number, y: number): boolean => Math.hypot(x - fromX, y - fromY) >= DRAG_THRESHOLD
+const DRAG_THRESHOLD_SQ = DRAG_THRESHOLD * DRAG_THRESHOLD
+export const isDrag = (fromX: number, fromY: number, x: number, y: number): boolean => {
+  const dx = x - fromX, dy = y - fromY
+  return dx * dx + dy * dy >= DRAG_THRESHOLD_SQ
+}
 
 /**
  * A toggle button's aria-pressed, written only when it changes. update() runs every frame, and
@@ -476,6 +480,8 @@ export class TouchControls {
   }
 
   private lastCord: boolean | null = null
+  private lastSpecialPressed: boolean | null = null
+  private lastZorbPressed: boolean | null = null
 
   update(): void {
     if (!this.available) return
@@ -493,8 +499,16 @@ export class TouchControls {
       for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
     }
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
-    pressed(this.specialButton, (this.kind === 'hovercraft' ? this.hoverSubActive : this.input.state.special) && !this.input.state.zorb)
-    pressed(this.zorbButton, this.input.state.zorb)
+    const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : this.input.state.special) && !this.input.state.zorb
+    if (specialOn !== this.lastSpecialPressed) {
+      this.lastSpecialPressed = specialOn
+      pressed(this.specialButton, specialOn)
+    }
+    const zorbOn = this.input.state.zorb
+    if (zorbOn !== this.lastZorbPressed) {
+      this.lastZorbPressed = zorbOn
+      pressed(this.zorbButton, zorbOn)
+    }
   }
   private flipReady = false
   /**

@@ -20,6 +20,7 @@ interface Row {
   shown: string
   unavailable: string
   moving: number
+  ariaLabel: string
   /** Whether the row shows: an accessory with `shown` appears only while it can act (Flip). */
   visible: boolean
 }
@@ -39,6 +40,7 @@ export class AccessoryControls {
   private readonly tip = document.createElement('div')
   private tipTimer: ReturnType<typeof setTimeout> | undefined
   private tipRow: Row | null = null
+  private tipShown = false
 
   constructor(parent: HTMLElement, private readonly input: Input, private readonly onToggle?: () => void, signal?: AbortSignal) {
     this.element.className = 'hud-accessories'
@@ -59,7 +61,7 @@ export class AccessoryControls {
       button.type = 'button'; button.className = 'acc-row'; button.dataset.id = accessory.id
       button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-disabled', 'false')
       button.innerHTML = `${keycapHtml(accessory.code === 'Space' ? 'SP' : accessory.cap)}<span class="acc-name" aria-hidden="true">${accessory.name}</span><i class="acc-pip" aria-hidden="true"></i>`
-      const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, visible: true }
+      const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, ariaLabel: '', visible: true }
       button.addEventListener('click', () => {
         this.wake()
         if (!row.unavailable) { accessory.toggle(this.input); this.onToggle?.() }
@@ -115,8 +117,8 @@ export class AccessoryControls {
       if (s.unavailable !== row.unavailable) row.button.setAttribute('aria-disabled', String(Boolean(s.unavailable)))
       row.on = s.on; row.shown = s.value; row.unavailable = s.unavailable; row.moving = moving
       const label = `${row.accessory.name}: ${s.unavailable ? this.reason(row) : s.value}. Key ${row.accessory.cap}.`
-      if (row.button.getAttribute('aria-label') !== label) row.button.setAttribute('aria-label', label)
-      if (this.tipRow === row && !this.tip.hidden) this.fillTip(row)
+      if (row.ariaLabel !== label) { row.ariaLabel = label; row.button.setAttribute('aria-label', label) }
+      if (this.tipRow === row && this.tipShown) this.fillTip(row)
     }
     if (recount) this.count()
     const awake = now < this.awakeUntil || this.hovered
@@ -137,9 +139,10 @@ export class AccessoryControls {
       this.tip.style.left = `${Math.round(box.right + 12)}px`; this.tip.style.top = 'auto'
       this.tip.style.bottom = `${Math.round(innerHeight - box.bottom)}px`
       this.tip.hidden = false
+      this.tipShown = true
     }, delay)
   }
-  private hideTip(): void { clearTimeout(this.tipTimer); this.tip.hidden = true; this.tipRow = null }
+  private hideTip(): void { clearTimeout(this.tipTimer); this.tip.hidden = true; this.tipShown = false; this.tipRow = null }
 
   dispose(): void { this.hideTip(); this.element.remove(); this.tip.remove() }
 }

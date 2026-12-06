@@ -11,6 +11,7 @@ export class CockpitZoomHud {
   private readonly tape = document.createElement('div')
   private readonly readout = document.createElement('span')
   private offset = NaN
+  private shown = false
   private active?: HTMLButtonElement
   private stops: HTMLButtonElement[] = []
 
@@ -55,7 +56,7 @@ export class CockpitZoomHud {
 
   update(playing: boolean, mode: number, fov: number): void {
     const visible = playing && mode === 1
-    if (this.element.hidden === visible) this.element.hidden = !visible
+    if (visible !== this.shown) { this.shown = visible; this.element.hidden = !visible }
     if (!visible) return
     const zoom = opticalZoom(fov)
     const octave = Math.log2(zoom)

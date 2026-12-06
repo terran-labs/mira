@@ -3396,9 +3396,17 @@ export class Shell implements System {
   private lastGITier = ''
   private lastGIBudgetQ = -1
 
+  private postGiParam = params.get('post.gi')
+  private postOnParam = params.get('post.on')
+  private hoverSubModeParam = params.get('hover.subMode')
+  private touchLeftHandedParam = params.get('touch.leftHanded')
+  private laserAllowedParam = params.get('laser.allowed')
+
   private updateGI(): void {
     // Match the post gate: lite and full allow effects selected by their strength.
-    const value = Number(params.get('post.gi')?.value ?? 0), on = Boolean(params.get('post.on')?.value)
+    if (!this.postGiParam) this.postGiParam = params.get('post.gi')
+    if (!this.postOnParam) this.postOnParam = params.get('post.on')
+    const value = Number(this.postGiParam?.value ?? 0), on = Boolean(this.postOnParam?.value)
     const state = this.game.quality.getQualityState(), level = state.name
     const budget = Math.min(1, Math.max(0, this.game.quality.postBudget))
     const budgetQ = Math.round(budget * 100)
@@ -3431,7 +3439,9 @@ export class Shell implements System {
     // Entering or changing vehicle: the tips when they are on; otherwise no card at all, so the
     // phone's own first-run hint (TouchControls, "Drag on the left to drive") shows again.
     if (!full) { if (controlTips.value) this.tips.restart(); if (!controlTips.value || !hint.classList.contains('is-tips')) this.hideHelp(); return }
-    renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(params.get('hover.subMode')?.value))
+    this.updateGear()
+    if (!this.hoverSubModeParam) this.hoverSubModeParam = params.get('hover.subMode')
+    renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
     fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
@@ -3540,13 +3550,15 @@ export class Shell implements System {
     }
     const busy = !card.hidden && !card.classList.contains('is-tips')
     const on = controlTips.value && this.started && this.playing && !this.menuVisible && !busy
-    const leftHanded = touch && Boolean(params.get('touch.leftHanded')?.value)
+    if (touch && !this.touchLeftHandedParam) this.touchLeftHandedParam = params.get('touch.leftHanded')
+    const leftHanded = touch && Boolean(this.touchLeftHandedParam?.value)
     let lines: TipLine[] = []
     if (on) {
+      if (!this.laserAllowedParam) this.laserAllowedParam = params.get('laser.allowed')
       const a = this.tipArgsScratch
       a.kind = input.kind; a.x = input.x; a.y = input.y; a.z = input.z
       a.brakes = input.brakes; a.special = input.special; a.fire = input.fire; a.zorbed = input.zorbed
-      a.touch = touch; a.leftHanded = leftHanded; a.tagAllowed = Boolean(params.get('laser.allowed')?.value ?? true)
+      a.touch = touch; a.leftHanded = leftHanded; a.tagAllowed = Boolean(this.laserAllowedParam?.value ?? true)
       lines = this.tips.update(dt, a)
     }
     if (busy) return
@@ -3891,13 +3903,16 @@ export class Shell implements System {
   private glassMarked = false
   private lastUiFrost = ''
   private lastDocGfxNum = -1
+  private lastQualityLevel = -1
+  private lastGfxLevelVal: unknown = null
   private bootSettled = false
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
     const hover = this.drivenVehicle
-    const subEnabled = hover?.kind === 'hovercraft' && Boolean(params.get('hover.subMode')?.value)
+    if (hover?.kind === 'hovercraft' && !this.hoverSubModeParam) this.hoverSubModeParam = params.get('hover.subMode')
+    const subEnabled = hover?.kind === 'hovercraft' && Boolean(this.hoverSubModeParam?.value)
     const subActive = subEnabled && hover.wingsOpen && !hover.zorbed
     const canDive = subEnabled && !subActive && !hover.zorbed && 'canEnterSub' in hover && Boolean(hover.canEnterSub)
     this.hoverSubMode = subActive ? 'sub' : canDive ? 'dive' : null
@@ -3924,7 +3939,6 @@ export class Shell implements System {
       this.element.classList.toggle('show-diagnostics', diag)
       this.switches.get('diagnostics')!(diag)
     }
-    this.updateGear()
     this.gearSelector.update(focus)
     this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
@@ -3943,9 +3957,7 @@ export class Shell implements System {
       st.altitude = this.telemetry.seaAltitude
       st.thrust = this.telemetry.thrust
       st.thrustHeld = this.telemetry.thrustHeld
-      st.heading = this.compassHeading()
       st.world = this.lastWorldTitle
-      st.hour = currentHour()
       this.focusHud.update(true, st)
       if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
     }
@@ -3962,10 +3974,15 @@ export class Shell implements System {
         !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden && bootOk)
     }
     const qLevel = qualityLevel()
-    const gfxNum = qLevel >= 2 ? 0 : levelNumber(graphicsLevel.value)
-    const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
-    if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
-    if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
+    const gfxVal = graphicsLevel.value
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal) {
+      this.lastQualityLevel = qLevel
+      this.lastGfxLevelVal = gfxVal
+      const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
+      const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
+      if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
+      if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
+    }
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()
