@@ -378,6 +378,7 @@ export class Minimap {
   private markScale = 1
   /** Units per device pixel on the marks canvas, so hairlines are one device pixel. */
   private px = .5
+  private marksK = 2
   /** Cached sprites, cleared on resize: soft shadows by form and size, glows and rim auras by colour. Keys need no string building per draw. */
   private readonly shadows = new Map<number, HTMLCanvasElement>()
   private readonly glows = new Map<string, HTMLCanvasElement>()
@@ -426,8 +427,9 @@ export class Minimap {
       this.markScale = Math.min(1.6, Math.max(1, 160 / width))
       // Draw at the device's own resolution so edges are crisp at 1x, 2x and 3x.
       const device = Math.max(64, Math.round(width * (window.devicePixelRatio || 1)))
-      if (this.marks.width !== device) { this.marks.width = this.marks.height = device; this.shadows.clear(); this.glows.clear(); this.auras.clear() }
+      if (this.marks.width !== device) { this.marks.width = this.marks.height = device; this.shadows.clear(); this.glows.clear(); this.auras.clear(); this.marksStyled = false }
       this.px = UNITS / device
+      this.marksK = device / UNITS
       // Where the N label rests (north up), measured without the turn, in mark units so
       // glyphs can keep off it; placeNorth turns it round the rim from there.
       const turned = north.style.transform; north.style.transform = ''
@@ -567,8 +569,13 @@ export class Minimap {
    */
   private turnedQ = NaN
   private carriedQ = NaN
+  private lastPlaceTurn = NaN
+  private marksStyled = false
   private placeNorth(): void {
-    const turn = this.turn, north = this.offset
+    const turn = this.turn
+    if (turn === this.lastPlaceTurn && this.drawnTurn === this.lastNorthTurn && this.width === this.lastNorthWidth && this.labelRadius === this.lastNorthLabelR && this.turned !== '') return
+    this.lastPlaceTurn = turn
+    const north = this.offset
     const carryDelta = wrapAngle(turn - this.drawnTurn)
     const carryQ = Math.round(carryDelta * 10000)
     const turnQ = Math.round(turn * 10000)
@@ -601,11 +608,12 @@ export class Minimap {
     }
   }
   private drawMarks(cx: number, cz: number, size: number, now: number): void {
-    const ctx = this.marksCtx ?? (this.marksCtx = this.marks.getContext('2d')!), k = this.marks.width / UNITS, m = this.markScale
+    const ctx = this.marksCtx ?? (this.marksCtx = this.marks.getContext('2d')!), k = this.marksK, m = this.markScale
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
-    ctx.setTransform(k, 0, 0, k, UNITS / 2 * k, UNITS / 2 * k)
-    ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'
+    ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
+    if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS / unitsPerMetre, farthest = size * Math.SQRT1_2
+    const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
     const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
@@ -613,7 +621,9 @@ export class Minimap {
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
-      const wdx = wrapDelta(cx, s.x, size), wdz = wrapDelta(cz, s.z, size)
+      let wdx = s.x - cx, wdz = s.z - cz
+      if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
+      if (wdz > halfSize || wdz < -halfSize) wdz = wrapDelta(cz, s.z, size)
       placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
       s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
       markLook(s.kind, s.fade, s.look)
@@ -790,7 +800,7 @@ export class Minimap {
    */
   private solid(ctx: CanvasRenderingContext2D, form: Form, x: number, y: number, heading: number, length: number, shades: readonly string[], ridge: string, alpha: number, depth: number): void {
     const shadow = this.shadow(form === FORMS.bot ? 2 : form === FORMS.kite ? 1 : 0, length), half = shadow.width * 0.5 * this.px, rot = -heading
-    const cos = Math.cos(rot), sin = Math.sin(rot), k = this.marks.width / UNITS, c = UNITS * 0.5
+    const cos = Math.cos(rot), sin = Math.sin(rot), k = this.marksK, c = UNITS * 0.5
     const kCos = k * cos, kSin = k * sin, kc = k * c
     ctx.globalAlpha = alpha
     // Rotate about the mark directly (no save and restore): the shadow a touch below, then the mark.
