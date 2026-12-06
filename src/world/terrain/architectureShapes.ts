@@ -23,6 +23,22 @@ export interface RampSample {
   y: number
 }
 
+const SKIRT_PROFILE: Profile = [[-1, -1], [1, -1], [0.92, 1], [-0.92, 1]]
+const COLLAR_PROFILE: Profile = [[-1, -1], [1, -1], [0.74, 1], [-0.74, 1]]
+const CURB_PROFILE: Profile = [[-1, -1], [1, -1], [0.75, 1], [-0.75, 1]]
+const BAR_PYLON = bar(1, 1, 0.22, 0.07)
+const BAR_PYLON_COLLAR = bar(1, 1, 0.2, 0.05)
+const BAR_LAUNCH_FIN = bar(0.7, 1.0, 0.16, 0.05)
+const BAR_SPINE_PIER = bar(1, 1, 0.22, 0.06)
+const BAR_ARCADE_RIB = bar(1.05, 1.2, 0.24, 0.08)
+const BAR_ARCADE_COLLAR = bar(1, 1, 0.22, 0.05)
+const BAR_SPLIT_FIN = bar(1, 1, 0.2, 0.08)
+const HEX_PROFILE = polygon(6, 1)
+const OCT_PED_PROFILE = polygon(8, 0.92)
+const UNIT_X: V3 = [1, 0, 0]
+const UNIT_Y: V3 = [0, 1, 0]
+const UNIT_Z: V3 = [0, 0, 1]
+
 function rampHullProfile(halfW: number, thick: number): Profile {
   const ht = thick * 0.5
   const botW = Math.max(1.2, halfW - 0.65)
@@ -68,16 +84,21 @@ function addRampDeck(
   const ht = deckThick * 0.5
   const frames: Frame[] = samples.map(s => ({
     o: [centerX, s.y - ht, s.z],
-    u: [1, 0, 0],
-    v: [0, 1, 0],
+    u: UNIT_X,
+    v: UNIT_Y,
   }))
   const glowStr = opts.inlayGlow ?? 0.72
+  const inlayPaint: Paint = { c: C.inlay, glow: glowStr, gloss: 0.45 }
+  const obsidianPaint: Paint = { c: C.obsidian, gloss: 0.78 }
+  const edgePaint: Paint = { c: mixc(C.body, C.pale, 0.18), gloss: 0.16 }
+  const deckPaint: Paint = { c: mixc(C.body, C.paving, 0.35), gloss: 0.14, course: 1 }
+  const bodyPaint: Paint = { c: C.body, gloss: 0.15, course: 1 }
   const paint: PaintFn = (e, _t, _seg): Paint => {
-    if (e === 4 || e === 6) return { c: C.inlay, glow: glowStr, gloss: 0.45 }
-    if (e === 1 || e === 9 || e === 2 || e === 8) return { c: C.obsidian, gloss: 0.78 }
-    if (e === 3 || e === 7) return { c: mixc(C.body, C.pale, 0.18), gloss: 0.16 }
-    if (e === 5) return { c: mixc(C.body, C.paving, 0.35), gloss: 0.14, course: 1 }
-    return { c: C.body, gloss: 0.15, course: 1 }
+    if (e === 4 || e === 6) return inlayPaint
+    if (e === 1 || e === 9 || e === 2 || e === 8) return obsidianPaint
+    if (e === 3 || e === 7) return edgePaint
+    if (e === 5) return deckPaint
+    return bodyPaint
   }
   b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
 
@@ -93,11 +114,11 @@ function addRampDeck(
     const a = samples[i], c = samples[i + 1]
     const dz = c.z - a.z
     const dy = c.y - a.y
-    const len = Math.hypot(dz, dy)
+    const len = Math.sqrt(dz * dz + dy * dy)
     if (len < 1e-4) continue
-    const tz: V3 = [0, dy / len, dz / len]
-    const rx: V3 = [1, 0, 0]
-    const ny: V3 = [0, dz / len, -dy / len]
+    const invLen = 1 / len
+    const tz: V3 = [0, dy * invLen, dz * invLen]
+    const ny: V3 = [0, dz * invLen, -dy * invLen]
     const ext0 = i > 0 ? (slopes[i] >= slopes[i - 1] - 1e-4 ? 0.14 : 0.025) : 0.04
     const ext1 = i < samples.length - 2 ? (slopes[i] <= slopes[i + 1] + 1e-4 ? 0.14 : 0.025) : 0.02
     const shift = (ext1 - ext0) * 0.5
@@ -105,7 +126,7 @@ function addRampDeck(
     const mx = centerX
     const my = (a.y + c.y) * 0.5 + tz[1] * shift - ny[1] * colHalfThick
     const mz = (a.z + c.z) * 0.5 + tz[2] * shift - ny[2] * colHalfThick
-    b.box([mx, my, mz], [halfW + 0.05, colHalfThick, hz], [rx, ny, tz])
+    b.box([mx, my, mz], [halfW + 0.05, colHalfThick, hz], [UNIT_X, ny, tz])
   }
 
   // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
@@ -118,7 +139,6 @@ function addRampDeck(
       anchorY(ground, centerX, samples[hiIdx].z, halfW, 5),
     )
     const skirtFrames: Frame[] = []
-    const skirtProfile: Profile = [[-1, -1], [1, -1], [0.92, 1], [-0.92, 1]]
     for (let i = loIdx; i <= hiIdx; i++) {
       const s = samples[i]
       const gHere = Math.max(ground(centerX - halfW * 0.5, s.z), ground(centerX, s.z), ground(centerX + halfW * 0.5, s.z))
@@ -134,18 +154,20 @@ function addRampDeck(
     }
     // A matte footing follows the cross slope and disappears into the soil at both edges.
     const width = halfW + 0.8
-    const collar = samples.slice(loIdx, hiIdx + 1).map(({ z }): Frame => {
+    const collar: Frame[] = []
+    for (let i = loIdx; i <= hiIdx; i++) {
+      const z = samples[i].z
       const left = ground(centerX - width, z), right = ground(centerX + width, z)
-      return { o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] }
-    })
+      collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
+    }
     if (collar.length >= 2) {
-      b.sweep(collar, [[-1, -1], [1, -1], [0.74, 1], [-0.74, 1]],
-        () => ({ c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }), { smoothAlong: true, capStart: true, capEnd: true })
+      const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
+      b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
     }
     if (skirtFrames.length >= 2) {
-      b.sweep(skirtFrames, skirtProfile, e => (
-        e === 1 || e === 3 ? { c: C.body, gloss: 0.14, course: 1 } : { c: C.obsidian, gloss: 0.55 }
-      ), { capStart: true, capEnd: true })
+      const skirtSidePaint: Paint = { c: C.body, gloss: 0.14, course: 1 }
+      const skirtObsPaint: Paint = { c: C.obsidian, gloss: 0.55 }
+      b.sweep(skirtFrames, SKIRT_PROFILE, e => (e === 1 || e === 3 ? skirtSidePaint : skirtObsPaint), { capStart: true, capEnd: true })
     }
     // Single coarse under-ramp core collider preventing vehicles clipping beneath high overhangs.
     const boxA = samples[crestAtStart ? 0 : Math.min(2, samples.length - 1)]
@@ -166,24 +188,25 @@ function addRampDeck(
     const i1 = opts.curbEndIdx ?? samples.length - 1
     const ch = opts.curbHeight ?? 0.42
     if (i1 > i0) {
+      const curbObsPaint: Paint = { c: C.obsidian, gloss: 0.72 }
       for (const side of [-1, 1]) {
         const cx = centerX + side * (halfW + 0.28)
         const cFrames: Frame[] = []
         for (let i = i0; i <= i1; i++) {
           cFrames.push({ o: [cx, samples[i].y + ch * 0.35 - 0.12, samples[i].z], u: [0.34, 0, 0], v: [0, ch * 0.65, 0] })
         }
-        b.sweep(cFrames, [[-1, -1], [1, -1], [0.75, 1], [-0.75, 1]], (e, t) => {
+        b.sweep(cFrames, CURB_PROFILE, (e, t) => {
           if (e === 2) return { c: C.inlay, glow: 0.45 + 0.35 * t, gloss: 0.4 }
-          return { c: C.obsidian, gloss: 0.72 }
+          return curbObsPaint
         }, { capStart: true, capEnd: true })
         for (let i = i0; i < i1; i++) {
           const a = samples[i], c = samples[i + 1]
-          const dz = c.z - a.z, dy = c.y - a.y, len = Math.hypot(dz, dy)
+          const dz = c.z - a.z, dy = c.y - a.y, len = Math.sqrt(dz * dz + dy * dy)
           if (len < 1e-4) continue
-          const tz: V3 = [0, dy / len, dz / len]
-          const rx: V3 = [1, 0, 0]
-          const ny: V3 = [0, dz / len, -dy / len]
-          b.box([cx, (a.y + c.y) * 0.5 + ch * 0.35, (a.z + c.z) * 0.5], [0.32, ch * 0.55, len * 0.5 + 0.04], [rx, ny, tz])
+          const invLen = 1 / len
+          const tz: V3 = [0, dy * invLen, dz * invLen]
+          const ny: V3 = [0, dz * invLen, -dy * invLen]
+          b.box([cx, (a.y + c.y) * 0.5 + ch * 0.35, (a.z + c.z) * 0.5], [0.32, ch * 0.55, len * 0.5 + 0.04], [UNIT_X, ny, tz])
         }
       }
     }
@@ -205,23 +228,26 @@ function addBeaconPylon(
   const foot = anchorY(ground, x, z, Math.max(rx, rz) + 1.5, 5.5)
   const collarTop = collarY(ground, x, z, Math.max(rx, rz) + 1) + 0.75
   const leanX = Math.sign(x || 1) * 0.55
+  const pylonObsPaint: Paint = { c: C.obsidian, gloss: 0.85 }
   b.sweep([
     level(x, foot, z, rx, rz, 0),
     level(x + leanX * 0.4, (foot + topY) * 0.5, z, rx * 0.78, rz * 0.82, 0),
     level(x + leanX, topY, z, rx * 0.42, rz * 0.48, 0),
-  ], bar(1, 1, 0.22, 0.07), (e, t) => {
+  ], BAR_PYLON, (e, t) => {
     const glowLeft = (inlayFace === 'left' || inlayFace === 'both') && e === 9
     const glowRight = (inlayFace === 'right' || inlayFace === 'both') && e === 3
     if (glowLeft || glowRight) return { c: C.inlay, glow: 0.4 + 0.55 * t, gloss: 0.4 }
-    if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
+    if (BAR_CHAMFERS.has(e)) return pylonObsPaint
     return { c: mixc(C.body, C.pale, 0.1 * t), gloss: 0.2, course: 1 }
   }, { capEnd: true })
 
   // Grounded stepped plinth collar
+  const collarObsPaint: Paint = { c: C.obsidian, gloss: 0.65 }
+  const collarPavingPaint: Paint = { c: C.paving, gloss: 0.1, course: 1 }
   b.sweep([
     level(x, foot, z, rx * 1.4, rz * 1.4, 0),
     level(x, collarTop, z, rx * 1.25, rz * 1.25, 0),
-  ], bar(1, 1, 0.2, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.65 } : { c: C.paving, gloss: 0.1, course: 1 }), { capEnd: true })
+  ], BAR_PYLON_COLLAR, e => (BAR_CHAMFERS.has(e) ? collarObsPaint : collarPavingPaint), { capEnd: true })
 
   const colBot = Math.min(-2, foot + 1.5)
   b.box([x + leanX * 0.35, (colBot + topY - 0.6) * 0.5, z], [rx * 0.72, Math.max(1, (topY - 0.6 - colBot) * 0.5), rz * 0.75])
@@ -241,6 +267,7 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
 
   // Twin flanking angled monolith buttress ribs near the elevated prow + beacon spires clear of the deck.
   const ribH = samples[samples.length - 1].y + (7.5 + (11.0 - 7.5) * next())
+  const finBodyPaint: Paint = { c: C.body, gloss: 0.2, course: 1 }
   for (const side of [-1, 1]) {
     addBeaconPylon(b, C, ground, side * (halfW + 2.05), endZ - 2.6, ribH, 1.35, 2.35, side < 0 ? 'right' : 'left')
     // Raked diagonal side fin bracing the high prow into the terrain
@@ -249,8 +276,8 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
       [side * (halfW + 1.5), finBot, endZ - 11.5],
       [side * (halfW + 1.5), samples[samples.length - 1].y - 1.2, endZ - 2.5],
     ]
-    b.sweep(mitred(finPts, [1, 0, 0]), bar(0.7, 1.0, 0.16, 0.05), (e, t) => (
-      e === 3 || e === 9 ? { c: C.inlay, glow: 0.35 + 0.45 * t, gloss: 0.4 } : { c: C.body, gloss: 0.2, course: 1 }
+    b.sweep(mitred(finPts, UNIT_X), BAR_LAUNCH_FIN, (e, t) => (
+      e === 3 || e === 9 ? { c: C.inlay, glow: 0.35 + 0.45 * t, gloss: 0.4 } : finBodyPaint
     ), { capStart: true, capEnd: true })
   }
 }
@@ -262,15 +289,14 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
   const crestHalfL = d.f(3.2, 4.4)
   const rampSpan = d.f(15.5, 18.0)
   const outerZ = crestHalfL + rampSpan
-  const gMin = Math.min(
-    ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ),
-    ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ),
-  )
+  const gNegRaw = Math.min(ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ))
+  const gPosRaw = Math.min(ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ))
+  const gMin = Math.min(gNegRaw, gPosRaw)
   const gCenter = ground(0, 0)
   const crestY = Math.max(gMin + d.f(5.8, 7.0), gCenter + 5.6)
 
-  const gNeg = Math.min(ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ)) - 0.55
-  const gPos = Math.min(ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ)) - 0.55
+  const gNeg = gNegRaw - 0.55
+  const gPos = gPosRaw - 0.55
   const riseNeg = crestY - gNeg
   const risePos = crestY - gPos
 
@@ -296,6 +322,8 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
 
   // Solid abutment piers either side of the transverse tunnel (-3.8..+3.8 along Z stays clear for vehicles along X!).
   const pierZ = crestHalfL + 4.4
+  const pierInlayPaint: Paint = { c: C.inlay, glow: 0.45, gloss: 0.35 }
+  const pierBodyPaint: Paint = { c: C.body, gloss: 0.16, course: 1 }
   for (const sz of [-pierZ, pierZ]) {
     const foot = anchorY(ground, 0, sz, halfW, 5)
     const targetSample = sz < 0 ? samples[2].y : samples[5].y
@@ -304,8 +332,8 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
       b.sweep([
         level(0, foot, sz, halfW - 0.6, 2.2, 0),
         level(0, pierTop, sz, halfW - 0.8, 1.9, 0),
-      ], bar(1, 1, 0.22, 0.06), e => (
-        e === 3 || e === 9 ? { c: C.inlay, glow: 0.45, gloss: 0.35 } : { c: C.body, gloss: 0.16, course: 1 }
+      ], BAR_SPINE_PIER, e => (
+        e === 3 || e === 9 ? pierInlayPaint : pierBodyPaint
       ), { capEnd: true })
       const colBot = Math.min(-2, foot + 1.5)
       b.box([0, (colBot + pierTop) * 0.5, sz], [halfW - 0.75, (pierTop - colBot) * 0.5, 2.0])
@@ -349,12 +377,14 @@ function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: n
   const deckMidZ = (deckStartZ + deckEndZ) * 0.5
   const deckHalfL = (deckEndZ - deckStartZ) * 0.5
   const platThick = 1.6
+  const platTopPaint: Paint = { c: mixc(C.body, C.paving, 0.4), gloss: 0.25, course: 1 }
+  const platObsPaint: Paint = { c: C.obsidian, gloss: 0.7 }
   b.sweep([
     level(0, deckY - platThick, deckMidZ, deckHalfW * 0.78, deckHalfL * 0.78, 0),
     level(0, deckY - platThick * 0.35, deckMidZ, deckHalfW + 0.25, deckHalfL + 0.25, 0),
     level(0, deckY, deckMidZ, deckHalfW, deckHalfL, 0),
-  ], polygon(6, 1), (_e, t) => (
-    t > 0.75 ? { c: mixc(C.body, C.paving, 0.4), gloss: 0.25, course: 1 } : { c: C.obsidian, gloss: 0.7 }
+  ], HEX_PROFILE, (_e, t) => (
+    t > 0.75 ? platTopPaint : platObsPaint
   ), { capStart: true, capEnd: true })
   // Solid octagonal platform collider (rectangular top surface flush at deckY)
   b.box([0, deckY - 0.75, deckMidZ], [deckHalfW * 0.9, 0.75, deckHalfL * 0.9])
@@ -362,10 +392,12 @@ function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: n
   // Deep central pedestal pier anchored beneath the overlook prow, plus open horizon frame ribs.
   const pedZ = deckStartZ + 4.5
   const pedFoot = anchorY(ground, 0, pedZ, 5, 6)
+  const pedBodyPaint: Paint = { c: C.body, gloss: 0.18, course: 1 }
+  const pedObsPaint: Paint = { c: C.obsidian, gloss: 0.6 }
   b.sweep([
     level(0, pedFoot, pedZ, 3.6, 4.2, 0),
     level(0, deckY - platThick + 0.1, pedZ + 1.5, 2.8, 3.4, 0),
-  ], polygon(8, 0.92), e => (e % 2 === 0 ? { c: C.body, gloss: 0.18, course: 1 } : { c: C.obsidian, gloss: 0.6 }), { capEnd: true })
+  ], OCT_PED_PROFILE, e => (e % 2 === 0 ? pedBodyPaint : pedObsPaint), { capEnd: true })
   const pedBot = Math.min(-2, pedFoot + 1.5)
   b.box([0, (pedBot + deckY - 0.5) * 0.5, pedZ + 0.5], [2.7, Math.max(1, (deckY - 0.5 - pedBot) * 0.5), 3.1])
 
@@ -387,6 +419,11 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
   const baseRadius = halfSpan + 3.2
   b.drape(baseRadius, baseRadius - 2.2, ground, C.paving, C.rim, C.inlay)
 
+  const ribObsPaint: Paint = { c: C.obsidian, gloss: 0.85 }
+  const ribBodyPaint: Paint = { c: mixc(C.body, C.pale, 0.08), gloss: 0.2, course: 1 }
+  const footObsPaint: Paint = { c: C.obsidian, gloss: 0.65 }
+  const footPavingPaint: Paint = { c: C.paving, gloss: 0.1, course: 1 }
+
   for (let i = 0; i < ribCount; i++) {
     const z = -totalLen * 0.5 + i * ribSpacing
     const fGround = ground(-halfSpan, z)
@@ -405,11 +442,11 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
       [halfSpan - insetX * 0.55, shoulderY, z + leanZ * 0.5],
       [halfSpan, rFoot, z],
     ]
-    const frames = mitred(pts, [0, 0, 1])
-    b.sweep(frames, bar(1.05, 1.2, 0.24, 0.08), (e, t) => {
+    const frames = mitred(pts, UNIT_Z)
+    b.sweep(frames, BAR_ARCADE_RIB, (e, t) => {
       if (e === 3 || e === 9) return { c: C.inlay, glow: 0.55 + 0.35 * Math.sin(Math.PI * t), gloss: 0.45 }
-      if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
-      return { c: mixc(C.body, C.pale, 0.08), gloss: 0.2, course: 1 }
+      if (BAR_CHAMFERS.has(e)) return ribObsPaint
+      return ribBodyPaint
     }, { capStart: true, capEnd: true })
     b.beams(frames, 0.98, 1.12, Math.min(-2, Math.min(fFoot, rFoot) + 1.5))
 
@@ -417,7 +454,7 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
       b.sweep([
         level(px, foot, z, 1.55, 1.75, 0),
         level(px, gy + 0.85, z, 1.38, 1.55, 0),
-      ], bar(1, 1, 0.22, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.65 } : { c: C.paving, gloss: 0.1, course: 1 }), { capEnd: true })
+      ], BAR_ARCADE_COLLAR, e => (BAR_CHAMFERS.has(e) ? footObsPaint : footPavingPaint), { capEnd: true })
     }
   }
 }
@@ -461,14 +498,16 @@ function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: 
   // Sculpted obsidian divider monolith fin centered safely between the two kicker lanes (`|x| < 1.1 m`).
   const finFoot = anchorY(ground, 0, 0, 2, 5.5)
   const finTop = d.f(9.0, 12.5)
+  const finObsPaint: Paint = { c: C.obsidian, gloss: 0.88 }
+  const finBodyPaint: Paint = { c: C.body, gloss: 0.2, course: 1 }
   b.sweep([
     level(0, finFoot, 0, 0.85, 5.5, 0),
     level(0, finTop * 0.55, 0, 0.72, 4.2, 0),
     level(0, finTop, 0, 0.38, 2.2, 0),
-  ], bar(1, 1, 0.2, 0.08), (e, t) => (
+  ], BAR_SPLIT_FIN, (e, t) => (
     e === 3 || e === 9 ? { c: C.inlay, glow: 0.5 + 0.45 * t, gloss: 0.4 }
-      : BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.88 }
-      : { c: C.body, gloss: 0.2, course: 1 }
+      : BAR_CHAMFERS.has(e) ? finObsPaint
+      : finBodyPaint
   ), { capEnd: true })
   const finColBot = Math.min(-2, finFoot + 1.5)
   b.box([0, (finColBot + finTop - 0.5) * 0.5, 0], [0.75, Math.max(1, (finTop - 0.5 - finColBot) * 0.5), 3.6])
