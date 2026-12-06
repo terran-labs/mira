@@ -54,14 +54,21 @@ export const landmarkResonance: LandmarkResonance = {
 
 const finite = (v: number, fallback = 0) => (Number.isFinite(v) ? v : fallback)
 
+const INV_SPEED_SMOOTH = 1 / SPEED_SMOOTH
+
 /**
  * What the landmark wants to answer with at this instant, 0..1, before smoothing: near its
  * core and moving fast is everything; standing in its courtyard is a gentle quarter.
  */
 export function resonanceDrive(distance: number, speed: number, radius: number): number {
-  const r = Math.max(4, finite(radius, 15))
-  const near = smoothstep(r * 2.6, r * 0.45, finite(distance, Infinity))
-  const pace = smoothstep(SPEED_QUIET, SPEED_FULL, Math.abs(finite(speed)))
+  const rRaw = finite(radius, 15)
+  const r = rRaw > 4 ? rRaw : 4
+  const d = finite(distance, Infinity)
+  const outer = r * 2.6
+  if (d >= outer) return 0
+  const near = smoothstep(outer, r * 0.45, d)
+  const sp = finite(speed)
+  const pace = smoothstep(SPEED_QUIET, SPEED_FULL, sp < 0 ? -sp : sp)
   return near * near * (0.25 + 0.75 * pace)
 }
 
@@ -72,11 +79,15 @@ export function stepResonance(
   cx: number, cy: number, cz: number,
   last: { x: number; y: number; z: number; set: boolean },
 ): void {
-  const step = Math.max(0, Math.min(0.25, finite(dt)))
+  const rawStep = finite(dt)
+  const step = rawStep < 0 ? 0 : rawStep > 0.25 ? 0.25 : rawStep
   if (step > 0 && last.set) {
     const mdx = cx - last.x, mdy = cy - last.y, mdz = cz - last.z
     const moved = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / step
-    if (moved < MAX_SPEED) s.speed += (moved - s.speed) * Math.min(1, step / SPEED_SMOOTH)
+    if (moved < MAX_SPEED) {
+      const k = step * INV_SPEED_SMOOTH
+      s.speed += (moved - s.speed) * (k < 1 ? k : 1)
+    }
   }
   last.x = cx; last.y = cy; last.z = cz; last.set = true
   s.speed = finite(s.speed)
@@ -86,6 +97,7 @@ export function stepResonance(
   const want = s.active && s.effect > 0 ? resonanceDrive(s.distance, s.speed, s.radius) : 0
   if (want !== s.swell) {
     const tau = want > s.swell ? SWELL_ATTACK : SWELL_RELEASE
-    s.swell = Math.max(0, Math.min(1, finite(s.swell + (want - s.swell) * (1 - Math.exp(-step / tau)))))
+    const next = finite(s.swell + (want - s.swell) * (1 - Math.exp(-step / tau)))
+    s.swell = next < 0 ? 0 : next > 1 ? 1 : next
   }
 }
