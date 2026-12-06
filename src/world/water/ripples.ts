@@ -306,6 +306,9 @@ export class Ripples {
       else this.events[i].value.set(0,0,1,0)
     }
     this.lastEventCount=activeEvents
+    // On high-refresh displays (120+ Hz), sub-step frames with no wave tick, no events, and no window
+    // shift are pure identity copies; skip the redundant 256x256 GPU ping-pong pass.
+    if(count===0&&activeEvents===0&&this.shift.value.x===0&&this.shift.value.y===0)return
     const saved=this.renderer.getRenderTarget()
     try {
       for(let i=0;i<Math.max(1,count);i++){

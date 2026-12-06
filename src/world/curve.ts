@@ -87,6 +87,9 @@ const curveState = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup).onRenderU
 /** Precomputed planet radius R (1 / invR when curved, 1e9 when flat) so vertex/water shaders skip 1/invR. */
 const curveRadiusU = uniform(1e9).setGroup(renderGroup).onRenderUpdate(() => (curveR > 0 ? curveR : 1e9))
 
+let lastSeaR = -1
+let cachedSeaTopAngle = 0
+
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
   const R = curveRadius(size, curveParam.value)
@@ -98,7 +101,12 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
   eyeAngleMargin = eyeAngle + 0.02
   eyeHorizonDist = finite ? eyeAngleMargin * R : 0
-  seaHorizonAngle = finite ? eyeAngleMargin + Math.acos(R / (R + 2)) : 0
+  if (finite) {
+    if (R !== lastSeaR) { lastSeaR = R; cachedSeaTopAngle = Math.acos(R / (R + 2)) }
+    seaHorizonAngle = eyeAngleMargin + cachedSeaTopAngle
+  } else {
+    seaHorizonAngle = 0
+  }
 }
 
 let curveR = 0
@@ -274,6 +282,9 @@ export function setCurveOwner(mesh: Object3D, owner: Object3D): void {
 const noRigid = new Vector4(0, 0, 0, 0)
 const rootFrames = new WeakMap<Object3D, { frame: number; now: Vector4; previous: Vector4 }>()
 function objectPivot(object: Object3D | null | undefined, frame: number, previous: boolean) {
+  // When rigidCurve is off (default), rigidEnabled == 0 masks root.w to 0 in every shader;
+  // skip per-draw parent-chain traversal across scene, shadow, and reflection passes.
+  if (!rigidCurve.value) return noRigid
   let root = object
   while (root && !root.userData.rigidCurveRoot) root = detachedOwners.get(root) ?? root.parent
   if (!root) return noRigid

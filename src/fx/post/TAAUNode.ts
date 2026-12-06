@@ -113,6 +113,7 @@ export class TAAUNode extends Node {
   private readonly _outputSize = uniform(new Vector2(1, 1))
   private readonly _outputSizeOver64 = uniform(new Vector2(1 / 64, 1 / 64))
   private readonly _hasHistory = uniform(0)
+  private readonly _stationary = uniform(0)
   private readonly _resolveMaterial: NodeMaterial
   private readonly _textureNode: N
 
@@ -146,6 +147,7 @@ export class TAAUNode extends Node {
   resetHistory(): void {
     this._validHistory = false
     this._hasHistory.value = 0
+    this._stationary.value = 0
   }
 
   setSize(width: number, height: number): void {
@@ -166,14 +168,29 @@ export class TAAUNode extends Node {
     this._velocityCtx?.setProjectionMatrix(this._originalProjectionMatrix)
     // Pre-multiply prevProj * prevView * curCamWorld * curProjInv once per frame on CPU so
     // Zero-MRT reprojection runs 1 mat4*vec4 + 1 divide per pixel instead of 4 mat4*vec4 + 2 divides.
+    // When camera view and unjittered projection are bit-identical to the prior frame, skip matrix
+    // invert/multiplies on CPU and skip depth load + reprojection on GPU via _stationary.
     if (this._validHistory) {
-      this._curProjInv.copy(this._originalProjectionMatrix).invert()
-      ;(this._reprojMatrix.value as Matrix4)
-        .copy(this._savedProj)
-        .multiply(this._savedView)
-        .multiply(this.camera.matrixWorld)
-        .multiply(this._curProjInv)
+      const sp = this._savedProj.elements, cp = this._originalProjectionMatrix.elements
+      const sv = this._savedView.elements, cv = this.camera.matrixWorldInverse.elements
+      let same = true
+      for (let i = 0; i < 16; i++) {
+        if (sp[i] !== cp[i] || sv[i] !== cv[i]) { same = false; break }
+      }
+      if (same) {
+        this._stationary.value = 1
+        ;(this._reprojMatrix.value as Matrix4).identity()
+      } else {
+        this._stationary.value = 0
+        this._curProjInv.copy(this._originalProjectionMatrix).invert()
+        ;(this._reprojMatrix.value as Matrix4)
+          .copy(this._savedProj)
+          .multiply(this._savedView)
+          .multiply(this.camera.matrixWorld)
+          .multiply(this._curProjInv)
+      }
     } else {
+      this._stationary.value = 0
       ;(this._reprojMatrix.value as Matrix4).identity()
     }
     this._savedView.copy(this.camera.matrixWorldInverse)
@@ -290,85 +307,100 @@ export class TAAUNode extends Node {
       const x0: N = bx.sub(int(1)).max(int(0)), x1: N = bx.add(int(1)).min(lowMaxI.x)
       const y0: N = by.sub(int(1)).max(int(0)), y1: N = by.add(int(1)).min(lowMaxI.y)
 
-      let historyUv: N
-      if (this.velocityNode) {
-        // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
-        const bestTexel: N = baseTexel.toVar()
-        const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
-        for (const t of [ivec2(x0, y0), ivec2(x1, y0), ivec2(x0, y1), ivec2(x1, y1)] as N[]) {
-          const d: N = this.depthNode.load(t).r
-          If(d.lessThan(bestDepth), () => {
-            bestDepth.assign(d)
-            bestTexel.assign(t)
-          })
-        }
-        const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5))
-        historyUv = uvNode.sub(vel)
-      } else {
-        // Zero-MRT single-matrix camera reprojection from center low-res depth (1 mat4 mul + 1 div).
-        const centerDepth: N = this.depthNode.load(baseTexel).r
-        const clipPos = useZeroToOneDepth
-          ? vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2.0).sub(1.0), centerDepth, 1.0)
-          : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
-        historyUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos))
-      }
-      const vel = uvNode.sub(historyUv)
-      const validUv = historyUv.x.greaterThanEqual(0).and(historyUv.x.lessThanEqual(1))
-        .and(historyUv.y.greaterThanEqual(0)).and(historyUv.y.lessThanEqual(1))
-
       const currentRgb = max(
         (this.renderScale < 0.999 ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(baseTexel).rgb),
         vec3(0),
       )
       const blended = currentRgb.toVar()
-      const useHistory = this._hasHistory.greaterThan(0.5).and(validUv)
-      // Skip 4-tap neighborhood loads and 5-tap Catmull-Rom history fetches on frame 0 and disoccluded edges.
-      If(useHistory, () => {
-        // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
-        const curYcc = rgbToYCoCg(currentRgb)
-        const m1 = curYcc.toVar()
-        const m2 = curYcc.mul(curYcc).toVar()
-        for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
-          const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0)))
-          m1.addAssign(nYcc)
-          m2.addAssign(nYcc.mul(nYcc))
-        }
-        const mean = m1.mul(0.2)
-        const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
-
-        const velScaled = vel.mul(this._outputSizeOver64)
-        const motion = min(velScaled.dot(velScaled), float(1.0)).sqrt()
-        const gamma = mix(1.25, 0.75, motion)
-        const minYcc = mean.sub(sigma.mul(gamma))
-        const maxYcc = mean.add(sigma.mul(gamma))
-
-        // validUv guarantees historyUv is already within [0, 1].
-        // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), a single bilinear
-        // history tap matches 5-tap Catmull-Rom within the variance clamp while cutting 4 full-res fetches.
-        let histRgb: N
-        if (this.renderScale < 0.999) {
-          const hOut = vec3(0).toVar()
-          const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
-          If(flatSigma.greaterThan(0.003), () => {
-            hOut.assign(sampleHistoryCatmullRom(historyUv))
-          }).Else(() => {
-            hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
-          })
-          histRgb = hOut
+      // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
+      If(this._hasHistory.greaterThan(0.5), () => {
+        const historyUv = uvNode.toVar()
+        const validUv = float(1).toVar()
+        const motion = float(0).toVar()
+        if (this.velocityNode) {
+          // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
+          const bestTexel: N = baseTexel.toVar()
+          const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
+          for (const t of [ivec2(x0, y0), ivec2(x1, y0), ivec2(x0, y1), ivec2(x1, y1)] as N[]) {
+            const d: N = this.depthNode.load(t).r
+            If(d.lessThan(bestDepth), () => {
+              bestDepth.assign(d)
+              bestTexel.assign(t)
+            })
+          }
+          const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5))
+          const hUv = uvNode.sub(vel)
+          historyUv.assign(hUv)
+          validUv.assign(
+            hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
+              .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
+          )
+          const velScaled = vel.mul(this._outputSizeOver64)
+          motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
         } else {
-          histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0))
+          // Zero-MRT single-matrix camera reprojection from center low-res depth; skip depth load,
+          // mat4*vec4, divide, and motion sqrt completely when camera is stationary.
+          If(this._stationary.lessThan(0.5), () => {
+            const centerDepth: N = this.depthNode.load(baseTexel).r
+            const clipPos = useZeroToOneDepth
+              ? vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2.0).sub(1.0), centerDepth, 1.0)
+              : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
+            const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos))
+            historyUv.assign(hUv)
+            validUv.assign(
+              hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
+                .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
+            )
+            const velScaled = uvNode.sub(hUv).mul(this._outputSizeOver64)
+            motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+          })
         }
-        const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
-        const clampedHistRgb = yCoCgToRgb(histYcc)
 
-        // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
-        // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
-        // cutting 3 per-pixel divisions down to 1.
-        const alpha = mix(float(0.08), float(0.28), motion)
-        const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0))
-        const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
-        const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
-        blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
+        If(validUv.greaterThan(0.5), () => {
+          // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
+          const curYcc = rgbToYCoCg(currentRgb)
+          const m1 = curYcc.toVar()
+          const m2 = curYcc.mul(curYcc).toVar()
+          for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
+            const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0)))
+            m1.addAssign(nYcc)
+            m2.addAssign(nYcc.mul(nYcc))
+          }
+          const mean = m1.mul(0.2)
+          const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
+
+          const gamma = mix(1.25, 0.75, motion)
+          const minYcc = mean.sub(sigma.mul(gamma))
+          const maxYcc = mean.add(sigma.mul(gamma))
+
+          // validUv guarantees historyUv is already within [0, 1].
+          // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), a single bilinear
+          // history tap matches 5-tap Catmull-Rom within the variance clamp while cutting 4 full-res fetches.
+          let histRgb: N
+          if (this.renderScale < 0.999) {
+            const hOut = vec3(0).toVar()
+            const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
+            If(flatSigma.greaterThan(0.003), () => {
+              hOut.assign(sampleHistoryCatmullRom(historyUv))
+            }).Else(() => {
+              hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
+            })
+            histRgb = hOut
+          } else {
+            histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0))
+          }
+          const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
+          const clampedHistRgb = yCoCgToRgb(histYcc)
+
+          // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
+          // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
+          // cutting 3 per-pixel divisions down to 1.
+          const alpha = mix(float(0.08), float(0.28), motion)
+          const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0))
+          const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
+          const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
+          blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
+        })
       })
 
       return vec4(blended, 1.0)
