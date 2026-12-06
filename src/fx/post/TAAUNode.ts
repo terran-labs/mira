@@ -382,13 +382,18 @@ export class TAAUNode extends Node {
           const maxYcc = mean.add(extent)
 
           // validUv guarantees historyUv is already within [0, 1].
-          // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), a single bilinear
-          // history tap matches 5-tap Catmull-Rom within the variance clamp while cutting 4 full-res fetches.
+          // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), or on stationary Zero-MRT
+          // frames where historyUv === uvNode (exact output texel center, so Catmull-Rom weights collapse to
+          // w1 = 1, w0 = w2 = w3 = 0), a single bilinear history tap matches 5-tap Catmull-Rom while cutting
+          // 4 full-res fetches and 30 ALU ops per pixel.
           let histRgb: N
           if (this.renderScale < 0.999) {
             const hOut = vec3(0).toVar()
             const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
-            If(flatSigma.greaterThan(0.003), () => {
+            const needCatmull = this.velocityNode
+              ? flatSigma.greaterThan(0.003)
+              : this._stationary.lessThan(0.5).and(flatSigma.greaterThan(0.003))
+            If(needCatmull, () => {
               hOut.assign(sampleHistoryCatmullRom(historyUv))
             }).Else(() => {
               hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
