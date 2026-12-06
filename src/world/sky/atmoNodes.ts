@@ -68,9 +68,9 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  */
 export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): void {
   const R = atmoU.shape.x as N, H = atmoU.shape.y as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
-  const top = R.add(H), rc = R.add(h0)
+  const top = R.add(H).toVar() as N, rc = R.add(h0).toVar() as N
   const mu = direction.y as N
-  const rs = rc.mul(length(direction.xz))
+  const rs = rc.mul(length(direction.xz)).toVar() as N
   // Products, not differences of squares: exact where a ray grazes a large sphere.
   const discGround = R.sub(rs).mul(R.add(rs)).toVar() as N
   const ground = mu.lessThan(0.0).and(discGround.greaterThan(0.0))
@@ -78,18 +78,18 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
   const discTop = top.sub(rs).mul(top.add(rs)).toVar() as N
   If(discTop.greaterThan(0.0), () => {
     const b = rc.mul(mu).toVar() as N
-    const rootTop = sqrt(discTop)
+    const rootTop = sqrt(discTop).toVar() as N
     const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
     const t1Base = rootTop.sub(b)
     const t1 = t1Base.toVar() as N
     If(ground, () => { t1.assign(min(t1Base, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
       const cosTheta = dot(direction, sunDir).toVar() as N
-      const c = cosTheta.mul(0.5).add(0.5)
+      const c = cosTheta.mul(0.5).add(0.5).toVar() as N
       const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
-      const g2 = g.mul(g)
+      const g2 = g.mul(g).toVar() as N
       const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
-      const invSqrtM = inverseSqrt(mDen)
+      const invSqrtM = inverseSqrt(mDen).toVar() as N
       const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
       // Hoist loop-invariant reciprocals, negated optical depths, and LUT coordinate scales out of the 8-12 step sky march.
@@ -124,7 +124,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const eR = exp(h.mul(negInvHr)).toVar() as N
         const dR = eR.mul(dsOverHr).toVar() as N
         // MIE_SCALE_SHARE = RAYLEIGH_SCALE_SHARE / 4 -> exp(-h/hm) = exp(-4*h/hr) = eR^4 (saves 1 exp per step).
-        const eR2 = eR.mul(eR)
+        const eR2 = eR.mul(eR).toVar() as N
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
         const sunCos = sunDot.mul(invPr)
@@ -160,31 +160,31 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
     // Uniform guard skips ray-sphere intersection, sqrt, and Horner arc series when planetaryAtmo is off.
     If(atmoOn, () => {
       const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
-      const rc = R.add(h0), shell = R.add(cloud)
+      const rc = R.add(h0).toVar() as N, shell = R.add(cloud).toVar() as N
       const mu = d.y as N
-      const rs = rc.mul(length(d.xz))
-      const disc = shell.sub(rs).mul(shell.add(rs))
+      const rs = rc.mul(length(d.xz)).toVar() as N
+      const disc = shell.sub(rs).mul(shell.add(rs)).toVar() as N
       const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
       const under = h0.lessThan(cloud)
-      const b = rc.mul(mu)
+      const b = rc.mul(mu).toVar() as N
       // Guard sqrt, 1/shell, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
       If(disc.greaterThan(0.0).and(under.and(ground).not()), () => {
-        const root = sqrt(disc)
-        const t = select(under, root.sub(b), b.negate().sub(root))
+        const root = sqrt(disc).toVar() as N
+        const t = select(under, root.sub(b), b.negate().sub(root)).toVar() as N
         If(t.greaterThan(0.0), () => {
           // The crossing's angle round the planet from the camera's own radius, as arc over sine:
           // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
-          const invShell = float(1.0).div(shell)
-          const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
-          const s2 = float(1.0).sub(up.mul(up))
+          const invShell = float(1.0).div(shell).toVar() as N
+          const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0).toVar() as N
+          const s2 = float(1.0).sub(up.mul(up)).toVar() as N
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
           const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
-          const grazing = abs(t.add(b)).mul(invShell)
+          const grazing = abs(t.add(b)).mul(invShell) as N
           out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
         })
       })
     })
     return out
-  })(direction)
+  })(direction).toVar()
   return { dir: res.xyz, fade: res.w }
 }

@@ -130,6 +130,9 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const sum = vec3(0.0).toVar() as N
       const at = (v: N): N => u0.add(slope.add(curve.mul(v)).mul(v))
       const invWidth = float(1.0).div(width).toVar() as N
+      const slope2 = slope.mul(slope).toVar() as N
+      const curve4 = curve.mul(4.0).toVar() as N
+      const invCurve2 = float(1.0).div(select(abs(curve).lessThan(1e-9), 1e-9, curve).mul(2.0)).toVar() as N
       /** The pulse's side `side` (-1 under the sheet's line, 1 over it) between two points of the piece. */
       const part = (from: N, to: N, side: N): void => {
         const h = to.sub(from).toVar() as N
@@ -154,12 +157,12 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const way = select(uTo.greaterThanEqual(uFrom), 1.0, -1.0).toVar() as N
           /** Where the run reaches `level`, held to the run. */
           const reach = (lvl: N): N => {
-            const root = sqrt(max(0.0, slope.mul(slope).sub(curve.mul(u0.sub(lvl)).mul(4.0)))).toVar() as N
+            const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lvl))))).toVar() as N
             // The root on this run: the form that does not cancel, by which way the curve starts.
             const sameWay = slope.mul(way).greaterThanEqual(0.0)
             const under = slope.add(way.mul(root)).toVar() as N
             const direct = lvl.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under))
-            const other = way.mul(root).sub(slope).div(select(abs(curve).lessThan(1e-9), 1e-9, curve).mul(2.0))
+            const other = way.mul(root).sub(slope).mul(invCurve2)
             const v = clamp(select(sameWay, direct, other), from, to)
             return select(way.mul(lvl.sub(uFrom)).lessThanEqual(0.0), from, select(way.mul(lvl.sub(uTo)).greaterThanEqual(0.0), to, v)).toVar() as N
           }
@@ -168,7 +171,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           part(line, last, way)
         })
       }
-      const turn = select(abs(curve).greaterThan(1e-9), clamp(slope.negate().div(select(abs(curve).lessThan(1e-9), 1e-9, curve).mul(2.0)), 0.0, 1.0), 1.0).toVar() as N
+      const turn = select(abs(curve).greaterThan(1e-9), clamp(slope.negate().mul(invCurve2), 0.0, 1.0), 1.0).toVar() as N
       run(float(0.0), turn)
       run(turn, float(1.0))
       return sum
@@ -353,10 +356,12 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
             const number = float(piece).toVar() as N
             const v = number.mul(invPieces).toVar() as N
             const v2 = v.mul(v).toVar() as N, v3 = v2.mul(v).toVar() as N
+            const v2x3 = v2.mul(3.0).toVar() as N
             // The cubic through both ends with both slopes (Hermite), and its slope here.
-            const h01 = v2.mul(3.0).sub(v3.mul(2.0)).toVar() as N
-            const fTo = fPrev.mul(float(1.0).sub(h01)).add(mPrevDt.mul(v3.sub(v2.mul(2.0)).add(v))).add(f.mul(h01)).add(slopeDt.mul(v3.sub(v2))).toVar() as N
-            const sTo = fDiffSlope.mul(v2.sub(v)).add(slope0.mul(v2.mul(3.0).sub(v.mul(4.0)).add(1.0))).add(slope1.mul(v2.mul(3.0).sub(v.mul(2.0)))).toVar() as N
+            const h01 = v2x3.sub(v3.mul(2.0)).toVar() as N
+            const v3SubV2 = v3.sub(v2).toVar() as N
+            const fTo = fPrev.mul(float(1.0).sub(h01)).add(mPrevDt.mul(v3SubV2.sub(v2).add(v))).add(f.mul(h01)).add(slopeDt.mul(v3SubV2)).toVar() as N
+            const sTo = fDiffSlope.mul(v2.sub(v)).add(slope0.mul(v2x3.sub(v.mul(4.0)).add(1.0))).add(slope1.mul(v2x3.sub(v.mul(2.0)))).toVar() as N
             const aTo = vec2(0.0).toVar() as N
             If(rays.greaterThan(0.001), () => { aTo.assign(mix(aPrev, along, v)) })
             const wTo = wPrev.add(wDiff.mul(q.mul(v).add(float(1.0).sub(q).mul(v2)))).toVar() as N

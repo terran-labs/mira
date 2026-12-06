@@ -64,7 +64,8 @@ export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
  */
 export function auroraStyleFor(look: number, style: number, level: number): { style: number; drawn: boolean } {
   const wanted = Math.max(0, Math.min(3, Math.round(style)))
-  if (wanted === 0 || !AURORA_LOOKS.includes(Math.round(look))) return { style: 0, drawn: true }
+  const rounded = Math.round(look)
+  if (wanted === 0 || (rounded !== 2 && rounded !== 4)) return { style: 0, drawn: true }
   return { style: wanted, drawn: level >= AURORA_MIN_LEVEL }
 }
 
@@ -124,7 +125,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
 
     If((u.style as N).lessThan(1.5), () => {
       // 1. A low arc. Skip 5 gradient noises and 2 exp() across the anti-pole hemisphere (reach == 0).
-      const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
+      const flat = normalize(direction.xz.add(vec2(1e-5, 0))).toVar() as N
       const toward = dot(flat, pole).toVar() as N
       If(toward.greaterThan(0.05), () => {
         const round = flat.x.mul(pole.y).sub(flat.y.mul(pole.x)).toVar() as N
@@ -137,7 +138,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const above = float(0.0).toVar() as N
         If(d.lessThan(0.01), () => {
           const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
-          const df = d.div(feather)
+          const df = d.div(feather).toVar() as N
           below.assign(exp(df.mul(df).negate()))
         })
         If(d.greaterThan(-0.01), () => {
@@ -157,7 +158,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
       If(y.greaterThan(0.08), () => {
         const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
-        const q = p.mul(0.9)
+        const q = p.mul(0.9).toVar() as N
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
         const rise = smoothstep(hem, hem.add(0.07), y).toVar() as N
@@ -168,18 +169,19 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
           const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
           const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
-          const s1 = float(1.0).sub(abs(sin(fold))).max(1e-5)
-          const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5)
+          const s1 = float(1.0).sub(abs(sin(fold))).max(1e-5).toVar() as N
+          const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5).toVar() as N
           const sheet = s1.mul(s1).mul(s1)
           const sheet2 = s2.mul(s2).mul(s2).mul(s2.sqrt()).mul(0.55)
           const sheets = sheet.add(sheet2).toVar() as N
           // Skip fine ray gradient noise and vertical exp() in dark gaps between curtains.
           If(sheets.greaterThan(0.001), () => {
-            const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
+            const dy = y.sub(hem).toVar() as N
+            const fall = exp(dy.max(0.0).mul(-2.2))
             // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
             const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
             const rays = mix(float(0.55), float(1.0), fine)
-            light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+            light.assign(mix(low, high, smoothstep(0.1, 0.6, dy)).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
           })
         })
       })
@@ -191,11 +193,11 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const toward = dot(flat, pole) as N
         const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
         const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
-        const q = p.mul(0.45)
-        const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01)))))
+        const q = p.mul(0.45).toVar() as N
+        const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01))))).toVar() as N
         const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))
         const g2 = noise(q.mul(2.7).sub(warp).add(vec2(t.mul(-0.02), 3.1)))
-        const gas = smoothstep(-0.25, 0.75, g1.mul(0.7).add(g2.mul(0.3)))
+        const gas = smoothstep(-0.25, 0.75, g1.mul(0.7).add(g2.mul(0.3))).toVar() as N
         light.assign(mix(low, high, gas.mul(0.35).add(smoothstep(0.3, 0.8, y).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
       })
     })
@@ -206,5 +208,5 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       out.assign(light.mul(u.gate as N).mul(float(1.0).sub(nearMoon.mul(0.6))))
     })
     return out
-  })()
+  })().toVar()
 }
