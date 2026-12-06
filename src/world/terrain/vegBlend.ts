@@ -130,7 +130,12 @@ const rootMixFn = Fn(([own]: [N]) => {
   const u = float(1).sub(own.clamp()).toVar()
   // Upper blade pixels have own === 1 (u === 0); skip pow() (exp2/log2) there.
   If(u.greaterThan(0.001), () => {
-    out.assign(float(1).sub(u.pow(blendU.y)))
+    // Uniform-specialize default ROOT_SHARPNESS (3) to avoid pow() (exp2/log2) on every root pixel.
+    If(blendU.y.sub(ROOT_SHARPNESS).abs().lessThan(0.001), () => {
+      out.assign(float(1).sub(u.mul(u).mul(u)))
+    }).Else(() => {
+      out.assign(float(1).sub(u.pow(blendU.y)))
+    })
   })
   return out
 })
