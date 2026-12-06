@@ -144,23 +144,33 @@ function cells(frequency: number): number {
   return c < 1 ? 1 : c
 }
 
-/** Periodic Perlin noise at about `frequency` cycles per metre. */
-function tnoise(x: number, z: number, frequency: number, seed: number): number {
-  const c = cells(frequency)
-  const k = c / TILE
-  return pperlin(x * k, z * k, seed, c, c)
-}
+// Bit-exact tile frequency cache (same IEEE-754 c and c/TILE values, avoiding per-sample Math.round + div).
+let cachedTile = -1
+let cDetail = 0, kDetail = 0
+let cCragMask = 0, kCragMask = 0
+let cRidge = 0, kRidge = 0
+let cSpireRidge = 0, kSpireRidge = 0
+let cDuneU = 0, cDuneW = 0
+let cMassif0 = 0, cMassif1 = 0, cMassif2 = 0
+let cSpire = 0
+let cCrater0 = 0, cellCrater0 = 0, cCrater1 = 0, cellCrater1 = 0, cCrater2 = 0, cellCrater2 = 0
 
-function tfbm(x: number, z: number, frequency: number, seed: number, octaves: number): number {
-  const c = cells(frequency)
-  const k = c / TILE
-  return pfbm(x * k, z * k, seed, octaves, c, c)
-}
-
-function tridged(x: number, z: number, frequency: number, seed: number, octaves: number): number {
-  const c = cells(frequency)
-  const k = c / TILE
-  return pridged(x * k, z * k, seed, octaves, c, c)
+function syncTileCache(): void {
+  if (cachedTile === TILE) return
+  cachedTile = TILE
+  cDetail = cells(0.05); kDetail = cDetail / TILE
+  cCragMask = cells(0.009); kCragMask = cCragMask / TILE
+  cRidge = cells(0.0052); kRidge = cRidge / TILE
+  cSpireRidge = cells(0.014); kSpireRidge = cSpireRidge / TILE
+  cDuneU = cells(0.017)
+  cDuneW = cells(0.005)
+  cMassif0 = cells(1 / 150)
+  cMassif1 = cells(1 / 75)
+  cMassif2 = cells(1 / 37.5)
+  cSpire = cells(1 / 230)
+  cCrater0 = cells(1 / 520); cellCrater0 = TILE / cCrater0
+  cCrater1 = cells(1 / 210); cellCrater1 = TILE / cCrater1
+  cCrater2 = cells(1 / 84); cellCrater2 = TILE / cCrater2
 }
 
 function computeFields(size: number, S: TerrainLayout['seeds']): LowFields {
@@ -171,21 +181,28 @@ function computeFields(size: number, S: TerrainLayout['seeds']): LowFields {
   const F: LowFields = {
     step: size / (n - 1), n, half, coast: make(), continent: make(), warpX: make(), warpZ: make(), roll: make(), mask: make(), duneWarp: make(),
   }
+  const cCoast = cells(0.0017), kCoast = cCoast / TILE
+  const cCont = cells(0.0011), kCont = cCont / TILE
+  const cWarp = cells(0.0024), kWarp = cWarp / TILE
+  const cRoll = cells(0.0021), kRoll = cRoll / TILE
+  const cMask = cells(0.0031), kMask = cMask / TILE
+  const cDune = cells(0.004), kDune = cDune / TILE
   for (let iz = 0; iz < n; iz++) {
     const z = -half + iz * F.step
+    const row = iz * n
     for (let ix = 0; ix < n; ix++) {
       const x = -half + ix * F.step
-      const i = iz * n + ix
-      F.coast[i] = tfbm(x, z, 0.0017, S.coast, 2)
+      const i = row + ix
+      F.coast[i] = pfbm(x * kCoast, z * kCoast, S.coast, 2, cCoast, cCoast)
       // Continents: broad shapes, two or three across a medium tile, with ragged edges.
-      F.continent[i] = tfbm(x, z, 0.0011, S.continent, 3)
-      const wx = 60 * tnoise(x, z, 0.0024, S.warpX)
-      const wz = 60 * tnoise(x, z, 0.0024, S.warpZ)
+      F.continent[i] = pfbm(x * kCont, z * kCont, S.continent, 3, cCont, cCont)
+      const wx = 60 * pperlin(x * kWarp, z * kWarp, S.warpX, cWarp, cWarp)
+      const wz = 60 * pperlin(x * kWarp, z * kWarp, S.warpZ, cWarp, cWarp)
       F.warpX[i] = wx
       F.warpZ[i] = wz
-      F.roll[i] = tfbm(x + wx, z + wz, 0.0021, S.roll, 2)
-      F.mask[i] = tnoise(x, z, 0.0031, S.cragMask)
-      F.duneWarp[i] = tnoise(x + wx, z + wz, 0.004, S.dune + 3)
+      F.roll[i] = pfbm((x + wx) * kRoll, (z + wz) * kRoll, S.roll, 2, cRoll, cRoll)
+      F.mask[i] = pperlin(x * kMask, z * kMask, S.cragMask, cMask, cMask)
+      F.duneWarp[i] = pperlin((x + wx) * kDune, (z + wz) * kDune, S.dune + 3, cDune, cDune)
     }
   }
   return F
@@ -331,6 +348,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const next = rng(seed)
   const half = size / 2
   TILE = size
+  syncTileCache()
   // Sizes are given for the medium tile (2048 m) and scale with the tile. The main island
   // stays well inside the tile, so open sea or continents, never its own coast, cross the
   // edges.
@@ -401,11 +419,10 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
  * the home island, the isles and the continents together. Sets `maskWobble`.
  */
 let maskWobble = 0
-function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
+function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number, rKnown?: number): number {
   const F = L.fields
   locate(F, x, z)
-  const dz = wrapDelta(z, L.volcano.z, L.half * 2)
-  const r = Math.sqrt(x * x + dz * dz)
+  const r = rKnown !== undefined ? rKnown : Math.sqrt(x * x + wrapDelta(z, L.volcano.z, L.half * 2) ** 2)
   const wobble = field(F.coast)
   maskWobble = wobble
   let rr = r / L.islandRadius - s.coastWobble * wobble
@@ -500,9 +517,7 @@ export function volcanoT(v: Volcano, x: number, z: number): number {
  * nearest and second nearest feature point. It is 0 on cell borders and largest at the
  * points, so it draws peaks separated by a network of sharp valleys. Returns about 0..1.
  */
-function cellular(x: number, z: number, spacing: number, seed: number): number {
-  // A whole number of cells across the tile, so the pattern wraps.
-  const count = cells(1 / spacing)
+function cellular(x: number, z: number, count: number, seed: number): number {
   const gx = (x * count) / TILE
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
@@ -510,10 +525,12 @@ function cellular(x: number, z: number, spacing: number, seed: number): number {
   let d1 = 9
   let d2 = 9
   for (let j = -1; j <= 1; j++) {
+    const czj = cz + j
     for (let i = -1; i <= 1; i++) {
-      const h = phash2(cx + i, cz + j, seed, count)
-      const px = cx + i + 0.15 + 0.7 * ((h & 1023) / 1023)
-      const pz = cz + j + 0.15 + 0.7 * (((h >>> 10) & 1023) / 1023)
+      const cxi = cx + i
+      const h = phash2(cxi, czj, seed, count)
+      const px = cxi + 0.15 + 0.7 * ((h & 1023) / 1023)
+      const pz = czj + 0.15 + 0.7 * (((h >>> 10) & 1023) / 1023)
       const ddx = gx - px
       const ddz = gz - pz
       const d = ddx * ddx + ddz * ddz
@@ -525,33 +542,38 @@ function cellular(x: number, z: number, spacing: number, seed: number): number {
 }
 
 /** Mountain relief: three octaves of cellular Voronoi, the chain the Xylia graph uses. */
-function massifField(x: number, z: number, spacing: number, seed: number): number {
+function massifField(x: number, z: number, seed: number): number {
   const v = (
-    0.58 * cellular(x, z, spacing, seed) +
-    0.28 * cellular(x, z, spacing * 0.5, seed + 1) +
-    0.14 * cellular(x, z, spacing * 0.25, seed + 2)
+    0.58 * cellular(x, z, cMassif0, seed) +
+    0.28 * cellular(x, z, cMassif1, seed + 1) +
+    0.14 * cellular(x, z, cMassif2, seed + 2)
   ) * 1.25
   return v > 1 ? 1 : v
 }
 
 /** Lone spires: sparse Voronoi points, each a narrow pointed peak. Returns 0..1. */
-function spireField(x: number, z: number, spacing: number, seed: number): number {
-  const count = cells(1 / spacing)
+function spireField(x: number, z: number, seed: number): number {
+  const count = cSpire
   const gx = (x * count) / TILE
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
   let best = 0
   for (let j = -1; j <= 1; j++) {
+    const czj = cz + j
     for (let i = -1; i <= 1; i++) {
-      const h = phash2(cx + i, cz + j, seed, count)
+      const cxi = cx + i
+      const h = phash2(cxi, czj, seed, count)
       if ((h & 255) > 96) continue // most cells are empty
-      const px = cx + i + 0.25 + 0.5 * (((h >>> 8) & 1023) / 1023)
-      const pz = cz + j + 0.25 + 0.5 * (((h >>> 18) & 1023) / 1023)
+      const px = cxi + 0.25 + 0.5 * (((h >>> 8) & 1023) / 1023)
+      const pz = czj + 0.25 + 0.5 * (((h >>> 18) & 1023) / 1023)
       const size = 0.55 + 0.45 * (((h >>> 28) & 15) / 15)
       const ddx = gx - px
       const ddz = gz - pz
-      const v = (1 - Math.sqrt(ddx * ddx + ddz * ddz) / (0.3 * size)) * size
+      const maxR = 0.3 * size
+      const d2 = ddx * ddx + ddz * ddz
+      if (d2 >= maxR * maxR) continue
+      const v = (1 - Math.sqrt(d2) / maxR) * size
       if (v > best) best = v
     }
   }
@@ -563,20 +585,20 @@ function spireField(x: number, z: number, spacing: number, seed: number): number
  * and a short apron, one per occupied cell of a lattice that repeats at the tile's width.
  * Overlapping craters add, so old ones are dented by new ones.
  */
-function craterField(x: number, z: number, spacing: number, seed: number, fill: number): number {
-  const count = cells(1 / spacing)
-  const cell = TILE / count
+function craterField(x: number, z: number, count: number, cell: number, seed: number, fill: number): number {
   const gx = x / cell
   const gz = z / cell
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
   let sum = 0
   for (let j = -1; j <= 1; j++) {
+    const czj = cz + j
     for (let i = -1; i <= 1; i++) {
-      const h = phash2(cx + i, cz + j, seed, count)
+      const cxi = cx + i
+      const h = phash2(cxi, czj, seed, count)
       if ((h & 255) > fill) continue
-      const px = cx + i + 0.2 + 0.6 * (((h >>> 8) & 1023) / 1023)
-      const pz = cz + j + 0.2 + 0.6 * (((h >>> 18) & 1023) / 1023)
+      const px = cxi + 0.2 + 0.6 * (((h >>> 8) & 1023) / 1023)
+      const pz = czj + 0.2 + 0.6 * (((h >>> 18) & 1023) / 1023)
       // Radius in cells: 0.16 to 0.42, so a crater and its apron stay within the 3 by 3 search.
       const radius = 0.16 + 0.26 * (((h >>> 28) & 15) / 15)
       const ddx = gx - px
@@ -599,9 +621,9 @@ function craterField(x: number, z: number, spacing: number, seed: number, fill: 
 function craters(x: number, z: number, seed: number, amount: number): number {
   const fill = 40 + 190 * amount
   return amount * (
-    craterField(x, z, 520, seed, fill * 0.6) +
-    craterField(x + 91, z - 57, 210, seed + 1, fill) +
-    craterField(x - 33, z + 141, 84, seed + 2, fill)
+    craterField(x, z, cCrater0, cellCrater0, seed, fill * 0.6) +
+    craterField(x + 91, z - 57, cCrater1, cellCrater1, seed + 1, fill) +
+    craterField(x - 33, z + 141, cCrater2, cellCrater2, seed + 2, fill)
   )
 }
 
@@ -620,6 +642,7 @@ export let shapeVolcanic = 0
 
 /** The analytic height field. Exported so tests and tools can sample between grid points. */
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
+  if (cachedTile !== TILE) syncTileCache()
   const S = L.seeds
   const v = L.volcano
   const localZ = wrapDelta(z, v.z, L.half * 2)
@@ -635,8 +658,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   // at the waterline and falls inland, whichever landmass this is. islandMask leaves the
   // low fields located at (x, z) for the reads below.
   const F = L.fields
-  const rr = islandMask(L, s, x, z)
-  const wobble = maskWobble
+  const rr = islandMask(L, s, x, z, r)
   const land = smoothstep(1.0, 0.7, rr) // 1 inland, 0 at the waterline
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
@@ -647,7 +669,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     if (s.craters > 0 && s.dry > 0) h += craters(x, z, S.spire + 77, s.craters)
     return h
   }
-  const fine = tnoise(x, z, 0.05, S.detail)
+  const fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
 
   // Domain warp keeps every layer from looking round or grid aligned.
   const wx = x + field(F.warpX)
@@ -670,7 +692,8 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       volcanic = smoothstep(1, 0.45, t)
     }
   } else if (t < 1) {
-    let cone = v.height * centreProfile(s.kind, t)
+    const baseProfile = v.height * centreProfile(s.kind, t)
+    let cone = baseProfile
     // Radial gullies down the flanks, shallower on the side the road climbs.
     const gn = perlin(ux * 4 + r * 0.003, uz * 4 - r * 0.003, S.gully)
     let valley = 1 - Math.abs(gn)
@@ -693,8 +716,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     if (s.macroShapes) {
       // Ease the last section of the apron into the surrounding plain. On the
       // ascent side, blend gullies back toward the biome's main profile.
-      const profile = v.height * centreProfile(s.kind, t)
-      cone += (profile - cone) * gentle * 0.6
+      cone += (baseProfile - cone) * gentle * 0.6
       cone *= smoothstep(1, 0.82, t)
     }
     h += cone
@@ -719,23 +741,27 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       // A corridor inward of the pad, and a round clearing at the pad itself.
       const inward = smoothstep(pr + 70, pr + 20, ap)
       clear *= 1 - inward * smoothstep(150, 80, a)
+      if (clear <= 0) break
       const dx = x - p.x
       const dz = wrapDelta(z, p.z, L.half * 2)
       const d2 = dx * dx + dz * dz
-      if (d2 < 150 * 150) clear *= smoothstep(70, 150, Math.sqrt(d2))
+      if (d2 < 150 * 150) {
+        clear *= smoothstep(70, 150, Math.sqrt(d2))
+        if (clear <= 0) break
+      }
     }
     if (clear > 0 && s.mesaHeight > 0) {
       // Where massifs stand: a low frequency mask with a hard edge, so they rise as cliffs.
-      const m = field(F.mask) + 0.35 * tnoise(x, z, 0.009, S.cragMask + 9)
+      const m = field(F.mask) + 0.35 * pperlin(x * kCragMask, z * kCragMask, S.cragMask + 9, cCragMask, cCragMask)
       const edge0 = 0.52 - s.cragDensity * 1.15
       const mask = smoothstep(edge0, edge0 + 0.11, m) * band * clear
       if (mask > 0) {
-        let relief = massifField(wx, wz, 150, S.crag)
+        let relief = massifField(wx, wz, S.crag)
         if (s.kind === KIND_ALPINE) {
           // Alpine ranges: knife ridges and branching spurs from ridged noise, lifted
           // where the cellular peaks are, with no terracing. They read as mountains, not
           // lumps.
-          const ridge = tridged(wx, wz, 0.0052, S.ridge + 11, 3)
+          const ridge = pridged(wx * kRidge, wz * kRidge, S.ridge + 11, 3, cRidge, cRidge)
           relief = 0.3 * relief + 0.7 * ridge * (0.55 + 0.45 * relief)
           relief *= relief * 1.25
           if (relief > 1) relief = 1
@@ -752,11 +778,11 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       }
     }
     if (clear > 0 && s.spireHeight > 0) {
-      let sp = spireField(wx, wz, 230, S.spire)
+      let sp = spireField(wx, wz, S.spire)
       if (sp > 0) {
         // Pointed, with a flared foot and a ragged ridge.
         sp = 0.45 * sp + 0.55 * sp * sp
-        sp *= 0.7 + 0.6 * tridged(wx, wz, 0.014, S.ridge + 5, 2)
+        sp *= 0.7 + 0.6 * pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
         h += s.spireHeight * sp * band * clear
         const cv = smoothstep(0.1, 0.5, sp) * 0.35
         if (cv > volcanic) volcanic = cv
@@ -779,8 +805,8 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     // Crests run across the wind: the noise is stretched along the crest direction. The
     // wind is snapped to the nearer axis so the dune field repeats across the tile.
     const alongX = L.windX * L.windX > L.windZ * L.windZ
-    const cu = cells(0.017)
-    const cw = cells(0.005)
+    const cu = cDuneU
+    const cw = cDuneW
     const u = ((alongX ? x : z) * cu) / TILE
     const w = ((alongX ? z : x) * cw) / TILE
     let d = 1 - Math.abs(pperlin(u + 0.6 * field(F.duneWarp), w, S.dune, cu, cw))
