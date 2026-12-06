@@ -2,7 +2,19 @@ import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
 export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'beam'|'tagged'|'materialize'|GearCue
 const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147]}
-/** Seconds the materialize swoosh builds for when the caller does not say. */
+const TAGGED_FREQS = [587, 880, 1175] as const
+const HUM_DETUNES = [-9, 9] as const
+const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
+
+function stopSources(sources: readonly AudioScheduledSourceNode[]): void {
+  for (let i = 0; i < sources.length; i++) {
+    try { sources[i].stop() } catch { /* A completed source is already silent. */ }
+  }
+}
+
+function disconnectNodes(nodes: readonly AudioNode[]): void {
+  for (let i = 0; i < nodes.length; i++) nodes[i].disconnect()
+}
 export const MATERIALIZE_SECONDS = 1.4
 export interface CueOptions {
   /** Loudness relative to the cue's own, default 1: a skip's splash scales with how hard it hit. */
@@ -27,12 +39,13 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   const level=Math.max(0,Math.min(2,options.level??1))
   gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime((cue==='click'?.025:cue==='lava'?.34:.12)*level+1e-4,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+duration)
   const o=context.createOscillator();o.type='sine';o.frequency.value=sequence[0];o.frequency.setValueAtTime(sequence[0],now)
-  sequence.forEach((frequency,i)=>o.frequency.exponentialRampToValueAtTime(frequency,now+.008+i*step));o.connect(gain);o.start(now);o.stop(now+duration+.02);nodes.push(o);sources.push(o)
+  for(let i=0;i<sequence.length;i++)o.frequency.exponentialRampToValueAtTime(sequence[i],now+.008+i*step)
+  o.connect(gain);o.start(now);o.stop(now+duration+.02);nodes.push(o);sources.push(o)
   if(cue==='lava') {const n=context.createBufferSource(),f=context.createBiquadFilter();n.buffer=noise;f.type='lowpass';f.frequency.value=240;f.Q.value=1;n.connect(f).connect(gain);n.start(now);n.stop(now+duration+.02);nodes.push(n,f);sources.push(n)}
   let ended=false
-  const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   o.onended=clean
-  return ()=>{for(const source of sources){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
+  return ()=>{stopSources(sources);clean()}
 }
 
 /**
@@ -63,11 +76,11 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
     end=now+.6
     const spark=env(out);spark.gain.setValueAtTime(.22,now);spark.gain.exponentialRampToValueAtTime(.0001,now+.05)
     hiss(filter('bandpass',2800,.8,spark),now+.08)
-    ;[587,880,1175].forEach((frequency,i)=>{
-      const at=now+i*.065,g=env(out);g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.13,at+.006);g.gain.exponentialRampToValueAtTime(.0001,at+.4)
+    for(let i=0;i<TAGGED_FREQS.length;i++){
+      const frequency=TAGGED_FREQS[i],at=now+i*.065,g=env(out);g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.13,at+.006);g.gain.exponentialRampToValueAtTime(.0001,at+.4)
       const o=tone('sine',g,end);o.frequency.value=frequency
       const partial=env(g);partial.gain.setValueAtTime(.25,now);tone('sine',partial,end).frequency.value=frequency*2.76
-    })
+    }
   } else {
     // A vehicle arriving. Air rushes in and rises in pitch, sparks crackle faster as it
     // builds, and it lands with a soft low thump and a chime. `seconds` stretches the build.
@@ -76,7 +89,7 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
     const sweep=filter('bandpass',300,1.1,swoosh);sweep.frequency.setValueAtTime(260,now);sweep.frequency.exponentialRampToValueAtTime(3600,land);sweep.frequency.exponentialRampToValueAtTime(500,land+.25)
     hiss(sweep,end)
     const hum=env(out);hum.gain.setValueAtTime(.0001,now);hum.gain.exponentialRampToValueAtTime(.07,land-.03);hum.gain.exponentialRampToValueAtTime(.0001,land+.12)
-    for(const detune of [-9,9]){const o=tone('triangle',hum,land+.2);o.detune.value=detune;o.frequency.setValueAtTime(98,now);o.frequency.exponentialRampToValueAtTime(392,land)}
+    for(let i=0;i<HUM_DETUNES.length;i++){const o=tone('triangle',hum,land+.2);o.detune.value=HUM_DETUNES[i];o.frequency.setValueAtTime(98,now);o.frequency.exponentialRampToValueAtTime(392,land)}
     // Crackle: brief bursts of bright noise, sparse at first and crowding toward the landing.
     const crackle=env(out);hiss(filter('highpass',4200,.7,crackle),land+.1)
     const sparks=Math.min(90,Math.round(8+build*11))
@@ -84,13 +97,13 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
     crackle.gain.setValueAtTime(0,land+.05)
     const thump=env(out);thump.gain.setValueAtTime(.0001,land-.01);thump.gain.linearRampToValueAtTime(.3,land+.006);thump.gain.exponentialRampToValueAtTime(.0001,land+.32)
     const low=tone('sine',thump,land+.36);low.frequency.setValueAtTime(140,land-.01);low.frequency.exponentialRampToValueAtTime(52,land+.2)
-    for(const [frequency,level] of [[784,.09],[1176,.05]] as const){const g=env(out);g.gain.setValueAtTime(0,land);g.gain.linearRampToValueAtTime(level,land+.008);g.gain.exponentialRampToValueAtTime(.0001,land+.62);tone('sine',g,end).frequency.value=frequency}
+    for(let i=0;i<CHIME_NOTES.length;i++){const [frequency,level]=CHIME_NOTES[i],g=env(out);g.gain.setValueAtTime(0,land);g.gain.linearRampToValueAtTime(level,land+.008);g.gain.exponentialRampToValueAtTime(.0001,land+.62);tone('sine',g,end).frequency.value=frequency}
   }
   let ended=false
-  const clean=()=>{if(ended)return;ended=true;clearTimeout(timer);for(const node of nodes)node.disconnect();onEnd()}
+  const clean=()=>{if(ended)return;ended=true;clearTimeout(timer);disconnectNodes(nodes);onEnd()}
   // An offline render never reaches this timer and is discarded whole; a live context cleans up here.
   const timer=setTimeout(clean,Math.max(0,(end-now)*1000+80))
-  return ()=>{for(const source of sources){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
+  return ()=>{stopSources(sources);clean()}
 }
 
 
@@ -151,13 +164,10 @@ function synthGearCue(context: BaseAudioContext, output: AudioNode, cue: GearCue
   hiss.connect(filter)
   sources.push(fundamental, harmonic, hiss)
   let ended = false
-  const clean = () => { if (ended) return; ended = true; for (const node of nodes) node.disconnect(); onEnd() }
+  const clean = () => { if (ended) return; ended = true; disconnectNodes(nodes); onEnd() }
   hiss.onended = clean
-  for (const source of sources) { source.start(now); source.stop(end + .02) }
-  return () => {
-    for (const source of sources) { try { source.stop() } catch { /* Already silent. */ } }
-    clean()
-  }
+  for (let i = 0; i < sources.length; i++) { sources[i].start(now); sources[i].stop(end + .02) }
+  return () => { stopSources(sources); clean() }
 }
 
 /**
@@ -175,10 +185,11 @@ function emerge(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEn
   n.connect(band).connect(gain);low.connect(lowGain).connect(gain)
   n.start(now);low.start(now);n.stop(now+duration+.02);low.stop(now+duration+.02)
   const nodes:AudioNode[]=[gain,n,band,low,lowGain]
+  const sources:AudioScheduledSourceNode[]=[n,low]
   let ended=false
-  const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   low.onended=clean
-  return ()=>{for(const source of [n,low]){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
+  return ()=>{stopSources(sources);clean()}
 }
 
 /**
@@ -219,7 +230,7 @@ function splash(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEn
     b.connect(env(.1+Math.random()*.14,.002,ring,at));b.start(at);b.stop(at+ring+.01);sources.push(b)
   }
   let ended=false
-  const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   spray.onended=clean
-  return ()=>{for(const source of sources){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
+  return ()=>{stopSources(sources);clean()}
 }
