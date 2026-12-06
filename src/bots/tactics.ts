@@ -24,16 +24,22 @@ export function interceptPoint(from: Flat, speed: number, at: Flat, velocity: Fl
   if (s === 0) return { x: at.x, z: at.z }
   const rx = at.x - from.x, rz = at.z - from.z
   // |r + v t|^2 = (speed t)^2  ->  (v.v - speed^2) t^2 + 2 (r.v) t + r.r = 0
-  const a = velocity.x ** 2 + velocity.z ** 2 - speed ** 2, b = 2 * (rx * velocity.x + rz * velocity.z), c = rx * rx + rz * rz
+  const a = velocity.x * velocity.x + velocity.z * velocity.z - speed * speed
+  const b = 2 * (rx * velocity.x + rz * velocity.z)
+  const c = rx * rx + rz * rz
   let t = horizon
   if (Math.abs(a) < 1e-6) {
     if (b < 0) t = -c / b
   } else {
     const disc = b * b - 4 * a * c
     if (disc >= 0) {
-      const root = Math.sqrt(disc), t1 = (-b - root) / (2 * a), t2 = (-b + root) / (2 * a)
-      const best = [t1, t2].filter(x => x > 0).sort((p, q) => p - q)[0]
-      if (best !== undefined) t = best
+      const root = Math.sqrt(disc)
+      const inv2a = 0.5 / a
+      const t1 = (-b - root) * inv2a
+      const t2 = (-b + root) * inv2a
+      if (t1 > 0 && t2 > 0) t = t1 < t2 ? t1 : t2
+      else if (t1 > 0) t = t1
+      else if (t2 > 0) t = t2
     }
   }
   t = Math.max(0, Math.min(horizon, t)) * s
@@ -68,28 +74,35 @@ export function gaussian(random: () => number): number {
 export function aimDirection(from: Point3, at: Point3, velocity: Point3, shotSpeed: number, errorDeg: number, random: () => number): [number, number, number] {
   let dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z
   if (Number.isFinite(shotSpeed) && shotSpeed > 0) {
-    const t = Math.min(2, Math.hypot(dx, dy, dz) / shotSpeed)
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    const t = Math.min(2, dist / shotSpeed)
     dx += velocity.x * t; dy += velocity.y * t; dz += velocity.z * t
   }
-  const length = Math.hypot(dx, dy, dz) || 1
-  dx /= length; dy /= length; dz /= length
-  const sigma = Math.max(0, errorDeg) * Math.PI / 180
+  const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
+  const invLen = 1 / length
+  dx *= invLen; dy *= invLen; dz *= invLen
+  const sigma = Math.max(0, errorDeg) * (Math.PI / 180)
   if (sigma === 0) return [dx, dy, dz]
   const yaw = gaussian(random) * sigma, pitch = gaussian(random) * sigma * 0.5
   // Yaw about world up, then pitch about the horizontal axis across the shot.
   const cy = Math.cos(yaw), sy = Math.sin(yaw)
   let x = dx * cy + dz * sy, z = -dx * sy + dz * cy, y = dy
-  const h = Math.hypot(x, z) || 1, cp = Math.cos(pitch), sp = Math.sin(pitch)
+  const h = Math.sqrt(x * x + z * z) || 1, cp = Math.cos(pitch), sp = Math.sin(pitch)
   const nh = h * cp - y * sp, ny = h * sp + y * cp
-  x = x / h * nh; z = z / h * nh; y = ny
-  const n = Math.hypot(x, y, z) || 1
-  return [x / n, y / n, z / n]
+  const scaleH = nh / h
+  x *= scaleH; z *= scaleH; y = ny
+  const n = Math.sqrt(x * x + y * y + z * z) || 1
+  const invN = 1 / n
+  return [x * invN, y * invN, z * invN]
 }
 
 /** The angle between two directions, in degrees. */
 export function angleBetween(a: readonly number[], b: readonly number[]): number {
-  const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2], la = Math.hypot(a[0], a[1], a[2]), lb = Math.hypot(b[0], b[1], b[2])
-  return Math.acos(Math.max(-1, Math.min(1, dot / (la * lb || 1)))) * 180 / Math.PI
+  const a0 = a[0], a1 = a[1], a2 = a[2]
+  const b0 = b[0], b1 = b[1], b2 = b[2]
+  const dot = a0 * b0 + a1 * b1 + a2 * b2
+  const denom = Math.sqrt((a0 * a0 + a1 * a1 + a2 * a2) * (b0 * b0 + b1 * b1 + b2 * b2)) || 1
+  return Math.acos(Math.max(-1, Math.min(1, dot / denom))) * (180 / Math.PI)
 }
 
 export interface Candidate {
@@ -112,9 +125,11 @@ export interface Candidate {
  */
 export function assignTargets(bots: readonly { id: string; position: Flat; current?: string | null }[], candidates: readonly Candidate[], cap: number, distance: (a: Flat, b: Flat) => number, personBias = 25, stickiness = 15): Map<string, string | null> {
   const out = new Map<string, string | null>(), load = new Map<string, number>()
-  for (const bot of bots) {
+  for (let i = 0; i < bots.length; i++) {
+    const bot = bots[i]
     let best: Candidate | null = null, bestScore = Infinity, current: Candidate | null = null, currentScore = Infinity
-    for (const c of candidates) {
+    for (let j = 0; j < candidates.length; j++) {
+      const c = candidates[j]
       if (c.id === bot.id || !c.available) continue
       if (c.person && (load.get(c.id) ?? 0) >= cap) continue
       const score = distance(bot.position, c.position) - (c.person ? personBias : 0) - (c.weight ?? 0)
