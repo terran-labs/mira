@@ -115,10 +115,19 @@ export const STORM_LIFT = 0.3
 export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
 export function updateFogLighting(night: number): void {
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
-  // Preserve the recipe's ash, violet or ice-blue hue even after the sun has set.
   const rgb = fogLighting.scatter
-  rgb.set(hazeTintR.value ** 4, hazeTintG.value ** 4, hazeTintB.value ** 4)
-  rgb.multiplyScalar(night * fogNightLight.value / Math.max(rgb.x, rgb.y, rgb.z, 1e-6))
+  if (night <= 0) {
+    rgb.set(0, 0, 0)
+    return
+  }
+  // Preserve the recipe's ash, violet or ice-blue hue even after the sun has set.
+  const r2 = hazeTintR.value * hazeTintR.value
+  const g2 = hazeTintG.value * hazeTintG.value
+  const b2 = hazeTintB.value * hazeTintB.value
+  const r4 = r2 * r2, g4 = g2 * g2, b4 = b2 * b2
+  const maxC = r4 > g4 ? (r4 > b4 ? r4 : b4) : (g4 > b4 ? g4 : b4)
+  const scale = night * fogNightLight.value / (maxC > 1e-6 ? maxC : 1e-6)
+  rgb.set(r4 * scale, g4 * scale, b4 * scale)
 }
 
 /** The haze numbers the shader uses now, from the sliders, storminess and the atmosphere. */
@@ -272,8 +281,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
   const valleyFalloff = live(fogValleyFalloff.value, () => fogValleyFalloff.value)
+  const invValleyFalloff = live(1 / Math.max(fogValleyFalloff.value, 1e-4), () => 1 / Math.max(fogValleyFalloff.value, 1e-4))
   const cam = cameraPosition as N
-  const groundDelta = (positionWorld as N).xz.sub(cam.xz)
+  const pXZ = (positionWorld as N).xz
   const y = (positionWorld as N).y
   const L = fogLength as N
   // The camera's scaled height in each layer and its exp, once per render rather than per
@@ -328,15 +338,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // The map gives each place's coastal and valley density and its valley fog top; the
         // height profiles are integrated along the ray in closed form, so a ray that only dips
         // into a bank at its end takes only what it crosses.
-        const gd = groundDelta.toVar() as N
-        const mapAt = (f: number): N => banks.map.sample(vec2(cam.x, cam.z).add(gd.mul(f)).mul(banks.invSize).add(0.5)).level(float(0)) as N
+        const mapAtXZ = (xz: N): N => banks.map.sample(xz.mul(banks.invSize).add(0.5)).level(float(0)) as N
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
         const invSpan = float(-1).toVar() as N
-        const invValleySoft = float(1).div(valleyFalloff) as N
+        const invValleySoft = invValleyFalloff as N
         const profile = (top: N, invSoft: N): N => {
           const res = float(1).toVar() as N
           const topV = top.toVar() as N
@@ -357,7 +366,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
-        const atPixel = mapAt(1).toVar()
+        const atPixel = mapAtXZ(pXZ).toVar()
         const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
         const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
         const coastSum = float(0).toVar() as N
@@ -376,7 +385,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
-          const mid = mapAt(0.5).toVar()
+          const mid = mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)).toVar()
           If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
             valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
