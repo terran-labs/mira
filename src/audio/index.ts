@@ -647,15 +647,25 @@ export class GameAudio implements System {
     const now = this.context?.currentTime ?? 0
     for (const [other, scrape] of this.scrapes) if (all || now - scrape.at > 0.1 || !alive(other)) { if (immediate) scrape.voice.stop(); else scrape.voice.release(); this.scrapes.delete(other) }
   }
+  private readonly pairAt: Position = { x: 0, y: 0, z: 0 }
+  private readonly pairScratch = { along: 0, slide: 0, total: 0, at: { x: 0, y: 0, z: 0 } }
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
     const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
-    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, total = Math.sqrt(rx * rx + ry * ry + rz * rz)
-    const along = d > 1e-3 ? (rx * dx + ry * dy + rz * dz) / d : total
+    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, dSq = dx * dx + dy * dy + dz * dz
+    const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, totalSq = rx * rx + ry * ry + rz * rz
+    const total = Math.sqrt(totalSq)
+    const along = dSq > 1e-6 ? (rx * dx + ry * dy + rz * dz) / Math.sqrt(dSq) : total
     // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
-    const at = d < 12 ? { x: (pa.x + pb.x) * 0.5, y: (pa.y + pb.y) * 0.5, z: (pa.z + pb.z) * 0.5 } : { x: pa.x, y: pa.y, z: pa.z }
-    return { along, slide: Math.sqrt(Math.max(0, total * total - along * along)), total, at }
+    const at = this.pairAt
+    if (dSq < 144) { at.x = (pa.x + pb.x) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + pb.z) * 0.5 }
+    else { at.x = pa.x; at.y = pa.y; at.z = pa.z }
+    const out = this.pairScratch
+    out.along = along
+    out.slide = Math.sqrt(Math.max(0, totalSq - along * along))
+    out.total = total
+    out.at = at
+    return out
   }
   private groundImpact(position: Position): ImpactKind {
     const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
@@ -846,13 +856,7 @@ export class GameAudio implements System {
       this.vehicleEvents(vehicle, true, now)
     }
   }
-  private readonly sortNearest = (a: Vehicle, b: Vehicle) => {
-    const px = this.position.x, py = this.position.y, pz = this.position.z
-    const ap = a.object.position, bp = b.object.position
-    const adx = ap.x - px, ady = ap.y - py, adz = ap.z - pz
-    const bdx = bp.x - px, bdy = bp.y - py, bdz = bp.z - pz
-    return (adx * adx + ady * ady + adz * adz) - (bdx * bdx + bdy * bdy + bdz * bdz)
-  }
+  private readonly nearestDist = new Float64Array(4)
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed) return
@@ -881,16 +885,28 @@ export class GameAudio implements System {
       if(this.enabled){
         const seen=(this.nearestSeen??=new Set());seen.clear()
         const px=this.position.x,py=this.position.y,pz=this.position.z
+        const dists=this.nearestDist
         const vehicles=this.vehicleSource()
         for(let i=0;i<vehicles.length;i++){
           const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
           const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
-          if(dx*dx+dy*dy+dz*dz<122500)nearest.push(v)
+          const d2=dx*dx+dy*dy+dz*dz
+          if(d2>=122500)continue
+          let len=nearest.length
+          if(len===4&&d2>=dists[3])continue
+          let pos=len<4?len:3
+          if(len<4)len++
+          while(pos>0&&d2<dists[pos-1]){
+            dists[pos]=dists[pos-1]
+            nearest[pos]=nearest[pos-1]
+            pos--
+          }
+          dists[pos]=d2
+          nearest[pos]=v
+          nearest.length=len
         }
-        if(nearest.length>1)nearest.sort(this.sortNearest)
-        if(nearest.length>4)nearest.length=4
       }
       for(const [v,voice] of this.remote){
         let keep=false
