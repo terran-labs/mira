@@ -215,14 +215,18 @@ function wakeSum(pos: N, reach: number, rings: boolean): N {
     const sum = float(0).toVar()
     for (const u of wakeNodes) {
       If(u.w.greaterThan(0.001), () => {
-        const rx = pos.x.sub(u.x), rz = pos.z.sub(u.z)
-        const dx = rx.sub(floor(rx.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
-        const dz = rz.sub(floor(rz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
         const dy = pos.y.sub(u.y).mul(0.7)
-        const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy.mul(dy)).toVar()
-        If(d2.lessThan(r2), () => {
-          const near = u.w.mul(fall(r2 * 0.05, r2, d2))
-          sum.addAssign(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
+        const dy2 = dy.mul(dy).toVar()
+        // Reject vertically out-of-reach wake points before both torus-wrap floor() chains.
+        If(dy2.lessThan(r2), () => {
+          const rx = pos.x.sub(u.x), rz = pos.z.sub(u.z)
+          const dx = rx.sub(floor(rx.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
+          const dz = rz.sub(floor(rz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
+          const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy2).toVar()
+          If(d2.lessThan(r2), () => {
+            const near = u.w.mul(fall(r2 * 0.05, r2, d2))
+            sum.addAssign(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
+          })
         })
       })
     }
@@ -341,12 +345,12 @@ export function polypGlow(o: PolypInputs): N {
     const out = vec3(0).toVar()
     const act = active.toVar()
     If(act.greaterThan(0.001), () => {
-      const drift = sin(o.world.z.mul(0.021).add(time.mul(0.07))).mul(1.6)
-      const swell = unit(sin(o.world.x.mul(0.047).add(o.world.z.mul(0.036)).sub(time.mul(0.19)).add(drift)))
-      const mood = still(swell.mul(swell), 0.4).toVar()
-      // Skip 3D floor/hash3/length/sin polyp cell lattice on non-polyp tissue pixels (o.dots == 0).
+      // Skip 3D floor/hash3/length polyp cell lattice on non-polyp tissue pixels (o.dots == 0).
+      // Compute polyp mask + cell hashes first so the ~94% of polyp coral pixels outside a dot
+      // skip drift/swell sin() calls completely when o.dots >= 0.999.
       const polyp = float(0).toVar()
-      const polypLight = float(0).toVar()
+      const cellH = float(0).toVar()
+      const cellH2 = float(0).toVar()
       const dots = o.dots.toVar()
       If(dots.greaterThan(0.001), () => {
         // One polyp to a cell, off centre by its own hash, so the lattice does not show.
@@ -354,35 +358,52 @@ export function polypGlow(o: PolypInputs): N {
         const h = hash3(cell), h2 = fract(h.mul(61.7)), h3 = fract(h.mul(113.3))
         const dp = fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6))
         const d2 = dp.dot(dp)
-        // Skip sqrt(), both smoothsteps, and per-polyp pulse sin() on the ~94% of cell volume outside radius 0.24.
+        // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
         If(d2.lessThan(0.0576), () => {
           // Three cells in ten are bare, and none sits on the lattice.
           const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))).toVar()
           polyp.assign(polypVal)
-          If(polypVal.greaterThan(0.001), () => {
-            const open = unit(sin(time.mul(h2.mul(0.5).add(0.35)).add(h.add(o.colony).mul(TAU))))
-            polypLight.assign(polypVal.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
-          })
+          cellH.assign(h)
+          cellH2.assign(h2)
         })
       })
-      // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
-      const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5)))
-      const level = swellLevel(rise)
-      // 11 to 18 seconds between a colony's ripples, most of that time quiet.
-      const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5)
-      const ripple = still(front(o.along, s, 0.5), 0)
-      const tissue = mood.mul(0.14).add(0.08)
-      const body = mix(tissue, polypLight, dots)
-      // Through polyps a ripple is a run of sparks, never a lit band across the colony.
-      const carried = ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), dots))
-      const own = swellTint(o.color, rise).mul(o.mask).mul(body.mul(level).add(carried))
+      const own = vec3(0).toVar()
+      const mask = o.mask.toVar()
+      If(mask.greaterThan(0.001), () => {
+        const body = float(0).toVar()
+        // Evaluate world drift/swell mood (2 sin() calls) only when tissue or a polyp dot uses it.
+        If(polyp.greaterThan(0.001).or(dots.lessThan(0.999)), () => {
+          const drift = sin(o.world.z.mul(0.021).add(time.mul(0.07))).mul(1.6)
+          const swell = unit(sin(o.world.x.mul(0.047).add(o.world.z.mul(0.036)).sub(time.mul(0.19)).add(drift)))
+          const mood = still(swell.mul(swell), 0.4).toVar()
+          const polypLight = float(0).toVar()
+          If(polyp.greaterThan(0.001), () => {
+            const open = unit(sin(time.mul(cellH2.mul(0.5).add(0.35)).add(cellH.add(o.colony).mul(TAU))))
+            polypLight.assign(polyp.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
+          })
+          const tissue = mood.mul(0.14).add(0.08)
+          body.assign(mix(tissue, polypLight, dots))
+        })
+        // 11 to 18 seconds between a colony's ripples, most of that time quiet.
+        const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5)
+        const ripple = still(front(o.along, s, 0.5), 0)
+        // Through polyps a ripple is a run of sparks, never a lit band across the colony.
+        const carried = ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), dots)).toVar()
+        // Skip bioSwell (4 sin() calls + swellTint) on ~77% of polyp pixels where body == 0 and no ripple passes.
+        If(body.add(carried).greaterThan(0.001), () => {
+          // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
+          const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5)))
+          const level = swellLevel(rise)
+          own.assign(swellTint(o.color, rise).mul(mask).mul(body.mul(level).add(carried)))
+        })
+      })
       if (!o.flare) {
         out.assign(own.mul(nightBloomNode))
       } else {
         const woken = vec3(0).toVar()
         const flare = o.flare.toVar()
         If(flare.greaterThan(0.001), () => {
-          woken.assign(stirredColor(o.color).mul(stirred(flare, o.along.add(o.organ), o.colony)).mul(mix(float(0.3), polyp.mul(1.6), dots)).mul(o.mask.mul(0.9).add(0.1)))
+          woken.assign(stirredColor(o.color).mul(stirred(flare, o.along.add(o.organ), o.colony)).mul(mix(float(0.3), polyp.mul(1.6), dots)).mul(mask.mul(0.9).add(0.1)))
         })
         out.assign(own.add(woken).mul(nightBloomNode))
       }
@@ -697,6 +718,8 @@ export interface VeinInputs {
  */
 export function veinGlow(o: VeinInputs): N {
   const active: N = o.flare ? o.mask.add(o.flare) : o.mask
+  const ribs = o.ribs ?? 1
+  const chorus = o.chorus ?? 0
   return Fn(() => {
     const out = vec3(0).toVar()
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
@@ -704,31 +727,42 @@ export function veinGlow(o: VeinInputs): N {
       const drop = smoothstep(1.3, 1.5, o.across).toVar()
       // Check blade midrib before evaluating sap/breathe/bioSwell (8 sin() calls): ~90% of blade
       // pixels lie outside the midrib with drop == 0 and produce zero own light.
+      // For single-rib blades (ribs === 1), unit(cos(across * PI)) > 0.93 only for |across| < 0.17,
+      // skipping cos() + smoothstep() on ~83% of blade pixels.
       const line = float(0).toVar()
-      If(drop.lessThan(0.999), () => {
-        line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1))))))
+      const lineBand: N = ribs === 1 ? drop.lessThan(0.999).and(abs(o.across).lessThan(0.175)) : drop.lessThan(0.999)
+      If(lineBand, () => {
+        line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * ribs)))))
       })
       const point = o.across.sub(1.6).mul(2.5).clamp(0, 1)
       const own = vec3(0).toVar()
-      If(line.greaterThan(0.001).or(drop.greaterThan(0.001)), () => {
+      const mask = o.mask.toVar()
+      If(mask.greaterThan(0.001).and(line.greaterThan(0.001).or(drop.greaterThan(0.001))), () => {
         // The plant's own numbers: one for its tempo, one for its swell.
-        const own1 = hash1(o.plant.mul(0.159)), own2 = hash1(o.plant.mul(0.159).add(0.53))
-        // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
-        const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
-        const sap = still(front(o.u, s, 0.25), 0).toVar()
+        const own2 = hash1(o.plant.mul(0.159).add(0.53))
         const calm = still(breathe(time.mul(own2.mul(0.3).add(0.22)).add(o.plant).add(o.phase)), 0.5).toVar()
         // The swell climbs the plant over three seconds, stalk after stalk.
         const rise = bioSwell(own2, o.u.mul(3).add(o.phase.mul(0.45))).toVar()
         const level = swellLevel(rise).toVar()
+        const computeSap = (): N => {
+          const own1 = hash1(o.plant.mul(0.159))
+          // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
+          const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
+          return still(front(o.u, s, 0.25), 0)
+        }
+        const sharedSap = chorus > 0 ? computeSap().toVar() : null
         const vein = float(0).toVar()
         If(line.greaterThan(0.001), () => {
+          const sap = sharedSap ?? computeSap()
           const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
-          vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2)))
+          vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(mask.mul(2.2)))
         })
         const dropLight = float(0).toVar()
         If(drop.greaterThan(0.001), () => {
           const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3))))
-          dropLight.assign(o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level).add(sap.mul(0.9 * (o.chorus ?? 0)))).mul(point.mul(point).mul(0.7).add(0.3)))
+          const baseDrop = calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level)
+          const withChorus = sharedSap ? baseDrop.add(sharedSap.mul(0.9 * chorus)) : baseDrop
+          dropLight.assign(mask.mul(withChorus).mul(point.mul(point).mul(0.7).add(0.3)))
         })
         own.assign(swellTint(o.color, rise).mul(mix(vein, dropLight, drop)))
       })
@@ -740,7 +774,7 @@ export function veinGlow(o: VeinInputs): N {
         const flare = o.flare.toVar()
         If(flare.greaterThan(0.001), () => {
           const own1 = hash1(o.plant.mul(0.159))
-          woken.assign(stirredColor(o.color).mul(stirred(flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12)))
+          woken.assign(stirredColor(o.color).mul(stirred(flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(mask.mul(1.5).add(0.12)))
         })
         out.assign(own.add(woken).mul(mult))
       }
@@ -801,9 +835,14 @@ export function shoalGlow(o: ShoalInputs): N {
       const ownLight = vec3(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
         const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn)
-        const calling = smoothstep(0.82, 0.96, unit(sin(clock)))
-        const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
-        const signal = still(calling.mul(run.mul(1.5).add(0.25)), 0.1)
+        const calling = smoothstep(0.82, 0.96, unit(sin(clock))).toVar()
+        // ~85% of fish are not signalling at a given moment; skip front() pulse math when quiet.
+        const runPulse = float(0).toVar()
+        If(calling.greaterThan(0.001), () => {
+          const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
+          runPulse.assign(calling.mul(run.mul(1.5).add(0.25)))
+        })
+        const signal = still(runPulse, 0.1)
         // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
         const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
         const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
@@ -857,15 +896,17 @@ export function conduitGlow(o: ConduitInputs): N {
       // an inlay circling the axis is left whole. Parallel cuts on the diagonal read as stripes.
       const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT)
       const seg = floor(q), f = fract(q)
-      const joint = smoothstep(0.012, 0.03, f).mul(fall(0.97, 0.988, f))
-      const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
-      const level = floor(hash1(seg.add(tick.mul(13.7)).add(o.site.mul(31))).mul(3)).mul(0.5)
-      const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
-      const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(o.site)).mul(48)))))
-      const hum = unit(sin(time.mul(0.33).add(o.site.mul(TAU)))).mul(0.12).add(0.88)
-      const light = joint.mul(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7))).mul(hum)
-      const woken = o.near ? light.add(joint.mul(o.near).mul(0.8)) : light
-      out.assign(o.color.mul(m).mul(woken).mul(nightBloomNode))
+      const joint = smoothstep(0.012, 0.03, f).mul(fall(0.97, 0.988, f)).toVar()
+      If(joint.greaterThan(0.001), () => {
+        const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
+        const level = floor(hash1(seg.add(tick.mul(13.7)).add(o.site.mul(31))).mul(3)).mul(0.5)
+        const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
+        const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(o.site)).mul(48)))))
+        const hum = unit(sin(time.mul(0.33).add(o.site.mul(TAU)))).mul(0.12).add(0.88)
+        const light = joint.mul(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7))).mul(hum)
+        const woken = o.near ? light.add(joint.mul(o.near).mul(0.8)) : light
+        out.assign(o.color.mul(m).mul(woken).mul(nightBloomNode))
+      })
     })
     return out
   })()

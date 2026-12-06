@@ -1820,19 +1820,23 @@ export class SeabedLife implements System {
       const out = vec2(0).toVar()
       const active: N = mask ? vehiclePosU.w.greaterThan(0.001).and(mask.greaterThan(0.001)) : vehiclePosU.w.greaterThan(0.001)
       If(active, () => {
-        const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
-        const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
-        const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
-        const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
-        If(hDistSq.lessThan(64.0), () => {
-          const invHDist = inverseSqrt(max(hDistSq, 0.0625))
-          const hDist = hDistSq.mul(invHDist)
-          const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
-          const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
-          const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-          const radial = vec2(dx, dz).mul(invHDist)
-          const sweep = travel.mul(vec3(radial, 1)).xy
-          out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
+        // Reject vertically out-of-reach plants before both torus-wrap floor() chains.
+        const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs().toVar()
+        const maxVert = height.mul(0.65).add(4.0).toVar()
+        If(dy.lessThan(maxVert), () => {
+          const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
+          const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
+          If(hDistSq.lessThan(64.0), () => {
+            const invHDist = inverseSqrt(max(hDistSq, 0.0625))
+            const hDist = hDistSq.mul(invHDist)
+            const inVert = smoothstep(maxVert, height.mul(0.32), dy)
+            const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
+            const radial = vec2(dx, dz).mul(invHDist)
+            const sweep = travel.mul(vec3(radial, 1)).xy
+            out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
+          })
         })
       })
       return out
@@ -1927,9 +1931,21 @@ export class SeabedLife implements System {
     // One varying, as for the plants below.
     // The fourth: blade height fraction (gSurf.x) replaces the implicit surf varying,
     // while bioSwell is folded into grassBio.y with tuftLit to save 2 fragment ALU ops.
+    // Guard bioSwell (2 hash1 + 2 sin() calls) in the vertex shader so 100% of seagrass vertices in
+    // daylight (nightVisNode == 0) and ~62% of unlit tufts at night skip it completely.
+    const grassTuftSwell = Fn(() => {
+      const out = float(0).toVar()
+      If(nightVisNode.greaterThan(0.001), () => {
+        const lit = smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract()).toVar()
+        If(lit.greaterThan(0.001), () => {
+          out.assign(lit.mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)))
+        })
+      })
+      return out
+    })()
     const grassBio = vec4(
       swayAngle.mul(2).add(gSurf.y.mul(2.3)),
-      float(smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract())).mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)),
+      grassTuftSwell,
       wakeStir(vec3(gOrig.x, gOrig.y, gOrig.z)),
       gSurf.x,
     ).toVarying('vGrassBio')
@@ -2132,16 +2148,20 @@ export class SeabedLife implements System {
     const fishShy = Fn(() => {
       const out = vec2(0).toVar()
       If(vehiclePosU.w.greaterThan(0.001), () => {
-        const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
-        const awayX = fromX.sub(floor(fromX.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
-        const awayZ = fromZ.sub(floor(fromZ.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
         const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
-        const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
-        const distSq = levelSq.add(awayY.mul(awayY)).toVar()
-        If(distSq.lessThan(49.0), () => {
-          const invLevel = inverseSqrt(max(levelSq, 0.09))
-          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel)
-          out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
+        const awayY2 = awayY.mul(awayY).toVar()
+        // Reject vertically out-of-reach fish before both torus-wrap floor() chains.
+        If(awayY2.lessThan(49.0), () => {
+          const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
+          const awayX = fromX.sub(floor(fromX.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const awayZ = fromZ.sub(floor(fromZ.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
+          const distSq = levelSq.add(awayY2).toVar()
+          If(distSq.lessThan(49.0), () => {
+            const invLevel = inverseSqrt(max(levelSq, 0.09))
+            const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel)
+            out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
+          })
         })
       })
       return out
@@ -2551,34 +2571,47 @@ export class SeabedLife implements System {
   }
 
   private partShoal(shoal: NonNullable<PatchEntry['shoal']>, dt: number, size: number) {
-    if (!reactiveFauna.value && !shoal.displaced) return
+    const reactive = reactiveFauna.value > 0
+    if (!reactive && !shoal.displaced) return
     const p=this.vehicleVec, t=this.swimClock, ease=1-Math.exp(-6*dt), a=shoal.offsets
+    const wasDisplaced=shoal.displaced
     let displaced=false
-    let centerX=Infinity, centerZ=Infinity, sourceX=p.x, sourceY=p.y, sourceZ=p.z, speed=this.fishSpeed
+    let centerX=Infinity, centerZ=Infinity, sourceY=p.y, speed=this.fishSpeed
+    let dx=0, dz=0, distXZSq=Infinity
     const beam=this.schoolBeam.copy(fishLamp)
+    const vehicles=shoalTraffic.vehicles
     for (let i=0;i<shoal.fish.length;i++) {
       const f=shoal.fish[i]
       if (f.cx!==centerX || f.cz!==centerZ) {
         centerX=f.cx
         centerZ=f.cz
-        sourceX=p.x; sourceY=p.y; sourceZ=p.z
+        sourceY=p.y
         speed=this.fishSpeed
         beam.copy(fishLamp)
-        let nearest=wrapDelta(p.x,f.cx,size)**2+(p.y-f.cy)**2+wrapDelta(p.z,f.cz,size)**2
-        for (const v of shoalTraffic.vehicles) {
-          const d=wrapDelta(v.x,f.cx,size)**2+(v.y-f.cy)**2+wrapDelta(v.z,f.cz,size)**2
+        dx=wrapDelta(p.x,f.cx,size)
+        dz=wrapDelta(p.z,f.cz,size)
+        distXZSq=dx*dx+dz*dz
+        let nearest=distXZSq+(p.y-f.cy)**2
+        for (let vi=0;vi<vehicles.length;vi++) {
+          const v=vehicles[vi]
+          const vdx=wrapDelta(v.x,f.cx,size), vdz=wrapDelta(v.z,f.cz,size)
+          const vxz=vdx*vdx+vdz*vdz
+          const d=vxz+(v.y-f.cy)**2
           if (d+0.1>=nearest) continue
           nearest=d
-          sourceX=v.x; sourceY=v.y; sourceZ=v.z
+          dx=vdx; dz=vdz; distXZSq=vxz
+          sourceY=v.y
           speed=Math.hypot(v.vx,v.vy,v.vz)
           beam.set(v.fx,v.fy,v.fz,headlightsEnabled.value ? v.beam : 0)
         }
       }
-      const dx=wrapDelta(sourceX,f.cx,size), dz=wrapDelta(sourceZ,f.cz,size)
+      const reach=20+1.24*f.radius
+      const inRange=reactive && distXZSq < reach*reach
+      if (!inRange && !wasDisplaced) continue
       const out=this.separation.set(0,0)
       // Reject the whole orbit before evaluating it. The school's course is the same loop
       // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
-      if (reactiveFauna.value && dx*dx+dz*dz < (20+1.24*f.radius)**2) {
+      if (inRange) {
         const turn=f.phase+t*f.speed+Math.sin(t*0.23+f.phase*3.1)*0.3
         const school=f.cx*0.37+f.cz*0.21
         const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t*0.31+f.phase*7)*0.08)
@@ -2586,13 +2619,14 @@ export class SeabedLife implements System {
         fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
       }
       let x=a.getX(i),z=a.getY(i)
+      if (x===0 && z===0 && out.x===0 && out.y===0) continue
       x+=(out.x-x)*ease
       z+=(out.y-z)*ease
       if (Math.abs(x)+Math.abs(z)<0.001) { x=0; z=0 }
       if (x || z) displaced=true
       a.setXY(i,x,z)
     }
-    if (displaced || shoal.displaced) {
+    if (displaced || wasDisplaced) {
       a.clearUpdateRanges()
       a.addUpdateRange(0,shoal.fish.length*2)
       a.needsUpdate=true
