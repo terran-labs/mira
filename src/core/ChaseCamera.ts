@@ -639,6 +639,7 @@ export class ChaseCamera implements System {
       this.lastRotPitch = this.shownPitch; this.lastRotYaw = this.shownYaw; this.lastRotRoll = this.shownRoll
       this.rotation.setFromEuler(this.euler.set(this.shownPitch, this.shownYaw, this.shownRoll, 'YXZ'))
     }
+    const previousLensX = this.desired.x, previousLensZ = this.desired.z
     if (mode === 4 && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
       const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
@@ -668,6 +669,15 @@ export class ChaseCamera implements System {
         this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
         const aheadWanted = armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from)
         if (aheadWanted > wanted) wanted = aheadWanted
+      }
+      // The lens can swing sideways while the car barely moves. Anticipate the
+      // clearance ring along the lens path as well as the arm along the car path.
+      if (!reset && dt > 0 && mode === 0) {
+        const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
+        // Limit extrapolation to one arm length on abrupt changes of view or zoom.
+        const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.hypot(dx, dz)))
+        const ground = ringHeight(this.terrain, this.desired.x + dx * look, this.desired.z + dz * look, 1.2 - close * 0.5)
+        wanted = Math.max(wanted, Math.min(10, ground + clearance - this.desired.y))
       }
       if (reset) this.lift = wanted
       else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
