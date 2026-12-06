@@ -51,8 +51,10 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       If(allSky, () => {
         out.assign(quick.mul(visibility))
       }).Else(() => {
-        const distance = getViewPosition(p, d0, projInv).length().max(1)
-        const invDistance = float(1).div(distance)
+        const v0 = getViewPosition(p, d0, projInv)
+        const v0Sq = max(dot(v0, v0), 1)
+        const invDistance = inverseSqrt(v0Sq)
+        const distance = v0Sq.mul(invDistance)
         const sum = vec4(0).toVar(), weights = float(0).toVar()
         const taps: [N, N, number, number][] = [
           [tap00, d00, 0, 0],

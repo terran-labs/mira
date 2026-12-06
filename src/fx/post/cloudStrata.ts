@@ -103,8 +103,10 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
         for (const n of neighbours) total = total.add(n.cloud)
         out.assign(total.mul(1 / totalWeight))
       }).Else(() => {
-        const distance = getViewPosition(p, d0, projInv).length().max(1)
-        const invDistance = float(1).div(distance)
+        const v0 = getViewPosition(p, d0, projInv)
+        const v0Sq = max(dot(v0, v0), 1)
+        const invDistance = inverseSqrt(v0Sq)
+        const distance = v0Sq.mul(invDistance)
         const sum = centerCloud.mul(centerOwn).toVar(), weights = float(centerOwn).toVar()
         for (let i = 0; i < neighbours.length; i++) {
           const { tap, cloud } = neighbours[i], td = tds[i]

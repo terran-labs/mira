@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -112,6 +112,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
+      const sunDot = rcSunY.add(t.mul(cosTheta)).toVar() as N
+      const sunDotStep = ds.mul(cosTheta).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
         const q = t.mul(t.add(b2)).toVar() as N
@@ -125,7 +127,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const eR2 = eR.mul(eR)
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
-        const sunCos = rcSunY.add(t.mul(cosTheta)).mul(invPr)
+        const sunCos = sunDot.mul(invPr)
         const lutU = clamp(h.mul(hLutScale), 0.0, LUT_SCALE).add(LUT_HALF_TEXEL)
         const lutV = clamp(sunCos, -1.0, 1.0).mul(LUT_SUN_SCALE).add(0.5)
         const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
@@ -135,6 +137,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         colR.addAssign(dR)
         colM.addAssign(dM)
         t.addAssign(ds)
+        sunDot.addAssign(sunDotStep)
       })
       out.light.assign(light)
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
@@ -152,24 +155,33 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
  * Meaningful only while atmoOn.
  */
 export function cloudShellNode(direction: N): { dir: N; fade: N } {
-  const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
-  const rc = R.add(h0), shell = R.add(cloud)
-  const mu = direction.y as N
-  const rs = rc.mul(length(direction.xz))
-  const disc = shell.sub(rs).mul(shell.add(rs))
-  const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
-  const under = h0.lessThan(cloud)
-  const b = rc.mul(mu)
-  const root = sqrt(max(disc, 0.0))
-  const t = select(under, root.sub(b), b.negate().sub(root))
-  const seen = disc.greaterThan(0.0).and(t.greaterThan(0.0)).and(under.and(ground).not())
-  // The crossing's angle round the planet from the camera's own radius, as arc over sine:
-  // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
-  const invShell = float(1.0).div(shell)
-  const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
-  const s2 = float(1.0).sub(up.mul(up))
-  const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
-  const ground2 = direction.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
-  const grazing = abs(t.add(b)).mul(invShell)
-  return { dir: vec3(ground2.x, cloud, ground2.y), fade: select(seen, smoothstep(0.0, 0.16, grazing), 0.0) }
+  const res = Fn(([d]: [N]) => {
+    const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
+    const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
+    const rc = R.add(h0), shell = R.add(cloud)
+    const mu = d.y as N
+    const rs = rc.mul(length(d.xz))
+    const disc = shell.sub(rs).mul(shell.add(rs))
+    const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
+    const under = h0.lessThan(cloud)
+    const b = rc.mul(mu)
+    // Guard sqrt, 1/shell, Horner arc series, and grazing smoothstep behind disc > 0 and unobstructed rays.
+    If(disc.greaterThan(0.0).and(under.and(ground).not()), () => {
+      const root = sqrt(disc)
+      const t = select(under, root.sub(b), b.negate().sub(root))
+      If(t.greaterThan(0.0), () => {
+        // The crossing's angle round the planet from the camera's own radius, as arc over sine:
+        // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
+        const invShell = float(1.0).div(shell)
+        const up = clamp(rc.add(mu.mul(t)).mul(invShell), -1.0, 1.0)
+        const s2 = float(1.0).sub(up.mul(up))
+        const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
+        const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
+        const grazing = abs(t.add(b)).mul(invShell)
+        out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
+      })
+    })
+    return out
+  })(direction)
+  return { dir: res.xyz, fade: res.w }
 }
