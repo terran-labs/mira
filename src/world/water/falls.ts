@@ -330,20 +330,24 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
   const vFall = vec2(p.y.sub(time.mul(1.2)), float(1).sub(smoothstep(80, 150, positionView.length()))).toVarying('vFall')
   const travel = vFall.x
+  // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
+  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x)))
   const ropes = Fn(() => {
-    const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2))))
-    const coarse = baseCoarse.toVar()
-    const w = vFall.y.toVar()
-    // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
-    If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
-      coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+    const coarse = float(0).toVar()
+    // Skip both 3D Perlin noise octaves on zero-opacity sheet borders.
+    If(edge.greaterThan(0.001), () => {
+      const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
+      coarse.assign(baseCoarse)
+      const w = vFall.y.toVar()
+      // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
+      If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
+        coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+      })
     })
     return coarse
   })()
   const foam = smoothstep(.3, .75, ropes)
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
-  // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
-  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x)))
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
 }

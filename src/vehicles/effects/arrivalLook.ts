@@ -199,23 +199,31 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const level = vBeam.x, day = vBeam.y
   const fade = float(1).sub(v).pow(1.2)
   const f2 = facing.mul(facing)
-  const lit = mix(f2, facing.pow(.6), day).mul(fade).mul(level)
-  // Uniform-guard night vs daytime branches so close/night beams skip daytime rim smoothsteps.
-  const beamCol: N = Fn(() => {
-    const out = vec3(0).toVar()
-    If(day.lessThan(0.999), () => {
-      const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
-      out.addAssign(night.mul(float(1).sub(day)))
-    })
+  // Uniform-guard night vs daytime branches so close/night beams skip facing.pow(0.6) and daytime rim smoothsteps.
+  const beamOut: N = Fn(() => {
+    const col = vec3(0).toVar()
+    const op = float(0).toVar()
+    const fadeLevel = fade.mul(level).toVar()
+    const lit = f2.mul(fadeLevel).toVar()
     If(day.greaterThan(0.001), () => {
+      lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
       const rim = smoothstep(.15, .45, facing).mul(float(1).sub(smoothstep(.45, .8, facing)))
       const daytime = u.accent.mul(.22).mul(smoothstep(.5, .9, facing)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
-      out.addAssign(daytime.mul(fade).mul(level).mul(day))
+      col.addAssign(daytime.mul(fadeLevel).mul(day))
+      op.assign(mix(lit.mul(.8), fadeLevel.mul(smoothstep(.1, .35, facing)).mul(1.6), day))
+    }).Else(() => {
+      op.assign(lit.mul(.8))
     })
-    return out.mul(vBeam.z)
+    If(day.lessThan(0.999), () => {
+      const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
+      col.addAssign(night.mul(float(1).sub(day)))
+    })
+    const outCol: N = col.mul(vBeam.z)
+    const outOp: N = clamp(op, 0, 1).mul(vBeam.w)
+    return vec4(outCol, outOp)
   })()
-  m.colorNode = beamCol
-  m.opacityNode = clamp(mix(lit.mul(.8), fade.mul(level).mul(smoothstep(.1, .35, facing)).mul(1.6), day), 0, 1).mul(vBeam.w)
+  m.colorNode = beamOut.xyz
+  m.opacityNode = beamOut.w
   return m
 }
 

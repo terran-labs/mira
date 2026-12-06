@@ -276,6 +276,7 @@ export function markColor(hex: string | undefined): string {
 interface Slot {
   x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
   color: string; shades: readonly string[]; accent: string
+  rawColor: string; rawAccent: string | undefined; rawKind: MapKind | undefined
   place: MarkPlace; look: MarkLook; priority: number; shown: boolean
   /** Distance fade beyond the rim, 1 at the rim, 0 at the far side. */
   fade: number
@@ -284,7 +285,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, color: '', shades: [], accent: '', place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -447,14 +448,19 @@ export class Minimap {
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
       const zorbed = Boolean(entity.zorbed)
       if (!existed || slot.zorbed !== zorbed) changed = true
+      const kind = entity.kind ?? 'person'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
-      slot.kind = entity.kind ?? 'person'; slot.it = Boolean(entity.it); slot.self = false
-      slot.color = slot.kind === 'zone' || slot.kind === 'landmark'
-        ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : slot.kind === 'landmark' ? '#f4d35e' : '#ffb814')
-        : markColor(entity.color)
+      slot.kind = kind; slot.it = Boolean(entity.it); slot.self = false
+      if (slot.rawKind !== kind || slot.rawColor !== entity.color || slot.rawAccent !== entity.accent) {
+        slot.rawKind = kind; slot.rawColor = entity.color; slot.rawAccent = entity.accent
+        slot.color = kind === 'zone' || kind === 'landmark'
+          ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : kind === 'landmark' ? '#f4d35e' : '#ffb814')
+          : markColor(entity.color)
+        slot.shades = markShades(slot.color)
+        slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
+        slot.priority = kind === 'person' ? 0 : kind === 'zone' || kind === 'flare' || kind === 'landmark' ? 1 : 2
+      }
       slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
-      slot.shades = markShades(slot.color); slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
-      slot.priority = slot.kind === 'person' ? 0 : slot.kind === 'zone' || slot.kind === 'flare' || slot.kind === 'landmark' ? 1 : 2
     }
     if (n !== this.count) changed = true
     this.count = n

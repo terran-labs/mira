@@ -75,6 +75,9 @@ const GUARD_LIFT = 0.35
 const GUARD_MAX_STEP = 25
 /** Ground the collider still covers past the tile edge, a little inside its 128 m margin. */
 const GUARD_EDGE = 120
+const UP_AXIS = new THREE.Vector3(0, 1, 0)
+const tmpQuat = new THREE.Quaternion()
+const tmpForward = new THREE.Vector3()
 
 /**
  * How high each vehicle's origin sits above level ground when it rests on what carries it:
@@ -173,9 +176,9 @@ export abstract class Vehicle implements System {
 
   /** Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. */
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
-    this.colors.body = `#${new THREE.Color(body).getHexString()}`
-    this.colors.accent = `#${new THREE.Color(accent).getHexString()}`
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
+    this.colors.body = `#${this.liveColors.body.getHexString()}`
+    this.colors.accent = `#${this.liveColors.accent.getHexString()}`
     this.applyColors()
   }
 
@@ -547,11 +550,11 @@ export abstract class Vehicle implements System {
     const ground = this.terrain.heightAt(t.x, t.z)
     // Heading from the forward axis projected on the ground; fall back to the up axis when the
     // nose points straight up or down.
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
-    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
-    if (f.x * f.x + f.z * f.z < 0.01) f.set(0, 1, 0).applyQuaternion(q).negate()
-    const heading = Math.atan2(-f.x, -f.z)
-    this.teleport(new THREE.Vector3(t.x, Math.max(t.y, ground) + 1.5, t.z), heading)
+    tmpQuat.set(r.x, r.y, r.z, r.w)
+    tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
+    if (tmpForward.x * tmpForward.x + tmpForward.z * tmpForward.z < 0.01) tmpForward.set(0, 1, 0).applyQuaternion(tmpQuat).negate()
+    const heading = Math.atan2(-tmpForward.x, -tmpForward.z)
+    this.teleport(tmpForward.set(t.x, Math.max(t.y, ground) + 1.5, t.z), heading)
   }
 
   /** Slower than this, in metres per second, a vehicle may be flipped upright on request. */
@@ -701,19 +704,27 @@ export abstract class Vehicle implements System {
    * drawn from the vehicle (the tag beam) by systems that may update before it does.
    */
   drawnCentre(alpha: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.lerpVectors(this.prevPos, this.currPos, alpha)
+    const p = this.prevPos, c = this.currPos
+    if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) return out.copy(c)
+    return out.lerpVectors(p, c, alpha)
   }
 
   /** The cockpit's middle as `update` draws it at blend `alpha`: where the tag beam's tail sits. */
   drawnCockpit(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     const local = muzzleLocal(this.body.handle, this.cockpitScratch)
-    const q = this.cockpitQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
+    const pq = this.prevQuat, cq = this.currQuat
+    const q = (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w))
+      ? cq
+      : this.cockpitQuat.slerpQuaternions(pq, cq, alpha)
     return this.drawnCentre(alpha, out).add(local.applyQuaternion(q))
   }
   /** The vehicle's centre of mass as `update` draws it at blend `alpha`, written into `out`. */
   drawnCom(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     const com = this.body.localCom()
-    const q = this.cockpitQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
+    const pq = this.prevQuat, cq = this.currQuat
+    const q = (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w))
+      ? cq
+      : this.cockpitQuat.slerpQuaternions(pq, cq, alpha)
     return this.drawnCentre(alpha, out).add(this.comScratch.set(com.x, com.y, com.z).applyQuaternion(q))
   }
   private readonly cockpitScratch = new THREE.Vector3()
@@ -744,8 +755,12 @@ export abstract class Vehicle implements System {
   }
 
   update(dt: number, alpha: number): void {
-    this.object.position.lerpVectors(this.prevPos, this.currPos, alpha)
-    this.object.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
+    const p = this.prevPos, c = this.currPos
+    if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) this.object.position.copy(c)
+    else this.object.position.lerpVectors(p, c, alpha)
+    const pq = this.prevQuat, cq = this.currQuat
+    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
+    else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
     const distance=vehicleDetail.holdNear?0:this.game.camera?.position.distanceTo(this.object.position)??0
     for(const detail of this.visualDetails)detail(distance,!this.isLocal,graphicsLevel.value)
     this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
@@ -840,15 +855,15 @@ export abstract class Vehicle implements System {
     this.liquidState.wingWasOpen=this.wingsOpen
     this.liquidState.fastWingContact=false
     this.liquidState.wingLaunchSpeed=0
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading)
+    tmpQuat.setFromAxisAngle(UP_AXIS, heading)
     this.body.setTranslation(position, true)
-    this.body.setRotation(q, true)
+    this.body.setRotation(tmpQuat, true)
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
     this.currPos.copy(position)
     this.prevPos.copy(position)
-    this.currQuat.copy(q)
-    this.prevQuat.copy(q)
+    this.currQuat.copy(tmpQuat)
+    this.prevQuat.copy(tmpQuat)
   }
 
   getState(): VehicleState {
