@@ -136,7 +136,7 @@ export class WaterEffects implements System {
       for(const v of activeVehicles)vehicles.add(v)
       const camera=game.camera.position
       for(const v of vehicles){
-        if(!game.world.getRigidBody(v.body.handle))continue
+        if(v.detached||!game.world.getRigidBody(v.body.handle))continue
         const p=v.body.translation()
         const isPlayer=v===this.player
         if(isPlayer)playerPos=p
@@ -471,7 +471,7 @@ export class WaterEffects implements System {
     if(this.near(this.player.object,camX,camZ,size))this.sortVehicleAcross(this.player.object)
     for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)
     const sceneChildren=game.scene.children
-    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&this.near(o,camX,camZ,size))across.visit(o)}
+    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size))across.visit(o)}
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
       if(mode==='above'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,1,0);else o.traverseVisible(this.placeAbove)}
@@ -537,7 +537,7 @@ export class WaterEffects implements System {
     for(const v of (activeVehicles??(net?net.audibleVehicles():this.bots.vehicles)))seen.add(v)
     let hitCount=0
     for(const v of seen){
-      if(!game.world.getRigidBody(v.body.handle))continue
+      if(v.detached||!game.world.getRigidBody(v.body.handle))continue
       const p=v.body.translation()
       const x=nearestImage(p.x,cam.x,size),z=nearestImage(p.z,cam.z,size)
       if(terrain.liquidKindAt?.(x,z)!=='lava')continue

@@ -125,16 +125,23 @@ export function landmarkMix(
   const effect = Number.isFinite(s.effect) ? Math.max(0, Math.min(2, s.effect)) : 0
   if (!enabled || !s.active || !(effect > 0)) { out.gain = 0; out.cutoff = 420; out.shimmer = 0; out.pan = 0; return out }
   const dx = s.x - lx, dy = s.y - ly, dz = s.z - lz
-  const distance = Math.hypot(dx, dy, dz)
+  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const open = landmarkLevel(distance, range)
   const level = Math.max(0, Math.min(2, Number.isFinite(volume) ? volume : 0)) * Math.min(1, effect)
   const sw = Math.min(1.5, unit(s.swell) * Math.max(0, Math.min(2, Number.isFinite(answer) ? answer : 0)) * effect)
-  const breath = 0.86 + 0.14 * Math.sin((Number.isFinite(s.clock) ? s.clock : 0) * BREATH_RATE)
   const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
   const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
+  if (open === 0) {
+    out.gain = 0
+    out.cutoff = 420 + 1600 * sw
+    out.shimmer = 0
+    out.pan = pan
+    return out
+  }
+  const breath = 0.86 + 0.14 * Math.sin((Number.isFinite(s.clock) ? s.clock : 0) * BREATH_RATE)
   out.gain = BASE * level * open * breath * (1 + 0.9 * sw)
   out.cutoff = 420 + 1400 * open * Math.sqrt(open) + 1600 * sw
-  out.shimmer = BASE * 0.5 * level * open * sw * Math.sqrt(sw)
+  out.shimmer = sw > 0 ? BASE * 0.5 * level * open * sw * Math.sqrt(sw) : 0
   out.pan = pan
   return out
 }

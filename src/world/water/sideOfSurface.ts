@@ -41,6 +41,8 @@ interface TrackedHalf {
   boundsRadius?: number
 }
 const trackedHalves = new Set<TrackedHalf>()
+let lastSplitActive = false
+let halvesDirty = true
 /** Margin above/below sea level covering max sea swell and SIDE_BAND before skipping a far-side clone. */
 const SWELL_CULL_MARGIN = 4
 
@@ -50,6 +52,7 @@ export function setWaterSplitSurface(active: boolean, level: number, withSwell: 
   splitState.active = active && Number.isFinite(level) ? 1 : 0
   splitState.level = Number.isFinite(level) ? level : -1e9
   splitState.swell = active && withSwell ? 1 : 0
+  syncedSwellFrame = -1
 }
 
 /** Clear managed split state on world tear-down so non-water scenes stay unsplit. */
@@ -58,6 +61,8 @@ export function resetWaterSplitSurface(): void {
   splitState.level = -1e9
   splitState.swell = 0
   splitState.managed = 0
+  syncedSwellFrame = -1
+  halvesDirty = true
   syncWaterHalves()
 }
 
@@ -71,14 +76,37 @@ export function mayHaveWaterSplit(): boolean {
   return splitState.managed < 0.5 || splitState.active > 0.5
 }
 
-/** The sea's swell components now, one vec4 (kx, kz, phase, amplitude) each, refreshed per render. */
-const swell = Array.from({ length: SEA_COMPONENTS }, (_, i) => {
-  const v = new THREE.Vector4()
-  return uniform(v).setGroup(renderGroup).onRenderUpdate(() => {
-    const c = liquidWaves(SEA).components[i]
-    return c ? v.set(c.kx, c.kz, c.phase, c.amplitude) : v.set(0, 0, 0, 0)
-  })
-})
+const swellVecs = Array.from({ length: SEA_COMPONENTS }, () => new THREE.Vector4())
+let swellMarginVal = SWELL_CULL_MARGIN
+let syncedSwellFrame = -1
+
+/** Refresh all 10 sea swell vectors and the cull margin once per render frame when swell is active. */
+function syncSwell(frame?: { frameId?: number }): void {
+  if (splitState.managed > 0.5 && (splitState.active < 0.5 || splitState.swell < 0.5)) return
+  const fid = frame?.frameId ?? -1
+  if (fid >= 0 && fid === syncedSwellFrame) return
+  syncedSwellFrame = fid
+  const comps = liquidWaves(SEA).components
+  let sum = 0
+  for (let i = 0; i < SEA_COMPONENTS; i++) {
+    const c = comps[i]
+    if (c) {
+      swellVecs[i].set(c.kx, c.kz, c.phase, c.amplitude)
+      sum += Math.abs(c.amplitude)
+    } else {
+      swellVecs[i].set(0, 0, 0, 0)
+    }
+  }
+  swellMarginVal = sum + 1.0
+}
+
+/** The sea's swell components now, one vec4 (kx, kz, phase, amplitude) each, refreshed once per frame. */
+const swell = swellVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
 
 function swellHeightNode(xz: N): N {
   const h: N = float(0).toVar()
@@ -115,11 +143,9 @@ export function beyondSurfaceNode(world: N, level?: N): N {
 }
 
 /** Dynamic upper bound on |swellHeightNode| + soft surface transition band (CONE_WATERLINE_SOFT = 0.75 m). */
-const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGroup).onRenderUpdate(() => {
-  let sum = 0
-  const comps = liquidWaves(SEA).components
-  for (let i = 0; i < comps.length; i++) sum += Math.abs(comps[i].amplitude)
-  return sum + 1.0
+const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGroup).onRenderUpdate((frame) => {
+  syncSwell(frame)
+  return swellMarginVal
 })
 
 /** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
@@ -184,6 +210,7 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
   parent.add(beyond)
   const entry: TrackedHalf = { parent, beyond, boundsRadius }
   trackedHalves.add(entry)
+  halvesDirty = true
   return () => {
     trackedHalves.delete(entry)
     beyond.removeFromParent()
@@ -199,9 +226,14 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
 export function syncWaterHalves(cameraY?: number): void {
   const active = hasWaterSplit()
   if (!active || cameraY === undefined || !Number.isFinite(cameraY)) {
+    if (!active && !lastSplitActive && !halvesDirty) return
+    lastSplitActive = active
+    halvesDirty = false
     for (const { beyond } of trackedHalves) beyond.visible = active
     return
   }
+  lastSplitActive = true
+  halvesDirty = false
   const hi = splitState.level + SWELL_CULL_MARGIN
   const lo = splitState.level - SWELL_CULL_MARGIN
   const camAbove = cameraY > hi

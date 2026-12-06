@@ -28,11 +28,11 @@ export const RELIEF_STEP = 10
 export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Point, forward: Point, up: Point, others: readonly T[], where: (other: T) => Point, memory: WeakMap<T, number>, seconds: number): ConvoyVoice[] {
   // right = forward x up
   let rx = forward.y * up.z - forward.z * up.y, ry = forward.z * up.x - forward.x * up.z, rz = forward.x * up.y - forward.y * up.x
-  const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl
+  const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; const invRl = 1 / rl; rx *= invRl; ry *= invRl; rz *= invRl
   let count = 0
   for (const other of others) {
     const p = where(other), dx = p.x - listener.x, dy = p.y - listener.y, dz = p.z - listener.z
-    const distance = Math.hypot(dx, dy, dz)
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
     if (!Number.isFinite(distance)) continue
     const before = memory.get(other)
     memory.set(other, distance)
@@ -53,9 +53,10 @@ export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Poin
  * undefined when the vehicle is all but still, since then there is no "ahead".
  */
 export function senseRelief(out: number[], from: Point, velocity: Point, heightAt: (x: number, z: number) => number): number[] | undefined {
-  const speed = Math.hypot(velocity.x, velocity.z)
-  if (!(speed > 1)) return undefined
-  const dx = velocity.x / speed, dz = velocity.z / speed
+  const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
+  if (!(speedSq > 1)) return undefined
+  const invSpeed = 1 / Math.sqrt(speedSq)
+  const dx = velocity.x * invSpeed, dz = velocity.z * invSpeed
   for (let i = 0; i < RELIEF_SAMPLES; i++) {
     const height = heightAt(from.x + dx * RELIEF_STEP * (i + 1), from.z + dz * RELIEF_STEP * (i + 1))
     out[i] = Number.isFinite(height) ? height : (i ? out[i - 1] : from.y)

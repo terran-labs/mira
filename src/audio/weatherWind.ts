@@ -59,8 +59,8 @@ export function windVoice(airspeed: number, air: number, out = { level: 0, body:
  * sound comes from where the air comes from, so -rel, against the camera's right vector.
  * Kept within plus or minus 0.6 so the wind never sits in one ear.
  */
-export function windPan(rel: { x: number; y: number; z: number }, right: { x: number; y: number; z: number }): number {
-  const n = Math.hypot(rel.x, rel.y, rel.z)
+export function windPan(rel: { x: number; y: number; z: number }, right: { x: number; y: number; z: number }, knownSpeed?: number): number {
+  const n = knownSpeed !== undefined ? knownSpeed : Math.sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z)
   if (!(n > 1e-3)) return 0
   return Math.max(-0.6, Math.min(0.6, -0.6 * (rel.x * right.x + rel.y * right.y + rel.z * right.z) / n))
 }
@@ -145,7 +145,7 @@ export class WeatherWind {
     if (!(Math.abs(voice.body - this.lastBody) <= 0.5)) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
     if (!(Math.abs(voice.whistle - this.lastWhistle) <= 0.5)) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
     if (!(Math.abs(voice.whistleLevel - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
-    const panTarget = windPan(rel, this.right)
+    const panTarget = windPan(rel, this.right, this.airspeed)
     if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
     return unit(Math.sqrt(w.x * w.x + w.z * w.z) / FULL_STRENGTH) * unit(air)
   }

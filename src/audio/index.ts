@@ -109,6 +109,7 @@ export class GameAudio implements System {
   private relief: number[] | undefined
   private readonly convoyMemory = new WeakMap<Vehicle, number>()
   private readonly others: Vehicle[] = []
+  private senseSeen?: Set<Vehicle>
   private senseFrame = 0
   private sensedAt = 0
   private terrain?: AudioTerrain
@@ -674,7 +675,10 @@ export class GameAudio implements System {
     const now=knownNow ?? this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
     if(this.enabled&&scoreConvoy.value){
       this.others.length=0
-      for(const v of this.vehicleSource())if(v!==this.local&&alive(v)&&!this.others.includes(v))this.others.push(v)
+      const seen=(this.senseSeen??=new Set());seen.clear()
+      for(const v of this.vehicleSource()){
+        if(v!==this.local&&!seen.has(v)&&alive(v)){seen.add(v);this.others.push(v)}
+      }
       // Remote vehicles are already placed at their nearest image on a wrapping world.
       senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
     }else if(this.convoy.length)this.convoy.length=0
@@ -960,5 +964,6 @@ function cancelIdle(id: number): void {
 
 /** True while the vehicle's Rapier body is still in the world. A removed body must never be read. */
 function alive(v: Vehicle): boolean {
+  if (v.detached) return false
   try { return v.body.isValid() } catch { return false }
 }
