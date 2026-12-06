@@ -210,7 +210,7 @@ export class RemotePlayer {
     const groundY = heightAt(t.x, t.z)
     const y = preserveNewest && newest
       ? Math.max(newest.p[1], (Number.isFinite(groundY) ? groundY : 0) + 0.25)
-      : (Number.isFinite(groundY) ? groundY : 0) + 1.5
+      : (Number.isFinite(groundY) ? groundY : 0) + this.vehicle.restHeight()
     this.vehicle.body.setTranslation({ x: t.x, y, z: t.z }, true)
     this.vehicle.body.setNextKinematicTranslation({ x: t.x, y, z: t.z })
     if (preserveNewest && newest) {

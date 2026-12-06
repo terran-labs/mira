@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { type Peer, Room } from '../../server/room'
+import { IDLE_RESET_MS, type Peer, Room } from '../../server/room'
+import { REJOIN_GRACE } from '../../src/modes/params'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { planetById } from '../../src/world/planetRecipes'
 import { params } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
@@ -27,6 +30,39 @@ class FakePeer implements Peer {
 
 let clock = 0
 let room: Room
+
+describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp']])('%s planet identity', (name, recipe) => {
+  const canonical = { ...planetById(recipe)!.values, 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) }
+
+  it('keeps its own terrain on first welcome, host reset, idle reset and held rejoin', () => {
+    room = new Room(name, { now: () => clock })
+    const resume = 's'.repeat(32)
+    const a = join('A', { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }, { resume, largeWelcome: true, sparseWorld: true })
+    expect(a.peer.last('welcome')!.params).toMatchObject({ 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) })
+    expect(room.snapshot().params).toMatchObject(canonical)
+    send(a.peer, { type: 'reset' })
+    expect(a.peer.last('reset')!.params).toMatchObject(canonical)
+    // Keep the paused socket alive until the room's own idle reset fires.
+    for (let elapsed = 0; elapsed <= IDLE_RESET_MS * 2 && a.peer.last('reset')?.reason !== 'idle'; elapsed += 1000) {
+      clock += 1000
+      room.receive(a.peer, state([0, 1, 0], undefined, { paused: true }))
+    }
+    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: canonical })
+    room.disconnect(a.peer)
+    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: canonical })
+  })
+
+  it('repairs a persisted generic reset and preserves a deliberately edited world', () => {
+    room = new Room(name, { now: () => clock })
+    const saved = room.snapshot()
+    saved.params = { 'world.seed': 1, 'world.nameSeed': 0, 'bots.count': 2 }
+    room.restore(saved)
+    expect(room.snapshot().params).toMatchObject({ ...canonical, 'bots.count': 2 })
+    saved.params = { ...canonical, 'terrain.look': 0, 'world.seed': 123 }
+    room.restore(saved)
+    expect(room.snapshot().params).toMatchObject(saved.params)
+  })
+})
 
 function join(name: string, params: Record<string, number | boolean> = {}, extra: object = {}): { peer: FakePeer; id: number } {
   const peer = new FakePeer()
@@ -853,6 +889,16 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
   const on = { 'game.rejoin': true }
   const here = () => state([0, 0, 0])
 
+  it('removes an intentional departure before socket close, including from the saved roster', () => {
+    const a = join('A', on, { resume: SECRET_A })
+    const b = join('B', {}, { resume: SECRET_B })
+    send(a.peer, { type: 'leave' })
+    room.disconnect(a.peer)
+    expect(b.peer.last('leave')).toEqual({ type: 'leave', id: a.id })
+    expect(room.heldCount).toBe(0)
+    expect(room.snapshot().roster?.map(p => p.info.id)).toEqual([b.id])
+  })
+
   it('can be switched off: a secret changes nothing and a dropout is a leave', () => {
     const a = join('A', { 'game.rejoin': false }, { resume: SECRET_A })
     const b = join('B', {}, { resume: SECRET_B })
@@ -1038,6 +1084,19 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     clock += 60_000
     room = new Room('test', { now: () => clock })
     room.restore(stored)
+    expect(room.heldCount).toBe(0)
+  })
+
+  it('keeps the original dropout deadline across saves and hibernation wakes', () => {
+    const a = join('A', on, { resume: SECRET_A })
+    room.disconnect(a.peer)
+    clock += 20_000
+    const saved = room.snapshot()
+    room = new Room('test', { now: () => clock })
+    room.restore(saved)
+    expect(room.heldCount).toBe(1)
+    clock += REJOIN_GRACE * 1000 - 20_000 + 1
+    room.tick()
     expect(room.heldCount).toBe(0)
   })
 })

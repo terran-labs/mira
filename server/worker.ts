@@ -131,8 +131,8 @@ interface Attachment {
   paused?: boolean
   /** Last binary vehicle state (base64), kept for hibernation wakes so newcomers see parked players. */
   state?: string
-  // The hello's page marker is not kept here: after a hibernation wake, a same-page reconnect
-  // within 1.5 s of the place's last message falls back to the quiet rule (Room.quietFor).
+  /** Distinguishes an immediate same-page reconnect from a second tab after wake. */
+  page?: string | null
 }
 
 function attachmentChannel(att: Attachment | null): Channel | undefined {
@@ -762,7 +762,7 @@ export class RoomDO {
         if (info) {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
@@ -956,7 +956,7 @@ export class RoomDO {
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page)
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

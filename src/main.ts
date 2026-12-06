@@ -498,8 +498,7 @@ async function main(): Promise<void> {
     // that holds the player is riskier than a reload this close to the demo, so reload.
     if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
-      const url = lobbyAddress.playURL()
-      url.searchParams.set('autoplay', '1')
+      const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
       // An explicit lobby vehicle change starts a new session.
       try { sessionStorage.removeItem(RESUME_KEY) } catch {}
       // ResumeSession saves on both unload signals. Clear after its older listeners,
@@ -683,7 +682,7 @@ async function main(): Promise<void> {
     lastArrivalWorld = identity
     if (!changed || resuming) return
     const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    void materialize.begin(slot.current, { stagedArrival: true, at: pad.position, heading: pad.heading })
+    void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
   }
   shell.onWorldArrival = () => materialize.revealArrival(slot.current)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
@@ -691,7 +690,7 @@ async function main(): Promise<void> {
   shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
     if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
     const next = joinRoom(DEFAULT_ROOM, recipe)
-    if (next.room === joinedRoom) return false
+    if (next.room === joinedRoom && currentPlanet().id === recipe) return false
     joinedRoom = next.room
     lobbyAddress.showPlay(joinedRoom)
     sessionNetwork.switchRoom(next.room, () => {

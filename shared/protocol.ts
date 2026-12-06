@@ -433,6 +433,7 @@ export const RACE_RESULT_MS = 8000
 export const RACE_COOLDOWN_MS = 90000
 
 export type ClientMessage =
+  | { type: 'leave' }
   /** Voice (shared/voice.ts). Join asks the room for an SFU session; `listen` publishes no mic. */
   | { type: 'voice-join'; listen?: boolean }
   | { type: 'voice-leave' }

@@ -95,13 +95,15 @@ describe('hibernation state recovery & host-pause bot continuity', () => {
     const wsA = new FakeSocket({ room: 'public-alpine', at: 1 })
     const before = makeDO([wsA])
     await Promise.resolve(); await Promise.resolve()
-    before.webSocketMessage(wsA as never, hello('Alice', TOKEN))
+    const samePage = JSON.stringify({ ...JSON.parse(hello('Alice', TOKEN)), page: 'a'.repeat(32) })
+    before.webSocketMessage(wsA as never, samePage)
     before.webSocketMessage(wsA as never, state([120, 15, -80], true, true) as never)
     expect((wsA.attachment as { state?: string }).state).toBeTruthy()
 
     // Eviction + wake: new RoomDO adopts wsA and admits Bob.
     const wsB = new FakeSocket({ room: 'public-alpine', at: 2 })
-    const after = makeDO([wsA, wsB])
+    const reconnect = new FakeSocket({ room: 'public-alpine', at: 3 })
+    const after = makeDO([wsA, wsB, reconnect])
     await Promise.resolve(); await Promise.resolve()
     after.webSocketMessage(wsB as never, hello('Bob'))
 
@@ -110,6 +112,11 @@ describe('hibernation state recovery & host-pause bot continuity', () => {
       .map(b => decodeState(b instanceof Uint8Array ? b : new Uint8Array((b as ArrayBufferView).buffer)))
       .filter(Boolean)
     expect(decodedStates.some(s => s!.id === 1 && Math.abs(s!.p[0] - 120) < 0.01 && Math.abs(s!.p[2] + 80) < 0.01 && s!.paused)).toBe(true)
+    after.webSocketMessage(reconnect as never, samePage)
+    after.webSocketClose(wsA as never, 4003, 'replaced', true)
+    const welcome = reconnect.sent.filter((m): m is string => typeof m === 'string').map(m => JSON.parse(m)).find(m => m.type === 'welcome')
+    expect(welcome.id).toBe(1)
+    expect(welcome.players.map((p: { name: string }) => p.name).sort()).toEqual(['Alice', 'Bob'])
   })
 
   it('Room.snapshot + restore preserves player state even after an empty rebuild', () => {
@@ -225,10 +232,12 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
         numColliders: () => 0,
       },
       zorb: { active: false, remove() {} },
-      teleport() {},
-      getState: () => ({ p: [0, 2, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number], v: [0, 0, 0] as [number, number, number], w: [0, 0, 0] as [number, number, number], input: emptyInputLike() }),
+      teleport(pos: Vector3) { vehiclePosition.copy(pos) },
+      restHeight: () => 0.69,
+      getState: () => ({ p: vehiclePosition.toArray(), q: [0, 0, 0, 1] as [number, number, number, number], v: [0, 0, 0] as [number, number, number], w: [0, 0, 0] as [number, number, number], input: emptyInputLike() }),
     }
     const ownerDoc = { body: {}, defaultView: null }
+    const vehiclePosition = new Vector3()
     const docEl = { className: '', hidden: false, style: {}, ownerDocument: ownerDoc, setAttribute() {}, remove() {}, appendChild() {}, addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] }
     const docTarget = Object.assign(new EventTarget(), {
       hidden: false,
@@ -303,10 +312,28 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
     // Switch planet cleanly closes old room socket, clears botKinds/players/room seat, opens Alpine.
     ;(net as unknown as { botKinds: Map<number, string> }).botKinds.set(BOT_ID_BASE, 'jet')
     net.switchRoom('public-alpine')
+    expect(sockets[1].sent).toContain(JSON.stringify({ type: 'leave' }))
     expect(net.room).toBe('public-alpine')
     expect((net as unknown as { botKinds: Map<number, string> }).botKinds.size).toBe(0)
     expect(sockets.at(-1)!.url).toContain('room=public-alpine&assign=1')
     expect(sockets.at(-1)!.url).not.toContain('volcanic')
+
+    // Pause through the whole arrival, including the timeout for missing occupant poses.
+    const alpine = sockets.at(-1)!
+    alpine.onopen?.()
+    vi.useFakeTimers()
+    alpine.onmessage?.({ data: JSON.stringify({
+      type: 'welcome', v: PROTOCOL_VERSION, id: 2, slot: 1, room: 'public-alpine',
+      players: [{ id: 1, name: 'Other' }], params: {},
+      game: { it: 0, scores: {}, host: 1, mode: 2, koth: {} }, serverTime: 100,
+    }) })
+    expect(alpine.sent.filter(ArrayBuffer.isView)).toHaveLength(0)
+    vi.advanceTimersByTime(1000)
+    ;(net as unknown as { sendHeartbeat(): void }).sendHeartbeat()
+    const first = alpine.sent.find(ArrayBuffer.isView) as Uint8Array
+    expect(decodeState(first)?.paused).toBe(true)
+    expect(decodeState(first)?.p[1]).toBeCloseTo(fakeTerrain.heightAt() + fakeVehicle.restHeight())
+    vi.useRealTimers()
 
     net.dispose()
   })

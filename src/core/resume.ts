@@ -101,7 +101,7 @@ export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain,
   const ground = terrain.heightAt(x, z)
   return Number.isFinite(ground) && y >= ground + 0.2 && y <= ground + 10000
 }
-interface ResumeNetwork { connected: boolean; isHost: boolean; setProfile?(profile: { colors: { body: string; accent: string } }): void }
+interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string } }): void }
 interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
   /** Omit for offline play. A connected client has received and applied welcome. */
@@ -175,7 +175,7 @@ export class ResumeSession implements System {
     const saved: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed: linkSeed(entry),
-      wasHost: !o.network || o.network.isHost, world: { ...this.world },
+      wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: { ...this.world },
       kind: o.player.kind, colors: { ...o.player.colors }, p: state.p, q: state.q, v: state.v, w: state.w,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special,
       cameraMode: Number(params.get('camera.mode')?.value ?? 0), timeOfDay: currentHour(),

@@ -12,6 +12,8 @@ import {
   NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
 } from './analytics'
 import { recipeIdForLook } from '../shared/recipes'
+import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
+import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
@@ -432,6 +434,7 @@ export class Room {
   private activeLeft = false
   /** Reset for idleness: the next hello brings its world, as into an empty room. */
   private vacant = false
+  private readonly publicPlanet: PlanetRecipe | undefined
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
   private readonly reserved: string[]
@@ -439,6 +442,7 @@ export class Room {
 
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name
+    this.publicPlanet = planetById(publicRecipeOf(name.split('#')[0]))
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
@@ -567,7 +571,12 @@ export class Room {
       }
       return
     }
-    // A saturated JSON budget must never delay leaving voice.
+    // A saturated JSON budget must never delay leaving the world or voice.
+    if (msg.type === 'leave') {
+      this.leave(peer, player)
+      peer.close(1000, 'left world')
+      return
+    }
     if (msg.type === 'voice-leave') {
       this.voice.leave(player)
       return
@@ -856,6 +865,10 @@ export class Room {
     return this.players.get(peer)?.token ?? null
   }
 
+  pageOf(peer: Peer): string | null {
+    return this.players.get(peer)?.page ?? null
+  }
+
   private leave(peer: Peer, player: Player): void {
     this.endSession(player)
     this.voice.leave(player)
@@ -907,7 +920,7 @@ export class Room {
   private roster(): NonNullable<RoomSnapshot['roster']> {
     const at = this.now()
     return [...this.players.values()].filter((p) => p.token).map((p) => ({
-      token: p.token!, info: { ...p.info }, at, ...(this.isPaused(p) ? { paused: true } : {}),
+      token: p.token!, info: { ...p.info }, at: p.heldUntil ? p.heldUntil - REJOIN_GRACE * 1000 : at, ...(this.isPaused(p) ? { paused: true } : {}),
       ...(p.lastState ? { state: toBase64(encodeStored(p)) } : {}),
       ...(p.session ? { session: sessionSnapshot(p.session, p.droppedAt ?? at) } : {}),
     }))
@@ -986,7 +999,7 @@ export class Room {
 
   restore(s: RoomSnapshot): void {
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
-    this.setDefaults()
+    this.resetParamValues()
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
@@ -997,6 +1010,9 @@ export class Room {
       const v = this.validateParam(id, s.params[id])
       if (v !== null) this.values.set(id, v)
     }
+    // Older public rooms persisted the generic reset, sometimes with the default look omitted.
+    // Preserve other saved worlds, including a host's deliberate edits.
+    if ((s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) this.applyPublicPlanet()
     // See RoomSnapshot.modes: an old room's Tag was the default, not a choice.
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
@@ -1041,7 +1057,7 @@ export class Room {
         player.session = cleanSession(entry.session)
         if (player.session) sessionPaused(player.session, entry.at, true)
         this.nextId = Math.max(this.nextId, entry.info.id + 1)
-        this.hold({ send() {}, close() {} }, player, now + REJOIN_GRACE * 1000)
+        this.hold({ send() {}, close() {} }, player, entry.at + REJOIN_GRACE * 1000)
         player.droppedAt = entry.at
       }
     }
@@ -1058,7 +1074,7 @@ export class Room {
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
-    wasInVoice = false, state?: string | null, channel = this.worldChannel): void {
+    wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1071,6 +1087,7 @@ export class Room {
       held.lastHeardAt = this.now()
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
+      held.page = isToken(page) ? page : null
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
@@ -1091,6 +1108,7 @@ export class Room {
     player.joinedAt = 0
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
+    player.page = isToken(page) ? page : null
     player.pausedBefore = paused === true
     if (adoptedState) {
       player.lastState = adoptedState
@@ -1189,8 +1207,18 @@ export class Room {
     const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
     if (bringsWorld && (incoming || freshChannel)) {
       this.worldChannel = peerChannel
-      if (freshChannel || msg.sparseWorld === true) this.resetParamValues()
+      if (freshChannel || msg.sparseWorld === true) {
+        this.resetParamValues()
+        this.applyPublicPlanet()
+      }
+      const planet = this.publicPlanet
+      const wrongPlanet = planet && incoming && (
+        (incoming['terrain.look'] !== undefined && incoming['terrain.look'] !== planet.values['terrain.look'])
+        || (incoming['world.seed'] !== undefined && incoming['world.seed'] !== canonicalSeed(planet.id))
+        || (incoming['world.nameSeed'] !== undefined && incoming['world.nameSeed'] !== canonicalNameSeed(planet.id))
+      )
       for (const id in incoming ?? {}) {
+        if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
@@ -2476,7 +2504,16 @@ export class Room {
   /** World parameters to their defaults: those the server knows; others are forgotten. */
   private setDefaults(): void {
     this.resetParamValues()
+    this.applyPublicPlanet()
     this.mode = this.paramNumber(gameMode.def)
+  }
+
+  private applyPublicPlanet(): void {
+    const recipe = this.publicPlanet
+    if (!recipe) return
+    for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
+    this.storeParam('world.seed', canonicalSeed(recipe.id))
+    this.storeParam('world.nameSeed', canonicalNameSeed(recipe.id))
   }
 
   private resetParamValues(): void {
