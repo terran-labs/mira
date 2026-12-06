@@ -90,11 +90,16 @@ export function lampPoseFor(kind: string): LampPose {
 /** The axis's angle below the vehicle's forward direction, radians. */
 export function lampPitch(pose: LampPose): number { return Math.atan2(pose.restHeight, Math.max(.5, pose.landing)) }
 
+let lastAxisH = NaN, lastAxisL = NaN, lastAxisY = 0, lastAxisZ = -1
 /** The axis in the vehicle's frame (forward is -z). */
 export function lampAxis(pose: LampPose, out: T.Vector3): T.Vector3 {
   const h = pose.restHeight, l = Math.max(.5, pose.landing)
-  const inv = 1 / Math.sqrt(h * h + l * l)
-  return out.set(0, -h * inv, -l * inv)
+  if (h !== lastAxisH || l !== lastAxisL) {
+    lastAxisH = h; lastAxisL = l
+    const inv = 1 / Math.sqrt(h * h + l * l)
+    lastAxisY = -h * inv; lastAxisZ = -l * inv
+  }
+  return out.set(0, lastAxisY, lastAxisZ)
 }
 
 /**
@@ -154,7 +159,10 @@ const spotAxis = new T.Vector3(), spotWorld = new T.Vector3()
 export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1): void {
   spot.position.set(x, pose.y * size, pose.z * size)
   // The lamp's depth from where its rig was last drawn: a frame behind, which is invisible.
-  const depth = spot.parent ? lampDepth(spotWorld.copy(spot.position).applyMatrix4(spot.parent.matrixWorld).y) : -Infinity
+  const seaKindParam = cachedSeaKindParam ?? (cachedSeaKindParam = params.get('world.seaKind'))
+  const seaFrozenParam = cachedSeaFrozenParam ?? (cachedSeaFrozenParam = params.get('world.seaFrozen'))
+  const hasWaterSea = seaKindParam?.value === 1 && seaFrozenParam?.value !== true
+  const depth = hasWaterSea && spot.parent ? lampDepth(spotWorld.copy(spot.position).applyMatrix4(spot.parent.matrixWorld).y) : -Infinity
   const boost = underwaterBeam(depth)
   spot.angle = Math.min(MAX_SPREAD, pose.spread * boost.spread); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
   spot.distance = pose.reach * boost.reach

@@ -285,7 +285,7 @@ export function buildFallSheet(
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.hypot(dx, dz), drop = lip.y - foot.y
-  if (![run, drop, width, gravity, maxSpeed].every(Number.isFinite) ||
+  if (!Number.isFinite(run) || !Number.isFinite(drop) || !Number.isFinite(width) || !Number.isFinite(gravity) || !Number.isFinite(maxSpeed) ||
       run < .1 || drop < 2 || drop / run < .8 || width <= 0 || gravity <= 0) return null
   const duration = Math.sqrt(2 * drop / gravity)
   if (run / duration > maxSpeed) return null
