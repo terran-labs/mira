@@ -104,8 +104,9 @@ export function addLavaGlow(root:T.Object3D):void {
   // Same field-reference transfer used by Three's NodeLibrary.fromMaterial, so paint setters
   // retained by vehicle classes still address the rendered Color and texture objects.
   const material=source instanceof T.MeshStandardNodeMaterial?source:Object.assign(source instanceof T.MeshPhysicalMaterial?new T.MeshPhysicalNodeMaterial():new T.MeshStandardNodeMaterial(),source)
-  const original=material.emissiveNode??uniform(material.emissive).mul(material.emissiveIntensity)
-  material.emissiveNode=(original as Node<'vec3'>).add(isShared?sharedGlow():(own??=vehicleGlow(vehicle)))
+  const glow=isShared?sharedGlow():(own??=vehicleGlow(vehicle))
+  const original=material.emissiveNode??(material.emissiveIntensity!==0?uniform(material.emissive).mul(material.emissiveIntensity):null)
+  material.emissiveNode=original?(original as Node<'vec3'>).add(glow):glow
   if(isShared)material.userData.lavaGlow=true
   converted.set(source,material)
   return material

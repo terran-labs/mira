@@ -54,9 +54,10 @@ export function addNightReadability(root:T.Object3D):void {
    seen.add(material);if(material.userData.sharedShowroom)material.userData.nightReadable=true
    if(material instanceof T.MeshStandardNodeMaterial){
     const paint=material.colorNode??uniform(material.color)
-    const original=material.emissiveNode??uniform(material.emissive).mul(material.emissiveIntensity)
+    const original=material.emissiveNode??(material.emissiveIntensity!==0?uniform(material.emissive).mul(material.emissiveIntensity):null)
     // New demo visibility aid, not a recovered Unity shader. No extra light or draw.
-    material.emissiveNode=(original as Node<'vec3'>).mul(hotExposureNode()).add(nightFill(paint as Node<'vec3'>))
+    const fill=nightFill(paint as Node<'vec3'>)
+    material.emissiveNode=original?(original as Node<'vec3'>).mul(hotExposureNode()).add(fill):fill
    }else{
     const original=material.emissive.clone(),before=material.onBeforeRender
     material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
