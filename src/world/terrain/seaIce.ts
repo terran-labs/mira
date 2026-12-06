@@ -81,9 +81,15 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   // skip fine warp/detail octaves where the coarse octave alone determines 0 or 1.
   const scour = Fn(() => {
     const a = at(0.018, 5.2).toVar()
-    const out = smoothstep(0.15, 0.4, a).toVar()
-    If(a.greaterThan(-0.17).and(a.lessThan(0.72)), () => {
-      out.assign(smoothstep(0.15, 0.4, a.add(at(0.07, 6.1).mul(0.3))))
+    const out = float(0).toVar()
+    // Exact range bounds for secondary octave (mx_noise_float in [-1, 1]):
+    // a <= -0.17 => always 0; a >= 0.72 => always 1; evaluate fine noise + smoothstep only in between.
+    If(a.greaterThan(-0.17), () => {
+      If(a.lessThan(0.72), () => {
+        out.assign(smoothstep(0.15, 0.4, a.add(at(0.07, 6.1).mul(0.3))))
+      }).Else(() => {
+        out.assign(1)
+      })
     })
     return out
   })().toVar()
