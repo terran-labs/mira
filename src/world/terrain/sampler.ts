@@ -21,6 +21,7 @@ export interface Vec3Like {
 
 export class HeightSampler {
   private _data: TerrainData | null = null
+  private _heights!: Float32Array
   private _cell = 1
   private _invCell = 1
   private _cellSq = 1
@@ -35,6 +36,7 @@ export class HeightSampler {
 
   private _sync(data: TerrainData): void {
     this._data = data
+    this._heights = data.heights
     this._cell = data.cell
     this._invCell = 1 / data.cell
     this._cellSq = data.cell * data.cell
@@ -55,14 +57,12 @@ export class HeightSampler {
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     // Rounding can land exactly on the far edge; the last cell covers it.
-    let ix = Math.floor(gx)
-    let iz = Math.floor(gz)
     const maxIdx = this._maxIdx
-    if (ix > maxIdx) ix = maxIdx
-    if (iz > maxIdx) iz = maxIdx
+    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
+    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
     const fx = gx - ix
     const fz = gz - iz
-    const h = data.heights
+    const h = this._heights
     const n = this._n
     const i = iz * n + ix
     const h10 = h[i + 1] // x + 1
@@ -87,14 +87,12 @@ export class HeightSampler {
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
-    let ix = Math.floor(gx)
-    let iz = Math.floor(gz)
     const maxIdx = this._maxIdx
-    if (ix > maxIdx) ix = maxIdx
-    if (iz > maxIdx) iz = maxIdx
+    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
+    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
     const fx = gx - ix
     const fz = gz - iz
-    const h = data.heights
+    const h = this._heights
     const n = this._n
     const i = iz * n + ix
     let dx: number
@@ -127,14 +125,12 @@ export class HeightSampler {
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
-    let ix = Math.floor(gx)
-    let iz = Math.floor(gz)
     const maxIdx = this._maxIdx
-    if (ix > maxIdx) ix = maxIdx
-    if (iz > maxIdx) iz = maxIdx
+    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
+    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
     const fx = gx - ix
     const fz = gz - iz
-    const h = data.heights
+    const h = this._heights
     const n = this._n
     const i = iz * n + ix
     let y: number
