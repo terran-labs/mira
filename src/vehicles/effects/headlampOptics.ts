@@ -205,8 +205,8 @@ export function headlampPodGeometry(): T.BufferGeometry {
   return assemble([revolve(POD, 0, POD_TIP, true)])
 }
 
-/** `v` turned by the quaternion node `q`. */
-const turn = (v: N, q: N): N => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2))
+/** `v` turned by the quaternion node `q` (shared Fn so normalized vector args evaluate once). */
+const turn = Fn(([v, q]: [N, N]) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2))) as (v: N, q: N) => N
 
 /** The bezel, lens and pod's one material. `sparkle` is light.headlampScintillation. */
 export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
@@ -216,8 +216,8 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const q = attribute('lampQuat', 'vec4') as N
   // lampAim is per-instance constant: hoist aim and its orthonormal basis (u, v) to vertex varyings
   // so both lensRay and lensShade skip normalize(cross(up, aim)) and cross(aim, u) per fragment.
-  const aimRaw = normalize(attribute('lampAim', 'vec3')) as N
-  const uRaw = normalize(cross(vec3(0, 1, 0), aimRaw)) as N
+  const aimRaw = normalize(attribute('lampAim', 'vec3')).toVar() as N
+  const uRaw = normalize(cross(vec3(0, 1, 0), aimRaw)).toVar() as N
   const vRaw = cross(aimRaw, uRaw) as N
   const aim = aimRaw.toVarying('vLampAim') as N
   const uBasis = uRaw.toVarying('vLampU') as N
