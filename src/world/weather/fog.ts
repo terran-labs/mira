@@ -246,7 +246,6 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
   })
   const above = max(y.sub(sea), -5.0) as N
-  const ap = above.mul(invHeight) as N
   // The aerial layer's mean density along the sight line, for its own depth below. With the
   // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
   // sight line is mostly thin air, and an even fog over its whole length veiled the island.
@@ -264,7 +263,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const hazeTau = Fn(() => {
     const out = float(0).toVar() as N
     If((density as N).greaterThan(1e-7), () => {
-      out.assign((density as N).mul(L).mul(meanExp(camU.x, camU.y, ap)))
+      out.assign((density as N).mul(L).mul(meanExp(camU.x, camU.y, above.mul(invHeight))))
     })
     return out
   })() as N
@@ -286,12 +285,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
-        const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N, invSpan = float(1).div(max(hi.sub(lo), 1e-3)) as N
+        const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N
+        // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
+        const invSpan = float(-1).toVar() as N
         const invValleySoft = float(1 / VALLEY_TOP_SOFTNESS) as N
         const profile = (top: N, invSoft: N): N => {
           const res = float(1).toVar() as N
-          // When both ray endpoints lie below the bank top, profile is identically 1; skip both exp() calls.
+          // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
           If(hi.greaterThan(top), () => {
+            If(invSpan.lessThan(0), () => {
+              invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
+            })
             const below = clamp(top.sub(lo).mul(invSpan), 0.0, 1.0) as N
             const aLo = max(lo.sub(top), 0.0).mul(invSoft) as N
             const aHi = max(hi.sub(top), 0.0).mul(invSoft) as N

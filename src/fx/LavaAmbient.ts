@@ -214,8 +214,8 @@ export class LavaAmbient implements System {
       glow.scaleNode = vec2(moteSize, moteSize).mul(shown)
       const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
       const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
-      const vGlowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5).toVarying('vLavaGlowCol')
-      const vGlowFade = varying(fade.mul(where))
+      const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
+      const vGlow = vec4(glowCol, fade.mul(where)).toVarying('vLavaGlow')
       const gp = uv().mul(2).sub(1)
       const glowShape = Fn(() => {
         const out = float(0).toVar()
@@ -227,8 +227,8 @@ export class LavaAmbient implements System {
         })
         return out
       })()
-      glow.colorNode = vGlowCol.mul(glowShape)
-      glow.opacityNode = vGlowFade
+      glow.colorNode = vGlow.xyz.mul(glowShape)
+      glow.opacityNode = vGlow.w
       this.glow = new T.Mesh(g, glow)
     }
 
@@ -251,19 +251,24 @@ export class LavaAmbient implements System {
       const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(shore.greaterThan(0.02).select(1, 0))
       smoke.scaleNode = vec2(wisp, wisp)
       const q = uv().mul(2).sub(1)
-      const vSmoke = varying(vec2(smoothstep(0, 0.5, age), fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26)))
+      const vSmoke = varying(vec2(smoothstep(0, 0.5, age), fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(L.smoke)))
+      const vSmokeOff = vec4(
+        seed.xy.mul(41).add(vec2(0, time.mul(-0.25))),
+        seed.xy.mul(17).add(vec2(time.mul(0.05), time.mul(-0.2))),
+      ).toVarying('vLavaSmokeOff')
+      const vWarmCol = vec3(0.9, 0.33, 0.08).mul(this.dim).toVarying('vLavaSmokeWarm')
       // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
       // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
       const smokeShade = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         const r2 = float(q.dot(q)).toVar()
         If(r2.lessThan(0.8464), () => {
-          const ragged = float(fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25)))))
+          const ragged = float(fireNoise(q.mul(1.9).add(vSmokeOff.xy)))
           const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
           If(puffBase.greaterThan(0.001), () => {
-            const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
-            const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
-            const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+            const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
+            const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
+            const col = mix(vWarmCol, vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
             out.assign(vec4(col, puff.mul(vSmoke.y)))
           })
         })

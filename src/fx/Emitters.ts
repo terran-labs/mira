@@ -156,9 +156,11 @@ export class Emitters implements System {
       sprite.positionNode = origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), select(thrown, arc, float_), angle.sin().mul(reach).add(drift.y).add(wander.y)))
       const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize)
       sprite.scaleNode = vec2(size, size)
-      // Hoist per-ember lifetime/age/flicker sin() and 5-stop fireRamp() to the vertex stage.
+      // Hoist per-ember lifetime/age/flicker sin(), opacity, and 5-stop fireRamp() into one vec4 varying.
       const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
-      const vEmberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5).toVarying('vVentEmberCol')
+      const emberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5)
+      const emberOp = smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5))
+      const vEmber = vec4(emberCol, emberOp).toVarying('vVentEmber')
       const ep = uv().mul(2).sub(1)
       const emberShape = Fn(() => {
         const out = float(0).toVar()
@@ -170,8 +172,8 @@ export class Emitters implements System {
         })
         return out
       })()
-      sprite.colorNode = vEmberCol.mul(emberShape)
-      sprite.opacityNode = varying(smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5)))
+      sprite.colorNode = vEmber.xyz.mul(emberShape)
+      sprite.opacityNode = vEmber.w
       material = sprite
     } else {
       const lifetime = 8
@@ -184,8 +186,16 @@ export class Emitters implements System {
       const size = config.x.mul(2.2).mul(age.add(0.5))
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1)
-      const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34)).mul(L.smoke)
-      const young = varying(float(1).sub(smoothstep(0, 0.4, age)))
+      // Pack per-puff fade*smoke and young into one vec2 varying, and hoist per-puff noise offsets + warm colour to vertex stage.
+      const vSmokeMeta = vec2(
+        smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34).mul(L.smoke),
+        float(1).sub(smoothstep(0, 0.4, age)),
+      ).toVarying('vVentSmokeMeta')
+      const vSmokeOff = vec4(
+        random.mul(41).add(vec2(0, this.clock.mul(-0.12))),
+        random.mul(17).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2))),
+      ).toVarying('vVentSmokeOff')
+      const vWarmCol = vec3(0.95, 0.34, 0.08).mul(hot).toVarying('vVentSmokeWarm')
       const smokeGrey = uniform(new Color(0x45414a))
       // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
       // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
@@ -193,14 +203,14 @@ export class Emitters implements System {
         const out = vec4(0, 0, 0, 0).toVar()
         const r2 = float(q.dot(q)).toVar()
         If(r2.lessThan(0.8464), () => {
-          const ragged = float(fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12)))))
+          const ragged = float(fireNoise(q.mul(1.8).add(vSmokeOff.xy)))
           const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
           If(puffBase.greaterThan(0.001), () => {
-            const veil = float(fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2)))))
+            const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
             const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
-            const warm = young.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
-            const col = mix(smokeGrey, vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
-            out.assign(vec4(col, puff.mul(fade)))
+            const warm = vSmokeMeta.y.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
+            const col = mix(smokeGrey, vWarmCol, warm).mul(ragged.mul(0.45).add(0.75))
+            out.assign(vec4(col, puff.mul(vSmokeMeta.x)))
           })
         })
         return out
