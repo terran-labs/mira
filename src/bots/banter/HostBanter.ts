@@ -66,6 +66,13 @@ const FEATURE_PHRASES: Record<string, [string, string]> = {
 const SAMPLE = 0.5
 const THINK = 1
 
+function normalizeVehicleKind(kind: string): string {
+  if (kind === 'buggy-classic' || kind === 'buggy-syn3h') return 'buggy'
+  if (kind.includes('buggy-classic')) kind = kind.replace('buggy-classic', 'buggy')
+  if (kind.includes('buggy-syn3h')) kind = kind.replace('buggy-syn3h', 'buggy')
+  return kind
+}
+
 interface Track { air: number; idle: number; flipped: number }
 
 type Position = { x: number; y: number; z: number }
@@ -107,6 +114,7 @@ export class HostBanter implements System {
   private readonly tracks = new Map<number, Track>()
   private botViews: BanterBot[] = []
   private playerViews: BanterPlayer[] = []
+  private readonly humanVehicles: Vehicle[] = []
   private pois: PointOfInterest[] | null = null
   private readonly unsubscribe: () => void
   private hour = 12
@@ -130,7 +138,6 @@ export class HostBanter implements System {
   }
 
   update(dt: number): void {
-    const t0 = performance.now()
     this.sampleTime += dt; this.thinkTime += dt
     if (this.sampleTime < SAMPLE) {
       if (this.grappleRide && this.net.connected && this.net.isHost) {
@@ -146,6 +153,7 @@ export class HostBanter implements System {
       }
       return
     }
+    const t0 = performance.now()
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
@@ -154,7 +162,11 @@ export class HostBanter implements System {
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
       vehicleOf: (id) => net.vehicleOf(id), get botGearHooks() { return net.botGearHooks }, botCord: (id) => net.botCord(id),
-      displayName: (id) => net.displayName(id), botRole: (id) => net.botRole?.(id) ?? '', people: () => [...net.players.values()].filter((p) => !p.bot).map((p) => p.id),
+      displayName: (id) => net.displayName(id), botRole: (id) => net.botRole?.(id) ?? '', people: () => {
+        const ids: number[] = []
+        for (const p of net.players.values()) if (!p.bot) ids.push(p.id)
+        return ids
+      },
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
     }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => this.skyTow?.isTarget(bot) ?? false)
     this.rescue.update(elapsed)
@@ -174,13 +186,24 @@ export class HostBanter implements System {
       net.onBotUnhooked = (by, bot) => this.play?.unhooked(by, bot)
     }
     this.play.update()
+    const humans = this.humanVehicles
+    humans.length = 0
+    for (const person of net.players.values()) {
+      if (person.bot) continue
+      const v = net.vehicleOf(person.id)
+      if (v) humans.push(v)
+    }
     this.structures.update(this.game.time, this.terrain, this.bots.brainList,
-      [...net.players.values()].filter(person => !person.bot).flatMap(person => net.vehicleOf(person.id) ?? []), net.mode === MODE_EXPLORE,
+      humans, net.mode === MODE_EXPLORE,
       (brain, words) => this.director?.announce(BOT_ID_BASE + this.bots.brainList.indexOf(brain), words))
     this.grappleRide ??= new GrappleRideDirector({
       now: () => this.game.time,
       racing: () => this.bots.brainList.some((b) => b.raceGoal),
-      people: () => [...net.players.values()].filter((p) => !p.bot).map((p) => ({ id: p.id, name: net.displayName(p.id) })),
+      people: () => {
+        const list: { id: number; name: string }[] = []
+        for (const p of net.players.values()) if (!p.bot) list.push({ id: p.id, name: net.displayName(p.id) })
+        return list
+      },
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
       bot: (botId) => {
         const brain = this.bots.brainList[botId - BOT_ID_BASE]
@@ -260,7 +283,8 @@ export class HostBanter implements System {
     const lava = worldLavaAltitude.value
     const lavaSea = this.seaKindValue() === 0
     const brains = this.bots.brainList
-    const views: BanterBot[] = []
+    const views = this.botViews
+    views.length = 0
     for (const [id, v] of liveBots(this.bots.vehicles, this.game.world)) {
       const brain = brains[id - BOT_ID_BASE]
       if (!brain) continue
@@ -278,17 +302,16 @@ export class HostBanter implements System {
         sight: sight && dest && sdx * sdx + sdz * sdz < 900 ? sight : null,
       })
     }
-    this.botViews = views
-    const players: BanterPlayer[] = []
+    const players = this.playerViews
+    players.length = 0
     for (const info of this.net.players.values()) {
       if (info.bot) continue
       const v = this.net.vehicleOf(info.id)
       if (!v || !v.body.isValid()) continue
       const p = v.body.translation(), vel = v.body.linvel()
       const track = this.track(info.id, v, dt, p, vel)
-      players.push({ zorbed: v.zorbed, id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z), airFor: track.air, idleFor: track.idle, kind: info.kind.replace('buggy-classic', 'buggy').replace('buggy-syn3h', 'buggy'), flippedFor: track.flipped, stuckFor: 0 })
+      players.push({ zorbed: v.zorbed, id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z), airFor: track.air, idleFor: track.idle, kind: normalizeVehicleKind(info.kind), flippedFor: track.flipped, stuckFor: 0 })
     }
-    this.playerViews = players
     // A chasing bot that reaches its player has tagged them.
     for (const b of views) {
       const brain = brains[b.id - BOT_ID_BASE]
