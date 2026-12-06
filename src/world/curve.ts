@@ -89,23 +89,37 @@ const curveRadiusU = uniform(1e9).setGroup(renderGroup).onRenderUpdate(() => (cu
 
 let lastSeaR = -1
 let cachedSeaTopAngle = 0
+let lastUpdSize = Number.NaN
+let lastUpdCurve = Number.NaN
+let lastUpdEye = Number.NaN
+let cachedR = Infinity
 
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
-  const R = curveRadius(size, curveParam.value)
+  const cv = curveParam.value
+  const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
+  if (size !== lastUpdSize || cv !== lastUpdCurve) {
+    lastUpdSize = size
+    lastUpdCurve = cv
+    cachedR = curveRadius(size, cv)
+    lastUpdEye = Number.NaN
+  }
+  const R = cachedR
   const finite = Number.isFinite(R)
   state.set(cameraPosition.x, cameraPosition.z, finite ? 1 / R : 0)
   curveR = finite ? R : 0
-  // How far round the planet the camera can see ground at sea level: the horizon.
-  const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
-  eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
-  eyeAngleMargin = eyeAngle + 0.02
-  eyeHorizonDist = finite ? eyeAngleMargin * R : 0
-  if (finite) {
-    if (R !== lastSeaR) { lastSeaR = R; cachedSeaTopAngle = Math.acos(R / (R + 2)) }
-    seaHorizonAngle = eyeAngleMargin + cachedSeaTopAngle
-  } else {
-    seaHorizonAngle = 0
+  if (eye !== lastUpdEye) {
+    lastUpdEye = eye
+    // How far round the planet the camera can see ground at sea level: the horizon.
+    eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
+    eyeAngleMargin = eyeAngle + 0.02
+    eyeHorizonDist = finite ? eyeAngleMargin * R : 0
+    if (finite) {
+      if (R !== lastSeaR) { lastSeaR = R; cachedSeaTopAngle = Math.acos(R / (R + 2)) }
+      seaHorizonAngle = eyeAngleMargin + cachedSeaTopAngle
+    } else {
+      seaHorizonAngle = 0
+    }
   }
 }
 
@@ -177,10 +191,11 @@ export function curveOffset(x: number, y: number, z: number, out: { x: number; y
 /** CPU mapping with an explicit current or historical bend state. */
 export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, out: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
   const invR = bend.z
+  if (!(invR > 0)) { out.x = 0; out.y = 0; out.z = 0; return out }
   const dx = x - bend.x
   const dz = z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
-  if (!(invR > 0) || d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
+  if (d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
   const t = Math.min(d * invR, Math.PI)
   const r = 1 / invR + y
   const k = r * Math.sin(t) / d - 1
@@ -242,9 +257,10 @@ export const curveInverseRadius = curveState.z
 
 /** Bend the pivot onto its spherical shell and rotate its local up into the radial normal. */
 export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
+  if (!bend.z) return out.identity()
   const dx = pivot.x - bend.x, dz = pivot.z - bend.y
   const d = Math.hypot(dx, dz)
-  if (!bend.z || !d) return out.identity()
+  if (!d) return out.identity()
   const angle = Math.min(Math.PI, d * bend.z)
   const s = Math.sin(angle), c = Math.cos(angle), u = dx / d, v = dz / d
   const k = c - 1
