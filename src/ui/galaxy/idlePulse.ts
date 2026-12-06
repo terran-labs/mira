@@ -20,8 +20,11 @@ export const idlePeak = defineParam({ ...P, id: 'lobby.idlePeak', lobbyGroup: 'P
 
 /** Share of each period the swell lasts; the rest is quiet. */
 export const SWELL = 0.36
+const PI_OVER_SWELL = Math.PI / SWELL
 /** Seconds for the whole rest state to come in once idle, and to go on input. */
 const FADE_IN = 2.5, FADE_OUT = 0.45
+const INV_FADE_IN = 1 / FADE_IN, INV_FADE_OUT = 1 / FADE_OUT
+const INV_2P32 = 1 / 4294967296
 
 /** A small seeded generator (mulberry32): the same sequence for the same seed. */
 export function seeded(seed: number): () => number {
@@ -30,14 +33,14 @@ export function seeded(seed: number): () => number {
     a = (a + 0x6d2b79f5) >>> 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    return ((t ^ (t >>> 14)) >>> 0) * INV_2P32
   }
 }
 
 /** The swell inside one period, 0 to 1: a smooth hump over the first SWELL of it, then quiet. */
 export function swell(u: number): number {
   if (u <= 0 || u >= SWELL) return 0
-  const s = Math.sin(Math.PI * u / SWELL)
+  const s = Math.sin(u * PI_OVER_SWELL)
   return s * s
 }
 
@@ -46,37 +49,49 @@ interface Breath { start: number; period: number; variation: number }
 export class IdlePulse {
   /** 0 to 1: how far the whole rest state is in. */
   envelope = 0
-  private readonly breaths: Breath[] = []
+  private readonly breaths: Breath[]
   private readonly random: () => number
   constructor(seed: number, private readonly count: number) {
     this.random = seeded(seed)
     const low = idlePeriodMin.value, high = Math.max(low, idlePeriodMax.value)
+    const span = high - low
+    const breaths = new Array<Breath>(count)
     for (let i = 0; i < count; i++) {
       // Its own period, and a random phase: it may start anywhere in its first breath.
-      const variation = this.random(), period = low + (high - low) * variation
-      this.breaths.push({ start: -this.random() * period, period, variation })
+      const variation = this.random(), period = low + span * variation
+      breaths[i] = { start: -this.random() * period, period, variation }
     }
+    this.breaths = breaths
   }
   /** Fade the whole state toward `on` over `dt` seconds. Returns true while it is changing. */
   fade(on: boolean, dt: number): boolean {
     const before = this.envelope
-    this.envelope = on ? Math.min(1, this.envelope + dt / FADE_IN) : Math.max(0, this.envelope - dt / FADE_OUT)
+    if (on) {
+      const next = before + dt * INV_FADE_IN
+      this.envelope = next < 1 ? next : 1
+    } else {
+      const next = before - dt * INV_FADE_OUT
+      this.envelope = next > 0 ? next : 0
+    }
     return this.envelope !== before
   }
   /** Each world's pulse at time `t` seconds (rest clock), 0 to 1, before the envelope and peak. */
   at(t: number): number[] {
-    const out: number[] = []
+    const count = this.count
+    const out = new Array<number>(count)
     const low = idlePeriodMin.value, high = Math.max(low, idlePeriodMax.value)
-    for (let i = 0; i < this.count; i++) {
-      const b = this.breaths[i]
+    const span = high - low
+    const breaths = this.breaths
+    for (let i = 0; i < count; i++) {
+      const b = breaths[i]
       // A new breath each period, its length wandering 20% either way round the planet's own,
       // so no two planets fall into step and no pattern repeats.
       while (t >= b.start + b.period) {
         b.start += b.period
-        const base = low + (high - low) * b.variation
+        const base = low + span * b.variation
         b.period = base * (0.8 + 0.4 * this.random())
       }
-      out.push(swell((t - b.start) / b.period))
+      out[i] = swell((t - b.start) / b.period)
     }
     return out
   }
