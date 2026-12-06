@@ -4,6 +4,7 @@ import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
+import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -11,6 +12,7 @@ export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
 export function packClipmap(data: TerrainData): Float32Array {
   const n = data.resolution - 1
   const rgba = new Float32Array(n * n * 4)
+  const excluded = reliefExclusions(data)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
     const i = z * data.resolution + x, k = 4 * (z * n + x)
     rgba[k] = data.heights[i]
@@ -24,7 +26,12 @@ export function packClipmap(data: TerrainData): Float32Array {
     const halfOffset = 0.5 * (NORMAL_RANGE - 1)
     const smooth = data.roadDist[i] > 20 && !nearWeldedRock(data, x*data.cell-data.size/2, z*data.cell-data.size/2)
     rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
+    if (!smooth) {
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++)
+        excluded[((z+j+n)%n)*n+(x+i+n)%n] = 1
+    }
   }
+  for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4*i+3] += MICRO_FLAG
   return rgba
 }
 
@@ -38,6 +45,11 @@ export class ClipmapField {
   readonly invCell = uniform(0.25)
   readonly halfTile = uniform(2)
   readonly smooth = uniform(0)
+  readonly microGain = uniform(0)
+  readonly finest = uniform(1)
+  readonly sea = uniform(0)
+  readonly profile = uniform(new T.Vector4())
+  readonly harmonics = uniform(new T.Vector2())
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
@@ -53,6 +65,8 @@ export class ClipmapField {
     this.cell.value = data.cell
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
+    this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
+    this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }
 
   nodes() {
@@ -81,9 +95,14 @@ export class ClipmapField {
       low.select(a.add(b.sub(a).mul(f.x)).add(c.sub(a).mul(f.y)),
         d.add(c.sub(d).mul(float(1).sub(f.x))).add(b.sub(d).mul(float(1).sub(f.y))))
     const sample = interpolate(a,b,c,d)
-    const flag = (p: GroundNode) => p.w.mul(1 / SMOOTH_FLAG).floor()
-    const fa = flag(a), fb = flag(b), fc = flag(c), fd = flag(d)
-    const smoothMask = interpolate(fa, fb, fc, fd)
+    const unpackFlags = (p: GroundNode) => {
+      const m = p.w.mul(1 / MICRO_FLAG).floor()
+      const rem = p.w.sub(m.mul(MICRO_FLAG))
+      const s = rem.mul(1 / SMOOTH_FLAG).floor()
+      return { m, s, bits: rem.sub(s.mul(SMOOTH_FLAG)) }
+    }
+    const ua = unpackFlags(a), ub = unpackFlags(b), uc = unpackFlags(c), ud = unpackFlags(d)
+    const smoothMask = interpolate(ua.s, ub.s, uc.s, ud.s)
     const cubic = (a: GroundNode, b: GroundNode, c: GroundNode, d: GroundNode, t: GroundNode) =>
       b.add(t.mul(0.5).mul(c.sub(a).add(t.mul(a.mul(2).sub(b.mul(5)).add(c.mul(4)).sub(d)
         .add(t.mul(b.sub(c).mul(3).add(d).sub(a)))))))
@@ -97,16 +116,35 @@ export class ClipmapField {
       })
       return y
     })()
-    const unpackNormal = (p: GroundNode, fp: GroundNode) => {
-      const bits = p.w.sub(fp.mul(SMOOTH_FLAG))
+    const unpackNormal = (bits: GroundNode) => {
       const hi = bits.mul(1 / NORMAL_RANGE).floor()
       const lo = bits.sub(hi.mul(NORMAL_RANGE))
       const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1)
       return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
     }
-    const normal = interpolate(unpackNormal(a, fa), unpackNormal(b, fb), unpackNormal(c, fc), unpackNormal(d, fd)).normalize().toVarying()
+    // Height and its two analytic slopes share the same phase and envelope.
+    const micro = Fn(() => {
+      const relief = vec3(0).toVar()
+      If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
+        const mask = interpolate(ua.m, ub.m, uc.m, ud.m)
+        const range = float(1).sub(smoothstep(MICRO_FADE_START, MORPH_START, delta.x.max(delta.y)))
+        const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT)
+        const bend = clampedWorld.dot(this.profile.zw)
+        const phase = clampedWorld.dot(this.profile.xy).add(bend.sin().mul(1.5))
+        const second = this.harmonics.x, cross = this.harmonics.y
+        const main = float(1).sub(second).sub(cross)
+        const height = phase.sin().mul(main).add(phase.mul(2).sin().mul(second)).add(bend.sin().mul(cross))
+        const derivative = phase.cos().mul(main).add(phase.mul(2).cos().mul(second).mul(2))
+        const slope = this.profile.xy.add(this.profile.zw.mul(bend.cos().mul(1.5))).mul(derivative)
+          .add(this.profile.zw.mul(bend.cos().mul(cross)))
+        relief.assign(vec3(float(height), slope.x, slope.y).mul(strength))
+      })
+      return relief
+    })()
+    const baseNormal = interpolate(unpackNormal(ua.bits), unpackNormal(ub.bits), unpackNormal(uc.bits), unpackNormal(ud.bits))
+    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying()
     return {
-      position: vec3(local.x, elevation, local.y),
+      position: vec3(local.x, elevation.add(micro.x), local.y),
       volcanic: sample.y.toVarying(),
       road: sample.z.toVarying(),
       normal,

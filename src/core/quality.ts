@@ -138,6 +138,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
   'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
+  'terrain.microDisplacementScale': [0, 0, 0, 0, 0.65, 1],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],

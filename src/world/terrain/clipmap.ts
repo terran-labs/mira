@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing } from '../../../shared/previewParams'
+import { clipmapSpacing, microDisplacement, microDisplacementScale } from '../../../shared/previewParams'
+import { seaLevel } from '../seaLevel'
+import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
 import { MORPH_START, RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from './clipmapGrid'
 import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
@@ -32,6 +34,9 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // Dyadic subdivisions of a physics cell preserve its triangle edges in the inner grid.
     const finest = data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / clipmapSpacing.value)))
     field.smooth.value = finest < data.cell ? 1 : 0
+    field.finest.value = finest
+    field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
+    field.sea.value = seaLevel()
     let count = 0
     for (let step = finest; ; step *= 2) {
       const trim = count ? ringHole(camera.x, step) + 2 * ringHole(camera.z, step) : 4
@@ -67,11 +72,23 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     if (s < data.cell) {
       const gx = (x+data.size/2)/data.cell, gz = (z+data.size/2)/data.cell
       const n = data.resolution-1
-      const pixel = (i: number, j: number) => Number(field.atlas.image.data![4*((j%n+n)%n*n+(i%n+n)%n)+3] >= SMOOTH_FLAG)
+      const pixel = (i: number, j: number, flag: number) => Math.floor(field.atlas.image.data![4*((j%n+n)%n*n+(i%n+n)%n)+3] / flag) % 2
       const i = Math.floor(gx), j = Math.floor(gz), u = gx-i, v = gz-j
-      const mask = u+v <= 1 ? pixel(i,j)*(1-u-v)+pixel(i+1,j)*u+pixel(i,j+1)*v :
-        pixel(i+1,j+1)*(u+v-1)+pixel(i,j+1)*(1-u)+pixel(i+1,j)*(1-v)
-      if (mask > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data,gx,gz)-y))
+      const mask = (flag: number) => u+v <= 1 ? pixel(i,j,flag)*(1-u-v)+pixel(i+1,j,flag)*u+pixel(i,j+1,flag)*v :
+        pixel(i+1,j+1,flag)*(u+v-1)+pixel(i,j+1,flag)*(1-u)+pixel(i+1,j,flag)*(1-v)
+      const base = y
+      if (mask(SMOOTH_FLAG) > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data,gx,gz)-y))
+      if (s === field.finest.value && field.microGain.value > 0) {
+        const distance = Math.max(Math.abs(x-eye.x), Math.abs(z-eye.y))/s
+        const range = 1 - T.MathUtils.smoothstep(distance, MICRO_FADE_START, MORPH_START)
+        const shore = T.MathUtils.smoothstep(base-field.sea.value, 1, 4)
+        const k = field.profile.value
+        const bend = Math.sin(x*k.z+z*k.w)
+        const phase = x*k.x+z*k.y+1.5*bend
+        const { x: second, y: cross } = field.harmonics.value
+        const wave = (1-second-cross)*Math.sin(phase) + second*Math.sin(2*phase) + cross*bend
+        y += MICRO_HEIGHT * field.microGain.value * mask(MICRO_FLAG) * range * shore * wave
+      }
     }
     return {x,y,z}
   }
