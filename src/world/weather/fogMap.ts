@@ -271,7 +271,12 @@ export function createFogMapTexture(cells = FOG_MAP_CELLS): THREE.DataTexture {
 /** Copy a map into the fog node's texture (same cell count) and mark it for upload. */
 export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const out = t.image.data as Uint16Array
-  for (let i = 0; i < map.data.length && i < out.length; i++) out[i] = THREE.DataUtils.toHalfFloat(map.data[i])
+  const src = map.data
+  const len = src.length < out.length ? src.length : out.length
+  for (let i = 0; i < len; i++) {
+    const v = src[i]
+    out[i] = v === 0 ? 0 : THREE.DataUtils.toHalfFloat(v)
+  }
   t.needsUpdate = true
 }
 
@@ -279,8 +284,17 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
 export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0, valley: 0, top: 0 }) {
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-  const x0 = ((ix % n) + n) % n, x1 = x0 + 1 < n ? x0 + 1 : 0
-  const z0 = (((iz % n) + n) % n) * n, z1 = z0 + n < n * n ? z0 + n : 0
+  let x0: number, x1: number, z0: number, z1: number
+  if ((n & (n - 1)) === 0) {
+    const mask = n - 1
+    x0 = ix & mask
+    x1 = (x0 + 1) & mask
+    z0 = (iz & mask) * n
+    z1 = ((iz + 1) & mask) * n
+  } else {
+    x0 = ((ix % n) + n) % n; x1 = x0 + 1 < n ? x0 + 1 : 0
+    z0 = (((iz % n) + n) % n) * n; z1 = z0 + n < n * n ? z0 + n : 0
+  }
   const i00 = (z0 + x0) * 4, i10 = (z0 + x1) * 4, i01 = (z1 + x0) * 4, i11 = (z1 + x1) * 4
   const d = map.data
   const w00 = (1 - tx) * (1 - tz), w10 = tx * (1 - tz), w01 = (1 - tx) * tz, w11 = tx * tz
@@ -292,6 +306,7 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0
 
 const INV_DAWN_2W2 = -1 / (2 * FOG_DAWN.spread * FOG_DAWN.spread)
 const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
+let lastFogHour = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoast = 0, lastFogValley = 0
 
 /**
  * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
@@ -301,19 +316,28 @@ const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
  * keeps that share of the peak at any hour (a marsh).
  */
 export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
+  const res = out ?? { coast: 0, valley: 0 }
+  const nightShare = fogNightBankShare.value
+  if (hour === lastFogHour && allDay === lastFogAllDay && nightShare === lastFogNightShare) {
+    res.coast = lastFogCoast
+    res.valley = lastFogValley
+    return res
+  }
   const h = ((hour % 24) + 24) % 24
   let dDawn = Math.abs(h - FOG_DAWN.peak)
   if (dDawn > 12) dDawn = 24 - dDawn
-  const dawn = Math.exp(dDawn * dDawn * INV_DAWN_2W2)
   // Night: from 21 h to 7.5 h, easing out by 10 h and in from 18.5 h.
   const night = h >= 21 || h <= 7.5 ? 1 : h < 10 ? 1 - smooth(7.5, 10, h) : h > 18.5 ? smooth(18.5, 21, h) : 0
+  const dawn = dDawn > 3.5 && night > 0.001 ? 0 : Math.exp(dDawn * dDawn * INV_DAWN_2W2)
   let dEve = Math.abs(h - 20.5)
   if (dEve > 12) dEve = 24 - dEve
-  const coastNight = Math.max(Math.exp(dEve * dEve * INV_EVE_2W2), 0.75 * night)
-  const coast = Math.max(dawn, fogNightBankShare.value * coastNight)
-  const valley = Math.max(dawn, fogNightBankShare.value * night)
-  const res = out ?? { coast: 0, valley: 0 }
-  res.coast = allDay + (1 - allDay) * coast
-  res.valley = allDay + (1 - allDay) * valley
+  const coastNight = night === 1 && dEve > 1.2 ? 0.75 : Math.max(Math.exp(dEve * dEve * INV_EVE_2W2), 0.75 * night)
+  const coast = Math.max(dawn, nightShare * coastNight)
+  const valley = Math.max(dawn, nightShare * night)
+  res.coast = lastFogCoast = allDay + (1 - allDay) * coast
+  res.valley = lastFogValley = allDay + (1 - allDay) * valley
+  lastFogHour = hour
+  lastFogAllDay = allDay
+  lastFogNightShare = nightShare
   return res
 }
