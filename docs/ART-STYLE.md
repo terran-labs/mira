@@ -8,6 +8,8 @@ Last reviewed: 2026-12-04. This is a living document (`AGENTS.md`, Living docume
 
 ## 1. Core Aesthetic
 
+Give the central mountain a silhouette and a road suited to its biome. On volcanic worlds, break the caldera wall so lava can reach the sea. Alpine climbs should reveal the saddle between unequal peaks. Mesa roads should follow the gorge and its rim. Leave broad faces untouched by the road. Owner direction, 5 December 2026, issue #318.
+
 On every screen, the loading point opens into the sun at the center of the lobby. At rest, center the Mira wordmark vertically between the top safe area and the top of the outer orbit. Owner direction, 5 December 2026, issue #321.
 
 Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world. Never build coarse low-poly geometric blobs or flat-faceted natural terrain objects. Everything must be procedurally generated in code (geometry and Three.js TSL node shaders), customizable via parameters where helpful, and visually cohesive across WebGPU and WebGL 2.

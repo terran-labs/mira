@@ -1010,7 +1010,10 @@ export class ProceduralTerrain implements Terrain {
     const v = this.data.layout.volcano
     const rim = this.data.roads.find((r) => r.kind === 'rim')
     let rimHeight = 0
-    if (rim && rim.points.length > 0) {
+    const landing = this.data.layout.massif ? rim?.points[0] : undefined
+    if (landing) {
+      rimHeight = landing.y
+    } else if (rim && rim.points.length > 0) {
       for (const p of rim.points) rimHeight += p.y
       rimHeight /= rim.points.length
     } else {
@@ -1019,6 +1022,7 @@ export class ProceduralTerrain implements Terrain {
     const lake = this.data.lava.lake
     return {
       x: v.x, z: v.z, rimRadius: rimRoadRadius(this.data), rimHeight,
+      ...(landing && { landing }),
       lake: lake ? { radius: lake.radius, surface: lake.surface } : null,
     }
   }

@@ -468,6 +468,9 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
   const piers = (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
   const clear = (dist: number) => {
     const x = ox + dx * dist, z = oz + dz * dist
+    // The switchbacks cut deep benches. A runway parallel to their shoulder
+    // cannot grade that same ground to a second, conflicting height.
+    if (data.layout.massif && sampleRoadDist(data, x, z) <= reach) return false
     return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
       liquidClear(data, x, z, ROAD_FLAT_HALF) &&
       !data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < RIVER_ROAD_CLEARANCE + 2) &&

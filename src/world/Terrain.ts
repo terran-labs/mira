@@ -46,6 +46,8 @@ export interface TerrainVent {
 
 /** The top of the main volcano: where King of the Hill is fought. */
 export interface TerrainSummit {
+  /** Drivable shoulder where the preview switchbacks meet the overlook. */
+  landing?: { x: number; y: number; z: number }
   /** Centre of the caldera. */
   x: number
   z: number
