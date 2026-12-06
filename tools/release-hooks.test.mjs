@@ -141,8 +141,14 @@ test('staging rollback targets the saved Worker version and verifies the public 
   const script = [
     section(release, 'roll_back_staging() {', 'roll_back() {'),
     'with_cf_token() { printf "%s\\n" "$*"; }',
-    'staging_build_id() { echo "probe $1" >&2; echo previous; }',
-    'sleep() { :; }',
+    'exec 3>&2', // Count attempts even when the caller silences a transient curl error.
+    'attempt=1',
+    `staging_build_id() {
+      echo "probe $1" >&3
+      if [ "$attempt" = 3 ]; then echo "transient curl failure" >&2; return 1; fi
+      echo previous
+    }`,
+    'sleep() { attempt=$((attempt + 1)); }',
     'roll_back_staging',
   ].join('\n')
   const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
@@ -152,7 +158,9 @@ test('staging rollback targets the saved Worker version and verifies the public 
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), 'node wrangler rollback saved-version --config /frozen/wrangler.staging.toml --name syn3h-staging --message Failed staging release 42 --yes')
-  assert.equal(result.stderr.split('\n').filter(line => line === 'probe https://beta.mira.cc/').length, 5)
+  // Two matches, one failed request, then five consecutive matches.
+  assert.equal(result.stderr.split('\n').filter(line => line === 'probe https://beta.mira.cc/').length, 8)
+  assert.doesNotMatch(result.stderr, /transient curl failure/)
   assert.match(result.stderr, /Staging restored/)
 })
 

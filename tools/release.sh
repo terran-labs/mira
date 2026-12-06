@@ -386,7 +386,7 @@ roll_back_staging() {
   }
   _passes=0; _start=$(date +%s)
   while [ "$_passes" -lt 5 ]; do
-    if [ "$(staging_build_id "$STAGING_RESTORE_URL")" = "$STAGING_LIVE_ID" ]; then _passes=$((_passes + 1)); else _passes=0; fi
+    if [ "$(staging_build_id "$STAGING_RESTORE_URL" 2>/dev/null || true)" = "$STAGING_LIVE_ID" ]; then _passes=$((_passes + 1)); else _passes=0; fi
     if [ $(( $(date +%s) - _start )) -ge 180 ]; then
       echo "STAGING ROLLBACK UNVERIFIED: $STAGING_RESTORE_URL did not settle on $STAGING_LIVE_ID." >&2
       return 1
@@ -426,7 +426,7 @@ on_exit() {
   if [ -n "$STAGING_DEPLOYED" ]; then
     trap '' INT TERM
     roll_back_staging || true
-    if [ "$(readlink ../Syn3h-stable/current)" = "$ID" ]; then
+    if [ "$(readlink ../Syn3h-stable/current 2>/dev/null || true)" = "$ID" ]; then
       if [ -n "$PREV_CURRENT" ]; then ln -sfn "$PREV_CURRENT" ../Syn3h-stable/current
       else rm ../Syn3h-stable/current; fi
     fi
