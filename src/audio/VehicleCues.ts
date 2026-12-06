@@ -6,18 +6,22 @@ export interface MaterializeVoice {
   stop(): void
 }
 
+const NOOP = () => {}
+const MATERIALIZE_PARTIALS: readonly (readonly [number, number])[] = [[196, .6], [197.4, .6], [293.66, .38], [392.8, .22]]
+const ZORB_PARTIALS: readonly (readonly [number, number, number])[] = [[105, .3, .29], [420, .09, .38]]
+
 export function synthMaterialize(
-  context: BaseAudioContext, output: AudioNode, noise: AudioBuffer, onEnd: () => void = () => {},
+  context: BaseAudioContext, output: AudioNode, noise: AudioBuffer, onEnd: () => void = NOOP,
 ): MaterializeVoice {
-  const start = context.currentTime, gather = .2
+  const start = context.currentTime, gather = .2, gather65 = gather * .65, gather35 = gather * .35
   const nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = []
   let ended = false, released = false
   const keep = <T extends AudioNode>(node: T): T => { nodes.push(node); return node }
   const stop = () => {
     if (ended) return
     ended = true
-    for (const source of sources) { try { source.stop() } catch { /* Already ended. */ } }
-    for (const node of nodes) node.disconnect()
+    for (let i = 0; i < sources.length; i++) { try { sources[i].stop() } catch { /* Already ended. */ } }
+    for (let i = 0; i < nodes.length; i++) nodes[i].disconnect()
     onEnd()
   }
   const gain = (level: number, destination = output) => {
@@ -29,11 +33,12 @@ export function synthMaterialize(
   }
   const shimmer = gain(0), air = gain(0)
   shimmer.gain.setValueAtTime(0, start); shimmer.gain.linearRampToValueAtTime(.11, start + gather)
-  air.gain.setValueAtTime(0, start); air.gain.linearRampToValueAtTime(.13, start + gather * .65)
+  air.gain.setValueAtTime(0, start); air.gain.linearRampToValueAtTime(.13, start + gather65)
   air.gain.linearRampToValueAtTime(.055, start + gather)
   // Nearby frequencies beat slowly: a held electric shimmer, without a looping asset.
   const holding: AudioScheduledSourceNode[] = []
-  for (const [frequency, level] of [[196, .6], [197.4, .6], [293.66, .38], [392.8, .22]]) {
+  for (let i = 0; i < MATERIALIZE_PARTIALS.length; i++) {
+    const [frequency, level] = MATERIALIZE_PARTIALS[i]
     const osc = tone(frequency * .6, gain(level, shimmer), start, start + 30)
     osc.frequency.exponentialRampToValueAtTime(frequency, start + gather)
     holding.push(osc)
@@ -50,15 +55,16 @@ export function synthMaterialize(
     release() {
       if (ended || released) return
       released = true
-      const at = context.currentTime, elapsed = Math.max(0, at - start)
+      const at = context.currentTime, elapsed = at > start ? at - start : 0
       // Cancel future gather ramps as well, so an immediate drop cannot swell afterward.
-      const airLevel = elapsed < gather * .65 ? .13 * elapsed / (gather * .65)
-        : elapsed < gather ? .13 + (.055 - .13) * (elapsed - gather * .65) / (gather * .35) : .055
-      for (const [node, level] of [[shimmer, .11 * Math.min(1, elapsed / gather)], [air, airLevel]] as const) {
-        node.gain.cancelScheduledValues(at); node.gain.setValueAtTime(level, at)
-        node.gain.linearRampToValueAtTime(0, at + .24)
-      }
-      for (const source of holding) source.stop(at + .26)
+      const airLevel = elapsed < gather65 ? .13 * elapsed / gather65
+        : elapsed < gather ? .13 + (.055 - .13) * (elapsed - gather65) / gather35 : .055
+      const shimmerLevel = .11 * (elapsed < gather ? elapsed / gather : 1)
+      shimmer.gain.cancelScheduledValues(at); shimmer.gain.setValueAtTime(shimmerLevel, at)
+      shimmer.gain.linearRampToValueAtTime(0, at + .24)
+      air.gain.cancelScheduledValues(at); air.gain.setValueAtTime(airLevel, at)
+      air.gain.linearRampToValueAtTime(0, at + .24)
+      for (let i = 0; i < holding.length; i++) holding[i].stop(at + .26)
       const lowGain = gain(0)
       lowGain.gain.setValueAtTime(0, at); lowGain.gain.linearRampToValueAtTime(.24, at + .008)
       lowGain.gain.exponentialRampToValueAtTime(.0001, at + .3)
@@ -74,19 +80,20 @@ export function synthMaterialize(
 }
 
 /** One elastic pressure pulse for a Zorb hop; no engine or tyre layer accompanies it. */
-export function synthZorbPulse(context: BaseAudioContext, output: AudioNode, onEnd: () => void = () => {}): () => void {
+export function synthZorbPulse(context: BaseAudioContext, output: AudioNode, onEnd: () => void = NOOP): () => void {
   const at = context.currentTime, end = at + .42
   const nodes: AudioNode[] = [], sources: OscillatorNode[] = []
   let ended = false
   const stop = () => {
     if (ended) return
     ended = true
-    for (const source of sources) { try { source.stop() } catch { /* Already ended. */ } }
-    for (const node of nodes) node.disconnect()
+    for (let i = 0; i < sources.length; i++) { try { sources[i].stop() } catch { /* Already ended. */ } }
+    for (let i = 0; i < nodes.length; i++) nodes[i].disconnect()
     onEnd()
   }
   // A rising onset gives lift, then a falling body makes the shield feel elastic.
-  for (const [frequency, peak, decay] of [[105, .3, .29], [420, .09, .38]]) {
+  for (let i = 0; i < ZORB_PARTIALS.length; i++) {
+    const [frequency, peak, decay] = ZORB_PARTIALS[i]
     const osc = context.createOscillator(), gain = context.createGain()
     nodes.push(osc, gain); sources.push(osc)
     osc.frequency.setValueAtTime(frequency * .65, at)
