@@ -670,7 +670,7 @@ export class GameAudio implements System {
   private readonly readVehiclePos = (v: Vehicle) => v.object.position
   private readonly readTerrainHeight = (x: number, z: number) => this.terrain!.heightAt(x, z)
   /** The other vehicles and the ground ahead, for the score. Removed vehicles are never read. */
-  private sense(knownNow?: number):void {
+  private sense(knownNow?: number, knownLocalVel?: { x: number; y: number; z: number }):void {
     const now=knownNow ?? this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
     if(this.enabled&&scoreConvoy.value){
       this.others.length=0
@@ -679,14 +679,7 @@ export class GameAudio implements System {
       senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
     }else if(this.convoy.length)this.convoy.length=0
     const local=this.local
-    this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),this.readTerrainHeight):undefined
-  }
-  /** Metres the camera lens sits below a liquid surface; 0 when above liquid, dry, or in the lobby. */
-  private submersion():number {
-    if(!this.enabled)return 0
-    const rendered=waterUnderwater.value?cameraMediumFor(this.camera):undefined
-    if(rendered)return rendered.kind?rendered.depth:0
-    return cameraSubmersion(this.position,this.terrain)
+    this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,knownLocalVel ?? local.body.linvel(),this.readTerrainHeight):undefined
   }
   cue(cue:Cue,position?:Position,options?:CueOptions):void {
     if(this.context?.state!=='running'||this.cueStops.size>=16)return
@@ -702,17 +695,19 @@ export class GameAudio implements System {
   get musicReportLine(): string { return scoreReportLine(this.score) }
   get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
   private localVel?: { x: number; y: number; z: number }
+  private remoteVel?: { x: number; y: number; z: number }
   private eventsTicked = false
   private lastLisPx = NaN; private lastLisPy = NaN; private lastLisPz = NaN
   private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
   private lastSubmergeDepth = NaN
-  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false):MotionAudio {
+  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
     // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
     const needsClearance=v.kind==='hovercraft'||(saveLocalVel&&v.wheelsGrounded===0)
     const ground=needsClearance?(this.terrain?.heightAt(p.x,p.z)??p.y):p.y
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
+    else if (saveRemoteVel) { const rv = (this.remoteVel ??= { x: 0, y: 0, z: 0 }); rv.x = velocity.x; rv.y = velocity.y; rv.z = velocity.z }
     const allWheels=v.getWheelEffects?.()
     let groundedCount=0,slip=0
     if(allWheels){
@@ -855,7 +850,7 @@ export class GameAudio implements System {
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now)}
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
     this.engine!.update(this.motion, this.enabled, now)
     // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
     if (!this.camera.parent || this.camera.parent.type === 'Scene') {
@@ -899,24 +894,26 @@ export class GameAudio implements System {
           voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
         }
       }
-      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now)
+      voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now)
-    const m=this.motion,submerged=this.submersion()
+    const m=this.motion
+    const renderedMedium=this.enabled&&waterUnderwater.value?cameraMediumFor(this.camera):undefined
+    const submerged=!this.enabled?0:renderedMedium?(renderedMedium.kind?renderedMedium.depth:0):cameraSubmersion(this.position,this.terrain)
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
     if (volume > 0 || this.ambience) {
       const p = this.position
-      const kind = submerged > 0 && volume > 0 && (cameraMediumFor(this.camera)?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
+      const kind = submerged > 0 && volume > 0 && (renderedMedium?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
       const depth = kind === 'water' ? submerged : 0
       if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
       this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
     }
-    if(this.senseFrame++%10===0)this.sense(now)
+    if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})

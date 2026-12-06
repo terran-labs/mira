@@ -1560,6 +1560,7 @@ interface FloraGlowParts {
 
 interface PatchEntry {
   mesh: THREE.Mesh
+  sphere: THREE.Sphere
   fullCount: number
   isCobble: boolean
   maxY: number
@@ -1615,6 +1616,8 @@ interface PatchDetail {
   lastCz: number
   lastNearCount: number
   lastFarCount: number
+  /** Squared minimum distance from any plant to its LOD flip boundary at lastCx/Cy/Cz (triangle-inequality skip). */
+  minEdgeSq: number
 }
 
 /** Transform the radial XZ offset into a forward sweep with its lateral component intact. */
@@ -1922,26 +1925,28 @@ export class SeabedLife implements System {
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
     // One varying, as for the plants below.
-    // The fourth: the tuft's own slow swell (`bioSwell`), worked out once a vertex.
+    // The fourth: blade height fraction (gSurf.x) replaces the implicit surf varying,
+    // while bioSwell is folded into grassBio.y with tuftLit to save 2 fragment ALU ops.
     const grassBio = vec4(
       swayAngle.mul(2).add(gSurf.y.mul(2.3)),
-      smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract()),
+      float(smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract())).mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)),
       wakeStir(vec3(gOrig.x, gOrig.y, gOrig.z)),
-      bioSwell(gSpin.y.mul(0.159)),
+      gSurf.x,
     ).toVarying('vGrassBio')
-    const tuftLit = grassBio.y, grassFlare = grassBio.z
-    const tipDrop = smoothstep(0.8, 1.0, gSurf.x)
+    const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vGrassGlowCol')
+    const tuftSwell = grassBio.y, grassFlare = grassBio.z
+    const tipDrop = smoothstep(0.8, 1.0, grassBio.w)
     grassMat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
       const td = tipDrop.toVar()
       If(td.greaterThan(0.001).and(kelpGlowU.greaterThan(0.001)), () => {
-        const nightW = tuftLit.mul(nightVisNode).toVar()
+        const nightW = tuftSwell.mul(nightVisNode).toVar()
         If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
           const glint = sin(grassBio.x).mul(0.5).add(0.5)
           out.assign(
-            attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86))
+            grassGlowCol
               .mul(td)
-              .mul(nightW.mul(glint.mul(glint).mul(0.7).add(0.25)).mul(grassBio.w.mul(0.5).add(0.14)).add(grassFlare.mul(0.9)))
+              .mul(nightW.mul(glint.mul(glint).mul(0.7).add(0.25)).add(grassFlare.mul(0.9)))
               .mul(nightBloomNode)
               .mul(kelpGlowU),
           )
@@ -2015,14 +2020,26 @@ export class SeabedLife implements System {
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
       mat.positionNode = floraPos
-      const fnAttr: N = morphs ? attribute('normal', 'vec3').add(attribute('floraMorphNor', 'vec3').mul(toPlain)) : attribute('normal', 'vec3')
+      const fnAttr: N = morphs ? Fn(() => {
+        const out = vec3(attribute('normal', 'vec3')).toVar()
+        If(kelpMorphU.z.greaterThan(0.5), () => {
+          out.addAssign(attribute('floraMorphNor', 'vec3').mul(toPlain))
+        })
+        return out
+      })() : attribute('normal', 'vec3')
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
       // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
       const FLORA_BAND = 0.3
       mat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL))).toVarying('vFloraNormal'))
-      const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)) : attribute('color', 'vec3')
+      const painted: N = morphs ? Fn(() => {
+        const out = vec3(attribute('color', 'vec3')).toVar()
+        If(kelpMorphU.z.greaterThan(0.5), () => {
+          out.addAssign(attribute('floraMorphCol', 'vec3').mul(toPlain))
+        })
+        return out
+      })() : attribute('color', 'vec3')
       const floraOwn = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
       const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
       const floraShare = bedShareNode(floraBed.w, FLORA_BAND)
@@ -2151,11 +2168,15 @@ export class SeabedLife implements System {
     const fnAttr = attribute('normal', 'vec3')
     // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
     fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))).toVarying('vFishNormal'))
-    fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z)).toVarying('vFishCol')
+    const fishTintCol = vec3(fTint.x, fTint.y, fTint.z)
+    fishMat.colorNode = attribute('color', 'vec3').mul(fishTintCol).toVarying('vFishCol')
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
+    // Pack only the 3 surface channels and 3 RGB tint channels needed in fragment (-2 scalar varyings).
+    const fishSurfV = vec3(fSurf.y, fSurf.z, fSurf.w).toVarying('vFishSurf')
+    const fishTintV = fishTintCol.toVarying('vFishTint')
     fishMat.emissiveNode = shoalGlow({
-      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
+      color: fishTintV, tailward: fishSurfV.x, height: fishSurfV.y, fin: fishSurfV.z, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
     })
     applyCurve(fishMat)
     this.fishMat = fishMat
@@ -2301,7 +2322,7 @@ export class SeabedLife implements System {
       }
       const source: PlantArrays = { origins, spins, tints, glows }
       if (!detailBase) {
-        this.patches.push({ mesh: meshOf(base, source, name, list.length), fullCount: list.length, isCobble: false, maxY })
+        this.patches.push({ mesh: meshOf(base, source, name, list.length), sphere, fullCount: list.length, isCobble: false, maxY })
         continue
       }
       // Two forms of the same plants, each with its own copy of them to be dealt out (`sortDetail`).
@@ -2310,11 +2331,11 @@ export class SeabedLife implements System {
       const detailMesh = meshOf(detailBase, near, `${name}-detail`, 0)
       detailMesh.visible = false
       this.patches.push({
-        mesh: meshOf(base, far, name, list.length), fullCount: list.length, isCobble: false, maxY,
+        mesh: meshOf(base, far, name, list.length), sphere, fullCount: list.length, isCobble: false, maxY,
         detail: {
           mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length),
           lastShown: -1, lastReach: -1, lastBand: -1, lastHold: -1,
-          lastCx: NaN, lastCy: NaN, lastCz: NaN, lastNearCount: 0, lastFarCount: list.length,
+          lastCx: NaN, lastCy: NaN, lastCz: NaN, lastNearCount: 0, lastFarCount: list.length, minEdgeSq: 0,
         },
       })
     }
@@ -2385,12 +2406,13 @@ export class SeabedLife implements System {
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
-      mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+      const sphere = box.getBoundingSphere(new THREE.Sphere())
+      mesh.boundingSphere = sphere
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-cobbles'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: true, maxY })
+      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: true, maxY })
       this.group.add(mesh)
     }
 
@@ -2429,7 +2451,8 @@ export class SeabedLife implements System {
       geom.setAttribute('grassSpin', new THREE.InstancedBufferAttribute(spins, 2))
       geom.setAttribute('grassTint', new THREE.InstancedBufferAttribute(tints, 3))
       geom.boundingBox = box
-      geom.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+      const sphere = box.getBoundingSphere(new THREE.Sphere())
+      geom.boundingSphere = sphere
 
       const mesh = new THREE.Mesh(geom, this.grassMat)
       mesh.frustumCulled = true
@@ -2437,7 +2460,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-grass'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY })
+      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: false, maxY })
       this.group.add(mesh)
     }
 
@@ -2491,7 +2514,8 @@ export class SeabedLife implements System {
       geom.setAttribute('fishOrbit', new THREE.InstancedBufferAttribute(orbits, 4))
       geom.setAttribute('fishTint', new THREE.InstancedBufferAttribute(tints, 4))
       geom.boundingBox = box
-      geom.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+      const sphere = box.getBoundingSphere(new THREE.Sphere())
+      geom.boundingSphere = sphere
 
       const mesh = new THREE.Mesh(geom, this.fishMat)
       mesh.frustumCulled = true
@@ -2501,7 +2525,7 @@ export class SeabedLife implements System {
       mesh.name = 'seabed-fish'
       const offsets = new THREE.InstancedBufferAttribute(new Float32Array(list.length*2),2).setUsage(THREE.StreamDrawUsage)
       geom.setAttribute('fishSeparation',offsets)
-      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} })
+      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} })
       this.group.add(mesh)
     }
 
@@ -2619,8 +2643,7 @@ export class SeabedLife implements System {
       this.patchTopAngleR = hR
       angles.length = this.patches.length
       for (let pi = 0; pi < this.patches.length; pi++) {
-        const entry = this.patches[pi]
-        const s = entry.isCobble ? (entry.mesh as THREE.InstancedMesh).boundingSphere! : entry.mesh.geometry.boundingSphere!
+        const s = this.patches[pi].sphere
         const top = s.center.y + s.radius
         angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
       }
@@ -2645,7 +2668,7 @@ export class SeabedLife implements System {
         entry.mesh.visible = true
         continue
       }
-      const s = entry.isCobble ? (entry.mesh as THREE.InstancedMesh).boundingSphere! : entry.mesh.geometry.boundingSphere!
+      const s = entry.sphere
       const ox = size * Math.round((c.x - s.center.x) * invSize)
       const oz = size * Math.round((c.z - s.center.z) * invSize)
       if (ox !== entry.mesh.position.x || oz !== entry.mesh.position.z) {
@@ -2702,19 +2725,33 @@ export class SeabedLife implements System {
       nearGeom.instanceCount = 0
       d.dealt = false
       d.lastShown = -1
+      d.minEdgeSq = 0
       d.full.fill(0)
       return
     }
     const src = d.source
-    const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
+    const reachHold = reach + hold
+    const reachSq = reach * reach, reachHoldSq = reachHold * reachHold
     if (hold > 0 && d.dealt && shown === d.lastShown && reach === d.lastReach && hold === d.lastHold) {
+      const dcx = cx - d.lastCx, dcy = cy - d.lastCy, dcz = cz - d.lastCz
+      const movedSq = dcx * dcx + dcy * dcy + dcz * dcz
       let changed = false
-      for (let i = 0; i < shown; i++) {
-        const i4 = i * 4
-        const x = src.origins[i4] - cx, y = src.origins[i4 + 1] + src.origins[i4 + 3] * 0.5 - cy, z = src.origins[i4 + 2] - cz
-        const distSq = x * x + y * y + z * z
-        const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
-        if ((full ? 1 : 0) !== d.full[i]) { changed = true; break }
+      let minEdge = Infinity
+      if (!(movedSq < d.minEdgeSq)) {
+        for (let i = 0; i < shown; i++) {
+          const i4 = i * 4
+          const x = src.origins[i4] - cx, y = src.origins[i4 + 1] + src.origins[i4 + 3] * 0.5 - cy, z = src.origins[i4 + 2] - cz
+          const distSq = x * x + y * y + z * z
+          const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
+          if ((full ? 1 : 0) !== d.full[i]) { changed = true; break }
+          const dist = Math.sqrt(distSq)
+          const margin = full ? reachHold - dist : dist - reach
+          if (margin < minEdge) minEdge = margin
+        }
+        if (!changed) {
+          d.lastCx = cx; d.lastCy = cy; d.lastCz = cz
+          d.minEdgeSq = minEdge > 0 ? minEdge * minEdge : 0
+        }
       }
       if (!changed) {
         nearGeom.instanceCount = d.lastNearCount
@@ -2742,6 +2779,7 @@ export class SeabedLife implements System {
       }
     }
     let n = 0, f = 0
+    let minEdge = Infinity
     const reachBandSq = (reach + band) * (reach + band)
     const invBand = band > 0 ? 1 / band : 0
     for (let i = 0; i < shown; i++) {
@@ -2753,6 +2791,9 @@ export class SeabedLife implements System {
         // `hold` metres beyond. Out there the full form is drawn in the plain form's shape.
         const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
         d.full[i] = full ? 1 : 0
+        const dist = Math.sqrt(distSq)
+        const margin = full ? reachHold - dist : dist - reach
+        if (margin < minEdge) minEdge = margin
         if (full) copyFloraPlant(src, d.near, n++, i, 0); else copyFloraPlant(src, d.far, f++, i, 0)
       } else if (distSq < reachSq) {
         copyFloraPlant(src, d.near, n++, i, 0)
@@ -2785,6 +2826,7 @@ export class SeabedLife implements System {
     d.lastCz = cz
     d.lastNearCount = n
     d.lastFarCount = f
+    d.minEdgeSq = hold > 0 && minEdge > 0 ? minEdge * minEdge : 0
     d.dealt = true
   }
 

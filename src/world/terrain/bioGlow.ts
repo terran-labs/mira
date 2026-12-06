@@ -796,16 +796,19 @@ export function shoalGlow(o: ShoalInputs): N {
         })
       })
       // The call: about one fish in seven is signalling at a time, and its pulse takes a second
-      // and a half to run its length.
+      // and a half to run its length. Skip call trig during daylight when nightVisNode == 0.
       const own = hash1(o.turn.mul(0.159))
-      const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn)
-      const calling = smoothstep(0.82, 0.96, unit(sin(clock)))
-      const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
-      const signal = still(calling.mul(run.mul(1.5).add(0.25)), 0.1)
-      // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
-      const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
-      const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
-      const ownLight = o.color.mul(light).mul(nightVisNode)
+      const ownLight = vec3(0).toVar()
+      If(nightVisNode.greaterThan(0.001), () => {
+        const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn)
+        const calling = smoothstep(0.82, 0.96, unit(sin(clock)))
+        const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
+        const signal = still(calling.mul(run.mul(1.5).add(0.25)), 0.1)
+        // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
+        const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
+        const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
+        ownLight.assign(o.color.mul(light).mul(nightVisNode))
+      })
       const mult = o.scale ? nightBloomNode.mul(o.scale) : nightBloomNode
       if (!o.flare) {
         out.assign(ownLight.mul(mult))
