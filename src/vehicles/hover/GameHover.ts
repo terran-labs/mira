@@ -109,7 +109,7 @@ export class GameHover {
   }
   /** Each pad's smoothed push, as drawn. */
   private readonly pads = [0, 0, 0, 0]
-  private readonly subLevels?: [HoverBody, HoverBody]
+  private readonly subLevels?: [HoverBody, HoverBody, HoverBody]
   private warmingSub = false
   private subFold = 0
   private airDrive = 1
@@ -131,7 +131,7 @@ export class GameHover {
     markReducedShowroomDetail(this.levels[1].object)
     this.object.add(...this.levels.map(h => h.object))
     if (design.id === LOWWING.id) {
-      this.subLevels = [new HoverBody(design, 0, true, true), new HoverBody(design, 1, true, true)]
+      this.subLevels = [new HoverBody(design, 0, true, true), new HoverBody(design, 1, true, true), new HoverBody(design, 2, true, true)]
       markReducedShowroomDetail(this.subLevels[1].object)
       this.object.add(...this.subLevels.map(h => h.object))
     }
@@ -163,8 +163,13 @@ export class GameHover {
   }
   get detail(): 0 | 1 | 2 { return this.level }
 
+  private showsSub(fold: number): boolean {
+    // The single-mesh far silhouette swaps once, when the major fittings have started to deploy.
+    return this.level === 2 ? fold >= .5 : fold > 0
+  }
+
   private showLevel(): void {
-    const sub = this.subFold > 0 && this.level < 2
+    const sub = this.showsSub(this.subFold)
     this.levels.forEach((h, i) => { h.object.visible = (!sub || this.warmingSub) && i === this.level })
     this.subLevels?.forEach((h, i) => { h.object.visible = (sub || this.warmingSub) && i === this.level })
   }
@@ -177,7 +182,7 @@ export class GameHover {
     const step = elapsed / Math.max(.001, hoverSubMorphTime.value)
     const fold = target === 1 ? Math.min(1, this.subFold + step) : Math.max(0, this.subFold - step)
     const pitch = Number.isFinite(trim) ? Math.max(-1, Math.min(1, trim)) : 0
-    const switched = (this.subFold > 0) !== (fold > 0)
+    const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
     this.airDrive = 1 - stage(fold, .06, .42)
     this.subLevels[0].setSubPose(fold, pitch)

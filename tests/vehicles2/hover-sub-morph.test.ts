@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Object3D } from 'three/webgpu'
+import { Mesh, type Object3D } from 'three/webgpu'
 import { hoverSubMode, hoverSubMorphTime } from '../../shared/previewParams'
 import { GameHover } from '../../src/vehicles/hover/GameHover'
 import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
+import { detailLevel, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 
 const craft: GameHover[] = []
 const defaultMode = hoverSubMode.value
@@ -98,6 +99,21 @@ describe('Lowwing submarine model', () => {
     const angle = fore[0].rotation.z
     model.update(0, 1, false, true, 1 / 60)
     expect(fore[0].rotation.z).toBe(angle)
+  })
+
+  it('keeps the deployed silhouette in one draw as a remote craft recedes', () => {
+    const model = lowwing(true), duration = hoverSubMorphTime.value
+    model.setSubMode(true, 0, duration)
+    expect(visibleFittings(model)).toHaveLength(6)
+    const { far } = detailDistances()
+    model.setLevel(detailLevel(far * 2, true, model.detail))
+    const silhouette = visibleNamed(model, 'torpedo-silhouette')[0]
+    expect(silhouette).toBeInstanceOf(Mesh)
+    expect(silhouette.parent?.children).toHaveLength(1)
+    model.setSubMode(false, 0, duration)
+    expect(visibleNamed(model, 'torpedo-silhouette')).toHaveLength(0)
+    model.setSubMode(true, 0, duration)
+    expect(visibleNamed(model, 'torpedo-silhouette')[0]).toBe(silhouette)
   })
 
   it('exposes stowed fittings for the covered draw and restores visibility on failure', () => {

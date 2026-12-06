@@ -19,7 +19,7 @@ const DETAILS = [[.55, .5, .45, .4], [.16, .13, .1]]
 const count = (g: T.BufferGeometry) => (g.index?.count ?? g.attributes.position.count) / 3
 
 /** Anything that can be built at a detail setting and outlined for the far level. */
-export interface HoverSpec { id: string; paint: number; accent: number; build(detail: number, moving?: boolean): HoverBuild; far(): T.BufferGeometry[] }
+export interface HoverSpec { id: string; paint: number; accent: number; build(detail: number, moving?: boolean): HoverBuild; far(deployed?: boolean): T.BufferGeometry[] }
 
 /**
  * Shared geometry for the game. Generating a craft's three levels costs 15 to 40 ms in Node on
@@ -91,14 +91,17 @@ export class HoverBody {
     this.sources.push(this.paint, this.accent, this.glow, this.head, this.tail)
     this.object.userData.vehicleColors = { body: this.paint.color, accent: this.accent.color }
     if (level === 2) {
-      let far = game ? farCache.get(spec.id) : undefined
+      const key = `${spec.id}:${morph}`
+      let far = game ? farCache.get(key) : undefined
       if (!far) {
-        const pieces = spec.far()
+        const pieces = spec.far(morph)
         far = mergeGeometries(pieces.map(g => { const n = g.toNonIndexed(); n.deleteAttribute('uv'); g.dispose(); return n }))
         hoverBuilds.count++
-        if (game) farCache.set(spec.id, far)
+        if (game) farCache.set(key, far)
       }
-      this.object.add(new T.Mesh(far, this.paint))
+      const silhouette = new T.Mesh(far, this.paint)
+      if (morph) silhouette.name = 'torpedo-silhouette'
+      this.object.add(silhouette)
       return
     }
     const canopy = setRole(new T.MeshStandardMaterial({ color: design.accent, transparent: true, opacity: .18, depthWrite: false, side: T.DoubleSide }), 'canopy')

@@ -206,12 +206,28 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
 }
 
 /** One-draw outline for beyond 120 m. */
-export function ductHoverFar(d: DuctDesign): T.BufferGeometry[] {
+export function ductHoverFar(d: DuctDesign, deployed = false): T.BufferGeometry[] {
   const hull = hoverHull(d), top = 1.3 * d.blade, c = d.canopy
   const box = (w: number, h: number, l: number, x: number, y: number, z: number, tilt = 0, roll = 0) => new T.BoxGeometry(w, h, l).rotateX(tilt).rotateZ(roll).translate(x, y, z)
   const pieces = [loft(bodyRings(hull, 0, 1, 8)), loft(bodyRings([[c.z0, .03, .03, .02, .47, 2], [(c.z0 + c.z1) / 2 - .1, .52, .1 + c.bulge, .04, .5, 2.6], [c.z1, .04, .03, .02, .56, 2]], 0, 1, 8))]
   pieces.push(box(d.duct === 'slot' ? .9 : .6, d.duct === 'slot' ? .3 : .42, 1.2, 0, .5, 1.3))
-  if (d.wing === 'low') pieces.push(box(2.2, .06, .4, 0, .78, 1.6))
+  if (d.wing === 'low' && deployed) {
+    const plane = (width: number, chord: number, x: number, y: number, z: number, yaw: number) =>
+      new T.BoxGeometry(width, .06, chord).rotateY(yaw).translate(x, y, z)
+    for (const side of [-1, 1]) {
+      pieces.push(
+        plane(1.1, .33, side * .52, .78, 1.83, side * -.45),
+        plane(.7, .26, side * 1.04, .215, -1.49, side * -.17),
+        new T.CylinderGeometry(.19, .19, .32, 8).rotateX(Math.PI / 2).translate(side * .84, .29, 2),
+      )
+    }
+    const fin = loft([[
+      new T.Vector3(-.04, .5, .5), new T.Vector3(-.04, 1.22, 1.12), new T.Vector3(-.04, 1.22, 1.36), new T.Vector3(-.04, .5, 1.5),
+    ], [
+      new T.Vector3(.04, .5, .5), new T.Vector3(.04, 1.22, 1.12), new T.Vector3(.04, 1.22, 1.36), new T.Vector3(.04, .5, 1.5),
+    ]])
+    pieces.push(fin)
+  } else if (d.wing === 'low') pieces.push(box(2.2, .06, .4, 0, .78, 1.6))
   else {
     if (d.wing === 'vee') for (const s of [-1, 1]) pieces.push(box(.08, .8, .46, s * .45, .95, 1.42, .3, -s * .3))
     else pieces.push(box(.1, .8, .5, 0, .95, 1.42, .3))
@@ -222,4 +238,4 @@ export function ductHoverFar(d: DuctDesign): T.BufferGeometry[] {
 }
 
 /** What the game builds: Lowwing, at whatever detail a level asks for. */
-export const LOWWING_SPEC: HoverSpec = { id: LOWWING.id, paint: LOWWING.paint, accent: LOWWING.accent, build: (detail, moving) => buildDuctHover(LOWWING, detail, moving), far: () => ductHoverFar(LOWWING) }
+export const LOWWING_SPEC: HoverSpec = { id: LOWWING.id, paint: LOWWING.paint, accent: LOWWING.accent, build: (detail, moving) => buildDuctHover(LOWWING, detail, moving), far: deployed => ductHoverFar(LOWWING, deployed) }
