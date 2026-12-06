@@ -1,3 +1,4 @@
+import { auroraNoise as unit } from './auroraNoise'
 /**
  * The aurora's three quiet treatments for cold-world nights, and when one is out.
  *
@@ -70,14 +71,6 @@ export function auroraStyleFor(look: number, style: number, level: number): { st
 /** The number of the night at `days` (days on the world's clock, noon to noon is one night). */
 export function nightNumber(days: number): number {
   return Number.isFinite(days) ? Math.floor(days - 0.5) : 0
-}
-
-/** A number in 0..1 from two integers, the same on every device. */
-function unit(a: number, b: number): number {
-  let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b)) >>> 0
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0
-  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
 }
 
 /** Whether this night on this world has an aurora, at `chance` (0 never, 1 every night). */

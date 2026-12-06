@@ -30,6 +30,7 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
+import { skyAuroraConfluence } from '../../../shared/previewParams'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
@@ -257,8 +258,10 @@ export class AlienSkyMesh extends Mesh {
   readonly starSize = uniform(1.8)
   /** Night polar aurora curtain strength (sky.aurora). */
   readonly auroraStrength = uniform(0)
+  /** Negative selects the shipped dome animation clock. */
+  readonly curtainClock = uniform(-1)
   /** Weather-controlled rare aurora probability (weather.auroraFrequency). */
-  readonly auroraFrequency = uniform(auroraFrequency.value).setGroup(renderGroup).onRenderUpdate(() => auroraFrequency.value)
+  readonly auroraFrequency = uniform(auroraFrequency.value).setGroup(renderGroup).onRenderUpdate(() => skyAuroraConfluence.value > 0 ? 1 : auroraFrequency.value)
   /** Lower horizon aurora ribbon tint. */
   readonly auroraColorA = uniform(new Vector3(0.12, 0.98, 0.56))
   /** Upper altitude aurora crest tint. */
@@ -666,7 +669,8 @@ export class AlienSkyMesh extends Mesh {
         const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
           const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
-          const t1 = time.mul(0.032)
+          const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+          const t1 = curtainTime.mul(0.032)
           const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
           const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
           const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
@@ -678,8 +682,8 @@ export class AlienSkyMesh extends Mesh {
           const r2_2 = r2.mul(r2)
           const ridge2 = r2_2.mul(r2_2).mul(r2)
           const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
-          const rays1 = sin(az.add(warp1.mul(6.0)).add(time.mul(0.45))).mul(0.32).add(0.68)
-          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(time.mul(0.35))).mul(0.28).add(0.72)
+          const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
           const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
           const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
           const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))

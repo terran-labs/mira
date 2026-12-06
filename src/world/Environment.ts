@@ -27,7 +27,8 @@ import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { surfaceSky } from './sky/ephemeris'
 import { currentPlanet } from './planets'
-import { lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyPlanetaryAtmo } from '../../shared/previewParams'
+import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
+import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyPlanetaryAtmo } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
@@ -62,6 +63,8 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
   [[0.00, 0.00, 0.00], [0.00, 0.00, 0.00]], // 7 moon
   [[0.22, 0.98, 0.44], [0.16, 0.82, 0.88]], // 8 swamp
 ]
+
+const LUNAR_STORM_PALETTE = [[0.35, 0.55, 0.83], [0.54, 0.38, 0.74]] as const
 
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
@@ -547,7 +550,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
-    const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
+    const confluence = skyAuroraConfluence.value > 0
+    sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
+    const lunarStorm = confluence && lookIdx === 7
+    const [aurA, aurB] = lunarStorm ? LUNAR_STORM_PALETTE : AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
     sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
     sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
@@ -556,8 +562,22 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
-    if (ionoOn && aurora.style === 0) turnPole(dt)
-    if (aurora.style > 0) {
+    if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
+    if (confluence) {
+      const activity = skyAuroraActivity.value < 0
+        ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
+      const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
+      const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
+      const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
+      // A trace of charged-particle emission on the otherwise airless Moon.
+      sky.auroraStrength.value = lunarStorm ? 0.55 : P.skyAurora.value * airVis
+      auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
+      sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
+      sky.aurora.height.value = skyAuroraHeight.value
+      sky.aurora.clock.value = sky.curtainClock.value
+      sky.aurora.seed.value = auroraSeed(worldSeed.value)
+      turnPole(dt)
+    } else if (aurora.style > 0) {
       const dayLength = effectiveDayLength()
       const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
       const out = aurora.drawn && auroraTonight(worldSeed.value, nightNumber(days), auroraFrequency.value) ? 1 : 0
@@ -581,7 +601,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The same aurora, the same night and the same strength, placed in the shell.
     let ionoDepth = 0
     if (ionoOn) {
-      iono.clock = (iono.clock + dt * skyAuroraSpeed.value) % 3600
+      iono.clock = confluence ? sky.aurora.clock.value : (iono.clock + dt * skyAuroraSpeed.value) % 3600
       const pole = sky.aurora.pole.value
       updateIonoState(iono, aurora.style, aurora.drawn ? auroraLit : 0, skyAuroraHeight.value, P.skyIonoLayers.value,
         atmo.shape.radius, skyIonosphereBase.value, skyIonosphereTop.value, pole.x, pole.y, auroraSeed(worldSeed.value), camera.x, camera.z, atmoLive.altitude)
