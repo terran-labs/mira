@@ -230,7 +230,7 @@ export interface LiquidState {
  wheelSkips:WheelSkips
 }
 export function createLiquidState():LiquidState {return {entrySpeed:0,wasImmersed:false,wingWasOpen:false,fastWingContact:false,wingLaunchSpeed:0,wingLiftSpeed:0,wingLiftAvailable:false,wingLiftSurface:-Infinity,lavaDepth:0,skipping:0,stuck:false,heat:0,heatNormal:new THREE.Vector3(0,1,0),heatHeight:-100,hull:createHullState(),wheelSpeed:0,wheel:{x:1.1,z:1.3,radius:.5},preV:new THREE.Vector3(),preW:new THREE.Vector3(),hullWet:0,skimT:0,wheelSkips:createWheelSkips()}}
-const liquidQ=new THREE.Quaternion(),inverseQ=new THREE.Quaternion(),forward=new THREE.Vector3(),angular=new THREE.Vector3(),upAxis=new THREE.Vector3(),wetNormal=new THREE.Vector3(),globalUp=new THREE.Vector3(0,1,0)
+const wetNormal=new THREE.Vector3()
 const scratchVec={x:0,y:0,z:0}
 const liquidKnown: { pos?: { x: number; y: number; z: number }; rot?: { x: number; y: number; z: number; w: number }; lin?: { x: number; y: number; z: number }; mass?: number; kinematic?: boolean } = {}
 const softenedLin = { x: 0, y: 0, z: 0 }
@@ -314,8 +314,9 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   const wheel=state.wheel
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   if(!lava){
-   const sp=Math.sqrt(v0.x*v0.x+v0.z*v0.z)
-   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
+   const spSq=v0.x*v0.x+v0.z*v0.z
+   const sp=spSq>1?Math.sqrt(spSq):1
+   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/sp))
    skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
    state.skipping=applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown)
   } else {
