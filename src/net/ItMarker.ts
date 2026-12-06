@@ -139,10 +139,13 @@ export function buildItMarkerMaterial() {
       out.assign(vec4(HALO.r, HALO.g, HALO.b, across.mul(across).mul(0.75)))
     }).Else(() => {
       // Beam: soft at the sides, a short ramp in at the foot, then a long smooth fade to nothing.
-      const facing = normalView.dot(positionViewDirection).abs().toVar()
-      const along = mark.y
-      const beamAlpha = facing.mul(facing.sqrt()).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
-      out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
+      // Uniform-guard beam pow(2.2)/sqrt when the local beam is hidden (beam == 0).
+      If(beam.greaterThan(0.001), () => {
+        const facing = normalView.dot(positionViewDirection).abs().toVar()
+        const along = mark.y
+        const beamAlpha = facing.mul(facing.sqrt()).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
+        out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
+      })
     })
     return out
   })(partId, mk).toVar()
@@ -205,7 +208,8 @@ export class ItMarker implements System {
       // Your own: high enough to read from the chase camera, and never over the middle of your
       // view, where you aim (clearOfCentre). Measured on this frame's camera.
       camera.updateMatrixWorld()
-      const p = v.object.position, h = Math.max(1, this.game.renderer.domElement.clientHeight), w = Math.max(1, this.game.renderer.domElement.clientWidth)
+      const el = this.game.renderer.domElement
+      const p = v.object.position, h = Math.max(1, el.height || el.clientHeight), w = Math.max(1, el.width || el.clientWidth)
       const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, l => {
         const q = this.probe.set(p.x, p.y + l, p.z).applyMatrix4(camera.matrixWorldInverse)
         if (q.z > -0.05) return null

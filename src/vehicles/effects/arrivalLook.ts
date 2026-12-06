@@ -25,7 +25,7 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,smoothstep,time,uniform,uv,vec3,vec4} from 'three/tsl'
+import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,smoothstep,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
@@ -96,9 +96,6 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // A feature at q appears at q - dir * t: the pattern streams in toward the centre.
   // A lumpy outline: the sphere's surface heaves with slow noise, so its edge is never a circle.
   m.positionNode = positionLocal.mul(mx_fractal_noise_float(dir.mul(1.6).add(vec3(0, t.mul(.35), 0)), 1, 2, .5).mul(.28).add(1))
-  const inflow = mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5).toVar()
-  // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-  const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5).toVar() : inflow.mul(.6)
   // Facing the viewer straight on, the sight line crosses the whole sphere: thick. At the rim, thin.
   const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
   const live = float(1).sub(u.release).toVar()
@@ -113,10 +110,34 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
     day,
   ).toVarying('vArrVolA')
   const vVolGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrVolGain')
-  // Soft all the way to the rim, so it reads as a cloud and not a ball.
-  // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
-  const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
-  const cloud = density.mul(vVolA.x).toVar()
+  // Guard 2-octave inflow FBM on rim pixels (facing <= 0.05) and fully-released shells (vVolA.x == 0) where cloud == 0.
+  const cloudAndChurn: N = Fn(() => {
+    const out = vec2(0, 0).toVar() // (cloud, churn)
+    const needCloud = vVolA.x.greaterThan(0.001).and(facing.greaterThan(0.05))
+    const needChurn = needCloud.or(vVolA.z.greaterThan(0.001)).or(vVolA.y.greaterThan(0.001).and(facing.greaterThan(0.25)))
+    If(needChurn, () => {
+      const inflow = float(0).toVar()
+      if (octaves > 1) {
+        If(needCloud, () => {
+          inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+        })
+      } else {
+        inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+      }
+      // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
+      const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5).toVar() : inflow.mul(.6)
+      out.y.assign(churn)
+      If(needCloud, () => {
+        // Soft all the way to the rim, so it reads as a cloud and not a ball.
+        // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
+        const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
+        out.x.assign(density.mul(vVolA.x))
+      })
+    })
+    return out
+  })().toVar()
+  const cloud = cloudAndChurn.x
+  const churn = cloudAndChurn.y
   // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
   const core: N = Fn(() => {
     const out = float(0).toVar()
