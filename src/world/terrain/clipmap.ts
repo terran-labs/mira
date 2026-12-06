@@ -29,20 +29,32 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     return g
   })
   const rings: T.Mesh[] = []
+  let lastCell = -1
+  let lastSpacing = -1
+  let cachedFinest = data.cell
   const updateLod = (camera: T.Vector3) => {
-    field.eye.value.set(camera.x, camera.z)
+    const cx = camera.x, cz = camera.z
+    field.eye.value.set(cx, cz)
     // Dyadic subdivisions of a physics cell preserve its triangle edges in the inner grid.
-    const finest = data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / clipmapSpacing.value)))
+    const spacing = clipmapSpacing.value
+    if (data.cell !== lastCell || spacing !== lastSpacing) {
+      lastCell = data.cell
+      lastSpacing = spacing
+      cachedFinest = data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / spacing)))
+    }
+    const finest = cachedFinest
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
     field.sea.value = seaLevel()
+    const halfSize = data.size * 0.5
     let count = 0
     for (let step = finest; ; step *= 2) {
-      const trim = count ? ringHole(camera.x, step) + 2 * ringHole(camera.z, step) : 4
+      const trim = count ? ringHole(cx, step) + 2 * ringHole(cz, step) : 4
       let ring = rings[count++]
+      const geom = geometries[trim]
       if (!ring) {
-        ring = new T.Mesh(geometries[trim], material)
+        ring = new T.Mesh(geom, material)
         ring.name = 'terrain-clipmap-ring'
         ring.receiveShadow = true
         ring.frustumCulled = false
@@ -50,10 +62,11 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         group.add(ring)
       }
       ring.visible = true
-      ring.geometry = geometries[trim]
-      ring.scale.set(step, 1, step)
-      ring.position.set(snapRing(camera.x, step), 0, snapRing(camera.z, step))
-      if ((R - 2) * step >= data.size / 2) break
+      if (ring.geometry !== geom) ring.geometry = geom
+      if (ring.scale.x !== step) ring.scale.set(step, 1, step)
+      const sx = snapRing(cx, step), sz = snapRing(cz, step)
+      if (ring.position.x !== sx || ring.position.z !== sz) ring.position.set(sx, 0, sz)
+      if ((R - 2) * step >= halfSize) break
     }
     for (let i = count; i < rings.length; i++) rings[i].visible = false
   }
@@ -127,8 +140,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     setLodDistances() { /* spacing follows the graphics preset directly */ },
     heightAt(rawX, rawZ) {
       const eyeX = field.eye.value.x, eyeZ = field.eye.value.y
-      const x = nearestImage(rawX, eyeX, data.size)
-      const z = nearestImage(rawZ, eyeZ, data.size)
+      const size = data.size, half = size * 0.5
+      const relX = rawX - eyeX, relZ = rawZ - eyeZ
+      const x = relX >= -half && relX < half ? rawX : nearestImage(rawX, eyeX, size)
+      const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
       const finest = rings[0].scale.x
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
       if (finest === data.cell && distance < (MORPH_START - 1) * finest) return sampler.heightAt(x, z)

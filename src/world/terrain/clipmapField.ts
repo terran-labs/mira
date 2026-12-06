@@ -98,13 +98,14 @@ export class ClipmapField {
       low.select(a.add(b.sub(a).mul(f.x)).add(c.sub(a).mul(f.y)),
         d.add(c.sub(d).mul(oneMinusFx)).add(b.sub(d).mul(oneMinusFy)))
     const sample = interpolate(a, b, c, d).toVar()
-    const unpackFlags = (p: GroundNode) => {
-      const m = p.w.mul(1 / MICRO_FLAG).floor().toVar()
-      const rem = p.w.sub(m.mul(MICRO_FLAG)).toVar()
-      const s = rem.mul(1 / SMOOTH_FLAG).floor().toVar()
-      return { m, s, bits: rem.sub(s.mul(SMOOTH_FLAG)).toVar() }
+    // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
+    // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
+    const unpackMicro = (p: GroundNode) => p.w.mul(1 / MICRO_FLAG).floor()
+    const unpackSmooth = (p: GroundNode) => {
+      const m = p.w.mul(1 / MICRO_FLAG).floor()
+      return p.w.sub(m.mul(MICRO_FLAG)).mul(1 / SMOOTH_FLAG).floor()
     }
-    const ua = unpackFlags(a), ub = unpackFlags(b), uc = unpackFlags(c), ud = unpackFlags(d)
+    const unpackBits = (p: GroundNode) => p.w.sub(p.w.mul(1 / SMOOTH_FLAG).floor().mul(SMOOTH_FLAG)).toVar()
     const cubic = (aIn: GroundNode, bIn: GroundNode, cIn: GroundNode, dIn: GroundNode, t: GroundNode) => {
       const ca = aIn.toVar(), cb = bIn.toVar(), cc = cIn.toVar(), cd = dIn.toVar()
       return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
@@ -113,7 +114,7 @@ export class ClipmapField {
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
-        const smoothMask = interpolate(ua.s, ub.s, uc.s, ud.s)
+        const smoothMask = interpolate(unpackSmooth(a), unpackSmooth(b), unpackSmooth(c), unpackSmooth(d))
         If(smoothMask.greaterThan(0.999), () => {
           // Reuse the 4 centre texels (a, b, c, d) already fetched above: 12 fetches instead of 16 (-25%).
           const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
@@ -137,7 +138,7 @@ export class ClipmapField {
     const micro = Fn(() => {
       const relief = vec3(0).toVar()
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
-        const mask = interpolate(ua.m, ub.m, uc.m, ud.m)
+        const mask = interpolate(unpackMicro(a), unpackMicro(b), unpackMicro(c), unpackMicro(d))
         const range = float(1).sub(smoothstep(MICRO_FADE_START, MORPH_START, deltaMax))
         const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
         // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
@@ -162,13 +163,13 @@ export class ClipmapField {
     })().toVar()
     // Unpack only the 3 octahedral triangle corners used by the active diagonal (saves 1 normalize per vertex).
     const baseNormal = Fn(() => {
-      const nb = unpackNormal(ub.bits).toVar(), nc = unpackNormal(uc.bits).toVar()
+      const nb = unpackNormal(unpackBits(b)).toVar(), nc = unpackNormal(unpackBits(c)).toVar()
       const out = vec3(0).toVar()
       If(low, () => {
-        const na = unpackNormal(ua.bits).toVar()
+        const na = unpackNormal(unpackBits(a)).toVar()
         out.assign(na.add(nb.sub(na).mul(f.x)).add(nc.sub(na).mul(f.y)))
       }).Else(() => {
-        const nd = unpackNormal(ud.bits).toVar()
+        const nd = unpackNormal(unpackBits(d)).toVar()
         out.assign(nd.add(nc.sub(nd).mul(oneMinusFx)).add(nb.sub(nd).mul(oneMinusFy)))
       })
       return out
