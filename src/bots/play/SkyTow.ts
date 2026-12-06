@@ -207,9 +207,11 @@ export class SkyTowDirector {
       else if (b.id === tow.targetId) target = b
       if (hoister && target) break
     }
+    if (!hoister || !target) {
+      this.endActive(now)
+      return
+    }
     const invalid =
-      !hoister ||
-      !target ||
       !hoister.vehicle.body.isValid() ||
       !target.vehicle.body.isValid() ||
       target.vehicle.zorbed ||
