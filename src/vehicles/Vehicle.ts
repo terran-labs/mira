@@ -367,7 +367,8 @@ export abstract class Vehicle implements System {
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
     if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
-    this.liquidState.entrySpeed = Math.sqrt(entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z)
+    const evHorizSq = entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z
+    this.liquidState.entrySpeed = evHorizSq > 0 ? Math.sqrt(evHorizSq) : 0
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
     if (!entryPos) entryPos = this.body.translation()
@@ -793,8 +794,9 @@ export abstract class Vehicle implements System {
     const pq = this.prevQuat, cq = this.currQuat
     if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
     else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
-    const distance=vehicleDetail.holdNear?0:this.game.camera?.position.distanceTo(this.object.position)??0
     const details = this.visualDetailList
+    const needDistance = !vehicleDetail.holdNear && (details.length > 0 || !this.isLocal || this.zorbShield !== null)
+    const distance = needDistance ? (this.game.camera?.position.distanceTo(this.object.position) ?? 0) : 0
     if (details.length > 0) {
       const remote = !this.isLocal
       const level = graphicsLevel.value
