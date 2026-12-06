@@ -66,14 +66,22 @@ const INV_24_TWO_PI = (Math.PI * 2) / 24
 export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out: Vec3 = [0, 0, 0], declination = 0): Vec3 {
   const h = (hour - 12) * INV_24_TWO_PI
   const lat = tiltDeg * DEG
-  const meridian = Math.cos(declination) * Math.cos(h)
-  const polar = Math.sin(declination)
-  const up = Math.cos(lat) * meridian + Math.sin(lat) * polar
-  const east = -Math.cos(declination) * Math.sin(h)
-  const north = Math.cos(lat) * polar - Math.sin(lat) * meridian
+  const cosDec = declination === 0 ? 1 : Math.cos(declination)
+  const polar = declination === 0 ? 0 : Math.sin(declination)
+  const cosLat = Math.cos(lat), sinLat = Math.sin(lat)
+  const meridian = cosDec * Math.cos(h)
+  const up = cosLat * meridian + sinLat * polar
+  const east = -cosDec * Math.sin(h)
+  const north = cosLat * polar - sinLat * meridian
   // Local frame: east = +X, north = -Z. Then rotate about Y by the azimuth.
   const x0 = east
   const z0 = -north
+  if (azimuthDeg === 0) {
+    out[0] = x0
+    out[1] = up
+    out[2] = z0
+    return out
+  }
   const a = azimuthDeg * DEG
   const c = Math.cos(a)
   const s = Math.sin(a)
@@ -264,12 +272,21 @@ export const SAT_LEAN = 0.85
  * The colour a low sun's glow leans toward, luminance 1: mostly warm orange, then the colour
  * the air scatters, so a violet world's sunrise is rose and a butterscotch one's amber.
  */
+let _glR0 = NaN, _glR1 = NaN, _glR2 = NaN
+const _glCache: RGB = [0, 0, 0]
 export function glowTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  const rc = p.rayleighColor
+  if (rc[0] === _glR0 && rc[1] === _glR1 && rc[2] === _glR2) {
+    out[0] = _glCache[0]; out[1] = _glCache[1]; out[2] = _glCache[2]
+    return out
+  }
   const scatter = nightTint(p, _scatter)
-  const sl = Math.max(luminance(scatter), BETA_EPSILON)
-  for (let i = 0; i < 3; i++) out[i] = 0.6 * TWILIGHT_WARM[i] + 0.4 * scatter[i] / sl
-  const l = Math.max(luminance(out), BETA_EPSILON)
-  for (let i = 0; i < 3; i++) out[i] /= l
+  const invSl = 1 / Math.max(luminance(scatter), BETA_EPSILON)
+  for (let i = 0; i < 3; i++) out[i] = 0.6 * TWILIGHT_WARM[i] + 0.4 * scatter[i] * invSl
+  const invL = 1 / Math.max(luminance(out), BETA_EPSILON)
+  out[0] *= invL; out[1] *= invL; out[2] *= invL
+  _glR0 = rc[0]; _glR1 = rc[1]; _glR2 = rc[2]
+  _glCache[0] = out[0]; _glCache[1] = out[1]; _glCache[2] = out[2]
   return out
 }
 /**
@@ -287,8 +304,7 @@ export function gradeGlow(c: RGB, w: number, tint: RGB = GLOW_WARM): RGB {
   const L = luminance(c)
   if (!(L > 1e-9) || !Number.isFinite(L)) return c
   const lOverKnee = L * INV_GLOW_KNEE
-  const above = Math.max(1, lOverKnee)
-  const graded = GLOW_KNEE * Math.min(1, lOverKnee) * Math.pow(above, 1 - w * (1 - GLOW_POWER))
+  const graded = lOverKnee > 1 ? GLOW_KNEE * Math.pow(lOverKnee, 1 - w * (1 - GLOW_POWER)) : L
   const hi = Math.max(c[0], c[1], c[2]), lo = Math.min(c[0], c[1], c[2])
   const sat = hi > 0 ? (hi - lo) / hi : 0
   const lean = Math.min(1, 1.5 * w) * Math.max(GLOW_DESAT * smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, L), SAT_LEAN * smoothstep(0.15, 0.6, sat) * coolness(c))
@@ -373,7 +389,7 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
       const ratio = (bR[i] * rPhase + bM[i] * mPhase) / Math.max(bR[i] + bM[i], BETA_EPSILON)
       const linBase = Math.max(0, E * ratio * (1 - fex))
       let lin = linBase * Math.sqrt(linBase)
-      lin *= 1 + (Math.sqrt(E * ratio * fex) - 1) * horizonBlend
+      if (horizonBlend > 0) lin *= 1 + (Math.sqrt(E * ratio * fex) - 1) * horizonBlend
       const l0 = 0.1 * fex
       out[i] = (lin + l0) * SKY_SCALE + SKY_FLOOR[i]
     }
@@ -416,12 +432,16 @@ const _tint: RGB = [0, 0, 0]
  * Reaches 0 shortly after the sun sets.
  */
 export function sunlightColor(sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  const fade = sunE(sun[1]) * INV_SUN_E_NOON
+  if (fade <= 0) {
+    out[0] = 0; out[1] = 0; out[2] = 0
+    return out
+  }
   const bR = betaR(p, _bR)
   const bM = betaM(p, _bM)
   const inv = opticalInverse(sun[1])
   const sR = RAYLEIGH_ZENITH_LENGTH * inv
   const sM = MIE_ZENITH_LENGTH * inv
-  const fade = sunE(sun[1]) * INV_SUN_E_NOON
   for (let i = 0; i < 3; i++) out[i] = Math.exp(-(bR[i] * sR + bM[i] * sM)) * fade
   // Low sun: keep the light's brightness, give most of its colour to the planet's glow tint.
   const w = lowSunGrade(sun[1]) * SUN_DESAT * coolness(out), L = luminance(out)
