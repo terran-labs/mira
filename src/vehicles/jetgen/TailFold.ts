@@ -281,11 +281,11 @@ export class TailFold {
    * which only the share from `w0` to `w1` of its length is outside what it retracts into.
    * `dz` moves it aft.
    */
-  private bar(p: Bar, x: number, y: number, ang: number, w0: number, w1: number, dz = 0): void {
+  private bar(p: Bar, x: number, y: number, c: number, s: number, w0: number, w1: number, dz = 0): void {
     const w = w1 - w0
     p.group.visible = w > 1e-3
     if (!p.group.visible) return
-    const c = Math.cos(ang), s = Math.sin(ang), sweep = p.bz - p.az
+    const sweep = p.bz - p.az
     this.m.set(
       c * p.len * w, s, 0, x + c * p.len * w0,
       s * p.len * w, -c, 0, y + s * p.len * w0,
@@ -316,11 +316,11 @@ export class TailFold {
     this.draw(0, this.la1, this.la2, this.nb, g.lr, g.aL, g.lL, lower); this.draw(1, this.la1, this.la2, null, g.lr, g.aL, g.lL, lower)
     // The side columns go counterclockwise too, each whole: the right one slides up into the
     // upper right corner node, the left one down into the lower left.
-    const h = g.lF / 2
-    this.bar(this.fl1[0], g.lr[0], g.lr[1] + g.lF * column, Math.PI / 2, 0, clamp01((1 - column) / .5))
-    this.bar(this.fl2[0], g.lr[0], g.lr[1] + h + g.lF * column, Math.PI / 2, 0, clamp01((.5 - column) / .5))
-    this.bar(this.fl1[1], -g.lr[0], g.lr[1] - g.lF * column, Math.PI / 2, clamp01(column / .5), 1)
-    this.bar(this.fl2[1], -g.lr[0], g.lr[1] + h - g.lF * column, Math.PI / 2, clamp01((column - .5) / .5), 1)
+    const h = g.lF * 0.5
+    this.bar(this.fl1[0], g.lr[0], g.lr[1] + g.lF * column, 0, 1, 0, clamp01((1 - column) * 2))
+    this.bar(this.fl2[0], g.lr[0], g.lr[1] + h + g.lF * column, 0, 1, 0, clamp01((.5 - column) * 2))
+    this.bar(this.fl1[1], -g.lr[0], g.lr[1] - g.lF * column, 0, 1, clamp01(column * 2), 1)
+    this.bar(this.fl2[1], -g.lr[0], g.lr[1] + h - g.lF * column, 0, 1, clamp01((column - .5) * 2), 1)
   }
 
   /**
@@ -331,8 +331,8 @@ export class TailFold {
   private draw(side: number, p1: Pair<Bar>, p2: Pair<Bar>, tip: Node | null, corner: number[], angle: number, len: number, a: number): void {
     const x = side ? -corner[0] : corner[0], y = corner[1], ang = side ? Math.PI - angle : angle
     const c = Math.cos(ang), s = Math.sin(ang), dz = -this.g.sweep * a
-    this.bar(p1[side], x - c * len * a, y - s * len * a, ang, clamp01(a / .5), 1, dz)
-    this.bar(p2[side], x + c * len * (.5 - a), y + s * len * (.5 - a), ang, clamp01((a - .5) / .5), 1, dz)
+    this.bar(p1[side], x - c * len * a, y - s * len * a, c, s, clamp01(a * 2), 1, dz)
+    this.bar(p2[side], x + c * len * (.5 - a), y + s * len * (.5 - a), c, s, clamp01((a - .5) * 2), 1, dz)
     if (!tip) return
     if (a > .995) { tip.group.visible = false; return }
     this.node(tip, x + c * len * (1 - a), y + s * len * (1 - a), dz, 1 - .25 * stage(a, .75, 1))
