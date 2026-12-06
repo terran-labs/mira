@@ -53,10 +53,13 @@ export function reliefExclusions(data: TerrainData) {
   if (lake) disk(lake.x, lake.z, lake.radius)
   for (const p of data.lava?.pools ?? []) disk(p.x, p.z, p.radius)
   for (const river of data.lava?.rivers ?? []) {
+    const rRad = river.width * 0.5 + cell
     for (let i = 1; i < river.points.length; i++) {
-      const a = river.points[i-1], b = river.points[i]
-      const steps = Math.max(1, Math.ceil(Math.hypot(b.x-a.x, b.z-a.z) / cell))
-      for (let j = 0; j <= steps; j++) disk(a.x+(b.x-a.x)*j/steps, a.z+(b.z-a.z)*j/steps, river.width/2 + cell)
+      const a = river.points[i - 1], b = river.points[i]
+      const rdx = b.x - a.x, rdz = b.z - a.z
+      const steps = Math.max(1, Math.ceil(Math.sqrt(rdx * rdx + rdz * rdz) * invCell))
+      const invSteps = 1 / steps
+      for (let j = 0; j <= steps; j++) disk(a.x + rdx * (j * invSteps), a.z + rdz * (j * invSteps), rRad)
     }
   }
   return excluded
