@@ -316,7 +316,9 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
       const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9)).toVar()
       const root = previous ? previousRigid : currentRigid
       const enabled = (pivot ? rigidEnabled.greaterThan(0) : rigidEnabled.mul(root.w).greaterThan(0)).toVar()
-      const center = enabled.select(vec3(pivot ?? root.xyz), wp).toVar()
+      const center = vec3(wp).toVar()
+      // Guard pivot evaluation so instanced meshes skip modelWorldMatrix * instanceCenter when rigidCurve is off.
+      If(enabled, () => { center.assign(vec3(pivot ?? root.xyz)) })
       const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
       // Share one inverseSqrt for d and 1/max(d, 1e-4), and share sin(t)/(cos(t)-1) across rigid vehicles.
       const d2 = delta.dot(delta).toVar()
@@ -398,8 +400,9 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
     const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
     if (this.isSpriteNodeMaterial) {
       // Sprites return a vec4 in view space; the quad is built round the centre.
+      const b = base.toVar()
       const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
-      return vec4(base.xyz.add(viewDrop(centre)), base.w)
+      return vec4(b.xyz.add(viewDrop(centre)), b.w)
     }
     // positionLocal already includes skinning, morphs, instancing and positionNode here.
     const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
