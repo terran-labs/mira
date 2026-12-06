@@ -104,7 +104,11 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   // A key names nothing by itself, so its words say what it is; a thumb button already does.
   // Owner, 30 November 2026: a slow jet hovering near the ground gets "Space to fly", styled and
   // placed as the Zorb prompt is.
-  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'Switch to fly', action: 'flight' })
+  let hasFly = false
+  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) {
+    hasFly = true
+    out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'Switch to fly', action: 'flight' })
+  }
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
@@ -112,11 +116,13 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: [s.touch ? 'MODE' : 'Space'], text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
     if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? ['THR +', 'THR −'] : [UP, DOWN], text: 'Climb / dive' })
   }
-  if (out.some(row => row.id === 'fly')) {
-    const modeHint = out.findIndex(row => row.id === 'jet.mode')
-    if (modeHint >= 0) out.splice(modeHint, 1)
+  if (hasFly) {
+    for (let i = 0; i < out.length; i++) {
+      if (out[i].id === 'jet.mode') { out.splice(i, 1); break }
+    }
   }
-  return out.sort((a, b) => a.priority - b.priority)
+  if (out.length > 1) out.sort((a, b) => a.priority - b.priority)
+  return out
 }
 
 /** Where the stack hangs: under the column's rows (desktop, cursor free) or under the gear drum. */
@@ -145,22 +151,23 @@ export class ContextHelp {
     parent.append(this.element)
   }
 
-  update(entries: readonly HelpEntry[], anchor: HelpAnchor, now = performance.now()): void {
+  update(entries: readonly HelpEntry[], anchor: HelpAnchor, now?: number): void {
     // Fast exit when nothing is fading, anchor is unchanged, and caller passed the same cached entries array.
     if (!this.hasLeaving && this.moveAt === 0 && anchor === this.anchor && entries === this.lastEntries) return
+    const t = now ?? performance.now()
     // Leaving rows hold their place while they fade, then go.
     if (this.hasLeaving) {
       let expired = false, stillLeaving = false
       for (let i = 0; i < this.rows.length; i++) {
         const l = this.rows[i].leaving
         if (l) {
-          if (now >= l) expired = true
+          if (t >= l) expired = true
           else stillLeaving = true
         }
       }
       if (expired) {
-        for (const r of this.rows) if (r.leaving && now >= r.leaving) r.el.remove()
-        this.rows = this.rows.filter(r => !r.leaving || now < r.leaving)
+        for (const r of this.rows) if (r.leaving && t >= r.leaving) r.el.remove()
+        this.rows = this.rows.filter(r => !r.leaving || t < r.leaving)
         if (!this.rows.length) this.hide(true)
       }
       this.hasLeaving = stillLeaving
@@ -169,8 +176,8 @@ export class ContextHelp {
       // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
       // place, rather than slide it.
       const shown = this.rows.length > 0 && !this.element.hidden
-      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = now + HELP_FADE_MS; this.element.classList.add('is-moving') }
-      if (this.moveAt && now < this.moveAt) return
+      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = t + HELP_FADE_MS; this.element.classList.add('is-moving') }
+      if (this.moveAt && t < this.moveAt) return
       this.moveAt = 0; this.anchor = anchor; this.element.dataset.anchor = anchor
       // The new place starts from what applies there, without the rows of the old one fading.
       for (const r of this.rows) if (!entries.some(e => e.id === r.entry.id)) r.el.remove()
@@ -191,7 +198,7 @@ export class ContextHelp {
     if (key === this.key) return
     this.key = key
     const ids = new Set(entries.map(e => e.id))
-    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = now + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
+    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = t + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
     let before: Row | undefined
     for (const entry of entries) {
       let row = this.rows.find(r => r.entry.id === entry.id)

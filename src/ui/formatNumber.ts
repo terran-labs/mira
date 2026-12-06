@@ -1,7 +1,13 @@
 // Numeric keys keep HUD updates from allocating option objects or cache keys.
 const locales = new Map<string | undefined, Map<number, Intl.NumberFormat>>()
+let defaultIntFormatter: Intl.NumberFormat | undefined
+let defaultDec1Formatter: Intl.NumberFormat | undefined
 
 export function numberFormatter(min: number, max: number, locale?: string): Intl.NumberFormat {
+  if (locale === undefined) {
+    if (min === 0 && max === 0) return defaultIntFormatter ??= new Intl.NumberFormat(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+    if (min === 1 && max === 1) return defaultDec1Formatter ??= new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  }
   let formats = locales.get(locale)
   if (!formats) locales.set(locale, formats = new Map())
   const key = min * 101 + max

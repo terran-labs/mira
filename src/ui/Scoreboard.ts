@@ -1,4 +1,5 @@
 import { formatInt } from './formatNumber'
+import { setLiveText } from './liveText'
 import { chatLink } from './chat/chatLink'
 import { markedName, type MarkedPlayer } from './playerMarks'
 import { labelLevel, rowLabels, type PlayerWhereabouts } from './players/rowLabel'
@@ -111,7 +112,7 @@ export class Scoreboard {
   }
 
   setStatus(lines: readonly string[], players?: readonly SessionPlayer[], details = true): void {
-    const signature = details || !players ? lines.join('\n') : ''
+    const signature = (details || !players) && lines.length ? lines.join('\n') : ''
     if (players !== this.players || (!players && signature !== this.rowLines)) {
       this.players = players
       this.rowLines = players ? undefined : signature
@@ -206,9 +207,9 @@ export class Scoreboard {
       // The rich row shows muting as the crossed speaker instead of the word.
       row.paused ? 'PAUSED' : '', row.muted && !rich ? 'MUTED' : '',
     ].filter(Boolean).join(' · ')
-    if (flags.textContent !== label) flags.textContent = label
+    setLiveText(flags as HTMLElement, label)
     const reading = formatInt(row.score)
-    if (score.textContent !== reading) score.textContent = reading
+    setLiveText(score as HTMLElement, reading)
     if (rich && row.player) this.updateRich(element, row, row.player)
   }
 

@@ -197,6 +197,7 @@ export class GearSelector {
 
   private items: Item[] = []
   private ids: string[] = []
+  private lastList: readonly string[] | undefined = undefined
   private current = ''
   private controls: GearControls | undefined = undefined
   private focused: boolean | null = null
@@ -342,8 +343,10 @@ export class GearSelector {
   // -------------------------------------------------------------------------------------
 
   private sameList(list: readonly string[]): boolean {
+    if (list === this.lastList) return true
     if (list.length !== this.ids.length) return false
     for (let i = 0; i < list.length; i++) if (list[i] !== this.ids[i]) return false
+    this.lastList = list
     return true
   }
 
@@ -356,6 +359,7 @@ export class GearSelector {
   }
 
   private rebuild(source: GearSource, list: readonly string[]): void {
+    this.lastList = list
     this.ids = [...list]
     this.items = this.ids.map((id, index) => {
       const button = document.createElement('button')

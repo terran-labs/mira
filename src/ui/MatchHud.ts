@@ -36,6 +36,7 @@ export class MatchHud {
   setRoster(roster: () => readonly MarkedPlayer[]): void { this.roster = roster; this.signature = '' }
   private readonly announcement = document.createElement('div')
   private previous: MatchState | null = null
+  private active = false
   private timer?: ReturnType<typeof setTimeout>
   private signature = ''
   private roundEnds = 0
@@ -53,13 +54,23 @@ export class MatchHud {
   }
   setState(state: MatchState | null): void {
     if (!state || state.mode !== 'koth') {
-      this.previous = null; this.signature = ''; this.element.hidden = true; this.announcement.hidden = true
+      if (!this.active) return
+      this.active = false
+      this.previous = null; this.signature = ''
+      if (!this.element.hidden) this.element.hidden = true
+      if (!this.announcement.hidden) this.announcement.hidden = true
       clearTimeout(this.timer); clearInterval(this.roundTimer); this.endRound(); this.parent.classList.remove('has-match', 'match-announcing', 'is-round-end'); return
     }
-    // Copy snapshots because callers may reuse their score arrays between frames.
-    const next: MatchState = { ...state, target: Math.max(1, Number.isFinite(state.target) ? state.target : 60), scores: state.scores.map(row => ({ ...row })) }
-    const signature = JSON.stringify(next)
+    this.active = true
+    const target = Math.max(1, Number.isFinite(state.target) ? state.target : 60)
+    let signature = `${state.holderName ?? ''}|${state.holderIsYou ? 1 : 0}|${state.contested ? 1 : 0}|${target}|${state.winner ?? ''}|${state.winnerColor ?? ''}|${state.nextRoundIn ?? ''}`
+    for (let i = 0; i < state.scores.length; i++) {
+      const r = state.scores[i]
+      signature += `;${r.name}:${r.score}:${r.you ? 1 : 0}`
+    }
     if (signature === this.signature) return
+    // Copy snapshots because callers may reuse their score arrays between frames.
+    const next: MatchState = { ...state, target, scores: state.scores.map(row => ({ ...row })) }
     if (next.winner) {
       if (next.winner !== this.previous?.winner) {this.roundEnds = performance.now() + 6000;this.lastTick=-1}
       if (typeof next.nextRoundIn === 'number' && Number.isFinite(next.nextRoundIn)) this.roundEnds = performance.now() + Math.max(0, next.nextRoundIn) * 1000

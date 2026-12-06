@@ -19,6 +19,7 @@ export class RaceHud {
   private role: Readonly<RaceRole> = { id: 0, host: false, connected: false }
   private roomNow = () => 0
   private collapsed = false
+  private wasHidden = true
   private hasRaceClass = false
   private lastCaptured = false
   private lastArrowDeg = NaN
@@ -69,13 +70,25 @@ export class RaceHud {
     // Written only on a change: Chrome counts a same-value write as an attribute change, and the
     // shell's :has([hidden]) rules then restyle the whole page (about 10 ms a frame on a phone).
     const hidden = !visible || !this.role.connected || !this.snapshot
-    hide(this.element, hidden)
-    const showClass = !hidden
-    if (this.hasRaceClass !== showClass) {
-      this.hasRaceClass = showClass
-      this.parent.classList.toggle('has-landmark-race', showClass)
+    if (hidden) {
+      if (!this.wasHidden) {
+        this.wasHidden = true
+        hide(this.element, true)
+        if (this.hasRaceClass) {
+          this.hasRaceClass = false
+          this.parent.classList.remove('has-landmark-race')
+        }
+      }
+      return
     }
-    if (hidden) return
+    if (this.wasHidden) {
+      this.wasHidden = false
+      hide(this.element, false)
+    }
+    if (!this.hasRaceClass) {
+      this.hasRaceClass = true
+      this.parent.classList.add('has-landmark-race')
+    }
     const view = this.view()
     if (!view) return
     this.render(view)

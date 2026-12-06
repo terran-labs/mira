@@ -173,7 +173,14 @@ export class FpsMeter {
       if (chip.hidden === selected) chip.hidden = !selected
       if (!selected) continue
       const values = this.series[index]
-      const scale = trace.unit === 'ms' ? SCALE_MS : Math.max(1, ...values.subarray(0, this.count))
+      let scale = SCALE_MS
+      if (trace.unit !== 'ms') {
+        scale = 1
+        for (let i = 0; i < this.count; i++) {
+          const v = values[i]
+          if (v > scale) scale = v
+        }
+      }
       const caption = trace.unit === 'ms' ? trace.label : `${trace.label} ≤${formatInt(scale)}`
       if (chip.textContent !== caption) chip.textContent = caption
       g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
