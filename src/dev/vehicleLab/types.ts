@@ -56,6 +56,12 @@ export interface LabContext {
   /** The lab's renderer and camera, for models that read exposure or camera distance. */
   renderer: THREE.WebGPURenderer
   camera: THREE.PerspectiveCamera
+  /**
+   * Shows the studio under water (turquoise light, a seabed with caustics, silt) or back in its
+   * daylight, for exhibits that show a vehicle submerged. The lab returns to daylight by itself
+   * when another vehicle is selected. Absent where exhibits are built without the lab's studio.
+   */
+  setUnderwater?(on: boolean): void
 }
 
 export interface LabModel {
@@ -81,6 +87,11 @@ export interface LabModel {
   cockpit?: { eye: THREE.Vector3; hide?: THREE.Object3D[] }
   /** Extra controls this vehicle wants in the bar (landing gear, wings, suspension...). */
   controls?: LabControl[]
+  /**
+   * Controls this model puts over the view, clear of the sidebar, for work done while orbiting
+   * (and on a phone with the sheet closed). Shown while the model is the one on show.
+   */
+  overlay?: HTMLElement
   /** Frees GPU resources. The lab removes `object` from the scene itself. */
   dispose?(): void
 }
@@ -114,11 +125,15 @@ export interface LabState {
  * A control a model adds to the Options tree, under the heading `group` (default 'Vehicle').
  * `id` ties the same control across designs: in side by side mode the lab applies a change to
  * every model that has a control with that id.
+ *
+ * A 'custom' control builds its own row (or none) and keeps it in step itself; `set` is what
+ * `vehicleLab.control(id, value)` calls, so scripted captures can still drive it.
  */
 export type LabControl = { id: string; label: string; group?: string } & (
   | { kind: 'toggle'; value: boolean; onChange(value: boolean): void }
   | { kind: 'cycle'; options: string[]; index: number; onChange(index: number): void }
   | { kind: 'slider'; min: number; max: number; step: number; value: number; onChange(value: number): void }
+  | { kind: 'custom'; build?(): HTMLElement; set?(value: number | boolean): void }
 )
 
 /** Triangles and draw calls the renderer is asked for, before frustum culling and shadow passes. */

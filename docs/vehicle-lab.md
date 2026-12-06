@@ -23,6 +23,7 @@ Every selection rewrites the URL, so copying the address bar reproduces the view
 - `?vehicle=buggy`: the next Mira buggy design studies, round by round.
 - `?vehicle=game-buggy`, `game-buggy-classic`, `game-jet`, `game-hovercraft`, `game-tank`: the
   vehicles as the game builds them.
+- `?vehicle=hover-sub-morph`: the hover to submarine study (see "Hover to submarine study" below).
 
 Old links keep working. `/buggy-bodies.html?round=N` opens round N of the design studies.
 `?vehicle=game-skins` opens the in-game Mira buggy, and `&design=classic` opens the classic
@@ -143,6 +144,7 @@ total for all copies. Counts cover visible meshes only:
 | `still=1` | Hide the interface, stop motion and the turntable, render the mirror at full resolution. |
 | `webgl=1` | Force three's WebGL 2 backend, as the game's flag does. |
 | `wheels=<id>` | Buggy only: start with a wheel option from `labs/buggy-wheels/index.json`. |
+| `scheme=<id or n>&morph=<0..100>&env=surface\|underwater&auto=1` | Hover to submarine study only: the variation (`argonaut`, `sepia`, `ammonite`, `spirula`, `abalone`, or 0 to 4), how far it has morphed, the lighting, and whether it morphs there and back by itself. |
 
 ## Capture API
 
@@ -165,7 +167,7 @@ total for all copies. Counts cover visible meshes only:
 | `setMotion(on)`, `setTurntable(on)`, `setFloor('Gloss' \| 'Shadow')` | As the buttons. |
 | `setIdle(seconds)`, `idle()` | Set the wait before the idle show (0 is off), and read whether it is running. |
 | `setLod(i)` | Detail level index, or -1 for Auto. |
-| `control(id, value)` | Sets one of the exhibit's own controls: a toggle (boolean), a cycle (option index) or a slider (number). `control('game.special', 1)` opens a game vehicle's wings. |
+| `control(id, value)` | Sets one of the exhibit's own controls: a toggle (boolean), a cycle (option index), a slider (number) or a custom control (whatever its `set` takes). `control('game.special', 1)` opens a game vehicle's wings. |
 | `sidebar(open)` | Shows or hides the sidebar (on a phone, opens or closes the sheet). |
 | `param(id, value?)` | Sets a game parameter; with no value, resets it. |
 | `paint(body, accent)` | Colours as numbers. |
@@ -199,7 +201,10 @@ Report `groundY`, the height of the ground contact relative to the origin (negat
 origin is above the ground); the lab lifts the model onto the floor. Everything else is optional:
 leave out `lods` and there is no Level choice, leave out `cockpit` and there is no Cockpit
 switch. Controls you return in `controls` appear in the Options tree under their `group`
-heading (default 'Vehicle').
+heading (default 'Vehicle'). A control of kind `custom` builds its own row with `build()` (or has
+none) and keeps it up to date itself; `set(value)` is what `vehicleLab.control` calls. A model
+may also return `overlay`, an element the lab shows over the view, beside the sidebar or above
+the phone's sheet, while that model is the one on show: for controls used while orbiting.
 
 Keep the model's materials your own business. For procedural models,
 `src/dev/vehicleLab/materials.ts` has the standard preview set the tank studies used (car paint
@@ -265,9 +270,11 @@ begins). To compare variations, return several designs; give them a `group` to r
 | `src/dev/vehicleLab/ui.ts` | Form control builders for the sidebar. |
 | `src/dev/vehicleLab/types.ts` | The exhibit interface. |
 | `src/dev/vehicleLab/logic.ts` | Pure parts (stats, groups, URL parameters, Auto detail), tested in `tests/dev/`. |
-| `src/dev/vehicleLab/studio.ts` | Softbox environment, key light, day and night, floors. |
+| `src/dev/vehicleLab/studio.ts` | Softbox environment, key light, day and night, floors, and the underwater look. |
+| `src/dev/vehicleLab/underwater.ts` | What the underwater look is made of: the caustic net, the water backdrop and the silt. |
 | `src/dev/vehicleLab/materials.ts` | Preview materials, lamps and headlight beams. |
-| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle). |
+| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle), `hoverSubMorph.ts` (the hover to submarine study). |
+| `src/dev/vehicleLab/hoverSub/` | The hover to submarine study: `hull.ts` is the organic hull and the panels cut from it, `rig.ts` holds the five variations and moves them, `effects.ts` is what the drive does to the air and the water, `parts.ts` and `materials.ts` are the fittings' shapes and light. |
 
 ## Design studies extras
 
@@ -279,6 +286,66 @@ begins). To compare variations, return several designs; give them a `group` to r
   body an entry was built on (in its notes and the round heading). Without any marks, Wide body
   carries into the rounds after round 1 as before. A round opens on its first design that is
   not carried over.
+
+## Hover to submarine study
+
+`?vehicle=hover-sub-morph` (issue #373, after #295) shows five organic hovercraft that become
+submarines, to choose between before the game's hovercraft is changed. It is a lab study: nothing
+under `src/vehicles/` is edited or drawn.
+
+The owner's direction of 6 December 2026, after the first study: the Cuttlefish's large glowing
+side fins are the theme; the hull is Nautilus-style organics, for contrast with the hard metallic
+vehicles; the rear takes Torpedo's sweeping spoiler and two-stage tail fin, with a permanent fin
+in hover that grows a second section as a submarine; Manta is dropped; and the hull itself is
+reshaped so that nothing drops through a surface that looks solid.
+
+So each variation is its own hull (`hoverSub/hull.ts`): one lofted shell with growth ribs and a
+shell marking, and a real channel pressed into each flank for the mantle fin. What the five share:
+
+- **Mantle fins** rooted on the floor of the flank channels. They slide out, level off and ripple.
+- **Fairing petals** cut from the hull's own skin, flush over the channel in hover, each swinging
+  clear on its own hinge, one after another from nose to tail.
+- **A tail fin in two stages**: a sleeve that is always there, and a second stage nested inside
+  it whose lit tip caps the sleeve in hover and which rises along the fin's own rake.
+- **A spoiler that sweeps back**, its two halves pivoting inside a bullet fairing on the fin.
+- **Live effects** (`hoverSub/effects.ts`): in hover, a maglev cushion on the floor, a field
+  column under each belly pad, dust blown out along the floor, and a thrust flame with sparks;
+  as a submarine, the fins' own light, wash rings and bubbles behind each propulsor, and
+  headlight beams. They cross over with the morph.
+
+What sets each apart:
+
+| Variation | Hull | Fin channel | Tail | Drive |
+| --- | --- | --- | --- | --- |
+| **1 Argonaut** | Teardrop with nautilus growth ribs and bands | Eight petals hinge up | Spoiler in a bullet on the fin | Pump-jet whose twelve nozzle petals close down |
+| **2 Sepia** | Broad, low, pleated, zebra-marked | Always open: the fins stand half out, angled down, as a maglev skirt in hover | Spoiler tips rest on end plates, which fold into stern planes | Twin ring thrusters on carriages that draw rods out of sockets |
+| **3 Ammonite** | Short tall dome with a whorl coiled on its back | Six petals hinge down and stay out as strakes | Short fin, modest sweep | Three drive rings telescope out of the nozzle |
+| **4 Spirula** | Long, slender, smooth, with a lateral line of light | Nine pairs of lips part up and down | The tallest fin, a small spoiler swept hard | Pump-jet |
+| **5 Abalone** | Smooth, with a two-part carapace over the back | Seven petals hinge up | End plates; the fin rises between the parted shells | Pump-jet; the carapace halves swing apart over lit gills |
+
+The panel over the view (and under **Submarine** in the sidebar) has the variation, a line saying
+what it is, **Hover** and **Sub** (which play the morph one way or the other), **Auto** (there
+and back, over and over), the **Morph** slider, the lighting (**Surface** or **Underwater**), and
+under **What moves, and how it swims** the mechanism and the handling it is paired with. The
+address bar keeps the variation, morph and lighting, so a copied link reopens them:
+
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=argonaut&morph=0&env=surface`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=sepia&morph=100&env=underwater`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=ammonite&morph=55&env=surface`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=spirula&morph=100&env=underwater&auto=1`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=abalone&morph=100&env=underwater`
+
+For scripted frames: `control('sub.scheme', 0..4)`, `control('sub.morph', 0..100)`,
+`control('sub.sub', true)` to play, `control('sub.auto', true)`, `control('sub.underwater', true)`.
+`tools/hover-sub-shots.mjs` captures every variation and builds contact sheets.
+
+`tests/dev/hoverSubMorph.test.ts` holds the mechanical promise: through every morph of every
+variation, no petal, fin, shell or carriage that moves in the open reaches into the hull.
+
+What the study does not do: the two fin stages, the spoiler roots and the drive rings nest inside
+one another without modelled seals; the dust is drawn as soft sprites with no heat shimmer; and
+the handling notes are intent, not a physics model. A variation chosen for the game would need
+its level of detail, its collision shape and its swimming model built.
 
 ## The live lab
 
