@@ -194,12 +194,16 @@ export function waterOpacityNode(
         out.assign(floorOp)
       }).Else(() => {
         const path = precomputed?.path ?? waterPath(depth, grazing)
-        const kept = path.mul(negInvClarity).exp()
-        const f1 = float(1).sub(abs(grazing).min(1)).toVar()
-        const f2 = f1.mul(f1).toVar()
-        const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
-        // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
-        out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
+        const attenArg = path.mul(negInvClarity).toVar()
+        // Deep open-ocean pixels (attenArg <= -12 -> exp(-12) < 6.2e-6) are fully opaque: skip exp() and Fresnel pow5.
+        If(attenArg.greaterThan(-12), () => {
+          const kept = attenArg.exp()
+          const f1 = float(1).sub(abs(grazing).min(1)).toVar()
+          const f2 = f1.mul(f1).toVar()
+          const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
+          // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
+          out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
+        })
       })
     }).Else(() => {
       // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
@@ -977,7 +981,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // (Its clarity eases back to standing water's as it settles into some.)
   const viewY = toCam.y.mul(invDist)
   const opacityShared = { grazing: grazingHere, path, viewY }
-  const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), settle) : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
+  // Free river pixels (settle == 0) and settled pool pixels (settle == 1) evaluate only one opacity path,
+  // avoiding double Beer-Lambert exp() + Fresnel pow5 along 99% of every river.
+  const clearness = mode === 'river'
+    ? Fn(() => {
+      const out = float(1).toVar()
+      const s = settle.toVar()
+      If(s.lessThanEqual(0.001), () => {
+        out.assign(waterOpacityNode(depth, float(0), 2, float(0), opacityShared))
+      }).ElseIf(s.greaterThanEqual(0.999), () => {
+        out.assign(waterOpacityNode(depth, float(0), 1, float(0), opacityShared))
+      }).Else(() => {
+        out.assign(mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), s))
+      })
+      return out
+    })()
+    : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
   const baseOpacity = clearness.mul(shoreClear).toVar()
   const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, grazingHere, bedAt)) : float(0)
   // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
@@ -1029,20 +1048,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25))).toVar()
         const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35))).toVar()
         const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
-        const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
-        const hDotN = max(H.dot(facetNormal), float(0))
-        const alongLobe = hDotN.pow(sunPathParams.y)
-        const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1).toVar()
-        const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
-        const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
-        const grazingAbove = abs(grazingHere).min(1)
-        const fr1 = float(1).sub(grazingAbove).toVar()
-        const fr2 = fr1.mul(fr1).toVar()
-        const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
-        const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-        const depthMask = mode === 'sea' ? shoreClear : riverFade
-        const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
-        out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
+        const hDotN = max(H.dot(facetNormal), float(0)).toVar()
+        If(hDotN.greaterThan(0.001), () => {
+          const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
+          const alongLobe = hDotN.pow(sunPathParams.y)
+          const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1).toVar()
+          const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
+          const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
+          const grazingAbove = abs(grazingHere).min(1)
+          const fr1 = float(1).sub(grazingAbove).toVar()
+          const fr2 = fr1.mul(fr1).toVar()
+          const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
+          const foamMask = float(1).sub(foam.mul(0.85)).max(0)
+          const depthMask = mode === 'sea' ? shoreClear : riverFade
+          const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
+          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
+        })
       })
     })
     return out
