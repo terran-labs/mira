@@ -603,8 +603,8 @@ export class JetPlume implements ThrusterOutletSource {
   /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
   private readonly widths = new THREE.Vector4(1, 1, 1, 1)
   /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
-  private readonly subRear = new THREE.Vector4()
-  private readonly subPort = new THREE.Vector4()
+  private readonly subRear = new THREE.Vector4(0, 0, 0, 0)
+  private readonly subPort = new THREE.Vector4(0, 0, 0, 0)
   /** The underwater look and flame opacity: length, bubbles, ring glow, flame opacity (thruster.opacity). */
   private readonly under = new THREE.Vector4(.5, 1, .5, .4)
   private readonly defaultLook: ThrusterLook = { hue: 252, length: 1, brightness: 1, heat: .35, ...JET_LOOK }
