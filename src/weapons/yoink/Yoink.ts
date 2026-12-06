@@ -283,6 +283,14 @@ export class Yoink implements System {
 
   private wasDrawing = true
   private readonly carryKeys: number[] = []
+  private readonly offsetScratch = new THREE.Vector3()
+  private readonly carryPos: V3 = [0, 0, 0]
+  private readonly carryVel: V3 = [0, 0, 0]
+  private readonly loadPos: V3 = [0, 0, 0]
+  private readonly loadVel: V3 = [0, 0, 0]
+  private readonly holdOpts = { omega: OMEGA, zeta: ZETA, maxAccel: 0, gravity: 0 }
+  private readonly impulseScratch = { x: 0, y: 0, z: 0 }
+  private readonly angvelScratch = { x: 0, y: 0, z: 0 }
 
   fixedUpdate(dt: number): void {
     if (!yoinkAllowed.value) {
@@ -329,10 +337,14 @@ export class Yoink implements System {
         w.mat.color.setRGB(BEAM_RGB[0] * dim, BEAM_RGB[1] * dim, BEAM_RGB[2] * dim)
         // Its dark edge by day, just outside the band (the ring is 0.6 to 1 of its radius; the edge
         // quad is drawn a tenth larger, so the band at 1.035 is 0.94 of it).
-        w.mesh.updateMatrix()
-        this.edgeMatrix.copy(w.mesh.matrix).multiply(EDGE_GROW)
-        // By day only (the gust ring is never in your own headlight: it starts at your nose).
-        this.look.edges.look.set(w.slot, k < 1 ? this.edgeMatrix : null, Math.max(0, 1 - k) * day, 1.035 / 1.1, 0.035 / 1.1)
+        if (k < 1 && day > 0.001) {
+          w.mesh.updateMatrix()
+          this.edgeMatrix.copy(w.mesh.matrix).multiply(EDGE_GROW)
+          // By day only (the gust ring is never in your own headlight: it starts at your nose).
+          this.look.edges.look.set(w.slot, this.edgeMatrix, (1 - k) * day, 1.035 / 1.1, 0.035 / 1.1)
+        } else {
+          this.look.edges.look.set(w.slot, null, 0, 1.035 / 1.1, 0.035 / 1.1)
+        }
         if (k >= 1) {
           unregisterAcrossWater(w.mesh)
           this.game.scene.remove(w.mesh)
@@ -409,8 +421,8 @@ export class Yoink implements System {
     const p = v.body.translation()
     const size = this.hooks.wrapSize()
     return size > 0
-      ? new THREE.Vector3(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
-      : new THREE.Vector3(p.x - from.x, p.y - from.y, p.z - from.z)
+      ? this.offsetScratch.set(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
+      : this.offsetScratch.set(p.x - from.x, p.y - from.y, p.z - from.z)
   }
 
   private gust(o: THREE.Vector3, d: THREE.Vector3): void {
@@ -473,7 +485,7 @@ export class Yoink implements System {
   }
 
   /** Where a holder carries things: ahead along its heading, and up. */
-  private carryPoint(holder: YoinkVehicle, lag: number): { p: V3; v: V3 } {
+  private carryPoint(holder: YoinkVehicle, lag: number): void {
     const t = holder.body.translation()
     const lv = holder.body.linvel()
     const r = holder.body.rotation()
@@ -485,10 +497,10 @@ export class Yoink implements System {
     else { const invF = 1 / Math.sqrt(fSq); fx *= invF; fz *= invF }
     const k = Math.max(0, Math.min(0.5, lag))
     const ahead = yoinkHoldDistance.value
-    return {
-      p: [t.x + lv.x * k + fx * ahead, t.y + lv.y * k + yoinkHoldHeight.value, t.z + lv.z * k + fz * ahead],
-      v: [lv.x, lv.y, lv.z],
-    }
+    this.carryPos[0] = t.x + lv.x * k + fx * ahead
+    this.carryPos[1] = t.y + lv.y * k + yoinkHoldHeight.value
+    this.carryPos[2] = t.z + lv.z * k + fz * ahead
+    this.carryVel[0] = lv.x; this.carryVel[1] = lv.y; this.carryVel[2] = lv.z
   }
 
   private carry(to: number, c: Carry, dt: number): void {
@@ -507,19 +519,25 @@ export class Yoink implements System {
       }
     }
     this.stats.carried++
-    const { p: target, v: tv } = this.carryPoint(holder, this.hooks.lagOf(c.holder))
+    this.carryPoint(holder, this.hooks.lagOf(c.holder))
+    const target = this.carryPos, tv = this.carryVel
     const lp = load.body.translation()
     const lv = load.body.linvel()
     // The carry point, brought to the load's image of the wrapping world.
     const size = this.hooks.wrapSize()
     if (size > 0) { target[0] = lp.x + wrapDelta(lp.x, target[0], size); target[2] = lp.z + wrapDelta(lp.z, target[2], size) }
-    const g = Math.abs(this.game.world.gravity.y)
-    const a = holdAccel([lp.x, lp.y, lp.z], [lv.x, lv.y, lv.z], target, tv, { omega: OMEGA, zeta: ZETA, maxAccel: yoinkGrip.value * EARTH_G, gravity: g })
-    const m = load.body.mass()
-    load.body.applyImpulse({ x: a[0] * m * dt, y: a[1] * m * dt, z: a[2] * m * dt }, true)
+    this.loadPos[0] = lp.x; this.loadPos[1] = lp.y; this.loadPos[2] = lp.z
+    this.loadVel[0] = lv.x; this.loadVel[1] = lv.y; this.loadVel[2] = lv.z
+    this.holdOpts.maxAccel = yoinkGrip.value * EARTH_G
+    this.holdOpts.gravity = Math.abs(this.game.world.gravity.y)
+    const a = holdAccel(this.loadPos, this.loadVel, target, tv, this.holdOpts)
+    const mdt = load.body.mass() * dt
+    this.impulseScratch.x = a[0] * mdt; this.impulseScratch.y = a[1] * mdt; this.impulseScratch.z = a[2] * mdt
+    load.body.applyImpulse(this.impulseScratch, true)
     const w = load.body.angvel()
     const k = Math.max(0, 1 - SPIN_DAMP * dt)
-    load.body.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true)
+    this.angvelScratch.x = w.x * k; this.angvelScratch.y = w.y * k; this.angvelScratch.z = w.z * k
+    load.body.setAngvel(this.angvelScratch, true)
   }
 
   private drawField(to: number, c: Carry): void {
