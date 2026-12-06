@@ -25,6 +25,9 @@ const GAP = 4, MARGIN = 8
 
 export type TipSide = 'top' | 'bottom' | 'left' | 'right'
 
+const round2 = (v: number): number => Math.round(v * 100) / 100
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
+
 /**
  * The plate's outline, w by h, with the tail on `side` (the edge facing the element) centred at
  * `at` along that edge (x for top and bottom, y for left and right), kept clear of the corners.
@@ -34,18 +37,19 @@ export function tipOutline(w: number, h: number, side: TipSide, at: number): str
   const r = Math.min(RADIUS, h / 2, w / 2), half = TAIL_WIDTH / 2, d = TAIL_DEPTH
   const x0 = .5, y0 = .5, x1 = w - .5, y1 = h - .5
   const along = side === 'top' || side === 'bottom' ? w : h
-  const t = Math.max(r + half, Math.min(along - r - half, at))
-  const n = (v: number) => Math.round(v * 100) / 100
-  const p: string[] = [`M${n(x0 + r)} ${y0}`]
-  if (side === 'top') p.push(`L${n(t - half)} ${y0}L${n(t)} ${n(y0 - d)}L${n(t + half)} ${y0}`)
-  p.push(`L${n(x1 - r)} ${y0}A${n(r)} ${n(r)} 0 0 1 ${x1} ${n(y0 + r)}`)
-  if (side === 'right') p.push(`L${x1} ${n(t - half)}L${n(x1 + d)} ${n(t)}L${x1} ${n(t + half)}`)
-  p.push(`L${x1} ${n(y1 - r)}A${n(r)} ${n(r)} 0 0 1 ${n(x1 - r)} ${y1}`)
-  if (side === 'bottom') p.push(`L${n(t + half)} ${y1}L${n(t)} ${n(y1 + d)}L${n(t - half)} ${y1}`)
-  p.push(`L${n(x0 + r)} ${y1}A${n(r)} ${n(r)} 0 0 1 ${x0} ${n(y1 - r)}`)
-  if (side === 'left') p.push(`L${x0} ${n(t + half)}L${n(x0 - d)} ${n(t)}L${x0} ${n(t - half)}`)
-  p.push(`L${x0} ${n(y0 + r)}A${n(r)} ${n(r)} 0 0 1 ${n(x0 + r)} ${y0}Z`)
-  return p.join('')
+  const t = clamp(at, r + half, along - r - half)
+  const rn = round2(r)
+  const x0r = round2(x0 + r), x1r = round2(x1 - r), y0r = round2(y0 + r), y1r = round2(y1 - r)
+  let out = `M${x0r} ${y0}`
+  if (side === 'top') out += `L${round2(t - half)} ${y0}L${round2(t)} ${round2(y0 - d)}L${round2(t + half)} ${y0}`
+  out += `L${x1r} ${y0}A${rn} ${rn} 0 0 1 ${x1} ${y0r}`
+  if (side === 'right') out += `L${x1} ${round2(t - half)}L${round2(x1 + d)} ${round2(t)}L${x1} ${round2(t + half)}`
+  out += `L${x1} ${y1r}A${rn} ${rn} 0 0 1 ${x1r} ${y1}`
+  if (side === 'bottom') out += `L${round2(t + half)} ${y1}L${round2(t)} ${round2(y1 + d)}L${round2(t - half)} ${y1}`
+  out += `L${x0r} ${y1}A${rn} ${rn} 0 0 1 ${x0} ${y1r}`
+  if (side === 'left') out += `L${x0} ${round2(t + half)}L${round2(x0 - d)} ${round2(t)}L${x0} ${round2(t - half)}`
+  out += `L${x0} ${y0r}A${rn} ${rn} 0 0 1 ${x0r} ${y0}Z`
+  return out
 }
 
 /**
@@ -56,14 +60,24 @@ export function tipOutline(w: number, h: number, side: TipSide, at: number): str
  */
 export function placeTip(box: { left: number; top: number; right: number; bottom: number }, w: number, h: number, view: { width: number; height: number }, prefer: 'below' | 'left' = 'below'): { x: number; y: number; side: TipSide; at: number } {
   const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2, off = GAP + TAIL_DEPTH
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  const alongX = () => clamp(cx - w / 2, MARGIN, view.width - w - MARGIN)
-  const alongY = () => clamp(cy - h / 2, MARGIN, view.height - h - MARGIN)
-  if (prefer === 'left' && box.left - off - w >= MARGIN) { const y = alongY(); return { x: box.left - off - w, y, side: 'right', at: cy - y } }
-  if (box.bottom + off + h <= view.height - MARGIN) { const x = alongX(); return { x, y: box.bottom + off, side: 'top', at: cx - x } }
-  if (box.top - off - h >= MARGIN) { const x = alongX(); return { x, y: box.top - off - h, side: 'bottom', at: cx - x } }
-  if (box.left - off - w >= MARGIN) { const y = alongY(); return { x: box.left - off - w, y, side: 'right', at: cy - y } }
-  const y = alongY(); return { x: Math.min(box.right + off, view.width - w - MARGIN), y, side: 'left', at: cy - y }
+  if (prefer === 'left' && box.left - off - w >= MARGIN) {
+    const y = clamp(cy - h / 2, MARGIN, view.height - h - MARGIN)
+    return { x: box.left - off - w, y, side: 'right', at: cy - y }
+  }
+  if (box.bottom + off + h <= view.height - MARGIN) {
+    const x = clamp(cx - w / 2, MARGIN, view.width - w - MARGIN)
+    return { x, y: box.bottom + off, side: 'top', at: cx - x }
+  }
+  if (box.top - off - h >= MARGIN) {
+    const x = clamp(cx - w / 2, MARGIN, view.width - w - MARGIN)
+    return { x, y: box.top - off - h, side: 'bottom', at: cx - x }
+  }
+  if (box.left - off - w >= MARGIN) {
+    const y = clamp(cy - h / 2, MARGIN, view.height - h - MARGIN)
+    return { x: box.left - off - w, y, side: 'right', at: cy - y }
+  }
+  const y = clamp(cy - h / 2, MARGIN, view.height - h - MARGIN)
+  return { x: Math.min(box.right + off, view.width - w - MARGIN), y, side: 'left', at: cy - y }
 }
 const FOCUS_DELAY_MS = 450
 
@@ -76,11 +90,13 @@ export function installTooltips(signal: AbortSignal): void {
   document.body.append(tip)
   signal.addEventListener('abort', () => tip.remove())
   let owner: HTMLElement | null = null, timer: ReturnType<typeof setTimeout> | undefined
+  const view = { width: 0, height: 0 }
 
   const place = (el: HTMLElement) => {
     words.textContent = el.dataset.tip ?? ''
     const box = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight
-    const at = placeTip(box, w, h, { width: innerWidth, height: innerHeight }, el.dataset.tipPlace === 'left' ? 'left' : 'below')
+    view.width = innerWidth; view.height = innerHeight
+    const at = placeTip(box, w, h, view, el.dataset.tipPlace === 'left' ? 'left' : 'below')
     outline.setAttribute('d', tipOutline(w, h, at.side, at.at))
     tip.dataset.side = at.side
     tip.style.translate = `${Math.round(at.x)}px ${Math.round(at.y)}px`
