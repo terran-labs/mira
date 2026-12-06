@@ -204,12 +204,14 @@ export class PuddleField {
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
     for (let j = j0; j <= j1; j++, tz += PUDDLE_CELL) {
       const tz2 = tz * tz
+      if (tz2 >= radiusSq) continue
+      const remSq = radiusSq - tz2
       const row = (j & mask) * PUDDLE_N
       let tx = txStart
       for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
-        const d2 = tx * tx + tz2
-        if (d2 >= radiusSq) continue
-        const t2 = d2 * invRadiusSq
+        const tx2 = tx * tx
+        if (tx2 >= remSq) continue
+        const t2 = (tx2 + tz2) * invRadiusSq
         const k = 1 - t2 * (3 - 2 * Math.sqrt(t2))
         const v = (scale255 * k * k + 0.5) | 0
         if (v <= 0) continue
@@ -301,14 +303,17 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
     const tip = this.tip
     const extra = Fn(() => {
       const out = vec3(0).toVar()
-      const w = tip.mul(blendU.w).toVar()
-      If(w.greaterThan(0.001), () => {
-        const nl = normalView.dot(lightDirection)
-        const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
-        const behind = lightDirection.dot(positionViewDirection).negate().clamp()
-        const through = behind.mul(behind).mul(behind)
-        out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
-          .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))
+      // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
+      If(blendU.w.greaterThan(0.001), () => {
+        const w = tip.mul(blendU.w).toVar()
+        If(w.greaterThan(0.001), () => {
+          const nl = normalView.dot(lightDirection)
+          const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
+          const behind = lightDirection.dot(positionViewDirection).negate().clamp()
+          const through = behind.mul(behind).mul(behind)
+          out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
+            .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))
+        })
       })
       return out
     })()

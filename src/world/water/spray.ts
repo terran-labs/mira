@@ -149,12 +149,11 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const q = uv().mul(2).sub(1)
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
-  // Carry per-instance billboard metrics, rotated UV, and affine ahead/invLen from vertex to fragment
-  // so every mist/wisp/droplet pixel skips cos/sin rotation, camera distance, and ahead/length divisions.
-  const vGeom = vec4(radius, cover, half, distance).toVarying('vSprayGeom')
-  const vCover = vGeom.y, vDist = vGeom.w
+  // Pack cover, distance, and rotated UV into one vec4 varying (dropping unused radius/half)
+  // and affine shape/ahead/invLen into a second vec4 varying.
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
-  const vRQ = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayRQ')
+  const vGeomRQ = vec4(cover, distance, q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayGeomRQ')
+  const vCover = vGeomRQ.x, vDist = vGeomRQ.y, vRQ = vGeomRQ.zw
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3)
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
   const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
@@ -230,22 +229,35 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const big = bigDrop.toVar()
         const spDx = q.x.add(.18), spDy = ahead.sub(.18)
         const spDistSq = spDx.mul(spDx).add(spDy.mul(spDy))
-        const hasDrop = lava ? rs.lessThan(1) : rs.lessThan(1).or(spDistSq.lessThan(0.2025)).or(big.greaterThan(0.001))
-        // Skip fractal noise and pow() on transparent outer corners of droplet quads.
+        const radial = float(2).toVar()
+        if (!lava) {
+          If(big.greaterThan(0.001), () => {
+            If(ahead.greaterThan(0), () => {
+              radial.assign(rs)
+            }).Else(() => {
+              radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+            })
+          })
+        }
+        const bigVis = lava ? float(0).greaterThan(1) : big.greaterThan(0.001).and(radial.lessThan(1.12))
+        const hasDrop = lava ? rs.lessThan(1) : rs.lessThan(1).or(spDistSq.lessThan(0.2025)).or(bigVis)
+        // Skip fractal noise and pow() on transparent outer corners of droplet and large splash quads.
         If(hasDrop, () => {
           const coarse = float(0.5).toVar()
           const fine = float(0.5).toVar()
+          const envelope = float(0).toVar()
           if (lava) {
             If(vLength.greaterThan(1.3), () => {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
           } else {
-            const needCoarse = big.greaterThan(0.001)
-            const needFine = needCoarse.or(vLength.greaterThan(1.3))
+            If(bigVis, () => {
+              coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+              envelope.assign(float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))))
+            })
+            // Only evaluate fine FBM when either the stretched bead is inside rs < 1 or the wisp envelope is non-zero.
+            const needFine = rs.lessThan(1).and(vLength.greaterThan(1.3)).or(envelope.greaterThan(0.001))
             If(needFine, () => {
-              If(needCoarse, () => {
-                coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
-              })
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
           }
@@ -273,13 +285,6 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const op = float(baseOp).toVar()
             const nearFactor = float(nearDrop).toVar()
             If(big.greaterThan(0.001), () => {
-              const radial = float(0).toVar()
-              If(ahead.greaterThan(0), () => {
-                radial.assign(rs)
-              }).Else(() => {
-                radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
-              })
-              const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))).toVar()
               const wispAlpha = float(0).toVar()
               const wispLit = vec3(0).toVar()
               If(envelope.greaterThan(0.001), () => {

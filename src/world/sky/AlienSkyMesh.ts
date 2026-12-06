@@ -25,7 +25,7 @@ import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
-  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
+  Fn, If, abs, acos, add, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
@@ -86,10 +86,7 @@ export interface SkyCloudInputs { coverage: N; density: N; scale: N; elevation: 
  * `shell` is the layer's place on the planet's shell of air, for a caller that has it already.
  */
 export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; fade: N } = cloudShellNode(direction)): { noise: N; threshold: N; mask: N; fade: N; opacity: N } {
-  const elevation = mix(1.0, 0.1, c.elevation)
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
-  const toward = select(atmoOn, shell.dir, direction) as N
-  const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
   const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
   const cloudNoise = float(0.0).toVar() as N
   const threshold = float(1.0).toVar() as N
@@ -98,15 +95,22 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   // Evaluate coarse 1-octave region first; skip 4-octave FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
   If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
+    const elevation = mix(1.0, 0.1, c.elevation)
+    const toward = select(atmoOn, shell.dir, direction) as N
+    const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
     const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0)
     If(cov.greaterThan(0.001), () => {
       const evolve = time.mul(c.speed).mul(300.0)
-      cloudNoise.assign(fbm(cloudUV.mul(1000.0), evolve).mul(0.7).add(0.5).clamp(0.0, 1.0))
-      threshold.assign(sub(1.0, cov))
-      mask.assign(smoothstep(threshold, threshold.add(0.3), cloudNoise).mul(fade))
-      const depth = max(0.0, cloudNoise.sub(threshold))
-      opacity.assign(sub(1.0, exp(depth.mul(c.density).mul(-12.0))).mul(fade))
+      const n = fbm(cloudUV.mul(1000.0), evolve).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
+      const th = sub(1.0, cov).toVar() as N
+      cloudNoise.assign(n)
+      threshold.assign(th)
+      // Skip smoothstep and Beer-Lambert exp on clear sky pixels where cloudNoise <= threshold.
+      If(n.greaterThan(th), () => {
+        mask.assign(smoothstep(th, th.add(0.3), n).mul(fade))
+        opacity.assign(sub(1.0, exp(n.sub(th).mul(c.density).mul(-12.0))).mul(fade))
+      })
     })
   })
   return { noise: cloudNoise, threshold, mask, fade, opacity }
@@ -365,101 +369,143 @@ export class AlienSkyMesh extends Mesh {
       return position
     })()
 
-    // Hoist uniform-only comet and meteor trajectory kinematics from ~1M sky fragments to the
-    // 24 skybox vertices (all inputs depend solely on time, sunDir, and uniform frequencies).
-    const cometFreqV = clamp(this.cometFrequency as N, 0.0, 1.0)
-    const cometStrV = this.cometStrength as N
-    const starsV = this.starBrightness as N
-    const meteorStrV = this.meteorStrength as N
-    const buildCometVertex = (part: 'head' | 'tail') => Fn(() => {
-      const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
-      If(starsV.greaterThan(0.0).and(cometFreqV.greaterThan(0.0)).and(cometStrV.greaterThan(0.0)), () => {
-        const cCycle = time.mul(1 / COMET_CYCLE_SECONDS)
-        const cSlot = floor(cCycle)
-        const cU = fract(cCycle)
-        const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
-        const cForce = smoothstep(0.96, 1.0, cometFreqV)
-        const cTrigger = max(float(1.0).sub(smoothstep(cometFreqV.sub(0.01), cometFreqV.add(0.01), cHash)), cForce)
-          .mul(smoothstep(0.0, 0.015, cometFreqV))
-        const cSlotEnv = smoothstep(0.0, 0.14, cU).mul(float(1.0).sub(smoothstep(0.84, 1.0, cU)))
-        const cGate = cTrigger.mul(max(cSlotEnv, cForce))
-        If(cGate.greaterThan(0.001), () => {
-          const cH = hash3(vec3(cSlot.add(31.0), float(5.3), float(17.9)))
-          const cProgress = mix(cU, fract(cU.add(0.35)), cForce)
-          const cAz = cH.y.mul(6.2831853)
-          const cEl = mix(0.28, 0.72, cH.z)
-          const baseDir = normalize(vec3(cos(cAz), cEl, sin(cAz)))
-          const cSide = normalize(cross(vec3(0.0, 1.0, 0.0), baseDir))
-          const cUp = normalize(cross(baseDir, cSide))
-          const driftAng = mix(-0.7, 0.7, fract(cH.y.mul(7.13).add(cH.z)))
-          const driftTan = normalize(cSide.mul(cos(driftAng)).add(cUp.mul(sin(driftAng))))
-          const headDir = normalize(baseDir.add(driftTan.mul(cProgress.sub(0.5).mul(0.22))))
-          if (part === 'head') {
-            out.assign(vec4(headDir, cGate))
-          } else {
-            const antiSun = normalize(sunDir.negate().mul(0.75).sub(driftTan.mul(0.25)).add(vec3(0.0013, 0.0021, 0.0017)))
-            const tailAxis = normalize(antiSun.sub(headDir.mul(dot(antiSun, headDir))).add(vec3(0.0007, 0.0011, 0.0009)))
-            const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
-            out.assign(vec4(tailAxis, tailLen))
-          }
-        })
-      })
-      return out
-    })()
-    const vCometHead = buildCometVertex('head').toVarying('vCometHead') as N
-    const vCometTail = buildCometVertex('tail').toVarying('vCometTail') as N
-
-    const buildMeteorVertex = (lane: number, part: 'head' | 'tan' | 'pack') => Fn(() => {
-      const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
-      If(meteorStrV.greaterThan(0.0), () => {
-        const period = float(lane === 0 ? 7.2 : 10.3)
-        const cycle = time.add(float(lane * 3.15)).div(period)
-        const slot = floor(cycle)
-        const frac = fract(cycle)
-        const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
-        const chance = smoothstep(0.81, 0.91, hB.x)
-        If(chance.greaterThan(0.001), () => {
-          const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
-          const startDelay = mix(0.0, 0.24, hC.z)
-          const span = mix(0.18, 0.44, hB.y)
-          const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
-          const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
-          const active = env.mul(chance)
-          If(active.greaterThan(0.001), () => {
-            if (part === 'pack') {
-              const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
-              const invSizeSq = float(1.0).div(sizeScale.mul(sizeScale))
-              out.assign(vec4(invSizeSq, mix(0.28, 0.65, hC.x).mul(active), mix(0.12, 0.36, hC.y).mul(active), hB.z))
-            } else {
-              const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
-              const sy = mix(0.28, 0.86, hA.x)
-              const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
-              const phi = hA.y.mul(6.283185)
-              const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
-              const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
-              const downTan = normalize(cross(startDir, rightXZ))
-              const tilt = hA.z.sub(0.5).mul(2.2)
-              const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
-              if (part === 'head') {
-                const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
-                const arcDist = mix(0.14, 0.42, hB.z)
-                const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
-                out.assign(vec4(headDir, active))
-              } else {
-                const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
-                const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
-                out.assign(vec4(tanDir, tailLen))
-              }
-            }
-          })
-        })
-      })
-      return out
-    })()
-    const vMeteors = [0, 1].map((lane) => ({
-      head: buildMeteorVertex(lane, 'head').toVarying(`vMeteorHead${lane}`) as N,
-      tan: buildMeteorVertex(lane, 'tan').toVarying(`vMeteorTan${lane}`) as N,
-      pack: buildMeteorVertex(lane, 'pack').toVarying(`vMeteorPack${lane}`) as N,
+    // Compute frame-uniform comet and meteor kinematics once per render on CPU instead of
+    // interpolating 8 vec4 varyings (32 floats/px) across every skybox pixel. Also makes
+    // comet/meteor fragment guards uniform so inactive frames warp-skip them completely.
+    const smoothstepCpu = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
+      return t * t * (3 - 2 * t)
+    }
+    const fractCpu = (x: number): number => x - Math.floor(x)
+    const hash3Cpu = (x: number, y: number, z: number): [number, number, number] => {
+      let px = fractCpu(x * 0.1031), py = fractCpu(y * 0.103), pz = fractCpu(z * 0.0973)
+      const d = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33)
+      px += d; py += d; pz += d
+      return [fractCpu((px + py) * pz), fractCpu((px + px) * py), fractCpu((py + px) * px)]
+    }
+    const uCometHead = new Vector4(0, 1, 0, 0)
+    const uCometTail = new Vector4(0, 1, 0, 0)
+    const uMeteors = [
+      { head: new Vector4(0, 1, 0, 0), tan: new Vector4(0, 1, 0, 0), pack: new Vector4(0, 1, 0, 0) },
+      { head: new Vector4(0, 1, 0, 0), tan: new Vector4(0, 1, 0, 0), pack: new Vector4(0, 1, 0, 0) },
+    ]
+    let lastKinematicsTime = -1
+    const updateKinematics = (now: number) => {
+      if (now === lastKinematicsTime) return
+      lastKinematicsTime = now
+      // Comet kinematics
+      const starsNow = this.starBrightness.value
+      const cFreq = Math.max(0, Math.min(1, cometFrequency.value))
+      const cStr = cometStrength.value
+      uCometHead.set(0, 1, 0, 0)
+      uCometTail.set(0, 1, 0, 0)
+      if (starsNow > 0 && cFreq > 0 && cStr > 0) {
+        const cCycle = now / COMET_CYCLE_SECONDS
+        const cSlot = Math.floor(cCycle)
+        const cU = cCycle - cSlot
+        const cHash = fractCpu(Math.sin(cSlot * 137.3 + 2.41) * 43758.5453)
+        const cForce = smoothstepCpu(0.96, 1.0, cFreq)
+        const cTrigger = Math.max(1.0 - smoothstepCpu(cFreq - 0.01, cFreq + 0.01, cHash), cForce)
+          * smoothstepCpu(0.0, 0.015, cFreq)
+        const cSlotEnv = smoothstepCpu(0.0, 0.14, cU) * (1.0 - smoothstepCpu(0.84, 1.0, cU))
+        const cGate = cTrigger * Math.max(cSlotEnv, cForce)
+        if (cGate > 0.001) {
+          const [, cHy, cHz] = hash3Cpu(cSlot + 31.0, 5.3, 17.9)
+          const cProgress = cU + (fractCpu(cU + 0.35) - cU) * cForce
+          const cAz = cHy * 6.2831853
+          const cEl = 0.28 + (0.72 - 0.28) * cHz
+          let bx = Math.cos(cAz), by = cEl, bz = Math.sin(cAz)
+          let inv = 1 / Math.hypot(bx, by, bz)
+          bx *= inv; by *= inv; bz *= inv
+          // cross((0,1,0), baseDir) = (bz, 0, -bx)
+          let sx = bz, sy = 0, sz = -bx
+          inv = 1 / (Math.hypot(sx, sy, sz) || 1)
+          sx *= inv; sy *= inv; sz *= inv
+          // cross(baseDir, cSide)
+          let ux = by * sz - bz * sy, uy = bz * sx - bx * sz, uz = bx * sy - by * sx
+          inv = 1 / (Math.hypot(ux, uy, uz) || 1)
+          ux *= inv; uy *= inv; uz *= inv
+          const driftAng = -0.7 + 1.4 * fractCpu(cHy * 7.13 + cHz)
+          const ca = Math.cos(driftAng), sa = Math.sin(driftAng)
+          let dtx = sx * ca + ux * sa, dty = sy * ca + uy * sa, dtz = sz * ca + uz * sa
+          inv = 1 / (Math.hypot(dtx, dty, dtz) || 1)
+          dtx *= inv; dty *= inv; dtz *= inv
+          const step = (cProgress - 0.5) * 0.22
+          let hx = bx + dtx * step, hy = by + dty * step, hz = bz + dtz * step
+          inv = 1 / (Math.hypot(hx, hy, hz) || 1)
+          hx *= inv; hy *= inv; hz *= inv
+          uCometHead.set(hx, hy, hz, cGate)
+          const sd = this.sunDirection.value
+          let ax = -sd.x * 0.75 - dtx * 0.25 + 0.0013
+          let ay = -sd.y * 0.75 - dty * 0.25 + 0.0021
+          let az = -sd.z * 0.75 - dtz * 0.25 + 0.0017
+          inv = 1 / (Math.hypot(ax, ay, az) || 1)
+          ax *= inv; ay *= inv; az *= inv
+          const dAH = ax * hx + ay * hy + az * hz
+          let tx = ax - hx * dAH + 0.0007, ty = ay - hy * dAH + 0.0011, tz = az - hz * dAH + 0.0009
+          inv = 1 / (Math.hypot(tx, ty, tz) || 1)
+          tx *= inv; ty *= inv; tz *= inv
+          const tailLen = 0.14 + (0.24 - 0.14) * fractCpu(cHz * 5.7)
+          uCometTail.set(tx, ty, tz, tailLen)
+        }
+      }
+      // Shooting-star kinematics (2 lanes)
+      const mStr = this.meteorStrength.value
+      for (let lane = 0; lane < 2; lane++) {
+        const m = uMeteors[lane]
+        m.head.set(0, 1, 0, 0)
+        m.tan.set(0, 1, 0, 0)
+        m.pack.set(0, 1, 0, 0)
+        if (!(mStr > 0)) continue
+        const period = lane === 0 ? 7.2 : 10.3
+        const cycle = (now + lane * 3.15) / period
+        const slot = Math.floor(cycle)
+        const frac = cycle - slot
+        const [hBx, hBy, hBz] = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
+        const chance = smoothstepCpu(0.81, 0.91, hBx)
+        if (!(chance > 0.001)) continue
+        const [hCx, hCy, hCz] = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
+        const startDelay = 0.24 * hCz
+        const span = 0.18 + (0.44 - 0.18) * hBy
+        const rawU = Math.max(0, Math.min(1, (frac - startDelay) / span))
+        const env = smoothstepCpu(0.0, 0.45, rawU) * (1.0 - smoothstepCpu(0.55, 1.0, rawU))
+        const active = env * chance
+        if (!(active > 0.001)) continue
+        const sizeScale = 0.52 + (0.86 - 0.52) * (hCx * hCx)
+        const invSizeSq = 1.0 / (sizeScale * sizeScale)
+        m.pack.set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
+        const [hAx, hAy, hAz] = hash3Cpu(slot, lane * 13.7 + 1.1, 7.3)
+        const sy = 0.28 + (0.86 - 0.28) * hAx
+        const rXZ = Math.sqrt(Math.max(0.2, 1.0 - sy * sy))
+        const phi = hAy * 6.283185
+        const stx = Math.cos(phi) * rXZ, sty = sy, stz = Math.sin(phi) * rXZ
+        let rx = -stz, rz = stx
+        let inv = 1 / (Math.hypot(rx, rz) || 1)
+        rx *= inv; rz *= inv
+        // cross(startDir, (rx, 0, rz))
+        let dx = sty * rz, dy = stz * rx - stx * rz, dz = -sty * rx
+        inv = 1 / (Math.hypot(dx, dy, dz) || 1)
+        dx *= inv; dy *= inv; dz *= inv
+        const tilt = (hAz - 0.5) * 2.2
+        const st = Math.sin(tilt), ct = Math.cos(tilt) * 0.55 + 0.45
+        let tnx = rx * st + dx * ct, tny = dy * ct, tnz = rz * st + dz * ct
+        inv = 1 / (Math.hypot(tnx, tny, tnz) || 1)
+        tnx *= inv; tny *= inv; tnz *= inv
+        const u = rawU + (smoothstepCpu(0.0, 1.0, rawU) - rawU) * 0.35
+        const arcDist = 0.14 + (0.42 - 0.14) * hBz
+        let hx = stx + tnx * u * arcDist, hy = sty + tny * u * arcDist, hz = stz + tnz * u * arcDist
+        inv = 1 / (Math.hypot(hx, hy, hz) || 1)
+        hx *= inv; hy *= inv; hz *= inv
+        m.head.set(hx, hy, hz, active)
+        m.tan.set(tnx, tny, tnz, (0.03 + (0.085 - 0.03) * hCy) * sizeScale)
+      }
+    }
+    const vCometHead = uniform(uCometHead).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometHead }) as N
+    const vCometTail = uniform(uCometTail).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometTail }) as N
+    const vMeteors = uMeteors.map((m) => ({
+      head: uniform(m.head).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.head }) as N,
+      tan: uniform(m.tan).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.tan }) as N,
+      pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
     const colorNode = Fn(() => {
@@ -470,9 +516,8 @@ export class AlienSkyMesh extends Mesh {
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       const medium = (mediumHere(this.underwaterMix) as N).toVar()
       const skyNeed = medium.lessThan(0.999).or(direction.y.greaterThan(0.45))
-      const cosTheta = dot(direction, sunDir).toVar() as N
-      const c = cosTheta.mul(0.5).add(0.5)
-      const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
+      const cosTheta = float(0.0).toVar() as N
+      const grade = float(0.0).toVar() as N
       const graded = vec3(0.0).toVar() as N
       const Fex = vec3(1.0).toVar() as N
 
@@ -482,8 +527,13 @@ export class AlienSkyMesh extends Mesh {
       const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
       const raysStrength = (this.rays.strength as N).mul(this.raysOn)
-      const cheapRayLight = vec3(0.0).toVar() as N
+      const sundiscColor = vec3(0.0).toVar() as N
+      const night = vec3(0.0).toVar() as N
+      const texColor = vec3(0.0).toVar() as N
       If(skyNeed, () => {
+        cosTheta.assign(dot(direction, sunDir))
+        grade.assign(float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y)))
+        const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
           const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
           atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
@@ -510,59 +560,68 @@ export class AlienSkyMesh extends Mesh {
             cheapRayLight.assign(rayLight(scatter, this.rays.share, this.rays.fill))
           })
         })
-      })
-      const L0 = vec3(0.1).mul(Fex)
 
-      const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc)
-      const sundiscColor = min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open)
-
-      // Moonlit night: brighter toward the horizon, matching skyMath.skyRadiance.
-      const nightShape = float(0.6).add(float(0.4).mul(sub(1.0, clamp(skyY, 0.0, 1.0))))
-      const twiColor = this.twilightColor as N
-      const twilightTerm = Fn(() => {
-        const out = vec3(0.0).toVar()
-        If(skyNeed.and(twiColor.r.add(twiColor.g).add(twiColor.b).greaterThan(0.0001)), () => {
-          out.assign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
+        // Guard sun-disc radiance math to the tiny solar cone (<0.01% of sky pixels).
+        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
+        If(sundisc.greaterThan(0.0), () => {
+          sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open))
         })
-        return out
-      })()
-      const night = (this.nightColor as N).mul(nightShape).add(twilightTerm).mul(air)
 
-      const texColor = graded.add(sundiscColor).add(night).toVar() as N
-      // The planet itself, behind the terrain: what the sky's reflection and any gap see.
-      If(skyNeed.and(atmoOn).and(open.lessThan(0.5)), () => {
-        const radius = atmoU.shape.x as N
-        const altitude = atmoU.shape.z as N
-        const centerDistance = radius.add(altitude)
-        const impact = centerDistance.mul(length(direction.xz))
-        const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
-        const hit = direction.y.negate().mul(centerDistance).sub(chord)
-        const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius) as N
-        // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
-        const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
-        const tile = this.orbitTile as N
-        const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
-        const uv = tile.xy.add(offset).mul(float(1.0).div(max(1, tile.z))).add(0.5)
-        const surface = orbitTexture.sample(uv).level(float(0)).rgb
-        const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
-        const blend = smoothstep(0.1, 1, altitude.div(atmoU.shape.y))
-        texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
-      })
-
-      // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
-      // nothing dims the gaps round a sun hidden behind a ridge, so a dark streak takes at most
-      // RAY_DARK of the light it carries: gaps read as shade between rays, never as a hole.
-      If(skyNeed.and(raysStrength.greaterThan(0.0)).and(skyY.greaterThan(-0.02)), () => {
-        const swing = burstSwing(direction, this.rays.burst, 2).mul(raysStrength).max(-RAY_DARK)
-        const moved = vec3(0.0).toVar() as N
-        If(atmoOn, () => {
-          // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
-          const near = max(cosTheta, 0.0).mul(max(cosTheta, 0.0))
-          moved.assign(graded.mul((this.rays.share as N).mul(min(near.mul(near).add(this.rays.fill), 1.0))))
-        }).Else(() => {
-          moved.assign(cheapRayLight)
+        // Moonlit night + twilight: skip completely during bright daylight when both uniforms are zero.
+        const nColor = this.nightColor as N
+        const twiColor = this.twilightColor as N
+        const hasNight = nColor.r.add(nColor.g).add(nColor.b).greaterThan(0.0001)
+        const hasTwi = twiColor.r.add(twiColor.g).add(twiColor.b).greaterThan(0.0001)
+        If(hasNight.or(hasTwi), () => {
+          const nightBase = vec3(0.0).toVar() as N
+          If(hasNight, () => {
+            const nightShape = float(0.6).add(float(0.4).mul(sub(1.0, clamp(skyY, 0.0, 1.0))))
+            nightBase.assign(nColor.mul(nightShape))
+          })
+          If(hasTwi, () => {
+            const c = cosTheta.mul(0.5).add(0.5)
+            nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
+          })
+          night.assign(nightBase.mul(air))
         })
-        texColor.addAssign(moved.mul(swing))
+
+        texColor.assign(graded.add(sundiscColor).add(night))
+
+        // The planet itself, behind the terrain: what the sky's reflection and any gap see.
+        If(atmoOn.and(open.lessThan(0.5)), () => {
+          const radius = atmoU.shape.x as N
+          const altitude = atmoU.shape.z as N
+          const centerDistance = radius.add(altitude)
+          const impact = centerDistance.mul(length(direction.xz))
+          const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
+          const hit = direction.y.negate().mul(centerDistance).sub(chord)
+          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius) as N
+          // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
+          const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
+          const tile = this.orbitTile as N
+          const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
+          const uv = tile.xy.add(offset).mul(float(1.0).div(max(1, tile.z))).add(0.5)
+          const surface = orbitTexture.sample(uv).level(float(0)).rgb
+          const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
+          const blend = smoothstep(0.1, 1, altitude.div(atmoU.shape.y))
+          texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+        })
+
+        // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
+        // nothing dims the gaps round a sun hidden behind a ridge, so a dark streak takes at most
+        // RAY_DARK of the light it carries: gaps read as shade between rays, never as a hole.
+        If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
+          const swing = burstSwing(direction, this.rays.burst, 2).mul(raysStrength).max(-RAY_DARK)
+          const moved = vec3(0.0).toVar() as N
+          If(atmoOn, () => {
+            // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
+            const near = max(cosTheta, 0.0).mul(max(cosTheta, 0.0))
+            moved.assign(graded.mul((this.rays.share as N).mul(min(near.mul(near).add(this.rays.fill), 1.0))))
+          }).Else(() => {
+            moved.assign(cheapRayLight)
+          })
+          texColor.addAssign(moved.mul(swing))
+        })
       })
 
       // Stars: one candidate per cell of a 3D grid over the view direction. Sinless hash so
@@ -646,171 +705,175 @@ export class AlienSkyMesh extends Mesh {
         }
       })
 
-      // Procedural polar aurora curtains folded by drifting simplex noise (0 extra draw calls).
-      // Gated by weather.auroraFrequency so auroras stay a rare night-sky treat by default.
-      const auroraStr = this.auroraStrength as N
-      const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
-      const auroraStyle = this.aurora.style as N
-      // In the ionosphere's shell (sky.ionosphereAurora): light a ray gathers through a shell round
-      // the planet, in place of both dome treatments below. The stretch in front of the shell's
-      // hollow is added after the clouds and the haze, which lie under it.
-      const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
-      const dome = ionoOn.not()
-      const auroraFront = vec3(0.0).toVar() as N
-      If(skyNeed.and(ionoOn).and((this.iono.shell.w as N).greaterThan(0.001)), () => {
-        const auroraBack = vec3(0.0).toVar() as N
-        ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
-        texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
-      })
-      If(skyNeed.and(dome).and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
-        texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
-      })
-      If(skyNeed.and(dome).and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
-        const aGate = this.aurora.gate as N
-        If(aGate.greaterThan(0.001), () => {
-          const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
-          const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
-          const t1 = curtainTime.mul(0.032)
-          const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
-          const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
-          const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
-          const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
-          const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5)
-          const r1_2 = r1.mul(r1)
-          const ridge1 = r1_2.mul(r1_2).mul(r1.sqrt())
-          const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5)
-          const r2_2 = r2.mul(r2)
-          const ridge2 = r2_2.mul(r2_2).mul(r2)
-          const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
-          const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
-          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
-          const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
-          const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
-          const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
-          texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+      // Collapse aurora, comet, meteors, clouds, and horizon haze behind one outer skyNeed guard
+      // (none use implicit derivatives) so underwater pixels outside Snell's window skip all of them at once.
+      If(skyNeed, () => {
+        // Procedural polar aurora curtains folded by drifting simplex noise (0 extra draw calls).
+        // Gated by weather.auroraFrequency so auroras stay a rare night-sky treat by default.
+        const auroraStr = this.auroraStrength as N
+        const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
+        const auroraStyle = this.aurora.style as N
+        // In the ionosphere's shell (sky.ionosphereAurora): light a ray gathers through a shell round
+        // the planet, in place of both dome treatments below. The stretch in front of the shell's
+        // hollow is added after the clouds and the haze, which lie under it.
+        const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
+        const dome = ionoOn.not()
+        const auroraFront = vec3(0.0).toVar() as N
+        If(ionoOn.and((this.iono.shell.w as N).greaterThan(0.001)), () => {
+          const auroraBack = vec3(0.0).toVar() as N
+          ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
+          texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
         })
-      })
-
-      // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics hoisted to vertex varyings.
-      const cometStr = this.cometStrength as N
-      If(skyNeed.and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(vCometHead.w.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
-        const rel = direction.sub(vCometHead.xyz)
-        const relSq = dot(rel, rel).toVar()
-        // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
-        If(relSq.lessThan(0.08), () => {
-          const along = dot(rel, vCometTail.xyz)
-          const perpSq = max(relSq.sub(along.mul(along)), 0.0)
-          const tailLen = vCometTail.w
-          const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
-          const coma = exp(relSq.mul(-24000.0)).mul(0.55)
-          const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
-          const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
-          const tailMask = smoothstep(-0.002, 0.006, along)
-            .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
-            .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
-          const comaTint = vec3(0.95, 0.97, 1.0)
-          const ionTint = vec3(0.62, 0.86, 1.0)
-          const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
-          texColor.addAssign(cometGlow.mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
+        If(dome.and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+          texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
         })
-      })
-
-      // Periodic deterministic shooting stars; kinematics hoisted to vertex varyings (24 skybox vertices vs ~1M px).
-      const meteorStr = this.meteorStrength as N
-      If(skyNeed.and(meteorStr.greaterThan(0.0)).and(skyY.greaterThan(0.05)), () => {
-        for (const m of vMeteors) {
-          If(m.head.w.greaterThan(0.001), () => {
-            const rel = direction.sub(m.head.xyz)
-            const relSq = dot(rel, rel).toVar()
-            // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
-            If(relSq.lessThan(0.012), () => {
-              const along = dot(rel, m.tan.xyz)
-              const perpSq = max(0.0, relSq.sub(along.mul(along)))
-              const invSizeSq = m.pack.x
-              const tailLen = m.tan.w
-              const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
-              const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
-              const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
-              const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
-              const streakLum = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).mul(smoothstep(0.05, 0.12, direction.y))
-              const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
-              texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
-            })
-          })
-        }
-      })
-
-      const coverage = this.cloudCoverage as N
-      const elevationU = this.cloudElevation as N
-      // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
-      If(skyNeed.and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
-        // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
-        const shell = cloudShellNode(direction)
-        If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
-          const field = skyCloudField(direction, { coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU, speed: this.cloudSpeed, offset: this.cloudOffset }, shell)
-          const alpha = field.opacity
-          // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
-          If(alpha.greaterThan(0.001), () => {
-            const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
-
-            // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
-            const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
-            // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
-            const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04) as N
-            const sunColor = rawSun.toVar() as N
-            // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
-            If(grade.greaterThan(0.001), () => {
-              const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
-              const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
-              const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
-              sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)))
-            })
-            const skyAmbient = graded.add(night)
-
-            const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
-            const beer = exp(depth.mul(-4.0)).toVar() as N
-            const powder = sub(1.0, beer.mul(beer))
-            const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
-            const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-            const invSqrtSd = inverseSqrt(sd)
-            const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
-            const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
-
-            const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
-            const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
-            const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
-            const cloudColor = dayCloud.toVar() as N
-            // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
-            If(nightWeight.greaterThan(0.001), () => {
-              const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
-              const moonCos = dot(direction, moonDir)
-              const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-              const invSqrtMd = inverseSqrt(md)
-              const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
-              const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
-              const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
-              cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
-            })
-
-            texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
-            // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
-            texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
+        If(dome.and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+          const aGate = this.aurora.gate as N
+          If(aGate.greaterThan(0.001), () => {
+            const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
+            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+            const t1 = curtainTime.mul(0.032)
+            const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
+            const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
+            const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
+            const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
+            const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5)
+            const r1_2 = r1.mul(r1)
+            const ridge1 = r1_2.mul(r1_2).mul(r1.sqrt())
+            const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5)
+            const r2_2 = r2.mul(r2)
+            const ridge2 = r2_2.mul(r2_2).mul(r2)
+            const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
+            const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+            const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
+            const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
+            const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+            const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
+            texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
           })
         })
-      })
 
-      // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
-      const haze = this.haze as Record<string, N>
-      If(skyNeed.and(haze.strength.greaterThan(0.0)).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
-        const tau = skyHazeDepth(direction, haze as never)
-        const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
-        // Faded out before the test's edge, so no line is drawn across the sky there.
-        const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-        texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
-      })
+        // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
+        const cometStr = this.cometStrength as N
+        If(vCometHead.w.greaterThan(0.001).and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
+          const rel = direction.sub(vCometHead.xyz)
+          const relSq = dot(rel, rel).toVar()
+          // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
+          If(relSq.lessThan(0.08), () => {
+            const along = dot(rel, vCometTail.xyz)
+            const perpSq = max(relSq.sub(along.mul(along)), 0.0)
+            const tailLen = vCometTail.w
+            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
+            const coma = exp(relSq.mul(-24000.0)).mul(0.55)
+            const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
+            const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
+            const tailMask = smoothstep(-0.002, 0.006, along)
+              .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
+              .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
+            const comaTint = vec3(0.95, 0.97, 1.0)
+            const ionTint = vec3(0.62, 0.86, 1.0)
+            const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
+            texColor.addAssign(cometGlow.mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
+          })
+        })
 
-      // The ionosphere's near stretch: above the clouds and the haze band, so over them.
-      texColor.addAssign(auroraFront)
+        // Periodic deterministic shooting stars; kinematics uniform per frame.
+        const meteorStr = this.meteorStrength as N
+        If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
+          for (const m of vMeteors) {
+            If(m.head.w.greaterThan(0.001), () => {
+              const rel = direction.sub(m.head.xyz)
+              const relSq = dot(rel, rel).toVar()
+              // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
+              If(relSq.lessThan(0.012), () => {
+                const along = dot(rel, m.tan.xyz)
+                const perpSq = max(0.0, relSq.sub(along.mul(along)))
+                const invSizeSq = m.pack.x
+                const tailLen = m.tan.w
+                const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+                const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+                const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
+                const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
+                const streakLum = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).mul(smoothstep(0.05, 0.12, direction.y))
+                const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
+                texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+              })
+            })
+          }
+        })
+
+        const coverage = this.cloudCoverage as N
+        const elevationU = this.cloudElevation as N
+        // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
+        If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+          // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
+          const shell = cloudShellNode(direction)
+          If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
+            const field = skyCloudField(direction, { coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU, speed: this.cloudSpeed, offset: this.cloudOffset }, shell)
+            const alpha = field.opacity
+            // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
+            If(alpha.greaterThan(0.001), () => {
+              const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
+
+              // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
+              const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
+              // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
+              const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04) as N
+              const sunColor = rawSun.toVar() as N
+              // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
+              If(grade.greaterThan(0.001), () => {
+                const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
+                const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
+                const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
+                sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)))
+              })
+              const skyAmbient = graded.add(night)
+
+              const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
+              const beer = exp(depth.mul(-4.0)).toVar() as N
+              const powder = sub(1.0, beer.mul(beer))
+              const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
+              const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
+              const invSqrtSd = inverseSqrt(sd)
+              const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
+              const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
+
+              const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
+              const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
+              const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
+              const cloudColor = dayCloud.toVar() as N
+              // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
+              If(nightWeight.greaterThan(0.001), () => {
+                const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
+                const moonCos = dot(direction, moonDir)
+                const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
+                const invSqrtMd = inverseSqrt(md)
+                const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
+                const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
+                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
+                cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
+              })
+
+              texColor.subAssign(Fex.mul(0.004).add(sundiscColor).mul(alpha))
+              // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
+              texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
+            })
+          })
+        })
+
+        // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
+        const haze = this.haze as Record<string, N>
+        If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
+          const tau = skyHazeDepth(direction, haze as never)
+          const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
+          // Faded out before the test's edge, so no line is drawn across the sky there.
+          const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+          texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
+        })
+
+        // The ionosphere's near stretch: above the clouds and the haze band, so over them.
+        texColor.addAssign(auroraFront)
+      })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
