@@ -99,6 +99,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
 | `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 1 | 0.5 |
+| `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |

@@ -18,6 +18,14 @@ export const clipmapSpacing = defineParam<number>({
   id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
   default: 2, min: 0.5, max: 4, step: 0.5,
 })
+export const microDisplacement = defineParam<number>({
+  id: 'terrain.microDisplacement', label: 'Close terrain relief', group: 'Terrain', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const microDisplacementScale = defineParam<number>({
+  id: 'terrain.microDisplacementScale', label: 'Close terrain relief strength', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 export const rigidCurve = defineParam<number>({
   id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',
