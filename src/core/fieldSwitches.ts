@@ -108,6 +108,13 @@ export const linkOf = (f: Pick<FieldSwitch, 'key' | 'name' | 'value'>, s: FlashS
 
 /** Every address name a switch uses, once each. */
 export const SWITCH_NAMES: readonly string[] = [...new Set(FIELD_SWITCHES.map(f => f.name))]
+const SWITCH_OWNERS_BY_NAME = new Map<string, FieldSwitch[]>()
+for (let i = 0; i < FIELD_SWITCHES.length; i++) {
+  const f = FIELD_SWITCHES[i]
+  let list = SWITCH_OWNERS_BY_NAME.get(f.name)
+  if (!list) SWITCH_OWNERS_BY_NAME.set(f.name, list = [])
+  list.push(f)
+}
 
 /** What a live switch needs the game to do now; set by main.ts. */
 export interface FieldSwitchHooks {
@@ -146,7 +153,11 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
 const startedWith = Object.fromEntries(FIELD_SWITCHES.map(f => [f.key, isOn(f.key)])) as Record<SwitchKey, boolean>
 /** A reload-only switch whose box differs from what this page was started with. */
 export function pendingReload(): boolean {
-  return FIELD_SWITCHES.some(f => f.row && !f.live && isOn(f.key) !== startedWith[f.key])
+  for (let i = 0; i < FIELD_SWITCHES.length; i++) {
+    const f = FIELD_SWITCHES[i]
+    if (f.row && !f.live && isOn(f.key) !== startedWith[f.key]) return true
+  }
+  return false
 }
 
 const listeners = new Set<() => void>()
@@ -191,7 +202,9 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
   Object.assign(pinsNow, pinnedParams(s))
   regateSunShadows(s)
   const after = heldValues()
-  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(id => before[id] !== after[id])
+  const changed: string[] = []
+  for (const id in before) if (before[id] !== after[id]) changed.push(id)
+  for (const id in after) if (!(id in before) && before[id] !== after[id]) changed.push(id)
   if (changed.length) hooks.refreshPins?.(changed)
   writeAddress()
   for (const fn of listeners) fn()
@@ -203,18 +216,22 @@ export function linkWithSwitches(href: string = location.href): string {
   const q = url.searchParams
   // Only what the list owns: ?post=1 and ?post=0 (the post effects setting) share a name with
   // ?post=base and ?post=off and are left alone. A switch on any value (webgl, gpuTrace, gfx) owns them all.
-  for (const name of SWITCH_NAMES) {
+  for (let i = 0; i < SWITCH_NAMES.length; i++) {
+    const name = SWITCH_NAMES[i]
     const value = q.get(name)
     if (value === null) continue
-    const owners = FIELD_SWITCHES.filter(f => f.name === name)
-    if (owners.some(f => f.value === value || f.values === 'present, any value' || f.key === 'gfx')) q.delete(name)
+    const owners = SWITCH_OWNERS_BY_NAME.get(name)!
+    for (let j = 0; j < owners.length; j++) {
+      const f = owners[j]
+      if (f.value === value || f.values === 'present, any value' || f.key === 'gfx') { q.delete(name); break }
+    }
   }
-  for (const f of FIELD_SWITCHES) {
+  for (let i = 0; i < FIELD_SWITCHES.length; i++) {
+    const f = FIELD_SWITCHES[i]
     if (!isOn(f.key)) continue
     // ?post=off already means flat glass (flashSwitches.ts); ui=flat beside it would only repeat it.
     if (f.key === 'uiFlat' && flashSwitches.post === 'off') continue
-    const [name, value] = linkOf(f).split('=')
-    q.set(name, value)
+    q.set(f.name, f.key === 'gfx' ? String(flashSwitches.gfx ?? 'N') : f.value)
   }
   return url.toString()
 }
@@ -230,7 +247,12 @@ export function reloadWithSwitches(): void { writeAddress(); location.reload() }
 
 /** For the copied report: every switch that is on, as ?name=value, in the list's order. */
 export function fieldSwitchNames(s: FlashSwitches = flashSwitches): string[] {
-  return FIELD_SWITCHES.filter(f => isOn(f.key, s)).map(f => linkOf(f, s))
+  const out: string[] = []
+  for (let i = 0; i < FIELD_SWITCHES.length; i++) {
+    const f = FIELD_SWITCHES[i]
+    if (isOn(f.key, s)) out.push(linkOf(f, s))
+  }
+  return out
 }
 
 /** The report's line. */
