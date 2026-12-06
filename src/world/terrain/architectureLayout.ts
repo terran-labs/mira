@@ -12,9 +12,11 @@ import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './genera
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
-import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
+import { PLANET_ROAD_SURFACES } from './routeSurface'
+import type { Road } from './roads'
 import { HeightSampler } from './sampler'
 
 export const worldArchitecture = defineParam({
@@ -498,7 +500,7 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
   return { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing }
 }
 
-function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNullable<ReturnType<typeof planRampRoad>>): void {
+function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNullable<ReturnType<typeof planRampRoad>>, surface?: Road['surface']): void {
   const { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing } = plan
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const profile = (dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
@@ -519,7 +521,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
       if (!data.settings.dry && heights[i] < 1) continue
       const edge = 1 - smoothstep(ROAD_FLAT_HALF, reach, distance)
       const join = smoothstep(ROAD_FLAT_HALF, reach, roadDist[i])
-      const ends = (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
+      const ends = surface ? 1 : (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
       heights[i] += (profile(along) - heights[i]) * edge * join * ends
       roadDist[i] = Math.min(roadDist[i], distance)
       // The last row and column duplicate the first in Rapier's wrapped heightfield.
@@ -538,7 +540,55 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
   for (let dist = start; dist <= end; dist += 4) {
     points.push({ x: ox + dx * dist, y: sampler.heightAt(ox + dx * dist, oz + dz * dist), z: oz + dz * dist })
   }
-  data.roads.push({ kind: 'ramp', width: ROAD_WIDTH, closed: false, points, fords: [] })
+  if (surface && (end - start) % 4 !== 0) {
+    points.push({ x: bx, y: sampler.heightAt(bx, bz), z: bz })
+  }
+  data.roads.push({ ...(surface && { surface }), kind: surface ? 'plain' : 'ramp', width: ROAD_WIDTH, closed: false, points, fords: [] })
+}
+
+/** Choose the shortest dry avenue with the least earthwork. Stay on the
+ * placed landmark's tile so an approach never cuts across the world seam. */
+export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, mon: Pick<MonumentPlacement, 'x' | 'y' | 'z' | 'radius'>) {
+  const limit = 0.3 * data.size + mon.radius
+  const joins = data.roads.flatMap(road => road.points.filter((_, i) => i % 4 === 0))
+    .map(p => ({ p, length: Math.hypot(mon.x - p.x, mon.z - p.z) }))
+    .filter(join => join.length <= limit)
+    .sort((a, b) => a.length - b.length)
+  let bestCost = Infinity
+  let best: NonNullable<ReturnType<typeof planRampRoad>> | undefined
+  for (const { p, length } of joins) {
+    const end = length
+    if (end < 4) continue
+    if (end >= bestCost) break
+    const dx = (mon.x - p.x) / length, dz = (mon.z - p.z) / length
+    const y0 = sampler.heightAt(p.x, p.z), y1 = mon.y
+    if (1.5 * Math.abs(y1 - y0) > MAX_GRADE * end) continue
+    let cost = end
+    for (let d = 4; d < end && cost < bestCost; d += 4) {
+      const x = p.x + dx * d, z = p.z + dz * d
+      const h = sampler.heightAt(x, z)
+      if ((!data.settings.dry && h < 1.5) || !liquidClear(data, x, z, ROAD_FLAT_HALF) ||
+        data.layout.spawns.some(pad => Math.hypot(x - pad.x, z - pad.z) < SPAWN_BLEND_RADIUS) ||
+        (d > ROAD_FLAT_HALF * 3 && sampleRoadDist(data, x, z) < ROAD_FLAT_HALF)) {
+        cost = Infinity
+        break
+      }
+      cost += Math.abs(h - (y0 + (y1 - y0) * smoothstep(0, end, d)))
+    }
+    if (cost < bestCost) {
+      bestCost = cost
+      best = { ox: p.x, oz: p.z, dx, dz, start: 0, flatEnd: 0, end, y0, y1, landing: false }
+    }
+  }
+  return best
+}
+
+/** Reserve the approach before arches, ramps, caves and forest choose their sites. */
+export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, approach?: ReturnType<typeof planMonumentApproach>): void {
+  const palette = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[data.settings.look]
+  if (!palette) return
+  for (const road of data.roads) road.surface = palette.routes?.[road.kind] ?? palette.network
+  if (approach && palette.monument) gradeRampRoad(data, sampler, approach, palette.monument)
 }
 
 export const architecturePass: TerrainPass = {

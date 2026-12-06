@@ -9,16 +9,18 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mx_noise_float,
+  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
   normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
+import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
+import { alpineRoadLook } from '../../../shared/previewParams'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -90,6 +92,8 @@ export class RoadField {
   readonly data = new Uint8Array(ROAD_TEX_N * ROAD_TEX_N * 4)
   private readonly data32 = new Uint32Array(this.data.buffer)
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
+  readonly styleSize = 256
+  readonly styles = new THREE.DataTexture(new Uint8Array(this.styleSize ** 2), this.styleSize, this.styleSize, THREE.RedFormat)
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
   private worldSize = 2048
@@ -97,6 +101,8 @@ export class RoadField {
   private oz = NaN
 
   constructor() {
+    this.styles.magFilter = this.styles.minFilter = THREE.LinearFilter
+    this.styles.needsUpdate = true
     const t = this.texture
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.magFilter = t.minFilter = THREE.LinearFilter
@@ -120,6 +126,8 @@ export class RoadField {
 
   setRoads(roads: readonly Road[], worldSize: number): void {
     this.worldSize = Math.max(256, worldSize)
+    rasterCauseway(roads, this.worldSize, this.styleSize, this.styles.image.data as Uint8Array)
+    this.styles.needsUpdate = true
     const slices: RoadSlice[] = []
     for (const road of roads) {
       const pts = road.points
@@ -314,6 +322,7 @@ export class RoadField {
   }
 
   dispose(): void {
+    this.styles.dispose()
     this.texture.dispose()
   }
 }
@@ -734,6 +743,311 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
+  // Share one world-space pixel footprint between surface sparkle, normal-map resolution gating and
+  // the road looks' pattern filtering (1 sqrt instead of 3).
+  const pDx = p.dFdx(), pDy = p.dFdy()
+  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
+
+  // ---- Alpine road looks (#319, `terrain.alpineRoadLook`) ----------------------------------------
+  // Three ways to draw Alpine's made road, picked by one uniform so that switching builds nothing:
+  // 1 a fitted granite and slate causeway, 2 hexagonal basalt decking with a mineral kerb, 3 a
+  // crushed-granite pass with bedrock showing through. Every term sits behind `uLookOn` and the
+  // road's reach, so ground away from a road pays one comparison, and with the look at 0 the road
+  // is the slate composite exactly as before.
+  //
+  // What can be seen from where decides how each is built. The road's direction comes from the
+  // RoadField texture, which ends 88 m from the camera, and past it the distance to the road is one
+  // value per 4 m vertex: true at the road's edge, wrong within a few metres of its centreline. So
+  // whatever must read from a hillside or a jet (stones, panels, bedrock, kerbs, verges, drifted
+  // snow) is laid out in world space or keyed to the edge, and only what is seen from the driving
+  // seat (kerb joints, wheel troughs, ruts, markers) uses the direction or the centreline.
+  const lookOverride = uniform(0)
+  // The map repeats in world space, including in the aerial clipmap. The
+  // half-texel offset aligns its first and last samples to the tile edges.
+  const weight = Fn(() => {
+    const w = float(0).toVar()
+    If(lookOverride.equal(1).and(roadDist.lessThan(edge + 4)).and(camDist.lessThan(505)), () => {
+      const n = roadField.styleSize
+      const uv = p.xz.mul(uInvWorldSize).add(0.5).fract().mul((n - 1) / n).add(0.5 / n)
+      w.assign(texture(roadField.styles, uv).level(float(0)).r)
+    })
+    return w
+  })()
+  const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1))
+  // Gravel fills the gaps as the fitted stones give way to the pass. Both
+  // patterns meet at the same aggregate colour and roughness at equal weight.
+  const patternStrength = select(lookOverride.equal(1), smoothstep(0, 0.48, weight.sub(0.5).abs()), float(1))
+  const uLookOn = uniform(0)
+  const uLegacyDetail = uniform(1)
+  const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1))
+  /** The composite road's share: all of it with no look, only the pad apron under one. */
+  const legacyPaved = mix(paved, padMask, uLookOn)
+  const LOOK_REACH = edge + 4
+  const FLAG = 1.45 // m, causeway flagstone spacing
+  const COBBLE = 0.32 // m, the pass's loose stone spacing
+  const HEX = 2.8 // m, decking panel across flats
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const hash2 = (g: any) => sin(vec2(g.dot(vec2(127.1, 311.7)), g.dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
+  /** 1 while a pattern of this size (m) covers a few pixels, 0 once it is under about one. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const seen = (foot: any, size: number) => float(1).sub(smoothstep(size * 0.22, size * 0.6, foot))
+
+  /**
+   * Jittered cells of `size` metres at `at`. x: distance to the nearest point, y: distance from the
+   * border with the next nearest (both in metres), z: the cell's own random number. Call inside Fn.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cells = (at: any, size: number) => {
+    const cellAt = at.div(size)
+    const cell = floor(cellAt)
+    const fr = cellAt.sub(cell)
+    const f1 = float(9).toVar()
+    const f2 = float(9).toVar()
+    const id = float(0).toVar()
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const h = hash2(cell.add(vec2(i, j))).toVar()
+      const r = vec2(i, j).add(h.mul(0.76).add(0.12)).sub(fr)
+      const d2 = r.dot(r).toVar()
+      f2.assign(min(f2, max(f1, d2)))
+      id.assign(select(d2.lessThan(f1), h.x, id))
+      f1.assign(min(f1, d2))
+    }
+    const near = f1.sqrt()
+    return vec3(near.mul(size), f2.sqrt().sub(near).mul(size), id)
+  }
+
+  /** x: angle along the road (16 m a turn), y: its weight. Within 64 m of the camera only. */
+  const roadAlong = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    const dCam = camDist.toVar()
+    const dRoad = roadDist.toVar()
+    const sample = roadSample.toVar()
+    const blend = texBlend.toVar()
+    If(uLookOn.greaterThan(0.5).and(dCam.lessThan(66)).and(dRoad.lessThan(LOOK_REACH)).and(roadTexActive.greaterThan(0.5)), () => {
+      const alongVec = vec2(sample.g, sample.b).mul(2).sub(1)
+      out.assign(vec2(atan(alongVec.y, alongVec.x), smoothstep(0.28, 0.75, alongVec.length()).mul(blend).mul(smoothstep(64, 44, dCam))))
+    })
+    return out
+  })()
+
+  /**
+   * The pattern. x: tone (which stone, panel or bedrock), y: joint, crack or recess, z: how much
+   * of the pixel is road surface, w: the kerb (1, 2) or the wheel ruts (3).
+   */
+  const lookPat = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const d = roadDist.toVar()
+    const dCam = camDist.toVar()
+    const foot = worldFootprint.toVar()
+    const q = vec2(p.x, p.z).toVar()
+    const m = mid.toVar()
+    const f = fine.toVar()
+    const bg = big.toVar()
+    const along = roadAlong.toVar()
+    const nearTex = texBlend.toVar()
+    const rutFade = rutPadFade.toVar()
+    const keep = roadFade.mul(float(1).sub(padMask)).toVar()
+    If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      If(uLook.lessThan(1.5), () => {
+        // 1 Causeway: irregular fitted flagstones, nearest and second-nearest of 9 jittered points.
+        const flag = cells(q, FLAG).toVar()
+        const gap = flag.y
+        const id = flag.z
+        const jointW = max(float(0.06), foot.mul(0.9))
+        const stones = seen(foot, FLAG)
+        // 1 in the joint itself, falling through 0.35 across each stone's worn shoulder.
+        const joint = max(
+          float(1).sub(smoothstep(jointW.mul(0.35), jointW.mul(1.5), gap)),
+          float(1).sub(smoothstep(0.0, 0.34, gap)).mul(0.35),
+        ).mul(stones)
+        // A course of kerb stones along each edge, a metre long, with one seam inside it.
+        const kerb = smoothstep(edge - 1.12, edge - 1.0, d).mul(smoothstep(edge + 0.12, edge - 0.04, d))
+        const kerbJoint = float(1).sub(smoothstep(0.03, 0.14, sin(along.x.mul(8)).abs())).mul(along.y)
+        const kerbSeam = float(1).sub(smoothstep(0.02, 0.07, d.sub(edge - 1.06).abs())).mul(seen(foot, 0.5))
+        out.assign(vec4(
+          mix(float(0.38), id, stones),
+          max(mix(joint, kerbJoint, kerb), kerbSeam),
+          smoothstep(edge + 0.14, edge - 0.14, d),
+          kerb,
+        ))
+      }).ElseIf(uLook.lessThan(2.5), () => {
+        // 2 Decking: hexagonal basalt panels, a brushed mineral kerb, wheel troughs near the camera.
+        const s = vec2(1, 1.7320508)
+        const h = q.div(HEX)
+        const a = wrap(h, s).sub(s.mul(0.5))
+        const b = wrap(h.sub(s.mul(0.5)), s).sub(s.mul(0.5))
+        const g = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
+        const tone = hash2(floor(h.sub(g).mul(2).add(0.5))).x
+        const gAbs: GroundNode = g.abs()
+        const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX)
+        const jointW = max(float(0.07), foot.mul(0.85))
+        const panels = seen(foot, HEX)
+        const joint = float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels)
+        const kerb = smoothstep(edge - 1.0, edge - 0.9, d).mul(smoothstep(edge - 0.2, edge - 0.3, d))
+        const kerbSeam = float(1).sub(smoothstep(0.015, 0.05, d.sub(edge - 0.95).abs())).mul(seen(foot, 0.4))
+        out.assign(vec4(
+          mix(float(0.45), tone, panels),
+          max(joint.mul(float(1).sub(kerb)), kerbSeam),
+          smoothstep(edge + 0.1, edge - 0.1, d),
+          kerb,
+        ))
+      }).Else(() => {
+        // 3 Pass: compacted gravel with a ragged edge, worn through to pale bedrock in places, and
+        // loose stones: a few bedded in the road, many thrown to its shoulders.
+        const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
+        const slab = smoothstep(0.05, 0.5, slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)))
+        const shoulder = smoothstep(edge - 3.2, edge - 0.6, d.add(m)).mul(smoothstep(edge + 3.6, edge + 1.0, d.add(m.mul(0.8))))
+        const cob = cells(q, COBBLE).toVar()
+        // Which cells hold a stone, and how big: more and bigger on the shoulders.
+        const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z)
+        // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
+        const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035)
+        const edgeW = max(float(0.015), foot.mul(0.7))
+        const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(holds).mul(seen(foot, COBBLE * 0.7))
+        const ruts = smoothstep(0.7, 0.25, d.sub(1.55).add(m.mul(0.12)).abs()).mul(nearTex).mul(rutFade)
+        out.assign(vec4(
+          slab,
+          stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)),
+          smoothstep(edge + 0.7, edge - 2.1, d.add(m.mul(1.9)).add(f.mul(0.55))),
+          ruts.mul(float(1).sub(slab.mul(0.6))),
+        ))
+      })
+      out.z.mulAssign(keep)
+    })
+    return out
+  })()
+
+  /**
+   * x: roughness of the road surface, y: snow lying on it or its verge, z: light from the decking's
+   * kerb markers, w: the verge beside the road (1, 3) or the decking's wheel troughs (2).
+   */
+  const lookAux = Fn(() => {
+    const out = vec4(0.8, 0, 0, 0).toVar()
+    const d = roadDist.toVar()
+    const dCam = camDist.toVar()
+    const pat = lookPat.toVar()
+    const m = mid.toVar()
+    const f = fine.toVar()
+    const bg = big.toVar()
+    const sn = snowAmount.toVar()
+    const along = roadAlong.toVar()
+    const nearTex = texBlend.toVar()
+    const rutFade = rutPadFade.toVar()
+    const foot = worldFootprint.toVar()
+    const keep = roadFade.mul(float(1).sub(padMask)).toVar()
+    If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      // Stone holds damp in patches a few tens of metres across: that is what catches the sun.
+      const damp = smoothstep(-0.1, 0.5, bg.add(m.mul(0.35)))
+      If(uLook.lessThan(1.5), () => {
+        const slate = step(0.74, pat.x)
+        const stone = mix(float(0.86), float(0.9), slate).sub(damp.mul(0.08))
+        const rough = mix(mix(stone, float(0.78), pat.w), float(0.96), smoothstep(0.4, 0.8, pat.y))
+        // Snow drifts in from the shoulders, lies in the joints and dusts the crown.
+        const drift = smoothstep(edge - 2.6, edge + 0.2, d.add(m.mul(1.5)).add(f.mul(0.4)))
+        const snow = sn.mul(max(drift, max(smoothstep(0.5, 0.9, pat.y).mul(0.8), smoothstep(0.05, 0.6, m).mul(0.42))))
+        const verge = smoothstep(edge + 2.6, edge + 0.1, d.add(m.mul(0.9)).add(f.mul(0.3))).mul(float(1).sub(pat.z))
+        out.assign(vec4(rough, smoothstep(0.3, 0.7, snow), 0, verge))
+      }).ElseIf(uLook.lessThan(2.5), () => {
+        const trough = smoothstep(0.66, 0.34, d.sub(1.65).abs()).mul(nearTex).mul(rutFade)
+        const polished = smoothstep(0.7, 0.86, pat.x)
+        const panel = mix(float(0.62), float(0.3), polished).sub(damp.mul(0.12))
+        const rough = mix(mix(mix(panel, float(0.72), trough), float(0.28), pat.w), float(0.9), pat.y)
+        // The deck sheds its snow, joints included (white joints read as painted lines): it banks
+        // against the kerb only.
+        const drift = smoothstep(edge - 1.5, edge + 0.2, d.add(m.mul(0.9)))
+        const snow = smoothstep(0.3, 0.7, sn.mul(drift))
+        // A flush lozenge in the kerb every 8 m.
+        const marker = float(1).sub(smoothstep(0.035, 0.06, sin(along.x).abs())).mul(along.y)
+          .mul(smoothstep(0.1, 0.06, d.sub(edge - 0.6).abs())).mul(seen(foot, 0.3))
+        out.assign(vec4(rough, snow, marker.mul(float(1).sub(snow)), trough))
+      }).Else(() => {
+        const rough = mix(mix(mix(float(0.94), float(0.84), pat.w), float(0.66).sub(damp.mul(0.14)), pat.x), float(0.72), step(0.01, pat.y))
+        // Snow lies on the crown and shoulders; wheels keep the ruts clear and wind the bedrock.
+        const lie = smoothstep(-0.25, 0.45, m.add(f.mul(0.4))).mul(0.5).add(0.3).sub(pat.x.mul(0.2))
+        const shoulder = smoothstep(edge - 2.6, edge + 0.6, d.add(m))
+        const snow = smoothstep(0.3, 0.7, sn.mul(max(lie, shoulder)).mul(float(1).sub(pat.w.mul(0.9))).mul(float(1).sub(pat.y.mul(0.5))))
+        // Bare trodden soil under the loose stone, to both sides.
+        const scree = smoothstep(edge - 3.0, edge - 0.8, d.add(m)).mul(smoothstep(edge + 3.4, edge + 0.9, d.add(m.mul(0.8))))
+        out.assign(vec4(rough, snow, 0, scree))
+      })
+      out.y.mulAssign(keep)
+      out.z.mulAssign(keep)
+      out.w.mulAssign(keep)
+    })
+    return out
+  })()
+
+  /** The ground's colour `c` with the look's road, verge and snow laid over it. Call inside a guard. */
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const lookColour = (c: any, pat: any, aux: any, lk: any, d: any, m: any, f: any, meadowAmt: any, zoneAmt: any, rib: any, foot: any, nearTex: any) => {
+    const outCol = vec3(c).toVar()
+    const grainTone = smoothstep(-0.5, 0.5, f.mul(0.8).add(m.mul(0.45)))
+    // Grain a hand across, only where a pixel can show it.
+    const grit = float(0).toVar()
+    const gritSeen = seen(foot, 0.3).toVar()
+    If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(p.mul(5.5)).mul(gritSeen)) })
+    const moss = mix(color(0x34401f), color(0x4c552b), smoothstep(-0.3, 0.4, m))
+    If(lk.lessThan(1.5), () => {
+      const within = pat.x.mul(7.31).fract()
+      const warm = pat.x.mul(13.7).fract()
+      // Mostly granite in a narrow run of warm greys; about one stone in four a darker slate.
+      const granite = mix(mix(color(0x57534c), color(0x7b766c), within), color(0x74695a), warm.mul(0.35))
+      const slate = mix(color(0x3d3833), color(0x514a42), within)
+      // Lichen and weather: blotches a metre across that ignore the joints, and grain within them.
+      const blotch = smoothstep(-0.45, 0.55, m.mul(0.7).add(f.mul(0.9)))
+      const stone = mix(granite, slate, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
+      // Each stone is worn round at its shoulder: darker toward the joint.
+      stone.assign(stone.mul(float(1).sub(pat.y.div(0.35).min(1).mul(0.2))))
+      stone.assign(mix(stone, mix(color(0x716d64), color(0x959085), grainTone).mul(grit.mul(0.09).add(1)), pat.w.mul(float(1).sub(pat.y.mul(0.5)))))
+      // Moss works in from the verge across the outer stones, in meadow only.
+      const creep = meadowAmt.mul(smoothstep(edge - 2.4, edge - 0.2, d.add(m.mul(1.3)))).mul(smoothstep(-0.1, 0.5, f.add(m.mul(0.5)).add(grit.mul(0.5)))).mul(0.55)
+      stone.assign(mix(stone, moss, creep))
+      const jointCol = mix(color(0x1d1b18), moss.mul(0.75), meadowAmt.mul(0.7))
+      stone.assign(mix(stone, jointCol, smoothstep(0.4, 0.8, pat.y).mul(0.9)))
+      const gravel = mix(color(0x4a453c), color(0x756f62), grainTone).mul(grit.mul(0.2).add(1))
+      const vergeCol = mix(gravel, moss, meadowAmt.mul(smoothstep(-0.25, 0.45, m.add(f.mul(0.3)))))
+      outCol.assign(mix(outCol, vergeCol, aux.w.mul(0.8)))
+      outCol.assign(mix(outCol, stone, pat.z))
+    }).ElseIf(lk.lessThan(2.5), () => {
+      const basalt = mix(color(0x191c20), color(0x2b3036), pat.x)
+      const panel = mix(basalt, color(0x232b35), smoothstep(0.7, 0.86, pat.x)).mul(grainTone.mul(0.1).add(0.95)).mul(grit.mul(0.07).add(1)).toVar()
+      // Wheel troughs: recessed, ribbed across the road.
+      panel.assign(panel.mul(mix(float(1), mix(float(0.74), float(0.92), rib), aux.w)))
+      panel.assign(panel.mul(float(1).sub(pat.y.mul(0.55))))
+      // The kerb is brushed along the road: fine lines that follow its edge.
+      const brushed = sin(d.mul(70).add(m.mul(2))).mul(0.5).add(0.5).mul(seen(foot, 0.12))
+      const kerbCol = mix(color(0x595d63), color(0x87898b), brushed.mul(0.5).add(0.25))
+      panel.assign(mix(panel, kerbCol, pat.w.mul(float(1).sub(pat.y.mul(0.6)))))
+      // Markers: dark glass by day, lit by the emissive term after dark.
+      panel.assign(mix(panel, mix(color(0x2e2110), color(0x101f2e), zoneAmt), aux.z.mul(0.85)))
+      // The deck's outer chamfer seats into the ground with a line of shade.
+      outCol.assign(outCol.mul(float(1).sub(smoothstep(edge + 1.0, edge, d).mul(float(1).sub(pat.z)).mul(0.3))))
+      outCol.assign(mix(outCol, panel, pat.z))
+    }).Else(() => {
+      // Crushed granite: two tones of fines with paler pebbles standing out of them.
+      const gravel = mix(color(0x564f42), color(0x7c7462), grainTone).mul(grit.mul(0.2).add(1))
+        .add(smoothstep(0.25, 0.5, grit).mul(0.035))
+      // Where traffic has worn through: paler, smoother bedrock with no hard outline.
+      const bedrock = mix(color(0x6d6960), color(0x8d897e), smoothstep(-0.4, 0.4, m)).mul(grit.mul(0.07).add(1))
+      const surface = mix(gravel, bedrock, pat.x.mul(0.85)).toVar()
+      surface.assign(surface.mul(float(1).sub(pat.w.mul(0.3))))
+      // A strip of turf between the ruts, in meadow.
+      const crown = smoothstep(0.85, 0.3, d.add(m.mul(0.25))).mul(nearTex).mul(meadowAmt).mul(float(1).sub(pat.x))
+        .mul(smoothstep(-0.35, 0.25, m.add(f.mul(0.6)).add(grit.mul(0.6))))
+      surface.assign(mix(surface, outCol.mul(0.9), crown.mul(0.75)))
+      const soil = mix(outCol, color(0x4b4439), aux.w.mul(0.55).mul(float(1).sub(pat.z)))
+      const withRoad = mix(soil, surface, pat.z)
+      // Loose stones, each its own shade, lit from above and shaded at the foot.
+      const has = step(0.01, pat.y)
+      const stoneCol = mix(color(0x4c483f), color(0x77726a), pat.y).mul(grit.mul(0.1).add(1))
+      // Too far to count stones: the shoulders keep their paler cast.
+      const farCast = aux.w.mul(float(1).sub(seen(foot, COBBLE * 0.7))).mul(0.3)
+      outCol.assign(mix(mix(withRoad, color(0x8a857a), farCast), stoneCol, has.mul(smoothstep(0.0, 0.3, pat.y))))
+    })
+    return mix(outCol, snowColour, aux.y)
+  }
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+
   const buildColour = () => {
     let col = base.col
     const before = col
@@ -761,9 +1075,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const groundCol = col
     col = Fn(() => {
       const c = vec3(groundCol).toVar()
-      const pAmt = paved.toVar()
+      const pAmt = legacyPaved.toVar()
       const shAmt = padShoulder.toVar()
-      If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)), () => {
+      const pat = lookPat.toVar()
+      const aux = lookAux.toVar()
+      const lookAmt = max(pat.z, max(aux.y, aux.w)).toVar()
+      const lk = uLook.toVar()
+      const lD = roadDist.toVar()
+      const lM = mid.toVar()
+      const lF = fine.toVar()
+      const lMeadow = meadow.toVar()
+      const lZone = zone.toVar()
+      const lRib = ribWave.toVar()
+      const lFoot = worldFootprint.toVar()
+      const lNear = texBlend.toVar()
+      If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt.greaterThan(0.001)), () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
         // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
         const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
@@ -797,6 +1123,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             roadShade.assign(mix(trackWithRuts, wornPad, padMask))
           })
           c.assign(mix(baseCol, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
+        })
+        If(lookAmt.greaterThan(0.001), () => {
+          const coloured = lookColour(c, pat, aux, lk, lD, lM, lF, lMeadow, lZone, lRib, lFoot, lNear)
+          const aggregate = mix(color(0x564f42), color(0x7c7462), smoothstep(-0.5, 0.5, lF))
+          const join = mix(c, aggregate, smoothstep(edge + 1, edge - 1, lD).mul(roadFade).mul(float(1).sub(padMask)))
+          c.assign(mix(join, coloured, patternStrength))
         })
       })
       return c
@@ -861,10 +1193,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
+    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(sunDaylight)).mul(0.22))
 
-  // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
-  const pDx = p.dFdx(), pDy = p.dFdy()
-  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
   const loose = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved))
   const spark = Fn(() => {
     const s = float(0).toVar()
@@ -892,7 +1222,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const baseZoned = zoned
     zoned = Fn(() => {
       const z = baseZoned.toVar()
-      const pAmt = paved.toVar()
+      const pAmt = legacyPaved.toVar()
       If(pAmt.greaterThan(0.001), () => {
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
@@ -901,6 +1231,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return z
     })()
+    zoned = mix(zoned, mix(float(0.88), lookAux.x, patternStrength), lookPat.z)
+    zoned = mix(zoned, float(0.42), lookAux.y.mul(patternStrength))
     return mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
   }
 
@@ -913,13 +1245,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const fade = smoothstep(220, 40, dist)
       // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
       const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
-      const lumpScale = float(1).sub(smoothRoadMask.mul(0.72))
+      const lumpScale = float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth))
       height.assign(mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade))
     })
     if (richSurface) {
       const mid10 = mid.toVar()
       const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(paved)).toVar()
       const pavedLocal = paved.toVar()
+      const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y)).toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
         // 8.7/m & 23/m smoothsteps + noises and past ~12 m skip 23/m noise.
@@ -952,6 +1285,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(pavedLocal),
           )
         })
+        roadMicro.mulAssign(uLegacyDetail)
+        roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
         height.addAssign(close.add(ripple.mul(resolved(2))).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }
@@ -1047,7 +1382,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     track.value = t > 0 ? 1 : 0
     wear.value = t
   }
-  const stopRoadStyle = params.onChange((id) => { if (id === terrainRoadStyle.def.id) applyRoadStyle() })
+  // A look applies to Alpine's made roads only. One uniform picks it, so a change builds nothing.
+  let hasRoutePalette = false
+  const applyRoadLook = () => {
+    const look = hasRoutePalette && track.value === 0 ? Math.round(alpineRoadLook.value) : 0
+    lookOverride.value = look
+    uLookOn.value = look > 0 ? 1 : 0
+    // The composite's guide-channel ribs stay under the decking's wheel troughs only.
+    uLegacyDetail.value = look === 0 || look === 3 ? 1 : 0
+  }
+  const stopRoadStyle = params.onChange((id) => {
+    if (id === terrainRoadStyle.def.id) { applyRoadStyle(); applyRoadLook() }
+    if (id === alpineRoadLook.def.id) applyRoadLook()
+  })
 
   const ROAD_PROFILES: readonly [number, number, number, number][] = [
     [0.15, 0.45, 0.04, 0.55], // 0 Volcanic: compacted ash/basalt grit
@@ -1084,6 +1431,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       glow.value = lavaSea || lavaLake ? 1 : 0
       snowLine.value = snowHeight
       alpine.value = look === LOOK_ALPINE ? 1 : 0
+      hasRoutePalette = !!PLANET_ROAD_SURFACES[look]
+      applyRoadLook()
     },
     setRoads(roads, worldSize, spawns = []) {
       const sz = Math.max(256, worldSize)

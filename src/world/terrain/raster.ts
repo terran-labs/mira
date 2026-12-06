@@ -16,7 +16,7 @@ export interface P2 {
  * so callers keep whichever result they need (nearest, minimum height, ...).
  */
 export function visitNearPolyline(
-  data: TerrainData,
+  data: Pick<TerrainData, 'size' | 'resolution' | 'cell'>,
   pts: readonly P2[],
   closed: boolean,
   radius: number,

@@ -51,6 +51,7 @@ export interface RoadFord {
 }
 
 export interface Road {
+  surface?: 'granite' | 'causeway'
   kind: RoadKind
   closed: boolean
   width: number
