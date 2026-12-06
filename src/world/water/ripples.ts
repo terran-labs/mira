@@ -132,7 +132,7 @@ export class Ripples {
       If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
         const delta=xz.sub(this.center).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
-        const absLocal=abs(local).toVar()
+        const absLocal: any=local.abs().toVar()
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const p=local.mul(this.invExtent).add(.5).toVar()
           const e2=smoothstep(vec2(0),vec2(.06),vec2(.5).sub(absLocal.mul(this.invExtent))).toVar()
@@ -153,7 +153,7 @@ export class Ripples {
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.center).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
-        const absLocal=abs(local).toVar()
+        const absLocal: any=local.abs().toVar()
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const coord=local.mul(this.invExtent).add(.5).toVar()
           const inv=this.invCells
