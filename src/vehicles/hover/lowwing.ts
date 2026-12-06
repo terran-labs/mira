@@ -66,31 +66,51 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
   const smooth = (v: number) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t) }
 
   // The red one's intakes: a duct that follows the skin behind each shoulder on a faired base.
-  if (near) for (const angle of [40, 140]) { b.intake(-.98, -.3, angle, .15 * d.vent, .1 * d.vent); anchors.push({ what: 'vent', at: [(angle < 90 ? 1 : -1) * b.at(-.7)[0] * .7, b.at(-.7)[3], -.7] }) }
+  if (near) {
+    const atVent = b.at(-.7)
+    for (const angle of [40, 140]) { b.intake(-.98, -.3, angle, .15 * d.vent, .1 * d.vent); anchors.push({ what: 'vent', at: [(angle < 90 ? 1 : -1) * atVent[0] * .7, atVent[3], -.7] }) }
+  }
 
   // Cockpit, and the coaming that lifts the deck to meet it.
   const c = d.canopy
   b.cockpit(c.z0, c.z1, c.width, d.id === LOWWING.id ? LOWWING_EYE : HOVER_EYE, { bulge: c.bulge, rim: .022, floor: .65 })
   if (near) {
     // The opening's outline, as the shape kit draws it: half width and skin height at its edge.
-    const outline = (z: number) => {
-      const s = Math.min(1, Math.max(0, (z - c.z0) / (c.z1 - c.z0))), [w, t, , y, e] = b.at(z), env = Math.max(.004, Math.sin(Math.PI * s)) ** .45
-      const ff = Math.min(.97, c.width * env)
-      return { env, w, cw: w * ff, yEdge: y + t - t * (1 - (1 - ff ** e) ** (1 / e)) }
-    }
     const n = seg(22) + 4, across = 5
-    for (const side of [1, -1]) {
+    const invSpan = 1 / (c.z1 - c.z0)
+    const uWeight = new Float64Array(across + 1)
+    for (let k = 0; k <= across; k++) uWeight[k] = smooth(k / across) ** .85
+    const stripRowsR: T.Vector3[][] = new Array(n + 1)
+    const stripRowsL: T.Vector3[][] = new Array(n + 1)
+    for (let j = 0; j <= n; j++) {
+      const z = c.z0 - .06 + (c.z1 - c.z0 + .12) * j / n
+      const s = Math.min(1, Math.max(0, (z - c.z0) * invSpan))
+      const [w, t, , y, e] = b.at(z), env = Math.max(.004, Math.sin(Math.PI * s)) ** .45
+      const ff = Math.min(.97, c.width * env)
+      const cw = w * ff, yEdge = y + t - t * (1 - (1 - ff ** e) ** (1 / e))
+      const fade = Math.min(1, env * 1.5)
+      const xIn = cw * .95, xOut = Math.min(w * .97, cw + (.2 + cw * .35) * fade + .02)
+      const yOut = b.skin(z, xOut) - .012, yIn = Math.max(yOut, yEdge + d.coaming * fade)
+      const dx = xIn - xOut, dy = yIn - yOut
+      const rowR: T.Vector3[] = new Array(across + 1)
+      const rowL: T.Vector3[] = new Array(across + 1)
+      for (let k = 0; k <= across; k++) {
+        const xVal = xOut + dx * (k / across)
+        const yVal = yOut + dy * uWeight[k]
+        rowR[k] = new T.Vector3(xVal, yVal, z)
+        rowL[k] = new T.Vector3(-xVal, yVal, z)
+      }
+      stripRowsR[j] = rowR
+      stripRowsL[j] = rowL
+    }
+    const mid = Math.floor(n / 2) * (across + 1) + 2
+    for (const rows of [stripRowsR, stripRowsL]) {
       // A strip from the deck, a hand's width outside the opening, up to a lip just inside the
       // canopy's foot. Its outer edge is under the skin and its inner edge inside the canopy,
       // so neither edge shows and the deck reads as rising into the cockpit.
-      const strip = loft(Array.from({ length: n + 1 }, (_, j) => {
-        const z = c.z0 - .06 + (c.z1 - c.z0 + .12) * j / n, o = outline(z), fade = Math.min(1, o.env * 1.5)
-        const xIn = o.cw * .95, xOut = Math.min(o.w * .97, o.cw + (.2 + o.cw * .35) * fade + .02)
-        const yOut = b.skin(z, xOut) - .012, yIn = Math.max(yOut, o.yEdge + d.coaming * fade)
-        return Array.from({ length: across + 1 }, (_, k) => { const u = k / across; return new T.Vector3(side * (xOut + (xIn - xOut) * u), yOut + (yIn - yOut) * smooth(u) ** .85, z) })
-      }), false, false, false, { open: true })
+      const strip = loft(rows, false, false, false, { open: true })
       // An open strip has no inside to measure: make it face up.
-      const index = strip.getIndex()!, mid = Math.floor(n / 2) * (across + 1) + 2
+      const index = strip.getIndex()!
       if (strip.getAttribute('normal').getY(mid) < 0) { for (let i = 0; i < index.count; i += 3) { const t = index.getX(i + 1); index.setX(i + 1, index.getX(i + 2)); index.setX(i + 2, t) } strip.computeVertexNormals() }
       b.add('paint', strip)
     }
@@ -102,29 +122,42 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
     // already half a metre wide, which leaves one lamp wrapped round each corner.
     let from = z0 + .012
     if (d.head === 'wrap') while (b.at(from)[0] < .5) from += .01
-    const length = d.head === 'wrap' ? .5 : .62, n = seg(14) + 2
-    const rows = (out: number, share: number, cap: number) => Array.from({ length: n + 1 }, (_, i) => {
-      const z = from + length * i / n, [w, t, , yc, e] = b.at(z), h = Math.min(cap, t * share)
+    const length = d.head === 'wrap' ? .5 : .62, n = seg(14) + 2, r40 = ring(40)
+    const sec: [number, number, number, number, number][] = new Array(n + 1)
+    for (let i = 0; i <= n; i++) {
+      const z = from + length * i / n, [w, t, , yc, e] = b.at(z)
+      sec[i] = [z, w, t, yc, e]
+    }
+    const rows = (out: number, share: number, cap: number) => sec.map(([z, w, t, yc, e]) => {
+      const h = Math.min(cap, t * share)
       return [z, w + out, h, h, yc + t * .2, e]
     })
-    b.add('dark', loft(bodyRings(rows(.006, .5, d.head === 'wrap' ? .07 : .05), 0, 1, ring(40))))
-    head.push(loft(bodyRings(rows(.015, .3, d.head === 'wrap' ? .042 : .022), 0, 1, ring(40))))
+    b.add('dark', loft(bodyRings(rows(.006, .5, d.head === 'wrap' ? .07 : .05), 0, 1, r40)))
+    head.push(loft(bodyRings(rows(.015, .3, d.head === 'wrap' ? .042 : .022), 0, 1, r40)))
     // Beam origins on the lamp itself: where the nose is as wide as the origin is far out. A
     // fixed z put them in the air ahead of the nose, which tapers to a point.
     let at = z0
-    while (b.at(at)[0] < .6) at += .01
-    for (const x of [-.6, .6]) beams.push([x, b.at(at)[3] + b.at(at)[1] * .2, at])
+    let atSec = b.at(at)
+    while (atSec[0] < .6) { at += .01; atSec = b.at(at) }
+    const beamY = atSec[3] + atSec[1] * .2
+    beams.push([-.6, beamY, at], [.6, beamY, at])
     anchors.push({ what: 'headlamp band', at: [0, b.at(from + .25)[3], from + .25] })
   }
 
   // Tail lamps: two stacked bars on the stern's own outline, in one dark surround.
   {
-    const n = seg(12) + 2, rows = (out: number, lift: number, share: number, cap: number) => Array.from({ length: n + 1 }, (_, i) => {
-      const z = z1 - .52 + .508 * i / n, [w, t, , yc, e] = b.at(z), h = Math.min(cap, t * share)
+    const n = seg(12) + 2, r40 = ring(40)
+    const sec: [number, number, number, number, number][] = new Array(n + 1)
+    for (let i = 0; i <= n; i++) {
+      const z = z1 - .52 + .508 * i / n, [w, t, , yc, e] = b.at(z)
+      sec[i] = [z, w, t, yc, e]
+    }
+    const rows = (out: number, lift: number, share: number, cap: number) => sec.map(([z, w, t, yc, e]) => {
+      const h = Math.min(cap, t * share)
       return [z, w + out, h, h, yc + t * lift, e]
     })
-    b.add('dark', loft(bodyRings(rows(.007, .22, .42, .085), 0, 1, ring(40))))
-    for (const lift of [.06, .38]) tail.push(loft(bodyRings(rows(.016, lift, .1, .019), 0, 1, ring(40))))
+    b.add('dark', loft(bodyRings(rows(.007, .22, .42, .085), 0, 1, r40)))
+    for (const lift of [.06, .38]) tail.push(loft(bodyRings(rows(.016, lift, .1, .019), 0, 1, r40)))
     anchors.push({ what: 'tail band', at: [0, b.at(z1 - .3)[3], z1 - .3] })
   }
 
@@ -159,14 +192,15 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
     anchors.push({ what: 'strut', at: [dw * .7, y - .1, 1.3] }, { what: 'strut', at: [-dw * .7, y - .1, 1.3] })
   } else {
     // The wing lies on the cowl and its tips come down to the rear quarters.
-    const reach = b.at(1.5)[0] * .98, land = b.at(1.55)[3] + b.at(1.55)[1] * .5
+    const at155 = b.at(1.55)
+    const reach = b.at(1.5)[0] * .98, land = at155[3] + at155[1] * .5
     // A short pedestal lifts the wing clear of the cowl so it reads as a wing, not a lid.
     b.surf([[0, cowl - .06, 1.18, .66, .2], [0, cowl + .2, 1.34, .5, .14]], { mat: 'paint', mirror: false, round: false })
     if (rig) rig.partNames = ['wing-R', 'wing-R', 'wing-L', 'wing-L']
     wing([[0, cowl + .2, 1.34, .5, .07], [.6, cowl + .22, 1.38, .42, .06], [reach * .9, cowl + .1, 1.47, .32, .06], [reach, land, 1.55, .24, .06]])
     if (rig) rig.partNames = []
     if (d.stripe) b.surf([[0, cowl + .2, 1.332, .516, .09], [.12, cowl + .204, 1.333, .515, .09]], { mat: 'accent', round: false })
-    anchors.push({ what: 'wing tip', at: [reach * .9, b.at(1.55)[3], 1.6] }, { what: 'wing tip', at: [-reach * .9, b.at(1.55)[3], 1.6] })
+    anchors.push({ what: 'wing tip', at: [reach * .9, at155[3], 1.6] }, { what: 'wing tip', at: [-reach * .9, at155[3], 1.6] })
   }
 
   // Lift ports, each in a blister of the belly with its ring 8 mm proud of the blister.
