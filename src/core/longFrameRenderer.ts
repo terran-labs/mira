@@ -51,10 +51,11 @@ function hasLargeUpdate(source: BufferSource): boolean {
   if (!ranges?.length) return true
 
   // Ranges are in source elements. Backend padding and alignment can add bytes.
+  const bpe = array.BYTES_PER_ELEMENT
   let elements = 0
   for (let i = 0; i < ranges.length; i++) {
     elements += ranges[i].count
-    if (elements * array.BYTES_PER_ELEMENT >= bufferThreshold) return true
+    if (elements * bpe >= bufferThreshold) return true
   }
   return false
 }
@@ -155,13 +156,14 @@ export function installLongFrameRenderer(renderer: WebGPURenderer): void {
   const updateTexture = backend.updateTexture
   if (typeof updateTexture === 'function') {
     backend.updateTexture = function (this: Backend, texture, options) {
+      if (texture.isRenderTargetTexture) return updateTexture.call(this, texture, options)
       // Sized by known source bytes or texels. Formats and mip chains vary, and
       // Three's texture options may describe just the base level.
       const updatedLayers = texture.layerUpdates?.size
       const layers = updatedLayers || options?.depth || 1
       const texels = (options?.width ?? 0) * (options?.height ?? 0) * layers
       const sourceBytes = updatedLayers ? 0 : options?.image?.data?.byteLength ?? 0
-      if (texture.isRenderTargetTexture || (texels < textureThreshold && sourceBytes < bufferThreshold)) {
+      if (texels < textureThreshold && sourceBytes < bufferThreshold) {
         return updateTexture.call(this, texture, options)
       }
 
