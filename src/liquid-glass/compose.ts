@@ -1,4 +1,4 @@
-import { Fn, If, Loop, Continue, abs, dot, float, length, max, min, mix, clamp, screenSize, step, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, abs, dot, float, length, max, min, mix, clamp, screenSize, step, uv, vec2, vec3 } from 'three/tsl'
 import { mergedGlassPair } from './mergedPair'
 import { glassOptics } from './optics'
 import { textFaceLimit, whiteInkFace, regularGlass, type RegularUniforms } from './regular'
@@ -31,12 +31,14 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
     const clear = glass.viewport.w.greaterThan(.5).toVar()
     const dark = glass.viewport.z
     const clearCutoff = float(0.5).div(pixelsPerPoint.max(1e-4)).toVar()
+    const haloPad = clear.select(clearCutoff, float(14)).toVar()
     const pair = mergePair && filtered && blurred ? glass.pairSlots : undefined
     Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
       const box: N = glass.boxes.element(i)
       const local = pixel.sub(box.xy).toVar()
+      const absLocal = abs(local).toVar()
       // Pre-reject by AABB + positive width before fetching clips/nativeSlots uniform arrays (~90% of screen).
-      If(box.z.greaterThan(0).and(abs(local.x).lessThanEqual(box.z.add(14))).and(abs(local.y).lessThanEqual(box.w.add(14))), () => {
+      If(box.z.greaterThan(0).and(absLocal.x.lessThanEqual(box.z.add(haloPad))).and(absLocal.y.lessThanEqual(box.w.add(haloPad))), () => {
         const single = pair ? pair.z.lessThanEqual(0).or(i.notEqual(pair.x).and(i.notEqual(pair.y))) : float(1).greaterThan(0)
         const clip = glass.clips?.element(i)
         let inside = clip ? single.and(pixel.x.greaterThanEqual(clip.x)).and(pixel.y.greaterThanEqual(clip.y))
@@ -45,20 +47,22 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           inside = inside.and(glass.nativeSlots.element(i).equal(Number(native)))
         }
         If(inside, () => {
+          const presentation = glass.presentation?.element(i)
+          const opacity = presentation?.x ?? float(1)
+          // Skip SDF, gradient, capsule exp(), hairline, and optics shading on fully faded surfaces.
+          If(opacity.greaterThan(0.001), () => {
           const corners: N = glass.radii.element(i)
           const sx = step(0, local.x).toVar()
           const top = mix(corners.x, corners.y, sx)
           const bottom = mix(corners.z, corners.w, sx)
           const radius = mix(top, bottom, step(0, local.y)).toVar()
-          const q = vec2(abs(local).sub(box.zw).add(radius) as N).toVar()
+          const q = vec2(absLocal.sub(box.zw).add(radius) as N).toVar()
           const outer = max(q, vec2(0)).toVar()
           const outerLen = length(outer).toVar()
           const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius).toVar()
           // Since capsule join >= 0, pixels already past the halo (14 px) or past AA coverage in clear mode
           // have zero contribution and skip gradient division, capsule exp(), and all shading.
-          If(roundDistance.lessThan(clear.select(clearCutoff, float(14))), () => {
-          const presentation = glass.presentation?.element(i)
-          const opacity = presentation?.x ?? float(1)
+          If(roundDistance.lessThan(haloPad), () => {
           // Keep the same filtered detail sample across the face. Switching to the
           // unfiltered composite at a fixed inset left a rectangle in short cards.
           const side = step(q.y, q.x).toVar()
@@ -121,6 +125,7 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
             under.addAssign(inked.sub(under).mul(coverage))
           })
           result.xyz.addAssign(under.sub(result.xyz).mul(opacity))
+          })
           })
         })
       })
