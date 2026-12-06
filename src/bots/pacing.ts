@@ -85,10 +85,23 @@ export class BotPacer {
   private last = -Infinity
   private wasOpen = false
   private level: number | null = null
-  private recent: { at: number; ms: number }[] = []
-  private measuring: { since: number; frames: number[]; before: number; count: number } | null = null
+  private recentAt: number[] = []
+  private recentMs: number[] = []
+  private recentHead = 0
+  private measuring: { since: number; frames: number[]; span: number; before: number; count: number } | null = null
 
   constructor(private readonly interval: () => number = () => arrivalInterval.value) {}
+
+  private pruneRecent(now: number): void {
+    const cutoff = now - PACING.windowMs
+    const at = this.recentAt
+    while (this.recentHead < at.length && at[this.recentHead] < cutoff) this.recentHead++
+    if (this.recentHead >= 256) {
+      at.splice(0, this.recentHead)
+      this.recentMs.splice(0, this.recentHead)
+      this.recentHead = 0
+    }
+  }
 
   /**
    * Median frame time over the last window, or NaN with too little evidence. Medians, before
@@ -96,10 +109,11 @@ export class BotPacer {
    * are not mistaken for what it costs to keep.
    */
   private recentMedian(now: number): number {
-    while (this.recent.length && this.recent[0].at < now - PACING.windowMs) this.recent.shift()
-    if (this.recent.length < 5) return NaN
-    const sorted = this.recent.map(f => f.ms).sort((a, b) => a - b)
-    return sorted[Math.floor(sorted.length / 2)]
+    this.pruneRecent(now)
+    const count = this.recentMs.length - this.recentHead
+    if (count < 5) return NaN
+    const sorted = this.recentMs.slice(this.recentHead).sort((a, b) => a - b)
+    return sorted[Math.floor(count / 2)]
   }
 
   /** The number of bots to aim for now: what is wanted, within what the device carries. */
@@ -126,7 +140,11 @@ export class BotPacer {
     this.wasOpen = state.open
     const judging = state.judge !== false
     const evidence = Number.isFinite(frameMs) && frameMs > 0 && frameMs < PACING.interruptedMs && state.open && judging
-    if (evidence) this.recent.push({ at: now, ms: frameMs })
+    if (evidence) {
+      this.recentAt.push(now)
+      this.recentMs.push(frameMs)
+      this.pruneRecent(now)
+    }
     const intervalMs = Math.max(0, this.interval()) * 1000
     const due = now - this.last >= intervalMs
     const goal = this.goal(state)
@@ -141,10 +159,10 @@ export class BotPacer {
       // Judged only on frames played with this many bots; the menus or a pause discard it.
       if (!state.open || !judging || state.have !== m.count) { this.measuring = null; return null }
       if (now - m.since < PACING.settleMs) return null
-      if (evidence) m.frames.push(frameMs)
-      const span = m.frames.reduce((s, f) => s + f, 0)
+      if (evidence) { m.frames.push(frameMs); m.span += frameMs }
+      const span = m.span
       if (span < PACING.windowMs) return null
-      const sorted = [...m.frames].sort((a, b) => a - b), p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]
+      const sorted = m.frames.sort((a, b) => a - b), p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]
       const meanMs = span / sorted.length, medianMs = sorted[Math.floor(sorted.length / 2)]
       this.measuring = null
       // Over the target is not enough: the bot must have made frames measurably worse, from
@@ -181,7 +199,7 @@ export class BotPacer {
     const before = this.recentMedian(now)
     if (!Number.isFinite(before)) return null
     this.last = now
-    this.measuring = { since: now, frames: [], before, count: state.have + 1 }
+    this.measuring = { since: now, frames: [], span: 0, before, count: state.have + 1 }
     this.log.push({ at: now, have: state.have, action: 'add', targetMs: state.targetMs })
     return 'add'
   }
@@ -253,7 +271,7 @@ export class BotPacer {
   }
 
   /** Forget the pace (a new world): the next bot may come at once, and is judged afresh. */
-  restart(): void { this.last = -Infinity; this.measuring = null; this.recent = [] }
+  restart(): void { this.last = -Infinity; this.measuring = null; this.recentAt.length = 0; this.recentMs.length = 0; this.recentHead = 0 }
 }
 
 /**
