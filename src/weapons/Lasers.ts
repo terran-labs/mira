@@ -375,6 +375,18 @@ export class Lasers implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> { yield* this.fireworks.precompileMeshes() }
 
   private lastDim = Number.NaN
+  private rayShooter = -1
+  private rayShooterHandle = -1
+  private readonly rayFilter = (c: RAPIER.Collider): boolean => {
+    const parent = c.parent()
+    if (!parent) return true
+    // The launcher is immune (Rocket.js 79).
+    if (this.rayShooterHandle !== -1 && parent.handle === this.rayShooterHandle) return false
+    const judged = this.hooks.judgedId(parent.handle)
+    if (judged !== null) return judged !== this.rayShooter
+    // Remote vehicles are judged by their own clients.
+    return !this.hooks.isVehicleBody(parent.handle)
+  }
 
   update(dt: number, alpha: number): void {
     this.pulses.update(dt)
@@ -400,7 +412,9 @@ export class Lasers implements System {
       this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
       this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
     }
-    for (const p of this.shots) this.place(p, dt, alpha)
+    const shots = this.shots
+    for (let i = 0; i < shots.length; i++) this.place(shots[i], dt, alpha)
+    const camPos = this.game.camera?.position
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]
       g.age += dt
@@ -414,7 +428,11 @@ export class Lasers implements System {
       const r = (red ? RED_GLOW_RADIUS : GLOW_RADIUS) * Math.sin(Math.PI * Math.sqrt(t))
       g.mesh.position.copy(this.centre).y += GLOW_LIFT
       g.mesh.scale.setScalar(Math.max(1e-3, r))
-      g.mesh.visible = !this.game.camera || g.mesh.position.distanceTo(this.game.camera.position) >= (red ? 0.6 : Math.max(0.6, r * 1.8))
+      if (!camPos) { g.mesh.visible = true }
+      else {
+        const minD = red ? 0.6 : Math.max(0.6, r * 1.8)
+        g.mesh.visible = g.mesh.position.distanceToSquared(camPos) >= minD * minD
+      }
     }
   }
 
@@ -439,7 +457,7 @@ export class Lasers implements System {
     if (!p.red) mesh.scale.x = mesh.scale.y = 0.5
     if (p.tied) {
       const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
-      const cockpitView = this.game.camera && p.origin.distanceTo(this.game.camera.position) < 0.45
+      const cockpitView = this.game.camera && p.origin.distanceToSquared(this.game.camera.position) < 0.2025
       if (cockpitView && !p.red) mesh.scale.x = mesh.scale.y = 0.1
       if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
       const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
@@ -525,19 +543,12 @@ export class Lasers implements System {
     rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
 
     const shooterBody = this.hooks.bodyOf(p.shooter)
+    this.rayShooter = p.shooter
+    this.rayShooterHandle = shooterBody ? shooterBody.handle : -1
     const hit = this.game.world.castRayAndGetNormal(
       this.ray, dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
       undefined, shooterBody,
-      (c) => {
-        const parent = c.parent()
-        if (!parent) return true
-        // The launcher is immune (Rocket.js 79).
-        if (shooterBody && parent.handle === shooterBody.handle) return false
-        const judged = this.hooks.judgedId(parent.handle)
-        if (judged !== null) return judged !== p.shooter
-        // Remote vehicles are judged by their own clients.
-        return !this.hooks.isVehicleBody(parent.handle)
-      },
+      this.rayFilter,
     )
     // Plasma Thunder never detonates under water or lava (thunderRules.ts): once under, it runs on
     // quenched; above, it is judged as always, up to where this step's flight goes under.
