@@ -8,7 +8,7 @@ import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { atmosphereValue, thermals } from './params'
 import { terrainLook } from '../terrain/settings'
-import { SPARKLE, plumePosition, sparkleLight, sparkleSize, sparkleWidth, thermalColumns } from './thermals'
+import { SPARKLE, plumePosition, thermalColumns } from './thermals'
 
 /**
  * What marks a thermal in the air.
@@ -36,6 +36,35 @@ const SPARKLE_TINT = [0xffc890, 0xffe2b0, 0xe6f1ff, 0xfff3dc, 0xd4e8ff, 0xffc4b8
 const SPARKLE_STEAM = new THREE.Color(0xdff6f4)
 /** What every sparkle leans toward at night: a cool, faint glint. */
 const SPARKLE_NIGHT = new THREE.Color(0xa9c6ff)
+
+const SP_COUNT = SPARKLE.count
+const SP_ANGLE = new Float32Array(SP_COUNT)
+const SP_COS_A = new Float32Array(SP_COUNT)
+const SP_SIN_A = new Float32Array(SP_COUNT)
+const SP_RATE = new Float32Array(SP_COUNT)
+const SP_PHASE_OFF = new Float32Array(SP_COUNT)
+const SP_RADIAL = new Float32Array(SP_COUNT)
+const SP_BASE_W = new Float32Array(SP_COUNT)
+const SP_TURN_RATE = new Float32Array(SP_COUNT)
+const SP_TURN_OFF = new Float32Array(SP_COUNT)
+for (let i = 0; i < SP_COUNT; i++) {
+  const a = i * 2.39996
+  SP_ANGLE[i] = a
+  SP_COS_A[i] = Math.cos(a)
+  SP_SIN_A[i] = Math.sin(a)
+  SP_RATE[i] = 0.75 + 0.5 * ((i * 0.381966) % 1)
+  SP_PHASE_OFF[i] = i * 0.618
+  SP_RADIAL[i] = Math.sqrt((i + 0.5) / SP_COUNT)
+  const h1 = Math.sin(i * 12.9898 + 78.233) * 43758.5453
+  SP_BASE_W[i] = SPARKLE.size + SPARKLE.vary * (h1 - Math.floor(h1))
+  const h2 = Math.sin(i * 12.9898 + 156.466) * 43758.5453
+  SP_TURN_RATE[i] = 1.9 + 1.8 * (h2 - Math.floor(h2))
+  SP_TURN_OFF[i] = i * 1.3
+}
+const SP_REST = SPARKLE.rest
+const SP_GLINT_SPAN = 1 - SPARKLE.rest
+const SP_PIXEL = SPARKLE.pixel
+const SP_NEAR = SPARKLE.near
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
@@ -156,32 +185,58 @@ export class ThermalPlumes implements System {
         const col = c.hotSpring ? steam : warmAir
         const offX = x - c.x, offZ = z - c.z
         if (localized) {
+          if (sparkleGain <= 0) continue
           const tint = this.tint.copy(look)
           if (c.hotSpring) tint.lerp(SPARKLE_STEAM, 0.4)
           tint.lerp(SPARKLE_NIGHT, (1 - day) * 0.6)
-          for (let i = 0; i < SPARKLE.count && sparkleGain > 0; i++) {
-            const angle = i * 2.39996 + c.x
-            const phase = (this.time * locRate * (0.75 + 0.5 * ((i * 0.381966) % 1)) + i * 0.618) % 1
-            plumePosition(c, i, SPARKLE.count, angle, phase, true, pPos)
-            const px = pPos.x + offX, pz = pPos.z + offZ
-            const ex = px - camX, ey = pPos.y - camY, ez = pz - camZ
-            const distance = Math.sqrt(ex * ex + ey * ey + ez * ez)
-            const size = sparkleSize(i, distance, sparkleScale)
+          const tintR = tint.r, tintG = tint.g, tintB = tint.b
+          const tNow = this.time
+          const tLocRate = tNow * locRate
+          const cRot = c.x + tNow * 0.25
+          const cCos = Math.cos(cRot), cSin = Math.sin(cRot)
+          const nearCap = Math.max(SP_NEAR * sparkleScale, SP_PIXEL)
+          const colRadius = c.radius, colHeight = c.height, colY = c.y
+          for (let i = 0; i < SP_COUNT; i++) {
+            const angle = SP_ANGLE[i] + c.x
+            const phase = (tLocRate * SP_RATE[i] + SP_PHASE_OFF[i]) % 1
+            const radius = colRadius * SP_RADIAL[i]
+            const drift = Math.sin(angle + phase * 5) * phase
+            const heading = angle + phase * 2.1 + drift * 0.15
+            const px = x + Math.cos(heading) * radius
+            const py = colY + phase * colHeight
+            const pz = z + Math.sin(heading) * radius
+            const ex = px - camX, ey = py - camY, ez = pz - camZ
+            const distSq = ex * ex + ey * ey + ez * ez
+            if (distSq >= 78400) continue
+            const distance = Math.sqrt(distSq)
+            const baseW = SP_BASE_W[i] * sparkleScale
+            const minSize = distance * SP_PIXEL
+            const maxSize = distance * nearCap
+            const size = baseW < minSize ? minSize : baseW > maxSize ? maxSize : baseW
             // Drawn wider than it is, it is dimmed by as much, and it fades out toward the edge of reach.
-            const spread = Math.min(1, sparkleWidth(i, sparkleScale) / size)
-            const far = 1 - Math.min(1, Math.max(0, (distance - 200) * (1 / 80)))
-            const light = sparkleLight(i, this.time, phase) * sparkleGain * far * Math.max(spread, 0.35)
+            const spread = baseW < size ? baseW / size : 1
+            const far = distance <= 200 ? 1 : 1 - (distance - 200) * (1 / 80)
+            const clampedPhase = phase < 0 ? 0 : phase > 1 ? 1 : phase
+            const env = Math.sin(Math.PI * clampedPhase)
+            const turn = Math.sin(tNow * SP_TURN_RATE[i] + SP_TURN_OFF[i])
+            let glint = 0
+            if (turn > 0) {
+              const t2 = turn * turn
+              glint = t2 * t2
+            }
+            const light = env * (SP_REST + SP_GLINT_SPAN * glint) * sparkleGain * far * (spread > 0.35 ? spread : 0.35)
             // Each turns slowly, so the rays of a hundred motes never line up.
-            const rot = angle + this.time * 0.25
-            const cr = Math.cos(rot) * size, sr = Math.sin(rot) * size
+            const cosA = SP_COS_A[i], sinA = SP_SIN_A[i]
+            const cr = (cCos * cosA - cSin * sinA) * size
+            const sr = (cSin * cosA + cCos * sinA) * size
             const o = count * 16
             meshMat[o] = bx0 * cr + by0 * sr; meshMat[o + 1] = bx1 * cr + by1 * sr; meshMat[o + 2] = bx2 * cr + by2 * sr; meshMat[o + 3] = 0
             meshMat[o + 4] = -bx0 * sr + by0 * cr; meshMat[o + 5] = -bx1 * sr + by1 * cr; meshMat[o + 6] = -bx2 * sr + by2 * cr; meshMat[o + 7] = 0
             meshMat[o + 8] = bz0; meshMat[o + 9] = bz1; meshMat[o + 10] = bz2; meshMat[o + 11] = 0
-            meshMat[o + 12] = px; meshMat[o + 13] = pPos.y; meshMat[o + 14] = pz; meshMat[o + 15] = 1
+            meshMat[o + 12] = px; meshMat[o + 13] = py; meshMat[o + 14] = pz; meshMat[o + 15] = 1
             if (meshCol) {
               const c3 = count * 3
-              meshCol[c3] = tint.r * light; meshCol[c3 + 1] = tint.g * light; meshCol[c3 + 2] = tint.b * light
+              meshCol[c3] = tintR * light; meshCol[c3 + 1] = tintG * light; meshCol[c3 + 2] = tintB * light
             }
             count++
           }
