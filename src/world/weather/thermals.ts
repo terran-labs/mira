@@ -96,15 +96,68 @@ export function thermalAcceleration(strength: number, cap: number, verticalSpeed
   return strength * support * (gravity + 2 * Math.min(cap, Math.max(0, error)))
 }
 
-/** Distribute rising wisps through the same volume sampled by the vehicle. */
+/**
+ * Distribute what marks a thermal through the same volume sampled by the vehicle. In a
+ * localized pocket each mote keeps its own distance from the axis and turns slowly round it as
+ * it rises, about a third of a turn from foot to top: a buoyant draft, not a straight line.
+ */
 export function plumePosition(c: ThermalColumn, i: number, count: number, angle: number,
   phase: number, localized: boolean, out: Vec3Like): void {
   const radius = localized ? c.radius * Math.sqrt((i + 0.5) / count) : 1 + i % 6
   const drift = Math.sin(angle + phase * 5) * phase
-  const heading = localized ? angle + drift * 0.15 : angle
+  const heading = localized ? angle + phase * 2.1 + drift * 0.15 : angle
   out.x = c.x + Math.cos(heading) * radius + (localized ? 0 : drift)
   out.y = c.y + phase * (localized ? c.height : 17)
   out.z = c.z + Math.sin(heading) * radius
+}
+
+/**
+ * The sparkles that mark a localized thermal (issue 376). The owner, 6 December 2026: thermals
+ * are to be subtle and elegant, "perhaps just like sparkles or shimmers, not like giant blobs in
+ * the sky". Each mote is a speck a hand wide. Far off it is drawn no smaller than a few pixels
+ * and dimmed to match, and close to it is held to a fleck, so a column is a faint shimmer from
+ * anywhere and never a patch of sky.
+ */
+export const SPARKLE = {
+  /** Motes in one column. */
+  count: 72,
+  /** A mote's width, metres: the smallest, and how much more the largest has. */
+  size: 0.16, vary: 0.14,
+  /**
+   * The narrowest and the widest a mote is ever drawn, as shares of its distance from the eye:
+   * a few pixels far off, so it does not flicker out between them, and no more than a fleck
+   * when it drifts past the camera.
+   */
+  pixel: 0.008, near: 0.02,
+  /** How much brighter than the sky's own white a glint is: it is a point of light, in a scene that is tone mapped. */
+  gain: 20,
+  /** Light a mote keeps between glints, as a share of a glint's. */
+  rest: 0.25,
+} as const
+
+/** A repeatable 0..1 number for mote `i`, different for each `salt`. */
+const moteHash = (i: number, salt: number): number => { const v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453; return v - Math.floor(v) }
+
+/** How wide mote `i` is, metres. `scale` is the size slider. */
+export function sparkleWidth(i: number, scale: number): number {
+  return (SPARKLE.size + SPARKLE.vary * moteHash(i, 1)) * scale
+}
+
+/** How wide mote `i` is drawn, metres, `distance` metres from the eye. */
+export function sparkleSize(i: number, distance: number, scale: number): number {
+  return Math.min(Math.max(sparkleWidth(i, scale), distance * SPARKLE.pixel), distance * Math.max(SPARKLE.near * scale, SPARKLE.pixel))
+}
+
+/**
+ * How bright mote `i` is, 0 to 1, at `time` seconds and `phase` (0 as it leaves the foot of the
+ * column, 1 at its top). It fades in from nothing and out to nothing, and between a low resting
+ * light it glints briefly, each mote on its own beat, as a speck turning in sunlight does.
+ */
+export function sparkleLight(i: number, time: number, phase: number): number {
+  const envelope = Math.sin(Math.PI * Math.min(1, Math.max(0, phase)))
+  const turn = Math.max(0, Math.sin(time * (1.9 + 1.8 * moteHash(i, 2)) + i * 1.3))
+  const glint = turn * turn * turn * turn
+  return envelope * (SPARKLE.rest + (1 - SPARKLE.rest) * glint)
 }
 
 const cache = new WeakMap<Terrain, { seed: number; radiusScale: number; columns: ThermalColumn[] }>()

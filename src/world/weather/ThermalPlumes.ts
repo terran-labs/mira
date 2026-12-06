@@ -1,17 +1,41 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, smoothstep, uniform, uv } from 'three/tsl'
-import { localizedThermals, worldSeed } from '../../../shared/params'
+import { Fn, If, abs, float, max, min, smoothstep, uniform, uv } from 'three/tsl'
+import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { atmosphereValue, thermals } from './params'
-import { plumePosition, thermalColumns } from './thermals'
+import { terrainLook } from '../terrain/settings'
+import { SPARKLE, plumePosition, sparkleLight, sparkleSize, sparkleWidth, thermalColumns } from './thermals'
 
+/**
+ * What marks a thermal in the air.
+ *
+ * With localized thermals (`weather.localizedThermals`, the beta's look) it is sparkles: small
+ * motes that rise inside the column a vehicle can catch lift in, turning slowly round its axis,
+ * each glinting briefly as a speck of dust or ice does in sunlight (issue 376; the owner,
+ * 6 December 2026: "subtle, elegant, perhaps just like sparkles or shimmers, not like giant blobs
+ * in the sky"). Their colour is the world's own light: warm on the hot and dry worlds, silver on
+ * the cold ones, cooler and dimmer at night. Without localized thermals it is the shipped wisps.
+ *
+ * Either way it is one instanced draw of one material built with the world, and no texture.
+ */
 const flecks = 16
 const warmAir = new THREE.Color(0xff9868)
 const steam = new THREE.Color(0xbbdada)
+
+const P = { group: 'Weather', scope: 'client' } as const
+export const thermalSparkle = defineParam({ ...P, id: 'weather.thermalSparkle', label: 'Thermal sparkles: brightness', default: 1, min: 0, max: 3, step: 0.05 })
+export const thermalSparkleSize = defineParam({ ...P, id: 'weather.thermalSparkleSize', label: 'Thermal sparkles: size', default: 1, min: 0.3, max: 3, step: 0.05 })
+
+/** A sparkle's colour by biome (terrain.look): sunlit dust on the hot and dry worlds, ice on the cold ones. */
+const SPARKLE_TINT = [0xffc890, 0xffe2b0, 0xe6f1ff, 0xfff3dc, 0xd4e8ff, 0xffc4b8, 0xffd9a2, 0xe8eef8, 0xe8f6cf].map(hex => new THREE.Color(hex))
+/** Over a hot spring the motes lean toward its steam. */
+const SPARKLE_STEAM = new THREE.Color(0xdff6f4)
+/** What every sparkle leans toward at night: a cool, faint glint. */
+const SPARKLE_NIGHT = new THREE.Color(0xa9c6ff)
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
@@ -19,7 +43,8 @@ export class ThermalPlumes implements System {
   private readonly material = new THREE.MeshBasicNodeMaterial({
     color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   })
-  private readonly mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.material, 12 * flecks)
+  private readonly mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.material, 12 * Math.max(flecks, SPARKLE.count))
+  private readonly tint = new THREE.Color()
   private readonly bubbles = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 12, 8),
     new THREE.MeshStandardNodeMaterial({ color: 0xb6d9d0, metalness: 0.05, roughness: 0.16,
@@ -28,19 +53,26 @@ export class ThermalPlumes implements System {
   )
   private readonly point = new THREE.Object3D()
 
-  constructor(private readonly game: Game, private readonly terrain: Terrain, _sunDirection: THREE.Vector3) {
+  constructor(private readonly game: Game, private readonly terrain: Terrain, private readonly sunDirection: THREE.Vector3) {
     this.material.opacityNode = Fn(() => {
       const out = float(0).toVar()
       const local = uv().sub(0.5).toVar()
-      const lx = local.x.toVar()
-      // Uncalibrated plumes (default) skip per-pixel sin() bend completely.
-      If(this.calibrated.greaterThan(0.5), () => {
-        lx.addAssign(local.y.mul(8).sin().mul(0.16))
-      })
-      const d2 = lx.mul(lx).add(local.y.mul(local.y)).toVar()
+      const d2 = local.x.mul(local.x).add(local.y.mul(local.y)).toVar()
       // Skip sqrt() + smoothstep on the ~21.5% transparent corners outside radius 0.5.
       If(d2.lessThan(0.25), () => {
-        out.assign(float(1).sub(smoothstep(0.02, 0.5, d2.sqrt())).mul(this.plumeGain))
+        If(this.calibrated.greaterThan(0.5), () => {
+          // A sparkle: a crisp core, a soft halo that is gone before the quad's edge, and four
+          // fine rays, as a point of light has through an eye or a lens.
+          const d = d2.sqrt().mul(2).toVar()
+          const ax = abs(local.x), ay = abs(local.y)
+          const core = float(1).sub(smoothstep(0.0, 0.3, d))
+          const fade = float(1).sub(d).toVar()
+          const halo = fade.mul(fade).mul(fade).mul(0.07)
+          const ray = float(1).sub(smoothstep(0.0, 0.045, min(ax, ay))).mul(fade.mul(fade)).mul(0.45)
+          out.assign(max(core, ray).add(halo).mul(this.plumeGain))
+        }).Else(() => {
+          out.assign(float(1).sub(smoothstep(0.02, 0.5, d2.sqrt())).mul(this.plumeGain))
+        })
       })
       return out
     })()
@@ -66,7 +98,7 @@ export class ThermalPlumes implements System {
     if (!active && this.mesh.count === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0
     this.calibrated.value = localized ? 1 : 0
-    this.plumeGain.value = localized ? 0.47 : 0.23
+    this.plumeGain.value = localized ? 1 : 0.23
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
@@ -87,7 +119,13 @@ export class ThermalPlumes implements System {
       const bubMat = this.bubbles.instanceMatrix.array as Float32Array
       const pPos = this.point.position
       const halfSize = size ? size * 0.5 : 0
-      const thermGain = thermals.value * (localized ? 7 : 1)
+      const thermGain = thermals.value
+      const camY = camera.position.y
+      // The world's light: its biome's tint by day, a cooler and fainter glint at night.
+      const day = Math.min(1, Math.max(0, (this.sunDirection.y + 0.05) * 4))
+      const look = SPARKLE_TINT[terrainLook.value] ?? SPARKLE_TINT[1]
+      const sparkleGain = SPARKLE.gain * thermalSparkle.value * Math.min(1, thermals.value) * (0.35 + 0.65 * day)
+      const sparkleScale = thermalSparkleSize.value
       const cols = thermalColumns(this.terrain, worldSeed.value)
       for (let ci = 0; ci < cols.length; ci++) {
         const c = cols[ci]
@@ -113,29 +151,52 @@ export class ThermalPlumes implements System {
             bubMat[o + 12] = x + radius * Math.cos(angle); bubMat[o + 13] = c.y + width * 0.46; bubMat[o + 14] = z + radius * Math.sin(angle); bubMat[o + 15] = 1
           }
         }
-        const height = localized ? c.height : 17
-        const locRate = 4 / height
+        // A sparkle climbs at about the pace the lift would carry a vehicle.
+        const locRate = 4 / c.height
         const col = c.hotSpring ? steam : warmAir
         const offX = x - c.x, offZ = z - c.z
+        if (localized) {
+          const tint = this.tint.copy(look)
+          if (c.hotSpring) tint.lerp(SPARKLE_STEAM, 0.4)
+          tint.lerp(SPARKLE_NIGHT, (1 - day) * 0.6)
+          for (let i = 0; i < SPARKLE.count && sparkleGain > 0; i++) {
+            const angle = i * 2.39996 + c.x
+            const phase = (this.time * locRate * (0.75 + 0.5 * ((i * 0.381966) % 1)) + i * 0.618) % 1
+            plumePosition(c, i, SPARKLE.count, angle, phase, true, pPos)
+            const px = pPos.x + offX, pz = pPos.z + offZ
+            const ex = px - camX, ey = pPos.y - camY, ez = pz - camZ
+            const distance = Math.sqrt(ex * ex + ey * ey + ez * ez)
+            const size = sparkleSize(i, distance, sparkleScale)
+            // Drawn wider than it is, it is dimmed by as much, and it fades out toward the edge of reach.
+            const spread = Math.min(1, sparkleWidth(i, sparkleScale) / size)
+            const far = 1 - Math.min(1, Math.max(0, (distance - 200) * (1 / 80)))
+            const light = sparkleLight(i, this.time, phase) * sparkleGain * far * Math.max(spread, 0.35)
+            // Each turns slowly, so the rays of a hundred motes never line up.
+            const rot = angle + this.time * 0.25
+            const cr = Math.cos(rot) * size, sr = Math.sin(rot) * size
+            const o = count * 16
+            meshMat[o] = bx0 * cr + by0 * sr; meshMat[o + 1] = bx1 * cr + by1 * sr; meshMat[o + 2] = bx2 * cr + by2 * sr; meshMat[o + 3] = 0
+            meshMat[o + 4] = -bx0 * sr + by0 * cr; meshMat[o + 5] = -bx1 * sr + by1 * cr; meshMat[o + 6] = -bx2 * sr + by2 * cr; meshMat[o + 7] = 0
+            meshMat[o + 8] = bz0; meshMat[o + 9] = bz1; meshMat[o + 10] = bz2; meshMat[o + 11] = 0
+            meshMat[o + 12] = px; meshMat[o + 13] = pPos.y; meshMat[o + 14] = pz; meshMat[o + 15] = 1
+            if (meshCol) {
+              const c3 = count * 3
+              meshCol[c3] = tint.r * light; meshCol[c3 + 1] = tint.g * light; meshCol[c3 + 2] = tint.b * light
+            }
+            count++
+          }
+          continue
+        }
         for (let i = 0; i < flecks; i++) {
           const angle = i * 2.4 + c.x
-          const phase = (this.time * (localized ? locRate : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
-          plumePosition(c, i, flecks, angle, phase, localized, pPos)
+          const phase = (this.time * (0.09 + (i % 3) * 0.02) + i * 0.618) % 1
+          plumePosition(c, i, flecks, angle, phase, false, pPos)
           const width = Math.sin(Math.PI * phase) * thermGain
           const ember = i % 3 === 0
           const sx = width * (ember ? 0.17 : 0.7), sy = width * (ember ? 0.26 : 2.1)
           const o = count * 16
-          if (localized) {
-            const rot = 0.28 * Math.sin(angle + phase * 4)
-            const cr = Math.cos(rot), sr = Math.sin(rot)
-            const rx0 = bx0 * cr + by0 * sr, rx1 = bx1 * cr + by1 * sr, rx2 = bx2 * cr + by2 * sr
-            const ry0 = -bx0 * sr + by0 * cr, ry1 = -bx1 * sr + by1 * cr, ry2 = -bx2 * sr + by2 * cr
-            meshMat[o] = rx0 * sx; meshMat[o + 1] = rx1 * sx; meshMat[o + 2] = rx2 * sx; meshMat[o + 3] = 0
-            meshMat[o + 4] = ry0 * sy; meshMat[o + 5] = ry1 * sy; meshMat[o + 6] = ry2 * sy; meshMat[o + 7] = 0
-          } else {
-            meshMat[o] = bx0 * sx; meshMat[o + 1] = bx1 * sx; meshMat[o + 2] = bx2 * sx; meshMat[o + 3] = 0
-            meshMat[o + 4] = by0 * sy; meshMat[o + 5] = by1 * sy; meshMat[o + 6] = by2 * sy; meshMat[o + 7] = 0
-          }
+          meshMat[o] = bx0 * sx; meshMat[o + 1] = bx1 * sx; meshMat[o + 2] = bx2 * sx; meshMat[o + 3] = 0
+          meshMat[o + 4] = by0 * sy; meshMat[o + 5] = by1 * sy; meshMat[o + 6] = by2 * sy; meshMat[o + 7] = 0
           meshMat[o + 8] = bz0; meshMat[o + 9] = bz1; meshMat[o + 10] = bz2; meshMat[o + 11] = 0
           meshMat[o + 12] = pPos.x + offX; meshMat[o + 13] = pPos.y; meshMat[o + 14] = pPos.z + offZ; meshMat[o + 15] = 1
           if (meshCol) {
