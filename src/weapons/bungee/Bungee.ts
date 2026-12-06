@@ -683,7 +683,7 @@ export class Bungee implements System {
       this.lastPress = this.game.time
     }
     const me = this.hooks.vehicleOf(c.owner)
-    const length = me ? this.span(c, bodyCom(me.body)) : c.rest
+    const length = me ? this.span(c, bodyCom(me.body, this.ctrlCom)) : c.rest
     const t = this.tuning()
     // Reeling in never winds the stretch past where the pull saturates: holding the reel
     // against a stuck load waits instead of storing an ever larger spring.
@@ -730,15 +730,16 @@ export class Bungee implements System {
     const h = c.hook!
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) { this.remove(c.owner); return }
-    const ref = bodyCom(owner.body)
+    const ref = bodyCom(owner.body, this.ctrlCom)
     const size = this.hooks.wrapSize()
     if (size > 0) {
       h.pos.x = nearestImage(h.pos.x, ref.x, size)
       h.pos.z = nearestImage(h.pos.z, ref.z, size)
     }
     h.prev.copy(h.pos)
-    const dist = h.vel.length() * dt
-    const dir = h.vel.clone().normalize()
+    const speed = h.vel.length()
+    const dist = speed * dt
+    const dir = speed > 0 ? this.flyDir.copy(h.vel).multiplyScalar(1 / speed) : this.flyDir.set(0, 0, 0)
     const mine = c.owner === this.hooks.self()
     // Only the owner decides what its hook catches; a relayed hook just flies for show until
     // the owner's 'on' or 'off' arrives.
@@ -758,34 +759,51 @@ export class Bungee implements System {
     // A loose physics body that is not a vehicle anchors where it was touched, like ground.
     if (victim !== null && !bungeeVehicles.value) { this.letGo('released'); return }
     c.hook = null
-    const span = this.span(c, ref, victim, hit.point)
+    const span = this.span(c, ref, victim, h.pos)
     c.to = victim
-    c.at = victim === null ? this.canonical3(hit.point) : null
+    c.at = victim === null ? this.canonical3(h.pos) : null
     c.normal.copy(hit.normal)
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, span))
     c.since = this.game.time
     c.twang = 1
     if (victim === null) this.stats.attachedGround++
     else this.stats.attachedVehicle++
-    this.hooks.cue?.('bungeeAttach', hit.point)
+    this.hooks.cue?.('bungeeAttach', h.pos)
     this.send(c, true)
   }
 
-  private castHook(from: THREE.Vector3, dir: THREE.Vector3, dist: number, skip: RAPIER.RigidBody, skipped = new Set<number>()) {
-    const self = this.hooks.self()
+  private readonly ctrlCom = new THREE.Vector3()
+  private readonly flyDir = new THREE.Vector3()
+  private readonly castOrigin = new THREE.Vector3()
+  private readonly castSkipped = new Set<number>()
+  private readonly castHit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), handle: null as number | null }
+  private castSelf = 0
+  private castActiveSkipped: Set<number> = this.castSkipped
+  private readonly castFilter = (col: RAPIER.Collider): boolean => {
+    const p = col.parent()
+    if (!p) return true
+    if (this.hooks.idOfBody(p.handle) === this.castSelf) return false
+    return !this.castActiveSkipped.has(p.handle)
+  }
+
+  private castHook(from: THREE.Vector3, dir: THREE.Vector3, dist: number, skip: RAPIER.RigidBody, skipped?: Set<number>) {
+    this.castSelf = this.hooks.self()
+    let activeSkipped = skipped
+    if (!activeSkipped) {
+      this.castSkipped.clear()
+      activeSkipped = this.castSkipped
+    }
+    this.castActiveSkipped = activeSkipped
     let remaining = dist
-    const origin = from.clone()
+    const origin = this.castOrigin.copy(from)
+    const ro = this.ray.origin
+    const rd = this.ray.dir
+    rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
     for (let attempt = 0; attempt < 4 && remaining > 0.01; attempt++) {
-      this.ray.origin = { x: origin.x, y: origin.y, z: origin.z }
-      this.ray.dir = { x: dir.x, y: dir.y, z: dir.z }
+      ro.x = origin.x; ro.y = origin.y; ro.z = origin.z
       const hit = this.game.world.castRayAndGetNormal(
         this.ray, remaining, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
-        undefined, skip, (col) => {
-          const p = col.parent()
-          if (!p) return true
-          if (this.hooks.idOfBody(p.handle) === self) return false
-          return !skipped.has(p.handle)
-        },
+        undefined, skip, this.castFilter,
       )
       if (!hit) return null
       const parent = hit.collider.parent()
@@ -794,18 +812,18 @@ export class Bungee implements System {
       if (victim !== null) {
         const target = this.hooks.vehicleOf(victim)
         if (target && isTransparentOnlyHit(target.object, origin, dir, hit.timeOfImpact)) {
-          skipped.add(handle!)
+          activeSkipped.add(handle!)
           const advance = Math.min(remaining, hit.timeOfImpact + 0.02)
           origin.addScaledVector(dir, advance)
           remaining -= advance
           continue
         }
       }
-      return {
-        point: origin.clone().addScaledVector(dir, hit.timeOfImpact),
-        normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
-        handle,
-      }
+      const res = this.castHit
+      res.point.copy(origin).addScaledVector(dir, hit.timeOfImpact)
+      res.normal.set(hit.normal.x, hit.normal.y, hit.normal.z)
+      res.handle = handle
+      return res
     }
     return null
   }
@@ -967,13 +985,15 @@ export class Bungee implements System {
     if (side.lengthSq() < 1e-6) side.set(1, 0, 0)
     side.normalize()
     const n = look.segments
+    const invN = 1 / n
+    const sag4 = sag * 4
+    // A plucked string: a twang on attach, and a hum that rises with tension.
+    const wobbleAmp = still ? 0 : (c.twang * 0.7 + glow * 0.05) * Math.sin(time * (18 + glow * 30))
     for (let i = 0; i <= n; i++) {
-      const u = i / n
+      const u = i * invN
       const p = this.points[i].lerpVectors(a, b, u)
-      p.y -= sag * 4 * u * (1 - u)
-      // A plucked string: a twang on attach, and a hum that rises with tension.
-      const wobble = still ? 0 : (c.twang * 0.7 + glow * 0.05) * Math.sin(Math.PI * u) * Math.sin(time * (18 + glow * 30))
-      p.addScaledVector(side, wobble)
+      p.y -= sag4 * u * (1 - u)
+      if (wobbleAmp !== 0) p.addScaledVector(side, wobbleAmp * Math.sin(Math.PI * u))
     }
     if (this.hooks.surface) drapeCord(this.points, n + 1, this.hooks.surface)
     // Taut, the cord takes its owner's paint; worked out again only when the paint changes.
@@ -1030,7 +1050,10 @@ export class Bungee implements System {
       if (l.to !== null) { const v = this.hooks.vehicleOf(l.to); if (v) b = this.hitch(v, this.drawB) } else if (l.anchor) b = this.drawB.copy(l.anchor)
       // Both ends in the same image of the wrapping world as the rope itself.
       const ref = rope.pos[0]
-      if (size > 0) for (const p of [a, b]) if (p) { p.x = nearestImage(p.x, ref.x, size); p.z = nearestImage(p.z, ref.z, size) }
+      if (size > 0) {
+        if (a) { a.x = nearestImage(a.x, ref.x, size); a.z = nearestImage(a.z, ref.z, size) }
+        if (b) { b.x = nearestImage(b.x, ref.x, size); b.z = nearestImage(b.z, ref.z, size) }
+      }
       const step = Math.min(dt, 1 / 30) / 2
       rope.step(step, a, b, ground); rope.step(step, a, b, ground)
       // Drawn as a cord still half under tension as it goes (wider and brighter than slack),
