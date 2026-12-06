@@ -451,6 +451,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
+  let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -501,6 +502,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
     if (planetary) sky.updateOrbitMap(_terrain, camera.x, camera.z)
     atmoLive.on = planetary ? 1 : 0
+    let camAirAtAltitude = 1
     if (planetary) {
       updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
       if (atmo.lut.ratio !== atmoTable) { atmoTable = atmo.lut.ratio; writeAtmoLut(atmo.lut) }
@@ -515,7 +517,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.discE = atmoDiscE(sun[1], atmo.shape, altitude)
       atmoLive.planetAir = atmo.air
       atmoLive.limb = limbSine(atmo.shape.radius, altitude)
-      atmoLive.air = airAt(altitude, atmo.shape) * atmo.air
+      camAirAtAltitude = airAt(altitude, atmo.shape)
+      atmoLive.air = camAirAtAltitude * atmo.air
       // The sky layer sits in the middle of the volumetric layer's slab, so the two agree.
       atmoLive.cloudHeight = postCloudBase.value * (0.5 + P.cloudElevation.value) + postCloudDepth.value * 0.5
       for (let i = 0; i < 3; i++) { atmoLive.tauR[i] = atmo.tauR[i]; atmoLive.tauM[i] = atmo.tauM[i] }
@@ -759,7 +762,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     hz.curvedK.value = h.height * invR * EIGHT_INV_PI
     hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
     // The uniform fog thins with the air too, as it does on the land (fog.ts).
-    hz.uniformDensity.value = fogState.density * air * (planetary ? airAt(game.camera.position.y, atmo.shape) : 1)
+    const camAirForFog = planetary ? (game.camera.position.y >= ATMO_MIN_ALTITUDE ? camAirAtAltitude : airAt(game.camera.position.y, atmo.shape)) : 1
+    hz.uniformDensity.value = fogState.density * air * camAirForFog
     hz.camAbove.value = camAbove
     hz.invR.value = invR
     ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
@@ -804,23 +808,34 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
     const horizonFade = Math.max(lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1]), moon * brightest)
-    const grazing = stabilize ? 1 - smoothstep(0, Math.sin(THREE.MathUtils.degToRad(shadowFloor.value * 2)), sun[1]) : 0
-    light.shadow.radius = shadowSoftness.value
-    light.shadow.intensity = shadowStrength.value * horizonFade
-    if (csm) for (const l of csm.lights) {
-      if (!l.shadow) continue
-      const camera = l.shadow.camera
-      const width = camera.right - camera.left
-      if ((stabilize || restoreBias) && csmAspect !== 0) {
-        l.shadow.normalBias = cascadeNormalBias(width / l.shadow.mapSize.width, grazing)
-        const far = cascadeFar(light.shadow.camera.far, width, csm.lightMargin, grazing)
-        if (camera.far !== far) {
-          camera.far = far
-          camera.updateProjectionMatrix()
+    const sf = shadowFloor.value
+    if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
+    const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
+    const shadowRad = shadowSoftness.value
+    const shadowInt = shadowStrength.value * horizonFade
+    light.shadow.radius = shadowRad
+    light.shadow.intensity = shadowInt
+    if (csm) {
+      const lights = csm.lights
+      const needAdjust = (stabilize || restoreBias) && csmAspect !== 0
+      const baseFar = light.shadow.camera.far
+      for (let i = 0; i < lights.length; i++) {
+        const l = lights[i]
+        if (!l.shadow) continue
+        const sh = l.shadow
+        if (needAdjust) {
+          const camera = sh.camera
+          const width = camera.right - camera.left
+          sh.normalBias = cascadeNormalBias(width / sh.mapSize.width, grazing)
+          const far = cascadeFar(baseFar, width, csm.lightMargin, grazing)
+          if (camera.far !== far) {
+            camera.far = far
+            camera.updateProjectionMatrix()
+          }
         }
+        sh.radius = shadowRad
+        sh.intensity = shadowInt
       }
-      l.shadow.radius = shadowSoftness.value
-      l.shadow.intensity = shadowStrength.value * horizonFade
     }
   }
 

@@ -107,7 +107,10 @@ export function horizonDip(radius: number, altitude: number): number {
  * 0 at eye height, so the ground's sky sits where it always has.
  */
 export function limbSine(radius: number, altitude: number): number {
-  return Math.sin(horizonDip(radius, altitude - ATMO_EYE_HEIGHT))
+  const h = altitude - ATMO_EYE_HEIGHT
+  if (!(h > 0)) return 0
+  const c = radius / (radius + h)
+  return Math.sqrt(Math.max(0, 1 - c * c))
 }
 
 /** Share of the ground's air left at `altitude`: 1 on the ground, 0 in space. */
@@ -208,23 +211,60 @@ export function createAtmoState(): AtmoState {
   return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1 }
 }
 
+interface AtmoCacheKey {
+  radius: number; height: number; density: number; steps: number
+  rayleigh: number; turbidity: number; mieCoefficient: number; mieDirectionalG: number
+  atmosphere: number; r0: number; r1: number; r2: number
+}
+const atmoStateCache = new WeakMap<AtmoState, AtmoCacheKey>()
+
 /**
  * Bring `state` up to date with the sky's settings and the planet's size. The table is rebuilt
  * only when R / H has changed. `density` is sky.atmoDensity.
  */
 export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number): AtmoState {
+  const clampedH = Math.max(1, height)
+  const clampedD = Math.max(0, density)
+  const clampedSteps = clamp(Math.round(steps), 2, ATMO_MAX_STEPS)
+  const atmo = p.atmosphere ?? 1
+  const rc = p.rayleighColor
+  const cached = atmoStateCache.get(state)
+  if (
+    cached
+    && cached.radius === radius && cached.height === clampedH
+    && cached.density === clampedD && cached.steps === clampedSteps
+    && cached.rayleigh === p.rayleigh && cached.turbidity === p.turbidity
+    && cached.mieCoefficient === p.mieCoefficient && cached.mieDirectionalG === p.mieDirectionalG
+    && cached.atmosphere === atmo && cached.r0 === rc[0] && cached.r1 === rc[1] && cached.r2 === rc[2]
+  ) {
+    return state
+  }
   state.shape.radius = radius
-  state.shape.height = Math.max(1, height)
+  state.shape.height = clampedH
   const ratio = state.shape.radius / state.shape.height
   if (Math.abs(ratio - state.lut.ratio) > 1e-6 * ratio) buildAtmoLut(state.shape, state.lut)
-  const d = Math.max(0, density)
   betaR(p, state.tauR)
   betaM(p, state.tauM)
-  for (let i = 0; i < 3; i++) { state.tauR[i] *= RAYLEIGH_ZENITH_LENGTH * d; state.tauM[i] *= MIE_ZENITH_LENGTH * d }
+  const rayScale = RAYLEIGH_ZENITH_LENGTH * clampedD
+  const mieScale = MIE_ZENITH_LENGTH * clampedD
+  for (let i = 0; i < 3; i++) { state.tauR[i] *= rayScale; state.tauM[i] *= mieScale }
   state.g = clamp(p.mieDirectionalG, 0, 0.9999)
-  state.steps = clamp(Math.round(steps), 2, ATMO_MAX_STEPS)
-  state.air = clamp(p.atmosphere ?? 1, 0, 1)
+  state.steps = clampedSteps
+  state.air = clamp(atmo, 0, 1)
   state.sunScale = atmoSunScale(state, p)
+  if (cached) {
+    cached.radius = radius; cached.height = clampedH; cached.density = clampedD; cached.steps = clampedSteps
+    cached.rayleigh = p.rayleigh; cached.turbidity = p.turbidity
+    cached.mieCoefficient = p.mieCoefficient; cached.mieDirectionalG = p.mieDirectionalG
+    cached.atmosphere = atmo; cached.r0 = rc[0]; cached.r1 = rc[1]; cached.r2 = rc[2]
+  } else {
+    atmoStateCache.set(state, {
+      radius, height: clampedH, density: clampedD, steps: clampedSteps,
+      rayleigh: p.rayleigh, turbidity: p.turbidity,
+      mieCoefficient: p.mieCoefficient, mieDirectionalG: p.mieDirectionalG,
+      atmosphere: atmo, r0: rc[0], r1: rc[1], r2: rc[2],
+    })
+  }
   return state
 }
 
@@ -313,9 +353,11 @@ const _lut: [number, number] = [0, 0]
  * as a fault. The edge's dip comes in over the next two scale heights.
  */
 function sunAboveLimb(sunY: number, shape: AtmoShape, altitude: number): number {
+  const clamped = clamp(sunY, -1, 1)
   const scale = shape.height * RAYLEIGH_SCALE_SHARE
+  if (altitude <= scale) return clamped
   const dip = horizonDip(shape.radius, altitude) * smoothstep(scale, 3 * scale, altitude)
-  return Math.sin(Math.min(Math.PI / 2, Math.asin(clamp(sunY, -1, 1)) + dip))
+  return Math.sin(Math.min(Math.PI / 2, Math.asin(clamped) + dip))
 }
 
 /**
@@ -349,10 +391,13 @@ export const ATMO_DEEP_COLUMN = 3
  * horizon, with the sun counted as up from high above until it meets the planet's edge as
  * seen from `altitude`. On the ground the sky goes dark when it always has.
  */
-const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE / ATMO_SUN_STEEPNESS))
+const INV_ATMO_SUN_STEEPNESS = 1 / ATMO_SUN_STEEPNESS
+const INV_ATMO_DUSK_COLUMN = 1 / ATMO_DUSK_COLUMN
+const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE * INV_ATMO_SUN_STEEPNESS))
+const INV_ATMO_SUN_ZENITH = 1 / ATMO_SUN_ZENITH
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
   const y = sunAboveLimb(sunY, shape, altitude)
-  return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) / ATMO_SUN_STEEPNESS)) / ATMO_SUN_ZENITH
+  return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) * INV_ATMO_SUN_STEEPNESS)) * INV_ATMO_SUN_ZENITH
 }
 
 /** Preetham's sun intensity for the sun's disc, lit from high above until it meets the planet's edge. */
@@ -394,12 +439,13 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
   atmoMarch(dir, sun, altitude, a, ray)
   const air = Math.min(1, ray.column) * a.air
   const sunlight = atmoSunlight(sun[1], a.shape, altitude)
-  const grade = lowSunGrade(sun[1]), tint = glowTint(p, _glow)
-  const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column / ATMO_DUSK_COLUMN)
+  const grade = lowSunGrade(sun[1])
+  const tint = grade > 0 ? glowTint(p, _glow) : _glow
+  const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
   for (let i = 0; i < 3; i++) {
     const v = Math.max(0, ray.light[i] * sunlight)
     const pwr = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
-    out[i] = a.sunScale * pwr * (1 + (tint[i] * tint[i] - 1) * warm)
+    out[i] = a.sunScale * pwr * (grade > 0 ? 1 + (tint[i] * tint[i] - 1) * warm : 1)
   }
   const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
   for (let i = 0; i < 3; i++) {

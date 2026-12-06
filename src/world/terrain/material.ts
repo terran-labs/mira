@@ -865,18 +865,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
   const pDx = p.dFdx(), pDy = p.dFdy()
   const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
-  const loose = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved))
   const spark = Fn(() => {
     const s = float(0).toVar()
     const dCam = camDist.toVar()
-    const lse = loose.toVar()
-    // Guard grain footprint, smoothstep, floor, and 3D Simplex noise to close snow/sand pixels (~3% of terrain).
-    If(uResponse.greaterThan(0.001).and(dCam.lessThan(35)).and(lse.greaterThan(0.001)), () => {
-      const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, worldFootprint.mul(45)))
-      const amount = lse.mul(grainVisibility).mul(smoothstep(35, 6, dCam)).mul(uResponse).toVar()
-      If(amount.greaterThan(0.001), () => {
-        const cellAt = p.mul(45).floor().mul(0.731)
-        s.assign(smoothstep(0.42, 0.5, mx_noise_float(cellAt.add(0.37))).mul(amount))
+    // Guard loose-surface mask, grain footprint, smoothstep, floor, and 3D Simplex noise to close pixels (< 35 m).
+    If(uResponse.greaterThan(0.001).and(dCam.lessThan(35)), () => {
+      const lse = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved)).toVar()
+      If(lse.greaterThan(0.001), () => {
+        const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, worldFootprint.mul(45)))
+        const amount = lse.mul(grainVisibility).mul(smoothstep(35, 6, dCam)).mul(uResponse).toVar()
+        If(amount.greaterThan(0.001), () => {
+          const cellAt = p.mul(45).floor().mul(0.731)
+          s.assign(smoothstep(0.42, 0.5, mx_noise_float(cellAt.add(0.37))).mul(amount))
+        })
       })
     })
     return s
@@ -918,7 +919,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     if (richSurface) {
       const mid10 = mid.toVar()
-      const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(paved)).toVar()
       const pavedLocal = paved.toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
@@ -935,6 +935,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
         })
         const ripple = float(0).toVar()
+        const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(pavedLocal)).toVar()
         If(sandy.greaterThan(0.001), () => {
           ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
         })
@@ -956,10 +957,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     }
     const cliffAmount = cliff.mul(uCliffRelief).toVar()
-    const cliffFade = smoothstep(380, 60, dist).toVar()
     const bigN = big.toVar()
     const midN = mid.toVar()
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
+      const cliffFade = smoothstep(380, 60, dist)
       // Nest monotonic cliff resolution octaves (0.5 < 0.68 < 1.8/m) so far cliffs skip sin() and both noises.
       const rStrat = resolved(0.5).toVar()
       If(rStrat.greaterThan(0.001), () => {
