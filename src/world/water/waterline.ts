@@ -158,13 +158,16 @@ function dropLayer(
       })
 
       if (trailScale > 0) {
-        const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
-        const tRad = rad.mul(0.22).toVar()
-        const absLx = abs(lx).toVar()
-        // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
-        If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
-          const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
-          trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+        // Skip both trail smoothsteps outside the narrow vertical band behind the drop (~75% of cell area).
+        If(ly.greaterThan(0.02).and(ly.lessThan(0.46)), () => {
+          const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
+          const tRad = rad.mul(0.22).toVar()
+          const absLx = abs(lx).toVar()
+          // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
+          If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
+            const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+            trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+          })
         })
       }
     })
@@ -216,6 +219,8 @@ export class Waterline {
   private readonly forward = new T.Vector3()
   private readonly rightAxis: [number, number, number] = [0, 0, 0]
   private readonly upAxis: [number, number, number] = [0, 0, 0]
+  private lastFov = Number.NaN
+  private tanHalfFov = 0
 
   constructor(private readonly scene: T.Scene) {
     for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur, this.invDripDur, this.previewFilm]) {
@@ -234,6 +239,8 @@ export class Waterline {
     const notSeaV = float(1).sub(lensNearSea)
     const filmNearV = mix(nearV, float(1), lensNearSea)
     const vPlaneMeta = vec4(invGradV, nearV, filmNearV, notSeaV).toVarying('vWlPlaneMeta')
+    const sVert = uv().mul(2).sub(1)
+    const vSigned = this.plane.x.add(this.plane.y.mul(sVert.x)).add(this.plane.z.mul(sVert.y)).mul(invGradV).toVarying('vWlSigned')
     const waterLipV = this.tint.mul(FILM_LIP).add(vec3(0.8, 0.9, 1).mul(liquidDaylightNode).mul(FILM_LIP_SKY)).min(vec3(FILM_LIP_CAP))
     const vFilmBody = mix(this.tint.mul(FILM_BODY), this.tint.mul(LAVA_FILM_BODY), this.lava).toVarying('vWlFilmBody')
     const vFilmLip = mix(waterLipV, this.tint.mul(LAVA_FILM_LIP), this.lava).toVarying('vWlFilmLip')
@@ -245,11 +252,18 @@ export class Waterline {
       }).Else(() => {
         If(waterlineProbe.lessThan(1.5), () => {
           const s = uv().mul(2).sub(1).toVar()
-          const h = this.plane.x.add(this.plane.y.mul(s.x)).add(this.plane.z.mul(s.y))
-          const signed = h.mul(vPlaneMeta.x).toVar()
-          const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
-          const under = mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate()))
-          const planeBody = below.mul(vPlaneMeta.y).mul(0.55)
+          const signed = vSigned
+          const under = vec3(0).toVar()
+          const bodyAlpha = float(0).toVar()
+          // Skip fitted-plane body shading when sea per-pixel mode owns the surface or crossing is off.
+          If(vPlaneMeta.w.greaterThan(0.001).and(vPlaneMeta.y.greaterThan(0.001)), () => {
+            const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
+            const planeBody = below.mul(vPlaneMeta.y).mul(0.55).mul(vPlaneMeta.w).toVar()
+            bodyAlpha.assign(planeBody)
+            If(planeBody.greaterThan(0.001), () => {
+              under.assign(mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate())))
+            })
+          })
 
           // The film: one profile across the line, from the sea's own curve while the medium is
           // decided per pixel (drawnSurface.ts), else from the fitted plane. Branch rather than
@@ -267,7 +281,6 @@ export class Waterline {
             lineColour.assign(mix(vFilmBody, vFilmLip, film.sheen))
             lineAlpha.assign(film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z))
           })
-          const bodyAlpha = planeBody.mul(vPlaneMeta.w)
 
           const dropColOut = vec3(0).toVar()
           const wetAlpha = float(0).toVar()
@@ -400,7 +413,11 @@ export class Waterline {
     }
 
     const d = camera.near * SHEET
-    const halfH = d * Math.tan((camera.fov * Math.PI) / 360) * SHEET_OVERSIZE, halfW = halfH * camera.aspect
+    if (camera.fov !== this.lastFov) {
+      this.lastFov = camera.fov
+      this.tanHalfFov = Math.tan((camera.fov * Math.PI) / 360)
+    }
+    const halfH = d * this.tanHalfFov * SHEET_OVERSIZE, halfW = halfH * camera.aspect
     camera.getWorldDirection(this.forward)
     this.mesh.position.copy(camera.position).addScaledVector(this.forward, d)
     this.mesh.quaternion.copy(camera.quaternion)
