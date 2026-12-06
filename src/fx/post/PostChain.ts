@@ -1202,7 +1202,9 @@ export class PostChain {
       let sssWarmed = false
       const origSssUpdate = sssNode.updateBefore.bind(sssNode)
       sssNode.updateBefore = (frame: N) => {
-        if (sssWarmed && sssNode.shadowIntensity.value <= 0.001) return
+        // Scene materials can rebuild the contact pass later in the covered sweep.
+        // Submit its final version before the sun first makes it visible.
+        if (sssWarmed && !this.covered && sssNode.shadowIntensity.value <= 0.001) return
         sssWarmed = true
         return origSssUpdate(frame)
       }

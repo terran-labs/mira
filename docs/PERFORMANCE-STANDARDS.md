@@ -201,7 +201,7 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 - Covered entry allows 15 seconds without progress. Its total budget is 45 seconds on
   WebGPU and 90 seconds on WebGL 2, where a cold link can occupy the browser thread.
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
-  resolve, GTAO and SSS links before a target change can delete their programs
+  resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
 - **No binary assets in ordinary play.** Owner's decision, 14 November 2026 (`AGENTS.md`,
   generate it, do not ship it): geometry, shaders and audio are generated.
