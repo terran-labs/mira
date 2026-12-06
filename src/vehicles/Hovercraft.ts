@@ -494,7 +494,12 @@ export class Hovercraft extends Vehicle {
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     const avgNormal=this.avgNormal.set(0,0,0)
     const com=b.worldCom()
-    for(let i=0;i<this.pads.length&&i<4;i++){
+    const revTilt=hoverReverseTilt.value
+    const hasRevTilt=revEngage>0&&revTilt>0
+    const maxPadForce=hoverPadMaxForce.value*scale
+    const padCount=this.pads.length<4?this.pads.length:4
+    const canApproach=tiltScale>0&&hoverRampLead.value>0
+    for(let i=0;i<padCount;i++){
       const pad=this.pads[i]
       const at=this.padPoints[i].set(
         pos.x+right.x*pad.x+up.x*pad.y-forward.x*pad.z,
@@ -517,12 +522,12 @@ export class Hovercraft extends Vehicle {
           rawForce=Math.max(rawForce,mass*.25*closing/Math.max(dt,2*clearance/closing))
         }
       }
-      if(revEngage>0&&hoverReverseTilt.value>0&&rawForce>0){
-        if(i<2)rawForce=Math.min(hoverPadMaxForce.value*scale,rawForce*(1+hoverReverseTilt.value*revEngage))
-        else rawForce*=Math.max(.15,1-hoverReverseTilt.value*revEngage)
+      if(hasRevTilt&&rawForce>0){
+        if(i<2)rawForce=Math.min(maxPadForce,rawForce*(1+revTilt*revEngage))
+        else rawForce*=Math.max(.15,1-revTilt*revEngage)
       }
       const surfaceForce=this.hitLiquid?Math.min(rawForce,this.padLiquidCap(gap,padWeight,scale)):rawForce
-      const approach=tiltScale>0?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce):0
+      const approach=canApproach?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce):0
       const force=Math.max(surfaceForce,approach)*tiltScale
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
@@ -546,8 +551,9 @@ export class Hovercraft extends Vehicle {
     const cushion=THREE.MathUtils.clamp(total/Math.max(1,mass*g*.35),0,1)
     if(revEngage>0&&cushion>0&&hoverReverseSpeed.value>0){
       const backDir=this.backDir.copy(forward).negate().addScaledVector(avgNormal,forward.dot(avgNormal))
-      if(backDir.lengthSq()<1e-4)backDir.set(-forward.x,0,-forward.z)
-      if(backDir.lengthSq()>1e-6)backDir.normalize()
+      let bl2=backDir.lengthSq()
+      if(bl2<1e-4){backDir.set(-forward.x,0,-forward.z);bl2=backDir.lengthSq()}
+      if(bl2>1e-6)backDir.multiplyScalar(1/Math.sqrt(bl2))
       else backDir.set(0,0,1)
       const targetBack=hoverReverseSpeed.value*rev
       const backSpeed=v.dot(backDir)
@@ -707,30 +713,35 @@ export class Hovercraft extends Vehicle {
     const activeSub = !!hoverSubMode.value && this.wingsOpen
     this.study.setSubMode(activeSub && !rest, rest ? 0 : this.input.z, dt)
     const at=this.object.position
-    // Each pad's effort against holding its share of the weight: 0 holding it, 1 pushing twice
-    // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
-    // pads pushed on the last step; a remote copy works it out from its drawn pose.
-    const scale=gravityScale(this.game.world.gravity.y)
-    const padWeight=this.cachedMass*Math.max(.01,-this.game.world.gravity.y)*0.25
-    const invWeight=1/Math.max(1,padWeight)
-    const simulated=!this.body.isKinematic()
-    const q=this.object.quaternion
-    let down=this.down,tiltScale=0
-    if(!simulated&&!rest){
-      down=this.down.set(0,-1,0).applyQuaternion(q)
-      tiltScale=THREE.MathUtils.clamp((-down.y-.05)*5,0,1)
-    }
-    for(let i=0;i<4;i++){
-      const pad=this.pads[i]
-      if(!pad||rest||activeSub){this.padPush[i]=0;continue}
-      let force:number
-      if(simulated)force=this.padForces[i]
-      else{
-        const gap=this.gapAlong(this.point.copy(pad).applyQuaternion(q).add(at),down)
-        const raw=padForce(gap,0,scale)
-        force=(this.hitLiquid?Math.min(raw,this.padLiquidCap(gap,padWeight,scale)):raw)*tiltScale
+    const simulated=this.stepPreReady ? !this.stepKinematic : !this.body.isKinematic()
+    if(rest||activeSub){
+      this.padPush[0]=this.padPush[1]=this.padPush[2]=this.padPush[3]=0
+    }else{
+      // Each pad's effort against holding its share of the weight: 0 holding it, 1 pushing twice
+      // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
+      // pads pushed on the last step; a remote copy works it out from its drawn pose.
+      const gravY=this.game.world.gravity.y
+      const scale=gravityScale(gravY)
+      const padWeight=this.cachedMass*Math.max(.01,-gravY)*0.25
+      const invWeight=1/Math.max(1,padWeight)
+      const q=this.object.quaternion
+      let down=this.down,tiltScale=0
+      if(!simulated){
+        down=this.down.set(0,-1,0).applyQuaternion(q)
+        tiltScale=THREE.MathUtils.clamp((-down.y-.05)*5,0,1)
       }
-      this.padPush[i]=THREE.MathUtils.clamp(force*invWeight-1+(i<2?.45*this.lastRevEngage:0)+this.landingFlare,-.7,3)
+      for(let i=0;i<4;i++){
+        const pad=this.pads[i]
+        if(!pad){this.padPush[i]=0;continue}
+        let force:number
+        if(simulated)force=this.padForces[i]
+        else{
+          const gap=this.gapAlong(this.point.copy(pad).applyQuaternion(q).add(at),down)
+          const raw=padForce(gap,0,scale)
+          force=(this.hitLiquid?Math.min(raw,this.padLiquidCap(gap,padWeight,scale)):raw)*tiltScale
+        }
+        this.padPush[i]=THREE.MathUtils.clamp(force*invWeight-1+(i<2?.45*this.lastRevEngage:0)+this.landingFlare,-.7,3)
+      }
     }
     if (!rest) {
       if (!this.remoteSpecialSynced) {
@@ -745,12 +756,12 @@ export class Hovercraft extends Vehicle {
     }
     this.lastRenderedSub = activeSub
     this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
-    const ground=this.verticalGap(at.x,at.y,at.z)
+    const ground=rest?0:this.verticalGap(at.x,at.y,at.z)
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
     this.study.plume.mesh.visible=!rest
-    this.study.plume.setWater(this.terrain,dt)
+    if(!rest)this.study.plume.setWater(this.terrain,dt)
   }
 
   protected override applyColors():void {

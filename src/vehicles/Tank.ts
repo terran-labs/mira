@@ -52,9 +52,9 @@ const GROUND=POD_HEIGHT/2
 const ROCK_LIMIT=.35
 
 // Scratch for applyForces. One set serves every tank: the step is not re-entrant.
-const Q=new THREE.Quaternion(),INV=new THREE.Quaternion()
+const Q=new THREE.Quaternion()
 const POSITION=new THREE.Vector3(),UP=new THREE.Vector3(),RIGHT=new THREE.Vector3(),DOWN=new THREE.Vector3(),VELOCITY=new THREE.Vector3(),ANGULAR=new THREE.Vector3()
-const ORIGIN=new THREE.Vector3(),NORMAL=new THREE.Vector3(),LIE=new THREE.Vector3(),POINT=new THREE.Vector3(),POINT_VELOCITY=new THREE.Vector3(),LOCAL=new THREE.Vector3()
+const ORIGIN=new THREE.Vector3(),NORMAL=new THREE.Vector3(),POINT=new THREE.Vector3(),POINT_VELOCITY=new THREE.Vector3(),LOCAL=new THREE.Vector3()
 const FORCE=new THREE.Vector3(),FORWARD=new THREE.Vector3(),SIDE=new THREE.Vector3(),APPLICATION=new THREE.Vector3(),AXIS=new THREE.Vector3()
 const ZERO={x:0,y:0,z:0},WORLD_UP=new THREE.Vector3(0,1,0)
 const COS_35=Math.cos(35*Math.PI/180),COS_130=Math.cos(130*Math.PI/180)
@@ -79,6 +79,12 @@ export class Tank extends Vehicle {
   private readonly lastLift=new Float32Array(6)
   private readonly lastRock=new Float32Array(6)
   private readonly lastRun=new Float64Array(6)
+  private readonly sentLift=new Float32Array(6).fill(NaN)
+  private readonly sentRock=new Float32Array(6).fill(NaN)
+  private readonly sentRun=new Float64Array(6).fill(NaN)
+  private lastBrakes:boolean|null=null
+  private lastHeadOn:boolean|null=null
+  private lastHeadLevel=NaN
   private generated?:ExpeditionTank
   private design:TankBody|null|undefined
   private chassis?:RAPIER.Collider
@@ -118,8 +124,10 @@ export class Tank extends Vehicle {
     this.modelReady=Promise.resolve()
     if(typeof window!=='undefined')tank.showroom(vehicleDecoration)
     this.level=0;this.castsShadows=true
+    this.sentLift.fill(NaN);this.lastBrakes=null
     this.detachDetail=registerVehicleDetail(tank.object,(distance,remote,graphics)=>{
-      this.level=detailLevel(distance,remote,this.level);tank.setLevel(this.level)
+      const next=detailLevel(distance,remote,this.level)
+      if(next!==this.level){this.level=next;tank.setLevel(next);this.sentLift.fill(NaN)}
       const cast=!remote||distance<(graphics===2?20:0)
       if(cast!==this.castsShadows){this.castsShadows=cast;tank.setShadows(cast)}
     })
@@ -132,14 +140,14 @@ export class Tank extends Vehicle {
     this.body.setAdditionalMassProperties(241,{x:0,y:this.cg,z:0},{x:1050,y:2000,z:1000},{x:0,y:0,z:0,w:1},true)
     this.body.recomputeMassPropertiesFromColliders()
   }
-  private motor(i:number,forwardSpeed:number,dt:number){
-    const m=this.motors[i],throttle=Math.sign(this.input.y),right=i%2===1
-    if(!throttle)return tankPower.value*this.input.x*-.5*(right?1:-1)
+  private motor(i:number,forwardSpeed:number,dt:number,power:number,maxSpeed:number,invMaxSpeed:number,decay:number){
+    const m=this.motors[i],throttle=Math.sign(this.input.y),right=(i&1)===1
+    if(!throttle)return power*this.input.x*-.5*(right?1:-1)
     m.speed=throttle*Math.max(100,Math.abs(m.speed))
-    const target=throttle*tankPower.value*Math.max(.1,tankSpeed.value-throttle*forwardSpeed)/tankSpeed.value
+    const target=throttle*power*Math.max(.1,maxSpeed-throttle*forwardSpeed)*invMaxSpeed
     // TankTrack.js 65-84: Unity SmoothDamp with a persistent velocity and 2.5 second time.
     if(Math.abs(target)>Math.abs(m.speed)){
-      const omega=2/2.5,x=omega*dt,decay=1/(1+x+.48*x*x+.235*x*x*x),change=m.speed-target,temp=(m.velocity+omega*change)*dt
+      const omega=0.8,change=m.speed-target,temp=(m.velocity+omega*change)*dt
       m.velocity=(m.velocity-omega*temp)*decay;m.speed=target+(change+temp)*decay
     }else{m.speed=target;m.velocity=0}
     if((right&&this.input.x>0)||(!right&&this.input.x<0))return 0
@@ -187,6 +195,9 @@ export class Tank extends Vehicle {
     const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
     const climbLimit=tankClimb.value,invClimbFade=1/CLIMB_FADE,rad2deg=180/Math.PI
     const cosClimbLimit=climbLimit>=90?-2:Math.cos(climbLimit*(Math.PI/180))
+    const liftDown=Math.min(1,dt*6),liftUp=Math.min(1,dt*25),rockBlend=Math.min(1,dt*12)
+    const power=tankPower.value,maxSpeed=tankSpeed.value,invMaxSpeed=1/maxSpeed,gripHeight=tankGrip.value
+    const mx=0.8*dt,motorDecay=1/(1+mx+.48*mx*mx+.235*mx*mx*mx)
     this.groundedTracks=0
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
@@ -197,11 +208,12 @@ export class Tank extends Vehicle {
         position.z+r20*lx+r21*CAST_Y+r22*lz,
       )
       const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
-      const normal=hit?NORMAL.copy(hit.normal1).normalize():NORMAL.copy(up)
+      const normal=hit?NORMAL.copy(hit.normal1):NORMAL.copy(up)
+      if(hit){const nLenSq=normal.lengthSq();if(Math.abs(nLenSq-1)>1e-4&&nLenSq>1e-12)normal.multiplyScalar(1/Math.sqrt(nLenSq))}
       const touching=!!hit&&normal.dot(up)>=.1
       // A pod off the ground droops a little and eases there, instead of snapping to a fixed offset.
       const podTarget=hit&&touching?.5-hit.time_of_impact:-POD_DROOP
-      this.podLift[i]+=(podTarget-this.podLift[i])*Math.min(1,dt*(podTarget<this.podLift[i]?6:25))
+      this.podLift[i]+=(podTarget-this.podLift[i])*(podTarget<this.podLift[i]?liftDown:liftUp)
       // The pod turns on its arm to lie along the ground: the ground's slope in the hull's frame.
       let rockTarget=0
       if(touching){
@@ -209,7 +221,7 @@ export class Tank extends Vehicle {
         const lieZ=r02*normal.x+r12*normal.y+r22*normal.z
         rockTarget=THREE.MathUtils.clamp(Math.atan2(lieZ,lieY),-ROCK_LIMIT,ROCK_LIMIT)
       }
-      this.podRock[i]+=(rockTarget-this.podRock[i])*Math.min(1,dt*12)
+      this.podRock[i]+=(rockTarget-this.podRock[i])*rockBlend
       if(!hit||!touching)continue
       this.groundedTracks++
       const point=POINT.copy(hit.witness1)
@@ -236,10 +248,11 @@ export class Tank extends Vehicle {
       }
       if(parked&&!this.input.y)continue
       const climb=normal.y>=cosClimbLimit?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
-      const motor=this.motor(i,-v.z,dt)*climb,forward=FORWARD.copy(normal).cross(right).normalize(),side=SIDE.copy(forward).cross(normal).normalize()
+      // forward and normal are orthogonal unit vectors, so forward x normal is already unit length.
+      const motor=this.motor(i,-v.z,dt,power,maxSpeed,invMaxSpeed,motorDecay)*climb,forward=FORWARD.copy(normal).cross(right).normalize(),side=SIDE.copy(forward).cross(normal)
       // TankTrack.js 102-109: sideways150, rolling50, lift10, raised application point.
       const force=side.multiplyScalar(-v.x*150).addScaledVector(normal,10).addScaledVector(forward,Math.abs(motor)>.1?motor:v.z*50)
-      const app=APPLICATION.copy(point).addScaledVector(up,tankGrip.value)
+      const app=APPLICATION.copy(point).addScaledVector(up,gripHeight)
       const arx=app.x-com.x,ary=app.y-com.y,arz=app.z-com.z
       sumFx+=force.x;sumFy+=force.y;sumFz+=force.z
       sumTx+=ary*force.z-arz*force.y;sumTy+=arz*force.x-arx*force.z;sumTz+=arx*force.y-ary*force.x
@@ -267,9 +280,23 @@ export class Tank extends Vehicle {
     super.update(dt,alpha)
     const tank=this.generated
     if(!tank)return
-    for(let i=0;i<6;i++)tank.setPod(i,this.lastLift[i]+(this.podLift[i]-this.lastLift[i])*alpha,this.lastRock[i]+(this.podRock[i]-this.lastRock[i])*alpha,this.lastRun[i]+(this.podRun[i]-this.lastRun[i])*alpha)
-    tank.setLights(this.input.brakes, !this.zorbed, headlightLevel(this.game.scene))
-    tank.pose()
+    let podsDirty=false
+    for(let i=0;i<6;i++){
+      const lift=this.lastLift[i]+(this.podLift[i]-this.lastLift[i])*alpha
+      const rock=this.lastRock[i]+(this.podRock[i]-this.lastRock[i])*alpha
+      const run=this.lastRun[i]+(this.podRun[i]-this.lastRun[i])*alpha
+      if(lift!==this.sentLift[i]||rock!==this.sentRock[i]||run!==this.sentRun[i]){
+        this.sentLift[i]=lift;this.sentRock[i]=rock;this.sentRun[i]=run
+        tank.setPod(i,lift,rock,run)
+        podsDirty=true
+      }
+    }
+    const brakes=this.input.brakes,headOn=!this.zorbed,headLevel=headlightLevel(this.game.scene)
+    if(brakes!==this.lastBrakes||headOn!==this.lastHeadOn||headLevel!==this.lastHeadLevel){
+      this.lastBrakes=brakes;this.lastHeadOn=headOn;this.lastHeadLevel=headLevel
+      tank.setLights(brakes,headOn,headLevel)
+    }
+    if(podsDirty)tank.pose()
   }
   override teleport(position:THREE.Vector3,heading=0){super.teleport(position,heading);this.motors.forEach(m=>{m.speed=m.velocity=0});this.bellyUp=false}
   override dispose(){wearers.delete(this.wear);this.detachDetail();this.generated?.dispose();super.dispose()}
