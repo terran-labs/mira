@@ -77,7 +77,7 @@ export const MAX_CONES = 128
 
 /** The shared haze numbers a cone reads, written by the effects world each frame. */
 export interface ConeHaze {
-  hazeD: N; hazeH: N; sea: N
+  hazeD: N; hazeH: N; hazeInvH: N; sea: N
   /**
    * The fog bank map (fogMap.ts) and its weights, or zero weights with no banks. `bankMaps`
    * holds the shader's final sampled node for every batch built from this haze: set each
@@ -89,7 +89,7 @@ export interface ConeHaze {
 
 export function createConeHaze(): ConeHaze {
   return {
-    hazeD: uniform(0), hazeH: uniform(40), sea: uniform(0),
+    hazeD: uniform(0), hazeH: uniform(40), hazeInvH: uniform(1 / 40), sea: uniform(0),
     bankMaps: [], bankWeights: uniform(new T.Vector2(0, 0)), bankInvSize: uniform(1 / 2048),
   }
 }
@@ -168,32 +168,35 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
           const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
           const up = smoothstep(-0.2, 1.0, radial.y)
-          const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
-          const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
-          const rf = rim.mul(fall).toVar()
-          // Skip viewport depth read + perspectiveDepthToViewZ division, 2x exp(), and fog-bank fetch
-          // on transparent cone rims, apex, and far base where rim*fall is already near zero.
-          If(rf.greaterThan(0.0001), () => {
-            const soft = float(1).toVar()
-            If(midPassCopyNode.greaterThan(0.5), () => {
-              const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-              soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
-            })
-            const shapeWeight = rf.mul(soft).toVar()
-            If(shapeWeight.greaterThan(0.0001), () => {
-              // The haze here: height haze, plus the fog banks from the map at this place.
-              const height = float(0).toVar()
-              If((haze.hazeD as N).greaterThan(0.0001), () => {
-                height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).div(haze.hazeH).negate())))
+          const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
+          // Skip pow(1 - along, 2.6), depth read, 2x exp(), and fog-bank fetch on grazing cone rims.
+          If(rim.greaterThan(0.0001), () => {
+            const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
+            const rf = rim.mul(fall).toVar()
+            // Skip viewport depth read + perspectiveDepthToViewZ division, 2x exp(), and fog-bank fetch
+            // on transparent cone apex and far base where rim*fall is already near zero.
+            If(rf.greaterThan(0.0001), () => {
+              const soft = float(1).toVar()
+              If(midPassCopyNode.greaterThan(0.5), () => {
+                const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+                soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
               })
-              const bank = float(0).toVar()
-              If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
-                bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
-              })
-              const density = height.add(bank).toVar()
-              If(density.greaterThan(0.0001), () => {
-                const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-                out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
+              const shapeWeight = rf.mul(soft).toVar()
+              If(shapeWeight.greaterThan(0.0001), () => {
+                // The haze here: height haze, plus the fog banks from the map at this place.
+                const height = float(0).toVar()
+                If((haze.hazeD as N).greaterThan(0.0001), () => {
+                  height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).negate())))
+                })
+                const bank = float(0).toVar()
+                If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+                  bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+                })
+                const density = height.add(bank).toVar()
+                If(density.greaterThan(0.0001), () => {
+                  const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
+                  out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
+                })
               })
             })
           })

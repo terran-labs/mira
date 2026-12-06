@@ -195,7 +195,7 @@ class EffectWorld implements System {
       }
       const eye=this.coneEye.setFromMatrixPosition(camera.matrixWorld)
       const h=hazeNow(this.coneHazeState),c=this.coneHaze
-      c.hazeD.value=h.density;c.hazeH.value=h.height;c.sea.value=h.sea
+      c.hazeD.value=h.density;c.hazeH.value=h.height;c.hazeInvH.value=1/Math.max(1e-4,h.height);c.sea.value=h.sea
       // The fog banks are looked up each frame: the Environment that owns them may start after this world.
       const banks=activeFogBanks()?.input as unknown as {map:{value:T.Texture},weights:{value:T.Vector2},invSize:{value:number}}|undefined
       if(banks){for(const m of c.bankMaps)m.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
