@@ -209,7 +209,14 @@ export function farTuft(blades: number, height: number, root: number, tip: numbe
   const n = Math.max(3, Math.round(blades / 2))
   const w = width * 0.9 * blades / n
   // As tall as the full tuft, whose tallest blade may be one this shape leaves out.
-  const tallest = (count: number) => Math.max(...Array.from({ length: count }, (_, i) => 0.6 + 0.4 * r01(i, 53)))
+  const tallest = (count: number) => {
+    let m = -Infinity
+    for (let i = 0; i < count; i++) {
+      const v = 0.6 + 0.4 * r01(i, 53)
+      if (v > m) m = v
+    }
+    return m
+  }
   const stretch = tallest(blades) / tallest(n)
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + i * 0.7
@@ -291,11 +298,15 @@ function nightLife(chance: (c: Ground) => number, colours: number[], ember = fal
     // The ground cover builds its layers again when the setting changes (GroundCover.update).
     n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: !!glades && fireflyGlades.value > 0,
     grow(c, h, out) {
-      const clustered = glades && fireflyGlades.value > 0
       const density = chance(c)
+      if (!(density > 0)) return
+      const roll = unit(h, 22)
+      const clustered = glades && fireflyGlades.value > 0
       if (clustered) {
+        const maxProb = Math.min(0.8, density * 2.6)
+        if (roll >= maxProb) return
         const swarm = gladeIntensity(c, glades.floor)
-        if (unit(h, 22) >= Math.min(0.8, density * 2.6) * swarm) return
+        if (roll >= maxProb * swarm) return
         // How high it flies, in units of `fireflies.height` (fireflies.ts). Most keep to the
         // grass; the air over a heart fills to its tallest column, and now and then one
         // strays high over thin ground, so a swarm has depth against the hills and the sky.
@@ -304,7 +315,7 @@ function nightLife(chance: (c: Ground) => number, colours: number[], ember = fal
         const stray = (Math.imul(h, 0x9e3779b1) >>> 28) === 0
         const column = stray ? GLADE_COLUMN.stray : GLADE_COLUMN.edge + (GLADE_COLUMN.heart - GLADE_COLUMN.edge) * smooth(0.08, 0.6, swarm)
         out.lz = 0.7 + column * (stray ? 0.35 + 0.65 * lift : lift * lift * (0.35 + 0.65 * lift)) + 0.6 * unit(h, 13)
-      } else if (unit(h, 22) > density) return
+      } else if (roll > density) return
       out.scale = 0.6 + 1.1 * unit(h, 2)
       out.lx = ember ? 1 : 0
       const rare = unit(h, 4) < 0.06
@@ -965,6 +976,8 @@ export function smooth(a: number, b: number, x: number): number {
 }
 
 const tintColour = new THREE.Color()
+const tintCache = new Map<number, readonly [number, number, number]>()
+let wildflowerWeights = new Float64Array(16)
 
 /**
  * Sets the plant's tint to `hex`, its brightness varied by up to `vary` either way. The
@@ -972,11 +985,16 @@ const tintColour = new THREE.Color()
  * numbers here would come out bleached, oranges as peach and violets as lilac.
  */
 export function setTint(out: Plant, hex: number, vary: number, h: number): void {
+  let rgb = tintCache.get(hex)
+  if (!rgb) {
+    tintColour.setHex(hex)
+    rgb = [tintColour.r, tintColour.g, tintColour.b]
+    tintCache.set(hex, rgb)
+  }
   const k = 1 - vary / 2 + vary * unit(h, 12)
-  tintColour.setHex(hex)
-  out.r = tintColour.r * k
-  out.g = tintColour.g * k
-  out.b = tintColour.b * k
+  out.r = rgb[0] * k
+  out.g = rgb[1] * k
+  out.b = rgb[2] * k
 }
 
 /**
@@ -1025,21 +1043,34 @@ export interface FlowerKind {
  */
 export function growWildflowers(c: Ground, h: number, out: Plant, kinds: readonly FlowerKind[], thin: number): void {
   if (!(thin > 0)) return
-  const meadow = 0.45 + 0.55 * smooth(0.3, 0.55, c.patch)
-  const pocket = smooth(0.49, 0.57, c.pocket)
-  // A second hash of the clump, apart from the one the grass takes its height from.
-  const k2 = (c.clump * 13.37) % 1
-  const bouquet = k2 < 0.7 ? smooth(2.6, 0.6, c.clumpD) : 0.2
-  if (unit(h, 22) > thin * (0.006 + 0.95 * meadow * pocket * bouquet)) return
+  const roll = unit(h, 22)
+  if (roll > thin * 0.956) return
+  const pocket = c.pocket <= 0.49 ? 0 : smooth(0.49, 0.57, c.pocket)
+  if (pocket <= 0) {
+    if (roll > thin * 0.006) return
+  } else {
+    if (roll > thin * (0.006 + 0.95 * pocket)) return
+    const meadow = 0.45 + 0.55 * smooth(0.3, 0.55, c.patch)
+    // A second hash of the clump, apart from the one the grass takes its height from.
+    const k2 = (c.clump * 13.37) % 1
+    const bouquet = k2 < 0.7 ? smooth(2.6, 0.6, c.clumpD) : 0.2
+    if (roll > thin * (0.006 + 0.95 * meadow * pocket * bouquet)) return
+  }
+  const len = kinds.length
   const band = Math.floor(c.patch * 14)
-  const lead = (band * 7 + 3) % kinds.length
+  const lead = (band * 7 + 3) % len
+  const weights = len <= wildflowerWeights.length ? wildflowerWeights : (wildflowerWeights = new Float64Array(len))
   let total = 0
-  for (let i = 0; i < kinds.length; i++) total += kinds[i].weight(c) * (i === lead ? 3.5 : 1)
+  for (let i = 0; i < len; i++) {
+    const w = kinds[i].weight(c) * (i === lead ? 3.5 : 1)
+    weights[i] = w
+    total += w
+  }
   const stray = unit(h, 4) < 0.17
   let u = (stray ? unit(h, 14) : (c.clump * 5.71 + 0.31) % 1) * total
-  let pick = kinds.length - 1
-  for (let i = 0; i < kinds.length; i++) {
-    u -= kinds[i].weight(c) * (i === lead ? 3.5 : 1)
+  let pick = len - 1
+  for (let i = 0; i < len; i++) {
+    u -= weights[i]
     if (u <= 0) { pick = i; break }
   }
   out.shape = pick
