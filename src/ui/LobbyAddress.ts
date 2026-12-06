@@ -39,6 +39,17 @@ export class LobbyAddress {
     return new URL(this.retained.href)
   }
 
+  vehicleReloadURL(room: string, planet: string): URL {
+    const url = this.playURL()
+    if (isDefaultRoom(room)) {
+      url.searchParams.delete('world')
+      url.searchParams.delete('seed')
+      url.searchParams.set('planet', planet)
+    }
+    url.searchParams.set('autoplay', '1')
+    return url
+  }
+
   showLobby(): void {
     if (!this.lobby) this.capture()
     this.lobby = true

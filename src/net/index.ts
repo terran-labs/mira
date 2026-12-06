@@ -90,7 +90,7 @@ import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
-import { createWorldEntry, seatAfterRebuild } from '../core/worldEntry'
+import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
 import { RemotePlayer } from './RemotePlayer'
 import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
@@ -99,7 +99,7 @@ import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, bodyAlive, hillHold, liveBots } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
-import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEARANCE, STACK_STEP_Y, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
+import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals } from './arrivals'
@@ -751,6 +751,11 @@ export class NetClient implements System {
     }
 
     const { signal } = this.listenerAbort
+    window.addEventListener('pagehide', () => {
+      this.resumeAfterPageHide = !this.outsideWorld && !this.localAfterFull
+      this.leaveWorld()
+    }, { signal })
+    window.addEventListener('pageshow', e => { if (e.persisted && this.resumeAfterPageHide) this.returnToWorld() }, { signal })
     this.offHooks.push(params.onChange((id, value, source) => this.onParamChange(id, value, source)))
     // Registered after main.ts's listener, so this runs last and wins: our own slot, not 0.
     const offRegen = ctx.terrain.onRegenerate?.(() => this.onTerrainRegenerated())
@@ -794,13 +799,38 @@ export class NetClient implements System {
     return this.ctx.room
   }
 
+  private outsideWorld = false
+  private resumeAfterPageHide = false
+
+  private closeRoom(): void {
+    try { this.send({ type: 'leave' }) }
+    finally { this.conn.close() }
+  }
+
+  leaveWorld(): void {
+    if (this.outsideWorld || this.localAfterFull) return
+    this.outsideWorld = true
+    this.pendingPadStack = null
+    this.closeRoom()
+    this.onDisconnect(false)
+    this.players.clear()
+    this.unsentWorld.clear()
+  }
+
+  returnToWorld(): void {
+    if (!this.outsideWorld) return
+    this.outsideWorld = false
+    this.conn.open()
+  }
+
   /**
    * Switch to another room in place (e.g. leaving Volcanic for Alpine via the galaxy lobby).
    * Closes the current socket cleanly, tears down per-room state, runs `beforeOpen` so world
    * parameters apply before the new hello without leaking to the old room, and connects.
    */
   switchRoom(nextRoom: string, beforeOpen?: () => void): void {
-    this.conn.close()
+    this.closeRoom()
+    this.outsideWorld = false
     this.leaveVoiceRoom()
     this.resetGear()
     this.raceBridge.disconnect()
@@ -884,7 +914,12 @@ export class NetClient implements System {
   }
 
   get isHost(): boolean {
-    return this.connected && this.game.host === this.id
+    return this.connected && this.lastKnownHost
+  }
+
+  /** The pagehide save can run after our deliberate departure has closed the socket. */
+  get lastKnownHost(): boolean {
+    return this.id !== 0 && this.game.host === this.id
   }
 
   get locked(): boolean {
@@ -1378,7 +1413,7 @@ export class NetClient implements System {
     for (const controller of this.botGear.values()) controller.dispose()
     this.botGear.clear()
     this.remoteCharges.dispose()
-    this.conn.close()
+    this.closeRoom()
     this.heartbeat.stop()
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
     this.finishRemoteDepartures()
@@ -2236,7 +2271,7 @@ export class NetClient implements System {
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
     if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
     const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
-    return { surfaceY, baseY: surfaceY + SPAWN_CLEARANCE }
+    return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
   private placePlayerAtMaterialization(
@@ -2245,7 +2280,7 @@ export class NetClient implements System {
   ): THREE.Vector3 {
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const resolved = resolveMaterializationSpot({
-      pad: { x: pad.position.x, y: pad.position.y, z: pad.position.z, heading: pad.heading },
+      pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
       occupants,
       probe: (x, z) => this.probePlayerMaterialization(x, z),
       allowStackAboveBots: false,
@@ -2262,10 +2297,11 @@ export class NetClient implements System {
     for (let attempt = 0; attempt < 16; attempt++) {
       const spot = this.ctx.terrain.spawnPoint(this.slot + attempt)
       if (humans.some(h => flatDistXZ(h.x, h.z, spot.position.x, spot.position.z, wrap) < HUMAN_CLEAR_RADIUS)) continue
-      this.ctx.player.teleport(spot.position, spot.heading)
-      return spot.position.clone()
+      const at = reseatPosition(spot.position, this.ctx.terrain, this.ctx.player.restHeight())
+      this.ctx.player.teleport(at, spot.heading)
+      return at
     }
-    const fallback = pad.position.clone()
+    const fallback = reseatPosition(pad.position, this.ctx.terrain, this.ctx.player.restHeight())
     this.ctx.player.teleport(fallback, pad.heading)
     return fallback
   }
@@ -2393,7 +2429,6 @@ export class NetClient implements System {
         if (!this.everWelcomed) {
           // Enter at the planet's designated materialization point, moving aside if occupied.
           const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
-          const wrap = this.ctx.terrain.wrapSize ?? 0
           const occupants: MaterializationOccupant[] = []
           for (const [id, r] of this.remotes) {
             if (!this.shown(id)) continue
@@ -2406,18 +2441,12 @@ export class NetClient implements System {
             if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
             occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
           }
-          let highestY = -Infinity
-          for (const o of occupants) {
-            const dist = flatDistXZ(o.x, o.z, pad.position.x, pad.position.z, wrap)
-            if (dist < HUMAN_CLEAR_RADIUS && o.y > highestY) highestY = o.y
-          }
           const expected = new Set<number>()
           for (const p of msg.players) {
             if (p.id !== msg.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
           }
           if (expected.size > 0) {
-            const hover = new THREE.Vector3(pad.position.x, Math.max(pad.position.y, highestY > -Infinity ? highestY : pad.position.y) + STACK_STEP_Y, pad.position.z)
-            this.ctx.player.teleport(hover, pad.heading)
+            this.placePlayerAtMaterialization(pad, occupants)
             this.pendingPadStack = {
               pad: pad.position.clone(),
               heading: pad.heading,

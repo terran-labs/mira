@@ -1,0 +1,204 @@
+/** Renderer-independent planet presets shared by the room and the lobby. */
+import type { ParamValue } from '../../shared/params'
+import { BIOME_NAMES } from '../../shared/recipes'
+import { SKY_PRESETS } from './sky/presets'
+import { planetWeather } from './weather/planetWeather'
+
+/**
+ * A world as a body in the lobby's solar system. Both are read by the galaxy to lay the
+ * system out, so a new recipe takes its place by what it is, not by its name.
+ *  - size: its radius relative to an ordinary planet (1). A moon is well under half.
+ *  - heat: 0 for a frozen world to 1 for a molten one. Orbits are ordered by it, hottest
+ *    nearest the sun, so the icy worlds are the farthest out. It follows what the world is:
+ *    molten and glassy worlds inside, then the hot dry ones, the living wet worlds in the
+ *    temperate band, snow and ice beyond.
+ *  - parent: a moon's planet, by recipe id. A moon circles its planet, not the sun, and
+ *    shares its planet's distance from the sun; its own heat is then not used for its place.
+ */
+export interface PlanetBody { size: number; heat: number; density?: number; parent?: string }
+export const ORDINARY_BODY: PlanetBody = { size: 1, heat: 0.5 }
+export interface PlanetRecipe {
+  id: string
+  /** The biome's name, shown to players: on a world's label under its own name, in lower case. */
+  label: string
+  /** One line for the lobby card. */
+  blurb: string
+  /** What stands at the centre of the island. */
+  centre: string
+  /** Two colours for a lobby sphere before the real map is painted: land, sea. */
+  swatch: [number, number]
+  /** The body as the lobby's solar system shows it. Left out, it is an ordinary temperate planet. */
+  body?: PlanetBody
+  /** Parameter values by id. Anything not listed keeps its default. */
+  values: Record<string, ParamValue>
+}
+
+/** Island size presets: a coast radius in metres, inside the 2 km square. */
+export const ISLAND_SIZES = { small: 520, medium: 680, large: 824 } as const
+export type IslandSize = keyof typeof ISLAND_SIZES
+
+// Biome names players see come from one list, BIOME_NAMES in shared/recipes.ts, by look. The
+// warm wetland (recipe id 'swamp', look 8) is the Mire, the owner's name of 16 November 2026;
+// it was "Methane swamp". Ids and stored values never change with a name.
+
+const MARS: Record<string, ParamValue> = {
+  ...SKY_PRESETS['Mars day'],
+  'sky.aurora': 0.6, 'sky.meteors': 1.0,
+  'terrain.kind': 0, 'terrain.look': 0, 'world.seaKind': 0, 'world.lavaAltitude': 0,
+  'terrain.islandRadius': 800, 'terrain.coastWobble': 0.2,
+  'terrain.volcanoHeight': 540, 'terrain.volcanoRadius': 360, 'terrain.calderaSize': 62,
+  'terrain.mesaHeight': 120, 'terrain.cragDensity': 0.34, 'terrain.spireHeight': 190,
+  'terrain.duneHeight': 4, 'terrain.roughness': 0.5, 'terrain.treeCover': 0,
+  ...planetWeather('volcanic'),
+}
+
+export const PLANETS: readonly PlanetRecipe[] = [
+  {
+    id: 'volcanic', label: BIOME_NAMES[0], centre: 'A volcano with a lava lake in its crater',
+    blurb: 'Rust plains and black spires round a live volcano, in a sea of glowing lava.',
+    swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0, density: 3.1 }, values: MARS,
+  },
+  {
+    id: 'desert', label: BIOME_NAMES[1], centre: 'A great mesa with an oasis on top',
+    blurb: 'Gold dunes and sandstone buttes round a towering mesa, with one last warm, shallow sea.',
+    swatch: [0xe6b866, 0x2fb7b0], body: { size: 1.0, heat: 0.75, density: 2.6 },
+    values: {
+      ...planetWeather('desert'),
+      ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'sky.aurora': 0.35, 'sky.meteors': 1.35, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
+      'terrain.kind': 1, 'terrain.look': 1, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      // A dry world (the owner, 16 November 2026): land almost everywhere, the sea shrunk to
+      // a remnant between the dunes. Its rivers, oasis and pools stay.
+      'terrain.landShare': 0.85,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.26,
+      'terrain.volcanoHeight': 230, 'terrain.volcanoRadius': 420, 'terrain.calderaSize': 70, 'terrain.treeCover': 0,
+      'terrain.mesaHeight': 95, 'terrain.cragDensity': 0.22, 'terrain.spireHeight': 120,
+      'terrain.duneHeight': 16, 'terrain.roughness': 0.3,
+    },
+  },
+  {
+    id: 'alpine', label: BIOME_NAMES[2], centre: 'A snow peak with a tarn at its summit',
+    blurb: 'Pine forest and granite ranges under a snow peak, in a cold blue sea.',
+    swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4, density: 2.8 },
+    values: {
+      ...planetWeather('alpine'),
+      ...SKY_PRESETS['Earthlike'], 'sky.aurora': 1.05, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.45, 'weather.fogDensity': 0.0003,
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.snowLine': 0.36, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.3,
+      'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 380, 'terrain.calderaSize': 55,
+      'terrain.mesaHeight': 330, 'terrain.cragDensity': 0.56, 'terrain.spireHeight': 0,
+      'terrain.duneHeight': 0, 'terrain.roughness': 0.5, 'terrain.treeCover': 0,
+    },
+  },
+  {
+    id: 'archipelago', label: BIOME_NAMES[3], centre: 'A low green mesa over a turquoise lagoon',
+    blurb: 'A small world of sandy islands in turquoise shallows. Bring a hovercraft or a jet.',
+    swatch: [0xa6c95e, 0x58ecd8], body: { size: 0.9, heat: 0.5, density: 2.5 },
+    values: {
+      ...planetWeather('archipelago'),
+      ...SKY_PRESETS['Earthlike'], 'sky.aurora': 0.5, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016,
+      'terrain.kind': 1, 'terrain.look': 3, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      // A real archipelago: a medium tile, a modest home island round the landing point,
+      // and a scatter of isles across the rest with channels between them (landforms.ts).
+      'terrain.planetSize': 1, 'terrain.landShare': 0.3, 'terrain.isles': 9, 'terrain.landforms': 3,
+      'terrain.islandRadius': 480, 'terrain.coastWobble': 0.3,
+      'terrain.volcanoHeight': 150, 'terrain.volcanoRadius': 220, 'terrain.calderaSize': 60,
+      'terrain.mesaHeight': 34, 'terrain.cragDensity': 0.14, 'terrain.spireHeight': 0,
+      'terrain.duneHeight': 3, 'terrain.roughness': 0.25, 'terrain.treeCover': 0,
+    },
+  },
+  {
+    id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
+    blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a low hazy winter sun.',
+    swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05, density: 1.2 },
+    values: {
+      ...planetWeather('ice'),
+      ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
+      'terrain.kind': 2, 'terrain.look': 4, 'terrain.snowLine': 0.03, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.24,
+      'terrain.volcanoHeight': 520, 'terrain.volcanoRadius': 400, 'terrain.calderaSize': 70,
+      'terrain.mesaHeight': 240, 'terrain.cragDensity': 0.4, 'terrain.spireHeight': 90,
+      'terrain.duneHeight': 2, 'terrain.roughness': 0.45, 'terrain.treeCover': 0,
+      'terrain.groundCover': 0,
+      'world.seaFrozen': true,
+    },
+  },
+  {
+    id: 'obsidian', label: BIOME_NAMES[5], centre: 'A glass volcano ringed by giant shards',
+    blurb: 'Black glass and needle spires veined with magenta, standing in a sea of lava.',
+    swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9, density: 2.4 },
+    values: {
+      ...planetWeather('obsidian'),
+      ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
+      // The black glass reflects much less skylight than the other ground palettes.
+      'sun.nightSkyFill': 1.8,
+      'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.28,
+      'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,
+      'terrain.mesaHeight': 150, 'terrain.cragDensity': 0.3, 'terrain.spireHeight': 300,
+      'terrain.duneHeight': 0, 'terrain.roughness': 0.8, 'terrain.treeCover': 0,
+      'lava.fissureSpacing': 2.1, 'lava.crust': 0.56, 'lava.crustGlow': 0.25, 'lava.glow': 3.6,
+    },
+  },
+  {
+    id: 'badlands', label: BIOME_NAMES[6], centre: 'The tallest butte, with a road spiralling up it',
+    blurb: 'Almost all land: a maze of banded red buttes and canyons, with rivers at the bottom.',
+    swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65, density: 2.7 },
+    values: {
+      ...planetWeather('badlands'),
+      ...SKY_PRESETS['Mars day'], 'sky.turbidity': 4, 'sky.aurora': 0.65, 'sky.meteors': 1.2, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 15.5,
+      'terrain.kind': 1, 'terrain.look': 6, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      'terrain.landShare': 0.85, 'terrain.fords': 1,
+      'terrain.islandRadius': 824, 'terrain.coastWobble': 0.3,
+      'terrain.volcanoHeight': 330, 'terrain.volcanoRadius': 400, 'terrain.calderaSize': 60,
+      'terrain.mesaHeight': 210, 'terrain.cragDensity': 0.58, 'terrain.spireHeight': 150,
+      'terrain.duneHeight': 2, 'terrain.roughness': 0.6, 'terrain.treeCover': 0,
+    },
+  },
+  {
+    id: 'moon', label: BIOME_NAMES[7], centre: 'A giant impact crater with a central peak',
+    blurb: 'Grey dust and craters under a black sky, in one sixth of the gravity. Jump.',
+    swatch: [0xa6a6a8, 0x3a3a3e], body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
+    values: {
+      ...planetWeather('moon'),
+      'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
+      'sky.turbidity': 0, 'sky.mieCoefficient': 0, 'sky.mieDirectionalG': 0.8,
+      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 1.7, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
+      'sun.timeOfDay': 15.2,
+      // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
+      'sky.autoExposure': 0, 'sky.exposure': 0.28,
+      'world.gravity': 1.62, 'world.atmosphere': 0,
+      'terrain.kind': 0, 'terrain.look': 7, 'terrain.dry': 1, 'terrain.craters': 0.7,
+      'world.seaKind': 1, 'world.lavaAltitude': -80,
+      'terrain.landShare': 0.7,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.2,
+      'terrain.volcanoHeight': 170, 'terrain.volcanoRadius': 460, 'terrain.calderaSize': 120,
+      'terrain.mesaHeight': 70, 'terrain.cragDensity': 0.12, 'terrain.spireHeight': 0,
+      'terrain.duneHeight': 0, 'terrain.roughness': 0.3, 'terrain.treeCover': 0,
+      'terrain.groundCover': 0,
+    },
+  },
+  {
+    id: 'swamp', label: BIOME_NAMES[8], centre: 'A low reed plateau in the mist',
+    blurb: 'Olive mud flats, reed beds and low mesas in warm green haze, round murky water.',
+    // Warm and wet: the inner edge of the temperate band, between the dry worlds and the sea.
+    swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58, density: 2.2 },
+    values: {
+      ...planetWeather('swamp'),
+      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
+      // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
+      'water.clarity': 6,
+      'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,
+      'terrain.landShare': 0.6,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.35,
+      'terrain.volcanoHeight': 140, 'terrain.volcanoRadius': 440, 'terrain.calderaSize': 90,
+      'terrain.mesaHeight': 46, 'terrain.cragDensity': 0.3, 'terrain.spireHeight': 40,
+      'terrain.duneHeight': 1, 'terrain.roughness': 0.35, 'terrain.treeCover': 0,
+    },
+  },
+]
+
+export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
+  return PLANETS.find((p) => p.id === id)
+}
+
+export const recipeKeys = new Set(PLANETS.flatMap(planet => Object.keys(planet.values)))

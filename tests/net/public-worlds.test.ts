@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
 import { canonicalRoom, isDefaultRoom, roomFromQuery, roomLabel, writeRoom } from '../../src/core/roomAddress'
-import { inviteAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
+import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { parseResume } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { PLANETS, currentPlanet } from '../../src/world/planets'
@@ -16,6 +16,17 @@ import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { ROOM_FULL_STATUS } from '../../src/net'
 import { ParallelUniverses, type NoticeAction, type UniverseState } from '../../src/ui/parallelUniverse'
 import { roomName } from '../../server/util'
+
+it('reloads a changed lobby vehicle on the clicked public planet, preserving launch switches', () => {
+  const loc = { href: 'https://mira.cc/?planet=volcanic&gfx=1' }
+  const address = new LobbyAddress(loc, { state: null, replaceState: (_s, _t, url) => { loc.href = String(url) } })
+  address.showLobby()
+  const url = address.vehicleReloadURL('public-archipelago', 'archipelago')
+  expect(url.searchParams.get('autoplay')).toBe('1')
+  expect(url.searchParams.get('gfx')).toBe('1')
+  applyStartWorld(url.searchParams, null)
+  expect(joinRoom('', currentPlanet().id).room).toBe('public-archipelago')
+})
 
 const recipes = PLANETS.map(p => p.id)
 

@@ -14,9 +14,9 @@ import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { markShaderReveal } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
-import type { LobbyAddress } from './LobbyAddress'
+import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
-import { canonicalNameSeed, canonicalSeed } from '../core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../weapons/Gear'
 import { GearSelector, type GearSource } from './gear/GearSelector'
@@ -1271,7 +1271,10 @@ export class Shell implements System {
     // which would otherwise override later lobby choices.
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
     window.addEventListener('pagehide', forget); document.addEventListener('visibilitychange', forget)
-    const url = this.lobbyAddress?.playURL() ?? new URL(location.href); url.searchParams.delete('vehicle'); url.searchParams.set('autoplay', '1')
+    const room = this.sessionNet()?.room ?? this.room
+    const address = this.lobbyAddress ?? new LobbyAddress(location, history)
+    const url = address.vehicleReloadURL(room, currentPlanet().id)
+    url.searchParams.delete('vehicle')
     // The picker shows the choice as under way until the page goes.
     this.pendingVehicle = kind
     location.replace(url)
@@ -1350,7 +1353,7 @@ export class Shell implements System {
   }
   private canSwitchPublicPlanet(id: string): boolean {
     const netRoom = this.sessionNet()?.room
-    return this.started && isDefaultRoom(netRoom ?? this.room) && id !== currentPlanet().id && Boolean(this.onSwitchPublicWorld)
+    return this.started && isDefaultRoom(netRoom ?? this.room) && (netRoom !== publicRoomFor(id) || id !== currentPlanet().id) && Boolean(this.onSwitchPublicWorld)
   }
 
   /**
@@ -1375,7 +1378,7 @@ export class Shell implements System {
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
-      if (this.started && id !== currentPlanet().id && this.onSwitchPublicWorld?.(id, timeOfDay)) return
+      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
       if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId, timeOfDay)
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
@@ -1388,7 +1391,7 @@ export class Shell implements System {
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
-      if (changed) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
+      if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
       else this.closeMenu()
     } else {
       if (changed) this.applyGalaxyWorld(galaxyId, timeOfDay)
@@ -1703,6 +1706,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbyAddress?.showPlay(this.room)
+    this.sessionNet()?.returnToWorld()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
@@ -1894,7 +1898,7 @@ export class Shell implements System {
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
-    if (leave) void this.ascent()
+    if (leave) { this.sessionNet()?.leaveWorld(); void this.ascent() }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
   }
   /**

@@ -9,10 +9,6 @@
  * world that is generated on this branch.
  */
 import type { ParamValue } from '../../../shared/params'
-// Registers the sliders the values below set.
-import './fog'
-import './fogMap'
-import './params'
 
 function haze(density: number, height: number, tint: [number, number, number], amount: number): Record<string, ParamValue> {
   return {
