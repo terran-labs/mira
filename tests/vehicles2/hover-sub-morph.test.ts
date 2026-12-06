@@ -32,13 +32,26 @@ describe('Lowwing submarine model', () => {
   it('keeps the stock geometry when the capability is disabled', () => {
     const stock = lowwing(false)
     stock.setSubMode(true, 1, 10)
-    for (const name of fittings) expect(stock.object.getObjectByName(name)).toBeUndefined()
+    expect(visibleFittings(stock)).toHaveLength(0)
+    expect(visibleNamed(stock, 'wing-R')).toHaveLength(0)
+    expect(visibleNamed(stock, 'Merged static surfaces')).not.toHaveLength(0)
+  })
+
+  it('deploys on a cached craft after the world enables submarine mode', () => {
+    const model = lowwing(false), duration = hoverSubMorphTime.value
+    hoverSubMode.value = 1
+    model.setSubMode(true, 0, duration)
+    expect(visibleFittings(model)).toHaveLength(6)
+    hoverSubMode.value = 0
+    model.setSubMode(true, 0, duration)
+    expect(visibleFittings(model)).toHaveLength(0)
+    expect(visibleNamed(model, 'wing-R')).toHaveLength(0)
   })
 
   it('deploys, reverses from an intermediate pose and restores the stock silhouette', () => {
     const model = lowwing(true), duration = hoverSubMorphTime.value
-    const wing = visibleNamed(model, 'wing-R')[0]
-    const pads = visibleNamed(model, 'lift-FR')[0]
+    const wing = model.object.getObjectByName('wing-R')!
+    const pads = model.object.getObjectByName('lift-FR')!
     expect(wing.rotation.y).toBe(0)
     expect(pads.position.y).toBe(0)
     expect(visibleFittings(model)).toHaveLength(0)
@@ -88,8 +101,10 @@ describe('Lowwing submarine model', () => {
   })
 
   it('exposes stowed fittings for the covered draw and restores visibility on failure', () => {
-    const model = lowwing(true)
+    const model = lowwing(false)
     expect(() => model.drawCoveredSub(() => {
+      expect(visibleFittings(model)).toHaveLength(6)
+      model.setLevel(1)
       expect(visibleFittings(model)).toHaveLength(6)
       throw new Error('covered draw failed')
     })).toThrow('covered draw failed')
