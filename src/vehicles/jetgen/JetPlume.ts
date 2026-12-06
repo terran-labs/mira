@@ -616,7 +616,22 @@ export class JetPlume implements ThrusterOutletSource {
   private easedOnce = false
   /** Eased submersion of each nozzle, then each port (setWater). */
   private readonly wet: Eased[]
+  private readonly nozzleSides: Int8Array
   private allDry = true
+  private lastDefaultLookValid = false
+  private lastDefaultHue = NaN
+  private lastDefaultLen = NaN
+  private lastDefaultBright = NaN
+  private lastDefaultHeat = NaN
+  private lastDefaultRepulsors = false
+  private lastDefaultAccentOn = false
+  private lastDefaultAccentHue = NaN
+  private lastDefaultAccentSat = NaN
+  private lastDefaultDayContrast = NaN
+  private lastDefaultUnderLen = NaN
+  private lastDefaultUnderBub = NaN
+  private lastDefaultUnderGlow = NaN
+  private lastDefaultOpacity = NaN
   private readonly fittings: PlumeFittings
   private readonly shapeOf: PlumeShape
   /** Whether setColor has given an accent (thrusterAccent). */
@@ -627,6 +642,11 @@ export class JetPlume implements ThrusterOutletSource {
   constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry, shape: PlumeShape = JET_SHAPE) {
     this.fittings = fittings; this.shapeOf = shape
     this.wet = Array.from({ length: fittings.nozzles.length + fittings.ports.length }, () => ({ x: 0, v: 0 }))
+    this.nozzleSides = new Int8Array(fittings.nozzles.length)
+    for (let i = 0; i < fittings.nozzles.length; i++) {
+      const nx = fittings.nozzles[i].x
+      this.nozzleSides[i] = Math.abs(nx) < .01 ? 0 : Math.sign(nx)
+    }
     geometry ??= fittings === MK2_FITTINGS
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
       : createPlumeGeometry(fittings, shape)
@@ -650,29 +670,67 @@ export class JetPlume implements ThrusterOutletSource {
   private accentSat = 1
   /** This exhaust's look (ThrusterLook); by default the jet's, from the registry. Cheap: call per frame. */
   setLook(look?: ThrusterLook): void {
+    const accentOn = this.accented && thrusterAccent.value
+    const dayContrastVal = thrusterDayContrast.value
+    const underLen = thrusterUnderwaterLength.value
+    const underBub = thrusterUnderwaterBubbles.value
+    const underGlow = thrusterUnderwaterGlow.value
+    const opacity = thrusterOpacity.value
     if (!look) {
+      const hVal = jetPlumeHue.value
+      const lVal = jetPlumeLength.value
+      const bVal = jetPlumeBrightness.value
+      const htVal = jetPlumeHeat.value
+      const repOn = jetRepulsors.value > 0
+      if (
+        this.lastDefaultLookValid
+        && hVal === this.lastDefaultHue && lVal === this.lastDefaultLen
+        && bVal === this.lastDefaultBright && htVal === this.lastDefaultHeat
+        && repOn === this.lastDefaultRepulsors
+        && accentOn === this.lastDefaultAccentOn
+        && (!accentOn || (this.accentHue === this.lastDefaultAccentHue && this.accentSat === this.lastDefaultAccentSat))
+        && dayContrastVal === this.lastDefaultDayContrast
+        && underLen === this.lastDefaultUnderLen && underBub === this.lastDefaultUnderBub
+        && underGlow === this.lastDefaultUnderGlow && opacity === this.lastDefaultOpacity
+      ) return
+      this.lastDefaultLookValid = true
+      this.lastDefaultHue = hVal; this.lastDefaultLen = lVal; this.lastDefaultBright = bVal; this.lastDefaultHeat = htVal
+      this.lastDefaultRepulsors = repOn; this.lastDefaultAccentOn = accentOn
+      this.lastDefaultAccentHue = this.accentHue; this.lastDefaultAccentSat = this.accentSat
+      this.lastDefaultDayContrast = dayContrastVal
+      this.lastDefaultUnderLen = underLen; this.lastDefaultUnderBub = underBub
+      this.lastDefaultUnderGlow = underGlow; this.lastDefaultOpacity = opacity
       look = this.defaultLook
-      look.hue = jetPlumeHue.value
-      look.length = jetPlumeLength.value
-      look.brightness = jetPlumeBrightness.value
-      look.heat = jetPlumeHeat.value
+      look.hue = hVal
+      look.length = lVal
+      look.brightness = bVal
+      look.heat = htVal
       // Lift thrusters while the hover thrusters are on; the shipped ports while they are off.
-      Object.assign(look, jetRepulsors.value > 0 ? JET_VTOL_PORTS : JET_PORTS_SHIPPED)
+      const portSpec = repOn ? JET_VTOL_PORTS : JET_PORTS_SHIPPED
+      look.portRings = portSpec.portRings
+      look.portSpeed = portSpec.portSpeed
+      look.portSolid = portSpec.portSolid
+      look.portSharp = portSpec.portSharp
+      look.portFade = portSpec.portFade
+      look.portPulse = portSpec.portPulse
+      look.portJet = portSpec.portJet
+    } else {
+      this.lastDefaultLookValid = false
     }
     let hue = ((look.hue % 360) + 360) % 360 / 360, saturation = 1
-    if (this.accented && thrusterAccent.value) {
+    if (accentOn) {
       hue = this.accentHue
       saturation = this.accentSat
     }
     this.look.set(hue, look.length, look.brightness, look.heat)
     this.shape.set(look.diamonds, look.pinch, look.sheath, look.flicker)
     this.ports.set(look.portRings, look.portSpeed, look.portSolid, look.portSharp)
-    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
+    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? dayContrastVal, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
     this.rearView.x = Math.max(0, look.rearGlow ?? 0)
     this.portJet.y = Math.min(1, Math.max(0, look.portJet ?? 0))
-    this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, thrusterOpacity.value)
+    this.under.set(underLen, underBub, underGlow, opacity)
   }
 
   /**
@@ -769,7 +827,7 @@ export class JetPlume implements ThrusterOutletSource {
     let anyActive = false
     this.subRear.set(0, 0, 0, this.subRear.w)
     for (let i = 0; i < nozzles.length; i++) {
-      const n = nozzles[i], wet = this.sampleWaterPoint(water, e, step, n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
+      const n = nozzles[i], wet = this.sampleWaterPoint(water, e, step, n.x, n.y, n.z, i), side = this.nozzleSides[i]
       if (wet > any) any = wet
       if (this.wet[i].x !== 0 || this.wet[i].v !== 0) anyActive = true
       if (side < 0) this.subRear.x = wet; else if (side > 0) this.subRear.z = wet; else this.subRear.y = wet
@@ -796,7 +854,7 @@ export class JetPlume implements ThrusterOutletSource {
     const widthZ = this.widths.z, mainShape = this.shapeOf.main, portShape = this.shapeOf.port
     for (let i = 0; i < nozzles.length; i++) {
       const n = nozzles[i], wet = this.wet[i].x
-      const nacelle = Math.abs(n.x) < .01 ? 1 : widthZ
+      const nacelle = this.nozzleSides[i] === 0 ? 1 : widthZ
       const power = stateY * nacelle
       if (wet < .05 || power <= 0) continue
       scratch.set(n.x, n.y, n.z).applyMatrix4(m)
