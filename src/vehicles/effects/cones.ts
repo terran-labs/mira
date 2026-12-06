@@ -142,7 +142,9 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
     // camera is submerged (halfWeight == 0), skip surfaceOffsetNode (10 wave sines), depth copy,
     // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
-    const hasAirHaze = (haze.hazeD as N).greaterThan(0.0001).or((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001))
+    const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
+    const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
+    const hasAirHaze = hasHeightHaze.or(hasBankHaze)
     const activeHalf = half === 'far' ? hasAirHaze.and(cameraInWaterNode.lessThan(0.999)) : hasAirHaze
     If(activeHalf, () => {
       // The sea surface here: whether one is live, and how far above it this fragment is.
@@ -185,11 +187,11 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.
                 const height = float(0).toVar()
-                If((haze.hazeD as N).greaterThan(0.0001), () => {
+                If(hasHeightHaze, () => {
                   height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).negate())))
                 })
                 const bank = float(0).toVar()
-                If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+                If(hasBankHaze, () => {
                   bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
                 })
                 const density = height.add(bank).toVar()
@@ -224,7 +226,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   return mesh
 }
 
-const tilt = new T.Matrix4(), shape = new T.Matrix4()
+const tilt = new T.Matrix4()
 let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
 /**
  * Write one vehicle's cones from its lamp points (even ones are the front headlights) at
@@ -261,8 +263,11 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     // A cone that met no ground runs to the reach, which the water extends.
     const hit = lengths[k] ?? pose.reach
     const length = Math.max(.1, hit >= pose.reach ? pose.reach * boost.reach : hit), radius = length * slope
-    shape.makeScale(radius, radius, length)
-    scratch.copy(points[i].matrixWorld).multiply(tilt).multiply(shape)
+    scratch.copy(points[i].matrixWorld).multiply(tilt)
+    const se = scratch.elements
+    se[0] *= radius; se[1] *= radius; se[2] *= radius
+    se[4] *= radius; se[5] *= radius; se[6] *= radius
+    se[8] *= length; se[9] *= length; se[10] *= length
     let fade = 1
     if (camera) fade = insideFade(scratch, camera, radius, length)
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
@@ -289,8 +294,10 @@ export function insideFade(matrix: T.Matrix4, camera: T.Vector3, radius: number,
   if (along > 1.2) return 1
   // Metres outside the cone's wall, roughly: the radial gap at this depth, or the distance
   // behind the lamp.
-  const outside = along <= 0 ? Math.hypot(local.x * radius, local.y * radius, along * length) : (Math.hypot(local.x, local.y) - Math.max(along, 0)) * radius
-  const t = Math.min(1, Math.max(0, outside / CONE_INSIDE_FADE))
+  const outside = along <= 0
+    ? Math.sqrt(local.x * local.x * radius * radius + local.y * local.y * radius * radius + along * along * length * length)
+    : (Math.sqrt(local.x * local.x + local.y * local.y) - (along > 0 ? along : 0)) * radius
+  const t = Math.min(1, Math.max(0, outside * (1 / CONE_INSIDE_FADE)))
   return t * t * (3 - 2 * t)
 }
 /** Metres from a cone's surface over which it fades as the camera comes in. */
