@@ -152,27 +152,30 @@ export class Emitters implements System {
       const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
       const angle = own.x.mul(Math.PI * 2)
       const tall = this.tall.mul(config.y)
-      // Branch thrown (60%) vs rising (40%) embers so thrown skips pow(1.7) + 2 wander sines and rising skips launch sqrt.
-      const emberMotion = Fn(() => {
-        const out = vec4(0, 0, 0, 0).toVar()
+      // Thrown (60%) vs floating (40%) embers: branch so thrown skips pow(1.7) + 2x sin wander,
+      // and floating skips launch sqrt + parabolic arc.
+      const emberPos = Fn(() => {
+        const yOff = float(0).toVar()
+        const out = float(0).toVar()
+        const driftScale = float(0.25).toVar()
+        const wander = vec2(0, 0).toVar()
         If(thrown, () => {
           const launch = tall.mul(float(0.2).add(own.y.mul(0.32))).mul(19.6).sqrt()
-          const arc = seconds.mul(launch).sub(seconds.mul(seconds).mul(4.9)).max(0)
-          const outR = seconds.mul(float(0.6).add(own.y.mul(1.6)))
-          out.assign(vec4(0, 0, arc, outR))
+          yOff.assign(seconds.mul(launch).sub(seconds.mul(seconds).mul(4.9)).max(0))
+          out.assign(seconds.mul(float(0.6).add(own.y.mul(1.6))))
         }).Else(() => {
-          const float_ = float(1).sub(float(1).sub(age).pow(1.7)).mul(tall).mul(float(0.6).add(own.y.mul(0.5)))
-          const outR = age.mul(config.x).mul(1.5)
-          const wander = vec2(sin(this.clock.mul(1.7).add(random.x.mul(40))), sin(this.clock.mul(1.3).add(random.y.mul(40)))).mul(age)
-          out.assign(vec4(wander.x, wander.y, float_, outR))
+          yOff.assign(float(1).sub(float(1).sub(age).pow(1.7)).mul(tall).mul(float(0.6).add(own.y.mul(0.5))))
+          out.assign(age.mul(config.x).mul(1.5))
+          driftScale.assign(0.9)
+          wander.assign(vec2(sin(this.clock.mul(1.7).add(random.x.mul(40))), sin(this.clock.mul(1.3).add(random.y.mul(40)))).mul(age))
         })
-        return out
+        const drift = this.wind.mul(seconds).mul(driftScale)
+        const reach = config.x.mul(own.y.sqrt()).mul(0.6).add(out)
+        return origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), yOff, angle.sin().mul(reach).add(drift.y).add(wander.y)))
       })()
-      const drift = this.wind.mul(seconds).mul(select(thrown, float(0.25), float(0.9)))
-      const reach = config.x.mul(own.y.sqrt()).mul(0.6).add(emberMotion.w)
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending })
       sprite.fog = false
-      sprite.positionNode = origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(emberMotion.x), emberMotion.z, angle.sin().mul(reach).add(drift.y).add(emberMotion.y)))
+      sprite.positionNode = emberPos
       const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize)
       sprite.scaleNode = vec2(size, size)
       // Hoist per-ember lifetime/age/flicker sin(), opacity, and 5-stop fireRamp() into one vec4 varying.

@@ -446,14 +446,6 @@ export function mineralGlow(o: MineralInputs): N {
     const out = vec3(0).toVar()
     const m = o.mask.toVar()
     If(m.greaterThan(0.001), () => {
-      const grain = mix(vec3(1.7, 0.42, 1.7), vec3(2.3, 0.8, 2.3), o.vent)
-      // Thin sheets where the noise crosses zero. A chimney's are cracks in its surface.
-      const near = o.world.add(o.sight.mul(mix(float(0.26), float(0), o.vent)))
-      const seam = fall(0.0, mix(float(0.13), float(0.075), o.vent), abs(mx_noise_float(near.mul(grain))))
-      // One more sample does two jobs: a crystal's deeper sheet, a chimney's rising heat.
-      const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
-      const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
-      const second = mx_noise_float(mix(deepAt, heatAt, o.vent))
       // Share hash1(o.organ) across primary and lagged crystal swells.
       const a = hash1(o.organ), b = hash1(o.organ.add(0.371))
       const fa = a.mul(0.09).add(0.09), pa = a.mul(TAU * 7)
@@ -462,7 +454,11 @@ export function mineralGlow(o: MineralInputs): N {
       const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
-        const deep = fall(0.0, 0.22, abs(second)).toVar()
+        // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet.
+        const near = o.world.add(o.sight.mul(0.26))
+        const seam = fall(0.0, 0.13, abs(mx_noise_float(near.mul(vec3(1.7, 0.42, 1.7)))))
+        const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
+        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt))).toVar()
         const into = o.facing.clamp(0, 1)
         const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
         const charge = swellLevel(rise)
@@ -475,10 +471,17 @@ export function mineralGlow(o: MineralInputs): N {
         })
         glowLevel.assign(seam.mul(0.75).mul(charge).add(deepTerm).add(core.mul(0.2).mul(charge)).add(0.03))
       }).Else(() => {
-        const heat = unit(second)
+        const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
+        const heat = unit(mx_noise_float(heatAt))
         const hot = still(heat.mul(heat), 0.3)
-        const throat = smoothstep(0.8, 0.95, m)
-        glowLevel.assign(mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55)))
+        const throat = smoothstep(0.8, 0.95, m).toVar()
+        const crust = float(0).toVar()
+        // Skip chimney surface crack 3D noise on solid-hot throat pixels (m >= 0.95, throat == 1).
+        If(throat.lessThan(0.999), () => {
+          const seam = fall(0.0, 0.075, abs(mx_noise_float(o.world.mul(vec3(2.3, 0.8, 2.3)))))
+          crust.assign(seam.mul(hot.mul(1.5).add(0.2)))
+        })
+        glowLevel.assign(mix(crust, hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55)))
       })
       out.assign(swellTint(o.color, rise).mul(m).mul(glowLevel).mul(nightBloomNode))
     })
@@ -617,14 +620,26 @@ export interface CrystalInputs {
 
 /** `crystalRidge` and `crystalOpacity` as nodes. `near` fades the ridges out before they are thinner than a pixel. */
 export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N }): N {
-  const f = fract(o.around.mul(CRYSTAL.sides))
-  const edge = fall(0.02, 0.13, min(f, float(1).sub(f)))
-  const a = o.along.mul(3)
-  const crease = fall(0.01, 0.05, abs(a.sub(floor(a.add(0.5)))))
-  const ridge = max(edge, crease.mul(0.7)).mul(o.near)
-  const g = float(1).sub(o.facing.clamp(0, 1))
-  const clear = float(1).sub(g.mul(g)).mul(float(1).sub(ridge)).mul(smoothstep(CRYSTAL.footSolid, CRYSTAL.footClear, o.along))
-  return float(1).sub(crystalClarityNode.mul(clear))
+  return Fn(() => {
+    const out = float(1).toVar()
+    // Solid foot (along <= footSolid) and zero clarity skip all ridge fract/smoothstep work.
+    If(crystalClarityNode.greaterThan(0.001).and(o.along.greaterThan(CRYSTAL.footSolid)), () => {
+      const foot = smoothstep(CRYSTAL.footSolid, CRYSTAL.footClear, o.along)
+      const ridge = float(0).toVar()
+      const near = o.near.toVar()
+      If(near.greaterThan(0.001), () => {
+        const f = fract(o.around.mul(CRYSTAL.sides))
+        const edge = fall(0.02, 0.13, min(f, float(1).sub(f)))
+        const a = o.along.mul(3)
+        const crease = fall(0.01, 0.05, abs(a.sub(floor(a.add(0.5)))))
+        ridge.assign(max(edge, crease.mul(0.7)).mul(near))
+      })
+      const g = float(1).sub(o.facing.clamp(0, 1))
+      const clear = float(1).sub(g.mul(g)).mul(float(1).sub(ridge)).mul(foot)
+      out.assign(float(1).sub(crystalClarityNode.mul(clear)))
+    })
+    return out
+  })()
 }
 
 /**
@@ -896,7 +911,8 @@ export function conduitGlow(o: ConduitInputs): N {
       // an inlay circling the axis is left whole. Parallel cuts on the diagonal read as stripes.
       const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT)
       const seg = floor(q), f = fract(q)
-      const joint = smoothstep(0.012, 0.03, f).mul(fall(0.97, 0.988, f)).toVar()
+      // Since 0.03 < 0.5, smoothstep(0.012, 0.03, f) * (1 - smoothstep(0.97, 0.988, f)) === smoothstep(0.012, 0.03, min(f, 1 - f)).
+      const joint = smoothstep(0.012, 0.03, min(f, float(1).sub(f))).toVar()
       If(joint.greaterThan(0.001), () => {
         const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
         const level = floor(hash1(seg.add(tick.mul(13.7)).add(o.site.mul(31))).mul(3)).mul(0.5)
