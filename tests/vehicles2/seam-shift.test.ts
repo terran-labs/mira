@@ -17,7 +17,7 @@ function snapshot(v:Vehicle){
 }
 const near=(a:number[],b:number[],tol:number)=>a.every((x,i)=>Math.abs(x-b[i])<=tol)
 /** Drive to the seam, shift a tile as the terrain does (before the step), and compare the steps either side. */
-function cross(h:H,v:Vehicle,dx:number,dz:number,settle=150,prepare?:()=>void,back=20){
+function cross(h:H,v:Vehicle,dx:number,dz:number,settle=150,prepare?:()=>void,back=20,shift=true){
  h.step(v,settle);prepare?.()
  const ax=Math.sign(dx)*-1,az=Math.sign(dz)*-1
  // Carry it to just past the edge at speed, keeping whatever height and attitude it has.
@@ -27,13 +27,13 @@ function cross(h:H,v:Vehicle,dx:number,dz:number,settle=150,prepare?:()=>void,ba
  for(let i=0;i<240&&!crossed;i++){
   hold();const prev=snapshot(v)
   const t=v.body.translation(),past=(ax&&ax*t.x>TILE/2+4)||(az&&az*t.z>TILE/2+4)
-  if(past){v.shiftBy(dx,dz);before=prev;h.step(v);after=snapshot(v);crossed=true}
+  if(past){if(shift)v.shiftBy(dx,dz);expect(v.wheelsGrounded).toBe(prev.wheels);before=prev;h.step(v);after=snapshot(v);crossed=true}
   else{h.step(v);const now=snapshot(v);if(i>(back>10?20:2)){usual.speed=Math.max(usual.speed,Math.hypot(...now.speed.map((x,k)=>x-prev.speed[k])));usual.y=Math.max(usual.y,Math.abs(now.y-prev.y-prev.speed[1]*.02))}}
  }
  expect(crossed,'reached the seam').toBe(true)
  return {before,after,usual}
 }
-function expectUndisturbed(name:string,r:ReturnType<typeof cross>,dx:number,dz:number){
+function expectUndisturbed(name:string,r:ReturnType<typeof cross>,dx:number,dz:number,expectedWheels=r.before.wheels){
  const {before:b,after:a,usual:u}=r
  // Moved exactly one tile plus one step of travel.
  expect(a.x-b.x-dx,`${name} x`).toBeCloseTo(b.speed[0]*.02,0);expect(a.z-b.z-dz,`${name} z`).toBeCloseTo(b.speed[2]*.02,0)
@@ -41,7 +41,7 @@ function expectUndisturbed(name:string,r:ReturnType<typeof cross>,dx:number,dz:n
  expect(Math.hypot(...a.speed.map((x,k)=>x-b.speed[k])),`${name} velocity`).toBeLessThan(u.speed*2+1.5)
  expect(near(a.rot,b.rot,.06)||near(a.rot,b.rot.map(x=>-x),.06),`${name} orientation`).toBe(true)
  expect(Math.abs(a.y-b.y-b.speed[1]*.02),`${name} height`).toBeLessThan(u.y*2+.08)
- expect(a.wheels,`${name} ground contact`).toBe(b.wheels)
+ expect(a.wheels,`${name} ground contact`).toBe(expectedWheels)
  expect(a.wings,`${name} wings`).toBe(b.wings);expect(a.zorbed,`${name} zorb`).toBe(b.zorbed);expect(a.radius,`${name} zorb radius`).toBeCloseTo(b.radius,1)
  expect(a.stuck,`${name} stuck`).toBe(b.stuck);expect(a.canLift,`${name} lift hint`).toBe(b.canLift)
  expect(a.guard,`${name} ground guard`).toBe(b.guard)
@@ -53,7 +53,12 @@ describe('a whole tile shift at a seam leaves a vehicle undisturbed',()=>{
  for(const kind of ['buggy','hovercraft','tank'] as const)for(const [seam,dx,dz] of SEAMS){
   it(`${kind} on the ground, ${seam}`,()=>{
    const h=harness(),v=make(h,kind)
-   try{expectUndisturbed(`${kind} ${seam}`,cross(h,v,dx,dz),dx,dz)}finally{v.dispose();h.world.free()}
+   const control=harness(), twin=make(control,kind)
+   try{
+    const shifted=cross(h,v,dx,dz)
+    const unshifted=cross(control,twin,dx,dz,150,undefined,20,false)
+    expectUndisturbed(`${kind} ${seam}`,shifted,dx,dz,unshifted.after.wheels)
+   }finally{v.dispose();h.world.free();twin.dispose();control.world.free()}
   })
  }
  for(const [seam,dx,dz] of SEAMS)it(`jet at altitude, ${seam}`,()=>{
@@ -83,11 +88,20 @@ describe('a whole tile shift at a seam leaves a vehicle undisturbed',()=>{
   // Wind is on by default in play. It is a force added at the end of the vehicle step, so a
   // tile shift, which only moves positions, must leave it and its effect alone.
   params.set(storminess.def.id,1)
+  const run=(shift:boolean)=>{
   const base=harness(),v=make(base,'buggy');v.input.zorb=zorb
   const weather=new WeatherSystem(()=>base.terrain,()=>[v as unknown as WindVehicle])
   let strongest=0
   const h={...base,step(vehicle:Vehicle,n=1){for(let i=0;i<n;i++){weather.fixedUpdate();strongest=Math.max(strongest,vehicle.wind.length());base.step(vehicle)}}}
-  try{const r=cross(h,v,-TILE,0,zorb?250:150);expect(strongest,'the gale reached the vehicle').toBeGreaterThan(.002);expectUndisturbed(`gale ${zorb?'zorb':'buggy'}`,r,-TILE,0)}
-  finally{params.set(storminess.def.id,storminess.def.default);v.dispose();base.world.free()}
+  try{
+   const r=cross(h,v,-TILE,0,zorb?250:150,undefined,20,shift)
+   expect(strongest,'the gale reached the vehicle').toBeGreaterThan(.002)
+   return r
+  }finally{v.dispose();base.world.free()}
+  }
+  try{
+   const shifted=run(true), unshifted=run(false)
+   expectUndisturbed(`gale ${zorb?'zorb':'buggy'}`,shifted,-TILE,0,unshifted.after.wheels)
+  }finally{params.set(storminess.def.id,storminess.def.default)}
  })
 })
