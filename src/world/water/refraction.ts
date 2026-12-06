@@ -129,45 +129,55 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
         })
         If(useRefract.greaterThan(0.5), () => {
           If(res.a.lessThan(0.998), () => {
-            // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
-            const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
-            const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
-            const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)) as THREE.Node<'float'>
-            // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
-            // as far as a steep wave, and flips the sampled silhouette at each change of slope.
-            const viewSlope = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xyz.toVar()
-            const tilt = vec2(viewSlope.xy).toVar()
-            If(fromAbove, () => {
-              tilt.assign(viewSlope.xy.mul(inverseSqrt(max(viewSlope.dot(viewSlope), 1e-12))))
-            })
-            const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
-            const offset = tilt.mul(scale.mul(deep).mul(invDistance)).toVar()
-            // Skip full-res depth fetch and both 4x4 matrix multiplies on calm, shallow, or distant
-            // water pixels whose screen-space refraction offset is sub-pixel (< 1e-4 UV).
+            // Skip cameraViewMatrix multiply, inverseSqrt, and depth fetch when calm or shore depth yields zero offset.
+            const slopeSq = slope.x.mul(slope.x).add(slope.z.mul(slope.z)).toVar()
+            const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)).toVar() as THREE.Node<'float'>
             const sampleUv = screenUV.toVar()
-            If(offset.dot(offset).greaterThan(1e-8), () => {
-              const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999)).toVar()
-              // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
-              // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
-              // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
-              const sampleDepth = sceneDepth.sample(bent).level(float(0)).r.toVar()
-              const isSky = sampleDepth.greaterThanEqual(0.9999)
-              // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
-              // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
-              const validBent = float(1).toVar()
-              If(fromAbove.or(isSky.not()), () => {
-                const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse).toVar()
-                const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y.toVar()
-                const behindSurface = view.z.lessThan(positionView.z).toVar()
-                const ok = select(
-                  fromAbove,
-                  sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface),
-                  sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface),
-                )
-                validBent.assign(select(ok, float(1), float(0)))
+            If(slopeSq.greaterThan(1e-12).and(deep.greaterThan(1e-4)), () => {
+              // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
+              const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
+              const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
+              // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
+              // as far as a steep wave, and flips the sampled silhouette at each change of slope.
+              // cameraViewMatrix is orthonormal, so ||viewSlope|| == ||slopeXZ|| = sqrt(slopeSq), letting
+              // WGSL dead-code eliminate viewSlope.z completely.
+              const viewSlopeXY = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy.toVar()
+              const tilt = vec2(viewSlopeXY).toVar()
+              If(fromAbove, () => {
+                tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12))))
               })
-              If(validBent.greaterThan(0.5), () => {
-                sampleUv.assign(bent)
+              const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
+              const offset = tilt.mul(scale.mul(deep).mul(invDistance)).toVar()
+              // Skip full-res depth fetch and both 4x4 matrix multiplies on calm, shallow, or distant
+              // water pixels whose screen-space refraction offset is sub-pixel (< 1e-4 UV).
+              If(offset.dot(offset).greaterThan(1e-8), () => {
+                const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999)).toVar()
+                // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
+                // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
+                // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
+                const sampleDepth = sceneDepth.sample(bent).level(float(0)).r.toVar()
+                const isSky = sampleDepth.greaterThanEqual(0.9999)
+                // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
+                // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
+                const validBent = float(1).toVar()
+                If(fromAbove.or(isSky.not()), () => {
+                  const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse).toVar()
+                  // Check view-space depth before cameraWorldMatrix multiply to skip mat4 on foreground objects.
+                  If(view.z.lessThan(positionView.z), () => {
+                    const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y.toVar()
+                    const ok = select(
+                      fromAbove,
+                      sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)),
+                      sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)),
+                    )
+                    validBent.assign(select(ok, float(1), float(0)))
+                  }).Else(() => {
+                    validBent.assign(float(0))
+                  })
+                })
+                If(validBent.greaterThan(0.5), () => {
+                  sampleUv.assign(bent)
+                })
               })
             })
             const behind = colour.sample(sampleUv).level(float(0)).rgb
