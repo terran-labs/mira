@@ -5,13 +5,23 @@ interface CardFace {
   device?: GPUDevice
   format?: GPUTextureFormat
   context?: CanvasRenderingContext2D
+  leftPx: number
+  topPx: number
+  widthPx: number
+  heightPx: number
 }
 
 /** Keep the rendered glass inside the same native scroll layer as its label. */
 export class ScrollFaces {
   private readonly faces = new Map<HTMLElement, CardFace>()
+  private readonly drawn = new Set<HTMLElement>()
+  private readonly ports = new Map<HTMLElement, DOMRect>()
 
   draw(source: HTMLCanvasElement, hosts: ReadonlyMap<HTMLElement, HTMLElement>, backend?: {device?: GPUDevice; context?: GPUCanvasContext}) {
+    if (hosts.size === 0) {
+      if (this.faces.size > 0) this.clear()
+      return
+    }
     const view = source.getBoundingClientRect()
     if (view.width < 1 || view.height < 1 || source.width < 1 || source.height < 1) {
       this.clear()
@@ -19,13 +29,22 @@ export class ScrollFaces {
     }
     const scaleX = source.width / view.width
     const scaleY = source.height / view.height
+    const invScaleX = 1 / scaleX
+    const invScaleY = 1 / scaleY
     const texture = backend?.context?.getCurrentTexture()
     const device = backend?.device
     const useGpu = Boolean(texture && device)
     let encoder: GPUCommandEncoder | undefined
-    const drawn = new Set<HTMLElement>()
+    const drawn = this.drawn
+    const ports = this.ports
+    drawn.clear()
+    ports.clear()
     for (const [card, stack] of hosts) {
-      const port = stack.getBoundingClientRect()
+      let port = ports.get(stack)
+      if (!port) {
+        port = stack.getBoundingClientRect()
+        ports.set(stack, port)
+      }
       const rect = card.getBoundingClientRect()
       // Both shaders draw a contour up to 14 CSS pixels beyond the face.
       // Keep that part of the original material inside the scroll viewport too.
@@ -46,7 +65,7 @@ export class ScrollFaces {
         const canvas = document.createElement("canvas")
         canvas.className = "rail-liquid-face"
         canvas.setAttribute("aria-hidden", "true")
-        face = {canvas, wantGpu: useGpu}
+        face = {canvas, wantGpu: useGpu, leftPx: NaN, topPx: NaN, widthPx: NaN, heightPx: NaN}
         if (useGpu) {
           face.gpu = (canvas.getContext("webgpu") as GPUCanvasContext | null) ?? undefined
           if (face.gpu) {
@@ -69,21 +88,27 @@ export class ScrollFaces {
       const {canvas} = face
       if (canvas.width !== width) canvas.width = width
       if (canvas.height !== height) canvas.height = height
-      canvas.style.left = (left / scaleX + view.left - port.left - stack.clientLeft + stack.scrollLeft) + "px"
-      canvas.style.top = (top / scaleY + view.top - port.top - stack.clientTop + stack.scrollTop) + "px"
-      canvas.style.width = width / scaleX + "px"
-      canvas.style.height = height / scaleY + "px"
+      const leftPx = left * invScaleX + view.left - port.left - stack.clientLeft + stack.scrollLeft
+      const topPx = top * invScaleY + view.top - port.top - stack.clientTop + stack.scrollTop
+      const widthPx = width * invScaleX
+      const heightPx = height * invScaleY
+      if (face.leftPx !== leftPx) { face.leftPx = leftPx; canvas.style.left = leftPx + "px" }
+      if (face.topPx !== topPx) { face.topPx = topPx; canvas.style.top = topPx + "px" }
+      if (face.widthPx !== widthPx) { face.widthPx = widthPx; canvas.style.width = widthPx + "px" }
+      if (face.heightPx !== heightPx) { face.heightPx = heightPx; canvas.style.height = heightPx + "px" }
       if (texture && face.gpu) {
         encoder ??= device!.createCommandEncoder()
         encoder.copyTextureToTexture({texture, origin: [left, top]}, {texture: face.gpu.getCurrentTexture()}, [width, height])
       } else face.context?.drawImage(source, left, top, width, height, 0, 0, width, height)
     }
     if (encoder) device!.queue.submit([encoder.finish()])
-    for (const [card, face] of this.faces) {
-      if (!drawn.has(card)) {
-        face.gpu?.unconfigure()
-        face.canvas.remove()
-        this.faces.delete(card)
+    if (this.faces.size > drawn.size) {
+      for (const [card, face] of this.faces) {
+        if (!drawn.has(card)) {
+          face.gpu?.unconfigure()
+          face.canvas.remove()
+          this.faces.delete(card)
+        }
       }
     }
   }
