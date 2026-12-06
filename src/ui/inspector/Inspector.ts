@@ -447,29 +447,23 @@ export class Inspector {
   private lastVehicleNote: string | undefined = undefined
   private readonly cardSumCache = new WeakMap<HTMLElement, HTMLElement>()
   private readonly sectionFallbackSum = new Map<string, string>()
+  private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string }[] = []
+  private clockRow: { sync(value: ParamValue): void } | undefined
 
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
   update(): void {
     if (params.count !== this.known) this.build()
     const editable = canEditWorld()
     if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable; this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets() }
-    // Live collections, held once: the browser keeps them current as cards are built, so the
-    // per-frame refresh below queries nothing.
-    const cards = this.live.cards
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i]
-      const id = card.dataset.section!
-      const extra = this.extras.get(id)
-      let sum = this.cardSumCache.get(card)
-      if (!sum) {
-        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
-        if (sum) this.cardSumCache.set(card, sum)
-      }
-      const text = extra ? extra.summary() : this.options.summary(id) || this.sectionFallbackSum.get(id) || '0 properties'
-      setLiveText(sum, text)
+    // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
+    const rows = this.cardRows
+    for (let i = 0; i < rows.length; i++) {
+      const entry = rows[i]!
+      const text = entry.extra ? entry.extra.summary() : this.options.summary(entry.id) || entry.fallback
+      setLiveText(entry.sum, text)
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
-    const clock = this.rows.get(sunTimeOfDay.def.id)
+    const clock = this.clockRow
     if (clock) {
       const hourQ = Math.round(currentHour() * 100) / 100
       if (hourQ !== this.lastClockHour) { this.lastClockHour = hourQ; clock.sync(hourQ) }
@@ -548,6 +542,26 @@ export class Inspector {
     const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
     for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
     this.restoreView(view)
+    this.cardRows.length = 0
+    const liveCards = this.live.cards
+    for (let i = 0; i < liveCards.length; i++) {
+      const card = liveCards[i]!
+      const id = card.dataset.section!
+      let sum = this.cardSumCache.get(card)
+      if (!sum) {
+        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
+        if (sum) this.cardSumCache.set(card, sum)
+      }
+      if (sum) {
+        this.cardRows.push({
+          id,
+          extra: this.extras.get(id),
+          sum,
+          fallback: this.sectionFallbackSum.get(id) || '0 properties',
+        })
+      }
+    }
+    this.clockRow = this.rows.get(sunTimeOfDay.def.id)
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''

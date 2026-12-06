@@ -37,48 +37,66 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKin
  */
 export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedArray {
   const heights = new Float32Array(pixels * pixels)
+  const invPixels = 1 / pixels, size = terrain.size
   let min = Infinity, max = -Infinity
-  for (let z = 0; z < pixels; z++) for (let x = 0; x < pixels; x++) {
-    const value = terrain.heightAt(((x + .5) / pixels - .5) * terrain.size, ((z + .5) / pixels - .5) * terrain.size)
-    const height = Number.isFinite(value) ? value : 0
-    heights[z * pixels + x] = height; min = Math.min(min, height); max = Math.max(max, height)
-  }
-  const out = new Uint8ClampedArray(pixels * pixels * 4), span = Math.max(1, max - min), step = terrain.size / pixels
-  for (let z = 0; z < pixels; z++) for (let x = 0; x < pixels; x++) {
-    const i = z * pixels + x, height = (heights[i] - min) / span
-    const dx = heights[z * pixels + Math.min(pixels - 1, x + 1)] - heights[z * pixels + Math.max(0, x - 1)]
-    const dz = heights[Math.min(pixels - 1, z + 1) * pixels + x] - heights[Math.max(0, z - 1) * pixels + x]
-    const relief = (dx + dz) / (step * 6), wx = ((x + .5) / pixels - .5) * terrain.size, wz = ((z + .5) / pixels - .5) * terrain.size
-    const liquid = terrain.liquidKindAt?.(wx, wz) ?? null
-    let r: number, g: number, b: number
-    if (terrain.mapColourAt) {
-      // Fit the world's colour into MAP_LUMA first (scaling keeps hue; an even grey lifts
-      // black rock, which has none), then shade, so relief survives on dark worlds. Shadows
-      // may fall below the band; nothing lit rises above it.
-      // Average four samples a quarter pixel either side of the centre: the hook's grid is
-      // finer than the map but not aligned to it, so one sample stair-steps every shoreline.
-      const q = step / 4
-      r = g = b = 0
-      for (let k = 0; k < 4; k++) {
-        const c = terrain.mapColourAt(wx + (k & 1 ? q : -q), wz + (k & 2 ? q : -q))
-        r += (c >> 16 & 255) / 4; g += (c >> 8 & 255) / 4; b += (c & 255) / 4
-      }
-      let luma = (.2126 * r + .7152 * g + .0722 * b) / 255
-      // Headroom under the cap, so lit slopes still read brighter on pale worlds.
-      const top = MAP_LUMA[1] / 1.2
-      if (luma > top) { const fit = top / luma; r *= fit; g *= fit; b *= fit }
-      else if (luma < MAP_LUMA[0]) { const lift = (MAP_LUMA[0] - luma) * 255; r += lift; g += lift; b += lift }
-      // Ground takes the full hillshade; a liquid surface is flat, so only a hint of the bed.
-      const shade = liquid ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
-      r *= shade; g *= shade; b *= shade
-      luma = (.2126 * r + .7152 * g + .0722 * b) / 255
-      if (luma > MAP_LUMA[1]) { const fit = MAP_LUMA[1] / luma; r *= fit; g *= fit; b *= fit }
-    } else {
-      const shade = Math.max(.4, Math.min(1.3, .85 + relief))
-      if (liquid) { r = liquid === 'lava' ? 190 : 40; g = liquid === 'lava' ? 70 : 82; b = liquid === 'lava' ? 24 : 112 }
-      else { r = (65 + height * 125) * shade; g = (50 + height * 95) * shade; b = (44 + height * 75) * shade }
+  for (let z = 0; z < pixels; z++) {
+    const wz = ((z + .5) * invPixels - .5) * size
+    const row = z * pixels
+    for (let x = 0; x < pixels; x++) {
+      const value = terrain.heightAt(((x + .5) * invPixels - .5) * size, wz)
+      const height = Number.isFinite(value) ? value : 0
+      heights[row + x] = height
+      if (height < min) min = height
+      if (height > max) max = height
     }
-    out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = b; out[i * 4 + 3] = 255
+  }
+  const out = new Uint8ClampedArray(pixels * pixels * 4)
+  const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
+  const invRelief = 1 / (step * 6), q = step * 0.25, inv255 = 1 / 255
+  const top = MAP_LUMA[1] / 1.2, lumaLo = MAP_LUMA[0], lumaHi = MAP_LUMA[1]
+  const mapColourAt = terrain.mapColourAt
+  const liquidKindAt = terrain.liquidKindAt
+  const maxIdx = pixels - 1
+  for (let z = 0; z < pixels; z++) {
+    const wz = ((z + .5) * invPixels - .5) * size
+    const row = z * pixels
+    const prevRow = (z > 0 ? z - 1 : 0) * pixels
+    const nextRow = (z < maxIdx ? z + 1 : maxIdx) * pixels
+    for (let x = 0; x < pixels; x++) {
+      const i = row + x, height = (heights[i] - min) * invSpan
+      const dx = heights[row + (x < maxIdx ? x + 1 : maxIdx)] - heights[row + (x > 0 ? x - 1 : 0)]
+      const dz = heights[nextRow + x] - heights[prevRow + x]
+      const relief = (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
+      const liquid = liquidKindAt?.(wx, wz) ?? null
+      let r: number, g: number, b: number
+      if (mapColourAt) {
+        // Fit the world's colour into MAP_LUMA first (scaling keeps hue; an even grey lifts
+        // black rock, which has none), then shade, so relief survives on dark worlds. Shadows
+        // may fall below the band; nothing lit rises above it.
+        // Average four samples a quarter pixel either side of the centre: the hook's grid is
+        // finer than the map but not aligned to it, so one sample stair-steps every shoreline.
+        const c0 = mapColourAt(wx - q, wz - q), c1 = mapColourAt(wx + q, wz - q)
+        const c2 = mapColourAt(wx - q, wz + q), c3 = mapColourAt(wx + q, wz + q)
+        r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
+        g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
+        b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
+        let luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
+        // Headroom under the cap, so lit slopes still read brighter on pale worlds.
+        if (luma > top) { const fit = top / luma; r *= fit; g *= fit; b *= fit }
+        else if (luma < lumaLo) { const lift = (lumaLo - luma) * 255; r += lift; g += lift; b += lift }
+        // Ground takes the full hillshade; a liquid surface is flat, so only a hint of the bed.
+        const shade = liquid ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
+        r *= shade; g *= shade; b *= shade
+        luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
+        if (luma > lumaHi) { const fit = lumaHi / luma; r *= fit; g *= fit; b *= fit }
+      } else {
+        const shade = Math.max(.4, Math.min(1.3, .85 + relief))
+        if (liquid) { r = liquid === 'lava' ? 190 : 40; g = liquid === 'lava' ? 70 : 82; b = liquid === 'lava' ? 24 : 112 }
+        else { r = (65 + height * 125) * shade; g = (50 + height * 95) * shade; b = (44 + height * 75) * shade }
+      }
+      const o = i * 4
+      out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255
+    }
   }
   return out
 }
@@ -103,7 +121,11 @@ const REDRAW_TURN = .05
 
 /** CIE L* (0..100) to relative luminance (0..1). */
 function luminance(lightness: number): number {
-  return lightness > 8 ? ((lightness + 16) / 116) ** 3 : Math.max(0, lightness) / 903.3
+  if (lightness > 8) {
+    const t = (lightness + 16) * (1 / 116)
+    return t * t * t
+  }
+  return Math.max(0, lightness) * (1 / 903.3)
 }
 /**
  * How bright a dot beyond the rim is: 1 just past the rim, 0 at the far side of the planet.
@@ -122,8 +144,10 @@ export interface MarkLook { radius: number; alpha: number }
  */
 export function markLook(kind: MapKind, fade: number, out: MarkLook = { radius: 0, alpha: 0 }): MarkLook {
   // A bot's lightness bends up (fade^.7) so the nearest third of the fade stays clearly visible.
-  if (kind === 'bot') { out.alpha = luminance(96 * fade ** .7); out.radius = 2.2 + .9 * fade }
-  else if (kind === 'zone' || kind === 'flare') { out.alpha = 1; out.radius = 4 }
+  if (kind === 'bot') {
+    const bent = fade === 1 ? 1 : fade <= 0 ? 0 : fade ** .7
+    out.alpha = luminance(96 * bent); out.radius = 2.2 + .9 * fade
+  } else if (kind === 'zone' || kind === 'flare') { out.alpha = 1; out.radius = 4 }
   else if (kind === 'landmark') { out.alpha = 1; out.radius = 6 }
   else { out.alpha = luminance(38 + 62 * fade); out.radius = 3.4 + 1.6 * fade }
   return out
@@ -441,7 +465,8 @@ export class Minimap {
   /** Copied into pooled slots: the caller's list is free to change afterwards. */
   setEntities(entities: readonly MapEntity[]): void {
     let n = 0, changed = false
-    for (const entity of entities) {
+    for (let ei = 0; ei < entities.length; ei++) {
+      const entity = entities[ei]!
       if (entity.self) { this.setSelf(entity); continue }
       if (!Number.isFinite(entity.x) || !Number.isFinite(entity.z) || !Number.isFinite(entity.heading)) continue
       const existed = n < this.count
@@ -490,7 +515,7 @@ export class Minimap {
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN, so a sweeping camera
     // costs a redraw every few frames, not every frame.
-    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN) { this.lastDraw = now; this.draw() }
+    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
     // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
     // hook's key. Checked twice a second, rebaked at most once a second while it moves.
@@ -499,7 +524,7 @@ export class Minimap {
       const key = this.colourKey()
       if (key !== this.bakedKey && now - this.baked > 1000) this.regenerate()
     }
-    if (now - this.lastDraw > 100) { this.lastDraw = now; this.draw() }
+    if (now - this.lastDraw > 100) { this.lastDraw = now; this.draw(now) }
   }
   /** Changes whenever Terrain.mapColourAt would answer differently; cheap, never bakes. */
   private colourKey(): string | undefined { return this.terrain.mapColourKey?.() }
@@ -509,7 +534,7 @@ export class Minimap {
    * its nearest image, so a friend just across the seam shows beside you, not a world away.
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
-  private draw(): void {
+  private draw(now = performance.now()): void {
     this.drawnTurn = this.turn; this.placeNorth()
     const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
@@ -528,7 +553,7 @@ export class Minimap {
       ctx.drawImage(this.base, rx, rz + n)
       ctx.drawImage(this.base, rx + n, rz + n)
     }
-    this.drawMarks(cx, cz, size)
+    this.drawMarks(cx, cz, size, now)
   }
   /**
    * Turn the terrain and the ring's ticks by a CSS transform (the picture is never redrawn
@@ -575,7 +600,7 @@ export class Minimap {
       this.northX = north.x * this.labelRadius * k; this.northY = north.y * this.labelRadius * k
     }
   }
-  private drawMarks(cx: number, cz: number, size: number): void {
+  private drawMarks(cx: number, cz: number, size: number, now: number): void {
     const ctx = this.marksCtx ?? (this.marksCtx = this.marks.getContext('2d')!), k = this.marks.width / UNITS, m = this.markScale
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS / 2 * k, UNITS / 2 * k)
@@ -584,6 +609,7 @@ export class Minimap {
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
     const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
+    let anyRim = false
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
@@ -592,26 +618,29 @@ export class Minimap {
       s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
       markLook(s.kind, s.fade, s.look)
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1
+      if (s.shown && s.place.blend > 0) anyRim = true
       let j = order.length; order.push(i)
       while (j > 0 && this.before(s, this.slots[order[j - 1]])) { order[j] = order[j - 1]; j-- }
       order[j] = i
     }
-    this.orderCrowds()
-    // Glyphs that would touch slide along the rim, alternating sides, a few widths at most;
-    // past that they stack, the higher priority drawn on top.
-    for (let a = 0; a < order.length; a++) {
-      const s = this.slots[order[a]]
-      if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
-      const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
-      let free = false
-      for (let step = 1; step <= 8 && !free; step++) {
-        const angle = s.place.bearing + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * turn
-        s.place.x = Math.cos(angle) * radius; s.place.y = Math.sin(angle) * radius
-        free = !this.collides(a, s)
+    if (anyRim) {
+      if (this.count > CROWD) this.orderCrowds()
+      // Glyphs that would touch slide along the rim, alternating sides, a few widths at most;
+      // past that they stack, the higher priority drawn on top.
+      for (let a = 0; a < order.length; a++) {
+        const s = this.slots[order[a]]
+        if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
+        const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
+        let free = false
+        for (let step = 1; step <= 8 && !free; step++) {
+          const angle = s.place.bearing + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * turn
+          s.place.x = Math.cos(angle) * radius; s.place.y = Math.sin(angle) * radius
+          free = !this.collides(a, s)
+        }
+        if (!free) { s.place.x = x0; s.place.y = y0 }
       }
-      if (!free) { s.place.x = x0; s.place.y = y0 }
     }
-    for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m) }
+    for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
     if (me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
       if (me.zorbed) {
@@ -760,26 +789,29 @@ export class Minimap {
    * the shape keeps its form as it turns), a lighter ridge and a one-device-pixel edge.
    */
   private solid(ctx: CanvasRenderingContext2D, form: Form, x: number, y: number, heading: number, length: number, shades: readonly string[], ridge: string, alpha: number, depth: number): void {
-    const shadow = this.shadow(form === FORMS.bot ? 2 : form === FORMS.kite ? 1 : 0, length), half = shadow.width / 2 * this.px, rot = -heading
-    const cos = Math.cos(rot), sin = Math.sin(rot), k = this.marks.width / UNITS, c = UNITS / 2
+    const shadow = this.shadow(form === FORMS.bot ? 2 : form === FORMS.kite ? 1 : 0, length), half = shadow.width * 0.5 * this.px, rot = -heading
+    const cos = Math.cos(rot), sin = Math.sin(rot), k = this.marks.width / UNITS, c = UNITS * 0.5
+    const kCos = k * cos, kSin = k * sin, kc = k * c
     ctx.globalAlpha = alpha
     // Rotate about the mark directly (no save and restore): the shadow a touch below, then the mark.
-    ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, k * (c + x + .4 * this.px * depth), k * (c + y + 1.3 * this.px * depth))
+    ctx.setTransform(kCos, kSin, -kSin, kCos, k * (c + x + .4 * this.px * depth), k * (c + y + 1.3 * this.px * depth))
     ctx.drawImage(shadow, -half, -half, half * 2, half * 2)
-    ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, k * (c + x), k * (c + y))
-    for (const facet of form.facets) {
+    ctx.setTransform(kCos, kSin, -kSin, kCos, k * (c + x), k * (c + y))
+    const facets = form.facets, isBot = form === FORMS.bot
+    for (let fi = 0; fi < facets.length; fi++) {
+      const facet = facets[fi]!
       // The facet's face direction on screen, against the light: 0 darkest, 6 lightest.
       const nx = facet.nx * cos - facet.ny * sin, ny = facet.nx * sin + facet.ny * cos
-      const lit = form === FORMS.bot ? .55 : (1 + nx * LIGHT_X + ny * LIGHT_Y) / 2
-      ctx.fillStyle = shades[Math.round(1 + lit * 4.6)]; this.path(ctx, facet.points, length); ctx.fill()
+      const lit = isBot ? .55 : (1 + nx * LIGHT_X + ny * LIGHT_Y) * 0.5
+      ctx.fillStyle = shades[Math.round(1 + lit * 4.6)]!; this.path(ctx, facet.points, length); ctx.fill()
     }
     if (form.ridge) {
       ctx.strokeStyle = ridge; ctx.globalAlpha = alpha * .9; ctx.lineWidth = 1.2 * this.px
-      ctx.beginPath(); ctx.moveTo(form.ridge[0] * length, form.ridge[1] * length); ctx.lineTo(form.ridge[2] * length, form.ridge[3] * length); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(form.ridge[0]! * length, form.ridge[1]! * length); ctx.lineTo(form.ridge[2]! * length, form.ridge[3]! * length); ctx.stroke()
       ctx.globalAlpha = alpha
     }
     ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; this.path(ctx, form.outline, length); ctx.stroke()
-    ctx.setTransform(k, 0, 0, k, k * c, k * c); ctx.globalAlpha = 1
+    ctx.setTransform(k, 0, 0, k, kc, kc); ctx.globalAlpha = 1
   }
   /** A flat 2D circle in the vehicle's own map colour, with a tight drop shadow and hairline edge. */
   private dot(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, fill: string, alpha: number, depth: number): void {
@@ -857,7 +889,8 @@ export class Minimap {
   }
   /** Creator-only full stemmed arrow hanging off the outside of the rim toward an off-map monument. */
   private landmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
-    const angle = Math.atan2(s.place.y, s.place.x), dx = Math.cos(angle), dy = Math.sin(angle)
+    const rLen = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
+    const dx = rLen > 1e-6 ? s.place.x / rLen : 1, dy = rLen > 1e-6 ? s.place.y / rLen : 0
     const base = RIM_UNITS + 1.5 * this.px, len = Math.min(15.5 * m, UNITS / 2 - base - 3)
     const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .8
     ctx.globalAlpha = alpha * .3; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
@@ -878,7 +911,7 @@ export class Minimap {
     ctx.beginPath(); ctx.moveTo(px(.1, 0), py(.1, 0)); ctx.lineTo(px(.78, 0), py(.78, 0)); ctx.stroke()
     ctx.globalAlpha = 1
   }
-  private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number): void {
+  private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number, now: number): void {
     const { x, y, blend } = s.place, inside = 1 - blend, outside = blend * s.look.alpha
     if (s.kind === 'landmark') {
       if (inside > .01) this.landmarkFlag(ctx, x, y, s.color, inside, m)
@@ -894,7 +927,7 @@ export class Minimap {
     if (s.kind === 'flare') {
       // A Plasma Thunder flare: a bright point with rings going out from it, in the shooter's
       // colour, fading over its life. Shown at the rim when it is off the map, like the hill.
-      const phase = (performance.now() / 900) % 1, r = (3 + 7 * phase) * m
+      const phase = (now / 900) % 1, r = (3 + 7 * phase) * m
       ctx.globalAlpha = s.life; ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 2.6 * m, 0, Math.PI * 2); ctx.fill()
       ctx.globalAlpha = s.life * (1 - phase); ctx.strokeStyle = s.color; ctx.lineWidth = 1.5 * this.px; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke()
       ctx.globalAlpha = 1; return
