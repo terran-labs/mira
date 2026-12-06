@@ -196,56 +196,56 @@ export class WaterfallMist {
     const random = attribute('mistSeed', 'vec3')
 
     // The image of the fall nearest the camera.
-    const shift = this.camera.sub(origin.xz).mul(this.invTile).round().mul(this.tile)
-    const age = fract(this.clock.mul(1 / LIFETIME).add(random.x))
+    const shift = this.camera.sub(origin.xz).mul(this.invTile).round().mul(this.tile).toVar()
+    const age = fract(this.clock.mul(1 / LIFETIME).add(random.x)).toVar()
     const angle = random.y
-    const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45))
-    const drift = this.wind.mul(age).mul(LIFETIME * 0.45)
+    const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45)).toVar()
+    const drift = this.wind.mul(age).mul(LIFETIME * 0.45).toVar()
     const centre = vec3(
       origin.x.add(shift.x).add(offset.x).add(angle.cos().mul(spread)).add(drift.x),
       origin.y.add(offset.y).add(age.mul(config.y)).add(0.35),
       origin.z.add(shift.y).add(offset.z).add(angle.sin().mul(spread)).add(drift.y),
-    )
+    ).toVar()
 
-    const toCamera = cameraPosition.sub(centre)
-    const distSq = max(toCamera.dot(toCamera), 1e-8)
+    const toCamera = cameraPosition.sub(centre).toVar()
+    const distSq = max(toCamera.dot(toCamera), 1e-8).toVar()
     const active = distSq.lessThan(242 * 242).and(this.strength.greaterThan(0.001))
-    const q = uv().mul(2).sub(1)
+    const q = uv().mul(2).sub(1).toVar()
     // Guard billboard basis, spin trig, and fade/scatter math behind active (< 242 m and strength > 0)
     // so distant waterfalls collapse to a zero-area quad without inverseSqrt, 3x cross, cos/sin, or smoothsteps.
     const distView = Fn(() => {
       const out = vec4(0, 0, 1, 242).toVar()
       If(active, () => {
-        const invDist = inverseSqrt(distSq)
+        const invDist = inverseSqrt(distSq).toVar()
         out.assign(vec4(toCamera.mul(invDist), distSq.mul(invDist)))
       })
       return out
-    })()
+    })().toVar()
     const view = distView.xyz
     const dist = distView.w
     const right = Fn(() => {
       const out = vec3(1, 0, 0).toVar()
       If(active, () => {
-        const rawRight = cross(vec3(0, 1, 0), view)
+        const rawRight = cross(vec3(0, 1, 0), view).toVar()
         out.assign(normalize(select(rawRight.dot(rawRight).greaterThan(1e-8), rawRight, cross(vec3(0, 0, 1), view))))
       })
       return out
-    })()
+    })().toVar()
     const up = Fn(() => {
       const out = vec3(0, 1, 0).toVar()
       If(active, () => {
         out.assign(cross(view, right))
       })
       return out
-    })()
+    })().toVar()
 
     const rq = Fn(() => {
       const out = vec2(0, 0).toVar()
       If(active, () => {
         const spinDir = random.z.sub(0.5).sign()
-        const spin = random.y.add(age.mul(0.6).mul(spinDir))
-        const cs = cos(spin)
-        const sn = sin(spin)
+        const spin = random.y.add(age.mul(0.6).mul(spinDir)).toVar()
+        const cs = cos(spin).toVar()
+        const sn = sin(spin).toVar()
         out.assign(vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs))))
       })
       return out
@@ -268,7 +268,7 @@ export class WaterfallMist {
         const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
         const nearFade = smoothstep(2, 7, dist)
         const farFade = float(1).sub(smoothstep(130, 240, dist))
-        const fwdDot = view.negate().dot(light.sunDir).max(0)
+        const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
         const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
         out.assign(vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter))
       })
@@ -310,9 +310,9 @@ export class WaterfallMist {
           })
           const fbm = coarse.mul(0.62).add(fine.mul(0.38))
           const wispMask = smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7)))
-          const zBulge = float(1).sub(r2).max(0.08).sqrt()
+          const zBulge = float(1).sub(r2).max(0.08).sqrt().toVar()
           // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08).
-          const invNorm = select(r2.greaterThan(0.92), inverseSqrt(r2.add(0.08)), float(1))
+          const invNorm = select(r2.greaterThan(0.92), inverseSqrt(r2.add(0.08)), float(1)).toVar()
           const ndotl = vMistSunDots.x.mul(q.x).add(vMistSunDots.y.mul(q.y)).add(vMistSunDots.z.mul(zBulge)).mul(invNorm).clamp(-1, 1)
           const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
           const normalY = vMistYBasis.x.mul(q.x).add(vMistYBasis.y.mul(q.y)).add(vMistYBasis.z.mul(zBulge)).mul(invNorm)
@@ -325,7 +325,7 @@ export class WaterfallMist {
         })
       })
       return out
-    })()
+    })().toVar()
     material.colorNode = mistShade.xyz
     material.opacityNode = mistShade.w
 
