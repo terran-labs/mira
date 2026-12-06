@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec3,
+  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -212,15 +212,15 @@ export class SunkenStructures implements System {
     this.group.name = 'sunken-structures'
     // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
     const surf = attribute('surf', 'vec2')
-    const vSurf = vec3(
+    const vSurf = vec4(
       float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
       mix(float(0.82), float(0.3), surf.y),
       mix(float(0.1), float(0.45), surf.y),
+      float(1).sub(smoothstep(65, 130, positionView.length())),
     ).toVarying('vSunkenSurf')
-    const fineFade = float(1).sub(smoothstep(65, 130, positionView.length())).toVarying('vSunkenFine')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
-      const w = fineFade.toVar()
+      const w = vSurf.w.toVar()
       If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
       return out
     })()
@@ -284,28 +284,31 @@ export class SunkenStructures implements System {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     })
-    const disc = uv(), sheetId = attribute('auraSheet', 'float'), out = disc.length()
-    const within = float(1).sub(smoothstep(0.35, 1.0, out))
-    const overBed = smoothstep(0.4, 3.2, positionGeometry.y)
-    const ahead = smoothstep(2.5, 10, positionView.z.negate())
-    const auraMask = within.mul(overBed).mul(ahead)
-    const wisps = Fn(() => {
-      const w = float(0).toVar()
-      const m = auraMask.toVar()
-      If(m.greaterThan(0.001), () => {
-        const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(out.mul(1.1))
-        const cs = cos(spin), sn = sin(spin)
-        const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)), turnedY = disc.x.mul(sn).add(disc.y.mul(cs))
-        const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
-        const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
-        w.assign(smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5))))
+    const disc = uv(), sheetId = attribute('auraSheet', 'float')
+    const vAuraFade = smoothstep(0.4, 3.2, positionGeometry.y).mul(smoothstep(2.5, 10, positionView.z.negate())).toVarying('vSunkenAuraFade')
+    const auraOut = Fn(() => {
+      const res = vec2(0, 0).toVar()
+      const r2 = disc.dot(disc)
+      If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)), () => {
+        const r = r2.sqrt()
+        const within = float(1).sub(smoothstep(0.35, 1.0, r))
+        const m = within.mul(vAuraFade)
+        If(m.greaterThan(0.001), () => {
+          const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(r.mul(1.1))
+          const cs = cos(spin), sn = sin(spin)
+          const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)), turnedY = disc.x.mul(sn).add(disc.y.mul(cs))
+          const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
+          const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
+          const w = smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5)))
+          res.assign(vec2(w.mul(within).mul(0.3), w.mul(m).mul(within.mul(0.6).add(0.4))))
+        })
       })
-      return w
+      return res
     })()
     const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
     // Paler where the wisps are thickest.
-    auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), wisps.mul(within).mul(0.3))
-    auraMat.opacityNode = wisps.mul(auraMask).mul(within.mul(0.6).add(0.4)).mul(vAuraGain)
+    auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), auraOut.x)
+    auraMat.opacityNode = auraOut.y.mul(vAuraGain)
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 

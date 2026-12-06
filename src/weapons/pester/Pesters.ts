@@ -65,9 +65,11 @@ interface Orb {
 const HOVER = 1.4
 /** The cone, degrees, in which an aimed-at vehicle is preferred over the nearest one. */
 const PICK_CONE = 30
+const PICK_CONE_COS = Math.cos((PICK_CONE * Math.PI) / 180)
 /** Chasers given a dark outline at once (the first this many slots of the cloud). */
 const OUTLINES = 16
 const POP_TIME = 0.3
+const INV_POP_TIME = 1 / POP_TIME
 const MAX_CATCH_UP = 2
 /** Lift and lean of a launch: up and ahead from the roof. */
 const LAUNCH_UP = 0.5
@@ -103,8 +105,10 @@ export class Pesters implements System {
 
   /** Pesters the local player has out. */
   get mine(): number {
-    const me = this.hooks.self()
-    return this.orbs.filter((o) => o.shooter === me && o.popped < 0).length
+    const me = this.hooks.self(), orbs = this.orbs
+    let n = 0
+    for (let i = 0; i < orbs.length; i++) if (orbs[i].shooter === me && orbs[i].popped < 0) n++
+    return n
   }
 
   /** Every live Pester, for checks: shooter, target and position. */
@@ -114,16 +118,24 @@ export class Pesters implements System {
 
   /** Metres to the closest Pester hunting the local player, or null. For the sound lane. */
   nearest(): number | null {
+    const orbs = this.orbs
+    if (orbs.length === 0) return null
     const me = this.hooks.self()
+    let hasHunter = false
+    for (let i = 0; i < orbs.length; i++) {
+      if (orbs[i].to === me && orbs[i].popped < 0) { hasHunter = true; break }
+    }
+    if (!hasHunter) return null
     const at = this.hooks.bodyOf(me)?.translation()
     if (!at) return null
-    let best: number | null = null
-    for (const o of this.orbs) {
+    let bestSq = Infinity
+    for (let i = 0; i < orbs.length; i++) {
+      const o = orbs[i]
       if (o.to !== me || o.popped >= 0) continue
-      const d = this.offset(o.pos, at).length()
-      if (best === null || d < best) best = d
+      const dSq = this.offset(o.pos, at).lengthSq()
+      if (dSq < bestSq) bestSq = dSq
     }
-    return best
+    return bestSq < Infinity ? Math.sqrt(bestSq) : null
   }
 
   /**
@@ -134,20 +146,24 @@ export class Pesters implements System {
     const self = this.hooks.self()
     const body = this.hooks.bodyOf(self)
     if (!body) return null
-    const aim = aimFrom(this.game, body, pesterRange.value)
+    const range = pesterRange.value, rangeSq = range * range, invRange = 1 / range
+    const aim = aimFrom(this.game, body, range)
     const o = body.translation()
-    const cos = Math.cos((PICK_CONE * Math.PI) / 180)
     let aimed: number | null = null, aimedScore = Infinity, nearest: number | null = null, nearestD = Infinity
     for (const id of this.hooks.vehicleIds()) {
       if (id === self) continue
       const b = this.hooks.bodyOf(id)
       if (!b) continue
       const to = this.offset(o, b.translation())
-      const d = to.length()
-      if (d > pesterRange.value || d < 0.5) continue
+      const dSq = to.lengthSq()
+      if (dSq > rangeSq || dSq < 0.25) continue
+      const d = Math.sqrt(dSq)
       if (d < nearestD) { nearestD = d; nearest = id }
       const c = to.dot(aim.d) / d
-      if (c >= cos && (1 - c) * 50 + d / pesterRange.value < aimedScore) { aimedScore = (1 - c) * 50 + d / pesterRange.value; aimed = id }
+      if (c >= PICK_CONE_COS) {
+        const score = (1 - c) * 50 + d * invRange
+        if (score < aimedScore) { aimedScore = score; aimed = id }
+      }
     }
     return aimed ?? nearest
   }
@@ -241,7 +257,7 @@ export class Pesters implements System {
       if (o.popped >= 0) {
         // Ended: the swarm scatters outward and fades where it was.
         o.popped += dt
-        const k = o.popped / POP_TIME
+        const k = o.popped * INV_POP_TIME
         if (k >= 1) {
           this.cloud.free(o.slot)
           this.orbs.splice(i, 1)

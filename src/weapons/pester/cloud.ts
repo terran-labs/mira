@@ -93,20 +93,24 @@ export class PesterCloud {
     // Each Pester breathes on its own slow clock.
     const orb = floor(float(instanceIndex).mul(1 / STRIDE))
     const breathe = sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1)
-    // A mote wanders on three slow sine paths of its own inside the cloud.
-    const wander = vec3(
-      sin(t.mul(a.mul(1.3).add(0.7)).add(a.mul(40))),
-      sin(t.mul(b.mul(1.1).add(0.6)).add(b.mul(40))).mul(0.7),
-      cos(t.mul(a.add(b).mul(0.6).add(0.8)).add(a.add(b).mul(40))),
-    )
-    // Loose when far from its target, drawn tight as it closes; flung outward when it ends.
-    const reach = this.size.mul(b.mul(0.65).add(0.35)).mul(breathe).mul(mix(1.3, 0.75, energy)).mul(scatter.mul(4).add(1))
-    const wake = motion.xyz.mul(lag.mul(lag).mul(-WAKE))
     const live = kind.greaterThan(-0.5).select(1, 0).mul(energy.greaterThan(0).select(1, 0))
+    // Skip mote wander trig and wake math on core slots and unused/dead mote slots.
+    const lightPos = Fn(() => {
+      const out = centre.xyz.toVar()
+      If(live.greaterThan(0.5).and(isCore.not()), () => {
+        const wander = vec3(
+          sin(t.mul(a.mul(1.3).add(0.7)).add(a.mul(40))),
+          sin(t.mul(b.mul(1.1).add(0.6)).add(b.mul(40))).mul(0.7),
+          cos(t.mul(a.add(b).mul(0.6).add(0.8)).add(a.add(b).mul(40))),
+        )
+        const reach = this.size.mul(b.mul(0.65).add(0.35)).mul(breathe).mul(mix(1.3, 0.75, energy)).mul(scatter.mul(4).add(1))
+        const wake = motion.xyz.mul(lag.mul(lag).mul(-WAKE))
+        out.addAssign(wander.mul(reach).add(wake))
+      })
+      return out
+    })()
     const twinkle = sin(t.mul(b.mul(5).add(3)).add(a.mul(60))).mul(0.3).add(0.7)
     const fade = float(1).sub(scatter)
-
-    const lightPos = isCore.select(centre.xyz, centre.xyz.add(wander.mul(reach)).add(wake))
     const moteSize = this.size.mul(a.mul(0.28).add(0.2)).mul(float(1).sub(lag.mul(0.5)))
     const coreSize = this.size.mul(2.6).mul(breathe).mul(scatter.mul(1.5).add(1))
     const side = isCore.select(coreSize, moteSize).mul(live)

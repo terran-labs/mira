@@ -136,7 +136,13 @@ export class Monument implements System {
     const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
     const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
     const matt = float(1).sub(polish)
-    const fineFade = float(1).sub(smoothstep(70, 140, positionView.length())).toVarying('vMonFine')
+    // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
+    const vMonVert = vec3(
+      float(1).sub(smoothstep(70, 140, positionView.length())),
+      smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72),
+      mix(float(1 / 2.3), float(1).div(this.finish.y.max(0.01)), archV),
+    ).toVarying('vMonVert')
+    const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
       const w = fineFade.toVar()
@@ -151,12 +157,11 @@ export class Monument implements System {
       return out
     })()
     const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
-    const spacing = mix(float(2.3), this.finish.y, arch)
     const jointAndBand = Fn(() => {
       const out = vec2(0, 0).toVar()
       const c = course.toVar()
       If(c.greaterThan(0.001), () => {
-        const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
+        const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
         out.x.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
         out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs())).mul(c).mul(0.22))
       })
@@ -164,7 +169,6 @@ export class Monument implements System {
     })()
     const joint = jointAndBand.x
     const band = jointAndBand.y
-    const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72).toVarying('vMonGroundAO')
     const solid = this.solidMaterial
     const detail = mix(float(1), this.archTuning.x, arch)
     const depositGain = this.finish.w.mul(arch).mul(matt).mul(0.27)

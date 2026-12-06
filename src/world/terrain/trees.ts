@@ -246,8 +246,10 @@ export class Trees implements System {
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
-  private patchTopAngles: number[] = []
+  private patchHorizBase: number[] = []
   private patchTopAngleR = 0
+  private patchMaxD2: number[] = []
+  private patchMaxD2DrawDist = -1
   /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
   private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
@@ -416,15 +418,24 @@ export class Trees implements System {
     const patches = this.patches
     const hs = horizonState()
     const curved = hs.invR > 0
-    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
-    const angles = this.patchTopAngles
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeDist = hs.eyeAngleMargin * hR
+    const horizBase = this.patchHorizBase
     if (curved && this.patchTopAngleR !== hR) {
       this.patchTopAngleR = hR
-      angles.length = patches.length
+      horizBase.length = patches.length
       for (let i = 0; i < patches.length; i++) {
         const s = patches[i].boundingSphere!
         const top = s.center.y + s.radius
-        angles[i] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+        horizBase[i] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2)) * hR + s.radius
+      }
+    }
+    const maxD2s = this.patchMaxD2
+    if (this.patchMaxD2DrawDist !== drawDist || maxD2s.length !== patches.length) {
+      this.patchMaxD2DrawDist = drawDist
+      maxD2s.length = patches.length
+      for (let i = 0; i < patches.length; i++) {
+        const maxD = drawDist + patches[i].boundingSphere!.radius
+        maxD2s[i] = maxD * maxD
       }
     }
     for (let i = 0; i < patches.length; i++) {
@@ -440,15 +451,13 @@ export class Trees implements System {
       }
       const cx = scx + ox, cz = scz + oz
       const dx = cx - camX, dy = scy - camY, dz = cz - camZ
-      const sr = s.radius
-      const maxD = drawDist + sr
-      if (dx * dx + dy * dy + dz * dz >= maxD * maxD) {
+      if (dx * dx + dy * dy + dz * dz >= maxD2s[i]) {
         p.visible = false
         continue
       }
       if (curved) {
         const hdx = cx - hx, hdz = cz - hz
-        const hDist = (eyeMargin + angles[i]) * hR + sr
+        const hDist = eyeDist + horizBase[i]
         p.visible = hdx * hdx + hdz * hdz <= hDist * hDist
       } else {
         p.visible = true
@@ -465,8 +474,10 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
-    this.patchTopAngles = []
+    this.patchHorizBase = []
     this.patchTopAngleR = 0
+    this.patchMaxD2 = []
+    this.patchMaxD2DrawDist = -1
     this.stemBuckets = []
     this.count = 0
   }
