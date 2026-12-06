@@ -45,6 +45,8 @@ const R = 8, RX = 0, RY = 1, RZ = 2, RAGE = 3, RLIFE = 4, RSIZE = 5, RSTRENGTH =
 /** Arms per vehicle: left, right and the churned wash down the middle. */
 export const ARMS = 3
 const GRAVITY = 9.81
+const TAU = Math.PI * 2
+const FAN6 = TAU / 6
 /** Foam sits this far above the water it was sampled from, so it never z-fights the sea. */
 export const WAKE_LIFT = .04
 /** Drop the oldest wake points at this age, seconds, at full speed. */
@@ -351,17 +353,43 @@ export class SpraySim {
       const dragMist = this.dragMist, dragWisp = this.dragWisp, dragWispY = this.dragWispY, dragDrop = this.dragDrop
       const gMist = .55 * dt, gWisp = GRAVITY * .65 * dt, gDrop = GRAVITY * dt
       for (let i = 0; i < this.dropletCount;) {
-        const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
-        d[o + DAGE] += dt
-        // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
-        const drag = mist ? dragMist : wisp ? dragWisp : dragDrop
-        d[o + DVX] *= drag; d[o + DVZ] *= drag
-        d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? gMist : wisp ? gWisp : gDrop)
-        d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
-        const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
-        if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
-        if (d[o + DAGE] >= d[o + DLIFE] || landed) {
-          this.meanLife += (d[o + DAGE] - this.meanLife) * .01
+        const o = i * D, kind = d[o + DKIND]
+        const nextAge = d[o + DAGE] + dt
+        d[o + DAGE] = nextAge
+        if (kind === 0) {
+          // Heavy drops (the majority) arc cleanly under gravity and light air drag.
+          const vx = d[o + DVX] * dragDrop
+          const vy = d[o + DVY] - gDrop
+          const vz = d[o + DVZ] * dragDrop
+          d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
+          const nx = d[o + DX] + vx * dt
+          const ny = d[o + DY] + vy * dt
+          const nz = d[o + DZ] + vz * dt
+          d[o + DX] = nx; d[o + DY] = ny; d[o + DZ] = nz
+          const floor = d[o + DFLOOR]
+          const landed = vy < 0 && ny <= floor
+          if (landed && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(nx, floor, nz, d[o + DSIZE])
+          if (nextAge >= d[o + DLIFE] || landed) {
+            this.meanLife += (nextAge - this.meanLife) * .01
+            const last = (--this.dropletCount) * D
+            if (last !== o) d.copyWithin(o, last, last + D)
+            continue
+          }
+          i++
+          continue
+        }
+        const mist = kind === 1
+        // Mist hangs and spreads; frothy wisps decelerate rapidly in air.
+        const drag = mist ? dragMist : dragWisp
+        const vx = d[o + DVX] * drag
+        const vy = d[o + DVY] * (mist ? dragMist : dragWispY) - (mist ? gMist : gWisp)
+        const vz = d[o + DVZ] * drag
+        d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
+        const ny = d[o + DY] + vy * dt
+        d[o + DX] += vx * dt; d[o + DY] = ny; d[o + DZ] += vz * dt
+        const landed = !mist && vy < 0 && ny <= d[o + DFLOOR]
+        if (nextAge >= d[o + DLIFE] || landed) {
+          this.meanLife += (nextAge - this.meanLife) * .01
           const last = (--this.dropletCount) * D
           if (last !== o) d.copyWithin(o, last, last + D)
           continue
@@ -378,6 +406,7 @@ export class SpraySim {
     } else {
       this.throttle = 1
     }
+    const water = this.water, heightFn = water?.liquidHeightAt
     let hasWakeAfter = false
     if (hadWake) {
       const p = this.points, P = this.cap.points
@@ -412,7 +441,10 @@ export class SpraySim {
             p[o + WVX] = nvx; p[o + WVZ] = nvz
             p[o + WX] += nvx * dt; p[o + WZ] += nvz * dt
           }
-          p[o + WY] = this.surface(p[o + WX], p[o + WZ], p[o + WY] - WAKE_LIFT) + WAKE_LIFT
+          if (heightFn) {
+            const h = heightFn.call(water, p[o + WX], p[o + WZ])
+            if (h !== undefined && Number.isFinite(h)) p[o + WY] = h + WAKE_LIFT
+          }
         }
       }
     }
@@ -421,7 +453,10 @@ export class SpraySim {
       const o = i * R
       r[o + RAGE] += dt
       if (r[o + RAGE] >= r[o + RLIFE]) { const last = (--this.ringCount) * R; if (last !== o) r.copyWithin(o, last, last + R); if (this.ringNext >= this.ringCount) this.ringNext = 0; continue }
-      r[o + RY] = this.surface(r[o + RX], r[o + RZ], r[o + RY] - WAKE_LIFT) + WAKE_LIFT
+      if (heightFn) {
+        const h = heightFn.call(water, r[o + RX], r[o + RZ])
+        if (h !== undefined && Number.isFinite(h)) r[o + RY] = h + WAKE_LIFT
+      }
       i++
     }
     const q = this.ripplets
@@ -795,14 +830,14 @@ export class SpraySim {
     const n = (count: number) => Math.round(count * share)
     // Clustered spray fans thrown up and outward from the hull's flanks and bow.
     for (let i = 0, c = n(95 * k); i < c; i++) {
-      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .35, cf = Math.cos(fan), sf = Math.sin(fan)
+      const fan = (i % 6) * FAN6 + (this.random() - .5) * .35, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = reach * (.4 + this.random() * .6), out = 1.2 + this.random() * 2.6 * Math.min(1.5, k + .3)
       const up = 3.0 + this.random() * 4.8 * Math.min(1.5, .45 + k * .6) + rise * .4
       this.drop(x + cf * r, y + .12, z + sf * r, vx * .45 + cf * out, up, vz * .45 + sf * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
     }
     // Shredded lacy spray fans along the breaking hull wake.
     for (let i = 0, c = n(48 * k); i < c; i++) {
-      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
+      const fan = (i % 6) * FAN6 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = reach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
       this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .3, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
     }
@@ -1023,22 +1058,32 @@ export class SpraySim {
     const n = Math.min(this.dropletCount, a.length >> 2, b.length >> 2, maxC)
     const invWispIn = 1 / .06, invWispAbove = 1 / .35
     for (let i = 0; i < n; i++) {
-      const o = i * D, o4 = i * 4, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
-      const ageFrac = Math.min(1, Math.max(0, age / life))
+      const o = i * D, o4 = i * 4, kind = d[o + DKIND], age = d[o + DAGE], life = d[o + DLIFE] > 1e-3 ? d[o + DLIFE] : 1e-3
+      const rawFrac = age / life
+      const ageFrac = rawFrac >= 1 ? 1 : rawFrac <= 0 ? 0 : rawFrac
       let alpha: number
-      if (mist) alpha = Math.sin(Math.PI * ageFrac) * .38
-      else if (wisp) {
+      let size: number
+      let flaggedAlpha: number
+      if (kind === 0) {
+        // Fade in over the first few frames, out over the last 40 cm of the fall.
+        const vy = d[o + DVY]
+        const aboveCut = vy < 0 ? Math.min(1, Math.max(0, (d[o + DY] - d[o + DFLOOR]) * 2.5)) : 1
+        alpha = Math.min(1, age * 25) * aboveCut * Math.min(1, (life - age) * 5)
+        size = d[o + DSIZE]
+        flaggedAlpha = alpha
+      } else if (kind === 1) {
+        alpha = Math.sin(Math.PI * ageFrac) * .38
+        size = d[o + DSIZE] * (1 + ageFrac * .65)
+        flaggedAlpha = alpha + 2
+      } else {
         const above = d[o + DY] - d[o + DFLOOR]
         const belowCut = d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1
         alpha = ageFrac >= 1 || belowCut === 0 ? 0 : Math.min(1, age * invWispIn) * (1 - ageFrac) ** 1.35 * belowCut
-      } else {
-        // Fade in over the first few frames, out over the last 40 cm of the fall.
-        const above = d[o + DY] - d[o + DFLOOR]
-        alpha = Math.min(1, age * 25) * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * 2.5)) : 1) * Math.min(1, (life - age) * 5)
+        size = d[o + DSIZE] * (1 + ageFrac * .35)
+        flaggedAlpha = alpha + 4
       }
-      const size = mist ? d[o + DSIZE] * (1 + ageFrac * .65) : wisp ? d[o + DSIZE] * (1 + ageFrac * .35) : d[o + DSIZE]
       a[o4] = d[o + DX]; a[o4 + 1] = d[o + DY]; a[o4 + 2] = d[o + DZ]; a[o4 + 3] = size
-      b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]; b[o4 + 3] = mist ? alpha + 2 : wisp ? alpha + 4 : alpha
+      b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]; b[o4 + 3] = flaggedAlpha
       if (c) {
         c[o4] = d[o + DSEED]; c[o4 + 1] = ageFrac; c[o4 + 2] = kind; c[o4 + 3] = d[o + DSTRETCH]
       }
