@@ -100,6 +100,12 @@ export function flatDistXZ(ax: number, az: number, bx: number, bz: number, wrapS
   return wrapSize > 0 ? wrapDistance(ax, az, bx, bz, wrapSize) : Math.hypot(ax - bx, az - bz)
 }
 
+function withinDistXZ(ax: number, az: number, bx: number, bz: number, radius: number, wrapSize: number): boolean {
+  if (wrapSize > 0) return wrapDistance(ax, az, bx, bz, wrapSize) < radius
+  const dx = ax - bx, dz = az - bz
+  return dx * dx + dz * dz < radius * radius
+}
+
 function hasHumanInColumn(
   humans: readonly MaterializationOccupant[],
   x: number,
@@ -107,8 +113,9 @@ function hasHumanInColumn(
   humanClearRadius: number,
   wrapSize: number,
 ): boolean {
-  for (const h of humans) {
-    if (flatDistXZ(h.x, h.z, x, z, wrapSize) < humanClearRadius) return true
+  for (let i = 0; i < humans.length; i++) {
+    const h = humans[i]
+    if (withinDistXZ(h.x, h.z, x, z, humanClearRadius, wrapSize)) return true
   }
   return false
 }
@@ -124,9 +131,11 @@ function columnBots(
 ): { count: number; highestY: number } {
   let count = 0
   let highestY = -Infinity
-  for (const b of bots) {
-    if (b.y < surfaceY - 4 || b.y > baseY + 60) continue
-    if (flatDistXZ(b.x, b.z, x, z, wrapSize) < radius) {
+  const minY = surfaceY - 4, maxY = baseY + 60
+  for (let i = 0; i < bots.length; i++) {
+    const b = bots[i]
+    if (b.y < minY || b.y > maxY) continue
+    if (withinDistXZ(b.x, b.z, x, z, radius, wrapSize)) {
       count++
       if (b.y > highestY) highestY = b.y
     }
@@ -134,8 +143,12 @@ function columnBots(
   return { count, highestY }
 }
 
-function ringOffsets(steps: number, slot: number): number[] {
+const ringOffsetCache = new Map<number, readonly number[]>()
+function ringOffsets(steps: number, slot: number): readonly number[] {
   const baseSide = Math.abs(Math.floor(slot)) % 2 === 0 ? 1 : -1
+  const key = (steps << 1) | (baseSide > 0 ? 1 : 0)
+  const cached = ringOffsetCache.get(key)
+  if (cached) return cached
   const angles: number[] = []
   for (let i = 0; i < steps; i++) angles.push((i / steps) * Math.PI * 2)
   // Prefer lateral sides (+-PI/2) first so arrivals sit beside the pad rather than blocking its forward road.
@@ -146,6 +159,7 @@ function ringOffsets(steps: number, slot: number): number[] {
     if (Math.abs(ca - cb) > 1e-6) return ca - cb
     return baseSide * (Math.sin(b) - Math.sin(a))
   })
+  ringOffsetCache.set(key, angles)
   return angles
 }
 
@@ -191,9 +205,15 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
   const vehicleRadius = options.vehicleClearRadius ?? SPACING
   const slot = options.slot ?? 0
 
-  const valid = options.occupants.filter(o => Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.z))
-  const humans = valid.filter(o => o.human)
-  const bots = valid.filter(o => !o.human)
+  const humans: MaterializationOccupant[] = []
+  const bots: MaterializationOccupant[] = []
+  const occ = options.occupants
+  for (let i = 0; i < occ.length; i++) {
+    const o = occ[i]
+    if (!Number.isFinite(o.x) || !Number.isFinite(o.y) || !Number.isFinite(o.z)) continue
+    if (o.human) humans.push(o)
+    else bots.push(o)
+  }
 
   const centerSurface = probe(pad.x, pad.z)
   if (centerSurface) {
