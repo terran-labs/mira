@@ -351,6 +351,18 @@ export class Volcanics implements System {
     }
   }
 
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+
+  prepareCoveredDraw(): void {
+    // Entry skips renderUpdate. Plant pending vents and select the lava sea's real
+    // instance counts before discovery, without ticking particles or starting an eruption.
+    this.emitters.prepareBatches()
+    this.ambient.prepareBatches(this.seaIsLava && !this.sampler.data.settings.dry)
+  }
+
   /** True when the sea is lava (world.seaKind 0). */
   get seaIsLava(): boolean {
     return worldSeaKind.value === 0

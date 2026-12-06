@@ -13,8 +13,9 @@ export interface BuggySkin {
    * wheel's, applied from the next setWheel. Optional: skins without it keep standard wheels.
    */
   setTyreScale?(radius: number, width: number): void
-  /** Expose real wing draws under cover without changing the live wing pose. */
+  readonly motorSparksMesh?: THREE.Mesh
   drawCoveredMotorSparks?(draw: () => void): void
+  /** Expose real wing draws under cover without changing the live wing pose. */
   drawCoveredWings?(draw: () => void): void
   /** Caller advances openAmount by dt * 2 for the original half-second transition. */
   setWings(openAmount: number, steer: number, pitch: number): void

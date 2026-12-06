@@ -40,9 +40,9 @@ export class Emitters implements System {
     this.meshes.length = 0; this.particleCount = 0
   }
   clear() { this.vents.length = 0; this.release(); this.dirty = false }
-  private rebuild() {
+  private rebuild(budget: number) {
     this.release()
-    this.budget = Math.max(0, Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents))
+    this.budget = budget
     // Equal allocation avoids starving late vents when the budget is reduced on phones.
     const perVent = Math.min(48, Math.floor(this.budget / Math.max(1, this.vents.length)))
     for (const kind of ['flame', 'embers', 'smoke'] as const) {
@@ -225,6 +225,11 @@ export class Emitters implements System {
   /** Where the wind is sampled: the vent nearest this point (the camera), set by the owner. */
   readonly listener = { x: 0, y: 0, z: 0 }
   private readonly drift = { x: 0, y: 0, z: 0 }
+  prepareBatches(): void {
+    if (!this.vents.length) return
+    const budget = Math.max(0, Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents))
+    if (this.dirty || budget !== this.budget) this.rebuild(budget)
+  }
   update(dt: number) {
     if (this.vents.length === 0 && !this.dirty && this.meshes.length === 0) return
     // The weather's wind at the vent nearest the camera (one sample: all vents share one
@@ -236,7 +241,7 @@ export class Emitters implements System {
     windDrift(at.x, at.y, at.z, this.drift)
     this.clock.value += dt; this.wind.value.set(this.drift.x + windX.value, this.drift.z + windZ.value)
     this.tall.value = flameHeight.value; this.turbulence.value = flameTurbulence.value; this.body.value = flameBody.value
-    if (this.dirty || Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents) !== this.budget) this.rebuild()
+    this.prepareBatches()
   }
   dispose() {
     this.clear()

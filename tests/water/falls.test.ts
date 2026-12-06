@@ -140,15 +140,27 @@ describe('covered liquid preparation', () => {
     }
   })
 
-  it.each(['volcanic', 'alpine'] as const)('prepares the eruption layers only on a volcanic world (%s)', planet => {
+  it.each(['volcanic', 'obsidian', 'alpine'] as const)('prepares live lava batches and dormant eruption layers before play (%s)', planet => {
     applyPlanet(planet, 1)
     const scene = new THREE.Scene()
     const ground = new HeightSampler(generateTerrain(1, currentTerrainSettings()))
     const volcanics = new Volcanics(scene, ground)
     try {
+      volcanics.prepareCoveredDraw()
       const layers = [...volcanics.precompileMeshes()]
-      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'volcanic' ? ['geyser-flame', 'geyser-smoke'] : [])
+      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'alpine' ? [] : ['geyser-flame', 'geyser-smoke'])
+      expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
+      expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)
       for (const mesh of layers) expect(scene.getObjectByName(mesh.name)).toBe(mesh)
+      if (planet !== 'alpine') {
+        const ventKinds = new Set(ground.data.vents.map(vent => vent.kind))
+        expect(ventKinds.size).toBeGreaterThan(0)
+        for (const name of ['lava-flames', 'lava-ambient', 'lava-ambient-smoke', ...[...ventKinds].map(kind => `lava-vent-${kind}`)]) {
+          const mesh = scene.getObjectByName(name) as THREE.Mesh<THREE.InstancedBufferGeometry>
+          expect(mesh?.visible, name).toBe(true)
+          expect(mesh.geometry.instanceCount, name).toBeGreaterThan(0)
+        }
+      }
     } finally {
       volcanics.dispose()
     }
