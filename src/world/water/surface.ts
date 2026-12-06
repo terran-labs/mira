@@ -579,30 +579,33 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const shadeDistFade = float(1).sub(smoothstep(150, 900, dist)).toVar()
       const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
       const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
-      const keepMul = isSea ? swellKeep : float(1)
-      const lostBreakMul = (isSea ? float(1).sub(swellKeep.mul(swellKeep)) : float(0)).toVar()
+      const aboveWater = faceDirection.greaterThan(0).toVar()
       for (let i = 0; i < WAVE_COUNT; i++) {
         const u = wave[i]
         const meta = waveMeta[i]
         // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
         // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
         If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
-          const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
-          // Geometric components at full strength, light-only ones fade out with distance.
           const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade)).toVar()
           const k = meta.y
-          const w = resolved(meta.z).toVar()
+          const w = resolved(meta.z)
+          // Exact collapse: 0.5*ak^2*(1-w^2) + 0.5*(ak*w)^2*(1-swellKeep^2) = 0.5*ak^2*(1 - (w*swellKeep)^2).
+          const wk = (isSea ? w.mul(swellKeep) : w).toVar()
           const ak = a.mul(k).toVar()
-          lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(w.mul(w))))
-          if (isSea) {
-            const sw = ak.mul(w).toVar()
-            lSum.addAssign(sw.mul(sw).mul(0.5).mul(lostBreakMul))
-          }
-          const c = cos(arg).mul(a).mul(w).mul(keepMul).toVar()
-          sX.addAssign(c.mul(u.x))
-          sZ.addAssign(c.mul(u.y))
-          If(u.w.greaterThan(0.0001), () => {
-            cSum.addAssign(sin(arg).mul(u.w))
+          lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))))
+          const needCos = wk.greaterThan(0.0001).toVar()
+          const needSin = aboveWater.and(u.w.greaterThan(0.0001)).toVar()
+          // Skip phase dot + cos/sin on sub-pixel waves and skip crest sin() on underwater undersides.
+          If(needCos.or(needSin), () => {
+            const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
+            If(needCos, () => {
+              const c = cos(arg).mul(a).mul(wk).toVar()
+              sX.addAssign(c.mul(u.x))
+              sZ.addAssign(c.mul(u.y))
+            })
+            If(needSin, () => {
+              cSum.addAssign(sin(arg).mul(u.w))
+            })
           })
         })
       }
@@ -1100,6 +1103,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   let wasEmptyField = false
   const DEFAULT_WAVELENGTH = (Math.PI * 2) / 1e-4
+  let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN
+  let lastSunR = NaN, lastSunG = NaN, lastSunB = NaN
+  const cachedKx = new Float64Array(WAVE_COUNT).fill(NaN)
+  const cachedKz = new Float64Array(WAVE_COUNT).fill(NaN)
+  const cachedK = new Float64Array(WAVE_COUNT)
+  const cachedLen = new Float64Array(WAVE_COUNT).fill(DEFAULT_WAVELENGTH)
 
   return {
     material,
@@ -1120,6 +1129,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       material.needsUpdate = true
     },
     setSun(dir: THREE.Vector3, lightColor: THREE.Color) {
+      if (
+        dir.x === lastSunX && dir.y === lastSunY && dir.z === lastSunZ
+        && lightColor.r === lastSunR && lightColor.g === lastSunG && lightColor.b === lastSunB
+      ) return
+      lastSunX = dir.x; lastSunY = dir.y; lastSunZ = dir.z
+      lastSunR = lightColor.r; lastSunG = lightColor.g; lastSunB = lightColor.b
       sunDir.value.copy(dir).normalize()
       sunLightCol.value.copy(lightColor)
       computeSunPathParams(sunDir.value.y, sunLightCol.value, sunPathParams.value)
@@ -1135,6 +1150,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         for (let i = 0; i < WAVE_COUNT; i++) {
           wave[i].value.set(0, 0, 0, 0)
           waveMeta[i].value.set(0, 0, DEFAULT_WAVELENGTH)
+          cachedKx[i] = 0; cachedKz[i] = 0; cachedK[i] = 0; cachedLen[i] = DEFAULT_WAVELENGTH
         }
         ampTotal.value = 0
         invAmpTotal.value = 1000
@@ -1151,14 +1167,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         if (c) {
           const kx = c.kx, kz = c.kz
           const geo = c.active !== false ? c.amplitude : 0
-          const kSq = kx * kx + kz * kz
-          const k = kSq > 0 ? Math.sqrt(kSq) : 0
+          let k: number, wLen: number
+          if (kx === cachedKx[i] && kz === cachedKz[i]) {
+            k = cachedK[i]; wLen = cachedLen[i]
+          } else {
+            const kSq = kx * kx + kz * kz
+            k = kSq > 0 ? Math.sqrt(kSq) : 0
+            wLen = k > 1e-4 ? (Math.PI * 2) / k : DEFAULT_WAVELENGTH
+            cachedKx[i] = kx; cachedKz[i] = kz; cachedK[i] = k; cachedLen[i] = wLen
+          }
           wave[i].value.set(kx, kz, c.phase, geo)
-          waveMeta[i].value.set(c.amplitude, k, k > 1e-4 ? (Math.PI * 2) / k : DEFAULT_WAVELENGTH)
+          waveMeta[i].value.set(c.amplitude, k, wLen)
           total += geo
         } else {
           wave[i].value.set(0, 0, 0, 0)
           waveMeta[i].value.set(0, 0, DEFAULT_WAVELENGTH)
+          cachedKx[i] = 0; cachedKz[i] = 0; cachedK[i] = 0; cachedLen[i] = DEFAULT_WAVELENGTH
         }
       }
       ampTotal.value = total
