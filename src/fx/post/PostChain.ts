@@ -370,12 +370,23 @@ export class PostChain {
   /** 0 to 1, jumps to 1 when the watched vehicle goes under and decays over about 0.7 s. */
   private lastAt = 0
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
+  private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
+  private lastGradeKind: ParamValue = undefined
+  private lastGradeLook = NaN
+  private lastGradeContrast = NaN
+  private lastGradeSaturation = NaN
+  private lastGradeWarmth = NaN
   private readonly tmp = new THREE.Vector3()
   private readonly forward = new THREE.Vector3()
   private readonly drawSize = new THREE.Vector2()
   private terrainKindParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
+  private worldCurveParam: Param<ParamValue> | undefined
+  private planetSizeParam: Param<ParamValue> | undefined
+  private cameraModeParam: Param<ParamValue> | undefined
+  private cachedSunLight: THREE.DirectionalLight | null = null
+  private cachedSunScene: THREE.Scene | null = null
   /** The sky, whose near-sun forward glow the sunburst modulates. */
   private sky: AlienSkyMesh | null = null
   private screenFade = 0
@@ -586,11 +597,31 @@ export class PostChain {
     u.negInvGlareReach.value = -1 / glareReachVal
     const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
     const kindVal = kindParam?.value
-    const g = gradeFor(lookForKind(kindVal), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)
-    ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
-    ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
-    u.contrast.value = g.contrast
-    u.saturation.value = g.saturation
+    const postLook = P.postLook.value
+    const postContrast = P.postContrast.value
+    const postSaturation = P.postSaturation.value
+    const postWarmth = P.postWarmth.value
+    if (
+      kindVal !== this.lastGradeKind
+      || postLook !== this.lastGradeLook
+      || postContrast !== this.lastGradeContrast
+      || postSaturation !== this.lastGradeSaturation
+      || postWarmth !== this.lastGradeWarmth
+    ) {
+      this.lastGradeKind = kindVal
+      this.lastGradeLook = postLook
+      this.lastGradeContrast = postContrast
+      this.lastGradeSaturation = postSaturation
+      this.lastGradeWarmth = postWarmth
+      this.gradeOpts.contrast = postContrast
+      this.gradeOpts.saturation = postSaturation
+      this.gradeOpts.warmth = postWarmth
+      const g = gradeFor(lookForKind(kindVal), postLook, this.gradeOpts, this.grade)
+      ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
+      ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
+      u.contrast.value = g.contrast
+      u.saturation.value = g.saturation
+    }
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value * (tier === 'base' ? 1 : 1)
     u.seed.value = (u.seed.value + 61.7) % 4096
@@ -698,42 +729,84 @@ export class PostChain {
     }
   }
 
+  private resolveSun(scene: THREE.Scene): THREE.DirectionalLight | null {
+    const cached = this.cachedSunLight
+    if (cached && this.cachedSunScene === scene && cached.parent === scene && cached.castShadow) return cached
+    const found = findSun(scene)
+    this.cachedSunLight = found
+    this.cachedSunScene = scene
+    return found
+  }
+
   private describeGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, tier: PostTier, preset?: PostGraphPreset): GraphSpec {
     const effects = drawsEffects(tier)
-    const value = <T extends ParamValue>(param: Param<T>) => postValue(param, preset)
-    const glowOn = effects && value(P.postBloom) > 0
-    const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0 || value(P.postSunGlare) > 0)
-    const flareOn = effects && value(P.postFlare) > 0
-    const aoOn = effects && value(P.postAO) > 0
-    const focusScale = Number(value(P.postUnderwaterFocusScale))
-    const focusOn = effects && value(P.postUnderwaterFocus) > 0
-    const giOn = effects && value(P.postGI) > 0
+    const vPostBloom = preset ? postValue(P.postBloom, preset) : P.postBloom.value
+    const vPostShafts = preset ? postValue(P.postShafts, preset) : P.postShafts.value
+    const vPostFlare = preset ? postValue(P.postFlare, preset) : P.postFlare.value
+    const vPostSunGlare = preset ? postValue(P.postSunGlare, preset) : P.postSunGlare.value
+    const vPostAO = preset ? postValue(P.postAO, preset) : P.postAO.value
+    const vPostUnderwaterFocusScale = preset ? postValue(P.postUnderwaterFocusScale, preset) : P.postUnderwaterFocusScale.value
+    const vPostUnderwaterFocus = preset ? postValue(P.postUnderwaterFocus, preset) : P.postUnderwaterFocus.value
+    const vPostGI = preset ? postValue(P.postGI, preset) : P.postGI.value
+    const vPostClouds = preset ? postValue(P.postClouds, preset) : P.postClouds.value
+    const vPostCloudScale = preset ? postValue(P.postCloudScale, preset) : P.postCloudScale.value
+    const vPostCloudSteps = preset ? postValue(P.postCloudSteps, preset) : P.postCloudSteps.value
+    const vPostCloudLook = preset ? postValue(P.postCloudLook, preset) : P.postCloudLook.value
+    const vPostCloudLightTaps = preset ? postValue(P.postCloudLightTaps, preset) : P.postCloudLightTaps.value
+    const vPostVolumetricFog = preset ? postValue(P.postVolumetricFog, preset) : P.postVolumetricFog.value
+    const vPostVolumetricFogSteps = preset ? postValue(P.postVolumetricFogSteps, preset) : P.postVolumetricFogSteps.value
+    const vPostVolumetricFogScale = preset ? postValue(P.postVolumetricFogScale, preset) : P.postVolumetricFogScale.value
+    const vPostContact = preset ? postValue(P.postContact, preset) : P.postContact.value
+    const vPostOn = preset ? postValue(P.postOn, preset) : P.postOn.value
+    const vPostToneMap = preset ? postValue(P.postToneMap, preset) : P.postToneMap.value
+    const vPostDebug = preset ? postValue(P.postDebug, preset) : P.postDebug.value
+    const vPostAAMode = preset ? postValue(P.postAAMode, preset) : P.postAAMode.value
+    const vPostTemporal = preset ? postValue(P.postTemporal, preset) : P.postTemporal.value
+    const vPostTaauPreset = preset ? postValue(P.postTaauPreset, preset) : P.postTaauPreset.value
+    const vPostTaauScale = preset ? postValue(P.postTaauScale, preset) : P.postTaauScale.value
+    const vPostSharpen = preset ? postValue(P.postSharpen, preset) : P.postSharpen.value
+    const vPostMotionBlur = preset ? postValue(P.postMotionBlur, preset) : P.postMotionBlur.value
+    const vPostHeat = preset ? postValue(P.postHeat, preset) : P.postHeat.value
+
+    const glowOn = effects && vPostBloom > 0
+    const shaftsOn = effects && (vPostShafts > 0 || vPostFlare > 0 || vPostSunGlare > 0)
+    const flareOn = effects && vPostFlare > 0
+    const aoOn = effects && vPostAO > 0
+    const focusScale = Number(vPostUnderwaterFocusScale)
+    const focusOn = effects && vPostUnderwaterFocus > 0
+    const giOn = effects && vPostGI > 0
     const clouds = this.sun.clouds
-    const cloudsOn = effects && value(P.postClouds) > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
-    const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(value(P.postCloudScale)) * 20) / 20)) : 0.5
-    const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(value(P.postCloudSteps)) / 4) * 4)) : 24
-    const cloudLook = cloudsOn && value(P.postCloudLook) > 0 ? 1 : 0
-    const cloudLightTaps = cloudLook && value(P.postCloudLightTaps) < 2.5 ? 2 : 3
+    const cloudsOn = effects && vPostClouds > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20)) : 0.5
+    const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)) : 24
+    const cloudLook = cloudsOn && vPostCloudLook > 0 ? 1 : 0
+    const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
-    const fog = effects ? volumetricFogSpec(Number(value(P.postVolumetricFog)), Number(value(P.postVolumetricFogSteps)), Number(value(P.postVolumetricFogScale))) : { steps: 0, scale: 0.3 }
-    const light = effects && value(P.postContact) > 0 ? findSun(scene) : null
-    const glassOnly = !value(P.postOn) && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
-    const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(value(P.postToneMap))] ?? renderer.toneMapping
-    const debug = Math.round(value(P.postDebug))
-    const rawAAMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(value(P.postAAMode))))) : 0
-    const presetTaau = rawAAMode === 0 && effects && debug === 0 && !value(P.postTemporal) && Boolean(value(P.postTaauPreset))
+    const fog = effects ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale)) : { steps: 0, scale: 0.3 }
+    const light = effects && vPostContact > 0 ? this.resolveSun(scene) : null
+    const glassOnly = !vPostOn && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
+    const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
+    const debug = Math.round(vPostDebug)
+    const rawAAMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(vPostAAMode)))) : 0
+    const presetTaau = rawAAMode === 0 && effects && debug === 0 && !vPostTemporal && Boolean(vPostTaauPreset)
     const aaMode = presetTaau ? 3 : rawAAMode
     const isTaau = aaMode === 1 || aaMode === 3
-    const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round(Number(value(P.postTaauScale)) * 20) / 20)) : 1
-    const sharpenOn = effects && debug === 0 && !(value(P.postTemporal) && rawAAMode === 0) && Number(value(P.postSharpen)) > 0
-    const temporalOn = effects && debug === 0 && (isTaau || (aaMode === 0 && value(P.postTemporal)))
+    const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round(Number(vPostTaauScale) * 20) / 20)) : 1
+    const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
+    const temporalOn = effects && debug === 0 && (isTaau || (aaMode === 0 && vPostTemporal))
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
-    const motionOn = effects && value(P.postMotionBlur) > 0
-    const composeOn = effects && (motionOn || value(P.postHeat) > 0)
-    const cameraHistory = hoverSubMode.value ? '' : preset?.value('camera.mode') ?? params.get('camera.mode')?.value
-    const historyKey = temporalOn
-      ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}|${cameraHistory}`
-      : ''
+    const motionOn = effects && vPostMotionBlur > 0
+    const composeOn = effects && (motionOn || vPostHeat > 0)
+    let historyKey = ''
+    if (temporalOn) {
+      const cameraModeP = this.cameraModeParam ?? (this.cameraModeParam = params.get('camera.mode'))
+      const worldCurveP = this.worldCurveParam ?? (this.worldCurveParam = params.get('world.curve'))
+      const worldSeedP = this.worldSeedParam ?? (this.worldSeedParam = params.get('world.seed'))
+      const terrainKindP = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
+      const planetSizeP = this.planetSizeParam ?? (this.planetSizeParam = params.get('terrain.planetSize'))
+      const cameraHistory = hoverSubMode.value ? '' : preset?.value('camera.mode') ?? cameraModeP?.value
+      historyKey = `${preset?.value('world.curve') ?? worldCurveP?.value}|${preset?.value('world.seed') ?? worldSeedP?.value}|${preset?.value('terrain.kind') ?? terrainKindP?.value}|${preset?.value('terrain.planetSize') ?? planetSizeP?.value}|${cameraHistory}`
+    }
     const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
@@ -1558,18 +1631,22 @@ export class PostChain {
       const mask = Fn(() => {
         const p = uv().toVar()
         const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
-        const direction = skyDirection(p).toVar()
-        // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
-        If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
-        // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
-        // pad cosCutoff slightly for bilinear sampling and skip Preetham skyScatter on the rest of the mask.
         const glow = vec3(0).toVar()
-        if (sky) {
-          const inCone = dot(direction, this.burst.sun).greaterThan(this.burst.cosCutoff.sub(0.04))
-          If(u.rayShare.greaterThan(0.0001).and(inCone), () => {
-            glow.assign(rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill))
-          })
-        }
+        // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
+        const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
+        If(needDir, () => {
+          const direction = skyDirection(p).toVar()
+          // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
+          If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
+          // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
+          // pad cosCutoff slightly for bilinear sampling and skip Preetham skyScatter on the rest of the mask.
+          if (sky) {
+            const inCone = dot(direction, this.burst.sun).greaterThan(this.burst.cosCutoff.sub(0.04))
+            If(u.rayShare.greaterThan(0.0001).and(inCone), () => {
+              glow.assign(rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill))
+            })
+          }
+        })
         return vec4(glow, open)
       })
       // Half resolution on the full tier keeps narrow beams; a quarter elsewhere.
@@ -1625,8 +1702,9 @@ export class PostChain {
         const total = float(1e-4).toVar()
         Loop(taps, () => {
           const a = maskTex.sample(p).level(float(0)).a.toVar()
-          sum.addAssign(a.mul(w))
-          squares.addAssign(a.mul(a).mul(w))
+          const aw = a.mul(w).toVar()
+          sum.addAssign(aw)
+          squares.addAssign(aw.mul(a))
           total.addAssign(w)
           p.addAssign(step)
           w.mulAssign(wMul)
@@ -1648,132 +1726,137 @@ export class PostChain {
       // off-screen or below the horizon skip 12+ full-resolution texture taps and math.
       const applySunEffects = Fn(([inHdr]: [N]) => {
         const out = vec3(inHdr).toVar()
-        const sunSample = sunProbe.toVar()
-        const seenSun = sunSample.r
-        If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
-          const at = uv().toVar()
-          const d = depth.r.toVar()
-          const solid = float(1).sub(step(0.99995, d)).toVar()
-          // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
-          // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
-          const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()
-          If(inAir.greaterThan(0.001), () => {
-            If(u.shafts.greaterThan(0.0005), () => {
-              // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
-              // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
-              // streaks and down in dark ones, as far as the way to the sun is open, so where it is
-              // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
-              // haze lit between them and the eye); near things such as the vehicle get none.
-              const view = getViewPosition(at, d, u.projInv).toVar()
-              const viewSq = dot(view, view).toVar()
-              const invDist = inverseSqrt(max(viewSq, 1e-10)).toVar()
-              const distance = viewSq.mul(invDist)
-              // Rigid camWorld preserves unit length of view*invDist without a second sqrt or divide.
-              const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
-              // Two octaves at every tier: the third's fine streaks read as hard spokes.
-              const pattern = burstSwing(ray, this.burst, 2).toVar()
-              // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
-              If(abs(pattern).greaterThan(1e-4), () => {
-                const haze = u.shaftHaze.toVar()
-                If(solid.greaterThan(0.5), () => {
-                  haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.mul(-1 / SHAFT_HAZE_DEPTH)))))
-                })
-                // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
-                If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
-                  const here = maskTex.sample(at).level(float(0)).toVar()
-                  // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
-                  // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
-                  // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
-                  // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-                  // A small cross blur at the rays target's own texel size hides the march's dither, which
-                  // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-                  const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6).toVar()
-                  const stepX = vec2(raysStep.x, 0).toVar()
-                  const stepY = vec2(0, raysStep.y).toVar()
-                  const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                    .add(
-                      raysTex.sample(at.add(stepX)).level(float(0))
-                        .add(raysTex.sample(at.sub(stepX)).level(float(0)))
-                        .add(raysTex.sample(at.add(stepY)).level(float(0)))
-                        .add(raysTex.sample(at.sub(stepY)).level(float(0)))
-                        .mul(0.15),
-                    ).toVar()
-                  const marched = blurred.r
-                  // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
-                  // burst (post.gapShafts, post.gapContrast).
-                  const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
-                  const skyOpen = here.a.mul(float(1).sub(solid))
-                  const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
-                  // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
-                  // most RAY_DARK of the light it carries.
-                  const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid)).toVar()
-                  // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
-                  // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
-                  // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
-                  // terrain, which holds far less light, drove channels negative and the tone mapper
-                  // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-                  const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-                  const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-                  const additive = step(0, swing).mul(float(1).sub(solid))
-                  const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
-                  // No channel reaches the tone mapper below zero.
-                  out.assign(max(inHdr.add(moved), vec3(0)))
+        const anySunFx = flareOn
+          ? u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)).or(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)))
+          : u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005))
+        If(anySunFx, () => {
+          const sunSample = sunProbe.toVar()
+          const seenSun = sunSample.r
+          If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
+            const at = uv().toVar()
+            const d = depth.r.toVar()
+            const solid = float(1).sub(step(0.99995, d)).toVar()
+            // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
+            // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
+            const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()
+            If(inAir.greaterThan(0.001), () => {
+              If(u.shafts.greaterThan(0.0005), () => {
+                // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
+                // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
+                // streaks and down in dark ones, as far as the way to the sun is open, so where it is
+                // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
+                // haze lit between them and the eye); near things such as the vehicle get none.
+                const view = getViewPosition(at, d, u.projInv).toVar()
+                const viewSq = dot(view, view).toVar()
+                const invDist = inverseSqrt(max(viewSq, 1e-10)).toVar()
+                const distance = viewSq.mul(invDist)
+                // Rigid camWorld preserves unit length of view*invDist without a second sqrt or divide.
+                const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
+                // Two octaves at every tier: the third's fine streaks read as hard spokes.
+                const pattern = burstSwing(ray, this.burst, 2).toVar()
+                // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
+                If(abs(pattern).greaterThan(1e-4), () => {
+                  const haze = u.shaftHaze.toVar()
+                  If(solid.greaterThan(0.5), () => {
+                    haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.mul(-1 / SHAFT_HAZE_DEPTH)))))
+                  })
+                  // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
+                  If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                    const here = maskTex.sample(at).level(float(0)).toVar()
+                    // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
+                    // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
+                    // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
+                    // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
+                    // A small cross blur at the rays target's own texel size hides the march's dither, which
+                    // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
+                    const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6).toVar()
+                    const stepX = vec2(raysStep.x, 0).toVar()
+                    const stepY = vec2(0, raysStep.y).toVar()
+                    const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
+                      .add(
+                        raysTex.sample(at.add(stepX)).level(float(0))
+                          .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                          .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                          .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                          .mul(0.15),
+                      ).toVar()
+                    const marched = blurred.r
+                    // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
+                    // burst (post.gapShafts, post.gapContrast).
+                    const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
+                    const skyOpen = here.a.mul(float(1).sub(solid))
+                    const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
+                    // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
+                    // most RAY_DARK of the light it carries.
+                    const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid)).toVar()
+                    // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
+                    // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
+                    // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
+                    // terrain, which holds far less light, drove channels negative and the tone mapper
+                    // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
+                    const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+                    const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+                    const additive = step(0, swing).mul(float(1).sub(solid))
+                    const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
+                    // No channel reaches the tone mapper below zero.
+                    out.assign(max(inHdr.add(moved), vec3(0)))
+                  })
                 })
               })
-            })
-            // The sun's glare: with its disc covered, the frame round it loses that share of its light
-            // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
-            // Never more than the setting's own ceiling: on a dense-air world the air's share
-            // took this past 1, and the frame round a covered sun went black (issue 327).
-            const glareWeight = u.glare.mul(float(1).sub(seenSun)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
-            If(glareWeight.greaterThan(0.0005), () => {
-              const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
-              out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+              // The sun's glare: with its disc covered, the frame round it loses that share of its light
+              // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
+              // Never more than the setting's own ceiling: on a dense-air world the air's share
+              // took this past 1, and the frame round a covered sun went black (issue 327).
+              const glareWeight = u.glare.mul(float(1).sub(seenSun)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
+              If(glareWeight.greaterThan(0.0005), () => {
+                const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
+                out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+              })
             })
           })
-        })
 
-        if (flareOn) {
-          If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
-            const p = uv().toVar()
-            const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1)).toVar()
-            const view = p.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
-            const sunView = u.sunUv.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
-            // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
-            const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
-            const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
-            const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
-            const inStreak = abs(toSun.y).lessThan(0.11).toVar()
-            const inA = dA2.lessThan(0.05 * 0.05).toVar()
-            const inB = dB2.lessThan(0.022 * 0.022).toVar()
-            const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
-            // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
-            If(inStreak.or(inA).or(inB).or(inC), () => {
-              const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
-              const flarePattern = vec3(0).toVar()
-              If(inStreak, () => {
-                const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
-                flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
+          if (flareOn) {
+            If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
+              const p = uv().toVar()
+              const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1)).toVar()
+              const view = p.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
+              const sunView = u.sunUv.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
+              // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
+              const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
+              const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
+              const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
+              const inStreak = abs(toSun.y).lessThan(0.11).toVar()
+              const inA = dA2.lessThan(0.05 * 0.05).toVar()
+              const inB = dB2.lessThan(0.022 * 0.022).toVar()
+              const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
+              // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
+              If(inStreak.or(inA).or(inB).or(inC), () => {
+                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
+                const flarePattern = vec3(0).toVar()
+                If(inStreak, () => {
+                  const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
+                  flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
+                })
+                If(inA, () => {
+                  const gA = float(1).sub(smoothstep(0.035, 0.05, dA2.sqrt()))
+                  flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
+                })
+                If(inB, () => {
+                  const gB = float(1).sub(smoothstep(0.012, 0.022, dB2.sqrt()))
+                  flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
+                })
+                If(inC, () => {
+                  const ringD = dC2.sqrt().toVar()
+                  const gC = float(1).sub(smoothstep(0.07, 0.09, ringD)).mul(smoothstep(0.045, 0.07, ringD))
+                  flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
+                })
+                // A sun seen from under the line throws no flare; above it, as in air.
+                const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+                out.addAssign(sunLight.mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(sunInAir).mul(u.invExposure))
               })
-              If(inA, () => {
-                const gA = float(1).sub(smoothstep(0.035, 0.05, dA2.sqrt()))
-                flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
-              })
-              If(inB, () => {
-                const gB = float(1).sub(smoothstep(0.012, 0.022, dB2.sqrt()))
-                flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
-              })
-              If(inC, () => {
-                const ringD = dC2.sqrt().toVar()
-                const gC = float(1).sub(smoothstep(0.07, 0.09, ringD)).mul(smoothstep(0.045, 0.07, ringD))
-                flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
-              })
-              // A sun seen from under the line throws no flare; above it, as in air.
-              const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
-              out.addAssign(sunLight.mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(sunInAir).mul(u.invExposure))
             })
-          })
-        }
+          }
+        })
         return out
       })
       hdr = applySunEffects(hdr)
@@ -1811,11 +1894,10 @@ export class PostChain {
         const mid = clamp(lum.mul(float(1).sub(lum)).mul(4), 0, 1)
         cX.addAssign(n.mul(u.grain).mul(float(1.5 / 255).add(mid.mul(0.035))))
       })
-      const cFinal = vec3(cX).toVar()
       if (sanctuaryOptics) If(u.sanctuaryFlash.greaterThan(0), () => {
-        cFinal.assign(mix(cX, vec3(0.87, 0.94, 1), u.sanctuaryFlash.mul(0.65)))
+        cX.assign(mix(cX, vec3(0.87, 0.94, 1), u.sanctuaryFlash.mul(0.65)))
       })
-      return vec4(cFinal, 1)
+      return vec4(cX, 1)
     })
 
     const display: N = spec.glassOnly ? mapped : graded()
