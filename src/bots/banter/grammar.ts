@@ -24,20 +24,24 @@ export function expand(template: string, ctx: Context, r: Rand, depth = 0): stri
     if (next === s) break
     s = next
   }
-  s = s.replace(/\{@([a-zA-Z]+)\}/g, (_, key: string, at: number, whole: string) => {
-    const list = FRAGMENTS[key]
-    if (!list) return ''
-    const text = expand(pickOne(list, r), ctx, r, depth + 1)
-    // Mid-sentence, a fragment written as a sentence of its own starts in lower case
-    // ("Mind you, my instructor..."), unless it starts with "I" or an acronym.
-    const before = whole.slice(0, at).trimEnd()
-    const midSentence = before.length > 0 && !/[.!?:]$/.test(before)
-    return midSentence && /^[A-Z](?:[a-z]|\s)/.test(text) && !/^I\b/.test(text) ? text[0].toLowerCase() + text.slice(1) : text
-  })
-  s = s.replace(/\{([a-zA-Z]+)\}/g, (_, key: string) => {
-    const v = ctx[key]
-    return v === undefined ? '' : String(v)
-  })
+  if (s.indexOf('{@') !== -1) {
+    s = s.replace(/\{@([a-zA-Z]+)\}/g, (_, key: string, at: number, whole: string) => {
+      const list = FRAGMENTS[key]
+      if (!list) return ''
+      const text = expand(pickOne(list, r), ctx, r, depth + 1)
+      // Mid-sentence, a fragment written as a sentence of its own starts in lower case
+      // ("Mind you, my instructor..."), unless it starts with "I" or an acronym.
+      const before = whole.slice(0, at).trimEnd()
+      const midSentence = before.length > 0 && !/[.!?:]$/.test(before)
+      return midSentence && /^[A-Z](?:[a-z]|\s)/.test(text) && !/^I\b/.test(text) ? text[0].toLowerCase() + text.slice(1) : text
+    })
+  }
+  if (s.indexOf('{') !== -1) {
+    s = s.replace(/\{([a-zA-Z]+)\}/g, (_, key: string) => {
+      const v = ctx[key]
+      return v === undefined ? '' : String(v)
+    })
+  }
   return tidy(s)
 }
 
@@ -47,10 +51,11 @@ export function tidy(s: string): string {
   return t ? t[0].toUpperCase() + t.slice(1) : t
 }
 
+const ORDINALS = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'] as const
+
 /** English ordinal for callbacks: 2 -> "second". */
 export function ordinal(n: number): string {
-  const words = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth']
-  if (n < words.length) return words[n]
+  if (n < ORDINALS.length) return ORDINALS[n]
   // Past a dozen nobody is counting precisely any more.
   return 'umpteenth'
 }
@@ -77,15 +82,29 @@ export class Picker {
       // A new round. The most recent half of the last one sits it out, so a line can never
       // come straight back at the turn of a round.
       const half = Math.floor(size / 2)
-      const keep = half > 0 ? order.slice(-half) : []
-      used.clear(); order.length = 0
-      for (const i of keep) { used.add(i); order.push(i) }
+      const start = order.length - half
+      used.clear()
+      if (half > 0) {
+        for (let k = 0; k < half; k++) {
+          const val = order[start + k]
+          order[k] = val
+          used.add(val)
+        }
+        order.length = half
+      } else {
+        order.length = 0
+      }
     }
-    const free: number[] = []
-    for (let i = 0; i < size; i++) if (!used.has(i)) free.push(i)
-    const i = pickOne(free, this.r)
-    used.add(i); order.push(i)
-    return i
+    const freeCount = size - used.size
+    let target = Math.floor(this.r() * freeCount) % freeCount
+    let picked = 0
+    for (let i = 0; i < size; i++) {
+      if (used.has(i)) continue
+      if (target === 0) { picked = i; break }
+      target--
+    }
+    used.add(picked); order.push(picked)
+    return picked
   }
 
   /** Templates in `key` not yet used in this round. */
@@ -95,6 +114,8 @@ export class Picker {
 
   /** The last lines said, newest last: none of these is said again while it is here. */
   private readonly recent: string[] = []
+  private readonly recentCounts = new Map<string, number>()
+  private recentHead = 0
   static readonly RECENT = 80
 
   /**
@@ -104,10 +125,12 @@ export class Picker {
   line(key: string, pool: readonly string[], ctx: Context, strict = false): string | null {
     if (!pool.length) return null
     let fallback: string | null = null
-    for (let attempt = 0; attempt < Math.min(8, pool.length + 2); attempt++) {
+    const maxAttempts = pool.length + 2 < 8 ? pool.length + 2 : 8
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const text = expand(pool[this.index(key, pool.length)], ctx, this.r)
-      if (!this.recent.includes(text) && !this.said.has(text)) return this.remember(text)
-      if (!this.recent.includes(text)) fallback ??= text
+      const isRecent = this.recentCounts.has(text)
+      if (!isRecent && !this.said.has(text)) return this.remember(text)
+      if (!isRecent) fallback ??= text
     }
     if (fallback) return this.remember(fallback)
     return strict ? null : this.remember(expand(pool[this.index(key, pool.length)], ctx, this.r))
@@ -115,8 +138,17 @@ export class Picker {
 
   private remember(text: string): string {
     this.said.add(text)
-    this.recent.push(text)
-    if (this.recent.length > Picker.RECENT) this.recent.shift()
+    if (this.recent.length < Picker.RECENT) {
+      this.recent.push(text)
+    } else {
+      const evicted = this.recent[this.recentHead]
+      const prevCount = (this.recentCounts.get(evicted) ?? 1) - 1
+      if (prevCount <= 0) this.recentCounts.delete(evicted)
+      else this.recentCounts.set(evicted, prevCount)
+      this.recent[this.recentHead] = text
+      this.recentHead = (this.recentHead + 1) % Picker.RECENT
+    }
+    this.recentCounts.set(text, (this.recentCounts.get(text) ?? 0) + 1)
     return text
   }
 
