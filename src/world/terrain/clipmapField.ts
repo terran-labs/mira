@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -91,13 +91,20 @@ export class ClipmapField {
     const ij = at.floor().toVar(), f = at.fract().toVar()
     const oneMinusFx = float(1).sub(f.x).toVar(), oneMinusFy = float(1).sub(f.y).toVar()
     const read = (x: number, z: number) => texture(this.atlas, ij.add(vec2(x + 0.5, z + 0.5)).mul(this.invPeriod)).level(float(0))
-    // Cache all four base atlas texels once per vertex so sample, flag unpacking, bicubic smoothing, and normals share 4 fetches.
-    const a = read(0, 0).toVar(), b = read(1, 0).toVar(), c = read(0, 1).toVar(), d = read(1, 1).toVar()
+    // Each cell triangle uses (a, b, c) when f.x+f.y <= 1 or (d, c, b) otherwise: fetch only the 3 active
+    // corners per vertex (-25% atlas texture fetches on all outer rings and non-bicubic vertices).
     const low = f.x.add(f.y).lessThanEqual(1).toVar()
-    const interpolate = (a: GroundNode, b: GroundNode, c: GroundNode, d: GroundNode): GroundNode =>
-      low.select(a.add(b.sub(a).mul(f.x)).add(c.sub(a).mul(f.y)),
-        d.add(c.sub(d).mul(oneMinusFx)).add(b.sub(d).mul(oneMinusFy)))
-    const sample = interpolate(a, b, c, d).toVar()
+    const b = read(1, 0).toVar(), c = read(0, 1).toVar()
+    const corner = vec4(0).toVar()
+    If(low, () => {
+      corner.assign(read(0, 0))
+    }).Else(() => {
+      corner.assign(read(1, 1))
+    })
+    const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
+      low.select(pCorner.add(pB.sub(pCorner).mul(f.x)).add(pC.sub(pCorner).mul(f.y)),
+        pCorner.add(pC.sub(pCorner).mul(oneMinusFx)).add(pB.sub(pCorner).mul(oneMinusFy)))
+    const sample = interpolateTri(corner, b, c).toVar()
     // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
     // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
     const unpackMicro = (p: GroundNode) => p.w.mul(1 / MICRO_FLAG).floor()
@@ -114,15 +121,23 @@ export class ClipmapField {
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
-        const smoothMask = interpolate(unpackSmooth(a), unpackSmooth(b), unpackSmooth(c), unpackSmooth(d))
+        const smoothMask = interpolateTri(unpackSmooth(corner), unpackSmooth(b), unpackSmooth(c))
         If(smoothMask.greaterThan(0.999), () => {
-          // Reuse the 4 centre texels (a, b, c, d) already fetched above: 12 fetches instead of 16 (-25%).
+          // Load only the one opposite corner missing from the active triangle (12 bicubic fetches total).
+          const aR = float(0).toVar(), dR = float(0).toVar()
+          If(low, () => {
+            aR.assign(corner.r)
+            dR.assign(read(1, 1).r)
+          }).Else(() => {
+            aR.assign(read(0, 0).r)
+            dR.assign(corner.r)
+          })
           const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
-          const r0 = cubic(read(-1, 0).r, a.r, b.r, read(2, 0).r, f.x)
-          const r1 = cubic(read(-1, 1).r, c.r, d.r, read(2, 1).r, f.x)
+          const r0 = cubic(read(-1, 0).r, aR, b.r, read(2, 0).r, f.x)
+          const r1 = cubic(read(-1, 1).r, c.r, dR, read(2, 1).r, f.x)
           const r2 = cubic(read(-1, 2).r, read(0, 2).r, read(1, 2).r, read(2, 2).r, f.x)
           const surface = cubic(rM1, r0, r1, r2, f.y)
-            .clamp(a.r.min(b.r).min(c.r).min(d.r), a.r.max(b.r).max(c.r).max(d.r))
+            .clamp(aR.min(b.r).min(c.r).min(dR), aR.max(b.r).max(c.r).max(dR))
           y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
         })
       })
@@ -138,7 +153,7 @@ export class ClipmapField {
     const micro = Fn(() => {
       const relief = vec3(0).toVar()
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
-        const mask = interpolate(unpackMicro(a), unpackMicro(b), unpackMicro(c), unpackMicro(d))
+        const mask = interpolateTri(unpackMicro(corner), unpackMicro(b), unpackMicro(c))
         const range = float(1).sub(smoothstep(MICRO_FADE_START, MORPH_START, deltaMax))
         const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
         // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
@@ -162,18 +177,10 @@ export class ClipmapField {
       return relief
     })().toVar()
     // Unpack only the 3 octahedral triangle corners used by the active diagonal (saves 1 normalize per vertex).
-    const baseNormal = Fn(() => {
-      const nb = unpackNormal(unpackBits(b)).toVar(), nc = unpackNormal(unpackBits(c)).toVar()
-      const out = vec3(0).toVar()
-      If(low, () => {
-        const na = unpackNormal(unpackBits(a)).toVar()
-        out.assign(na.add(nb.sub(na).mul(f.x)).add(nc.sub(na).mul(f.y)))
-      }).Else(() => {
-        const nd = unpackNormal(unpackBits(d)).toVar()
-        out.assign(nd.add(nc.sub(nd).mul(oneMinusFx)).add(nb.sub(nd).mul(oneMinusFy)))
-      })
-      return out
-    })().toVar()
+    const nCorner = unpackNormal(unpackBits(corner)).toVar()
+    const nB = unpackNormal(unpackBits(b)).toVar()
+    const nC = unpackNormal(unpackBits(c)).toVar()
+    const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
     const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying()
     return {
       position: vec3(local.x, elevation.add(micro.x), local.y),
