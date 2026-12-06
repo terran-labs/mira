@@ -51,6 +51,7 @@ const FIRST_REST_MS = 30000;
 const LONGEST_REST_MS = 300000;
 /** How long an eased change takes, per level. */
 const EASE_MS = 500;
+const INV_EASE_MS = 1 / EASE_MS;
 /**
  * Frames in the first moments after load are not judged: the page is
  * still hydrating and fetching, which is jank on any device and says
@@ -103,14 +104,14 @@ export function createQualityState(start: number): QualityState {
     calmSince: -1,
     tryingUp: false,
     tryingDown: null,
-    hold: Array.from({ length: TOP + 1 }, () => FIRST_HOLD_MS),
+    hold: [FIRST_HOLD_MS, FIRST_HOLD_MS, FIRST_HOLD_MS, FIRST_HOLD_MS, FIRST_HOLD_MS, FIRST_HOLD_MS],
     rest: FIRST_REST_MS,
     restUntil: -Infinity,
   };
 }
 
 export function levelOf(state: QualityState): number {
-  return state.choice === "auto" ? Math.max(state.floor, state.auto) : FORCED[state.choice];
+  return state.choice === "auto" ? (state.floor > state.auto ? state.floor : state.auto) : FORCED[state.choice];
 }
 
 /** Sets the minimum automatic ladder level (from graphics level or host thermal status). */
@@ -208,9 +209,14 @@ export function easeTo(state: QualityState, now: number) {
   const target = levelOf(state);
   if (state.smoothAt < 0) {
     state.smooth = target;
-  } else {
-    const step = Math.max(0, now - state.smoothAt) / EASE_MS;
-    state.smooth = state.smooth < target ? Math.min(target, state.smooth + step) : Math.max(target, state.smooth - step);
+  } else if (state.smooth !== target) {
+    const dt = now - state.smoothAt;
+    if (dt > 0) {
+      const step = dt * INV_EASE_MS;
+      state.smooth = state.smooth < target
+        ? (state.smooth + step < target ? state.smooth + step : target)
+        : (state.smooth - step > target ? state.smooth - step : target);
+    }
   }
   state.smoothAt = now;
 }
@@ -263,7 +269,8 @@ export function qualityLevel(): number {
  */
 export function qualityShed(step: number): number {
   easeTo(state, performance.now());
-  return Math.min(1, Math.max(0, state.smooth - (step - 1)));
+  const v = state.smooth - (step - 1);
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
 /** The render scale for the level in effect: 1 down to 0.6. */
