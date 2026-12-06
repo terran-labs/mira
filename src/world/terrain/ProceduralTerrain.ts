@@ -499,8 +499,12 @@ export class ProceduralTerrain implements Terrain {
     }
     // Share wrapped cell coordinates across both volcanic and roadDist bilinear grid samples.
     const n = data.resolution
-    const gx = (wrapCoord(x, size) + size * 0.5) / data.cell
-    const gz = (wrapCoord(z, size) + size * 0.5) / data.cell
+    const halfSize = size * 0.5
+    const invCell = 1 / data.cell
+    const wx = x >= -halfSize && x < halfSize ? x : wrapCoord(x, size)
+    const wz = z >= -halfSize && z < halfSize ? z : wrapCoord(z, size)
+    const gx = (wx + halfSize) * invCell
+    const gz = (wz + halfSize) * invCell
     let ix = Math.floor(gx)
     let iz = Math.floor(gz)
     if (ix > n - 2) ix = n - 2
@@ -954,7 +958,7 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     if (bestD2 >= 9025) return 0
-    const prox = 1 - Math.sqrt(bestD2) / 95
+    const prox = 1 - Math.sqrt(bestD2) * (1 / 95)
     return prox > 1 ? 1 : prox
   }
 
@@ -966,7 +970,7 @@ export class ProceduralTerrain implements Terrain {
     const dz = wrapDelta(p.z, m.z, this.data.size)
     const d2 = dx * dx + dy * dy + dz * dz
     if (d2 >= 7225) return 0 // 85^2
-    const prox = 1 - Math.sqrt(d2) / 85
+    const prox = 1 - Math.sqrt(d2) * (1 / 85)
     return prox > 1 ? 1 : prox
   }
 
