@@ -33,23 +33,39 @@ const MIN_DENSITY = 192, MAX_DENSITY = 640
 /** Texels per screen pixel the field is baked at, at least. */
 const OVERSAMPLE = 1.33
 
+const DECODE_FLOAT: [number, number] = [1, 0]
+const DECODE_BYTE: [number, number] = [BYTE_RANGE, 1]
+
 /** Every straight segment of the path, as x0, y0, x1, y1 in wordmark units. */
 export function wordmarkSegments(contours: Contour[] = wordmarkContours()): Float32Array {
-  const out: number[] = []
-  for (const { points } of contours) for (let i = 0; i < points.length; i++) { const p = points[i], q = points[(i + 1) % points.length]; out.push(p[0], p[1], q[0], q[1]) }
-  return new Float32Array(out)
+  let total = 0
+  for (let c = 0; c < contours.length; c++) total += contours[c].points.length
+  const out = new Float32Array(total * 4)
+  let off = 0
+  for (let c = 0; c < contours.length; c++) {
+    const pts = contours[c].points, len = pts.length
+    for (let i = 0; i < len; i++) {
+      const p = pts[i], q = pts[i + 1 === len ? 0 : i + 1]
+      out[off++] = p[0]; out[off++] = p[1]; out[off++] = q[0]; out[off++] = q[1]
+    }
+  }
+  return out
 }
 
 /** The same measurement the bake shader makes, for tests: signed distance at a point. */
 export function signedDistance(segments: Float32Array, x: number, y: number): number {
-  let best = Infinity, inside = false
+  let bestSq = Infinity, inside = false
   for (let i = 0; i < segments.length; i += 4) {
     const ax = segments[i], ay = segments[i + 1], bx = segments[i + 2], by = segments[i + 3]
     const ex = bx - ax, ey = by - ay, px = x - ax, py = y - ay
-    const t = Math.min(1, Math.max(0, (px * ex + py * ey) / Math.max(1e-12, ex * ex + ey * ey)))
-    best = Math.min(best, Math.hypot(px - ex * t, py - ey * t))
+    const denom = ex * ex + ey * ey
+    const t = Math.min(1, Math.max(0, (px * ex + py * ey) / (denom > 1e-12 ? denom : 1e-12)))
+    const dx = px - ex * t, dy = py - ey * t
+    const d2 = dx * dx + dy * dy
+    if (d2 < bestSq) bestSq = d2
     if ((ay > y) !== (by > y) && x < ex * (y - ay) / ey + ax) inside = !inside
   }
+  const best = Math.sqrt(bestSq)
   return inside ? -best : best
 }
 
@@ -138,7 +154,7 @@ export class WordmarkField {
   /** Distances in a half-float target (exact), or in bytes on a square-root curve (see BYTE_RANGE). */
   get precise(): boolean { return this.float }
   /** How a texel turns back into a distance: the byte curve's range, and 1 for bytes. */
-  get decode(): [number, number] { return this.float ? [1, 0] : [BYTE_RANGE, 1] }
+  get decode(): [number, number] { return this.float ? DECODE_FLOAT : DECODE_BYTE }
 
   /**
    * Bakes the field if the mark is to be drawn at `pixelsPerUnit` screen pixels per wordmark
@@ -188,11 +204,11 @@ export class WordmarkField {
 
   /** Binds the field on its unit and sets FIELD_GLSL's uniforms on the program in use. */
   bind(locate: (name: string) => WebGLUniformLocation | null): void {
-    const gl = this.gl
+    const gl = this.gl, dec = this.decode
     gl.activeTexture(gl.TEXTURE0 + this.unit); gl.bindTexture(gl.TEXTURE_2D, this.texture)
     gl.uniform1i(locate('uField'), this.unit)
     gl.uniform4f(locate('uFieldBounds'), FIELD_BOUNDS[0], FIELD_BOUNDS[1], FIELD_BOUNDS[2], FIELD_BOUNDS[3])
-    gl.uniform2f(locate('uFieldDecode'), ...this.decode)
+    gl.uniform2f(locate('uFieldDecode'), dec[0], dec[1])
   }
 
   dispose(): void {
