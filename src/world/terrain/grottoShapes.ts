@@ -79,13 +79,14 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   const b = new SolidBuilder()
   const capR = B.cap * V.cap * d.f(0.95, 1.05), stemR = B.stem * V.stem * d.f(0.94, 1.06)
   const lean = d.f(0.1, s === 1 ? 0.5 : s === 2 ? 0.24 : 0.34), turn = d.f(0, TAU), sway = d.f(0.1, 0.22) * (d.f(0, 1) < 0.5 ? -1 : 1)
-  const leanX = Math.cos(turn) * lean, leanZ = Math.sin(turn) * lean
+  const cosTurn = Math.cos(turn), sinTurn = Math.sin(turn)
+  const leanX = cosTurn * lean, leanZ = sinTurn * lean
   const capHigh = B.high * V.high * capR
   const foot: V3 = [0, -GROTTO_SUNK, 0]
   const neck: V3 = [leanX, GROTTO_HEIGHT - capHigh * 0.9, leanZ]
 
   // The stalk: an S from foot to neck, never a lathe-straight column.
-  const side: V3 = [-Math.sin(turn), 0, Math.cos(turn)], along: V3 = [Math.cos(turn), 0, Math.sin(turn)]
+  const side: V3 = [-sinTurn, 0, cosTurn], along: V3 = [cosTurn, 0, sinTurn]
   const stemN = L.stemN
   const path: V3[] = []
   for (let i = 0; i <= stemN; i++) {
@@ -136,13 +137,23 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   // fading to nothing toward the stalk and the crown so both stay round.
   // (The dome's speckle and streaks are drawn by the material: painted a vertex at a time they come out as blocks.)
   const l1 = d.i(2, 3), l2 = d.i(4, 5), p1 = d.f(0, TAU), p2 = d.f(0, TAU), p3 = d.f(0, TAU), p4 = d.f(0, TAU)
-  const wander = (i: number): number => { const k = rings[i].r / capR; return k * k * (1 - 0.6 * Math.max(0, (rings[i].zone - 3.6) / 1.4)) }
-  const seg = L.cap
+  const invCapR = 1 / capR
+  const wanderTable = new Float64Array(rings.length)
+  for (let i = 0; i < rings.length; i++) {
+    const k = rings[i].r * invCapR
+    const zOver = rings[i].zone - 3.6
+    wanderTable[i] = k * k * (1 - 0.6 * (zOver > 0 ? zOver / 1.4 : 0)) * wave
+  }
+  const seg = L.cap, fineAmp = seg >= 28 ? 0.012 : 0
+  const ox = origin[0], oy = origin[1], oz = origin[2]
+  const fu = f.u, fv = f.v, ax = capAxis[0], ay = capAxis[1], az = capAxis[2]
   b.loft(capRings, seg, {
-    radial: (a, i) => 1 + wander(i) * wave * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (seg >= 28 ? 0.012 : 0) * Math.cos(7 * a + p3)),
+    radial: (a, i) => 1 + wanderTable[i] * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (fineAmp ? fineAmp * Math.cos(7 * a + p3) : 0)),
     warp: (q, i) => {
-      const rel = sub(q, origin), a = Math.atan2(dot(rel, f.v), dot(rel, f.u))
-      return add(q, mul(capAxis, wander(i) * wave * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))))
+      const rx = q[0] - ox, ry = q[1] - oy, rz = q[2] - oz
+      const a = Math.atan2(rx * fv[0] + ry * fv[1] + rz * fv[2], rx * fu[0] + ry * fu[1] + rz * fu[2])
+      const shift = wanderTable[i] * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))
+      return [q[0] + ax * shift, q[1] + ay * shift, q[2] + az * shift]
     },
     bio: { along: i => rings[i].zone, organ: 0, plane: { o: origin, u: f.u, v: f.v } },
   })
