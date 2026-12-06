@@ -194,8 +194,8 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         })
       })
       const d = vGndA.w
-      out.xyz.assign(u.accent.mul(pool.mul(mix(1.6, .9, d))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
-      out.w.assign(clamp(pool.mul(mix(.7, 1.2, d)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1)))
+      out.xyz.assign(u.accent.mul(pool.mul(float(1.6).sub(d.mul(.7)))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
+      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
@@ -334,8 +334,18 @@ export class ArrivalLook {
     const flashMaterial = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
     flashMaterial.fog = false
     flashMaterial.colorNode = this.u.accent.mul(hotExposureNode())
-    const falloff = float(1).sub(smoothstep(0, 1, uv().mul(2).sub(1).length())).toVar()
-    flashMaterial.opacityNode = falloff.mul(falloff).mul(this.flashStrength)
+    const flashP = uv().mul(2).sub(1)
+    const flashOp: N = Fn(() => {
+      const out = float(0).toVar()
+      const r2 = flashP.lengthSq().toVar()
+      // Skip sqrt and smoothstep on the 21.5% transparent outer corners (r >= 1).
+      If(r2.lessThan(1.0), () => {
+        const f = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
+        out.assign(f.mul(f).mul(this.flashStrength))
+      })
+      return out
+    })()
+    flashMaterial.opacityNode = flashOp
     this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), flashMaterial)
     this.flash.renderOrder = 3
     this.flash.visible = level === 2
