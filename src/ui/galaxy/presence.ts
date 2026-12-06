@@ -17,9 +17,13 @@ export function readPresence(value: unknown): PresenceSnapshot | null {
   const v = value as PresenceSnapshot
   if (v.version !== 1 || v.ttlMs !== PRESENCE_TTL || !Number.isSafeInteger(v.generatedAt) || v.generatedAt < 0 || !Array.isArray(v.byRecipe)) return null
   const seen = new Set<string | null>()
-  for (const row of v.byRecipe) {
+  for (let i = 0; i < v.byRecipe.length; i++) {
+    const row = v.byRecipe[i]
     if (!row || (row.recipeId !== null && typeof row.recipeId !== 'string') || seen.has(row.recipeId)) return null
-    if (![row.rooms, row.players, row.oldestReportAt].every(n => Number.isSafeInteger(n) && n >= 0) || row.oldestReportAt > v.generatedAt) return null
+    if (!Number.isSafeInteger(row.rooms) || row.rooms < 0 ||
+      !Number.isSafeInteger(row.players) || row.players < 0 ||
+      !Number.isSafeInteger(row.oldestReportAt) || row.oldestReportAt < 0 ||
+      row.oldestReportAt > v.generatedAt) return null
     if (row.active !== undefined && !(Number.isSafeInteger(row.active) && row.active >= 0 && row.active <= row.players)) return null
     seen.add(row.recipeId)
   }
@@ -28,13 +32,22 @@ export function readPresence(value: unknown): PresenceSnapshot | null {
 
 /** Report age, never receipt age. Missing rows in a fresh response mean zero. */
 export function populations(snapshot: PresenceSnapshot | null, recipes: readonly string[], now = Date.now()): Populations {
+  const out = new Map<string, Population | null>()
   const valid = snapshot !== null && snapshot.generatedAt <= now + 5000 && now - snapshot.generatedAt < PRESENCE_TTL
-  return new Map(recipes.map(id => {
-    if (!valid) return [id, null]
-    const row = snapshot!.byRecipe.find(r => r.recipeId === id)
-    if (!row) return [id, { rooms: 0, players: 0, active: 0 }]
-    return [id, now - row.oldestReportAt < PRESENCE_TTL ? { rooms: row.rooms, players: row.players, active: row.active ?? row.players } : null]
-  }))
+  if (!valid) {
+    for (let i = 0; i < recipes.length; i++) out.set(recipes[i], null)
+    return out
+  }
+  const byId = new Map<string | null, PresenceSnapshot['byRecipe'][number]>()
+  const rows = snapshot.byRecipe
+  for (let i = 0; i < rows.length; i++) byId.set(rows[i].recipeId, rows[i])
+  for (let i = 0; i < recipes.length; i++) {
+    const id = recipes[i]
+    const row = byId.get(id)
+    if (!row) out.set(id, { rooms: 0, players: 0, active: 0 })
+    else out.set(id, now - row.oldestReportAt < PRESENCE_TTL ? { rooms: row.rooms, players: row.players, active: row.active ?? row.players } : null)
+  }
+  return out
 }
 
 /**
@@ -85,9 +98,15 @@ export class PresenceFeed {
     const now = Date.now()
     this.changed(populations(this.snapshot, this.recipes, now))
     if (!this.snapshot || this.snapshot.generatedAt > now + 5000) return
-    const deadlines = [this.snapshot.generatedAt, ...this.snapshot.byRecipe.map(row => row.oldestReportAt)]
-      .map(at => at + PRESENCE_TTL).filter(at => at > now)
-    if (deadlines.length) this.expiryTimer = setTimeout(() => this.publish(), deadlines.reduce((earliest, at) => Math.min(earliest, at), Infinity) - now)
+    let earliest = Infinity
+    const genDeadline = this.snapshot.generatedAt + PRESENCE_TTL
+    if (genDeadline > now && genDeadline < earliest) earliest = genDeadline
+    const rows = this.snapshot.byRecipe
+    for (let i = 0; i < rows.length; i++) {
+      const deadline = rows[i].oldestReportAt + PRESENCE_TTL
+      if (deadline > now && deadline < earliest) earliest = deadline
+    }
+    if (earliest < Infinity) this.expiryTimer = setTimeout(() => this.publish(), earliest - now)
   }
 
   private async poll(): Promise<void> {
