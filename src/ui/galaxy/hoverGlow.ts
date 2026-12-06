@@ -58,13 +58,27 @@ export class GlowState {
 /** A world's glow colour: its land and sea mixed, saturated and brightened. Display RGB 0 to 1. */
 export function glowColour(land: number, sea: number, kind: { forming?: boolean; glow?: boolean }): [number, number, number] {
   if (kind.forming) return [1, 0.55, 0.2]
-  const rgb = (c: number) => [(c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255]
-  const a = rgb(land), b = rgb(sea), mix = a.map((v, i) => kind.glow ? b[i] * 0.7 + v * 0.3 : v * 0.55 + b[i] * 0.45)
-  const top = Math.max(...mix, 1e-3), mean = mix.reduce((s, v) => s + v, 0) / 3
+  const inv255 = 1 / 255
+  const ar = ((land >> 16) & 255) * inv255, ag = ((land >> 8) & 255) * inv255, ab = (land & 255) * inv255
+  const br = ((sea >> 16) & 255) * inv255, bg = ((sea >> 8) & 255) * inv255, bb = (sea & 255) * inv255
+  const mr = kind.glow ? br * 0.7 + ar * 0.3 : ar * 0.55 + br * 0.45
+  const mg = kind.glow ? bg * 0.7 + ag * 0.3 : ag * 0.55 + bg * 0.45
+  const mb = kind.glow ? bb * 0.7 + ab * 0.3 : ab * 0.55 + bb * 0.45
+  let top = mr > mg ? mr : mg
+  if (mb > top) top = mb
+  if (top < 1e-3) top = 1e-3
+  const invTop = 1 / top
+  const mean = (mr + mg + mb) / 3
   // Push away from grey, then lift so the brightest channel is full.
-  const vivid = mix.map(v => Math.max(0, mean + (v - mean) * 1.6) / top)
-  const lift = Math.max(...vivid, 1e-3)
-  return vivid.map(v => Math.min(1, (v / lift) * 0.85 + 0.15)) as [number, number, number]
+  const vr0 = mean + (mr - mean) * 1.6, vr = (vr0 > 0 ? vr0 : 0) * invTop
+  const vg0 = mean + (mg - mean) * 1.6, vg = (vg0 > 0 ? vg0 : 0) * invTop
+  const vb0 = mean + (mb - mean) * 1.6, vb = (vb0 > 0 ? vb0 : 0) * invTop
+  let lift = vr > vg ? vr : vg
+  if (vb > lift) lift = vb
+  if (lift < 1e-3) lift = 1e-3
+  const k = 0.85 / lift
+  const or = vr * k + 0.15, og = vg * k + 0.15, ob = vb * k + 0.15
+  return [or > 1 ? 1 : or, og > 1 ? 1 : og, ob > 1 ? 1 : ob]
 }
 
 /**
@@ -83,20 +97,24 @@ float glowAura(int index, vec3 ray, float nearest, int found, float steady, floa
   vec3 oc = uEye - w.xyz; float along = -dot(oc, ray);
   if (along <= 0.0 || (found >= 0 && found != index && nearest < along)) return 0.0;
   vec3 off = oc + ray * along;                                   // from the centre to the ray's closest pass
-  float miss = length(off) - w.w;
-  if (miss <= 0.0 || miss > w.w * 1.1) return 0.0;
+  float offSq = dot(off, off);
+  float r = w.w;
+  float maxR = r * 2.1;
+  if (offSq <= r * r || offSq > maxR * maxR) return 0.0;
+  float miss = sqrt(offSq) - r;
   // Round the limb, in screen terms, so the tongues stay put as the world turns.
-  float angle = atan(dot(off, uUp), dot(off, uRight));
+  vec2 plane = vec2(dot(off, uRight), dot(off, uUp));
+  vec2 round = plane * inversesqrt(max(1e-8, dot(plane, plane)));
   // Its own clock, so it dances even while the orbits are held still.
-  float t = uGlowTime * speed * (1.0 - steady);
-  vec2 round = vec2(cos(angle), sin(angle));
+  float oneMinusSteady = 1.0 - steady;
+  float t = uGlowTime * speed * oneMinusSteady;
   // Tongues of light: two layers of noise flowing round the limb at different speeds.
   float tongues = noise(vec3(round * 2.3, t * 0.9)) * 0.62 + noise(vec3(round * 5.5 + 7.0, t * 1.8)) * 0.38;
   tongues = mix(tongues, 0.55, steady * 0.7);
-  float reach = w.w * (0.14 + 0.4 * tongues);
-  float flicker = 1.0 + 0.18 * sin(t * 6.0 + angle * 5.0) * (1.0 - steady);
+  float reach = r * (0.14 + 0.4 * tongues);
+  float flicker = oneMinusSteady > 0.001 ? 1.0 + 0.18 * sin(t * 6.0 + atan(plane.y, plane.x) * 5.0) * oneMinusSteady : 1.0;
   // Gone well before the edge of the search, so that edge never shows as a ring.
-  return exp(-miss / reach) * smoothstep(0.0, w.w * 0.02, miss) * (1.0 - smoothstep(w.w * 0.55, w.w * 1.05, miss)) * (0.5 + tongues) * flicker;
+  return exp(-miss / reach) * smoothstep(0.0, r * 0.02, miss) * (1.0 - smoothstep(r * 0.55, r * 1.05, miss)) * (0.5 + tongues) * flicker;
 }
 vec4 planetGlow(vec3 ray, float nearest, int found) {
   if (uGlowIndex < 0 || uGlow.x <= 0.001) return vec4(0.0);
