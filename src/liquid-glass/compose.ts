@@ -28,6 +28,9 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
     const uvCur = uv().toVar()
     const pixel = uvCur.mul(size).toVar()
     const pixelsPerPoint = screenSize.x.mul(invSize.x).toVar()
+    const clear = glass.viewport.w.greaterThan(.5).toVar()
+    const dark = glass.viewport.z
+    const clearCutoff = float(0.5).div(pixelsPerPoint.max(1e-4)).toVar()
     const pair = mergePair && filtered && blurred ? glass.pairSlots : undefined
     Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
       const box: N = glass.boxes.element(i)
@@ -50,15 +53,16 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           const q = vec2(abs(local).sub(box.zw).add(radius) as N).toVar()
           const outer = max(q, vec2(0)).toVar()
           const outerLen = length(outer).toVar()
-          const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius)
+          const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius).toVar()
+          // Since capsule join >= 0, pixels already past the halo (14 px) or past AA coverage in clear mode
+          // have zero contribution and skip gradient division, capsule exp(), and all shading.
+          If(roundDistance.lessThan(clear.select(clearCutoff, float(14))), () => {
           const presentation = glass.presentation?.element(i)
           const opacity = presentation?.x ?? float(1)
           // Keep the same filtered detail sample across the face. Switching to the
           // unfiltered composite at a fixed inset left a rectangle in short cards.
           const side = step(q.y, q.x).toVar()
           const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(outerLen, 0.001)), step(0.001, outerLen)).mul(local.sign()).toVar()
-          const clear = glass.viewport.w.greaterThan(.5).toVar()
-          const dark = glass.viewport.z
           // SwiftUI's continuous capsule rolls into the cap a fraction of a
           // point before a circular arc would. Skip exp() on circles and rectangular cards.
           const short = min(box.z, box.w).toVar()
@@ -67,7 +71,7 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           If(spine.greaterThan(0.001).and(radius.greaterThan(short.mul(0.9))), () => {
             const horizontal = step(box.w, box.z).toVar()
             const along = mix(local.y.abs(), local.x.abs(), horizontal)
-            const capPosition = along.sub(spine).sub(short.mul(.12)).div(max(short.mul(.28), .01))
+            const capPosition = along.sub(spine).sub(short.mul(.12)).div(max(short.mul(.28), .01)).toVar()
             const cap2 = capPosition.mul(capPosition).toVar()
             // exp(-12.25) < 5e-6: skip exp() across the flat middle spine of wide capsule pills.
             If(cap2.lessThan(12.25), () => {
@@ -113,6 +117,7 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
             under.addAssign(inked.sub(under).mul(coverage))
           })
           result.xyz.addAssign(under.sub(result.xyz).mul(opacity))
+          })
         })
       })
     })

@@ -222,13 +222,13 @@ export class FastBloomNode extends Node {
       const inv = this._downInvSizes[i] as N
       const downFn = Fn(() => {
         const p = uv().toVar()
-        const ox = inv.x.toVar(), oy = inv.y.toVar()
-        const nox = ox.negate().toVar(), noy = oy.negate().toVar()
+        const px0 = p.x.sub(inv.x).toVar(), px1 = p.x.add(inv.x).toVar()
+        const py0 = p.y.sub(inv.y).toVar(), py1 = p.y.add(inv.y).toVar()
         const c = src.sample(p).level(float(0)).rgb.mul(0.5)
-        const d0 = src.sample(p.add(vec2(nox, noy))).level(float(0)).rgb
-        const d1 = src.sample(p.add(vec2(ox, noy))).level(float(0)).rgb
-        const d2 = src.sample(p.add(vec2(nox, oy))).level(float(0)).rgb
-        const d3 = src.sample(p.add(vec2(ox, oy))).level(float(0)).rgb
+        const d0 = src.sample(vec2(px0, py0)).level(float(0)).rgb
+        const d1 = src.sample(vec2(px1, py0)).level(float(0)).rgb
+        const d2 = src.sample(vec2(px0, py1)).level(float(0)).rgb
+        const d3 = src.sample(vec2(px1, py1)).level(float(0)).rgb
         return vec4(max(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), vec3(0)), 1)
       })
       const mat = new NodeMaterial()
@@ -251,21 +251,21 @@ export class FastBloomNode extends Node {
       const isFinal = i === 0
       const upFn = Fn(() => {
         const p = uv().toVar()
-        const ox = o.x.toVar(), oy = o.y.toVar()
-        const nox = ox.negate().toVar(), noy = oy.negate().toVar()
-        const s0 = lowerTex.sample(p.add(vec2(nox, noy))).level(float(0)).rgb
-        const s1 = lowerTex.sample(p.add(vec2(ox, noy))).level(float(0)).rgb
-        const s2 = lowerTex.sample(p.add(vec2(nox, oy))).level(float(0)).rgb
-        const s3 = lowerTex.sample(p.add(vec2(ox, oy))).level(float(0)).rgb
+        const px0 = p.x.sub(o.x).toVar(), px1 = p.x.add(o.x).toVar()
+        const py0 = p.y.sub(o.y).toVar(), py1 = p.y.add(o.y).toVar()
+        const s0 = lowerTex.sample(vec2(px0, py0)).level(float(0)).rgb
+        const s1 = lowerTex.sample(vec2(px1, py0)).level(float(0)).rgb
+        const s2 = lowerTex.sample(vec2(px0, py1)).level(float(0)).rgb
+        const s3 = lowerTex.sample(vec2(px1, py1)).level(float(0)).rgb
         const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
         let baseSample: N
         if (isFinal) {
-          const box = baseHalfInv.x.toVar(), boy = baseHalfInv.y.toVar()
-          const nbox = box.negate().toVar(), nboy = boy.negate().toVar()
-          const b0 = baseTex.sample(p.add(vec2(nbox, nboy))).level(float(0)).rgb
-          const b1 = baseTex.sample(p.add(vec2(box, nboy))).level(float(0)).rgb
-          const b2 = baseTex.sample(p.add(vec2(nbox, boy))).level(float(0)).rgb
-          const b3 = baseTex.sample(p.add(vec2(box, boy))).level(float(0)).rgb
+          const bx0 = p.x.sub(baseHalfInv.x).toVar(), bx1 = p.x.add(baseHalfInv.x).toVar()
+          const by0 = p.y.sub(baseHalfInv.y).toVar(), by1 = p.y.add(baseHalfInv.y).toVar()
+          const b0 = baseTex.sample(vec2(bx0, by0)).level(float(0)).rgb
+          const b1 = baseTex.sample(vec2(bx1, by0)).level(float(0)).rgb
+          const b2 = baseTex.sample(vec2(bx0, by1)).level(float(0)).rgb
+          const b3 = baseTex.sample(vec2(bx1, by1)).level(float(0)).rgb
           baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
         } else {
           baseSample = baseTex.sample(p).level(float(0)).rgb

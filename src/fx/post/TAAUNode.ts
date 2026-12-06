@@ -269,16 +269,17 @@ export class TAAUNode extends Node {
       const tc1 = texPos.sub(0.5).floor().add(0.5).toVar()
       const f = texPos.sub(tc1).toVar()
       const f2 = f.mul(f).toVar()
-      const f3 = f2.mul(f).toVar()
-      const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5)).toVar()
-      const w1 = f3.mul(1.5).sub(f2.mul(2.5)).add(1.0)
-      const w3 = f3.mul(0.5).sub(f2.mul(0.5)).toVar()
-      // w0 + w1 + w2 + w3 === 1 => w12 = 1 - (w0 + w3) = 1 + 0.5*(f - f^2)
+      const f3Half = f2.mul(f).mul(0.5).toVar()
+      const fHalf = f.mul(0.5).toVar()
+      const w0 = f2.sub(f3Half).sub(fHalf).toVar()
+      const w3 = f3Half.sub(f2.mul(0.5)).toVar()
+      // w0 + w1 + w2 + w3 === 1 => w12 = 1 + 0.5*(f - f^2), w2 = w12 - w1 = 0.5*f + 2*f^2 - 1.5*f^3.
       const w12 = f.sub(f2).mul(0.5).add(1.0).toVar()
-      const w2 = w12.sub(w1)
-      const tc0 = clamp(tc1.sub(1).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
-      const tc3 = clamp(tc1.add(2).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
-      const tc12 = clamp(tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize), vec2(0), vec2(1)).toVar()
+      const w2 = fHalf.add(f2.mul(2.0)).sub(f3Half.mul(3.0))
+      const tc1Uv = tc1.mul(this._invOutputSize).toVar()
+      const tc0 = clamp(tc1Uv.sub(this._invOutputSize), vec2(0), vec2(1)).toVar()
+      const tc3 = clamp(tc1Uv.add(this._invOutputSize.mul(2)), vec2(0), vec2(1)).toVar()
+      const tc12 = clamp(tc1Uv.add(w2.div(max(w12, vec2(1e-5))).mul(this._invOutputSize)), vec2(0), vec2(1)).toVar()
       const s0 = this._historyTexNode.sample(vec2(tc12.x, tc0.y)).level(float(0)).rgb
       const s1 = this._historyTexNode.sample(vec2(tc0.x, tc12.y)).level(float(0)).rgb
       const s2 = this._historyTexNode.sample(tc12).level(float(0)).rgb
@@ -302,10 +303,7 @@ export class TAAUNode extends Node {
       const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
       const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
       const baseTexel: N = ivec2(basePos).toVar()
-      const lowMaxI: N = ivec2(lowMax).toVar()
       const bx: N = baseTexel.x, by: N = baseTexel.y
-      const x0: N = bx.sub(int(1)).max(int(0)).toVar(), x1: N = bx.add(int(1)).min(lowMaxI.x).toVar()
-      const y0: N = by.sub(int(1)).max(int(0)).toVar(), y1: N = by.add(int(1)).min(lowMaxI.y).toVar()
 
       const currentRgb = max(
         (this.renderScale < 0.999 ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(baseTexel).rgb),
@@ -314,10 +312,14 @@ export class TAAUNode extends Node {
       const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
+        const lowMaxI: N = ivec2(lowMax).toVar()
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
         const motion = float(0).toVar()
+        let x0: N = null, x1: N = null, y0: N = null, y1: N = null
         if (this.velocityNode) {
+          x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
+          y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
           const bestTexel: N = ivec2(baseTexel).toVar()
           const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
@@ -358,6 +360,10 @@ export class TAAUNode extends Node {
         }
 
         If(validUv.greaterThan(0.5), () => {
+          if (!this.velocityNode) {
+            x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
+            y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
+          }
           // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
           const curYcc = rgbToYCoCg(currentRgb).toVar()
           const m1 = vec3(curYcc).toVar()
