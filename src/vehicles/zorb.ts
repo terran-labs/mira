@@ -1095,9 +1095,12 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
           // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
           // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
           // drifts slowly, so the pattern swirls rather than just sliding.
+          // The domain warp has spatial frequency 1.92 on a 64x32 unit sphere (~34 triangles per
+          // wavelength), so evaluating it per vertex halves fragment 3D Perlin noise cost (3 vs 6).
+          const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
+          const vWarp = mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))).toVarying(half === 'far' ? 'vZorbFarWarp' : 'vZorbNearWarp')
           const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
-          const warp = mx_noise_vec3(p.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05))))
-          const n = mx_fractal_noise_float(p.add(warp.mul(1.3)), 3, 2, 0.5).toVar()
+          const n = mx_fractal_noise_float(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
           const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
           const b2 = base.mul(base).toVar()
           const ridge = b2.mul(b2).mul(base).toVar()
@@ -1190,8 +1193,8 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
       })
       const wHalf = waterHalfWeight(positionWorld, half).toVar()
       If(wHalf.greaterThan(0.001), () => {
-        // A slow drifting noise: it wobbles each front and unevens the light behind it.
-        const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVar()
+        // A slow drifting low-frequency noise (freq 2.3 on a 64x32 unit sphere): evaluate per vertex.
+        const wisp = mx_noise_float(positionLocal.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVarying(half === 'far' ? 'vZorbMorphFarWisp' : 'vZorbMorphNearWisp').toVar()
         /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
         const sweep = (u: N, span: number) => {
           const at: N = u.add(wisp.mul(0.035)).toVar()
