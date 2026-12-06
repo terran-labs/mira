@@ -10,6 +10,8 @@ export function registerCoveredComposite(pipeline: object) {
   if (mesh) composites.add(mesh)
 }
 
+const DEFERRED_MAT_KEYS = ['_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial'] as const
+
 /**
  * Register a post-processing pass node (RenderPipeline, RTTNode, BloomNode, GTAONode, TRAANode,
  * SSSNode, SSGINode, DenoiseNode) so its full-screen quad pipelines are requested asynchronously
@@ -19,13 +21,16 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   if (!node || typeof node !== 'object') return
   registerCoveredComposite(node)
   const record = node as Record<string, unknown>
-  for (const key of ['_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial']) {
-    const mat = record[key]
+  for (let i = 0; i < DEFERRED_MAT_KEYS.length; i++) {
+    const mat = record[DEFERRED_MAT_KEYS[i]]
     if (mat && typeof mat === 'object') deferredMaterials.add(mat)
   }
   const blurMats = record._separableBlurMaterials
   if (Array.isArray(blurMats)) {
-    for (const mat of blurMats) if (mat && typeof mat === 'object') deferredMaterials.add(mat)
+    for (let i = 0; i < blurMats.length; i++) {
+      const mat = blurMats[i]
+      if (mat && typeof mat === 'object') deferredMaterials.add(mat)
+    }
   }
 }
 
@@ -106,7 +111,12 @@ export class CoveredPipelines {
         const previous = seen.get(object)
         if (previous?.pipeline === object.pipeline && previous.geometry === object.geometry) return
         submit.call(this, object, ...args)
-        seen.set(object, { pipeline: object.pipeline, geometry: object.geometry })
+        if (previous) {
+          previous.pipeline = object.pipeline
+          previous.geometry = object.geometry
+        } else {
+          seen.set(object, { pipeline: object.pipeline, geometry: object.geometry })
+        }
       }
     }
     try { draw() }
