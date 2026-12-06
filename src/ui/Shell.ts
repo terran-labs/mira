@@ -3525,6 +3525,8 @@ export class Shell implements System {
   /** The controls card, found once (no DOM queries in the frame loop). */
   private tipsCard?: HTMLElement
   private tipsFade?: ReturnType<typeof setTimeout>
+  private readonly emptyTips: TipLine[] = []
+  private portraitQuery?: MediaQueryList | null
   /**
    * Every frame: draw the tips the lessons give, in the controls card's place, unless the full
    * sheet (H) or a stuck hint holds it. On touch the lines name the on-screen buttons.
@@ -3537,22 +3539,25 @@ export class Shell implements System {
     // measures in the layout's own pass and costs no frame time.
     if (disableContextTips.value || !controlTips.value) {
       if (touch) this.watchBands()
-      if (card.classList.contains('is-tips') && !card.hidden) this.hideHelp()
+      if (!card.hidden && card.classList.contains('is-tips')) this.hideHelp()
       return
     }
     this.watchBands()
     // An upright phone in a match: the match HUD (game state) takes the band the tips use, so the
     // tips wait, unseen and with their lessons and cap paused, and come back when it goes
     // (phone-layout.mjs, King of the Hill: they overlapped it).
-    if (touch && this.element.classList.contains('has-match') && matchMedia('(orientation: portrait)').matches) {
-      if (card.classList.contains('is-tips') && !card.hidden) { card.hidden = true; card.classList.remove('is-fading'); this.tipsShown = '' }
-      return
+    if (touch && this.element.classList.contains('has-match')) {
+      if (this.portraitQuery === undefined) this.portraitQuery = typeof matchMedia === 'function' ? matchMedia('(orientation: portrait)') : null
+      if (this.portraitQuery?.matches) {
+        if (!card.hidden && card.classList.contains('is-tips')) { card.hidden = true; card.classList.remove('is-fading'); this.tipsShown = '' }
+        return
+      }
     }
     const busy = !card.hidden && !card.classList.contains('is-tips')
     const on = controlTips.value && this.started && this.playing && !this.menuVisible && !busy
     if (touch && !this.touchLeftHandedParam) this.touchLeftHandedParam = params.get('touch.leftHanded')
     const leftHanded = touch && Boolean(this.touchLeftHandedParam?.value)
-    let lines: TipLine[] = []
+    let lines: TipLine[] = this.emptyTips
     if (on) {
       if (!this.laserAllowedParam) this.laserAllowedParam = params.get('laser.allowed')
       const a = this.tipArgsScratch
@@ -3564,9 +3569,12 @@ export class Shell implements System {
     if (busy) return
     // Something moved the bands without resizing them: read them once, and only while tips show.
     if (this.bandsDirty && lines.length) { this.bandsDirty = false; this.measureBands() }
-    const key = lines.length === 0
-      ? (leftHanded ? 'L ' : '')
-      : `${leftHanded ? 'L ' : ''}${lines.map(l => `${l.id}${l.learned ? '+' : ''}`).join(' ')}`
+    let key = leftHanded ? 'L ' : ''
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i]
+      if (i > 0) key += ' '
+      key += l.learned ? `${l.id}+` : l.id
+    }
     if (key === this.tipsShown) return
     this.tipsShown = key
     if (!lines.length) {
