@@ -182,6 +182,9 @@ function fillChunk(
   const N = nor.array as Float32Array
   const V = vol.array as Float32Array
   const RD = road.array as Float32Array
+  const volcanicData = data.volcanic
+  const roadDistData = data.roadDist
+  const inv2c = 0.5 / c
   const roadEdge = ROAD_FLAT_HALF + ROAD_SHOULDER
   let hasRoad = false
   const copy = (to: number, from: number, dy: number) => {
@@ -197,12 +200,14 @@ function fillChunk(
   let k = 0
   for (let z = 0; z <= cells; z++) {
     const iz = z0 + z
+    const pz = -half + iz * c
+    const rowBase = iz * n
     for (let x = 0; x <= cells; x++, k++) {
       const ix = x0 + x
-      const i = iz * n + ix
+      const i = rowBase + ix
       P[k * 3] = -half + ix * c
       P[k * 3 + 1] = h[i]
-      P[k * 3 + 2] = -half + iz * c
+      P[k * 3 + 2] = pz
       // Smooth vertex normals from central differences; the shading looks better than the
       // faceted physics normals and differs from them by a few degrees at most. Neighbours
       // wrap across the seam (sample n - 1 is sample 0), so both sides shade alike.
@@ -210,14 +215,14 @@ function fillChunk(
       const r = h[ix < n - 1 ? i + 1 : i - (n - 2)]
       const d = h[iz > 0 ? i - n : i + (n - 2) * n]
       const u = h[iz < n - 1 ? i + n : i - (n - 2) * n]
-      const dx = (r - l) / (2 * c)
-      const dz = (u - d) / (2 * c)
+      const dx = (r - l) * inv2c
+      const dz = (u - d) * inv2c
       const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
       N[k * 3] = -dx * inv
       N[k * 3 + 1] = inv
       N[k * 3 + 2] = -dz * inv
-      V[k] = data.volcanic[i]
-      const rd = data.roadDist[i]
+      V[k] = volcanicData[i]
+      const rd = roadDistData[i]
       RD[k] = rd
       if (rd < roadEdge) hasRoad = true
     }
@@ -233,7 +238,6 @@ function fillChunk(
 
   // Steep-only adaptive diagonal split on non-drivable cliff cells (stride 1).
   const idxArr = level0Index.array as Uint32Array
-  const inv2c = 0.5 / c
   let pIdx = 0
   let cellIdx = 0
   for (let z = 0; z < cells; z++) {
@@ -305,6 +309,8 @@ interface Chunk {
   levels: THREE.Mesh[]
   /** The geometry whose attributes all levels share. */
   base: THREE.BufferGeometry
+  /** Direct reference to `base`'s position Float32Array for zero-lookup height queries. */
+  posArr: Float32Array
   /** Per-chunk level-0 index buffer carrying steep-only adaptive cliff diagonals. */
   level0Index: THREE.BufferAttribute
   /** Compact cell bitmask (`1` = main diagonal `a-e`, `0` = Rapier anti-diagonal `b-c`). */
@@ -364,7 +370,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const v = cells + 1
       const verts = v * v + 4 * v
       const base = new THREE.BufferGeometry()
-      base.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts * 3), 3))
+      const posArr = new Float32Array(verts * 3)
+      base.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
       base.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(verts * 3), 3))
       base.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(verts), 1))
       base.setAttribute('road', new THREE.BufferAttribute(new Float32Array(verts), 1))
@@ -380,6 +387,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         cells,
         levels: [],
         base,
+        posArr,
         level0Index,
         flipped,
         err1: metrics.err1,
@@ -479,7 +487,9 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     if (ox === ch.ox && oz === ch.oz) return
     ch.ox = ox
     ch.oz = oz
-    for (const m of ch.levels) {
+    const levels = ch.levels
+    for (let k = 0; k < levels.length; k++) {
+      const m = levels[k]
       m.position.set(ox, 0, oz)
       m.updateMatrix()
     }
@@ -493,8 +503,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   return {
     group,
     heightAt(x, z) {
-      const gx = (wrapCoord(x, size) + halfSize) * invCell
-      const gz = (wrapCoord(z, size) + halfSize) * invCell
+      const wx = x >= -halfSize && x < halfSize ? x : wrapCoord(x, size)
+      const wz = z >= -halfSize && z < halfSize ? z : wrapCoord(z, size)
+      const gx = (wx + halfSize) * invCell
+      const gz = (wz + halfSize) * invCell
       const cx = Math.min(perSide - 1, Math.floor(gx * invCells))
       const cz = Math.min(perSide - 1, Math.floor(gz * invCells))
       const ch = chunks[cz * perSide + cx]
@@ -523,7 +535,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
             + posArr[idxArr[first + 3] * 3 + 1] * (1 - v)
         }
       }
-      const posArr = ch.base.getAttribute('position').array as Float32Array
+      const posArr = ch.posArr
       const row = cells + 1, i = iz * row + ix
       const h00 = posArr[i * 3 + 1], h10 = posArr[(i + stride) * 3 + 1]
       const h01 = posArr[(i + stride * row) * 3 + 1], h11 = posArr[(i + stride * (row + 1)) * 3 + 1]
