@@ -57,6 +57,7 @@ export class PesterCloud {
   private readonly hazeMotion: THREE.InstancedBufferAttribute
   private readonly role: THREE.InstancedBufferAttribute
   private readonly used = new Array<boolean>(CLOUD_ORBS).fill(false)
+  private activeCount = 0
   private readonly detachHalves: (() => void)[]
   private level = -1
   private hue = NaN
@@ -201,13 +202,13 @@ export class PesterCloud {
   /** A place for one more Pester, or -1 when all are taken: that one flies unseen. */
   take(): number {
     const slot = this.used.indexOf(false)
-    if (slot >= 0) this.used[slot] = true
+    if (slot >= 0) { this.used[slot] = true; this.activeCount++ }
     return slot
   }
 
   free(slot: number): void {
     if (slot < 0) return
-    this.used[slot] = false
+    if (this.used[slot]) { this.used[slot] = false; this.activeCount-- }
     this.centre[slot * 4 + 3] = 0
   }
 
@@ -229,7 +230,15 @@ export class PesterCloud {
 
   /** Once per frame, after every `set`: upload what changed. */
   update(time: number): void {
-    const orbs = this.used.lastIndexOf(true) + 1
+    if (this.activeCount === 0 && this.warming === 0) {
+      if (this.light.visible) {
+        this.light.visible = this.haze.visible = false
+        this.light.geometry.instanceCount = 0
+        this.haze.geometry.instanceCount = 0
+      }
+      return
+    }
+    const orbs = this.activeCount > 0 ? this.used.lastIndexOf(true) + 1 : 0
     const drawn = orbs > 0 ? orbs : this.warming > 0 ? 1 : 0
     if (this.warming > 0) this.warming--
     this.light.visible = this.haze.visible = drawn > 0

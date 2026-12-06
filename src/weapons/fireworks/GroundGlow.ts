@@ -36,6 +36,8 @@ export class GroundGlow {
   private slots: Slot[] = []
   private cursor = 0
   private clock = 0
+  private maxEnd = -Infinity
+  private anyVisible = false
   private level = -1
 
   constructor(private readonly game: Game) {}
@@ -100,45 +102,60 @@ export class GroundGlow {
     if (!slot) return
     this.cursor = (this.cursor + 1) % this.slots.length
     const position = slot.mesh.geometry.getAttribute('position') as T.BufferAttribute
+    const arr = position.array as Float32Array
     const n = slot.mesh.geometry.parameters.widthSegments + 1
     const step = 2 / (n - 1)
-    let idx = 0
+    let off = 0
     for (let row = 0; row < n; row++) {
       const wz = z + (row * step - 1) * radius
-      for (let col = 0; col < n; col++, idx++) {
+      for (let col = 0; col < n; col++, off += 3) {
         // The grid's own corners are -1..1; place each point on the terrain under it.
         const wx = x + (col * step - 1) * radius
         const h = heightAt ? heightAt(wx, wz) : ground
-        position.setXYZ(idx, wx, (Number.isFinite(h) ? h : ground) + LIFT, wz)
+        arr[off] = wx
+        arr[off + 1] = (Number.isFinite(h) ? h : ground) + LIFT
+        arr[off + 2] = wz
       }
     }
     position.needsUpdate = true
     slot.tint.value.copy(color)
     slot.start = this.clock + delay; slot.seconds = seconds
+    const end = slot.start + seconds
+    if (end > this.maxEnd) this.maxEnd = end
     slot.fade.value = 0; slot.mesh.visible = false
   }
 
   update(dt: number): void {
     this.clock += Math.min(0.1, dt)
+    if (this.clock > this.maxEnd && !this.anyVisible) return
+    let visible = false
     for (const s of this.slots) {
       const t = (this.clock - s.start) / s.seconds
       const on = t >= 0 && t < 1
       s.mesh.visible = on
       s.fade.value = on ? (1 - t) ** 1.6 : 0
+      if (on) visible = true
     }
+    this.anyVisible = visible
   }
 
   /** Move every glow by (dx, dz), for a world seam. */
   shift(dx: number, dz: number): void {
+    if (this.clock >= this.maxEnd) return
     for (const s of this.slots) {
       if (this.clock >= s.start + s.seconds) continue
       const p = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
-      for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + dx, p.getY(i), p.getZ(i) + dz)
+      const arr = p.array as Float32Array
+      for (let i = 0; i < arr.length; i += 3) { arr[i] += dx; arr[i + 2] += dz }
       p.needsUpdate = true
     }
   }
 
-  reset(): void { for (const s of this.slots) { s.start = -Infinity; s.fade.value = 0; s.mesh.visible = false } }
+  reset(): void {
+    this.maxEnd = -Infinity
+    this.anyVisible = false
+    for (const s of this.slots) { s.start = -Infinity; s.fade.value = 0; s.mesh.visible = false }
+  }
 
   /** Every slot's meshes, hidden until a burst: drawn under the world entry's cover (Game.precompile). */
   *precompileMeshes(): Iterable<T.Mesh> { for (const s of this.slots) { yield s.mesh; yield s.beyond } }

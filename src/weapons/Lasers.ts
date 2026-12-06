@@ -371,8 +371,9 @@ export class Lasers implements System {
       for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
     }
     // The sky raises the exposure at night, which would bleach these unlit HDR colours toward
-    // white. Scale each from its own constant every frame; never from the current colour,
-    // which would compound.
+    // white. Scale each from its own constant when a shot or glow is active; never from the
+    // current colour, which would compound.
+    if (this.shots.length === 0 && this.glows.length === 0) return
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     if (dim !== this.lastDim) {
       this.lastDim = dim

@@ -119,6 +119,9 @@ export class Fireworks {
   /** The graphics level star counts follow: on a phone, Low's at most, so six bursts stay cheap there. */
   private get starLevel(): number { return this.narrow ? Math.min(1, this.level) : this.level }
   private clock = 0
+  private anyEnd = -Infinity
+  private dayStarsEnd = -Infinity
+  private smokeEnd = -Infinity
   private rand = 0
   private readonly ends: number[] = []
   private readonly spec: SparkSpec = { life: 2, width: 0.1, drag: 1.2, gravity: 0.35, streak: 0.06, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
@@ -158,6 +161,7 @@ export class Fireworks {
       this.dayStars.resetCapacity(MAX_BURSTS * PER_BURST[this.starLevel])
       this.flash.resetCapacity(MAX_BURSTS * 2)
       this.smoke.resetCapacity(MAX_BURSTS * SMOKE[this.smokeLevel], this.level === 0 ? 1 : 2)
+      this.anyEnd = this.dayStarsEnd = this.smokeEnd = -Infinity
       this.glow.build(this.level)
       return
     }
@@ -185,6 +189,7 @@ export class Fireworks {
   }
 
   burst(spec: BurstSpec): void {
+    this.dayStars.clock.value = this.stars.clock.value = this.flash.clock.value = this.smoke.clock.value = this.clock
     this.rand = spec.seed >>> 0
     // A crowded sky (fx.fireworks.crowd bursts already alive, two by default): Low's counts for
     // this one, as on a phone. Bots launch these too, and six full bursts in view cost too much.
@@ -213,6 +218,9 @@ export class Fireworks {
       // Its daytime twin: the same path, in the colour brought down to a plain, saturated paint.
       const top = Math.max(color.r, color.g, color.b, 1e-3)
       this.dayStars.emit(at, v, s, this.dayColor.setRGB(color.r / top * 0.8, color.g / top * 0.8, color.b / top * 0.8), delay)
+      const starEnd = this.clock + delay + s.life
+      if (starEnd > this.dayStarsEnd) this.dayStarsEnd = starEnd
+      if (starEnd > this.anyEnd) this.anyEnd = starEnd
       if (!trailing) return
       // At night every GLITTER_EVERY-th star sheds glitter that hangs where it passed.
       if (night > 0.3 && used % GLITTER_EVERY[level] === 0) {
@@ -220,6 +228,8 @@ export class Fireworks {
           if (glitter >= glitterCap || t > s.life * 0.7) break
           glitterSpec.life = 1.2 + this.next() * 0.6
           this.stars.emit(travel(at, v, s.drag, s.gravity, t, this.g), this.v2.set(0, -1.5, 0), narrow(glitterSpec, this.nearGlitter), this.c2.copy(color).multiplyScalar(0.6 * near), delay + t); glitter++
+          const glitterEnd = this.clock + delay + t + glitterSpec.life
+          if (glitterEnd > this.anyEnd) this.anyEnd = glitterEnd
         }
       }
       if (used % SMOKE_EVERY[sl] !== 0) return
@@ -246,6 +256,9 @@ export class Fireworks {
     const puff = (at: T.Vector3, life: number, size: number, grow: number, delay: number) => {
       if (puffs >= smokeCap) return
       this.smoke.emit(at, this.v2.set((this.next() - 0.5) * 0.6, -0.4, (this.next() - 0.5) * 0.6), life, size * puffScale, grow * puffScale, grey, delay); puffs++
+      const puffEnd = this.clock + delay + life
+      if (puffEnd > this.smokeEnd) this.smokeEnd = puffEnd
+      if (puffEnd > this.anyEnd) this.anyEnd = puffEnd
     }
 
     const s = this.spec
@@ -333,6 +346,8 @@ export class Fireworks {
     // than the view.
     this.flash.emit(top, this.v2.set(0, 0, 0), 0.35, radius * 0.45 * near, radius * 0.6 * near, this.c.setRGB(8, 7.5, 6.8).multiplyScalar(near), delay)
     this.flash.emit(top, this.v2.set(0, 0, 0), 0.6, radius * 0.6 * near, radius * 0.9 * near, this.c.copy(a).multiplyScalar(0.5 * near), delay)
+    const flashEnd = this.clock + delay + 0.6
+    if (flashEnd > this.anyEnd) this.anyEnd = flashEnd
     // Smoke: a soft cloud where it burst, and trails where some of the stars went.
     const cloud = level === 0 ? 8 : 14
     for (let i = 0; i < cloud; i++) puff(this.p.copy(top).add(sphere(i, cloud).multiplyScalar(radius * (0.15 + this.next() * 0.25))), 6 + this.next() * 2, radius * 0.35, radius * 0.05, delay + 0.05)
@@ -359,6 +374,13 @@ export class Fireworks {
   update(dt: number): void {
     if (this.level !== Math.max(0, Math.min(2, Number(graphicsLevel.value)))) this.rebuild()
     this.clock += Math.min(0.1, dt)
+    this.glow.update(dt)
+    if (this.clock > this.anyEnd) {
+      // Sleep idle daytime batches instead of re-enabling them every frame when no burst is alive.
+      if (this.dayStars.mesh.visible) this.dayStars.mesh.visible = false
+      if (this.smoke.mesh.visible) this.smoke.mesh.visible = false
+      return
+    }
     // Stars written this frame go up together (SparkBatch.flush).
     this.stars.flush(); this.dayStars.flush()
     // By day the stars draw about 2.5 times as wide and fully opaque: the share of sky a burst
@@ -374,11 +396,10 @@ export class Fireworks {
     const look = thunderPlasmaLook.value ? 1 : 0
     this.stars.look.value = this.dayStars.look.value = look
     this.stars.minWidth.value = fireworkWidth.value * (1 + 0.5 * (1 - day)) * (look ? Math.max(1, fireworkHalo.value * (this.narrow ? 0.75 : 1)) : 1)
-    this.dayStars.opacity.value = 1.8 * day; this.dayStars.mesh.visible = day > 0.02
+    this.dayStars.opacity.value = 1.8 * day; this.dayStars.mesh.visible = day > 0.02 && this.clock <= this.dayStarsEnd
     this.dayStars.clock.value = this.stars.clock.value = this.flash.clock.value = this.smoke.clock.value = this.clock
     // Smoke shows by day and fades out at night, when the stars carry the burst alone.
-    this.smoke.opacity.value = SMOKE_ALPHA * fireworkSmoke.value * day; this.smoke.mesh.visible = day > 0.02
-    this.glow.update(dt)
+    this.smoke.opacity.value = SMOKE_ALPHA * fireworkSmoke.value * day; this.smoke.mesh.visible = day > 0.02 && this.clock <= this.smokeEnd
   }
 
   shift(dx: number, dz: number): void { this.stars.shift(dx, dz); this.dayStars.shift(dx, dz); this.flash.shift(dx, dz); this.smoke.shift(dx, dz); this.glow.shift(dx, dz) }

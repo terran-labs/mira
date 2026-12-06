@@ -24,7 +24,6 @@ export const thunderMoteTurns = defineParam({ id: 'thunder.chargeTurns', label: 
 export class ChargeMotes {
   private readonly geometry = new THREE.SphereGeometry(0.08, 6, 4)
   readonly mesh: THREE.InstancedMesh
-  private readonly transform = new THREE.Object3D()
   private readonly unwarm: () => void
   private warming = 0
   /** Turns the spiral has made: advanced by the charge, so it winds up as the charge builds. */
@@ -72,22 +71,31 @@ export class ChargeMotes {
     this.turn = (this.turn + dt * thunderMoteTurns.value * (0.35 + 0.65 * c)) % 1
     const clear = Math.tan(Math.max(5, Math.min(40, thunderMoteClear.value)) * Math.PI / 180)
     const size = thunderMoteSize.value / 100 / 0.08
+    const arr = this.mesh.instanceMatrix.array as Float32Array
+    const invCount = 1 / Math.max(1, count)
+    const timeOff = time * 0.22 + this.seed * 0.013
+    const aheadScale = 1 - 0.2 * c
+    const sizeScale = size * (0.7 + 0.5 * c)
     for (let i = 0; i < this.mesh.count; i++) {
       // Evenly spaced along the spiral, all drifting in toward the muzzle and starting again.
-      const along = (i / Math.max(1, count) + time * 0.22 + this.seed * 0.013) % 1
+      const along = (i * invCount + timeOff) % 1
       // 3 m ahead at the mouth, 1.1 m at the near end; the charge draws the whole spiral in a little.
-      const ahead = (3 - 1.9 * along) * (1 - 0.2 * c)
+      const ahead = (3 - 1.9 * along) * aheadScale
       // Just outside the clear angle at the near end, a few degrees wider at the mouth.
       const radius = ahead * (clear + 0.1 * (1 - along))
       // One turn of the spiral from mouth to muzzle, so the flecks stand evenly round the view.
       const angle = (this.turn + along) * Math.PI * 2
-      this.transform.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius, -ahead)
       // In at the mouth and out at the near end without a pop; a touch larger as the charge fills.
       const fade = Math.min(1, along * 5, (1 - along) * 5)
-      this.transform.scale.setScalar(active && i < count ? size * fade * (0.7 + 0.5 * c) : 0)
-      this.transform.updateMatrix()
-      this.mesh.setMatrixAt(i, this.transform.matrix)
+      const sc = active && i < count ? sizeScale * fade : 0
+      const o = i * 16
+      arr[o] = sc; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0
+      arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0
+      arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = sc; arr[o + 11] = 0
+      arr[o + 12] = Math.cos(angle) * radius; arr[o + 13] = Math.sin(angle) * radius; arr[o + 14] = -ahead; arr[o + 15] = 1
     }
+    this.mesh.instanceMatrix.clearUpdateRanges()
+    this.mesh.instanceMatrix.addUpdateRange(0, this.mesh.count * 16)
     this.mesh.instanceMatrix.needsUpdate = true
     this.mesh.visible = (active && count > 0) || this.warming > 0
     if (this.warming > 0) this.warming--

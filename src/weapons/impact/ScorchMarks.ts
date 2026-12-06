@@ -30,7 +30,6 @@ export class ScorchMarks {
   private maxExpiry = -Infinity
   private readonly place = new T.Object3D()
   private readonly turn = new T.Quaternion()
-  private readonly shiftMat = new T.Matrix4()
   private readonly detachHalf: () => void
 
   constructor() {
@@ -105,8 +104,9 @@ export class ScorchMarks {
     this.beyond = new T.InstancedMesh(g, makeMaterial('far'), SCORCH_CAPACITY)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
     this.mesh.onBeforeRender = () => {
-      if (this.used > 0 && this.clock.value > this.maxExpiry) {
+      if (this.used === 0 || this.clock.value > this.maxExpiry) {
         this.mesh.count = 0; this.beyond.count = 0
+        this.mesh.visible = false
       }
     }
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
@@ -122,6 +122,7 @@ export class ScorchMarks {
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
     const liveCount = Math.min(this.used, cap)
     this.mesh.count = liveCount; this.beyond.count = liveCount
+    if (!this.mesh.visible) this.mesh.visible = true
     this.place.position.copy(at).addScaledVector(normal, 0.04)
     this.place.quaternion.setFromUnitVectors(UP, normal).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
     this.place.scale.setScalar(size); this.place.updateMatrix()
@@ -132,12 +133,11 @@ export class ScorchMarks {
 
   /** Carry the marks across a world seam. */
   shift(dx: number, dz: number): void {
-    if (this.used === 0) return
-    const m = this.shiftMat
+    if (this.used === 0 || this.clock.value > this.maxExpiry) return
+    const arr = this.mesh.instanceMatrix.array as Float32Array
     for (let i = 0; i < this.used; i++) {
-      this.mesh.getMatrixAt(i, m)
-      m.elements[12] += dx; m.elements[14] += dz
-      this.mesh.setMatrixAt(i, m)
+      const o = i * 16
+      arr[o + 12] += dx; arr[o + 14] += dz
     }
     this.mesh.instanceMatrix.clearUpdateRanges()
     this.mesh.instanceMatrix.addUpdateRange(0, this.used * 16)
