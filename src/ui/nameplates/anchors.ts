@@ -39,7 +39,7 @@ const BODY_BOX: Record<VehicleKind, readonly [number, number, number, number, nu
   jet: makeBox(BODY.jet),
 }
 
-function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): object is Object3D {
+function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): boolean {
   const obj = object as Partial<Object3D>
   if (!obj.position || !obj.quaternion) return false
   const parent = obj.parent
@@ -53,7 +53,7 @@ function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): object is
 
 /** Rendered coordinates already encode the visible wrap tile. The camera must not rewrap them. */
 export function renderedPosition(object: Pick<Object3D, 'getWorldPosition'>, out: Vector3): Vector3 {
-  if (isTopLevelObject(object)) return out.copy(object.position)
+  if (isTopLevelObject(object)) return out.copy((object as Object3D).position)
   return object.getWorldPosition(out)
 }
 /**
