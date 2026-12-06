@@ -44,7 +44,7 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  step, time, uniform, vec2, vec3, vec4,
+  time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
@@ -318,9 +318,6 @@ export class Grottos implements System {
     const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
     // The paint by zone: the stalk warming toward the gills as it climbs; the underside from
     // the gills out to the rim; the rim; the dome, a little of the rim again at its crown.
-    const stalkPaint = mix(stemC, gillC, zone.mul(1 / 0.65).clamp(0, 1).mul(0.3))
-    const underPaint = mix(mix(gillC, mix(gillC, rimC, 0.5), zone.sub(1).clamp(0, 1)), rimC, zone.sub(2).clamp(0, 1))
-    const domePaint = mix(mix(underPaint, capC, zone.sub(3).mul(1 / 0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).mul(1 / 1.2).clamp(0, 1))
     // The marking of the species on its dome, each of the four as strong as the species says
     // and none of them a noise of its own: warts are the grain where it peaks; rings follow
     // the distance from the crown across the cap's own plane; ribs the way round it, fading
@@ -354,7 +351,17 @@ export class Grottos implements System {
       return out
     })().toVar()
     const marked = domeDetail.x
-    const paint = mix(mix(stalkPaint, domePaint, step(0.9, zone)), markC, marked)
+    // Branch stalk vs cap/underside paint by zone < 0.9 so stalks skip the 4-stage cap mix chain.
+    const paint = Fn(() => {
+      const base = vec3(0, 0, 0).toVar()
+      If(zone.lessThan(0.9), () => {
+        base.assign(mix(stemC, gillC, zone.mul(1 / 0.65).clamp(0, 1).mul(0.3)))
+      }).Else(() => {
+        const underPaint = mix(mix(gillC, mix(gillC, rimC, 0.5), zone.sub(1).clamp(0, 1)), rimC, zone.sub(2).clamp(0, 1))
+        base.assign(mix(mix(underPaint, capC, zone.sub(3).mul(1 / 0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).mul(1 / 1.2).clamp(0, 1)))
+      })
+      return mix(base, markC, marked)
+    })()
     // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
     // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
     // shade lighter, where a thin cap lets the sky through.

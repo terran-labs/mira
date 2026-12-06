@@ -29,16 +29,18 @@ const sharedNight = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => {
  return lastNightValue
 })
 
-const nightFillFn = Fn(([paint, night]: [Node<'vec3'>, Node<'float'>]) => {
- const out=vec3(0).toVar()
- // Uniform guard skips normalView/viewDir dot and rim shading across every vehicle pixel in daylight.
- If(night.greaterThan(.001),()=>{
-  const edge=float(1).sub(dot(normalView,positionViewDirection).abs()).toVar()
-  const rim=edge.mul(edge)
-  out.assign(paint.mul(.025).add(vec3(.009,.012,.018).mul(rim)).mul(night))
- })
- return out
-})
+function nightFill(paint: Node<'vec3'>): Node<'vec3'> {
+ return Fn(() => {
+  const out=vec3(0).toVar()
+  // Uniform guard skips paint re-evaluation, normalView/viewDir dot, and rim shading in daylight.
+  If(sharedNight.greaterThan(.001),()=>{
+   const edge=float(1).sub(dot(normalView,positionViewDirection).abs()).toVar()
+   const rim=edge.mul(edge)
+   out.assign(paint.mul(.025).add(vec3(.009,.012,.018).mul(rim)).mul(sharedNight))
+  })
+  return out
+ })()
+}
 
 /** Small art-directed fill keeps paint and tyre edges legible against the night ground. */
 export function addNightReadability(root:T.Object3D):void {
@@ -54,7 +56,7 @@ export function addNightReadability(root:T.Object3D):void {
     const paint=material.colorNode??uniform(material.color)
     const original=material.emissiveNode??uniform(material.emissive).mul(material.emissiveIntensity)
     // New demo visibility aid, not a recovered Unity shader. No extra light or draw.
-    material.emissiveNode=(original as Node<'vec3'>).mul(hotExposureNode()).add(nightFillFn(paint as Node<'vec3'>,sharedNight))
+    material.emissiveNode=(original as Node<'vec3'>).mul(hotExposureNode()).add(nightFill(paint as Node<'vec3'>))
    }else{
     const original=material.emissive.clone(),before=material.onBeforeRender
     material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
