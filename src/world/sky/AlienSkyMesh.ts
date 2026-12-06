@@ -537,7 +537,7 @@ export class AlienSkyMesh extends Mesh {
         const impact = centerDistance.mul(length(direction.xz))
         const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
         const hit = direction.y.negate().mul(centerDistance).sub(chord)
-        const normal = normalize(direction.mul(hit).add(vec3(0, centerDistance, 0))) as N
+        const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius) as N
         // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
         const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
         const tile = this.orbitTile as N
@@ -616,12 +616,12 @@ export class AlienSkyMesh extends Mesh {
           // Uniform guard skips unused moon slots (dot, length, dFdx/dFdy, smoothstep) on every sky pixel.
           If(disk.w.greaterThan(0), () => {
             const along = dot(direction, disk.xyz)
-            const tangent = direction.sub(disk.xyz.mul(along))
-            const distance = length(tangent)
+            const tanSq = max(0.0, float(1.0).sub(along.mul(along)))
+            const distance = sqrt(tanSq)
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
-              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
+              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
               const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
               const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))

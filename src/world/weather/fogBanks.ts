@@ -34,6 +34,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const weights = uniform(new THREE.Vector2(0, 0)) as N
   const invSize = uniform(1 / 2048) as N
   const height = uniform(25) as N
+  const invHeight = uniform(1 / 25) as N
   const detail = uniform(2) as N
   const atCamera = uniform(new THREE.Vector3(0, 0, 0)) as N
   const glow = uniform(1) as N
@@ -59,7 +60,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
 
   const banks: FogBanks = {
-    input: { map: mapNode, weights, invSize, height, detail, atCamera, glow },
+    input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow },
     get map() { return map },
     update(hour, camera, sunY = 1) {
       // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
@@ -71,7 +72,9 @@ export function createFogBanks(terrain: Terrain): FogBanks {
       const wCoast = strength * fogCoast.value * w.coast
       const wValley = strength * fogValley.value * w.valley
       ;(weights.value as THREE.Vector2).set(wCoast, wValley)
-      height.value = fogBankHeight.value
+      const hVal = fogBankHeight.value
+      height.value = hVal
+      invHeight.value = 1 / Math.max(hVal, 1e-4)
       detail.value = map ? fogBankDetail.value : 0
       if (map && wCoast + wValley > 0.0001) {
         sampleFogMap(map, camera.x, camera.z, sample)
