@@ -122,8 +122,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
-  // Share of Plasma Thunder's charge funnel drawn (src/weapons/chargeField.ts): streamers, embers
-  // and arcs thin out on weak levels; a uniform, so a level change builds nothing.
+  // Share of Plasma Thunder's charge funnel drawn (src/weapons/chargeField.ts): fewer motes orbit
+  // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
