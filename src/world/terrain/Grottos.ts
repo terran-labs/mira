@@ -374,18 +374,25 @@ export class Grottos implements System {
     // a little wavy, each forking in two toward the edge. The rim and the dome's freckles
     // carry a trace. All of it breathes slowly, every mushroom on its own clock, and none of
     // it is lit by day.
-    const out = zone.sub(1).clamp(0, 1)
-    const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
-    const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    // Pack per-species ember colour * nightScale and per-instance breath clock into one vec4 varying.
-    const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
+    // Pack per-species ember colour * nightScale and per-instance breath clock into one vec4 varying,
+    // guarded by nightScaleV > 0.001 so daytime mushroom vertices skip sin(), fract(), and colour mix.
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
     const nightScaleV = nightVisNode.mul(grottoGlowU)
-    const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-    const vGrottoEmber = vec4(emberColV.mul(nightScaleV), grottoBreathV).toVarying('vGrottoEmber')
+    const vGrottoEmber = Fn(() => {
+      const res = vec4(0, 0, 0, 0).toVar()
+      If(nightScaleV.greaterThan(0.001), () => {
+        const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
+        const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+        res.assign(vec4(emberColV.mul(nightScaleV), grottoBreathV))
+      })
+      return res
+    })().toVarying('vGrottoEmber')
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
+        const out = zone.sub(1).clamp(0, 1)
+        const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
+        const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
         const gillLight = float(0).toVar()
         const u = underside.toVar()
         If(u.greaterThan(0.001), () => {

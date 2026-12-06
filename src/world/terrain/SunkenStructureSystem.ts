@@ -244,13 +244,20 @@ export class SunkenStructures implements System {
     mat.metalnessNode = vSurf.z.mul(float(1).sub(growth))
     // Made light, not living light: segmented inlays that change in steps (`conduitGlow`), in the
     // structure's own metres so the segments stay put on it. A vehicle within 16 m wakes them.
-    mat.emissiveNode = conduitGlow({
+    const conduit = conduitGlow({
       color: base,
       mask: surf.x,
       pos: positionGeometry,
       site: modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract(),
       near: wakeFlare(positionWorld, 16).toVarying('vSunkenNear'),
-    }).mul(6.8).mul(this.glowScale)
+    })
+    mat.emissiveNode = Fn(() => {
+      const out = vec3(0, 0, 0).toVar()
+      If(this.glowScale.greaterThan(0.001), () => {
+        out.assign(conduit.mul(6.8).mul(this.glowScale))
+      })
+      return out
+    })()
     applyCurve(mat)
 
     // One shared additive column material for the upright structures.
@@ -261,14 +268,23 @@ export class SunkenStructures implements System {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     })
-    const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
-    const vBottom = smoothstep(float(0), float(0.08), uv().y)
-    const vTop = float(1).sub(smoothstep(float(0.18), float(1), uv().y))
-    const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
     const vBeamScale = attribute('beamAlpha', 'float').mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85))).toVarying('vBeamScale')
     beamMat.colorNode = attribute('color', 'vec3')
-    // Combine uEdge^1.4 * vTop^1.4 into (uEdge * vTop)^1.4 to halve fragment pow() calls.
-    beamMat.opacityNode = uEdge.mul(vTop).pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale)
+    // Guard pow(1.4) and pulse sin() behind non-zero beam scale and ribbon UV mask.
+    beamMat.opacityNode = Fn(() => {
+      const out = float(0).toVar()
+      If(vBeamScale.greaterThan(0.001), () => {
+        const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
+        const vTop = float(1).sub(smoothstep(float(0.18), float(1), uv().y))
+        const uvMask = uEdge.mul(vTop).toVar()
+        If(uvMask.greaterThan(0.001), () => {
+          const vBottom = smoothstep(float(0), float(0.08), uv().y)
+          const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
+          out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
+        })
+      })
+      return out
+    })()
     applyCurve(beamMat)
     this.beamMaterial = beamMat
 
@@ -286,10 +302,11 @@ export class SunkenStructures implements System {
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float')
     const vAuraFade = smoothstep(0.4, 3.2, positionGeometry.y).mul(smoothstep(2.5, 10, positionView.z.negate())).toVarying('vSunkenAuraFade')
+    const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
     const auraOut = Fn(() => {
       const res = vec2(0, 0).toVar()
       const r2 = disc.dot(disc)
-      If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)), () => {
+      If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(vAuraGain.greaterThan(0.001)), () => {
         const r = r2.sqrt()
         const within = float(1).sub(smoothstep(0.35, 1.0, r))
         const m = within.mul(vAuraFade)
@@ -305,7 +322,6 @@ export class SunkenStructures implements System {
       })
       return res
     })()
-    const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), auraOut.x)
     auraMat.opacityNode = auraOut.y.mul(vAuraGain)

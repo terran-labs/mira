@@ -208,39 +208,46 @@ export class Monument implements System {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    // Uniform-branch between column motes and ring-opening motes so each mode skips the other's trig.
+    // Uniform-branch sanctuary pillar/bolt BEFORE column/ring mote trig so active bolts/pillars skip all 5 trig calls.
     const motePos = Fn(() => {
       const out = vec3(0).toVar()
-      If(this.ringMode.greaterThan(0.5), () => {
-        const way = mSeed.x.sub(0.5).sign()
-        const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
-        const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
-        out.assign(
-          this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
-            .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
-        )
-      }).Else(() => {
-        out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
-      })
-      if (sanctuaryOptics) If(this.pillar.add(this.bolt).greaterThan(0), () => {
-        out.assign(vec3(0, h.mul(100).add(1), 0))
-        If(this.bolt.greaterThan(0), () => {
-          out.x.assign(ends.x.add(ends.z).mul(0.5))
-          out.z.assign(ends.y.add(ends.w).mul(0.5))
+      const evalAmbientMote = () => {
+        If(this.ringMode.greaterThan(0.5), () => {
+          const way = mSeed.x.sub(0.5).sign()
+          const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
+          const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
+          out.assign(
+            this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
+              .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
+          )
+        }).Else(() => {
+          out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
         })
-      })
+      }
+      if (sanctuaryOptics) {
+        If(this.pillar.add(this.bolt).greaterThan(0), () => {
+          out.assign(vec3(0, h.mul(100).add(1), 0))
+          If(this.bolt.greaterThan(0), () => {
+            out.x.assign(ends.x.add(ends.z).mul(0.5))
+            out.z.assign(ends.y.add(ends.w).mul(0.5))
+          })
+        }).Else(evalAmbientMote)
+      } else {
+        evalAmbientMote()
+      }
       return out
     })()
     fxMat.positionNode = motePos
-    // Broad and faint in a ring, so the motes run together into one soft light.
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
+    // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect is off.
+    const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0))
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(effectOn)
     fxMat.scaleNode = vec2(sz, sz)
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
       // overlap slightly so the channel stays joined through sharp bends at any view angle.
       fxMat.scaleNode = Fn(() => {
-        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).toVar()
-        If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45))) })
+        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(effectOn).toVar()
+        If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45)).mul(effectOn)) })
         return size
       })()
       fxMat.rotationNode = Fn(() => {
@@ -271,10 +278,19 @@ export class Monument implements System {
         const halo = float(1).sub(smoothstep(0.05, 1, cross)).mul(0.35)
         opacity.assign(core.add(halo).mul(this.bolt))
       }).Else(() => {
-        opacity.assign(disc.mul(moteAlpha.add(this.pillar.mul(0.65))))
+        const alphaW = moteAlpha.add(this.pillar.mul(0.65)).toVar()
+        If(alphaW.greaterThan(0.001), () => {
+          opacity.assign(disc.mul(alphaW))
+        })
       })
       return opacity.mul(this.effect)
-    })() : disc.mul(moteAlpha).mul(this.effect)
+    })() : Fn(() => {
+      const opacity = float(0).toVar()
+      If(moteAlpha.greaterThan(0.001), () => {
+        opacity.assign(disc.mul(moteAlpha).mul(this.effect))
+      })
+      return opacity
+    })()
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vMonMoteCol')
     applyCurve(fxMat)
     this.fxMaterial = fxMat
