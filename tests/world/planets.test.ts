@@ -31,37 +31,35 @@ describe('planet recipes', () => {
     }
   })
 
-  it('every kind of planet generates a drivable island on several seeds', () => {
+  it.each(PLANETS)('$id generates a drivable island on several seeds', (p) => {
     const n = { x: 0, y: 0, z: 0 }
-    for (const p of PLANETS) {
-      for (const seed of [1, 7, 4242]) {
-        applyPlanet(p.id, seed)
-        expect(currentPlanet().id).toBe(p.id)
-        const d = generateTerrain(seed, currentTerrainSettings())
-        const s = new HeightSampler(d)
-        // Flat spawn pads above the sea.
-        for (let i = 0; i < 8; i++) {
-          const sp = spawnPointAt(s, i)
-          expect(s.normalAt(sp.x, sp.z, n).y, `${p.id} ${seed} pad ${i}`).toBeGreaterThan(0.99)
-          expect(sp.y).toBeGreaterThan(5)
-        }
-        // A road from pad 0 to the summit, inside the grade cap.
-        const road = d.roads.find((r) => r.kind === 'volcano')!
-        const end = road.points[road.points.length - 1]
-        expect(Math.abs(end.y - d.layout.summitHeight), `${p.id} ${seed} road end`).toBeLessThan(6)
-        let worst = 0
-        for (let i = 1; i < road.points.length; i++) {
-          const a = road.points[i - 1], b = road.points[i]
-          const ds = Math.hypot(b.x - a.x, b.z - a.z)
-          if (ds > 0.5) worst = Math.max(worst, Math.abs(b.y - a.y) / ds)
-        }
-        expect(worst, `${p.id} ${seed} grade`).toBeLessThan(0.21)
-        // Fire only on the volcanic world; forest only where the recipe asks for it.
-        const dry = (p.values['terrain.dry'] ?? 0) === 1
-        expect(d.vents.length > 0).toBe(p.values['terrain.kind'] === 0 && !dry)
-        expect(d.trees.length > 0).toBe((p.values['terrain.treeCover'] as number) > 0)
-        expect(d.lava.lake === null).toBe(dry)
+    for (const seed of [1, 7, 4242]) {
+      applyPlanet(p.id, seed)
+      expect(currentPlanet().id).toBe(p.id)
+      const d = generateTerrain(seed, currentTerrainSettings())
+      const s = new HeightSampler(d)
+      // Flat spawn pads above the sea.
+      for (let i = 0; i < 8; i++) {
+        const sp = spawnPointAt(s, i)
+        expect(s.normalAt(sp.x, sp.z, n).y, `${p.id} ${seed} pad ${i}`).toBeGreaterThan(0.99)
+        expect(sp.y).toBeGreaterThan(5)
       }
+      // A road from pad 0 to the summit, inside the grade cap.
+      const road = d.roads.find((r) => r.kind === 'volcano')!
+      const end = road.points[road.points.length - 1]
+      expect(Math.abs(end.y - d.layout.summitHeight), `${p.id} ${seed} road end`).toBeLessThan(6)
+      let worst = 0
+      for (let i = 1; i < road.points.length; i++) {
+        const a = road.points[i - 1], b = road.points[i]
+        const ds = Math.hypot(b.x - a.x, b.z - a.z)
+        if (ds > 0.5) worst = Math.max(worst, Math.abs(b.y - a.y) / ds)
+      }
+      expect(worst, `${p.id} ${seed} grade`).toBeLessThan(0.21)
+      // Fire only on the volcanic world; forest only where the recipe asks for it.
+      const dry = (p.values['terrain.dry'] ?? 0) === 1
+      expect(d.vents.length > 0).toBe(p.values['terrain.kind'] === 0 && !dry)
+      expect(d.trees.length > 0).toBe((p.values['terrain.treeCover'] as number) > 0)
+      expect(d.lava.lake === null).toBe(dry)
     }
     applyPlanet('volcanic', 1)
   })
