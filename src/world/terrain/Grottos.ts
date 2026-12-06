@@ -304,8 +304,8 @@ export class Grottos implements System {
     this.group.name = 'grottos'
     const bio = attribute('bio', 'vec4'), zone = bio.x
     // Where on the mushroom, from the zone: stalk, the underside with its gills, the rolled rim, the dome.
-    const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone)
-    const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone))
+    const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone).toVar()
+    const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone)).toVar()
     // The stand's species, read from the mesh being drawn: one material and one pipeline for
     // every species, as a jet's plume reads its thruster (`JetPlume.ts`).
     const of = <T extends THREE.Color | THREE.Vector4>(start: T, read: (look: StandLook) => T): N =>
@@ -380,17 +380,18 @@ export class Grottos implements System {
     const nightScaleV = nightVisNode.mul(grottoGlowU)
     const vGrottoEmber = Fn(() => {
       const res = vec4(0, 0, 0, 0).toVar()
-      If(nightScaleV.greaterThan(0.001), () => {
+      const ns = nightScaleV.toVar()
+      If(ns.greaterThan(0.001), () => {
         const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
         const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-        res.assign(vec4(emberColV.mul(nightScaleV), grottoBreathV))
+        res.assign(vec4(emberColV.mul(ns), grottoBreathV))
       })
       return res
     })().toVarying('vGrottoEmber')
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
-        const out = zone.sub(1).clamp(0, 1)
+        const out = zone.sub(1).clamp(0, 1).toVar()
         const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
         const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
         const gillLight = float(0).toVar()
@@ -398,8 +399,8 @@ export class Grottos implements System {
         If(u.greaterThan(0.001), () => {
           // The waviness is a field over the cap's own plane, a pixel at a time.
           const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
-          const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
-          const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
+          const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
+          const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
           const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
           const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
           const pool = float(1).sub(out).pow(1.7)

@@ -105,7 +105,7 @@ export class MaterializationPad implements System {
       polygonOffsetUnits: -1,
     })
     const pos = positionLocal
-    const r = length(vec2(pos.x, pos.z))
+    const r = length(vec2(pos.x, pos.z)).toVar()
     // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex.
     const grainFade = float(1).sub(smoothstep(40, 80, length(positionView))).toVarying('vPadGrainFade')
     const grain = Fn(() => {
@@ -115,10 +115,10 @@ export class MaterializationPad implements System {
         out.assign(mx_noise_float(pos.mul(1.8)).mul(0.08).mul(fade))
       })
       return out
-    })()
+    })().toVar()
 
     // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip atan outside ring band).
-    const outerRing = float(1).sub(smoothstep(0.06, 0.16, r.sub(5.15).abs()))
+    const outerRing = float(1).sub(smoothstep(0.06, 0.16, r.sub(5.15).abs())).toVar()
     const outerInlay = Fn(() => {
       const out = float(0).toVar()
       If(outerRing.greaterThan(0.001), () => {
@@ -131,13 +131,14 @@ export class MaterializationPad implements System {
     // Inner target ring at r = 1.85 m.
     const innerRing = float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs()))
     // Forward exit chevron pointing toward -Z (volcano road direction).
-    const fwdDist = abs(pos.z.add(4.2).sub(abs(pos.x).mul(0.85)))
+    const absPosX = abs(pos.x).toVar()
+    const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
     const chevronBand = float(1).sub(smoothstep(0.06, 0.16, fwdDist))
-    const chevronSpan = step(pos.z, -2.6).mul(step(abs(pos.x), 1.35))
+    const chevronSpan = step(pos.z, -2.6).mul(step(absPosX, 1.35))
     const chevron = chevronBand.mul(chevronSpan)
 
-    const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron)
-    const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r)))
+    const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
+    const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r))).toVar()
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
@@ -168,9 +169,9 @@ export class MaterializationPad implements System {
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     const mSeed = attribute('moteSeed', 'vec3')
-    const age = fract(this.moteClock.mul(1 / 4.2).add(mSeed.x))
-    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2))
-    const rad = this.moteRadius.add(mSeed.z.mul(0.55))
+    const age = fract(this.moteClock.mul(1 / 4.2).add(mSeed.x)).toVar()
+    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2)).toVar()
+    const rad = this.moteRadius.add(mSeed.z.mul(0.55)).toVar()
     const rise = float(0.25).add(age.mul(5.2))
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -178,14 +179,15 @@ export class MaterializationPad implements System {
       blending: THREE.AdditiveBlending,
     })
     fxMat.positionNode = vec3(moteAngle.cos().mul(rad), rise, moteAngle.sin().mul(rad))
-    const sz = float(0.32).add(mSeed.z.mul(0.28))
+    const sz = float(0.32).add(mSeed.z.mul(0.28)).toVar()
     fxMat.scaleNode = vec2(sz, sz)
     const moteUv = uv().sub(0.5)
     const disc2 = Fn(() => {
       const out = float(0).toVar()
-      const r2 = moteUv.dot(moteUv)
+      const mu = moteUv.toVar()
+      const r2 = mu.dot(mu).toVar()
       If(r2.lessThan(0.25), () => {
-        const d = float(1).sub(smoothstep(0.05, 0.5, r2.sqrt()))
+        const d = float(1).sub(smoothstep(0.05, 0.5, r2.sqrt())).toVar()
         out.assign(d.mul(d))
       })
       return out
