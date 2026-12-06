@@ -245,18 +245,42 @@ PREV="$(awk -F '\t' '$5 == "production" { previous = $2 } END { print previous }
 
 # The release live now, to return to if this one is not accepted, and the stable pointer's
 # target, to restore with it.
-# The release live now is the one mira.cc serves, not necessarily the last row of
-# releases.tsv: a hand rollback (tools/rollback.sh) leaves production on an older release.
-LIVE_ID="$(curl -sf --max-time 15 https://mira.cc/build.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).id||"")}catch{}})' 2>/dev/null || true)"
-PREV_LINE="$(awk -F '\t' -v id="$LIVE_ID" 'id != "" && $7 == id' ../Syn3h-stable/releases.tsv 2>/dev/null | tail -1)"
-if [ -z "$PREV_LINE" ]; then
-  PREV_LINE="$(tail -1 ../Syn3h-stable/releases.tsv 2>/dev/null || true)"
-  [ -n "$DRY" ] || echo "Warning: could not match the live build (${LIVE_ID:-unreadable}) in releases.tsv; a rollback would return to its last row."
+staging_build_id() {
+  curl -fsS --max-time 15 "${1}build.json" | node -e '
+    const {id} = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+    if (typeof id !== "string" || !id.length) process.exit(1)
+    process.stdout.write(id)'
+}
+if [ -n "$BETA$STAGE_ONLY" ]; then
+  STAGING_RESTORE_URL="https://syn3h-staging.af-4e7.workers.dev/" # rename-keep: staging Worker address
+  [ -z "$BETA" ] || STAGING_RESTORE_URL="https://beta.mira.cc/"
+  if [ -z "$RESUME" ]; then
+    if [ -n "$STUB" ]; then
+      STAGING_PREV_VERSION="stub-staging-version"
+      STAGING_LIVE_ID="stub-staging-build"
+    else
+      _deployment="$(with_cf_token node "$WRANGLER" deployments status --config wrangler.staging.toml --name syn3h-staging --json </dev/null)" || fail "could not read the active staging deployment"
+      STAGING_PREV_VERSION="$(printf '%s' "$_deployment" | node -e '
+        const {versions} = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+        if (versions.length !== 1 || versions[0].percentage !== 100 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(versions[0].version_id)) process.exit(1)
+        process.stdout.write(versions[0].version_id)')" || fail "staging needs one identifiable live Worker version for rollback"
+      STAGING_LIVE_ID="$(staging_build_id "$STAGING_RESTORE_URL")" || fail "could not read the current staging build at $STAGING_RESTORE_URL"
+    fi
+  fi
+else
+  # The release live now is the one mira.cc serves, not necessarily the last row of
+  # releases.tsv: a hand rollback (tools/rollback.sh) leaves production on an older release.
+  LIVE_ID="$(curl -sf --max-time 15 https://mira.cc/build.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).id||"")}catch{}})' 2>/dev/null || true)"
+  PREV_LINE="$(awk -F '\t' -v id="$LIVE_ID" 'id != "" && $7 == id' ../Syn3h-stable/releases.tsv 2>/dev/null | tail -1)"
+  if [ -z "$PREV_LINE" ]; then
+    PREV_LINE="$(tail -1 ../Syn3h-stable/releases.tsv 2>/dev/null || true)"
+    [ -n "$DRY" ] || echo "Warning: could not match the live build (${LIVE_ID:-unreadable}) in releases.tsv; a rollback would return to its last row."
+  fi
+  PREV_REL="$(printf '%s' "$PREV_LINE" | cut -f1)"
+  PREV_ID="$(printf '%s' "$PREV_LINE" | cut -f7)"
+  [ -n "$DRY" ] || [ -n "$PREV_REL" ] || fail "no earlier release in ../Syn3h-stable/releases.tsv to roll back to"
 fi
-PREV_REL="$(printf '%s' "$PREV_LINE" | cut -f1)"
-PREV_ID="$(printf '%s' "$PREV_LINE" | cut -f7)"
 PREV_CURRENT="$(readlink ../Syn3h-stable/current 2>/dev/null || true)"
-[ -n "$DRY" ] || [ -n "$PREV_REL" ] || fail "no earlier release in ../Syn3h-stable/releases.tsv to roll back to"
 if [ -n "$PROMOTE" ]; then
   # The beta's frozen build lists every version production had when it was built. If production
   # has moved on since, promoting it would drop a version from ?v=: build a new beta instead.
@@ -349,6 +373,28 @@ settle() {
 # Set from the moment the deploy starts until the release is accepted. Leaving the script
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
+STAGING_DEPLOYED=""
+roll_back_staging() {
+  echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
+  if [ -n "$STUB" ]; then
+    echo "STUB: rollback staging syn3h-staging to $STAGING_PREV_VERSION" >&2
+    return
+  fi
+  with_cf_token node "$WRANGLER" rollback "$STAGING_PREV_VERSION" --config "$DEST/wrangler.staging.toml" --name syn3h-staging --message "Failed staging release $N" --yes </dev/null || {
+    echo "STAGING ROLLBACK FAILED: inspect syn3h-staging immediately." >&2
+    return 1
+  }
+  _passes=0; _start=$(date +%s)
+  while [ "$_passes" -lt 5 ]; do
+    if [ "$(staging_build_id "$STAGING_RESTORE_URL")" = "$STAGING_LIVE_ID" ]; then _passes=$((_passes + 1)); else _passes=0; fi
+    if [ $(( $(date +%s) - _start )) -ge 180 ]; then
+      echo "STAGING ROLLBACK UNVERIFIED: $STAGING_RESTORE_URL did not settle on $STAGING_LIVE_ID." >&2
+      return 1
+    fi
+    [ "$_passes" -ge 5 ] || sleep 6
+  done
+  echo "Staging restored: $STAGING_RESTORE_URL serves $STAGING_LIVE_ID." >&2
+}
 roll_back() {
   trap '' INT TERM
   printf '\nROLLING BACK: release-%s was not accepted; returning production to %s (frozen copy %s)...\n' "$N" "$PREV_REL" "$PREV_ID" >&2
@@ -377,6 +423,15 @@ roll_back() {
 on_exit() {
   status=$?
   trap - EXIT
+  if [ -n "$STAGING_DEPLOYED" ]; then
+    trap '' INT TERM
+    roll_back_staging || true
+    if [ "$(readlink ../Syn3h-stable/current)" = "$ID" ]; then
+      if [ -n "$PREV_CURRENT" ]; then ln -sfn "$PREV_CURRENT" ../Syn3h-stable/current
+      else rm ../Syn3h-stable/current; fi
+    fi
+    [ "$status" -ne 0 ] || status=1
+  fi
   cleanup
   # The staging clone is only needed while staging is checked; its logs stay in /tmp.
   [ -z "${STAGING_DEST:-}" ] || rm -rf "$STAGING_DEST"
@@ -413,7 +468,7 @@ else
   # --- Staging --------------------------------------------------------------------------------
   # The same frozen build on the staging Worker first (wrangler.staging.toml: its own name, its
   # own rooms, no routes), checked on Cloudflare's real network before production is touched.
-  # A failure here stops the release with production unchanged: nothing to roll back.
+  # A failed beta or staging-only release restores the previous staging Worker.
   # Promote skips this: the same bytes were deployed and checked here when they shipped as a beta.
   if [ -z "$PROMOTE" ]; then
   if [ -n "$RESUME" ]; then
@@ -428,12 +483,15 @@ else
     # A beta is deployed unedited: the bytes the owner tests are the bytes that ship, and the
     # Worker tells beta from production by hostname (robots, noindex, the beta mark).
     printf 'User-agent: *\nDisallow: /\n' > "$STAGING_DEST/dist/robots.txt"
-    sed -i '' 's#<title>#<title>[staging] #' "$STAGING_DEST/dist/index.html"
+    sed 's#<title>#<title>[staging] #' "$STAGING_DEST/dist/index.html" > "$STAGING_DEST/dist/index.html.tmp"
+    mv "$STAGING_DEST/dist/index.html.tmp" "$STAGING_DEST/dist/index.html"
   fi
   echo "Deploying to staging${BETA:+ (beta, unedited)}..."
+  [ -z "$BETA$STAGE_ONLY" ] || STAGING_DEPLOYED=1
   fi
   if [ -n "$STUB" ]; then
     [ -n "$RESUME" ] || echo "STUB: (cd $STAGING_DEST && wrangler deploy --config wrangler.staging.toml --message \"$MILESTONE $COMMIT: $NOTE\")"
+    if [ -n "$BETA$STAGE_ONLY" ] && [ "${MIRA_RELEASE_FORCE_FAIL:-}" = smoke ]; then fail "net-smoke failed on staging (forced)"; fi
   else
     if [ -n "$RESUME" ]; then
       STAGING_URL="https://syn3h-staging.af-4e7.workers.dev/" # rename-keep: the staging Worker's address
@@ -485,10 +543,11 @@ else
     # from it, and release-notes.mjs counts its versions as used.
     if [ -z "$STUB" ]; then
       [ -f release-notes/betas.tsv ] || printf '# Every beta shipped to beta.mira.cc (ops/RELEASE.md), oldest first. Written by tools/release.sh --beta.\n# version\tmilestone tag\tcommit\tPacific time\tfrozen id\tfingerprint (tools/frozen-fingerprint.mjs)\n' > release-notes/betas.tsv
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$CALVER" "$MILESTONE" "$COMMIT" "$BWHEN" "$ID" "$FINGERPRINT" >> release-notes/betas.tsv
       node tools/release-tiers.mjs summarize-beta-live "$LOG-staging-smoke.log" "$LOG-beta.log" \
         || fail "beta live check result counts were incomplete (production untouched)"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$CALVER" "$MILESTONE" "$COMMIT" "$BWHEN" "$ID" "$FINGERPRINT" >> release-notes/betas.tsv
     fi
+    STAGING_DEPLOYED=""
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
     echo "Promote only on the owner's approval of $CALVER in their own words:"
@@ -497,6 +556,7 @@ else
   fi
   fi
   if [ -n "$STAGE_ONLY" ]; then
+    STAGING_DEPLOYED=""
     echo
     echo "STAGING OK: $MILESTONE ($COMMIT) frozen as $ID passed on the staging Worker. Production was not touched; nothing was recorded or tagged."
     echo "Note: this repointed ../Syn3h-stable/current at $ID."

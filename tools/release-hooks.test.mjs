@@ -1,7 +1,7 @@
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, symlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -101,6 +101,61 @@ function section(source, start, end) {
   assert.ok(until > at, `end: ${end}`)
   return source.slice(at, until)
 }
+for (const mode of ['beta', 'staging']) {
+  for (const failure of ['', 'smoke']) {
+    test(`${mode} ${failure || 'success'} leaves staging and current on the accepted build`, () => {
+      const dir = mkdtempSync(join(tmpdir(), 'mira-staging-rollback-'))
+      try {
+        const cwd = join(dir, 'repo'), stable = join(dir, 'Syn3h-stable'), dest = join(stable, 'candidate')
+        mkdirSync(cwd)
+        mkdirSync(join(dest, 'dist'), { recursive: true })
+        writeFileSync(join(dest, 'dist/index.html'), '<title>Game</title>')
+        symlinkSync('candidate', join(stable, 'current'))
+        const script = [
+          'fail() { echo "$*" >&2; exit 1; }; cleanup() { :; }; STUB="$MIRA_RELEASE_STUB"',
+          section(release, 'staging_build_id() {', 'PREV_CURRENT='),
+          section(release, 'DEPLOYED=""\nSTAGING_DEPLOYED=', '# Wait for an HTTP server'),
+          section(release, '  # --- Staging ----', '  if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then'),
+          'exit 99',
+        ].join('\n')
+        const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
+          cwd, encoding: 'utf8', timeout: 10000,
+          env: { PATH: process.env.PATH, MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
+            BETA: mode === 'beta' ? '1' : '', STAGE_ONLY: mode === 'staging' ? '1' : '',
+            PROMOTE: '', RESUME: '', DEST: dest, ID: 'candidate', PREV_CURRENT: 'previous',
+            MILESTONE: 'test', COMMIT: 'test', CALVER: 'test', NOTE: 'test' },
+        })
+        const output = result.stdout + result.stderr
+        assert.equal(result.status, failure ? 1 : 0, output)
+        assert.match(output, /STUB: .*wrangler deploy --config wrangler.staging.toml/)
+        if (failure) assert.match(output, /STUB: rollback staging syn3h-staging to stub-staging-version/)
+        else assert.doesNotMatch(output, /rollback staging/)
+        assert.doesNotMatch(output, /tools\/rollback\.sh|wrangler deploy --tag|returning production/)
+        assert.equal(readlinkSync(join(stable, 'current')), failure ? 'previous' : 'candidate')
+      } finally { rmSync(dir, { recursive: true, force: true }) }
+    })
+  }
+}
+
+test('staging rollback targets the saved Worker version and verifies the public build', () => {
+  const script = [
+    section(release, 'roll_back_staging() {', 'roll_back() {'),
+    'with_cf_token() { printf "%s\\n" "$*"; }',
+    'staging_build_id() { echo "probe $1" >&2; echo previous; }',
+    'sleep() { :; }',
+    'roll_back_staging',
+  ].join('\n')
+  const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
+    encoding: 'utf8', timeout: 5000,
+    env: { PATH: process.env.PATH, STUB: '', WRANGLER: 'wrangler', DEST: '/frozen', N: '42',
+      STAGING_PREV_VERSION: 'saved-version', STAGING_LIVE_ID: 'previous', STAGING_RESTORE_URL: 'https://beta.mira.cc/' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), 'node wrangler rollback saved-version --config /frozen/wrangler.staging.toml --name syn3h-staging --message Failed staging release 42 --yes')
+  assert.equal(result.stderr.split('\n').filter(line => line === 'probe https://beta.mira.cc/').length, 5)
+  assert.match(result.stderr, /Staging restored/)
+})
+
 const smokeSections = {
   normal: section(release, 'SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-normal.', '\n\nif [ -n "$DRY" ]'),
   latency: section(release, '  SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-latency.', '\n  echo\n'),
