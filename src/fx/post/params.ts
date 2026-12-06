@@ -81,6 +81,20 @@ export const postShaftReach = defineParam({ id: 'post.shaftReach', label: 'Sun s
  */
 export const postGapShafts = defineParam({ id: 'post.gapShafts', label: 'Sun rays through gaps: extra strength', group: g, scope: c, default: 2, min: 1, max: 4, step: 0.05 })
 export const postGapContrast = defineParam({ id: 'post.gapContrast', label: 'Sun rays through gaps: extra contrast', group: g, scope: c, default: 1.75, min: 1, max: 3, step: 0.05 })
+/**
+ * The reworked sun shafts (issue 360; src/fx/post/godRays.ts): light from a warm corona round
+ * the sun carried through the gaps in cloud and past ridges by two cascaded radial blurs, in
+ * place of the shipped burst. Ships off in production (default 0), on in beta (betaDefault 1).
+ * The switch is part of the graph; the look and every slider under it are uniforms, free to drag.
+ */
+export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun shafts: reworked light shafts (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun shaft look: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama', group: g, scope: c, default: 1, min: 1, max: 3, step: 1 })
+export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+export const postShaftSilk = defineParam({ id: 'post.shaftSilk', label: 'Sun shaft silk streaks (of the look)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postShaftWarmth = defineParam({ id: 'post.shaftWarmth', label: 'Sun shaft warmth: 0 white, 1 the look, 2 deeper', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+export const postShaftCeiling = defineParam({ id: 'post.shaftCeiling', label: 'Sun shaft brightness ceiling (of the look)', group: g, scope: c, default: 1, min: 0.25, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's

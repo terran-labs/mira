@@ -9,8 +9,11 @@
  *       [--toggle='{"id":"post.volumetricFog","values":[0,1],"tags":["off","on"]}']
  *
  * `--custom` adds shots to the list below for one run (the volumetric fog's low-sun frames, #328).
+ * A shot with `monument` (metres) stands that far from the world's landmark, the landmark toward the sun.
  * `--toggle` takes each pose once per value of one setting, from the same camera in the same
- * page, so a before and after differ in that setting alone. Changing it rebuilds the post
+ * page, so a before and after differ in that setting alone. With `sets` in place of `id` and
+ * `values` each take applies several settings at once (the sun shaft looks, #360):
+ * `--toggle='{"sets":[{"post.shaftRework":0},{"post.shaftRework":1,"post.shaftStyle":2}],"tags":["before","look2"]}'`. Changing it rebuilds the post
  * chain, so the builds counted for those frames are the rebuild's, not late ones.
  *
  * `shots` is a comma list of names from SHOTS below (default all). Each is taken at 1440x900
@@ -115,14 +118,18 @@ const helpers = () => {
     const d = sky.sunDirection.value, l = Math.hypot(d.x, d.z) || 1
     return [d.x / l, d.z / l, d.y]
   }
-  window.pose = ({ height, pitch, yaw }) => {
+  window.pose = ({ height, pitch, yaw, monument }) => {
     const t = s.terrain, [sx, sz] = window.sunBearing()
     const a = yaw * Math.PI / 180
     const bx = sx * Math.cos(a) - sz * Math.sin(a), bz = sx * Math.sin(a) + sz * Math.cos(a)
     const pad = t.spawnPoint(0).position
     // On the ground: beside the pad, clear of the vehicle on it.
-    const x = height > 0 ? 0 : pad.x - bz * 30, z = height > 0 ? 0 : pad.z + bx * 30
-    const y = height > 0 ? height : t.heightAt(x, z) + 12
+    // `monument` (metres): stand that far from the world's landmark with it toward the sun (#360).
+    const m = monument ? t.data.monument : null
+    const x = m ? m.x - sx * monument : height > 0 ? 0 : pad.x - bz * 30, z = m ? m.z - sz * monument : height > 0 ? 0 : pad.z + bx * 30
+    let y = height > 0 ? height : t.heightAt(x, z) + 12
+    // Toward a landmark: rise until no ground between the camera and its foot stands in the way.
+    if (m) for (let i = 1; i < 10; i++) y = Math.max(y, t.heightAt(x + (m.x - x) * i / 10, z + (m.z - z) * i / 10) + 3)
     const p = pitch * Math.PI / 180
     const eye = new V(x, y, z)
     // A near target: the camera aims a far one round the planet's curve, well below its pitch.
@@ -181,10 +188,12 @@ try {
             fog: params.get('post.volumetricFog')?.value ?? null, fogSteps: params.get('post.volumetricFogSteps')?.value ?? null,
           }
         })
-        const takes = toggle ? toggle.values.map((value, i) => ({ value, tag: toggle.tags?.[i] ?? String(value) })) : [{ tag }]
+        const takes = toggle
+          ? (toggle.sets ?? toggle.values.map(value => ({ [toggle.id]: value }))).map((set, i) => ({ set, tag: toggle.tags?.[i] ?? Object.values(set).join('-') }))
+          : [{ tag }]
         for (const take of takes) {
           if (toggle) {
-            await page.evaluate(({ id, value }) => window.mira.params.set(id, value), { id: toggle.id, value: take.value })
+            await page.evaluate(set => { for (const [id, value] of Object.entries(set)) window.mira.params.set(id, value) }, take.set)
             // A setting that rebuilds the chain is applied behind the settings veil: wait it out.
             await ticks(page, 10)
             await page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })

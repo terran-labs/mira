@@ -115,6 +115,20 @@ In the confluence preview, most dark nights pass without an aurora. Short substo
 - With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.
 - Without sun shadows (`?shadows=0`, or a device they are held off on) the sun's share is left out and only the sky-lit mist remains: never unshadowed light through a mountain.
 
+**The sun's rays are soft warm light, never cones (owner, 5 December 2026, `#360`; beta preview `post.shaftRework`).** On the rays shipped to beta, seen at mid-day over Archipelago: "Your latest god ray effects from the sun look absolutely terrible. Make these good, as beautiful as the ones from our lobby. Use relevant AAA video game techniques to dramatically improve our experience." With the preview on (`src/fx/post/godRays.ts`):
+
+- The sun on a planet is the lobby's sun: a round warm glow close round the disc, a wider and fainter one beyond it, and long silky streaks that drift slowly. The streaks begin away from the disc, where they are already wide. Fine streaks starting at the disc read as needles.
+- A beam has no edge. Hard-sided cones, triangles and searchlights across the sky are the fault this replaces. A cloud dims the light behind it by how much of the sun it lets through, so a beam's side is as soft as the cloud's own edge, and a beam widens and fades with distance from the sun.
+- No beam reaches white. Its light rolls off under a ceiling, and at mid-day most of it brightens the sky's own colour: a blue sky stays blue. A milky patch beside a high sun is a fault (builder's review of the first frames, 5 December 2026).
+- The sun's height sets the mood. High, the rays are delicate and pale gold. Low, they are stronger, longer and amber, and the air behind cloud and ridges is a little darker so the beams stand out.
+- A sun behind a ridge or a monolith throws soft rays past its edge and lights the haze in front of distant land. Near things such as the vehicle take none of it.
+- Cloud in front of the glow is lit with it. A thin veil of cloud is never left as a dark shape cut out of the glow.
+- No line crosses the lens. The thin blue streak through the sun is replaced by a faint, wide, warm glow along the lens's axis.
+- Where there is no air there are no rays: none on an airless world and none in space. They keep their full strength at any height where the sky is still a sky.
+- With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.
+- Minimal and Low, and a sun off the screen, draw the sky's cheaper streaks. With the preview on those use the same silky pattern, so the two forms match.
+- `post.shaftStyle` holds three looks of the one shader: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama.
+
 **The aurora is light in the planet's upper air (owner, 5 December 2026, #345; beta preview `sky.ionosphereAurora`).** "Now that you've made the clouds and the atmosphere aware of planetary altitudes, do the same for the auroras as well. Flying through an ionosphere sounds like a breathtaking experience." With the preview and the planetary atmosphere on:
 
 - The aurora stands in a shell round the planet above the cloud layer (`sky.ionosphereBase` to `sky.ionosphereTop`, 450 m to 830 m; `src/world/sky/ionosphere.ts`). Its curtains are fixed to the ground under them, so flying across or up through them moves through them.

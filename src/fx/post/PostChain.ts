@@ -70,6 +70,7 @@ import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/s
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
+import { CLOUD_AIR_SHARE, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
@@ -183,6 +184,8 @@ interface GraphSpec {
   tier: PostTier
   glowOn: boolean
   shaftsOn: boolean
+  /** post.shaftRework: the cascaded shafts of issue 360 in place of the shipped burst. */
+  shaftRework: boolean
   flareOn: boolean
   aoOn: boolean
   focusScale: number
@@ -231,6 +234,8 @@ interface Built {
   /** How much of the sun's disc is seen, one texel (glare and flare). */
   sunSeenTex: N | null
   raysTex: N | null
+  /** The reworked shafts' first radial blur, which raysTex reads (post.shaftRework). */
+  raysFirstTex: N | null
   /** Both blur passes sleep when the lens is wholly in air. */
   focusHorizontal: N | null
   focusTex: N | null
@@ -388,6 +393,8 @@ export class PostChain {
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   /** The burst's frame round the sun, shared in shape with the sky's cheap rays. */
   private readonly burst = createBurstUniforms()
+  /** The reworked shafts' look this frame (godRays.ts). */
+  private readonly godRays = createGodRayUniforms()
   private burstClock = 0
 
   setCovered(covered: boolean): void {
@@ -574,6 +581,14 @@ export class PostChain {
     u.shaftReach.value = shaftReachVal
     u.invShaftReach.value = 1 / shaftReachVal
     u.gapGain.value = P.postGapShafts.value * P.postGapContrast.value
+    if (spec.shaftRework) {
+      // Light through air: none above the planet's air or on a world without any.
+      const air = shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1)
+      writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, {
+        amount: shaftAmount, air, beams: P.postShaftBeams.value, corona: P.postShaftCorona.value, silk: P.postShaftSilk.value,
+        warmth: P.postShaftWarmth.value, shade: P.postShaftShade.value, ceiling: P.postShaftCeiling.value, length: P.postShaftLength.value,
+      }), godRayTaps(spec.tier))
+    }
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
     // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
@@ -658,6 +673,7 @@ export class PostChain {
     if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
     if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
     if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
+    if (built.raysFirstTex) built.raysFirstTex.autoUpdate = sunLit && shaftAmount > 0
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
@@ -703,6 +719,7 @@ export class PostChain {
     const glowOn = effects && value(P.postBloom) > 0
     const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0 || value(P.postSunGlare) > 0)
     const flareOn = effects && value(P.postFlare) > 0
+    const shaftRework = shaftsOn && Number(value(P.postShaftRework)) > 0
     const aoOn = effects && value(P.postAO) > 0
     const focusScale = Number(value(P.postUnderwaterFocusScale))
     const focusOn = effects && value(P.postUnderwaterFocus) > 0
@@ -733,8 +750,8 @@ export class PostChain {
     const historyKey = temporalOn
       ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}|${cameraHistory}`
       : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1028,6 +1045,8 @@ export class PostChain {
     // on, that air thins as the camera climbs, and above it there is nothing for a ray to light.
     const share = rayGlowShare(sun.y, P.postRayHighSun.value) * (atmoLive.on > 0 ? atmoLive.air : 1)
     writeBurstFrame(this.burst, sun, seed, this.burstClock, P.postShaftContrast.value, reach)
+    // The reworked shafts streak with the lobby's silk pattern, here and in the sky's cheap form.
+    this.burst.silk.value = Number(P.postShaftRework.value) > 0 ? 1 : 0
     this.u.rayShare.value = share
     this.u.rayFill.value = P.postRayFill.value
     const sky = this.sky
@@ -1042,6 +1061,7 @@ export class PostChain {
       dst.reach.value = src.reach.value
       dst.negInvReach.value = src.negInvReach.value
       dst.cosCutoff.value = src.cosCutoff.value
+      dst.silk.value = src.silk.value
       sky.rays.share.value = share
       sky.rays.fill.value = P.postRayFill.value
       sky.rays.strength.value = skyStrength
@@ -1075,11 +1095,12 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
     let raysRef: N = null
+    let raysFirstRef: N = null
     let sunSeenRef: N = null
     let horizontalRef: N = null
     let focusRef: N = null
@@ -1544,9 +1565,24 @@ export class PostChain {
         // With the strata preview the thin mid and cirrus layers veil the sun without hiding
         // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
         // body blocks it outright.
+        // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
+        if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
         return float(1).sub(cloudLook ? smoothstep(STRATA_THIN, STRATA_SOLID, cloud) : smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
       }
-      const mask = Fn(() => {
+      // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
+      // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
+      const emitterMask = Fn(() => {
+        const p = uv()
+        const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
+        const emit = float(0).toVar()
+        If(open.greaterThan(0.001), () => {
+          const direction = skyDirection(p)
+          open.mulAssign(cloudOpen(p, direction))
+          emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
+        })
+        return vec4(emit, open, 0, open)
+      })
+      const mask = shaftRework ? emitterMask : Fn(() => {
         const p = uv()
         const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
         const direction = skyDirection(p)
@@ -1594,7 +1630,13 @@ export class PostChain {
       sunSeenRef = sunSeenTex
       const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
       const seen = sunProbe.r
-      const taps = shaftTaps(tier)
+      const taps = shaftRework ? godRayTaps(tier) : shaftTaps(tier)
+      // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
+      // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
+      const raysFirst: N = shaftRework
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, taps, u.aspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
+        : null
+      if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
       // alpha weighted toward the sun's end, where the light comes from, so every pixel on a
       // line out from the sun shares the gap or cloud it passed through. That is a beam.
@@ -1632,7 +1674,9 @@ export class PostChain {
         const edged = clamp(squares.mul(invTotal).sub(open.mul(open)).mul(4), 0, 1)
         return vec4(open.mul(open), edged, 0, 1)
       })
-      const raysTex: N = rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25 })
+      const raysTex: N = shaftRework
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, taps, u.aspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
+        : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25 })
       disposables.push(raysTex)
       raysRef = raysTex
       // Guard shafts, glare, and lens flare on live uniform strength so frames with the sun
@@ -1647,7 +1691,37 @@ export class PostChain {
           // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
           const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()
           If(inAir.greaterThan(0.001), () => {
-            If(u.shafts.greaterThan(0.0005), () => {
+            const reworkShafts = () => If(u.shafts.greaterThan(0.0005), () => {
+              // The reworked shafts: the cascade's light, streaked by the lobby's silk pattern,
+              // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
+              // haze share (the lit air in front of them); near things such as the vehicle none.
+              const view = getViewPosition(at, d, u.projInv)
+              const viewSq = dot(view, view)
+              const invDist = inverseSqrt(max(viewSq, 1e-10))
+              const haze = float(CLOUD_AIR_SHARE).toVar()
+              If(solid.greaterThan(0.5), () => {
+                haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
+              })
+              If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
+                const texel = u.invScreenSize.mul(2)
+                const flip = vec2(texel.x, texel.y.negate())
+                const blurred = raysTex.sample(at.add(texel)).level(float(0))
+                  .add(raysTex.sample(at.sub(texel)).level(float(0)))
+                  .add(raysTex.sample(at.add(flip)).level(float(0)))
+                  .add(raysTex.sample(at.sub(flip)).level(float(0)))
+                  .mul(0.25).toVar()
+                If(blurred.r.greaterThan(0.0005).or(blurred.g.lessThan(0.995)), () => {
+                  const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
+                  // The mask is coarser than the screen: solid pixels take only the haze share.
+                  const skyOpen = maskTex.sample(at).level(float(0)).a.mul(float(1).sub(solid))
+                  const share = mix(haze, float(1), skyOpen).mul(inAir)
+                  const lit = godRayLight(out, blurred, share, burstSwing(ray, this.burst, 3), dot(ray, this.burst.sun), u.exposure, u.invExposure, this.godRays)
+                  out.assign(max(lit, vec3(0)))
+                })
+              })
+            })
+            if (!shaftRework) If(u.shafts.greaterThan(0.0005), () => {
               // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
               // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
               // streaks and down in dark ones, as far as the way to the sun is open, so where it is
@@ -1719,6 +1793,9 @@ export class PostChain {
               const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
               out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
             })
+            // Reworked: drawn after the glare, so the rays a covered sun throws past a ridge are
+            // not dimmed along with the lens's own glare from its disc.
+            if (shaftRework) reworkShafts()
           })
         })
 
@@ -1732,7 +1809,8 @@ export class PostChain {
             const dA = view.sub(sunView.mul(0.45)), dA2 = dot(dA, dA)
             const dB = view.add(sunView.mul(0.25)), dB2 = dot(dB, dB)
             const dC = view.add(sunView.mul(0.8)), dC2 = dot(dC, dC)
-            const inStreak = abs(toSun.y).lessThan(0.11)
+            // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
+            const inStreak = abs(toSun.y).lessThan(shaftRework ? 0.3 : 0.11)
             const inA = dA2.lessThan(0.05 * 0.05)
             const inB = dB2.lessThan(0.022 * 0.022)
             const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09))
@@ -1740,7 +1818,13 @@ export class PostChain {
             If(inStreak.or(inA).or(inB).or(inC), () => {
               const sunLight = min(sunProbe.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
               const flarePattern = vec3(0).toVar()
-              If(inStreak, () => {
+              if (shaftRework) If(inStreak, () => {
+                // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
+                const ay = abs(toSun.y), ax = abs(toSun.x)
+                const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
+                flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
+              })
+              else If(inStreak, () => {
                 const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
                 flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
               })
@@ -1824,7 +1908,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 
