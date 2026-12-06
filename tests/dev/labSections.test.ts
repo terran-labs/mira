@@ -1,0 +1,60 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { sections } from '../../src/dev/theLab/routes'
+
+const views = vi.hoisted(() => ({ planet: vi.fn(), collection: vi.fn() }))
+vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
+vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
+
+class Element {
+  hidden = true
+  href = ''
+  src = ''
+  textContent = ''
+  children: Element[] = []
+  attributes = new Map<string, string>()
+  append(child: Element) {
+    this.children.push(child)
+  }
+  setAttribute(key: string, value: string) {
+    this.attributes.set(key, value)
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+})
+
+it.each(sections)('mounts %s from its navigation link', async (section) => {
+  vi.resetModules()
+  const url = new URL('https://example.test/lab.html?section=' + section.toLowerCase())
+  const nodes = new Map<string, Element>()
+  const get = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, new Element())
+    return nodes.get(id)!
+  }
+  const error = vi.spyOn(console, 'error')
+  vi.stubGlobal('location', url)
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('document', {
+    querySelector: get,
+    getElementById: (id: string) => get('#' + id),
+    createElement: () => new Element(),
+  })
+  await import('../../src/dev/theLab/shell')
+  await vi.waitFor(() => {
+    const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
+    expect(current.map((link) => link.textContent)).toEqual([section])
+    const panel =
+      section === 'Vehicles' ? '#showroom' : section === 'Planets' ? '#planet-panel' : '#collection'
+    expect(get(panel).hidden).toBe(false)
+    if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
+    else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
+    else expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section)
+    expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(
+      sections.map((s) => s.toLowerCase()),
+    )
+  })
+  expect(error).not.toHaveBeenCalled()
+})

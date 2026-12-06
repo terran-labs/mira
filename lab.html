@@ -1,22 +1,25 @@
 <!doctype html>
-<html lang="en">
-<head>
+<html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#121917"><link rel="icon" href="data:,">
-  <title>The Lab · Mira</title>
-  <link rel="stylesheet" href="/src/dev/theLab/lab.css">
-</head>
-<body>
-<header><h1>The Lab</h1><nav aria-label="Categories"></nav><a href="/vehicle-lab.html">Vehicle showroom ↗</a></header>
+  <meta name="theme-color" content="#151818"><link rel="icon" href="data:,">
+  <title>Mira Lab</title>
+  <link rel="stylesheet" href="/src/ui/theme-halo.css"><link rel="stylesheet" href="/src/ui/glass.css">
+  <link rel="stylesheet" href="/src/ui/card-chrome.css"><link rel="stylesheet" href="/src/dev/theLab/lab.css">
+</head><body>
+<header class="mast"><h1>Mira Lab</h1><nav aria-label="Lab sections"></nav></header>
 <main>
-  <section class="toolbar" aria-label="Preview controls">
-    <label>Item<select id="item"></select></label>
-    <label>Biome<select id="biome"></select></label>
-    <label class="check"><input type="checkbox" id="lineup" checked>Biome lineup</label>
-    <details><summary>Parameters</summary><div id="parameters"></div></details>
+  <section id="planet-panel" hidden aria-label="Planet workbench"></section>
+  <section id="showroom" hidden aria-label="Vehicle showroom"></section>
+  <section id="collection" hidden>
+    <div class="toolbar" aria-label="Preview controls">
+      <label>Exhibit<select id="item"></select></label>
+      <label>Biome<select id="biome"></select></label>
+      <label class="check"><input type="checkbox" id="lineup" checked>Biome lineup</label>
+      <details><summary>Parameters</summary><div id="parameters"></div></details>
+    </div>
+    <section id="grid" aria-label="Biome previews"></section>
   </section>
   <p id="state" role="status"></p>
-  <section id="grid" aria-label="Biome previews"></section>
 </main>
-<script type="module" src="/src/dev/theLab/page.ts"></script>
+<script type="module" src="/src/dev/theLab/shell.ts"></script>
 </body></html>

@@ -4,6 +4,12 @@
  * colour inputs) with labels tied to their inputs. Styles are in vehicle-lab.html.
  */
 
+/** Keep a showroom edit shareable from both the standalone page and the unified Lab. */
+export function replaceViewUrl(url: string | URL) {
+  history.replaceState(history.state, '', url)
+  if (window.parent !== window) window.parent.postMessage({ vehicleSearch: location.search }, location.origin)
+}
+
 let serial = 0
 const uid = (prefix: string) => `${prefix}-${++serial}`
 

@@ -19,7 +19,7 @@ interface Tile {
 }
 
 export class Stage {
-  private readonly renderer = new THREE.WebGPURenderer({ antialias: true })
+  private readonly renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: new URLSearchParams(location.search).has('webgl') })
   private tiles: Tile[] = []
   private version = 0
   private next = 0
@@ -80,9 +80,11 @@ export class Stage {
       if (version !== this.version) { model.dispose?.(); return }
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
-      const underwater = exhibit.category === 'Creatures' || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
+      const nightGlade = exhibit.id === 'fireflies'
+      const underwater = (exhibit.category === 'Creatures' && !nightGlade) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
       scene.background = new THREE.Color(underwater ? palette.seaDeep : palette.groundDark)
         .lerp(new THREE.Color(underwater ? 0x30595e : 0x737d77), .48)
+      if (nightGlade) scene.background.set(0x111a22)
       scene.fog = new THREE.FogExp2(scene.background, .001)
       scene.add(model.object, new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15))
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
