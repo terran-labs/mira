@@ -180,8 +180,9 @@ export function shouldDeployJetGear(q: JetGearQuery): boolean {
     if (speedSq > 0.25) {
       const horizon = (q.lookahead ?? jetGearLookahead.value) * (q.deployed ? 1.15 : 1)
       const margin = (q.deployed ? 2.5 : 1.8) * q.size
+      const stepT = horizon * (1 / 6)
       for (let i = 1; i <= 6; i++) {
-        const t = (i / 6) * horizon
+        const t = i * stepT
         const px = q.position.x + q.velocity.x * t
         const py = q.position.y + q.velocity.y * t
         const pz = q.position.z + q.velocity.z * t
@@ -313,12 +314,12 @@ export class Jet extends Vehicle {
   private static readonly THROTTLE_KEYS = ['KeyQ', 'KeyE', 'KeyR', 'KeyF'] as const
 
   /** Resolve the human's neutral command before smoothing and replication. Pilots own theirs. */
-  private neutralThrottle(p: RAPIER.Vector):void {
+  private neutralThrottle(p: RAPIER.Vector, kinematic: boolean):void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
     // A latched idle (Q twice) is a real zero, not hands off.
     if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatchState!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
-      this.body.isKinematic()||this.holdReleased)return
+      kinematic||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
     const input = this.game.input
     if (input.held) {
@@ -346,9 +347,10 @@ export class Jet extends Vehicle {
     // A hold written last step and not replaced since (a non-local/test jet nobody re-polled) is no command.
     if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
+    const kinematic=this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     const posNow=this.body.translation()
     const submerged=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water' && (this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity)>posNow.y+.5
-    if(!submerged)this.neutralThrottle(posNow)
+    if(!submerged)this.neutralThrottle(posNow, kinematic)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
     this.wasFlying = this.wingsOpen
@@ -358,7 +360,7 @@ export class Jet extends Vehicle {
     const vector=this.vectorBuf.copy(this.smoothed).multiplyScalar(jetVectorResponse.value)
     // Keep source force equations; scale digital control authority for demo keyboard use.
     if(!this.hoverMode){input.x*=jetControlResponse.value;input.y*=jetControlResponse.value;input.w*=jetControlResponse.value}
-    const velNow=this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
+    const velNow=this.stepPreReady ? this.liquidState.preV : this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
     const gq=this.gearQuery
     gq.hoverMode=this.hoverMode;gq.zorbed=this.zorbed;gq.gearContact=prevGearContact;gq.deployed=this.gearAmount>=0.5
     gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.terrain
@@ -381,13 +383,15 @@ export class Jet extends Vehicle {
     }
     const gearContact=this.gearAmount>0?(gearChanged?this.gearHasContact():prevGearContact):false
     this.wheelsGrounded=!this.zorbed&&this.gearAmount>.5&&gearContact?1:0
-    if(this.body.isKinematic()||this.zorbed){
+    if(kinematic||this.zorbed){
       if(this.zorbed){this.stallFactor=0;this.smoothed.set(0,0,0,0)}
       return
     }
-    const q=this.qBuf.copy(this.body.rotation()), inv=this.invQ.copy(q).invert()
+    const q=this.qBuf.copy(this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
+    const inv=this.invQ.set(-qx,-qy,-qz,qw)
     const velocity=this.vBuf1.copy(velNow), speed=velocity.length()
-    const local=this.vBuf2.copy(velocity).applyQuaternion(inv), up=this.vBuf3.set(0,1,0).applyQuaternion(q)
+    const local=this.vBuf2.copy(velocity).applyQuaternion(inv)
+    const up=this.vBuf3.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
     const position=this.vBuf4.copy(posNow), mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
     let drag=0,angularDrag=3
