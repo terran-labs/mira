@@ -240,9 +240,10 @@ export class WaterfallMist {
     const fwdDot = view.negate().dot(light.sunDir).max(0)
     const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
     const vMistRQ = vec4(rq, age, dist).toVarying('vMistRQ')
-    const vMistRight = right.toVarying('vMistRight')
-    const vMistUp = up.toVarying('vMistUp')
-    const vMistView = view.toVarying('vMistView')
+    // Project the orthonormal billboard basis onto sunDir and world Y in the vertex stage so
+    // mist fragments drop 3 interpolated floats and skip 3 vec3 muls + normalize(vec3).
+    const vMistSunDots = vec3(right.dot(light.sunDir), up.dot(light.sunDir), view.dot(light.sunDir)).toVarying('vMistSunDots')
+    const vMistYBasis = vec3(right.y, up.y, view.y).toVarying('vMistYBasis')
     const vMistFadeFwd = vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter).toVarying('vMistFadeFwd')
     const vMistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim).toVarying('vMistTint')
     const vRq = vMistRQ.xy
@@ -275,10 +276,12 @@ export class WaterfallMist {
           const fbm = coarse.mul(0.62).add(fine.mul(0.38))
           const wispMask = smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7)))
           const zBulge = float(1).sub(r2).max(0.08).sqrt()
-          const puffNormal = normalize(vMistRight.mul(q.x).add(vMistUp.mul(q.y)).add(vMistView.mul(zBulge)))
-          const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
+          // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08).
+          const invNorm = select(r2.greaterThan(0.92), inverseSqrt(r2.add(0.08)), float(1))
+          const ndotl = vMistSunDots.x.mul(q.x).add(vMistSunDots.y.mul(q.y)).add(vMistSunDots.z.mul(zBulge)).mul(invNorm).clamp(-1, 1)
           const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
-          const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
+          const normalY = vMistYBasis.x.mul(q.x).add(vMistYBasis.y.mul(q.y)).add(vMistYBasis.z.mul(zBulge)).mul(invNorm)
+          const hemiFactor = normalY.mul(0.5).add(0.5)
           const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
           const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
           const densityShade = mix(0.82, 1.08, coarse)

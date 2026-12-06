@@ -185,8 +185,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(3.0)), () => {
         const ahead = vAhead
         const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
-        const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.48)))
-        const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length()).toVar()
+        const radial = float(0).toVar()
+        If(ahead.greaterThan(0), () => {
+          radial.assign(vec2(q.x, ahead).length())
+        }).Else(() => {
+          const width = float(1).sub(fall.mul(.48))
+          radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+        })
         // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
         If(radial.lessThan(1.12), () => {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
@@ -216,7 +221,12 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const ahead = vAhead
         const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
         const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72)))
-        const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05))).toVar()
+        const rs = float(0).toVar()
+        If(ahead.greaterThan(0), () => {
+          rs.assign(vec2(q.x, ahead).length())
+        }).Else(() => {
+          rs.assign(q.x.abs().div(width.max(.05)))
+        })
         const big = bigDrop.toVar()
         const spDx = q.x.add(.18), spDy = ahead.sub(.18)
         const spDistSq = spDx.mul(spDx).add(spDy.mul(spDy))
@@ -263,7 +273,12 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const op = float(baseOp).toVar()
             const nearFactor = float(nearDrop).toVar()
             If(big.greaterThan(0.001), () => {
-              const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+              const radial = float(0).toVar()
+              If(ahead.greaterThan(0), () => {
+                radial.assign(rs)
+              }).Else(() => {
+                radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+              })
               const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))).toVar()
               const wispAlpha = float(0).toVar()
               const wispLit = vec3(0).toVar()
@@ -305,8 +320,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
  */
 function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const A = attribute('foamA', 'vec4'), B = attribute('foamB', 'vec4'), S = attribute('foamSide', 'vec4'), L = attribute('foamLook', 'vec4')
-  const kindLengthRaw = S.xy.length()
-  const ringRaw = kindLengthRaw.lessThan(.5)
+  const kindLenSqRaw = S.xy.dot(S.xy)
+  const ringRaw = kindLenSqRaw.lessThan(.25)
   const q = uv().mul(2).sub(1), t = uv().y
   const sides = normalize(mix(S.xy, S.zw, t).add(1e-5))
   const vSides = sides.toVarying('vFoamSides')
@@ -314,11 +329,11 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = select(ringRaw, disc, strip)
-  // Hoist per-instance kindLength (avoids per-fragment sqrt on S.xy), fade, and age to vertex varying.
+  // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, and age to vertex varying.
   const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t))
-  const vFoam = vec3(kindLengthRaw, fadeRaw, ageRaw).toVarying('vFoam')
-  const kindLength = vFoam.x, fade = vFoam.y, age = vFoam.z
-  const ring = kindLength.lessThan(.5)
+  const vFoam = vec3(kindLenSqRaw, fadeRaw, ageRaw).toVarying('vFoam')
+  const kindLenSq = vFoam.x, fade = vFoam.y, age = vFoam.z
+  const ring = kindLenSq.lessThan(.25)
   const collar = ring.and(B.w.greaterThan(2.5))
   const ripplet = ring.and(B.w.greaterThan(1.5)).and(collar.not())
   const blanket = float(1).sub(smoothstep(0, .22, age))
@@ -374,7 +389,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const open = age.mul(.85).add(.08)
         const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
         const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
-        const stripAlpha = profile.mul(select(kindLength.greaterThan(3.5), torn, patches.max(blanket.mul(.85)))).mul(fade)
+        const stripAlpha = profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade)
         out.assign(vec3(stripAlpha.clamp(0, 1), float(1), lace))
       })
     })
