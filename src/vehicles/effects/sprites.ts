@@ -41,7 +41,7 @@ export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N) => N
  * with a little noise shading for volume, so the tint now shows. That is a deliberate fix.
  */
 export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
-  const n = mx_fractal_noise_float(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5)
+  const n = mx_fractal_noise_float(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5).toVar()
   const r = (pLen ?? p.length()).add(n.mul(.38))
   const body = float(1).sub(smoothstep(.12, .95, r))
   return { rgb: vec3(n.mul(.3).add(.88)), alpha: body.mul(n.mul(.5).add(.8).clamp(.35, 1.15)).mul(.31) }
@@ -54,9 +54,9 @@ export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
  */
 export function plasmaSprite(red: boolean): Sprite {
   return (p, seed, age, octaves, _life, pLen) => {
-    const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55)
-    const heat = float(1).sub(smoothstep(.05, .92, (pLen ?? p.length()).add(n.mul(.32)))).mul(n.mul(.35).add(1))
-    const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1)
+    const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+    const heat = float(1).sub(smoothstep(.05, .92, (pLen ?? p.length()).add(n.mul(.32)))).mul(n.mul(.35).add(1)).toVar()
+    const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
     return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
   }
 }
@@ -68,9 +68,9 @@ export function plasmaSprite(red: boolean): Sprite {
  */
 export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   if (pLen) {
-    const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
-    const r = pLen.add(n.mul(.22)).clamp(0, 1)
-    const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
+    const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
+    const r = pLen.add(n.mul(.22)).clamp(0, 1).toVar()
+    const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
     const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
     return { rgb, alpha: body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16) }
   }
@@ -79,14 +79,14 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
     const r2 = p.dot(p).toVar()
     // Outside |p| >= 1.22, r = |p| + n*0.22 >= 1.0 (since n >= -1) -> alpha == 0; skip FBM and sqrt.
     If(r2.lessThan(1.49), () => {
-      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
-      const r = r2.sqrt().add(n.mul(.22)).clamp(0, 1)
-      const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
+      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
+      const r = r2.sqrt().add(n.mul(.22)).clamp(0, 1).toVar()
+      const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
       const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
       res.assign(vec4(rgb, body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16)))
     })
     return res
-  })()
+  })().toVar()
   return { rgb: out.xyz, alpha: out.w }
 }
 
@@ -115,13 +115,13 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
     If(d.greaterThan(0.001), () => {
       const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
       const ribFade = float(1).sub(smoothstep(.12, .35, fwU))
-      const ribDepth = d.mul(.16).mul(ribFade)
+      const ribDepth = d.mul(.16).mul(ribFade).toVar()
       const rib = float(1).sub(ribDepth).add(smoothstep(.15, .6, wave).mul(ribDepth))
       // Lug blocks: three chevrons to a quad, pointing along the mark. A whole number, so the
       // pattern runs on from one quad into the next.
-      const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4)))
+      const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
       const lugFade = float(1).sub(smoothstep(.12, .35, fwV))
-      const lugDepth = d.mul(.25).mul(lugFade)
+      const lugDepth = d.mul(.25).mul(lugFade).toVar()
       const lug = float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth))
       out.assign(rib.mul(lug))
     })
@@ -129,7 +129,7 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
   })()
   // World-anchored patchiness: slight on a print, more on a scuff, which comes and goes.
   // Skip 3D Simplex noise past 70 m where RibbonBatch replaces pattern with a constant smear.
-  const amount = mix(float(.4), float(.12), tread)
+  const amount = mix(float(.4), float(.12), tread).toVar()
   const patch = Fn(() => {
     const p = float(1).toVar()
     If(viewDist.lessThan(70), () => {
@@ -242,12 +242,13 @@ export function unlitShadeNode(): N {
  * daytime sky where added light alone washes out.
  */
 
-/** Value noise, 0 to 1: four hashes and three mixes, cheap enough for heavy overdraw. */
-const fireHash = (v: N): N => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
-export const fireNoise = (v: N): N => {
-  const i: N = floor(v), f: N = fract(v), u: N = f.mul(f).mul(float(3).sub(f.mul(2)))
-  return mix(mix(fireHash(i), fireHash(i.add(vec2(1, 0))), u.x), mix(fireHash(i.add(vec2(0, 1))), fireHash(i.add(vec2(1, 1))), u.x), u.y)
-}
+/** Value noise, 0 to 1: vectorized 4-corner hash in a shared Fn, cheap enough for heavy overdraw. */
+export const fireNoise = Fn(([v]: [N]) => {
+  const i: N = floor(v), f: N = fract(v).toVar(), u: N = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
+  const d0: N = i.dot(vec2(127.1, 311.7)).toVar()
+  const h: N = fract(sin(vec4(d0, d0.add(127.1), d0.add(311.7), d0.add(438.8))).mul(43758.5453)).toVar()
+  return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
+}) as (v: N) => N
 
 /**
  * The colour of fire at a temperature, 0 (soot red, about to go out) to 1 (white hot), in
@@ -255,7 +256,7 @@ export const fireNoise = (v: N): N => {
  * with temperature much faster than hue does, as incandescence does.
  */
 export function fireRamp(heat: N): N {
-  const h = heat.clamp(0, 1)
+  const h = heat.clamp(0, 1).toVar()
   const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
   const a = mix(crimson.mul(smoothstep(0, .1, h)), red, smoothstep(.08, .3, h))
   const b = mix(a, orange, smoothstep(.28, .52, h))
@@ -282,12 +283,12 @@ export interface FlameShape { heat: N; cover: N }
  * heart of the root is yellow white, the body is orange and the tip and fringe crimson.
  */
 export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: number, spread: N = float(0), loose: N = float(0)): FlameShape {
-  const y = p.y.clamp(0, 1)
+  const y = p.y.clamp(0, 1).toVar()
   // A fire line samples the noise three times as fast across, which is what makes it many tongues.
-  const wide = p.x.mul(mix(float(1), float(3.1), spread))
-  const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow)))
-  const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7))))
-  const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))) : mid
+  const wide = p.x.mul(mix(float(1), float(3.1), spread)).toVar()
+  const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow))).toVar()
+  const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7)))).toVar()
+  const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))).toVar() : mid
   // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
   // flame stays planted) and most at the tip.
   const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
@@ -327,11 +328,11 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
     const out = vec2(0, 0).toVar()
     const r = raw.toVar()
     If(r.greaterThan(0.01), () => {
-      const heat = r.min(1)
+      const heat = r.min(1).toVar()
       out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), smoothstep(.01, .2, heat)))
     })
     return out
-  })()
+  })().toVar()
   return { heat: hc.x, cover: hc.y }
 }
 
@@ -349,12 +350,13 @@ export function fireOutput(shape: FlameShape, strength: N, body: N): SpriteLook 
     const str = strength.toVar()
     // Transparent flame margins have cover == 0; skip the 5-stop HDR fireRamp and solid smoothsteps there.
     If(cov.greaterThan(0.001).and(str.greaterThan(0.001)), () => {
-      const light = fireRamp(shape.heat).mul(cov).mul(str)
-      const solid = mix(float(1), float(.82), smoothstep(.3, .8, shape.heat)).mul(smoothstep(.01, .3, shape.heat))
+      const h = shape.heat.toVar()
+      const light = fireRamp(h).mul(cov).mul(str)
+      const solid = mix(float(1), float(.82), smoothstep(.3, .8, h)).mul(smoothstep(.01, .3, h))
       res.assign(vec4(light, cov.mul(solid).mul(body).mul(str.min(1)).clamp(0, .96)))
     })
     return res
-  })()
+  })().toVar()
   return { rgb: out.xyz, alpha: out.w }
 }
 
@@ -374,11 +376,11 @@ export function applyFireBlend(material: T.Material): void {
  * over, for wind; it grows with the square of the height, so the flame bends instead of shearing.
  */
 export function uprightQuad(base: N, width: N, height: N, lean: N): N {
-  const toCamera = cameraPosition.xz.sub(base.xz)
-  const facing = toCamera.mul(inverseSqrt(max(toCamera.dot(toCamera), 0.0025)))
+  const toCamera = cameraPosition.xz.sub(base.xz).toVar()
+  const facing = toCamera.mul(inverseSqrt(max(toCamera.dot(toCamera), 0.0025))).toVar()
   const across = vec2(facing.y, facing.x.negate())
   const up = positionGeometry.y
-  const xz = base.xz.add(across.mul(positionGeometry.x.mul(width))).add(lean.mul(up.mul(up)))
+  const xz = base.xz.add(across.mul(positionGeometry.x.mul(width))).add(lean.mul(up.mul(up))).toVar()
   return vec3(xz.x, base.y.add(up.mul(height)), xz.y)
 }
 
@@ -389,7 +391,7 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
 export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLen) => {
   if (pLen) {
     const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
-    const haloBase = float(1).sub(smoothstep(0, 1, pLen)), halo = haloBase.mul(haloBase).mul(.22)
+    const haloBase = float(1).sub(smoothstep(0, 1, pLen)).toVar(), halo = haloBase.mul(haloBase).mul(.22)
     const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
     return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }
   }
@@ -399,7 +401,7 @@ export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLe
     const d2 = p.dot(p).toVar()
     If(d2.lessThan(1).or(p.x.abs().lessThan(0.5)), () => {
       const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
-      const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())), halo = haloBase.mul(haloBase).mul(.22)
+      const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())).toVar(), halo = haloBase.mul(haloBase).mul(.22)
       const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
       out.assign(fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker))
     })
