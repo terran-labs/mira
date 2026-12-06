@@ -13,7 +13,7 @@
  * nothing on it moves; Escape and the X close it and focus returns to the opener.
  */
 import './report-sheet.css'
-import { deliverShot, downloadShot, shareShot, shareableShot } from '../screenshot'
+import { copyShotToClipboard, deliverShot, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively, shareShot, shareableShot } from '../screenshot'
 import { DISCORD_BUG_CHANNEL, DISCORD_INVITE } from './links'
 import { PLAY_VEHICLES } from '../VehicleChoice'
 import { discordMessage, displayVehicles, githubIssueUrl, sanitizeReport, type ReportSecrets } from './reportText'
@@ -112,8 +112,8 @@ export class ReportSheet {
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
     this.howEl.textContent = touch
-      ? `Save the picture, then Post in Discord copies the message and opens ${where}: paste it there and attach the picture.`
-      : `Post in Discord copies the message, saves the picture and opens ${where}: paste it there and attach the picture. On GitHub, drag the picture into the issue.`
+      ? `Paste the picture into your GitHub issue, or use Save picture and attach it. Post in Discord copies the message and opens ${where}.`
+      : 'Paste the picture into your GitHub issue or attach the downloaded PNG. For Discord, paste the message and attach the PNG.'
     this.element.classList.add('is-capturing')
     this.render()
     this.element.showModal()
@@ -166,16 +166,48 @@ export class ReportSheet {
     this.textEl.textContent = message
     const copied = navigator.clipboard?.writeText(message) ?? Promise.reject(new Error('No clipboard'))
     if (!this.sources.touch() && this.blob && !this.saved) { downloadShot(this.blob, this.sources.fileName()); this.saved = true }
-    window.open(DISCORD_INVITE, '_blank', 'noopener,noreferrer')
+    openExternalUrl(DISCORD_INVITE)
     copied.then(
       () => this.say(`Message copied. Paste it in ${where}${this.blob ? ' and attach the picture' : ''}.`),
       () => { this.textEl.focus(); const range = document.createRange(); range.selectNodeContents(this.textEl); getSelection()?.removeAllRanges(); getSelection()?.addRange(range); this.say('Copy the message above, then paste it in Discord.') })
   }
 
-  /** A new GitHub issue with the title and body filled in; the picture is dragged in by hand. */
+  /** A new GitHub issue with the title and body filled in; copy the picture when possible and save a backup. */
   private openIssue(): void {
-    if (!this.sources.touch() && this.blob && !this.saved) { downloadShot(this.blob, this.sources.fileName()); this.saved = true }
-    window.open(githubIssueUrl(this.input()), '_blank', 'noopener,noreferrer')
-    this.say(this.blob ? 'Drag the saved picture into the issue, then Submit.' : 'Check the issue, then Submit.')
+    const generation = this.generation
+    const url = githubIssueUrl(this.input())
+    const blob = this.blob
+    const name = this.sources.fileName()
+    const copied = blob ? copyShotToClipboard(blob) : Promise.resolve(false)
+    let nativeSave: Promise<boolean> = Promise.resolve(false)
+    if (blob && !this.saved) {
+      if (!this.sources.touch()) {
+        downloadShot(blob, name)
+        this.saved = true
+      } else {
+        nativeSave = saveShotNatively(blob, name).then(ok => {
+          if (ok && generation === this.generation) this.saved = true
+          return ok
+        })
+      }
+    }
+    const finish = (didCopy: boolean) => {
+      if (generation !== this.generation || !this.isOpen) return
+      if (!blob) this.say('Check the issue, then Submit.')
+      else if (didCopy) this.say('Picture copied. Paste it into the issue, then Submit.')
+      else if (this.saved) this.say('Attach or drag the saved picture into the issue, then Submit.')
+      else this.say('Save the picture, then attach it to the issue.')
+    }
+    if (hasNativeExternalOpen()) {
+      const settled = Promise.all([copied, nativeSave])
+      const wait = Promise.race([settled.then(() => undefined), new Promise<void>(resolve => setTimeout(resolve, 600))])
+      void wait.then(() => {
+        openExternalUrl(url)
+        void copied.then(finish)
+      })
+      return
+    }
+    openExternalUrl(url)
+    void copied.then(finish)
   }
 }
