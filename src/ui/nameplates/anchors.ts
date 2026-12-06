@@ -21,8 +21,39 @@ const MARGIN = .3
 /** World-axis box around a vehicle as drawn: half-sizes along x, y and z, and its top. */
 export interface Envelope { radius: number; rise: number; reach: number; top: number }
 
+/**
+ * Precomputed local center and half-extents [cx, cy, cz, hx, hy, hz] per vehicle kind, derived
+ * from the measured BODY boxes above so rotated world envelopes take one 3x3 matrix multiply
+ * instead of 8 quaternion corner transforms.
+ */
+const makeBox = (b: readonly number[]): readonly [number, number, number, number, number, number] => [
+  (b[0] + b[3]) * 0.5, (b[1] + b[4]) * 0.5, (b[2] + b[5]) * 0.5,
+  (b[3] - b[0]) * 0.5, (b[4] - b[1]) * 0.5, (b[5] - b[2]) * 0.5,
+]
+const BODY_BOX: Record<VehicleKind, readonly [number, number, number, number, number, number]> = {
+  buggy: makeBox(BODY.buggy),
+  'buggy-classic': makeBox(BODY['buggy-classic']),
+  'buggy-syn3h': makeBox(BODY['buggy-syn3h']),
+  hovercraft: makeBox(BODY.hovercraft),
+  tank: makeBox(BODY.tank),
+  jet: makeBox(BODY.jet),
+}
+
+function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): object is Object3D {
+  const obj = object as Partial<Object3D>
+  if (!obj.position || !obj.quaternion) return false
+  const parent = obj.parent
+  if (parent === null) return true
+  if (parent && parent.parent === null && (parent as { isScene?: boolean }).isScene) {
+    const pp = parent.position, pq = parent.quaternion
+    return pp.x === 0 && pp.y === 0 && pp.z === 0 && pq.x === 0 && pq.y === 0 && pq.z === 0 && pq.w === 1
+  }
+  return false
+}
+
 /** Rendered coordinates already encode the visible wrap tile. The camera must not rewrap them. */
 export function renderedPosition(object: Pick<Object3D, 'getWorldPosition'>, out: Vector3): Vector3 {
+  if (isTopLevelObject(object)) return out.copy(object.position)
   return object.getWorldPosition(out)
 }
 /**
@@ -31,25 +62,37 @@ export function renderedPosition(object: Pick<Object3D, 'getWorldPosition'>, out
  * ball out, the ball is the body.
  */
 export function renderedEnvelope(vehicle: Pick<Vehicle, 'object' | 'kind' | 'zorb'>, center: Vector3, rotation: Quaternion, offset: Vector3, out: Envelope, margin = MARGIN): Envelope {
-  renderedPosition(vehicle.object, center)
-  vehicle.object.getWorldQuaternion(rotation)
+  if (isTopLevelObject(vehicle.object)) {
+    center.copy(vehicle.object.position)
+    rotation.copy(vehicle.object.quaternion)
+  } else {
+    vehicle.object.getWorldPosition(center)
+    vehicle.object.getWorldQuaternion(rotation)
+  }
   if (vehicle.zorb.active) {
     offset.copy(vehicle.zorb.offset).applyQuaternion(rotation)
     center.add(offset)
     out.radius = out.rise = out.reach = vehicle.zorb.radius + margin; out.top = center.y + vehicle.zorb.radius
     return out
   }
-  const b = BODY[vehicle.kind] ?? BODY.buggy
-  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
-  for (let i = 0; i < 8; i++) {
-    offset.set(b[i & 1 ? 3 : 0], b[i & 2 ? 4 : 1], b[i & 4 ? 5 : 2]).applyQuaternion(rotation)
-    x0 = Math.min(x0, offset.x); y0 = Math.min(y0, offset.y); z0 = Math.min(z0, offset.z)
-    x1 = Math.max(x1, offset.x); y1 = Math.max(y1, offset.y); z1 = Math.max(z1, offset.z)
-  }
-  center.x += (x0 + x1) / 2; center.y += (y0 + y1) / 2; center.z += (z0 + z1) / 2
-  out.radius = (x1 - x0) / 2 + margin
-  out.reach = (z1 - z0) / 2 + margin
-  out.rise = (y1 - y0) / 2 + margin
-  out.top = center.y + (y1 - y0) / 2
+  const b = BODY_BOX[vehicle.kind] ?? BODY_BOX.buggy
+  const cx = b[0], cy = b[1], cz = b[2], hx = b[3], hy = b[4], hz = b[5]
+  const qx = rotation.x, qy = rotation.y, qz = rotation.z, qw = rotation.w
+  const xx = 2 * qx * qx, yy = 2 * qy * qy, zz = 2 * qz * qz
+  const xy = 2 * qx * qy, xz = 2 * qx * qz, yz = 2 * qy * qz
+  const wx = 2 * qw * qx, wy = 2 * qw * qy, wz = 2 * qw * qz
+  const r00 = 1 - (yy + zz), r01 = xy - wz, r02 = xz + wy
+  const r10 = xy + wz, r11 = 1 - (xx + zz), r12 = yz - wx
+  const r20 = xz - wy, r21 = yz + wx, r22 = 1 - (xx + yy)
+  center.x += r00 * cx + r01 * cy + r02 * cz
+  center.y += r10 * cx + r11 * cy + r12 * cz
+  center.z += r20 * cx + r21 * cy + r22 * cz
+  const ehx = Math.abs(r00) * hx + Math.abs(r01) * hy + Math.abs(r02) * hz
+  const ehy = Math.abs(r10) * hx + Math.abs(r11) * hy + Math.abs(r12) * hz
+  const ehz = Math.abs(r20) * hx + Math.abs(r21) * hy + Math.abs(r22) * hz
+  out.radius = ehx + margin
+  out.reach = ehz + margin
+  out.rise = ehy + margin
+  out.top = center.y + ehy
   return out
 }
