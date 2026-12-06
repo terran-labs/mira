@@ -48,12 +48,12 @@ const HALF_SQRT3 = SQRT3 * 0.5
 // supply the nearest site without a neighbourhood search in every fog fragment.
 function sunWeb(p: T.Node<'vec2'>, shift: T.Node<'vec2'>) {
   const period = vec2(1, SQRT3)
-  const scaled = p.mul(vec2(1, INV_SQRT3))
-  const a = scaled.fract().sub(.5).mul(period)
-  const b = scaled.add(.5).fract().sub(.5).mul(period)
-  const cell = select(a.dot(a).lessThan(b.dot(b)), a, b)
+  const scaled = p.mul(vec2(1, INV_SQRT3)).toVar()
+  const a = scaled.fract().sub(.5).mul(period).toVar()
+  const b = scaled.add(.5).fract().sub(.5).mul(period).toVar()
+  const cell = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
   const edge = (v: typeof p) => {
-    const q = v.abs()
+    const q = v.abs().toVar()
     const support = q.x.max(q.x.mul(.5).add(q.y.mul(HALF_SQRT3)))
     return smoothstep(.445, .494, support)
   }
@@ -181,7 +181,7 @@ export class Underwater {
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn water does.
       const here = mediumHere(blend).toVar()
-      const distSq = positionView.dot(positionView)
+      const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
@@ -196,40 +196,40 @@ export class Underwater {
           If(below.greaterThan(0.05).and(distSq.lessThan(25600)), () => {
             const distance = distSq.sqrt()
             const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
-            const nearGain = near.mul(causticGain)
+            const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
-              const flatN = dpx.cross(dpy)
-              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10))))
+              const flatN = dpx.cross(dpy).toVar()
+              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10)))).toVar()
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
-                const proj = p.xz.sub(causticSunShift.mul(below))
+                const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
                 If(cellular.greaterThan(.5), () => {
-                  const wave = vec2(sin(proj.y.mul(.69).add(time.mul(.49))), sin(proj.x.mul(.83).sub(time.mul(.36))))
-                  const q = proj.mul(.67).add(wave.mul(.44))
+                  const wave = vec2(sin(proj.y.mul(.69).add(time.mul(.49))), sin(proj.x.mul(.83).sub(time.mul(.36)))).toVar()
+                  const q = proj.mul(.67).add(wave.mul(.44)).toVar()
                   const fine = vec2(q.x.mul(.8).sub(q.y.mul(.6)), q.x.mul(.6).add(q.y.mul(.8)))
                   // The crossed wave slopes bend red and blue to opposite sides of a focus.
-                  const shift = wave.yx.mul(.009)
+                  const shift = wave.yx.mul(.009).toVar()
                   const fineShift = vec2(shift.x.mul(.8).sub(shift.y.mul(.6)), shift.x.mul(.6).add(shift.y.mul(.8)))
                   const web = sunWeb(q.add(time.mul(.07)), shift).mul(.83)
                     .add(sunWeb(fine.mul(1.54).sub(time.mul(.095)), fineShift).mul(.32))
                   caustic.assign(web.mul(nearGain).mul(upFace).mul(1.9))
                 }).Else(() => {
-                  const q = proj.mul(0.55)
-                  const t = time.mul(0.9)
+                  const q = proj.mul(0.55).toVar()
+                  const t = time.mul(0.9).toVar()
                   const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
-                  const r = q.add(warp)
-                  const t1 = t.mul(1.13), t2 = t.mul(0.87)
-                  const rx95 = r.x.mul(-0.95), ry165 = r.y.mul(1.65)
+                  const r = q.add(warp).toVar()
+                  const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
+                  const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
                   const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2)))
-                  const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
+                  const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
                   // A slow second pattern dims and brightens the network so it never reads as a grid.
                   const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                  const mainSq = lines.mul(lines)
-                  const shift = r.add(causticSunDisp)
-                  const sx95 = shift.x.mul(-0.95), sy165 = shift.y.mul(1.65)
+                  const mainSq = lines.mul(lines).toVar()
+                  const shift = r.add(causticSunDisp).toVar()
+                  const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
                   const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-                  const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
-                  const dispDelta = lines2.mul(lines2).sub(mainSq)
+                  const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
+                  const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
                   const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
                   caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
                 })
@@ -240,7 +240,7 @@ export class Underwater {
       }
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
-      const lit = output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here))
+      const lit = output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here)).toVar()
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
@@ -248,7 +248,7 @@ export class Underwater {
       // medium below does this along the sight line instead.
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
-      const seen = lit.toVar()
+      const seen = vec3(lit).toVar()
       If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
@@ -266,8 +266,8 @@ export class Underwater {
       const needAir = here.lessThan(0.999).toVar()
       If(here.greaterThan(0.001), () => {
         // Share one inverseSqrt for both distance and orthonormal view direction.
-        const invDist = inverseSqrt(max(distSq, 1e-10))
-        const distance = distSq.mul(invDist)
+        const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
+        const distance = distSq.mul(invDist).toVar()
         // Use the drawn ray. Unbent terrain coordinates give the shafts a different
         // direction on each side of a distant ridge on a curved world.
         view.assign(cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist))
@@ -277,9 +277,9 @@ export class Underwater {
         airPath.assign(float(0))
         // Skip surface-exit division and Snell emergence math on downward-looking or lava pixels.
         If(exits, () => {
-          const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
+          const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5)).toVar()
           waterDist.assign(distance.min(toSurface))
-          const emerges = distance.greaterThan(toSurface)
+          const emerges = distance.greaterThan(toSurface).toVar()
           emergesFlag.assign(select(emerges, float(1), float(0)))
           airPath.assign(distance.sub(toSurface).max(0))
           If(emerges, () => { needAir.assign(true) })
@@ -296,12 +296,12 @@ export class Underwater {
         If(airPath.greaterThan(0.001), () => {
           window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
         })
-        const kept = exp(waterDist.mul(extinction).negate()).mul(window)
+        const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         const water = vec3(0).toVar()
         // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999).
         If(lava.lessThan(0.999), () => {
           // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
-          const emerges = emergesFlag.greaterThan(0.5)
+          const emerges = emergesFlag.greaterThan(0.5).toVar()
           const incident = select(emerges, airRes.rgb, lit)
           const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
           const shafts = float(0).toVar()
@@ -321,7 +321,7 @@ export class Underwater {
           const crust = smoothstep(0.62, 0.75, mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5))
           const upward = view.y.mul(0.5).add(0.5)
           const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
-          const molten = mix(glow, lit.add(tint.mul(0.25)), kept)
+          const molten = mix(glow, lit.add(tint.mul(0.25)), kept).toVar()
           mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
         })
         finalRes.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, output.a), mix(airRes, vec4(mediumColor, output.a), here)))

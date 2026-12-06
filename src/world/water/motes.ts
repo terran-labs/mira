@@ -65,18 +65,19 @@ export class Motes {
       hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
     }))
     const displaced = Fn(() => {
-      const out = at.toVar()
+      const atPos = at.toVar()
+      const out = vec3(atPos).toVar()
       If(this.plankton.greaterThan(0), () => {
         for (const source of sources) {
           If(source.velocity.w.greaterThan(0.001), () => {
             const flow = source.velocity.xyz
-            const delta = at.sub(source.hull)
+            const delta = atPos.sub(source.hull).toVar()
             const along = delta.dot(flow).clamp(-5, 0)
-            const radial = delta.sub(flow.mul(along))
-            const radiusSq = radial.dot(radial)
+            const radial = delta.sub(flow.mul(along)).toVar()
+            const radiusSq = radial.dot(radial).toVar()
             // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
             If(radiusSq.lessThan(6.76), () => {
-              const radius = radiusSq.sqrt()
+              const radius = radiusSq.sqrt().toVar()
               const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
               out.addAssign(radial.add(flow.cross(radial).mul(.32)).div(radius.max(.4)).mul(force))
             })
@@ -92,10 +93,11 @@ export class Motes {
     const localLenSq = local.dot(local)
     const moteAlphaVert = Fn(() => {
       const out = float(0).toVar()
-      If(localLenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(localLenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)), () => {
+      const lenSq = localLenSq.toVar()
+      If(lenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(lenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)), () => {
         const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface))).toVar()
         If(inLiquid.greaterThan(0.001), () => {
-          const localLen = localLenSq.sqrt()
+          const localLen = lenSq.sqrt().toVar()
           const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
           const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
           out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)))
@@ -105,10 +107,10 @@ export class Motes {
     })()
     const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0))
     material.scaleNode = vec2(size, size)
-    const pUv = uv().sub(0.5)
     const disc = Fn(() => {
       const out = float(0).toVar()
-      const r2 = pUv.dot(pUv)
+      const pUv = uv().sub(0.5).toVar()
+      const r2 = pUv.dot(pUv).toVar()
       If(r2.lessThan(0.25), () => {
         out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())))
       })
@@ -118,18 +120,19 @@ export class Motes {
     const moteCol = Fn(() => {
       const col = mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava).toVar()
       If(this.plankton.greaterThan(0).and(moteAlphaVert.greaterThan(0.001)), () => {
+        const pos = displaced.toVar()
         const flare = float(0).toVar()
         for (const source of sources) for (const lamp of source.lamps) {
           If(lamp.w.greaterThan(0.001), () => {
-            const ray = displaced.sub(lamp.xyz)
-            const distSq = ray.dot(ray)
+            const ray = pos.sub(lamp.xyz).toVar()
+            const distSq = ray.dot(ray).toVar()
             // Falloff reaches 0 at 32 m (1024 m^2).
             If(distSq.lessThan(1024), () => {
-              const distance = distSq.sqrt()
-              const angle = ray.dot(source.axis.xyz).div(distance.max(.001))
+              const distance = distSq.sqrt().toVar()
+              const angle = ray.dot(source.axis.xyz).div(distance.max(.001)).toVar()
               If(angle.greaterThan(source.axis.w), () => {
                 const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-                const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance)))
+                const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance))).toVar()
                 If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
               })
             })
