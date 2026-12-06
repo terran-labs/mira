@@ -60,8 +60,15 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
     const c = cosA.toVar() as N
     // Match Environment.ts: 0.05^4 = 6.25e-6 is invisible, skipping pow() near perpendicular.
     If(c.greaterThan(0.05), () => {
-      let towardW = pow(c, u.lobe) as N
-      if (u.lit) towardW = towardW.mul(u.lit)
+      const lobeW = float(0).toVar() as N
+      // Daytime lobe == 4: two squarings replace exp2/log2 pow() across sunward sky haze pixels.
+      If((u.lobe as N).lessThanEqual(4.001), () => {
+        const c2 = c.mul(c)
+        lobeW.assign(c2.mul(c2))
+      }).Else(() => {
+        lobeW.assign(pow(c, u.lobe))
+      })
+      const towardW = u.lit ? lobeW.mul(u.lit) : lobeW
       out.addAssign((u.towardDelta ?? u.toward.sub(u.side)).mul(towardW))
     }).ElseIf(c.lessThan(-0.001), () => {
       out.addAssign((u.awayDelta ?? u.away.sub(u.side)).mul(c.negate()))

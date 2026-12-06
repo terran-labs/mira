@@ -348,8 +348,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     return t * t * (3 - 2 * t)
   })
   const distCam = fogLength as N
-  // Uniform guard skips normalWorld dot and smoothsteps at night and past 1800 m.
-  const airLit = Fn(() => {
+  // Callable TSL helper (invoked inside sunward guards in fogColor and heightFog.sunGlow)
+  // so ~70% of pixels looking away from the sun skip normalWorld dot and smoothsteps completely.
+  const airLitFn = Fn(() => {
     const out = float(1).toVar() as N
     If((sunUp as N).greaterThan(0.001).and(distCam.lessThan(1800)), () => {
       const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
@@ -357,14 +358,22 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       out.assign(mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)))
     })
     return out
-  })() as N
+  })
   const side = fogSide as N
   const fogColor = Fn(() => {
     const out = side.toVar() as N
     const c = cosA.toVar() as N
     // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
     If(c.greaterThan(0.05), () => {
-      out.addAssign((fogTowardDelta as N).mul(pow(c, fogLobe as N).mul(airLit)))
+      const lobeW = float(0).toVar() as N
+      // During daytime (low == 0), fogLobe is identically 4: two squarings replace exp2/log2 pow().
+      If((fogLobe as N).lessThanEqual(4.001), () => {
+        const c2 = c.mul(c)
+        lobeW.assign(c2.mul(c2))
+      }).Else(() => {
+        lobeW.assign(pow(c, fogLobe as N))
+      })
+      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitFn())))
     }).ElseIf(c.lessThan(0), () => {
       out.addAssign((fogAwayDelta as N).mul(c.negate()))
     })
@@ -379,7 +388,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const banks = createFogBanks(_terrain)
   // Swept only when something asks (the volumetric fog), so it costs nothing where that is off.
   const terrainShade = createTerrainShade(_terrain)
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
+  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -432,7 +441,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
     get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
-    get look() { return Math.round(Number(params.get('terrain.look')?.value ?? 2)) },
+    get look() { if (!terrainLookParam) terrainLookParam = params.get('terrain.look'); return Math.round(Number(terrainLookParam?.value ?? 2)) },
     sky: cloudSky,
   }
 
@@ -745,44 +754,54 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
     const hz = sky.haze, h = hazeNow(skyHazeState), aer = aerialDensityNow()
-    const bearing = fogState.sunXZ
-    midDirScratch[0] = -bearing.y * HORIZONTAL_MID
-    midDirScratch[2] = bearing.x * HORIZONTAL_MID
-    const mid = capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, midRgbScratch), 1e3), FOG_MAX)
-    if (leftAir > 0) {
-      const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
-      for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
+    const hasAnyHaze = h.density > 0 || fogState.density * air > 0 || aer > 0
+    if (hasAnyHaze) {
+      const bearing = fogState.sunXZ
+      midDirScratch[0] = -bearing.y * HORIZONTAL_MID
+      midDirScratch[2] = bearing.x * HORIZONTAL_MID
+      const mid = capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, midRgbScratch), 1e3), FOG_MAX)
+      if (leftAir > 0) {
+        const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
+        for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
+      }
+      hz.mid.value.set(mid[0], mid[1], mid[2])
+      const camAbove = Math.max(0, game.camera.position.y - h.sea)
+      const invR = curveFactor()
+      const aerialH = aerialHeightNow()
+      hz.strength.value = horizonHaze.value
+      hz.density.value = h.density
+      hz.height.value = h.height
+      hz.aerialDensity.value = aer
+      hz.aerialHeight.value = aerialH
+      hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
+      hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
+      hz.curvedK.value = h.height * invR * EIGHT_INV_PI
+      hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
+      // The uniform fog thins with the air too, as it does on the land (fog.ts).
+      const camAirForFog = planetary ? (game.camera.position.y >= ATMO_MIN_ALTITUDE ? camAirAtAltitude : airAt(game.camera.position.y, atmo.shape)) : 1
+      hz.uniformDensity.value = fogState.density * air * camAirForFog
+      hz.camAbove.value = camAbove
+      hz.invR.value = invR
+      ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
+      ;(hz.side.value as THREE.Vector3).copy(fogState.side)
+      ;(hz.away.value as THREE.Vector3).copy(fogState.away)
+      ;(hz.towardDelta.value as THREE.Vector3).copy(fogState.towardDelta)
+      ;(hz.awayDelta.value as THREE.Vector3).copy(fogState.awayDelta)
+      ;(hz.sunXZ.value as THREE.Vector2).copy(fogState.sunXZ)
+      hz.lobe.value = fogState.lobe
+      const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
+      ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
+      const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+      ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
+      hz.tintAmount.value = hazeTintAmount.value
+    } else {
+      hz.strength.value = 0
+      hz.density.value = 0
+      hz.aerialDensity.value = 0
+      hz.camDensity.value = 0
+      hz.camAerialDensity.value = 0
+      hz.uniformDensity.value = 0
     }
-    hz.mid.value.set(mid[0], mid[1], mid[2])
-    const camAbove = Math.max(0, game.camera.position.y - h.sea)
-    const invR = curveFactor()
-    const aerialH = aerialHeightNow()
-    hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
-    hz.density.value = h.density
-    hz.height.value = h.height
-    hz.aerialDensity.value = aer
-    hz.aerialHeight.value = aerialH
-    hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
-    hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
-    hz.curvedK.value = h.height * invR * EIGHT_INV_PI
-    hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
-    // The uniform fog thins with the air too, as it does on the land (fog.ts).
-    const camAirForFog = planetary ? (game.camera.position.y >= ATMO_MIN_ALTITUDE ? camAirAtAltitude : airAt(game.camera.position.y, atmo.shape)) : 1
-    hz.uniformDensity.value = fogState.density * air * camAirForFog
-    hz.camAbove.value = camAbove
-    hz.invR.value = invR
-    ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
-    ;(hz.side.value as THREE.Vector3).copy(fogState.side)
-    ;(hz.away.value as THREE.Vector3).copy(fogState.away)
-    ;(hz.towardDelta.value as THREE.Vector3).copy(fogState.towardDelta)
-    ;(hz.awayDelta.value as THREE.Vector3).copy(fogState.awayDelta)
-    ;(hz.sunXZ.value as THREE.Vector2).copy(fogState.sunXZ)
-    hz.lobe.value = fogState.lobe
-    const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
-    ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
-    const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
-    ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
-    hz.tintAmount.value = hazeTintAmount.value
     banks.update(hour, game.camera.position, sun[1])
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.

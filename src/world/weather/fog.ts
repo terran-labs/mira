@@ -129,6 +129,8 @@ export interface FogSun {
   color: () => THREE.Color
   /** 0 to 1, how far the air in front of this surface is in sunlight (Environment's airLit). */
   lit?: N
+  /** Lazy TSL builder for `lit`, evaluated strictly inside the sunward lobe guard. */
+  litFn?: () => N
   /** The sky's light on an upward face (Environment's hemisphere light colour), for lit mist. */
   sky?: () => THREE.Color
 }
@@ -220,10 +222,19 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // dot(tint, LUM) + max + div across the whole scene.
   const tintNorm = new THREE.Vector3(1, 1, 1)
   let tintAmount = 0
-  const live = <T,>(initial: T, read: (frame?: { camera?: THREE.Camera | null }) => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
-  const density = live(state.density, () => { hazeNow(state); return state.density })
-  const invHeight = live(1 / state.height, () => 1 / state.height)
-  const sea = live(state.sea, () => state.sea)
+  const live = <T,>(initial: T, read: (frame?: { camera?: THREE.Camera | null; renderId?: number }) => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
+  let lastHazeRenderId = -1
+  const readHaze = (frame?: { renderId?: number }) => {
+    const rid = frame?.renderId
+    if (rid === undefined || rid !== lastHazeRenderId) {
+      hazeNow(state)
+      if (rid !== undefined) lastHazeRenderId = rid
+    }
+    return state
+  }
+  const density = live(state.density, (f) => readHaze(f).density)
+  const invHeight = live(1 / state.height, (f) => 1 / readHaze(f).height)
+  const sea = live(state.sea, (f) => readHaze(f).sea)
   const tintNormU = live(tintNorm, () => {
     const r = hazeTintR.value, g = hazeTintG.value, b = hazeTintB.value
     const invLum = 1 / Math.max(r * 0.2126 + g * 0.7152 + b * 0.0722, 0.05)
@@ -239,8 +250,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // pixel: (haze a_c, exp(-a_c), aerial a_c, exp(-a_c)). Same camera as `cameraPosition`.
   const camTerms = new THREE.Vector4(0, 1, 0, 1)
   const camWorld = new THREE.Vector3()
-  const camU = live(camTerms, (frame?: { camera?: THREE.Camera | null }) => {
-    const h = hazeNow(camState)
+  const camU = live(camTerms, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
+    const h = readHaze(frame)
     const above = Math.max((frame?.camera ? camWorld.setFromMatrixPosition(frame.camera.matrixWorld).y : 0) - h.sea, -5)
     const a = above / h.height, b = above / aerialHeightNow()
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
@@ -254,7 +265,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const planetary = live(0, () => atmoLive.on)
   const aerialMean = Fn(() => {
     const out = float(1).toVar() as N
-    If((aerialDensity as N).greaterThan(1e-7).or((planetary as N).greaterThan(0.5)), () => {
+    If((aerialDensity as N).greaterThan(1e-7).or((planetary as N).greaterThan(0.5).and((uniformDensity as N).greaterThan(1e-7))), () => {
       out.assign(meanExp(camU.z, camU.w, above.mul(ah)))
     })
     return out
@@ -359,8 +370,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     If((aerialDensity as N).greaterThan(1e-7), () => {
       out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
     }).Else(() => {
-      const s = exp(tau.negate())
-      out.assign(vec3(s, s, s))
+      If(tau.greaterThan(1e-7), () => {
+        const s = exp(tau.negate())
+        out.assign(vec3(s, s, s))
+      })
     })
     return out
   })() as N
@@ -401,7 +414,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const c4 = c2.mul(c2) as N
           const lobe = c4.mul(c4) as N
           const share = tauA.div(tau.add(tauA).add(1e-6)) as N
-          out.assign(vec3(sCol).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.lit ?? float(1))))
+          out.assign(vec3(sCol).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
         })
       })
       return out
@@ -450,4 +463,3 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor }
 }
 const weightsValue = new THREE.Vector3()
-const camState = { density: 0, height: 70, sea: 0 }
