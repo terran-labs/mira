@@ -4,6 +4,28 @@ import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { postOn } from '../../src/fx/post/params'
 import { warmGear, warmStats } from '../../src/weapons/warm'
+import { attachWaterHalf, resetWaterSplitSurface, setWaterSplitSurface } from '../../src/world/water/sideOfSurface'
+
+it('keeps a far-side batch dormant when gear warms in a world without water', () => {
+  const scene = new THREE.Scene()
+  let warm!: System
+  const game = { scene, camera: new THREE.PerspectiveCamera(), add(s: System) { warm = s }, remove(s: System) { s.dispose?.() } } as unknown as Game
+  const near = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial())
+  const far = new THREE.Mesh(near.geometry, near.material)
+  setWaterSplitSurface(false, 0, false)
+  const detach = attachWaterHalf(near, far, 1)
+  const release = warmGear(game, [], undefined, () => [near, far])
+  try {
+    warm.prepareWorldDraw!()
+    expect(near.visible).toBe(true)
+    expect(far.visible).toBe(false)
+    setWaterSplitSurface(true, 0, true)
+    warm.prepareWorldDraw!()
+    expect(far.visible).toBe(true)
+  } finally {
+    release(); detach(); resetWaterSplitSurface(); near.geometry.dispose(); near.material.dispose()
+  }
+})
 
 it('rewarms after a post effect change and detaches when its last user leaves', () => {
   const scene = new THREE.Scene(), systems: System[] = []

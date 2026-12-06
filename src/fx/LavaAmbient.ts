@@ -289,9 +289,7 @@ export class LavaAmbient implements System {
     this.bedFrame.value.set(1 / (bed?.size ?? 2048), bed ? 0.5 / bed.texture.image.width : 0, bed?.reference ?? 0)
   }
 
-  /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
-  update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
-    const active = this.on && seaActive
+  prepareBatches(active: boolean): void {
     if (!active && this.totalCount === 0) return
     const budget = active ? Math.min(particleBudget.value, qualityBudget().particles) : 0
     const count = active ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
@@ -306,7 +304,12 @@ export class LavaAmbient implements System {
     this.glow.visible = glowCount > 0
     this.smoke.geometry.instanceCount = smokeCount
     this.smoke.visible = smokeCount > 0
-    if (count === 0) return
+  }
+
+  /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
+  update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
+    this.prepareBatches(this.on && seaActive)
+    if (this.totalCount === 0) return
     for (let i = 0; i < this.swell.length; i++) {
       const c = swell?.components[i]
       this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)

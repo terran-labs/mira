@@ -20,6 +20,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { graphicsLevel } from '../core/quality'
+import { mayHaveWaterSplit } from '../world/water/sideOfSurface'
 
 /** Drawn frames to stay visible at the start: the first frames compile everything in view. */
 const START_FRAMES = 12
@@ -38,14 +39,17 @@ function exposeBatch(mesh: THREE.Mesh): () => void {
   const { start, count } = geometry.drawRange
   const instanced = geometry instanceof THREE.InstancedBufferGeometry ? geometry : null
   const empty = instanced?.instanceCount === 0
+  const water = mayHaveWaterSplit()
   const hiddenChildren: THREE.Object3D[] = []
   for (const child of mesh.children) {
-    if (child.userData.splitAcrossWater && !child.visible) {
+    if (water && child.userData.splitAcrossWater && !child.visible) {
       hiddenChildren.push(child)
       child.visible = true
     }
   }
-  mesh.visible = true
+  // Some registrations include the far half itself. Its fragment weight is
+  // zero on a lava world, including when gear preparation runs on the first live frame.
+  mesh.visible = water || !(mesh.userData.splitAcrossWater && mesh.parent?.userData.splitAcrossWater)
   if (count === 0) geometry.setDrawRange(0, 3)
   if (instanced && empty) instanced.instanceCount = 1
   return () => {

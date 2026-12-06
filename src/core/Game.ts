@@ -63,6 +63,8 @@ export interface System {
   renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
   precompileMeshes?(): Iterable<THREE.Mesh>
+  /** Dormant local effects needed on both the initial and reduced entry targets. */
+  precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1190,7 +1192,7 @@ export class Game {
       }
       check()
     }
-    const draw = (vehicleKind?: string, view: 'all' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -1206,6 +1208,7 @@ export class Game {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
+            : view === 'first' ? system.precompileFirstMeshes?.()
             : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
           if (!meshes) continue
           for (const mesh of meshes) {
@@ -1253,8 +1256,9 @@ export class Game {
       const governor = this.quality?.governor
       let reduced: AdjacentRenderPreset | undefined
       if (chain?.warmCovered && governor?.auto) {
-        // The first draw binds the scene and camera before the chain can identify either preset.
-        draw(undefined, 'settled')
+        // Bind the full target with its dormant effects before preparing the reduced one.
+        // A slow entry can reach its deadline before the later scenery and vehicle sweeps.
+        draw(undefined, 'first')
         const full = this.quality.renderPreset(governor.level, true)
         const shed = this.quality.renderPreset(governor.level, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
