@@ -113,6 +113,7 @@ export class ChatCard {
   private readonly menu = document.createElement('div')
   private readonly live = document.createElement('div')
   private readonly headToggle: HTMLButtonElement
+  private readonly headSum: HTMLElement
   private readonly tabsBar: HTMLElement
   private readonly messagesTab: HTMLButtonElement
   private readonly voiceTab: HTMLButtonElement
@@ -182,6 +183,7 @@ export class ChatCard {
       <span class="wi-chev" aria-hidden="true"></span>`
     oldHead.replaceWith(head)
     this.headToggle = head.querySelector<HTMLButtonElement>('.wi-head-toggle')!
+    this.headSum = head.querySelector<HTMLElement>('.wi-sum')!
     this.headToggle.setAttribute('aria-expanded', String(this.card.classList.contains('is-open')))
     this.tabsBar = head.querySelector<HTMLElement>('.chat-tabs')!
     this.messagesTab = head.querySelector<HTMLButtonElement>('#chat-tab-messages')!
@@ -390,8 +392,8 @@ export class ChatCard {
 
   /** The closed card's summary, kept current here; the stack also refreshes it while open. */
   private syncSummary(): void {
-    const sum = this.card?.querySelector('.wi-head .wi-sum')
-    if (sum) { const text = this.summary(); if (sum.textContent !== text) sum.textContent = text }
+    const text = this.summary()
+    if (this.headSum.textContent !== text) this.headSum.textContent = text
   }
 
   private summary(): string {
@@ -421,15 +423,18 @@ export class ChatCard {
 
   private syncTabCues(): void {
     const showUnread = this.unread > 0 && this.activeTab !== 'messages'
-    this.tabCount.hidden = !showUnread
-    this.tabCount.textContent = showUnread ? (this.unread > 99 ? '99+' : String(this.unread)) : ''
-    this.messagesTab.setAttribute('aria-label', showUnread ? `Messages, ${chatSummary(this.unread)}` : 'Messages')
+    if (this.tabCount.hidden !== !showUnread) this.tabCount.hidden = !showUnread
+    const countText = showUnread ? (this.unread > 99 ? '99+' : String(this.unread)) : ''
+    if (this.tabCount.textContent !== countText) this.tabCount.textContent = countText
+    const msgLabel = showUnread ? `Messages, ${chatSummary(this.unread)}` : 'Messages'
+    if (this.messagesTab.getAttribute('aria-label') !== msgLabel) this.messagesTab.setAttribute('aria-label', msgLabel)
     const voiceText = this.voiceSummary?.().trim() ?? ''
     const liveState = this.hasVoice && this.activeTab !== 'voice' ? voiceLiveState(voiceText) : 'off'
     this.voiceTab.classList.toggle('is-voice-live', liveState !== 'off')
-    if (liveState === 'off') delete this.voiceTab.dataset.voiceState
-    else this.voiceTab.dataset.voiceState = liveState
-    this.voiceTab.setAttribute('aria-label', liveState !== 'off' ? `Voice, ${voiceText}` : 'Voice')
+    if (liveState === 'off') { if ('voiceState' in this.voiceTab.dataset) delete this.voiceTab.dataset.voiceState }
+    else if (this.voiceTab.dataset.voiceState !== liveState) this.voiceTab.dataset.voiceState = liveState
+    const voiceLabel = liveState !== 'off' ? `Voice, ${voiceText}` : 'Voice'
+    if (this.voiceTab.getAttribute('aria-label') !== voiceLabel) this.voiceTab.setAttribute('aria-label', voiceLabel)
   }
 
   private wasOpen = false
@@ -625,26 +630,42 @@ export class ChatCard {
   }
 
   private renderStrip(): void {
-    if (this.isOpen || !chatOverlay.value || !chatShow.value) { this.strip.replaceChildren(); return }
+    if (this.isOpen || !chatOverlay.value || !chatShow.value) { if (this.strip.childElementCount > 0) this.strip.replaceChildren(); return }
     const now = performance.now()
     const recent = this.options.channel.visible().filter((l) => now - l.at < STRIP_MS).slice(-STRIP_LINES)
-    const keep = new Set(recent.map((l) => String(l.seq)))
-    for (const child of [...this.strip.children] as HTMLElement[]) if (!keep.has(child.dataset.seq!)) child.remove()
-    for (const l of recent) if (!this.strip.querySelector(`[data-seq="${l.seq}"]`)) this.strip.append(this.lineElement(l, true, 'div'))
+    const keep = new Set<string>()
+    for (let i = 0; i < recent.length; i++) keep.add(String(recent[i].seq))
+    const children = this.strip.children
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i] as HTMLElement
+      if (!keep.has(child.dataset.seq!)) child.remove()
+    }
+    for (let i = 0; i < recent.length; i++) {
+      const l = recent[i]
+      if (!this.strip.querySelector(`[data-seq="${l.seq}"]`)) this.strip.append(this.lineElement(l, true, 'div'))
+    }
   }
 
   private fadeStrip(): void {
-    if (this.isOpen || !this.strip.children.length) { this.strip.classList.remove('is-yielding'); return }
+    const children = this.strip.children
+    if (this.isOpen || children.length === 0) { this.strip.classList.remove('is-yielding'); return }
     // Step back when a vehicle's name label or a readout passes behind the strip.
     const box = this.strip.getBoundingClientRect()
-    const under = [...document.querySelectorAll<HTMLElement>('.mira-nametags > *, .fh-read')].some((el) => {
+    let under = false
+    const blockers = document.querySelectorAll<HTMLElement>('.mira-nametags > *, .fh-read')
+    for (let i = 0; i < blockers.length; i++) {
+      const el = blockers[i]
+      if (el.style.display === 'none') continue
       const r = el.getBoundingClientRect()
-      return r.width > 0 && el.style.display !== 'none' && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom
-    })
+      if (r.width > 0 && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom) { under = true; break }
+    }
     this.strip.classList.toggle('is-yielding', under)
     const now = performance.now()
-    for (const child of [...this.strip.children] as HTMLElement[]) {
-      const line = this.options.channel.lines.find((l) => String(l.seq) === child.dataset.seq)
+    const lines = this.options.channel.lines
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i] as HTMLElement
+      const seq = child.dataset.seq
+      const line = lines.find((l) => String(l.seq) === seq)
       if (!line || now - line.at > STRIP_MS) child.classList.add('is-leaving')
       if (!line || now - line.at > STRIP_MS + 700) child.remove()
     }
@@ -675,9 +696,10 @@ export class ChatCard {
     name.append(...markedName({ name: line.name, bot: line.bot, color: line.color, role: line.role }, line.mine ? 'You' : line.name))
     content.append(name)
     const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = line.text
-    const time = document.createElement('time'); time.className = 'chat-time'; time.dateTime = new Date(line.wall).toISOString(); time.textContent = timeOf(line.wall)
+    const formattedTime = timeOf(line.wall)
+    const time = document.createElement('time'); time.className = 'chat-time'; time.dateTime = new Date(line.wall).toISOString(); time.textContent = formattedTime
     content.append(text, time)
-    row.title = timeOf(line.wall)
+    row.title = formattedTime
     return row
   }
 
