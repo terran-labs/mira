@@ -80,7 +80,7 @@ export class ParticleBatch {
   private readonly gust={x:0,y:0,z:0}
   constructor(capacity:number,sprite:Sprite,additive=false,octaves=2,motion:ParticleMotion={}){
     this.buffers = particleBuffers(capacity)
-    const cfg=attribute('fxSettings','vec4'),age=this.clock.sub(cfg.x),unit=age.div(cfg.y).clamp(0,1)
+    const cfg=attribute('fxSettings','vec4'),age=this.clock.sub(cfg.x).toVar(),unit=age.div(cfg.y).clamp(0,1).toVar()
     const aliveBool = age.greaterThanEqual(0).and(age.lessThan(cfg.y))
     // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
     // The size grew with age without end, so every dead slot was still drawn, transparent and
@@ -89,15 +89,15 @@ export class ParticleBatch {
     // Motion is solved in closed form from the birth record, so nothing uploads after emission:
     // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
-    const t=age.max(0),birthVelocity=attribute('fxVelocity','vec3')
+    const t=age.max(0).toVar(),birthVelocity=attribute('fxVelocity','vec3')
     const slowed = drag > 0
       ? Fn(() => {
         const r = float(1).toVar()
         If(aliveBool, () => { r.assign(t.mul(-drag).exp()) })
         return r
-      })()
+      })().toVar()
       : float(1)
-    const seedVert = particleSeed(cfg.x, float(instanceIndex))
+    const seedVert = particleSeed(cfg.x, float(instanceIndex)).toVar()
     let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).mul(1/drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
     if(wander){
@@ -110,12 +110,13 @@ export class ParticleBatch {
       })()
       positionNode = positionNode.add(drift)
     }
+    positionNode = positionNode.toVar()
     // On screen flight direction and speed, for sparks drawn as streaks along their path.
     const flight=streak?Fn(()=>{
       const v=vec2(0,0).toVar()
       If(aliveBool,()=>{v.assign(cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0,t.mul(lift),0)),0)).xy)})
       return v
-    })():null
+    })().toVar():null
     // One material per noise octave count, so the shader compiler sees a literal count at each
     // level. The mesh swaps materials rather than one material swapping graphs: three releases a
     // pipeline when its last material moves to another graph, so switching back (a drop to Minimal
@@ -134,8 +135,8 @@ export class ParticleBatch {
         const w = float(0).toVar()
         If(aliveBool, () => { w.assign(waterHalfWeight(positionNode, half)) })
         return w
-      })()
-      const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0)))
+      })().toVar()
+      const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0))).toVar()
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
       // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication.
       const vertTint = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
@@ -164,25 +165,25 @@ export class ParticleBatch {
         If(aliveBool,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
         return rot
       })()
-      const p = uv().mul(2).sub(1)
-      const pLenSq = p.lengthSq()
+      const p = uv().mul(2).sub(1).toVar()
+      const pLenSq = p.lengthSq().toVar()
       // Round mask is identically 0 outside the inscribed disc (|p| >= 1, 21.5% of every quad);
       // guard sprite() and sqrt() so outer corner pixels and zero-alpha particles skip all procedural noise octaves and fire ramps.
       const looked = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
-          const pLen = pLenSq.sqrt()
+          const pLen = pLenSq.sqrt().toVar()
           const round = float(1).sub(smoothstep(.84, 1, pLen))
           const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
           if (fire) {
-            const w = vPart.w.mul(round)
+            const w = vPart.w.mul(round).toVar()
             out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
           } else {
             out.assign(vec4(s.rgb, s.alpha.mul(round).mul(vPart.w)))
           }
         })
         return out
-      })()
+      })().toVar()
       if(fire){
         // Fire comes in fast and dies away slowly, and carries its own cover: the colour is added
         // whole and the alpha hides the background, so both take the same weight.

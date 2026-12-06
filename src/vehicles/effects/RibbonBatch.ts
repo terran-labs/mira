@@ -130,7 +130,7 @@ export class RibbonBatch {
           m.positionNode=Fn(()=>{
             const pos=positionLocal.toVar()
             If(trailAlive,()=>{
-              const across3=cross(s.xyz,cameraPosition.sub(positionLocal))
+              const across3=cross(s.xyz,cameraPosition.sub(positionLocal)).toVar()
               pos.assign(positionLocal.add(across3.mul(inverseSqrt(max(across3.dot(across3),1e-10))).mul(s.w)))
             })
             return pos
@@ -139,7 +139,7 @@ export class RibbonBatch {
         // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.
         const vTrail=vec4(vertColor,vertOpacity).toVarying(half==='far'?'vTrailFar':'vTrailNear')
         m.colorNode=vTrail.xyz
-        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
+        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2)).toVar()
         const across=across0.mul(across0)
         // Skip 10-wave-sine waterHalfWeight on transparent/expired trail pixels.
         m.opacityNode=Fn(()=>{
