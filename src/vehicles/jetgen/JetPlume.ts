@@ -375,7 +375,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const w: N = waterHalfWeight(positionWorld, half)
   const shaded: N = Fn(([hw, rv]: [N, N]) => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(hw.greaterThan(0.001), () => {
+    If(hw.greaterThan(0.001).and(strength.mul(brightness).greaterThan(0.001)), () => {
       const s = sub.toVar()
       const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
       const airOut = vec4(0, 0, 0, 0).toVar()
@@ -439,12 +439,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const cells = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
         const cell = floor(cells), inCell = fract(cells).sub(.5)
         const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
-        const b1 = fract(sin(seed).mul(43758.5453)), b2 = fract(sin(seed.add(1.7)).mul(24634.6345)), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
-        const present = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
-        const size = b2.mul(.16).add(.14)
-        const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-        const bubble = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
-          .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
+        const b1 = fract(sin(seed).mul(43758.5453))
+        const bubble = float(0).toVar()
+        // Skip 2x sin() hashes, length(), and 2x smoothstep() on ~55% of underwater jet cells with no bubble.
+        If(b1.greaterThan(float(1).sub(under.y.mul(.45))), () => {
+          const b2 = fract(sin(seed.add(1.7)).mul(24634.6345)), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
+          const size = b2.mul(.16).add(.14)
+          const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
+          bubble.assign(float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
+            .mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+        })
         const ring = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
         const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
           .mul(mix(float(1), float(.6), sheath))

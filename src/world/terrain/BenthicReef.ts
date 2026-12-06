@@ -159,16 +159,26 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     const out = vec4(0.5, 0, 0, 0).toVar()
     const bs = bedSeen.toVar()
     If(bs.greaterThan(0.001), () => {
-      const hard: N = hardOf(bed)
+      const hard: N = hardOf(bed).toVar()
       // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
       // that has healed leaves a soft change of tone and never a stair of pixels.
-      const beside: N = bed.add(through.sub(0.5).sign())
-      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
-      const tone: N = mix(hard, hardOf(beside), into)
-      const cast: N = mix(castOf(bed), castOf(beside), into)
+      // Skip neighbour hardOf/castOf (2x sin) on ~85% of bed interior pixels where into == 0.
+      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
+      const tone: N = hard.toVar()
+      const cast: N = castOf(bed).toVar()
+      If(into.greaterThan(0.001), () => {
+        const beside: N = bed.add(through.sub(0.5).sign())
+        tone.assign(mix(hard, hardOf(beside), into))
+        cast.assign(mix(castOf(bed), castOf(beside), into))
+      })
       // A parting is as open as its own number says, and breaks off where the stone has healed.
-      const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-      const part: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bs)
+      // Skip parting sin() + smoothstep on ~76% of bed interior pixels away from partings.
+      const partBand: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+      const part: N = float(0).toVar()
+      If(partBand.greaterThan(0.001), () => {
+        const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+        part.assign(partBand.mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bs))
+      })
       const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
       const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
       out.assign(vec4(tone, cast, part, nose))
