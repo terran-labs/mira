@@ -1,5 +1,6 @@
 import { glassStyle } from '../../ui/inspector/params'
-import { monumentPhenomena } from '../../../shared/previewParams'
+import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
+import { submergedOptics } from '../../world/water/opticsMath'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { channel } from '../../core/channel'
@@ -331,6 +332,7 @@ export class PostChain {
     focusFar: uniform(20),
     /** Metres of water above the lens, where a rising sight line leaves the water. */
     focusDepth: uniform(0),
+    optics: uniform(0),
     /**
      * The film at the waterline (water.meniscusBlur, water.meniscusWidth), pixels at
      * REFERENCE_HEIGHT: (blur reach, soft edge). The reach is 0 unless the lens is split by a
@@ -606,6 +608,7 @@ export class PostChain {
     if (lens?.kind) this.lensInLava = lens.kind === 'lava'
     const inWater = this.lensInLava ? 0 : cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
+    u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
     u.focusSplit.value = cover === 'split' ? 1 : 0
     u.focusNear.value = P.postUnderwaterFocusNear.value
@@ -1382,6 +1385,17 @@ export class PostChain {
       const sharp = hdr
       hdr = Fn(() => {
         const c = vec3(sharp).toVar()
+        If(u.optics.greaterThan(0), () => {
+          const at = uv()
+          const radial = at.sub(.5).mul(2)
+          const edge = smoothstep(.5, 1.38, radial.length())
+          const wet = u.optics.mul(screenMedium(at, u.projInv, u.camWorld, float(1)))
+          const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet)
+          const centre = color.sample(at).level(float(0))
+          const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
+          const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
+          c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(smoothstep(0, 35, u.focusDepth)).mul(.13))))
+        })
         If(u.meniscus.x.greaterThan(0.01), () => {
           const at = uv()
           const px = screenSurfacePx(at, u.projInv, u.camWorld)

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
-import { attachVehicleEffects } from '../../src/vehicles/effects'
+import { attachVehicleEffects, samplePlanktonSources, type PlanktonSource } from '../../src/vehicles/effects'
 import { CONE_ORDER, CONE_ORDER_BEYOND_WATER, headlightCones } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { LAMP_POSES, lampPitch } from '../../src/vehicles/effects/lamps'
@@ -170,8 +170,35 @@ describe('lamps across the water surface', () => {
     const m = new T.Matrix4()
     far.getMatrixAt(0, m)
     const lampWater = far.geometry.getAttribute('lampWater')
-    return { near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), pose }
+    return { game, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), pose }
   }
+
+  it('limits plankton flares and parting to active submerged lamps and moving hulls', ({ onTestFinished }) => {
+    const { game, vehicle } = coneRig(-3, onTestFinished)
+    const sample: PlanktonSource = {
+      hull: new T.Vector3(), velocity: new T.Vector4(), axis: new T.Vector4(),
+      lamps: [new T.Vector4(), new T.Vector4()],
+    }
+    samplePlanktonSources(game, [sample])
+    expect(sample.velocity.w).toBe(0)
+    expect(sample.lamps.every(p => p.w > 0 && p.w <= 1)).toBe(true)
+    expect(sample.axis.w).toBeGreaterThan(0)
+    expect(sample.axis.w).toBeLessThan(1)
+
+    vehicle.body.linvel = () => ({ x: 50, y: 0, z: -50 })
+    game.scene.userData.headlightLevel = 0
+    samplePlanktonSources(game, [sample])
+    expect(sample.velocity.w).toBeGreaterThan(0)
+    expect(sample.velocity.w).toBeLessThanOrEqual(1)
+    expect(sample.velocity.toArray().every(Number.isFinite)).toBe(true)
+    expect(sample.lamps.every(p => p.w === 0)).toBe(true)
+
+    vehicle.object.position.y = 8
+    game.scene.userData.headlightLevel = 1
+    samplePlanktonSources(game, [sample])
+    expect(sample.velocity.w).toBe(0)
+    expect(sample.lamps.every(p => p.w === 0)).toBe(true)
+  })
 
   it('reaches the seabed with submerged cones even when real headlights are off', ({ onTestFinished }) => {
     // The lamp rests a buggy's height over the bed, 4 m down.

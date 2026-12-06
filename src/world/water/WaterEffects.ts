@@ -267,6 +267,7 @@ export class WaterEffects implements System {
       if(cover==='split'||cover==='under')this.motes.update(camKind,1,this.underwater.tintColour,camSurface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
+    this.motes.updatePlankton(game, camWaterSurface > camPos.y)
     this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
@@ -562,7 +563,7 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh;yield* this.fauna.meshes}
+  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes}
   precompileQualityMeshes(){return this.precompileMeshes()}
   dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
 }

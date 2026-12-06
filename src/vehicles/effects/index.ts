@@ -3,7 +3,7 @@ import { wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
-import {SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
@@ -344,6 +344,31 @@ class EffectWorld implements System {
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
+/** World-space hull flow and the two front lamps sampled by the plankton batch. */
+export interface PlanktonSource {
+  hull:T.Vector3
+  velocity:T.Vector4
+  lamps:[T.Vector4,T.Vector4]
+  axis:T.Vector4
+}
+export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]) {
+  const world=worlds.get(game), eye=game.camera.position
+  const light=(headlightsEnabled.value||headlightCones.value>0)?headlightLevel(game.scene)*headlightBrightness.value:0
+  let previous:Vehicle|undefined
+  for(const slot of slots){
+    slot.velocity.set(0,0,0,0)
+    for(const lamp of slot.lamps)lamp.w=0
+    if(!world)continue
+    let nearest:Vehicle|undefined, distance=48*48
+    for(const v of world.vehicles.keys()){
+      const d=v.object.position.distanceToSquared(eye)
+      if(v!==previous&&d<distance){nearest=v;distance=d}
+    }
+    if(!nearest)continue
+    previous=nearest
+    world.vehicles.get(nearest)!.samplePlankton(slot,light)
+  }
+}
 /** Keep the existing road lights in the scene when ride view hides their vehicle.
  * Sample the final drawn pose and visibility after the vehicle and camera have updated. */
 class HeadlightRig extends T.Group {
@@ -505,6 +530,30 @@ class VehicleEffects {
   }
   /** Per front lamp, for the cones' waterline clip (cones.ts lampWater): its wetness, and 1 where its beam meets the sea. */
   private readonly coneWater=[0,0,0,0]
+  samplePlankton(slot:PlanktonSource,light:number){
+    slot.hull.copy(this.vehicle.object.position)
+    const v=this.vehicle.body.linvel()
+    const speed=Math.hypot(v.x,v.y,v.z), inv=1/Math.max(speed,.001)
+    const hull=slot.hull
+    const wetHull=this.terrain.liquidKindAt?.(hull.x,hull.z)==='water' && hull.y<(this.terrain.liquidHeightAt?.(hull.x,hull.z)??-Infinity)
+    slot.velocity.set(v.x*inv,v.y*inv,v.z*inv,wetHull?T.MathUtils.smoothstep(speed,.1,5):0)
+    if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
+    const pose=lampPoseFor(this.vehicle.kind)
+    this.root.getWorldQuaternion(coneQuat)
+    lampAxis(pose,coneAxis).applyQuaternion(coneQuat)
+    const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
+    for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
+      this.lampPoints[2*i].getWorldPosition(coneOrigin)
+      const {x,y,z}=coneOrigin
+      if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
+      const depth=(this.terrain.liquidHeightAt?.(x,z)??-Infinity)-y
+      if(!(depth>0))continue
+      const boost=underwaterBeam(depth)
+      const spread=Math.min(MAX_SPREAD,pose.spread*boost.spread)
+      slot.lamps[i].set(x,y,z,Math.min(1,gain*boost.gain))
+      slot.axis.set(coneAxis.x,coneAxis.y,coneAxis.z,Math.cos(spread))
+    }
+  }
   /**
    * Other vehicles only: your own vehicle has real spot lights. Strength as the beam in mist
    * (writeCones): the buggy's headlight setting, the kind's beam factor, and `night`, which

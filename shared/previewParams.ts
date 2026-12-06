@@ -354,6 +354,21 @@ export const headlampScintillation = defineParam<number>({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+export const planktonWake = defineParam<number>({
+  id: 'water.planktonWake', label: 'Headlight plankton and wake', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const voronoiCaustics = defineParam<number>({
+  id: 'water.voronoiCaustics', label: 'Cellular sun caustics', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const underwaterOptics = defineParam<number>({
+  id: 'post.underwaterOptics', label: 'Underwater lens dispersion and vignette', group: 'Post', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
