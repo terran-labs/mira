@@ -25,13 +25,18 @@ export const RELIEF_STEP = 10
  * distance so `closing` can be worked out; `seconds` is the time since the last call.
  * On a wrapping world the caller's positions are already the nearest image of each vehicle.
  */
+const byDistance = (a: ConvoyVoice, b: ConvoyVoice) => a.distance - b.distance
+
 export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Point, forward: Point, up: Point, others: readonly T[], where: (other: T) => Point, memory: WeakMap<T, number>, seconds: number): ConvoyVoice[] {
   // right = forward x up
   let rx = forward.y * up.z - forward.z * up.y, ry = forward.z * up.x - forward.x * up.z, rz = forward.x * up.y - forward.y * up.x
   const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; const invRl = 1 / rl; rx *= invRl; ry *= invRl; rz *= invRl
+  const lx = listener.x, ly = listener.y, lz = listener.z
+  const invSec = seconds > 0 ? 1 / seconds : 0
   let count = 0
-  for (const other of others) {
-    const p = where(other), dx = p.x - listener.x, dy = p.y - listener.y, dz = p.z - listener.z
+  for (let i = 0; i < others.length; i++) {
+    const other = others[i]
+    const p = where(other), dx = p.x - lx, dy = p.y - ly, dz = p.z - lz
     const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
     if (!Number.isFinite(distance)) continue
     const before = memory.get(other)
@@ -39,11 +44,11 @@ export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Poin
     const voice = out[count] ?? (out[count] = { distance: 0, pan: 0, closing: 0 })
     voice.distance = distance
     voice.pan = distance > 0.001 ? Math.max(-1, Math.min(1, (dx * rx + dy * ry + dz * rz) / distance)) : 0
-    voice.closing = before === undefined || !(seconds > 0) ? 0 : (before - distance) / seconds
+    voice.closing = before === undefined || invSec === 0 ? 0 : (before - distance) * invSec
     count++
   }
   out.length = count
-  out.sort((a, b) => a.distance - b.distance)
+  if (count > 1) out.sort(byDistance)
   if (out.length > CONVOY_LIMIT) out.length = CONVOY_LIMIT
   return out
 }

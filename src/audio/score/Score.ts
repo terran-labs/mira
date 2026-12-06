@@ -176,6 +176,7 @@ export class Score {
   private lobbyScratch?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number }
   private readonly synthConvoy: { level: number; pan: number }[] = []
   private readonly reliefScratch: number[] = []
+  private convoyDirty = true
 
   constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number) {
     this.seed = seed
@@ -323,35 +324,46 @@ export class Score {
     // between. So copy what arrives and hold it for half a second before treating it as gone.
     if (input.convoy) {
       const n = Math.min(3, input.convoy.length)
-      this.convoy.length = n
+      if (this.convoy.length !== n) { this.convoy.length = n; this.convoyDirty = true }
       for (let i = 0; i < n; i++) {
         const v = input.convoy[i]
+        const cl = v.closing ?? 0
         const slot = this.convoy[i]
-        if (slot) { slot.distance = v.distance; slot.pan = v.pan; slot.closing = v.closing ?? 0 }
-        else this.convoy[i] = { distance: v.distance, pan: v.pan, closing: v.closing ?? 0 }
+        if (slot) {
+          if (slot.distance !== v.distance || slot.pan !== v.pan || slot.closing !== cl) {
+            slot.distance = v.distance; slot.pan = v.pan; slot.closing = cl
+            this.convoyDirty = true
+          }
+        } else {
+          this.convoy[i] = { distance: v.distance, pan: v.pan, closing: cl }
+          this.convoyDirty = true
+        }
       }
       this.convoyAt = now
-    } else if (now - this.convoyAt > 0.5) this.convoy.length = 0
+    } else if (this.convoy.length && now - this.convoyAt > 0.5) { this.convoy.length = 0; this.convoyDirty = true }
     if (input.relief) {
       const n = Math.min(16, input.relief.length)
       this.reliefScratch.length = n
       for (let i = 0; i < n; i++) this.reliefScratch[i] = input.relief[i]
       this.relief = this.reliefScratch
       this.reliefAt = now
-    } else if (now - this.reliefAt > 0.5) this.relief = null
+    } else if (this.relief && now - this.reliefAt > 0.5) this.relief = null
     if (scoreConvoy.value && input.playing) {
-      const n = this.convoy.length
-      this.synthConvoy.length = n
-      for (let i = 0; i < n; i++) {
-        const v = this.convoy[i]
-        const level = unit(1 - (v.distance - 30) * (1 / 270))
-        const pan = Math.max(-1, Math.min(1, v.pan)) * 0.8
-        const slot = this.synthConvoy[i]
-        if (slot) { slot.level = level; slot.pan = pan }
-        else this.synthConvoy[i] = { level, pan }
+      if (this.convoyDirty || this.synth.convoy !== this.synthConvoy) {
+        this.convoyDirty = false
+        const n = this.convoy.length
+        this.synthConvoy.length = n
+        for (let i = 0; i < n; i++) {
+          const v = this.convoy[i]
+          const level = unit(1 - (v.distance - 30) * (1 / 270))
+          const pan = Math.max(-1, Math.min(1, v.pan)) * 0.8
+          const slot = this.synthConvoy[i]
+          if (slot) { slot.level = level; slot.pan = pan }
+          else this.synthConvoy[i] = { level, pan }
+        }
+        this.synth.convoy = this.synthConvoy
       }
-      this.synth.convoy = this.synthConvoy
-    } else this.synth.convoy = null
+    } else if (this.synth.convoy !== null) this.synth.convoy = null
     this.composer.setContour(scoreTerrain.value && input.playing ? this.relief : null)
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
     this.weather(input, now)
