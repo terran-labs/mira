@@ -122,6 +122,9 @@ const REQUEST_BURST = 3
 const REQUEST_REFILL = 6
 /** "Be quiet" lasts this long. */
 const QUIET_FOR = 180
+const WITNESSED_PLAYER_EVENTS = new Set(['player.jump', 'player.crash', 'player.flipped', 'player.fast', 'player.idle'])
+const PROPOSAL_KINDS = ['tag', 'tag', 'race', 'explore', 'summit', 'convoy'] as const
+type PendingEvent = { key: string; bot?: number; player?: number; playerName?: string; subjName?: string; weight: number }
 
 interface Memory { stuck: number; flips: number; resets: number; edges: number; critters: string[] }
 
@@ -341,7 +344,7 @@ export class BanterDirector {
       const q = this.queue.shift()!
       const bot = this.bots.get(q.bot)
       if (!bot) continue
-      if (this.chatterOn && !(q.mishapPlayer !== undefined && this.world.players().find(p => p.id === q.mishapPlayer)?.zorbed)) {
+      if (this.chatterOn && !(q.mishapPlayer !== undefined && this.findPlayerView(q.mishapPlayer)?.zorbed)) {
         this.hooks.say(q.bot, q.text)
         this.options.onLine?.(q.bot, bot.name, q.text)
         this.said++
@@ -410,12 +413,17 @@ export class BanterDirector {
   // Events read from the game
   // -------------------------------------------------------------------------------------
 
-  private readonly pendingEvents: { key: string; bot?: number; player?: number; playerName?: string; subjName?: string; weight: number }[] = []
+  private readonly pendingEvents: PendingEvent[] = []
+  private readonly foundBuf: PendingEvent[] = []
+  private readonly botScratch: BotState[] = []
 
   /** Look for something worth a remark. Returns true if a line was queued. */
   private detectEvents(now: number): boolean {
     const botViews = this.world.bots()
-    const found = this.pendingEvents.splice(0)
+    const found = this.foundBuf
+    found.length = 0
+    for (let i = 0; i < this.pendingEvents.length; i++) found.push(this.pendingEvents[i])
+    this.pendingEvents.length = 0
     const sea = this.world.sea()
     for (let i = 0; i < botViews.length; i++) {
       const b = botViews[i]
@@ -471,10 +479,12 @@ export class BanterDirector {
     if (this.cloudyWas !== null && cloudy !== this.cloudyWas) found.push({ key: cloudy ? 'weather.cloudy' : 'weather.clear', weight: 0.6 })
     this.cloudyWas = cloudy
 
+    if (!found.length) return false
     const hushed = now < this.humanAt + HUMAN_HUSH
     // Strongest first; one remark per tick at most.
-    found.sort((a, b) => b.weight - a.weight)
-    for (const e of found) {
+    if (found.length > 1) found.sort((a, b) => b.weight - a.weight)
+    for (let i = 0; i < found.length; i++) {
+      const e = found[i]
       if (hushed && e.weight < 1) continue
       if (this.r() > e.weight * EVENT_CHANCE[this.level]) continue
       if (this.react(e, now)) return true
@@ -486,14 +496,19 @@ export class BanterDirector {
   private react(e: { key: string; bot?: number; player?: number; playerName?: string; subjName?: string }, now: number): boolean {
     const subj = e.bot !== undefined ? this.bots.get(e.bot) : undefined
     const player = e.player !== undefined ? this.players.get(e.player) : undefined
-    const target = subj ? this.view(subj) : this.world.players().find(p => p.id === e.player)
-    const witnessed = e.key.startsWith('mishap.') || ['player.jump', 'player.crash', 'player.flipped', 'player.fast', 'player.idle'].includes(e.key)
+    const target = subj ? this.view(subj) : (e.player !== undefined ? this.findPlayerView(e.player) : undefined)
+    const witnessed = e.key.startsWith('mishap.') || WITNESSED_PLAYER_EVENTS.has(e.key)
     const visible = (bot: BotState) => {
+      if (!witnessed) return true
       const observer = this.view(bot)
-      return !witnessed || !!(observer && target && (this.world.hasLineOfSight?.(observer, target) ?? true))
+      return !!(observer && target && (this.world.hasLineOfSight?.(observer, target) ?? true))
     }
-    const others = (not?: BotState) => [...this.bots.values()].filter((b) => b !== not && visible(b))
-    const someone = (not?: BotState) => { const o = others(not); return o.length ? pickOne(o, this.r) : undefined }
+    const someone = (not?: BotState) => {
+      const o = this.botScratch
+      o.length = 0
+      for (const b of this.bots.values()) if (b !== not && visible(b)) o.push(b)
+      return o.length ? pickOne(o, this.r) : undefined
+    }
     const t = now + 0.6 + this.r() * 1.5
     if (e.key.startsWith('mishap.') && subj) {
       const count = Math.max(subj.mem.stuck + subj.mem.flips + subj.mem.resets, 1)
@@ -567,17 +582,36 @@ export class BanterDirector {
   // -------------------------------------------------------------------------------------
 
   private idle(now: number): void {
-    const all = [...this.bots.values()]
-    if (!all.length) return
-    const weighted = all.flatMap((b) => Array(Math.round(VOICES[b.voice].chatty * 4)).fill(b) as BotState[])
-    const a = pickOne(weighted, this.r)
-    const others = all.filter((b) => b !== a)
-    const b = others.length ? pickOne(others, this.r) : undefined
+    const count = this.bots.size
+    if (!count) return
+    let totalWeight = 0
+    for (const bot of this.bots.values()) totalWeight += Math.round(VOICES[bot.voice].chatty * 4)
+    let pick = Math.floor(this.r() * totalWeight)
+    let a: BotState | undefined
+    for (const bot of this.bots.values()) {
+      const w = Math.round(VOICES[bot.voice].chatty * 4)
+      if (pick < w) { a = bot; break }
+      pick -= w
+    }
+    if (!a) return
+    let b: BotState | undefined
+    if (count > 1) {
+      let bIdx = Math.floor(this.r() * (count - 1))
+      for (const bot of this.bots.values()) {
+        if (bot === a) continue
+        if (bIdx === 0) { b = bot; break }
+        bIdx--
+      }
+    }
     const roll = this.r()
     const t = now + 0.5
     const view = this.view(a)
     if (b && roll < 0.3) return this.proposal(a, b, t)
-    if (b && roll < 0.5) return this.critter(a, b, others.filter((o) => o !== b), t)
+    if (b && roll < 0.5) {
+      const rest: BotState[] = []
+      for (const bot of this.bots.values()) if (bot !== a && bot !== b) rest.push(bot)
+      return this.critter(a, b, rest, t)
+    }
     if (b && roll < 0.58 && this.session.critters.length) {
       const c = pickOne(this.session.critters, this.r)
       this.speak(a, 'callback.critter', { critter: c.critter, subj: c.by, you: b.short }, t)
@@ -591,7 +625,7 @@ export class BanterDirector {
 
   /** "Tag?" "I'm in the middle of something." "You're in the middle of a puddle." */
   private proposal(a: BotState, b: BotState, t: number): void {
-    const kind = pickOne(['tag', 'tag', 'race', 'explore', 'summit', 'convoy'] as const, this.r)
+    const kind = pickOne(PROPOSAL_KINDS, this.r)
     const bold = (b.bold ?? 0) > this.world.now()
     const busy = bold ? 'taking a shortcut' : this.view(b)?.caption ?? 'something'
     this.speak(a, `propose.${kind}`, { you: b.short }, t)
@@ -1051,8 +1085,16 @@ export class BanterDirector {
   // Helpers
   // -------------------------------------------------------------------------------------
 
+  private findPlayerView(playerId: number): BanterPlayer | undefined {
+    const players = this.world.players()
+    for (let i = 0; i < players.length; i++) if (players[i].id === playerId) return players[i]
+    return undefined
+  }
+
   private view(b: BotState): BanterBot | undefined {
-    return this.world.bots().find((v) => v.id === b.id)
+    const bots = this.world.bots()
+    for (let i = 0; i < bots.length; i++) if (bots[i].id === b.id) return bots[i]
+    return undefined
   }
 
   private activityPhrase(b: BotState): string {
@@ -1065,9 +1107,11 @@ export class BanterDirector {
   }
 
   private nearestBot(playerId?: number, eligible = (_bot: BotState) => true): BotState | undefined {
-    const p = this.world.players().find((q) => q.id === playerId)
+    const p = playerId !== undefined ? this.findPlayerView(playerId) : undefined
     let best: BotState | undefined, d = Infinity
-    for (const v of this.world.bots()) {
+    const bots = this.world.bots()
+    for (let i = 0; i < bots.length; i++) {
+      const v = bots[i]
       const s = this.bots.get(v.id)
       if (!s || !eligible(s)) continue
       const dist = p ? (v.x - p.x) * (v.x - p.x) + (v.z - p.z) * (v.z - p.z) : this.r()
