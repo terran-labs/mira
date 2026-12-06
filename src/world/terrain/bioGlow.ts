@@ -273,14 +273,14 @@ export interface FungalInputs {
 export function fungalGlow(o: FungalInputs): N {
   const z = o.zone
   const lamellae = o.lamellae ?? 30
-  const gill = smoothstep(0.7, 1.0, z).mul(fall(2.0, 2.5, z)).mul(o.under ?? 1)
-  const rim = smoothstep(2.55, 3.0, z).mul(fall(3.0, 3.3, z))
-  const top = smoothstep(3.3, 4.0, z)
+  const gill = smoothstep(0.7, 1.0, z).mul(fall(2.0, 2.5, z)).mul(o.under ?? 1).toVar()
+  const rim = smoothstep(2.55, 3.0, z).mul(fall(3.0, 3.3, z)).toVar()
+  const top = smoothstep(3.3, 4.0, z).toVar()
   const stem = fall(0.9, 1.0, z).mul(z).mul(z)
-  const radial = z.sub(1).clamp(0, 1)
-  const clock = time.mul(0.52).add(o.phase)
-  const breath = still(breathe(clock), 0.6)
-  const after = still(breathe(clock.sub(0.9)), 0.6)
+  const radial = z.sub(1).clamp(0, 1).toVar()
+  const clock = time.mul(0.52).add(o.phase).toVar()
+  const breath = still(breathe(clock), 0.6).toVar()
+  const after = still(breathe(clock.sub(0.9)), 0.6).toVar()
   // Guard gill atan()+sin() behind gill+top > 0.001 so stalks skip trig completely.
   const lamella = Fn(() => {
     const out = float(0.3).toVar()
@@ -292,7 +292,7 @@ export function fungalGlow(o: FungalInputs): N {
       out.assign(mix(float(0.3), smoothstep(0.62, 0.97, ridge), smoothstep(0.04, 0.3, radial)))
     })
     return out
-  })()
+  })().toVar()
   const seep = fall(-0.25, 0.15, radial.sub(breath.mul(1.2)))
   const gillLight = gill.mul(lamella.mul(0.94).add(0.06)).mul(seep.mul(0.82).add(0.18)).mul(float(1).sub(radial.mul(0.3)))
   const rimLight = rim.mul(after.mul(0.4).add(0.14))
@@ -357,9 +357,10 @@ export function polypGlow(o: PolypInputs): N {
       const dots = o.dots.toVar()
       If(dots.greaterThan(0.001), () => {
         // One polyp to a cell, off centre by its own hash, so the lattice does not show.
-        const cell = floor(o.cells)
+        const cells = o.cells.toVar()
+        const cell = floor(cells)
         const h = hash3(cell).toVar(), h2 = fract(h.mul(61.7)).toVar(), h3 = fract(h.mul(113.3))
-        const dp = fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)).toVar()
+        const dp = fract(cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)).toVar()
         const d2 = dp.dot(dp).toVar()
         // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
         If(d2.lessThan(0.0576), () => {
@@ -450,7 +451,8 @@ export function mineralGlow(o: MineralInputs): N {
     const m = o.mask.toVar()
     If(m.greaterThan(0.001), () => {
       // Share hash1(o.organ) across primary and lagged crystal swells.
-      const a = hash1(o.organ).toVar(), b = hash1(o.organ.add(0.371)).toVar()
+      const organ = o.organ.toVar()
+      const a = hash1(organ).toVar(), b = hash1(organ.add(0.371)).toVar()
       const fa = a.mul(0.09).add(0.09).toVar(), pa = a.mul(TAU * 7).toVar()
       const fb = b.mul(0.04).add(0.04).toVar(), pb = b.mul(TAU * 11).toVar()
       const t0 = time.sub(o.along.mul(3)).toVar()
@@ -656,7 +658,8 @@ export function crystalGlow(o: CrystalInputs): N {
       // Thin sheets where the noise crosses zero, a third of a metre in.
       const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))))
       // The spire's own charge, as `mineralGlow` works it out.
-      const a = hash1(o.organ).toVar(), b = hash1(o.organ.add(0.371)).toVar()
+      const organ = o.organ.toVar()
+      const a = hash1(organ).toVar(), b = hash1(organ.add(0.371)).toVar()
       const fa = a.mul(0.09).add(0.09).toVar(), pa = a.mul(TAU * 7).toVar()
       const fb = b.mul(0.04).add(0.04).toVar(), pb = b.mul(TAU * 11).toVar()
       const t0 = time.sub(o.along.mul(3)).toVar()
@@ -674,7 +677,7 @@ export function crystalGlow(o: CrystalInputs): N {
           const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
           deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
         })
-        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(o.organ.mul(TAU)))).toVar()
+        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(organ.mul(TAU)))).toVar()
         surge.assign(mix(float(0.5), wave.mul(wave), near))
       })
       const into = o.facing.clamp(0, 1).toVar()
@@ -906,11 +909,12 @@ export function conduitGlow(o: ConduitInputs): N {
       // Since 0.03 < 0.5, smoothstep(0.012, 0.03, f) * (1 - smoothstep(0.97, 0.988, f)) === smoothstep(0.012, 0.03, min(f, 1 - f)).
       const joint = smoothstep(0.012, 0.03, min(f, float(1).sub(f))).toVar()
       If(joint.greaterThan(0.001), () => {
+        const site = o.site.toVar()
         const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
-        const level = floor(hash1(seg.add(tick.mul(13.7)).add(o.site.mul(31))).mul(3)).mul(0.5)
+        const level = floor(hash1(seg.add(tick.mul(13.7)).add(site.mul(31))).mul(3)).mul(0.5)
         const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
-        const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(o.site)).mul(48)))))
-        const hum = unit(sin(time.mul(0.33).add(o.site.mul(TAU)))).mul(0.12).add(0.88)
+        const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(site)).mul(48)))))
+        const hum = unit(sin(time.mul(0.33).add(site.mul(TAU)))).mul(0.12).add(0.88)
         const light = joint.mul(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7))).mul(hum)
         const woken = o.near ? light.add(joint.mul(o.near).mul(0.8)) : light
         out.assign(o.color.mul(m).mul(woken).mul(nightBloomNode))

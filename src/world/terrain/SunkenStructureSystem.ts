@@ -274,12 +274,13 @@ export class SunkenStructures implements System {
     beamMat.opacityNode = Fn(() => {
       const out = float(0).toVar()
       If(vBeamScale.greaterThan(0.001), () => {
-        const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
-        const vTop = float(1).sub(smoothstep(float(0.18), float(1), uv().y))
+        const p = uv().toVar()
+        const uEdge = float(1).sub(smoothstep(float(0), float(0.5), p.x.sub(0.5).abs()))
+        const vTop = float(1).sub(smoothstep(float(0.18), float(1), p.y))
         const uvMask = uEdge.mul(vTop).toVar()
         If(uvMask.greaterThan(0.001), () => {
-          const vBottom = smoothstep(float(0), float(0.08), uv().y)
-          const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
+          const vBottom = smoothstep(float(0), float(0.08), p.y)
+          const beamPulse = sin(this.clock.mul(1.25).sub(p.y.mul(2.4))).mul(0.16).add(0.84)
           out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
         })
       })

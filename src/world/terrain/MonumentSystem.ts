@@ -135,7 +135,7 @@ export class Monument implements System {
     const polishV = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), archV)
     const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
     const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
-    const matt = float(1).sub(polish)
+    const matt = float(1).sub(polish).toVar()
     // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
     const vMonVert = vec3(
       float(1).sub(smoothstep(70, 140, positionView.length())),

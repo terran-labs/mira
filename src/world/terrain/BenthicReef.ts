@@ -220,7 +220,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const pale = vec3(1.5, 1.46, 1.3)
   const paint = (base: N): N => {
     const bCol = base.toVar()
-    const lum = bCol.dot(vec3(0.3, 0.55, 0.15))
+    const lum = bCol.dot(vec3(0.3, 0.55, 0.15)).toVar()
     // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
     return mix(bCol.mul(body), mix(bCol, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), silt)
   }
@@ -374,7 +374,7 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     // Pack fine-mottle fade, colony phase, and wake flare into one vec3 varying to stay well under WebGPU's 16-varying limit.
-    const viewDist = positionView.length()
+    const viewDist = positionView.length().toVar()
     const vReefVert = vec3(
       float(1).sub(smoothstep(35, 75, viewDist)),
       float(instanceIndex).mul(0.6180339887).fract(),
@@ -389,7 +389,7 @@ export class BenthicReef implements System {
       If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
       return out
     })().toVar()
-    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fineMottle).add(1)
+    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fineMottle).add(1).toVar()
     this.polypMaterial.colorNode = vec3(mottle)
 
     // Bare rock is weathered stone all over. An instanced mesh's local position is where the
@@ -426,7 +426,7 @@ export class BenthicReef implements System {
       color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
       along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
     })
-    const sight = positionWorld.sub(cameraPosition).normalize()
+    const sight = positionWorld.sub(cameraPosition).normalize().toVar()
     const facing = normalView.dot(positionViewDirection).toVar()
     this.mineralMaterial.emissiveNode = mineralGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
