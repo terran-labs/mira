@@ -527,11 +527,12 @@ export class ScoreSynth {
     this.glide(28, this.brassBus.gain, 0.45 * trim.brass * carried1, now)
     this.glide(29, this.bellBus.gain, 0.6 * trim.bells * carried2, now)
     // Under water the hall grows, as if the sound had nowhere to go.
-    this.glide(30, this.reverbSend.gain, reverb * (0.8 + 0.5 * unit(depth)) * (lobby?.hall ?? 1), now)
+    const dUnit = unit(depth)
+    this.glide(30, this.reverbSend.gain, reverb * (0.8 + 0.5 * dUnit) * (lobby?.hall ?? 1), now)
     // The algorithmic hall can do what a recorded impulse cannot: its tail lengthens at a release and under water.
     if (this.hall) {
       const pDecay = this.hallDecay ??= this.hall.parameters.get('decay')
-      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * unit(depth)), now, 0.5, 1e-3)
+      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * dUnit), now, 0.5, 1e-3)
     }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
   }
@@ -622,7 +623,11 @@ export class ScoreSynth {
     // A suspension resolving: only the one voice moves, and slowly enough to be heard moving.
     if (step.resolve) this.voice(step.resolve, t, 0.35)
     if (step.strings) {
-      step.strings.midi.forEach((midi, voice) => { for (const o of this.stringOscs[voice]) o.frequency.setValueAtTime(midiHz(midi), t) })
+      const midis = step.strings.midi
+      for (let voice = 0; voice < midis.length; voice++) {
+        const hz = midiHz(midis[voice]), oscs = this.stringOscs[voice]
+        for (let oi = 0; oi < oscs.length; oi++) oscs[oi].frequency.setValueAtTime(hz, t)
+      }
       this.stringVca.gain.setTargetAtTime(0.6 * step.strings.velocity, t, 0.012); this.stringVca.gain.setTargetAtTime(0, t + 0.06, 0.075)
     }
     // The breath: pads, drone and bass fall away and leave the hall ringing. The impact restores them.
@@ -653,7 +658,12 @@ export class ScoreSynth {
 
   /** The endless rise. Called every frame; it only sounds while the arc is in its climb. */
   private climb(arc: Arc, now: number): void {
-    const rising = arc.tension > 0.5 && arc.release < 0.5 && now < this.hushAt, dt = Math.min(0.25, Math.max(0, now - this.riseTime))
+    const rising = arc.tension > 0.5 && arc.release < 0.5 && now < this.hushAt
+    if (!rising && !this.riseOn && this.lvlTargets[32] === 0 && this.riseBusTau === 0.05) {
+      this.riseTime = now
+      return
+    }
+    const dt = Math.min(0.25, Math.max(0, now - this.riseTime))
     this.riseTime = now
     // Plugged in only while it climbs.
     if (rising && !this.riseOn) { for (const to of this.riseOut) this.riseBus.connect(to); this.riseOn = true }

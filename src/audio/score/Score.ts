@@ -162,6 +162,7 @@ export class Score {
   private wasPlaying = false
   private opened = false
   private readonly tags: number[] = []
+  private tagHead = 0
   private tagIndex = 0
   private lastTag = -Infinity
   private nextWeather = 0
@@ -225,7 +226,7 @@ export class Score {
   /** Report a shot or a hit. `amount` is roughly 0.1 for a distant shot and 0.5 for being hit. */
   combat(amount: number): void {
     this.mood.heat = unit(this.mood.heat + Math.max(0, amount))
-    if (scoreTagNotes.value && this.active && this.tags.length < 8) this.tags.push(amount)
+    if (scoreTagNotes.value && this.active && this.tags.length - this.tagHead < 8) this.tags.push(amount)
     // Being tagged is answered at once, outside the bar grid.
     if (amount >= 0.45 && this.active) this.synth.braam()
   }
@@ -387,7 +388,11 @@ export class Score {
     while (this.nextTime < now + LOOKAHEAD) {
       const step = this.composer.step(m)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.
-      const tag = this.tags.shift()
+      let tag: number | undefined
+      if (this.tagHead < this.tags.length) {
+        tag = this.tags[this.tagHead++]
+        if (this.tagHead === this.tags.length) { this.tags.length = 0; this.tagHead = 0 }
+      }
       if (tag !== undefined) {
         if (this.nextTime - this.lastTag > 2) this.tagIndex = 0
         this.lastTag = this.nextTime
