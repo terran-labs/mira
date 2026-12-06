@@ -473,8 +473,9 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   const wrapShift = new THREE.Vector3()
   /** Move a chunk to the image nearest (x, z). */
   const place = (ch: Chunk, x: number, z: number) => {
-    const ox = size * Math.round((x - ch.cx) * invSize)
-    const oz = size * Math.round((z - ch.cz) * invSize)
+    const relX = x - ch.cx, relZ = z - ch.cz
+    const ox = relX > -halfSize && relX < halfSize ? 0 : size * Math.round(relX * invSize)
+    const oz = relZ > -halfSize && relZ < halfSize ? 0 : size * Math.round(relZ * invSize)
     if (ox === ch.ox && oz === ch.oz) return
     ch.ox = ox
     ch.oz = oz
@@ -585,6 +586,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       ) return
       lastCamX = camX; lastCamY = camY; lastCamZ = camZ
       lastCurved = curved; lastHx = hx; lastHz = hz; lastHR = hR; lastEyeMargin = eyeMargin
+      const eyeDist = curved ? eyeMargin * hR : 0
       for (let i = 0; i < chunks.length; i++) {
         const ch = chunks[i]
         place(ch, camX, camZ)
@@ -594,11 +596,11 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
           if (ch.topAngleR !== hR) {
             ch.topAngleR = hR
             const top = b.max.y > 0 ? b.max.y : 0
-            ch.topAngle = Math.acos(hR / (hR + top + 2))
+            ch.topAngle = Math.acos(hR / (hR + top + 2)) * hR + ch.radius
           }
           const hdx = ch.cx + ch.ox - hx
           const hdz = ch.cz + ch.oz - hz
-          const hDist = (eyeMargin + ch.topAngle) * hR + ch.radius
+          const hDist = eyeDist + ch.topAngle
           if (hdx * hdx + hdz * hdz > hDist * hDist) {
             ch.levels[ch.level].visible = false
             continue
