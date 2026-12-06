@@ -109,8 +109,12 @@ export class ClipmapField {
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)).and(smoothMask.greaterThan(0.999)), () => {
-        const row = (z: number) => cubic(read(-1,z).r, read(0,z).r, read(1,z).r, read(2,z).r, f.x)
-        const surface = cubic(row(-1), row(0), row(1), row(2), f.y)
+        // Reuse the 4 centre texels (a, b, c, d) already fetched above: 12 fetches instead of 16 (-25%).
+        const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
+        const r0 = cubic(read(-1, 0).r, a.r, b.r, read(2, 0).r, f.x)
+        const r1 = cubic(read(-1, 1).r, c.r, d.r, read(2, 1).r, f.x)
+        const r2 = cubic(read(-1, 2).r, read(0, 2).r, read(1, 2).r, read(2, 2).r, f.x)
+        const surface = cubic(rM1, r0, r1, r2, f.y)
           .clamp(a.r.min(b.r).min(c.r).min(d.r), a.r.max(b.r).max(c.r).max(d.r))
         y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
       })
@@ -128,20 +132,40 @@ export class ClipmapField {
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
         const mask = interpolate(ua.m, ub.m, uc.m, ud.m)
         const range = float(1).sub(smoothstep(MICRO_FADE_START, MORPH_START, delta.x.max(delta.y)))
-        const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT)
-        const bend = clampedWorld.dot(this.profile.zw)
-        const phase = clampedWorld.dot(this.profile.xy).add(bend.sin().mul(1.5))
-        const second = this.harmonics.x, cross = this.harmonics.y
-        const main = float(1).sub(second).sub(cross)
-        const height = phase.sin().mul(main).add(phase.mul(2).sin().mul(second)).add(bend.sin().mul(cross))
-        const derivative = phase.cos().mul(main).add(phase.mul(2).cos().mul(second).mul(2))
-        const slope = this.profile.xy.add(this.profile.zw.mul(bend.cos().mul(1.5))).mul(derivative)
-          .add(this.profile.zw.mul(bend.cos().mul(cross)))
-        relief.assign(vec3(float(height), slope.x, slope.y).mul(strength))
+        const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
+        // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
+        If(strength.greaterThan(1e-5), () => {
+          const bend = clampedWorld.dot(this.profile.zw)
+          const sinBend = bend.sin(), cosBend = bend.cos()
+          const phase = clampedWorld.dot(this.profile.xy).add(sinBend.mul(1.5))
+          const sinPhase = phase.sin(), cosPhase = phase.cos()
+          // Exact double-angle identities replace sin(2*phase) and cos(2*phase) (-2 trig calls).
+          const sin2Phase = sinPhase.mul(cosPhase).mul(2)
+          const cos2Phase = cosPhase.mul(cosPhase).sub(sinPhase.mul(sinPhase))
+          const second = this.harmonics.x, cross = this.harmonics.y
+          const main = float(1).sub(second).sub(cross)
+          const height = sinPhase.mul(main).add(sin2Phase.mul(second)).add(sinBend.mul(cross))
+          const derivative = cosPhase.mul(main).add(cos2Phase.mul(second).mul(2))
+          const slope = this.profile.xy.add(this.profile.zw.mul(cosBend.mul(1.5))).mul(derivative)
+            .add(this.profile.zw.mul(cosBend.mul(cross)))
+          relief.assign(vec3(float(height), slope.x, slope.y).mul(strength))
+        })
       })
       return relief
     })()
-    const baseNormal = interpolate(unpackNormal(ua.bits), unpackNormal(ub.bits), unpackNormal(uc.bits), unpackNormal(ud.bits))
+    // Unpack only the 3 octahedral triangle corners used by the active diagonal (saves 1 normalize per vertex).
+    const baseNormal = Fn(() => {
+      const nb = unpackNormal(ub.bits), nc = unpackNormal(uc.bits)
+      const out = vec3(0).toVar()
+      If(low, () => {
+        const na = unpackNormal(ua.bits)
+        out.assign(na.add(nb.sub(na).mul(f.x)).add(nc.sub(na).mul(f.y)))
+      }).Else(() => {
+        const nd = unpackNormal(ud.bits)
+        out.assign(nd.add(nc.sub(nd).mul(float(1).sub(f.x))).add(nb.sub(nd).mul(float(1).sub(f.y))))
+      })
+      return out
+    })()
     const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying()
     return {
       position: vec3(local.x, elevation.add(micro.x), local.y),

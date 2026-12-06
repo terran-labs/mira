@@ -28,14 +28,23 @@ export function reliefProfile(look: number, size: number) {
 }
 
 export function reliefExclusions(data: TerrainData) {
-  const n = data.resolution - 1, cell = data.cell
+  const n = data.resolution - 1, cell = data.cell, invCell = 1 / cell, halfN = n * 0.5
+  const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const excluded = new Uint8Array(n * n)
   function disk(x: number, z: number, radius: number) {
-    const cx = x / cell + n / 2, cz = z / cell + n / 2
+    const cx = x * invCell + halfN, cz = z * invCell + halfN
     // Cover every corner whose interpolation footprint overlaps the feature.
-    const r = radius / cell + 2
-    for (let j = Math.ceil(cz-r); j <= cz+r; j++) for (let i = Math.ceil(cx-r); i <= cx+r; i++) {
-      if ((i-cx)**2 + (j-cz)**2 <= r*r) excluded[((j%n+n)%n)*n+(i%n+n)%n] = 1
+    const r = radius * invCell + 2, r2 = r * r
+    const j0 = Math.ceil(cz - r), j1 = Math.floor(cz + r)
+    const i0 = Math.ceil(cx - r), i1 = Math.floor(cx + r)
+    for (let j = j0; j <= j1; j++) {
+      const dz = j - cz, rem = r2 - dz * dz
+      if (rem < 0) continue
+      const row = (isPow2 ? j & mask : ((j % n) + n) % n) * n
+      for (let i = i0; i <= i1; i++) {
+        const dx = i - cx
+        if (dx * dx <= rem) excluded[row + (isPow2 ? i & mask : ((i % n) + n) % n)] = 1
+      }
     }
   }
   for (const p of data.layout?.spawns ?? []) disk(p.x, p.z, PAD_SURFACE_RADIUS + 12)

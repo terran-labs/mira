@@ -115,27 +115,69 @@ function seededNoise(cells: number, period: number, seed: number): Float32Array 
 
 /** Two-pass chamfer distance (in cells, wrapping) from every cell to the nearest `source` cell. */
 function distanceTo(source: Uint8Array, n: number): Float32Array {
-  const d = new Float32Array(n * n).map((_, i) => source[i] ? 0 : 1e9)
-  const at = (x: number, z: number) => ((z + n) % n) * n + ((x + n) % n)
+  const len = n * n
+  const d = new Float32Array(len)
+  for (let i = 0; i < len; i++) d[i] = source[i] ? 0 : 1e9
   const D = Math.SQRT2
   for (let pass = 0; pass < 2; pass++) {
-    for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
-      const i = at(x, z)
-      d[i] = Math.min(d[i], d[at(x - 1, z)] + 1, d[at(x, z - 1)] + 1, d[at(x - 1, z - 1)] + D, d[at(x + 1, z - 1)] + D)
+    for (let z = 0; z < n; z++) {
+      const row = z * n
+      const prevRow = (z > 0 ? z - 1 : n - 1) * n
+      for (let x = 0; x < n; x++) {
+        const xm = x > 0 ? x - 1 : n - 1
+        const xp = x + 1 < n ? x + 1 : 0
+        const i = row + x
+        let best = d[i]
+        const v1 = d[row + xm] + 1; if (v1 < best) best = v1
+        const v2 = d[prevRow + x] + 1; if (v2 < best) best = v2
+        const v3 = d[prevRow + xm] + D; if (v3 < best) best = v3
+        const v4 = d[prevRow + xp] + D; if (v4 < best) best = v4
+        d[i] = best
+      }
     }
-    for (let z = n - 1; z >= 0; z--) for (let x = n - 1; x >= 0; x--) {
-      const i = at(x, z)
-      d[i] = Math.min(d[i], d[at(x + 1, z)] + 1, d[at(x, z + 1)] + 1, d[at(x + 1, z + 1)] + D, d[at(x - 1, z + 1)] + D)
+    for (let z = n - 1; z >= 0; z--) {
+      const row = z * n
+      const nextRow = (z + 1 < n ? z + 1 : 0) * n
+      for (let x = n - 1; x >= 0; x--) {
+        const xp = x + 1 < n ? x + 1 : 0
+        const xm = x > 0 ? x - 1 : n - 1
+        const i = row + x
+        let best = d[i]
+        const v1 = d[row + xp] + 1; if (v1 < best) best = v1
+        const v2 = d[nextRow + x] + 1; if (v2 < best) best = v2
+        const v3 = d[nextRow + xp] + D; if (v3 < best) best = v3
+        const v4 = d[nextRow + xm] + D; if (v4 < best) best = v4
+        d[i] = best
+      }
     }
   }
   return d
 }
 
-/** Box blur, wrapping, radius `r` cells, separable. */
+/** Box blur, wrapping, radius `r` cells, separable O(n^2) sliding window. */
 function blur(src: Float32Array, n: number, r: number): Float32Array {
-  const tmp = new Float32Array(n * n), out = new Float32Array(n * n), k = 2 * r + 1
-  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { let s = 0; for (let i = -r; i <= r; i++) s += src[z * n + ((x + i + n) % n)]; tmp[z * n + x] = s / k }
-  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { let s = 0; for (let i = -r; i <= r; i++) s += tmp[((z + i + n) % n) * n + x]; out[z * n + x] = s / k }
+  const tmp = new Float32Array(n * n), out = new Float32Array(n * n), invK = 1 / (2 * r + 1)
+  const isPow2 = (n & (n - 1)) === 0, mask = n - 1
+  const wrap = isPow2 ? (v: number) => v & mask : (v: number) => ((v % n) + n) % n
+  for (let z = 0; z < n; z++) {
+    const row = z * n
+    let s = 0
+    for (let i = -r; i <= r; i++) s += src[row + wrap(i)]
+    tmp[row] = s * invK
+    for (let x = 1; x < n; x++) {
+      s += src[row + wrap(x + r)] - src[row + wrap(x - r - 1)]
+      tmp[row + x] = s * invK
+    }
+  }
+  for (let x = 0; x < n; x++) {
+    let s = 0
+    for (let i = -r; i <= r; i++) s += tmp[wrap(i) * n + x]
+    out[x] = s * invK
+    for (let z = 1; z < n; z++) {
+      s += tmp[wrap(z + r) * n + x] - tmp[wrap(z - r - 1) * n + x]
+      out[z * n + x] = s * invK
+    }
+  }
   return out
 }
 
