@@ -121,8 +121,10 @@ export class SkyTowDirector {
 
   private tryStart(now: number): void {
     const roster = this.hooks.bots()
-    const hoisters = roster.filter(
-      (b) =>
+    const hoisters: SkyTowBot[] = []
+    for (let i = 0; i < roster.length; i++) {
+      const b = roster[i]
+      if (
         isBotId(b.id) &&
         b.vehicle.kind === 'jet' &&
         b.vehicle.body.isValid() &&
@@ -130,30 +132,44 @@ export class SkyTowDirector {
         !b.brain.directive &&
         !b.brain.raceGoal &&
         !this.hooks.rescuing(b.id) &&
-        (b.mischief >= 0.55 || b.boldness >= 0.6),
-    )
+        (b.mischief >= 0.55 || b.boldness >= 0.6)
+      ) {
+        hoisters.push(b)
+      }
+    }
     if (!hoisters.length) return
 
     const hoister = hoisters[Math.floor(this.random() * hoisters.length)]
     const gear = this.hooks.gear(hoister.id)
     if (!gear) return
 
-    const targets = roster
-      .filter(
-        (b) =>
-          b.id !== hoister.id &&
-          isBotId(b.id) &&
-          b.vehicle.body.isValid() &&
-          !b.vehicle.zorbed &&
-          !b.brain.raceGoal &&
-          !this.hooks.rescuing(b.id),
-      )
-      .map((b) => ({ b, d: this.hooks.distance(hoister.vehicle, b.vehicle) }))
-      .filter((entry) => entry.d <= SKY_TOW_RANGE)
-      .sort((a, b) => a.d - b.d)
+    let best1: SkyTowBot | null = null, best1Dist = Infinity
+    let best2: SkyTowBot | null = null, best2Dist = Infinity
+    let targetCount = 0
+    for (let i = 0; i < roster.length; i++) {
+      const b = roster[i]
+      if (
+        b.id === hoister.id ||
+        !isBotId(b.id) ||
+        !b.vehicle.body.isValid() ||
+        b.vehicle.zorbed ||
+        b.brain.raceGoal ||
+        this.hooks.rescuing(b.id)
+      ) continue
+      const d = this.hooks.distance(hoister.vehicle, b.vehicle)
+      if (d > SKY_TOW_RANGE) continue
+      targetCount++
+      if (d < best1Dist) {
+        best2 = best1; best2Dist = best1Dist
+        best1 = b; best1Dist = d
+      } else if (d < best2Dist) {
+        best2 = b; best2Dist = d
+      }
+    }
 
-    if (!targets.length) return
-    const target = targets[Math.floor(this.random() * Math.min(2, targets.length))].b
+    if (!best1) return
+    const pick = Math.floor(this.random() * Math.min(2, targetCount))
+    const target = pick === 1 && best2 ? best2 : best1
     const pilot = createPilot(hoister.vehicle, this.hooks.terrain)
     if (!pilot) return
 
@@ -183,8 +199,14 @@ export class SkyTowDirector {
     const tow = this.activeTow
     if (!tow) return
     const bots = this.hooks.bots()
-    const hoister = bots.find((b) => b.id === tow.hoisterId)
-    const target = bots.find((b) => b.id === tow.targetId)
+    let hoister: SkyTowBot | undefined
+    let target: SkyTowBot | undefined
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i]
+      if (b.id === tow.hoisterId) hoister = b
+      else if (b.id === tow.targetId) target = b
+      if (hoister && target) break
+    }
     const invalid =
       !hoister ||
       !target ||
@@ -269,7 +291,11 @@ export class SkyTowDirector {
     this.cooldownUntil = now + this.cooldownS
     tow.phase = 'done'
     tow.gear.release(tow.target)
-    const hoister = this.hooks.bots().find((b) => b.id === tow.hoisterId)
+    const bots = this.hooks.bots()
+    let hoister: SkyTowBot | undefined
+    for (let i = 0; i < bots.length; i++) {
+      if (bots[i].id === tow.hoisterId) { hoister = bots[i]; break }
+    }
     if (hoister && hoister.brain.directive === tow.directive) {
       hoister.brain.directive = null
       hoister.brain.mind?.reset()
