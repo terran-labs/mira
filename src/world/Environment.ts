@@ -617,7 +617,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
     sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
-    const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value)
+    const dayLength = effectiveDayLength()
+    const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
+    const auroraNight = nightNumber(days)
+    const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight)
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
@@ -638,9 +641,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.aurora.seed.value = auroraSeed(worldSeed.value)
       turnPole(dt)
     } else if (aurora.style > 0) {
-      const dayLength = effectiveDayLength()
-      const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
-      const out = aurora.drawn && auroraTonight(worldSeed.value, nightNumber(days), auroraFrequency.value) ? 1 : 0
+      const out = aurora.drawn && auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
       auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moon, sky.cloudCoverage.value)

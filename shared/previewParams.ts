@@ -104,8 +104,8 @@ export const postCloudLook = defineParam<number>({
 })
 
 export const skyAuroraStyle = defineParam<number>({
-  id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
-  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow, 4 alternate low arc and tall curtains',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 4, min: 0, max: 4, step: 1,
 })
 
 /**

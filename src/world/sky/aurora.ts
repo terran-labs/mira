@@ -13,6 +13,7 @@ import { auroraNoise as unit } from './auroraNoise'
  *  2  Tall curtains: two sheets folding slowly through one another, lit from a low hem to
  *     high overhead, their fine rays leaning toward the zenith as real ones do.
  *  3  A diffuse glow: no edges at all, slow gas turning over on itself low in the sky.
+ *  4  Alternate the low arc and tall curtains on successive nights.
  *
  * Unlike style 0 (a hash of four-minute windows on the wall clock), these are an event of
  * the night: each world night either has one or does not, decided by the world's seed and
@@ -62,11 +63,13 @@ export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
  * false where the device's level is too low for a new treatment (the old curtains are not
  * drawn in its place: the room asked for something this device does not draw).
  */
-export function auroraStyleFor(look: number, style: number, level: number): { style: number; drawn: boolean } {
-  const wanted = Math.max(0, Math.min(3, Math.round(style)))
+export function auroraStyleFor(look: number, style: number, level: number, seed: number, night: number): { style: number; drawn: boolean } {
+  const wanted = Math.max(0, Math.min(4, Math.round(style)))
   const rounded = Math.round(look)
   if (wanted === 0 || (rounded !== 2 && rounded !== 4)) return { style: 0, drawn: true }
-  return { style: wanted, drawn: level >= AURORA_MIN_LEVEL }
+  // Each world starts on its own parity. Both renderers receive the same concrete style.
+  const resolved = wanted === 4 ? 1 + ((Math.round(seed) ^ night) & 1) : wanted
+  return { style: resolved, drawn: level >= AURORA_MIN_LEVEL }
 }
 
 /** The number of the night at `days` (days on the world's clock, noon to noon is one night). */

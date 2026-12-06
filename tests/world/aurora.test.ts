@@ -11,7 +11,7 @@ describe('aurora treatments', () => {
   it('leaves the sky as it was by default, on every world and at every level', () => {
     expect(skyAuroraStyle.def.default).toBe(0)
     for (let look = 0; look <= 8; look++) for (let level = 0; level <= 5; level++) {
-      expect(auroraStyleFor(look, 0, level)).toEqual({ style: 0, drawn: true })
+      expect(auroraStyleFor(look, 0, level, 42, 1)).toEqual({ style: 0, drawn: true })
     }
     const sky = new AlienSkyMesh()
     try {
@@ -28,13 +28,35 @@ describe('aurora treatments', () => {
   })
 
   it('offers the treatments on the cold worlds only, and not at the lowest levels', () => {
-    for (let look = 0; look <= 8; look++) for (const style of [1, 2, 3]) {
+    for (let look = 0; look <= 8; look++) for (const style of [1, 2, 3, 4]) {
       const cold = AURORA_LOOKS.includes(look)
-      expect(auroraStyleFor(look, style, 5).style).toBe(cold ? style : 0)
       if (cold) {
-        expect(auroraStyleFor(look, style, AURORA_MIN_LEVEL - 1).drawn).toBe(false)
-        expect(auroraStyleFor(look, style, AURORA_MIN_LEVEL).drawn).toBe(true)
+        expect(auroraStyleFor(look, style, AURORA_MIN_LEVEL - 1, 42, 1).drawn).toBe(false)
+        expect(auroraStyleFor(look, style, AURORA_MIN_LEVEL, 42, 1).drawn).toBe(true)
+      } else {
+        expect(auroraStyleFor(look, style, 5, 42, 1).style).toBe(0)
       }
+    }
+  })
+
+  it('alternates both forms across beta nights and keeps the same form for everyone on a given night', () => {
+    const mode = skyAuroraStyle.def.betaDefault!
+    const firstStyles = new Set<number>()
+    for (const seed of [3, 4, 17, 28]) for (const look of AURORA_LOOKS) {
+      const resolve = (days: number, level: number) => auroraStyleFor(look, mode, level, seed, nightNumber(days)).style
+      for (const dusk of [-0.3, 0.7, 12.7]) {
+        const style = resolve(dusk, 5)
+        expect(resolve(dusk + 0.6, AURORA_MIN_LEVEL)).toBe(style)
+        expect(new Set([style, resolve(dusk + 1, 5)])).toEqual(new Set([1, 2]))
+      }
+      firstStyles.add(resolve(0.7, 5))
+    }
+    expect(firstStyles).toEqual(new Set([1, 2]))
+  })
+
+  it('keeps an explicit style on every night of a cold world', () => {
+    for (const look of AURORA_LOOKS) for (const style of [0, 1, 2, 3]) {
+      for (const night of [-1, 0, 1, 10]) expect(auroraStyleFor(look, style, 5, 4, night).style).toBe(style)
     }
   })
 
