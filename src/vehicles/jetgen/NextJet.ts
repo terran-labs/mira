@@ -7,6 +7,7 @@ import { setRole } from '../skins/showroom'
 import { mergeStatic } from '../skins/mergeStatic'
 
 import { MovingBatch } from './MovingBatch'
+import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
@@ -39,7 +40,9 @@ export class NextJet {
   private flapBatches: MovingBatch[] = []
   private lastBatchedGear = -1
   /** Control surfaces: a handle at the hinge, the hinge axis, and which way the trailing edge moves. */
-  private readonly flaps: { group: THREE.Group; axis: THREE.Vector3; normal: THREE.Vector3; side: number }[] = []
+  private readonly flaps: { group: THREE.Group; axis: THREE.Vector3; normal: THREE.Vector3; side: number; tail?: true }[] = []
+  /** The tail ring as parts that stow for hover (TailFold.ts), when the jet was built with `tail`. */
+  tail?: TailFold
   /** Current control deflection, each -1..1: x is pitch, y is roll, z is yaw. */
   readonly controls = new THREE.Vector3()
   gearAmount = 0
@@ -70,8 +73,10 @@ export class NextJet {
    * @param o.glow false leaves out the nozzles' and ports' own glow: the game jet's exhaust
    *   (JetPlume, the shared thruster shader) lights the throat with its white-hot root instead,
    *   so that material is never compiled. The labs keep it.
+   * @param o.tail build the tail ring as parts that fold away (setTailFold), and the fins that
+   *   carry it with clean roots. Without it the jet is built exactly as the design says.
    */
-  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean } = {}) {
+  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean; tail?: boolean } = {}) {
     // The vehicle pattern (src/vehicles/PATTERN.md): no look is authored here. Each surface is
     // tagged with a role and the shared showroom shading builds the scales, clear coat, flakes,
     // canopy, night fill and lava glow, the same as on every other vehicle. The plain numbers
@@ -98,7 +103,9 @@ export class NextJet {
       // 4 December 2026, #213), its own numbers as the trim role allows.
       trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0, roughness: 1 }), 'trim'),
     }
-    const b = new Builder(detail, design.hard ?? false, design.smooth ?? false, o.flaps ?? false); design.build(b)
+    const b = new Builder(detail, design.hard ?? false, design.smooth ?? false, o.flaps ?? false)
+    const held = o.tail ? holdTail() : undefined
+    design.build(held ? withoutTail(b, held) : b)
     const pieces = b.pieces
     this.nozzles = b.nozzles; this.hover = b.hover
     if (b.eye) { this.ridePosition = new THREE.Object3D(); this.ridePosition.position.set(...b.eye); this.object.add(this.ridePosition); this.clearance = b.cockpitClearance(); this.cockpit = true }
@@ -145,6 +152,14 @@ export class NextJet {
       // The trailing edge lies toward +Z of the hinge, so turning about the hinge moves it along this.
       this.flaps.push({ group, axis, normal: new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize(), side: Math.sign((f.a[0] + f.b[0]) / 2) })
     }
+    if (held) {
+      // The ring's panels wear the jet's own materials, and its two moving longerons the petals'
+      // chrome, so in the game each joins a draw that is already there (optimize).
+      this.tail = new TailFold(held, this.materials, this.petal ?? this.materials.chrome, detail, { hard: design.hard ?? false, smooth: design.smooth ?? false, flaps: o.flaps ?? false })
+      this.object.add(this.tail.object)
+      for (const part of [...this.tail.panels, ...this.tail.nodes]) this.own(part.geometry)
+      for (const f of this.tail.flaps) { this.own((f.group.children[0] as THREE.Mesh).geometry); this.flaps.push(f) }
+    }
     if (this.cockpit) this.object.userData.cockpit = true
     this.object.add(this.gear)
     b.legs.forEach(l => this.legs.push(this.buildLeg(l)))
@@ -173,9 +188,12 @@ export class NextJet {
       [...new Set(sources.map(o => o.material))].map(material => new MovingBatch(root, sources.filter(o => o.material === material), name))
     if (!o.staticGear) this.gearBatches = byMaterial(this.gear, meshes(this.gear), 'jet-gear-batch')
     this.lastBatchedGear = this.gearAmount
-    const nozzleParts = [...(this.thruster.parent ? meshes(this.thruster) : []), ...this.pods.flatMap(p => meshes(p.group))]
+    // A folding tail adds no draw: its two moving longerons ride with the petals and its panels
+    // with the control surfaces. The surfaces come first, so the vertices that move every frame
+    // in flight are one run of the buffer.
+    const nozzleParts = [...(this.thruster.parent ? meshes(this.thruster) : []), ...this.pods.flatMap(p => meshes(p.group)), ...(this.tail?.nodes ?? [])]
     if (nozzleParts.length) this.nozzleBatch = new MovingBatch(this.object, nozzleParts, 'jet-nozzle-batch')
-    this.flapBatches = byMaterial(this.object, this.flaps.flatMap(f => meshes(f.group)), 'jet-flap-batch')
+    this.flapBatches = byMaterial(this.object, [...this.flaps.flatMap(f => meshes(f.group)), ...(this.tail?.panels ?? [])], 'jet-flap-batch')
     // Batches keep their handles; only merge the fixed direct body leaves, and a gear that
     // stays in one pose (the medium level's).
     const moving = new Set([...this.flapBatches.map(b => b.mesh), this.nozzleBatch?.mesh])
@@ -303,13 +321,31 @@ export class NextJet {
     const c = (v: number) => Math.min(1, Math.max(-1, v)), p = c(pitch), r = c(roll), y = c(yaw)
     if (p === this.controls.x && r === this.controls.y && y === this.controls.z && travel === this.travel) return
     this.controls.set(p, r, y); this.travel = travel
+    this.turnFlaps()
+  }
+  private travel = .35
+
+  private turnFlaps(): void {
+    const c = (v: number) => Math.min(1, Math.max(-1, v)), { x: p, y: r, z: y } = this.controls
+    // The ring's surfaces centre and lock as its fold begins (TailFold.controlGain).
+    const gain = this.tail?.controlGain ?? 1
     for (const f of this.flaps) {
       const wanted = f.normal.y * (p + r * f.side) + f.normal.x * y
-      f.group.quaternion.setFromAxisAngle(f.axis, travel * c(wanted))
+      f.group.quaternion.setFromAxisAngle(f.axis, this.travel * c(wanted) * (f.tail ? gain : 1))
     }
     for (const batch of this.flapBatches) batch.update()
   }
-  private travel = .35
+
+  /**
+   * Fold the tail ring away, 0 (flight, as the design builds it) to 1 (stowed for hover), on a
+   * jet built with `tail`. The pose is a pure function of the amount, so it can stop or turn
+   * back anywhere.
+   */
+  setTailFold(amount: number): void {
+    if (!this.tail?.pose(amount)) return
+    this.turnFlaps()
+    this.nozzleBatch?.update()
+  }
 
   /** Triangles in the whole model, landing gear included. */
   triangles(): number {

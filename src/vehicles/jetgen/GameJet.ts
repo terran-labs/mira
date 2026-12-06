@@ -9,6 +9,7 @@ import { jetScale } from './size'
 import { defineParam } from '../../../shared/params'
 import { jetNacelleVector, jetVectorEase } from './JetPlume'
 import { criticalEase, type Eased } from '../damp'
+import { jetTailFold } from '../../../shared/previewParams'
 
 /**
  * How far the moving parts swing at full stick, as a multiple of the original's 20 degrees
@@ -46,6 +47,13 @@ export class GameJet {
   private level: Level = 0
   private gear = 0
   private throttle = 0
+  /**
+   * Whether this jet's tail ring folds (jet.tailFold when the jet was made): its close and
+   * medium models are then built with the ring as moving parts. Off, they are the shipped build.
+   */
+  readonly foldable = Number(jetTailFold.value) > 0
+  /** How far the tail ring is folded away, 0 flight to 1 stowed. */
+  private fold = 0
   private readonly controls = new THREE.Vector3()
   /** The controls as the petals, collars and plume follow them: critically damped (jet.vectorEase). */
   private readonly steered = new THREE.Vector3()
@@ -60,7 +68,7 @@ export class GameJet {
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
     if (!this.nearModel) {
-      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false })
+      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable })
       jet.optimize()
       this.adopt(jet)
     }
@@ -76,7 +84,8 @@ export class GameJet {
       // They cost two draws: the surfaces in one, the petals and collars in another. Neither
       // casts a shadow: the body's shadow carries the shape at 30 m and beyond, and the parts'
       // own would be two more draws per jet in the shadow pass.
-      jet = this.mediumModels[pose] = new NextJet(this.design, .1, { flaps: true, glow: false })
+      // The tail ring folds at this distance too: it is how another player's jet shows it is hovering.
+      jet = this.mediumModels[pose] = new NextJet(this.design, .1, { flaps: true, glow: false, tail: this.foldable })
       jet.setGear(pose)
       if (pose === 0) jet.gear.removeFromParent()
       jet.optimize({ staticGear: true })
@@ -130,9 +139,11 @@ export class GameJet {
    * @param dt seconds since the last update: the plume and the moving parts that vector it ease
    *   there, critically damped (jet.plumeEase, jet.vectorEase), so a change of throttle, stick or
    *   mode never snaps. Without it they are set at once.
+   * @param tailFold how far the tail ring is folded away, 0 flight to 1 stowed (Jet.ts decides and
+   *   eases it). Only a foldable jet shows it.
    */
-  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }, repulsorLoad = 0): void {
-    this.gear = gear; this.throttle = throttle
+  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }, repulsorLoad = 0, tailFold = 0): void {
+    this.gear = gear; this.throttle = throttle; this.fold = this.foldable ? tailFold : 0
     if (hover) {
       this.controls.set(0, 0, 0)
       for (const axis of this.steering) axis.x = axis.v = 0
@@ -164,6 +175,8 @@ export class GameJet {
   /** Reset the parked model before its next arrival, including an already built hidden close model. */
   resetPose(): void {
     this.gear = this.throttle = 0
+    // A jet arrives hovering, so with its tail stowed.
+    this.fold = this.foldable && Number(jetTailFold.value) > 0 ? 1 : 0
     this.controls.set(0, 0, 0); this.steered.set(0, 0, 0)
     for (const s of this.steering) s.x = s.v = 0
     this.plume.set(0, true, undefined, true)
@@ -188,6 +201,7 @@ export class GameJet {
     // The boom collars swing less than the main petals (jet.nacelleVector); their cones follow.
     jet.setVector(c.x * travel, c.z * travel, c.y * travel, travel, jetNacelleVector.value)
     this.plume.setVector(jet.vector.x, jet.vector.y, c.y * travel)
+    jet.setTailFold(this.fold)
     jet.setControls(c.x, c.y, c.z, travel)
   }
 

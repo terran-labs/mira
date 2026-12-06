@@ -9,6 +9,7 @@ import { atmosphereValue } from '../world/weather/params'
 import { Vehicle } from './Vehicle'
 import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
+import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 
 export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',group:'Jet',scope:'world',default:.01,min:.005,max:.015,step:.0001})
 /**
@@ -260,6 +261,32 @@ export class Jet extends Vehicle {
   private readonly controls = new THREE.Vector3()
   private readonly controlTarget = new THREE.Vector3()
   private readonly washScratch = { pitch: 0, rollYaw: 0, lift: 0 }
+  /**
+   * How far the tail ring is folded away, 0 flight to 1 stowed (jet.tailFold, TailFold.ts). Not
+   * a number until the first frame, which starts it at its goal. A look only: no force,
+   * collider or input reads it.
+   */
+  private tailFold = NaN
+  private readonly tailQuery: TailFoldQuery = { hover: true, zorbed: false, speed: 0, stall: 0, gearDown: false, submerged: false, stowed: true }
+  /** The tail ring's fold as drawn, 0 flight to 1 stowed; 0 on a jet built without the fold. */
+  get tailFoldAmount(): number { return this.model.foldable && Number.isFinite(this.tailFold) ? this.tailFold : 0 }
+  /**
+   * Ease the tail ring toward where the mode, speed, gear and liquid put it (tailFoldState.ts).
+   * From the input and the body, which every copy of a jet has, so remote and bot jets fold too.
+   */
+  private stepTail(dt: number): number {
+    if (!this.model.foldable) return 0
+    const t = this.tailQuery
+    t.hover = this.hoverMode; t.zorbed = this.zorbed; t.stall = jetStall.value; t.gearDown = this.gearAmount > .5
+    if (t.hover || t.zorbed) { t.speed = 0; t.submerged = false }
+    else {
+      const p = this.body.translation(), v = this.body.linvel()
+      t.speed = Math.hypot(v.x, v.y, v.z)
+      t.submerged = !!this.terrain.liquidKindAt?.(p.x, p.z) && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y
+    }
+    t.stowed = tailFoldWanted(t)
+    return this.tailFold = stepTailFold(this.tailFold, t.stowed, dt)
+  }
   /** The hover hold's throttle as last written into input.z, or NaN (see applyForces). */
   private heldThrottle = NaN
   readonly modelReady = Promise.resolve()
@@ -620,7 +647,7 @@ export class Jet extends Vehicle {
     }
     this.object.userData.repulsorLoad = load
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
-    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load)
+    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt))
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).
@@ -663,6 +690,8 @@ export class Jet extends Vehicle {
     this.wingsOpen = false
     this.atmosDensity = 1.225
     this.stallFactor = 1
+    this.tailFold = NaN
+    this.tailQuery.stowed = true
     this.model.resetPose()
   }
   override dispose():void {
