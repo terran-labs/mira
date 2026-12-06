@@ -23,6 +23,8 @@ const BACKSTOP_MS = 250
  */
 export class HudExclusions {
   private elements: Element[] = []
+  private softFlags: boolean[] = []
+  private readonly visCache = new Map<Element, boolean>()
   private boxes: Exclusion[] | null = null
   private listDirty = true
   private stale = false
@@ -64,37 +66,48 @@ export class HudExclusions {
     }
     return this.boxes
   }
+  private isVisible(el: Element): boolean {
+    const cached = this.visCache.get(el)
+    if (cached !== undefined) return cached
+    let ok = !el.hasAttribute('hidden')
+    if (ok) {
+      const s = getComputedStyle(el)
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < .02) ok = false
+      else if (el.parentElement) ok = this.isVisible(el.parentElement)
+    }
+    this.visCache.set(el, ok)
+    return ok
+  }
   /** Measure now. Forces style and layout; call it outside the frame's write phase. */
   measure(width: number, height: number): Exclusion[] {
     this.stale = false; this.measuredAt = performance.now()
-    if (this.listDirty) { this.elements = [...new Set([...this.root.querySelectorAll(SELECTORS), ...this.root.ownerDocument.querySelectorAll('.touch-actions,.touch-stick')])]; this.listDirty = false }
+    if (this.listDirty) {
+      this.elements = [...new Set([...this.root.querySelectorAll(SELECTORS), ...this.root.ownerDocument.querySelectorAll('.touch-actions,.touch-stick')])]
+      this.softFlags.length = this.elements.length
+      for (let i = 0; i < this.elements.length; i++) this.softFlags[i] = this.elements[i].matches(SOFT)
+      this.listDirty = false
+    }
     const boxes: Exclusion[] = []
-    const visCache = new Map<Element, boolean>()
-    const isVisible = (el: Element): boolean => {
-      const cached = visCache.get(el)
-      if (cached !== undefined) return cached
-      let ok = !el.hasAttribute('hidden')
-      if (ok) {
-        const s = getComputedStyle(el)
-        if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < .02) ok = false
-        else if (el.parentElement) ok = isVisible(el.parentElement)
-      }
-      visCache.set(el, ok)
-      return ok
-    }
-    for (const element of this.elements) {
-      if (!isVisible(element)) continue
+    this.visCache.clear()
+    for (let i = 0; i < this.elements.length; i++) {
+      const element = this.elements[i]
+      if (!this.isVisible(element)) continue
       const b = element.getBoundingClientRect()
-      const box: Exclusion = { left: Math.max(0, b.left - 6), top: Math.max(0, b.top - 6), right: Math.min(width, b.right + 6), bottom: Math.min(height, b.bottom + 6) }
-      if (element.matches(SOFT)) box.soft = true
-      if (box.right > box.left && box.bottom > box.top) boxes.push(box)
+      const left = Math.max(0, b.left - 6), top = Math.max(0, b.top - 6)
+      const right = Math.min(width, b.right + 6), bottom = Math.min(height, b.bottom + 6)
+      if (right > left && bottom > top) {
+        const box: Exclusion = { left, top, right, bottom }
+        if (this.softFlags[i]) box.soft = true
+        boxes.push(box)
+      }
     }
+    this.visCache.clear()
     this.boxes = boxes
     return boxes
   }
   dispose(): void {
     this.observer.disconnect(); clearTimeout(this.timer)
     this.root.ownerDocument.defaultView?.removeEventListener('resize', this.onResize)
-    this.elements.length = 0; this.boxes = null
+    this.elements.length = 0; this.softFlags.length = 0; this.visCache.clear(); this.boxes = null
   }
 }

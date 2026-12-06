@@ -57,8 +57,9 @@ const OFF_SCREEN = 24
  */
 export function liftTint(hex: string): string {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return 'var(--s3-accent, #8fe3ff)'
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
+  const v = parseInt(hex.slice(1), 16)
+  const r = ((v >> 16) & 255) * (1 / 255), g = ((v >> 8) & 255) * (1 / 255), b = (v & 255) * (1 / 255)
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) * 0.5, d = max - min
   const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
   const hue = d === 0 ? 0 : max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4)
   return `hsl(${Math.round((hue + 360) % 360)} ${Math.round(sat * 100)}% ${Math.round(Math.max(l, .58) * 100)}%)`
@@ -377,7 +378,10 @@ export class VehicleNameplates {
         // A label may hold its place against a neighbour, never over a HUD control: it leaves at once.
         if (!at && p.shown.value) {
           const rect = plateRect(c, c.nudged, this.scratchRect)
-          if (hud.some(b => !b.soft && overlaps(rect, b))) { p.shown.value = false; p.shown.since = now }
+          for (let hi = 0; hi < hud.length; hi++) {
+            const b = hud[hi]
+            if (!b.soft && overlaps(rect, b)) { p.shown.value = false; p.shown.since = now; break }
+          }
         }
         c.held = hold(p.shown, Boolean(at), now)
         // A label that just appeared takes its place at once; a shown one keeps its step until held.

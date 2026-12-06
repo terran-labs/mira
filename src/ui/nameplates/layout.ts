@@ -151,7 +151,11 @@ export function plateRect(c: Pick<Candidate, 'x' | 'y' | 'width' | 'height'>, nu
   out.left = c.x - c.width / 2; out.right = c.x + c.width / 2
   return out
 }
-const inset = (r: Rect, by: number): Rect => ({ left: r.left + by, top: r.top + by, right: r.right - by, bottom: r.bottom - by })
+const sortedCandidates: Candidate[] = []
+const takenIds: string[] = []
+const takenRects: Rect[] = []
+const scratchRect: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
+const scratchTest: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
 /** Priority: people, then nearer, then id for a stable order. */
 export const priority = (a: Candidate, b: Candidate) => Number(a.bot) - Number(b.bot) || a.distance - b.distance || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -169,27 +173,53 @@ export const priority = (a: Candidate, b: Candidate) => Number(a.bot) - Number(b
  */
 export function placeLabels(candidates: readonly Candidate[], exclusions: readonly Exclusion[], width: number, height: number,
   stackedBehind?: Map<string, string>): Placement[] {
-  const result: Placement[] = [], taken: { id: string; rect: Rect }[] = []
+  const result: Placement[] = []
+  let takenCount = 0
   let farBots = 0
   stackedBehind?.clear()
-  for (const c of [...candidates].sort(priority)) {
+  sortedCandidates.length = candidates.length
+  for (let i = 0; i < candidates.length; i++) sortedCandidates[i] = candidates[i]
+  sortedCandidates.sort(priority)
+  for (let ci = 0; ci < sortedCandidates.length; ci++) {
+    const c = sortedCandidates[ci]
     if (!Number.isFinite(c.x + c.y + c.width + c.height)) continue
     if (c.bot && c.compact && ++farBots > FAR_BOTS) continue
     let placed: Placement | undefined, soft: Placement | undefined, behind: string | undefined
-    for (const nudged of c.held ? [c.nudged, !c.nudged] : [false, true]) {
-      const rect = plateRect(c, nudged)
+    for (let step = 0; step < 2; step++) {
+      const nudged = c.held ? (step === 0 ? c.nudged : !c.nudged) : step === 1
+      const rect = plateRect(c, nudged, scratchRect)
       if (rect.right < 0 || rect.left > width || rect.bottom < 0 || rect.top > height) continue
-      const test = c.held && nudged === c.nudged ? inset(rect, HOLD_SLACK) : rect
-      const blocker = taken.find(t => overlaps(test, t.rect))
-      if (blocker) { behind ??= blocker.id; continue }
-      if (exclusions.some(b => !b.soft && overlaps(test, b))) continue
-      if (exclusions.some(b => b.soft && overlaps(test, b))) { soft ??= { id: c.id, nudged, overSoft: true }; continue }
+      let test: Rect
+      if (c.held && nudged === c.nudged) {
+        scratchTest.left = rect.left + HOLD_SLACK; scratchTest.top = rect.top + HOLD_SLACK
+        scratchTest.right = rect.right - HOLD_SLACK; scratchTest.bottom = rect.bottom - HOLD_SLACK
+        test = scratchTest
+      } else test = rect
+      let blockerId: string | undefined
+      for (let ti = 0; ti < takenCount; ti++) {
+        if (overlaps(test, takenRects[ti])) { blockerId = takenIds[ti]; break }
+      }
+      if (blockerId !== undefined) { behind ??= blockerId; continue }
+      let hardHit = false, softHit = false
+      for (let ei = 0; ei < exclusions.length; ei++) {
+        const b = exclusions[ei]
+        if (!overlaps(test, b)) continue
+        if (b.soft) softHit = true
+        else { hardHit = true; break }
+      }
+      if (hardHit) continue
+      if (softHit) { soft ??= { id: c.id, nudged, overSoft: true }; continue }
       placed = { id: c.id, nudged, overSoft: false }; break
     }
     placed ??= soft
     if (!placed) { if (behind !== undefined) stackedBehind?.set(c.id, behind); continue }
-    taken.push({ id: c.id, rect: plateRect(c, placed.nudged) })
+    let slot = takenRects[takenCount]
+    if (!slot) { slot = { left: 0, top: 0, right: 0, bottom: 0 }; takenRects[takenCount] = slot }
+    plateRect(c, placed.nudged, slot)
+    takenIds[takenCount] = c.id
+    takenCount++
     result.push(placed)
   }
+  sortedCandidates.length = 0
   return result
 }
