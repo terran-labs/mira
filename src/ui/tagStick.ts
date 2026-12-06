@@ -53,18 +53,26 @@ export interface TagEffects {
   look(dx: number, dy: number): void
 }
 
+const TAG_DRAG_THRESHOLD_SQ = TAG_DRAG_THRESHOLD * TAG_DRAG_THRESHOLD
+const INV_ACTIVE_TILT = 1 / (1 - TAG_DEAD_ZONE)
+
 /**
  * The stick's output from the thumb's offset: a vector of length 0 to 1 on a radial dead zone and
  * a power curve, written into `out`. Zero radius or a non-finite offset gives no output.
  */
 export function aimRate(dx: number, dy: number, radius: number, curve: number, out: Point): Point {
   out.x = 0; out.y = 0
-  const length = Math.hypot(dx, dy)
-  if (!(radius > 0) || !Number.isFinite(length) || length === 0) return out
-  const tilt = Math.min(1, length / radius)
+  if (!(radius > 0)) return out
+  const lenSq = dx * dx + dy * dy
+  if (!Number.isFinite(lenSq) || lenSq === 0) return out
+  const length = Math.sqrt(lenSq)
+  const tilt = length >= radius ? 1 : length / radius
   if (tilt <= TAG_DEAD_ZONE) return out
-  const magnitude = Math.pow((tilt - TAG_DEAD_ZONE) / (1 - TAG_DEAD_ZONE), Math.max(1, curve))
-  out.x = dx / length * magnitude; out.y = dy / length * magnitude
+  const norm = (tilt - TAG_DEAD_ZONE) * INV_ACTIVE_TILT
+  const exp = curve > 1 ? curve : 1
+  const magnitude = exp === 1 ? norm : Math.pow(norm, exp)
+  const scale = magnitude / length
+  out.x = dx * scale; out.y = dy * scale
   return out
 }
 
@@ -113,13 +121,18 @@ export class TagStick {
   move(id: number, x: number, y: number): void {
     if (id !== this.pointer) return
     this.finger.x = x; this.finger.y = y
-    if (!this.dragged && Math.hypot(x - this.origin.x, y - this.origin.y) >= TAG_DRAG_THRESHOLD) this.dragged = true
+    if (!this.dragged) {
+      const dx = x - this.origin.x, dy = y - this.origin.y
+      if (dx * dx + dy * dy >= TAG_DRAG_THRESHOLD_SQ) this.dragged = true
+    }
     this.aimCancel()
   }
 
   private aimCancel(): void {
     const z = this.zone
-    this.overCancel = this.cancellable && z !== null && Math.hypot(this.finger.x - z.x, this.finger.y - z.y) <= z.r
+    if (!this.cancellable || z === null) { this.overCancel = false; return }
+    const dx = this.finger.x - z.x, dy = this.finger.y - z.y
+    this.overCancel = dx * dx + dy * dy <= z.r * z.r
   }
 
   /** Once per rendered frame: turn the view by the stick's rate for `dt` seconds. */
@@ -172,22 +185,25 @@ export class AimTouches {
   private readonly points = new Map<number, Point & { from: Point }>()
   private pending: number | null = null
   private pointer: number | null = null
-  private pinch: [number, number] | null = null
+  private pinchA: number | null = null
+  private pinchB: number | null = null
   private spread = 0
 
   constructor(private readonly effects: AimEffects, private readonly pinchSpeed: () => number) {}
 
-  get pinching(): boolean { return this.pinch !== null }
+  get pinching(): boolean { return this.pinchA !== null }
   get looking(): boolean { return this.pointer !== null }
 
   /** A free aiming-side touch went down. `zoomable` is whether the camera in use has a distance to pinch (chase or orbit). */
   down(id: number, x: number, y: number, zoomable: boolean): 'look' | 'pinch' | null {
-    if (this.pinch || this.points.has(id)) return null
+    if (this.pinchA !== null || this.points.has(id)) return null
     if (this.points.size === 1 && zoomable) {
-      const [[first, p]] = this.points
+      const entry = this.points.entries().next().value!
+      const first = entry[0], p = entry[1]
       this.points.set(id, { x, y, from: { x, y } })
-      this.pinch = [first, id]; this.pending = null; this.pointer = null
-      this.spread = Math.hypot(x - p.x, y - p.y)
+      this.pinchA = first; this.pinchB = id; this.pending = null; this.pointer = null
+      const dx = x - p.x, dy = y - p.y
+      this.spread = Math.sqrt(dx * dx + dy * dy)
       return 'pinch'
     }
     this.points.set(id, { x, y, from: { x, y } })
@@ -202,19 +218,21 @@ export class AimTouches {
     if (!p) return false
     const lastX = p.x, lastY = p.y
     p.x = x; p.y = y
-    if (this.pinch) {
-      if (!this.pinch.includes(id)) return false
-      const [a, b] = this.pinch, pa = this.points.get(a)!, pb = this.points.get(b)!
-      const spread = Math.hypot(pa.x - pb.x, pa.y - pb.y)
+    if (this.pinchA !== null) {
+      if (id !== this.pinchA && id !== this.pinchB) return false
+      const pa = this.points.get(this.pinchA)!, pb = this.points.get(this.pinchB!)!
+      const dx = pa.x - pb.x, dy = pa.y - pb.y
+      const spread = Math.sqrt(dx * dx + dy * dy)
       const change = spread - this.spread
       this.spread = spread
       if (change !== 0) this.effects.zoom(-change * this.pinchSpeed())
       return true
     }
     if (id === this.pending) {
-      if (Math.hypot(x - p.from.x, y - p.from.y) < TAG_DRAG_THRESHOLD) return false
+      const dx = x - p.from.x, dy = y - p.from.y
+      if (dx * dx + dy * dy < TAG_DRAG_THRESHOLD_SQ) return false
       this.pending = null; this.pointer = id
-      this.effects.look(x - p.from.x, y - p.from.y)
+      this.effects.look(dx, dy)
       return true
     }
     if (id !== this.pointer) return false
@@ -226,8 +244,8 @@ export class AimTouches {
     if (!this.points.delete(id)) return
     if (id === this.pending) this.pending = null
     if (id === this.pointer) this.pointer = null
-    if (this.pinch?.includes(id)) this.pinch = null
+    if (id === this.pinchA || id === this.pinchB) { this.pinchA = null; this.pinchB = null }
   }
 
-  reset(): void { this.points.clear(); this.pending = null; this.pointer = null; this.pinch = null }
+  reset(): void { this.points.clear(); this.pending = null; this.pointer = null; this.pinchA = null; this.pinchB = null }
 }
