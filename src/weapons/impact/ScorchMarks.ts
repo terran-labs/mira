@@ -40,13 +40,24 @@ export class ScorchMarks {
     g.setAttribute('scorchState', this.state); g.setAttribute('scorchGlow', this.glow)
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x).toVar(), life: N = s.y.max(0.1).toVar()
-    const live: N = age.greaterThanEqual(0).and(age.lessThan(life)).select(float(1), float(0)).toVar()
-    const heat: N = exp(age.max(0).mul(-1 / 0.15)).mul(live)
+    const liveBool: N = age.greaterThanEqual(0).and(age.lessThan(life)).toVar()
+    const live: N = liveBool.select(float(1), float(0)).toVar()
+    // Guard heat exp() behind live && age < 1.8 s (exp(-12) < 6.2e-6) and guard view length sqrt behind live.
+    const heat: N = Fn(() => {
+      const h = float(0).toVar()
+      If(liveBool.and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
+      return h
+    })()
     const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(smoothstep(0, 0.08, age)).mul(s.w).mul(live)
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
-    // Carry per-instance life/heat/darkness and close-grain fade in one vec3 varying so expired
+    const closeGrain: N = Fn(() => {
+      const f = float(0).toVar()
+      If(liveBool, () => { f.assign(float(1).sub(smoothstep(40, 80, positionView.length()))) })
+      return f
+    })()
+    // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
-    const vScorch: N = vec4(heat, fade.mul(dark), float(1).sub(smoothstep(40, 80, positionView.length())), s.z).toVarying('vScorch')
+    const vScorch: N = vec4(heat, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
     const vGlow: N = attribute('scorchGlow', 'vec3').mul(hotExposureNode()).toVarying('vScorchGlow')
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
