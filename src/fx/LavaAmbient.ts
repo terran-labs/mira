@@ -202,10 +202,19 @@ export class LavaAmbient implements System {
       const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(own.y.mul(17))
       const flameData = varying(vec4(own.x, own.y, flow, isLine.select(1, 0)))
       const strength = varying(flameGeom.w)
-      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), flameData.xy, flameData.z, this.turbulence, flameData.w)
-      const lit = wispOutput(shape, strength, this.body)
-      flame.colorNode = lit.rgb.mul(this.dim)
-      flame.opacityNode = lit.alpha
+      // Skip all 5 flameWisp fireNoise() calls and pow()/exp() when the flame quad has faded to 0 strength.
+      const lit = Fn(() => {
+        const res = vec4(0, 0, 0, 0).toVar()
+        const str = strength.toVar()
+        If(str.greaterThan(0.001), () => {
+          const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), flameData.xy, flameData.z, this.turbulence, flameData.w)
+          const out = wispOutput(shape, str, this.body)
+          res.assign(vec4(out.rgb, out.alpha))
+        })
+        return res
+      })().toVar()
+      flame.colorNode = lit.xyz.mul(this.dim)
+      flame.opacityNode = lit.w
       this.flames = new T.Mesh(flameGeometry, flame)
     }
 

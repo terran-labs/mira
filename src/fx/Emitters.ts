@@ -33,13 +33,13 @@ export class Emitters implements System {
   addVent(position: { x: number; y: number; z: number }, options: VentOptions) {
     if (![position.x, position.y, position.z, options.radius, options.height, options.intensity].every(Number.isFinite)) throw new Error('Vent values must be finite')
     if (options.radius <= 0 || options.height <= 0 || options.intensity < 0) throw new Error('Invalid vent dimensions')
-    this.vents.push({ ...options, ...position, birth: this.clock.value }); this.dirty = true
+    this.vents.push({ ...options, ...position, birth: this.clock.value }); this.dirty = true; this.cachedNear = null; this.lastNearX = NaN
   }
   private release() {
     for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
     this.meshes.length = 0; this.particleCount = 0
   }
-  clear() { this.vents.length = 0; this.release(); this.dirty = false }
+  clear() { this.vents.length = 0; this.release(); this.dirty = false; this.cachedNear = null; this.lastNearX = NaN }
   private rebuild(budget: number) {
     this.release()
     this.budget = budget
@@ -130,7 +130,6 @@ export class Emitters implements System {
       flame.positionNode = uprightQuad(base, width, height, lean)
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
       const vFlame = varying(vec4(own.x, own.y, flow, standing.select(0, 1)))
-      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), vFlame.xy, vFlame.z, this.turbulence, float(0), vFlame.w)
       // A layer fades out as the lens comes up to it: one layer filling the view is a smeared pane.
       const clear = smoothstep(2.5, 9, base.sub(cameraPosition).length())
       // Pack cooling factor, wisp strength, and exposure into one vertex varying.
@@ -139,10 +138,20 @@ export class Emitters implements System {
         grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7),
         hot,
       ))
-      const cooled = { ...shape, heat: shape.heat.mul(vFlameMeta.x) }
-      const lit = wispOutput(cooled, vFlameMeta.y, this.body)
-      flame.colorNode = lit.rgb.mul(vFlameMeta.z)
-      flame.opacityNode = lit.alpha
+      // Skip all 5 flameWisp fireNoise() calls and pow()/exp() on faded-out or camera-clipped vent quads.
+      const lit = Fn(() => {
+        const res = vec4(0, 0, 0, 0).toVar()
+        const str = vFlameMeta.y.toVar()
+        If(str.greaterThan(0.001), () => {
+          const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), vFlame.xy, vFlame.z, this.turbulence, float(0), vFlame.w)
+          const cooled = { ...shape, heat: shape.heat.mul(vFlameMeta.x) }
+          const out = wispOutput(cooled, str, this.body)
+          res.assign(vec4(out.rgb, out.alpha))
+        })
+        return res
+      })().toVar()
+      flame.colorNode = lit.xyz.mul(vFlameMeta.z)
+      flame.opacityNode = lit.w
       material = flame
     } else if (kind === 'embers') {
       const thrown = random.y.lessThan(0.6).toVar()
@@ -247,6 +256,9 @@ export class Emitters implements System {
   /** Where the wind is sampled: the vent nearest this point (the camera), set by the owner. */
   readonly listener = { x: 0, y: 0, z: 0 }
   private readonly drift = { x: 0, y: 0, z: 0 }
+  private cachedNear: Vent | null = null
+  private lastNearX = NaN
+  private lastNearZ = NaN
   prepareBatches(): void {
     if (!this.vents.length) return
     const budget = Math.max(0, Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents))
@@ -257,9 +269,20 @@ export class Emitters implements System {
     // The weather's wind at the vent nearest the camera (one sample: all vents share one
     // uniform, and the nearest is the one that is seen), plus the old lava.windX and windZ
     // sliders as an offset so saved worlds keep their lean.
-    let near: Vent | null = null, best = Infinity
-    for (const v of this.vents) { const dx = v.x - this.listener.x, dz = v.z - this.listener.z, d = dx * dx + dz * dz; if (d < best) { best = d; near = v } }
-    const at = near ?? this.listener
+    const lx = this.listener.x, lz = this.listener.z
+    const ldx = lx - this.lastNearX, ldz = lz - this.lastNearZ
+    if (!(ldx * ldx + ldz * ldz < 16)) {
+      this.lastNearX = lx
+      this.lastNearZ = lz
+      let near: Vent | null = null, best = Infinity
+      for (let i = 0; i < this.vents.length; i++) {
+        const v = this.vents[i]
+        const dx = v.x - lx, dz = v.z - lz, d = dx * dx + dz * dz
+        if (d < best) { best = d; near = v }
+      }
+      this.cachedNear = near
+    }
+    const at = this.cachedNear ?? this.listener
     windDrift(at.x, at.y, at.z, this.drift)
     this.clock.value += dt; this.wind.value.set(this.drift.x + windX.value, this.drift.z + windZ.value)
     this.tall.value = flameHeight.value; this.turbulence.value = flameTurbulence.value; this.body.value = flameBody.value
