@@ -125,10 +125,21 @@ export function landmarkMix(
   const effect = Number.isFinite(s.effect) ? Math.max(0, Math.min(2, s.effect)) : 0
   if (!enabled || !s.active || !(effect > 0)) { out.gain = 0; out.cutoff = 420; out.shimmer = 0; out.pan = 0; return out }
   const dx = s.x - lx, dy = s.y - ly, dz = s.z - lz
-  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
-  const open = landmarkLevel(distance, range)
-  const level = Math.max(0, Math.min(2, Number.isFinite(volume) ? volume : 0)) * Math.min(1, effect)
+  const dSq = dx * dx + dy * dy + dz * dz
+  const r = Math.max(1, Number.isFinite(range) ? range : 360)
   const sw = Math.min(1.5, unit(s.swell) * Math.max(0, Math.min(2, Number.isFinite(answer) ? answer : 0)) * effect)
+  if (!(dSq < r * r)) {
+    const distance = Math.sqrt(dSq)
+    const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
+    out.gain = 0
+    out.cutoff = 420 + 1600 * sw
+    out.shimmer = 0
+    out.pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
+    return out
+  }
+  const distance = Math.sqrt(dSq)
+  const open = landmarkLevel(distance, r)
+  const level = Math.max(0, Math.min(2, Number.isFinite(volume) ? volume : 0)) * Math.min(1, effect)
   const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
   const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
   if (open === 0) {
@@ -269,14 +280,17 @@ export class LandmarkVoice {
       mix.gain *= 1 + visit.strength
       mix.shimmer *= 1 + 3 * visit.strength
     }
+    const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
-    if (!(Math.abs(mix.cutoff - this.lastCutoff) <= 0.5)) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
       this.lastShimmer = mix.shimmer
       this.shimmer.gain.setTargetAtTime(mix.shimmer, now, 0.2)
       this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
     }
-    if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
+    if (audible) {
+      if (!(Math.abs(mix.cutoff - this.lastCutoff) <= 0.5)) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
+      if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
+    }
     return mix
   }
 
