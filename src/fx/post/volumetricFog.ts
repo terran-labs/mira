@@ -189,7 +189,6 @@ export function volumetricFog(
   options: { steps: number; scale: number },
 ): N {
   const marchSteps = Math.max(8, Math.min(24, Math.round(options.steps)))
-  const live = (read: () => number) => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // The cascades, refreshed once per render before any of these uniforms upload: each slot's
   // depth texture is swapped for the live one (a level change rebuilds the cascades), with its
@@ -203,6 +202,11 @@ export function volumetricFog(
   let cascadeCount = 0
   let syncedRender = -1
   const cascadeScratch: CascadeShadow[] = []
+  const haze = { density: 0, height: 70, sea: 0 }
+  const paramsState = {
+    density: 0, invFalloff: 1, reach: 600, shafts: 1, shadeDepth: 1, fill: 1,
+    g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, invR: 0, radius: 1e6,
+  }
   const sync = (frame?: { renderId?: number }) => {
     const id = frame?.renderId ?? -2
     if (id === syncedRender) return
@@ -218,6 +222,23 @@ export function volumetricFog(
       if (slot.map.value !== map) slot.map.value = map
       if (cascade) { slot.matrix.copy(cascade.matrix); slot.bias = cascade.bias }
     }
+    const air = Math.min(1.5, Math.max(0, atmosphereValue()))
+    paramsState.density = postVolumetricFogDensity.value * postVolumetricFog.value * air
+    paramsState.invFalloff = 1 / Math.max(1, postVolumetricFogHeight.value)
+    paramsState.reach = Math.max(20, postVolumetricFogDistance.value)
+    paramsState.shafts = postVolumetricFogShafts.value
+    paramsState.shadeDepth = postVolumetricFogShade.value
+    paramsState.fill = postVolumetricFogAmbient.value
+    const gv = Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value))
+    paramsState.g = gv
+    paramsState.invPeak = 1 / Math.min(FOG_PHASE_CAP, (1 + gv) / ((1 - gv) * (1 - gv) * 4 * Math.PI))
+    paramsState.sea = seaLevel()
+    hazeNow(haze)
+    paramsState.hazeDensity = haze.density
+    paramsState.hazeInvHeight = 1 / Math.max(1, haze.height)
+    const cf = curveFactor()
+    paramsState.invR = cf
+    paramsState.radius = 1 / Math.max(cf, 1e-6)
   }
   const synced = <T,>(initial: T, read: () => T): N =>
     (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => { sync(frame); return read() })
@@ -225,26 +246,21 @@ export function volumetricFog(
   const matrices = slots.map(slot => synced(slot.matrix, () => slot.matrix))
   const biases = slots.map(slot => synced(0, () => slot.bias))
 
-  const air = () => Math.min(1.5, Math.max(0, atmosphereValue()))
-  const density = live(() => postVolumetricFogDensity.value * postVolumetricFog.value * air())
-  const invFalloff = live(() => 1 / Math.max(1, postVolumetricFogHeight.value))
-  const reach = live(() => Math.max(20, postVolumetricFogDistance.value))
-  const shafts = live(() => postVolumetricFogShafts.value)
-  const shadeDepth = live(() => postVolumetricFogShade.value)
-  const fill = live(() => postVolumetricFogAmbient.value)
-  const g = live(() => Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value)))
-  const invPeak = live(() => {
-    const gv = Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value))
-    return 1 / Math.min(FOG_PHASE_CAP, (1 + gv) / ((1 - gv) * (1 - gv) * 4 * Math.PI))
-  })
-  const sea = live(() => seaLevel())
+  const density = synced(0, () => paramsState.density)
+  const invFalloff = synced(1, () => paramsState.invFalloff)
+  const reach = synced(600, () => paramsState.reach)
+  const shafts = synced(1, () => paramsState.shafts)
+  const shadeDepth = synced(1, () => paramsState.shadeDepth)
+  const fill = synced(1, () => paramsState.fill)
+  const g = synced(0, () => paramsState.g)
+  const invPeak = synced(1, () => paramsState.invPeak)
+  const sea = synced(0, () => paramsState.sea)
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
-  const haze = { density: 0, height: 70, sea: 0 }
-  const hazeDensity = live(() => hazeNow(haze).density)
-  const hazeInvHeight = live(() => 1 / Math.max(1, hazeNow(haze).height))
+  const hazeDensity = synced(0, () => paramsState.hazeDensity)
+  const hazeInvHeight = synced(1 / 70, () => paramsState.hazeInvHeight)
   const banks = source.fogBanks?.input
-  const invR = live(curveFactor)
-  const radius = live(() => 1 / Math.max(curveFactor(), 1e-6))
+  const invR = synced(0, () => paramsState.invR)
+  const radius = synced(1e6, () => paramsState.radius)
   const towardLight = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     self.value.copy(source.lightDirection ?? source.sunDirection)
   })
@@ -299,7 +315,13 @@ export function volumetricFog(
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
       const invBankHeight = banks ? float(1).div(banks.height.max(1)).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
-      const distance = step.mul(marchOffset()).toVar()
+      const startDist = step.mul(marchOffset()).toVar()
+      const acrossStep = dirHorizLen.mul(step).toVar()
+      const radialYStep = direction.y.mul(step).toVar()
+      const across = dirHorizLen.mul(startDist).toVar()
+      const radialY = originYPlusR.add(direction.y.mul(startDist)).toVar()
+      const flatStep = direction.mul(step).toVar()
+      const flatPos = origin.add(direction.mul(startDist)).toVar()
       Loop(marchSteps, () => {
         // Where this step stands in the world the shadow maps were drawn in. A round planet is
         // only drawn bent (curve.ts): shadows, heights and the sea are the flat world's. So the
@@ -307,8 +329,6 @@ export function volumetricFog(
         // its distance from the sphere, its ground distance the arc under it.
         const world = vec3(0, 0, 0).toVar()
         If(invR.greaterThan(0), () => {
-          const across = dirHorizLen.mul(distance).toVar()
-          const radialY = originYPlusR.add(direction.y.mul(distance)).toVar()
           const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
           const invLen = inverseSqrt(lenSq).toVar()
           const length: N = lenSq.mul(invLen)
@@ -319,7 +339,7 @@ export function volumetricFog(
             origin.z.add(dirHorizUnit.y.mul(arc)),
           ))
         }).Else(() => {
-          world.assign(origin.add(direction.mul(distance)))
+          world.assign(flatPos)
         })
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
@@ -379,12 +399,17 @@ export function volumetricFog(
           }
           shaded.addAssign(lit.oneMinus().mul(drawn).mul(step))
         })
-        distance.addAssign(step)
+        across.addAssign(acrossStep)
+        radialY.addAssign(radialYStep)
+        flatPos.addAssign(flatStep)
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
-      const towardSun = phase.mul(invPeak).max(FOG_SHADE_FLOOR)
-      const darken = float(1).sub(exp(shaded.negate())).mul(shadeDepth).mul(towardSun).mul(lightUp).clamp(0, FOG_SHADE_MOST)
+      const darken = float(0).toVar()
+      If(shaded.greaterThan(1e-5), () => {
+        const towardSun = phase.mul(invPeak).max(FOG_SHADE_FLOOR)
+        darken.assign(float(1).sub(exp(shaded.negate())).mul(shadeDepth).mul(towardSun).mul(lightUp).clamp(0, FOG_SHADE_MOST))
+      })
       // Never hand a non-finite or negative value to the filters: one would spread through them.
       const opacity = float(1).sub(transmission.mul(darken.oneMinus())).clamp(0, 1)
       out.assign(vec4(radiance.clamp(0, 64), opacity).mul(inputs.amount))
