@@ -156,6 +156,17 @@ export const terrainCaves = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/** A shared world setting because the monolith approach changes the driven terrain. */
+export const planetRouteStyles = defineParam<number>({
+  id: 'terrain.planetRouteStyles', label: 'Planet route network: 0 classic, 1 planet routes',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const alpineRoadLook = defineParam<number>({
+  id: 'terrain.alpineRoadLook', label: 'Alpine roads (preview): 0 slate composite, 1 by route, 2 stone causeway, 3 basalt decking, 4 granite pass',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,

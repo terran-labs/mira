@@ -8,6 +8,8 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline, normalize2 } from './raster'
+import { applyRouteSurfaces, planMonumentApproach } from './architectureLayout'
+import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { HeightSampler } from './sampler'
 
 export const worldMonumentEffect = defineParam({
@@ -221,6 +223,8 @@ export const monumentPass: TerrainPass = {
       tieBreak: number
     }
 
+    const needsApproach = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[kind]?.monument
+    let approach: ReturnType<typeof planMonumentApproach>
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
       const passing: ScoredCandidate[] = []
@@ -274,6 +278,18 @@ export const monumentPass: TerrainPass = {
         if (cand.baseScore < maxBase - 0.75) continue
         if (!picked || cand.tieBreak > picked.tieBreak) picked = cand
       }
+      if (needsApproach) {
+        // Honour the usual seeded ordering within the preferred band. If the
+        // first site is offshore, try the next dry, reachable clearing.
+        const ranked = passing.sort((a, b) =>
+          Number(b.baseScore >= maxBase - 0.75) - Number(a.baseScore >= maxBase - 0.75) ||
+          b.tieBreak - a.tieBreak)
+        picked = null
+        for (const site of ranked) {
+          approach = planMonumentApproach(data, s, { ...site, radius })
+          if (approach) { picked = site; break }
+        }
+      }
       if (!picked) return null
       const fHash = hash2(picked.ci, data.seed, 811)
       const [fx, fz] = normalize2(unit(fHash) * 2 - 1, unit(fHash >>> 16) * 2 - 1)
@@ -318,6 +334,7 @@ export const monumentPass: TerrainPass = {
       }
     }
     data.monument = best
+    applyRouteSurfaces(data, s, approach)
   },
 }
 
