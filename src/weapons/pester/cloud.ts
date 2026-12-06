@@ -91,10 +91,16 @@ export class PesterCloud {
     const energy = centre.w, scatter = motion.w
     const a = role.x, b = role.y, kind = role.z, lag = role.w
     const isCore = kind.lessThan(0.5).toVar()
-    // Each Pester breathes on its own slow clock.
-    const orb = floor(float(instanceIndex).mul(1 / STRIDE))
-    const breathe = sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1).toVar()
+    // Each Pester breathes on its own slow clock; skip trig on disabled/dead mote slots.
     const live = kind.greaterThan(-0.5).select(1, 0).mul(energy.greaterThan(0).select(1, 0)).toVar()
+    const breathe = Fn(() => {
+      const out = float(1).toVar()
+      If(live.greaterThan(0.5), () => {
+        const orb = floor(float(instanceIndex).mul(1 / STRIDE))
+        out.assign(sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1))
+      })
+      return out
+    })().toVar()
     // Skip mote wander trig and wake math on core slots and unused/dead mote slots.
     const lightPos = Fn(() => {
       const out = centre.xyz.toVar()
@@ -110,7 +116,14 @@ export class PesterCloud {
       })
       return out
     })().toVar()
-    const twinkle = sin(t.mul(b.mul(5).add(3)).add(a.mul(60))).mul(0.3).add(0.7)
+    // Skip twinkle sin() on core slots (which ignore moteWeight) and disabled/dead slots.
+    const twinkle = Fn(() => {
+      const out = float(1).toVar()
+      If(live.greaterThan(0.5).and(isCore.not()), () => {
+        out.assign(sin(t.mul(b.mul(5).add(3)).add(a.mul(60))).mul(0.3).add(0.7))
+      })
+      return out
+    })().toVar()
     const fade = float(1).sub(scatter)
     const moteSize = this.size.mul(a.mul(0.28).add(0.2)).mul(float(1).sub(lag.mul(0.5)))
     const coreSize = this.size.mul(2.6).mul(breathe).mul(scatter.mul(1.5).add(1))
@@ -214,6 +227,8 @@ export class PesterCloud {
     if (slot < 0) return
     if (this.used[slot]) { this.used[slot] = false; this.activeCount-- }
     this.centre[slot * 4 + 3] = 0
+    const lc = this.lightCentre.array as Float32Array
+    for (let k = 0; k < STRIDE; k++) lc[(slot * STRIDE + k) * 4 + 3] = 0
   }
 
   /**
@@ -258,14 +273,18 @@ export class PesterCloud {
       this.color.value.setHSL(this.hue / 360, 1, 0.55).multiplyScalar(1.5 * this.glow)
     }
     if (this.level !== levelNumber(graphicsLevel.value)) this.retier()
-    // Every instance of a Pester carries the same centre and motion.
+    // Copy only live orbs and active tier motes (freed orbs already have zeroed energy).
+    const activeStride = 1 + CLOUD_MOTES[this.level]
     const lc = this.lightCentre.array as Float32Array, lm = this.lightMotion.array as Float32Array
     for (let o = 0; o < drawn; o++) {
+      if (!this.used[o]) continue
       const s = o * 4
-      for (let k = 0; k < STRIDE; k++) {
+      const cx = this.centre[s], cy = this.centre[s + 1], cz = this.centre[s + 2], cw = this.centre[s + 3]
+      const mx = this.motion[s], my = this.motion[s + 1], mz = this.motion[s + 2], mw = this.motion[s + 3]
+      for (let k = 0; k < activeStride; k++) {
         const d = (o * STRIDE + k) * 4
-        lc[d] = this.centre[s]; lc[d + 1] = this.centre[s + 1]; lc[d + 2] = this.centre[s + 2]; lc[d + 3] = this.centre[s + 3]
-        lm[d] = this.motion[s]; lm[d + 1] = this.motion[s + 1]; lm[d + 2] = this.motion[s + 2]; lm[d + 3] = this.motion[s + 3]
+        lc[d] = cx; lc[d + 1] = cy; lc[d + 2] = cz; lc[d + 3] = cw
+        lm[d] = mx; lm[d + 1] = my; lm[d + 2] = mz; lm[d + 3] = mw
       }
     }
     ;(this.hazeCentre.array as Float32Array).set(this.centre.subarray(0, drawn * 4))

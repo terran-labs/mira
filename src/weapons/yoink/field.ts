@@ -29,10 +29,11 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
       const phaseDist = phase.sub(0.5).abs().toVar()
       const bandBase = max(float(0), float(1).sub(phaseDist.mul(10))).toVar()
       const accum = bandBase.mul(bandBase).mul(0.25).toVar()
-      If(detail.greaterThan(0.5), () => {
+      // Glints vanish when phaseDist >= 1/7 (~71% of cylinder surface): skip fract and cubic ALU outside band.
+      If(detail.greaterThan(0.5).and(phaseDist.lessThan(1 / 7)), () => {
         const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
         const dotX = max(float(0), float(1).sub(x.mul(10))).toVar()
-        const dotY = max(float(0), float(1).sub(phaseDist.mul(7))).toVar()
+        const dotY = float(1).sub(phaseDist.mul(7)).toVar()
         accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
       })
       out.assign(accum.mul(edges).mul(breath).mul(hw))
