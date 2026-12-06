@@ -96,11 +96,11 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // A feature at q appears at q - dir * t: the pattern streams in toward the centre.
   // A lumpy outline: the sphere's surface heaves with slow noise, so its edge is never a circle.
   m.positionNode = positionLocal.mul(mx_fractal_noise_float(dir.mul(1.6).add(vec3(0, t.mul(.35), 0)), 1, 2, .5).mul(.28).add(1))
-  const inflow = mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5)
+  const inflow = mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5).toVar()
   // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-  const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6)
+  const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5).toVar() : inflow.mul(.6)
   // Facing the viewer straight on, the sight line crosses the whole sphere: thick. At the rim, thin.
-  const facing: N = abs(dot(normalView, positionViewDirection))
+  const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
   const live = float(1).sub(u.release)
   const live2 = live.mul(live)
   const day = daylight()
@@ -116,24 +116,24 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // Soft all the way to the rim, so it reads as a cloud and not a ball.
   // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
   const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
-  const cloud = density.mul(vVolA.x)
+  const cloud = density.mul(vVolA.x).toVar()
   // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
   const core: N = Fn(() => {
     const out = float(0).toVar()
     If(facing.greaterThan(0.25).and(vVolA.y.greaterThan(0.001)), () => {
-      const f2 = facing.mul(facing), f4 = f2.mul(f2)
+      const f2 = facing.mul(facing).toVar(), f4 = f2.mul(f2)
       out.assign(f4.mul(f2).mul(facing).mul(vVolA.y))
     })
     return out
-  })()
+  })().toVar()
   const shell: N = Fn(() => {
     const out = float(0).toVar()
     If(vVolA.z.greaterThan(0.001), () => {
-      const sf = float(1).sub(facing).max(0)
+      const sf = float(1).sub(facing).max(0).toVar()
       out.assign(sf.mul(sf).mul(sf.sqrt()).mul(vVolA.z))
     })
     return out
-  })()
+  })().toVar()
   // Mostly the accent; the body colour only shades the deeper folds.
   const tint = mix(u.accent, u.body, smoothstep(.1, .7, churn).mul(.45))
   const d = vVolA.w
@@ -161,12 +161,13 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1) and during gather.
   const gndOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(rSq.lessThan(1.0), () => {
-      const r = rSq.sqrt()
-      const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x)
+    const r2 = rSq.toVar()
+    If(r2.lessThan(1.0), () => {
+      const r = r2.sqrt().toVar()
+      const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x).toVar()
       const ring = float(0).toVar()
       If(vGndA.y.greaterThan(0.001), () => {
-        const dr = r.sub(vGndA.z).mul(20)
+        const dr = r.sub(vGndA.z).mul(20).toVar()
         If(dr.abs().lessThan(4.0), () => {
           ring.assign(exp(dr.mul(dr).negate()).mul(vGndA.y))
         })
@@ -176,7 +177,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
       out.w.assign(clamp(pool.mul(mix(.7, 1.2, d)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1)))
     })
     return out
-  })()
+  })().toVar()
   m.colorNode = gndOut.xyz
   m.opacityNode = gndOut.w
   return m
@@ -186,7 +187,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
   m.fog = false
   const v = uv().y
-  const facing: N = abs(dot(normalView, positionViewDirection))
+  const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
   const liveRel = float(1).sub(u.release)
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
@@ -198,7 +199,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
   const fade = float(1).sub(v).pow(1.2)
-  const f2 = facing.mul(facing)
+  const f2 = facing.mul(facing).toVar()
   // Uniform-guard night vs daytime branches so close/night beams skip facing.pow(0.6) and daytime rim smoothsteps.
   const beamOut: N = Fn(() => {
     const col = vec3(0).toVar()
@@ -221,7 +222,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     const outCol: N = col.mul(vBeam.z)
     const outOp: N = clamp(op, 0, 1).mul(vBeam.w)
     return vec4(outCol, outOp)
-  })()
+  })().toVar()
   m.colorNode = beamOut.xyz
   m.opacityNode = beamOut.w
   return m
@@ -243,20 +244,20 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     lineScale,
     u.strength.mul(hotExposureNode()),
   ).toVarying('vArrGhost')
-  const unresolved = mix(still, sweep, vGhost.x).mul(vGhost.y)
+  const unresolved = mix(still, sweep, vGhost.x).mul(vGhost.y).toVar()
   // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
   const line: N = Fn(() => {
     const out = float(0).toVar()
     If(vGhost.z.greaterThan(0.001), () => {
-      const dy = y.sub(u.front).mul(1 / .06)
+      const dy = y.sub(u.front).mul(1 / .06).toVar()
       If(dy.abs().lessThan(4.0), () => {
         out.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
       })
     })
     return out
-  })()
-  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection)))
-  const rim = rBase.mul(rBase).mul(vGhost.y.mul(vGhost.y))
+  })().toVar()
+  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
+  const rim = rBase.mul(rBase).mul(vGhost.y.mul(vGhost.y)).toVar()
   m.colorNode = u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w)
   m.opacityNode = clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1))
   return m
@@ -312,7 +313,7 @@ export class ArrivalLook {
     const flashMaterial = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
     flashMaterial.fog = false
     flashMaterial.colorNode = this.u.accent.mul(hotExposureNode())
-    const falloff = float(1).sub(smoothstep(0, 1, uv().mul(2).sub(1).length()))
+    const falloff = float(1).sub(smoothstep(0, 1, uv().mul(2).sub(1).length())).toVar()
     flashMaterial.opacityNode = falloff.mul(falloff).mul(this.flashStrength)
     this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), flashMaterial)
     this.flash.renderOrder = 3
