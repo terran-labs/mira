@@ -48,10 +48,20 @@ const BODY_SECTIONS = [
  */
 function hull(sections: number[][]): THREE.BufferGeometry {
   const positions: number[] = [], indices: number[] = []
-  for (const [z, width, bottom, top] of sections) {
+  for (let si = 0; si < sections.length; si++) {
+    const s = sections[si], z = s[0], width = s[1], bottom = s[2], top = s[3]
     const bevel = Math.min(.1, (top - bottom) * .25)
-    for (const [x, y] of [[-width * .72, bottom], [width * .72, bottom], [width, bottom + bevel], [width, top - bevel],
-      [width * .72, top], [-width * .72, top], [-width, top - bevel], [-width, bottom + bevel]]) positions.push(x, y, z)
+    const w72 = width * .72
+    positions.push(
+      -w72, bottom, z,
+      w72, bottom, z,
+      width, bottom + bevel, z,
+      width, top - bevel, z,
+      w72, top, z,
+      -w72, top, z,
+      -width, top - bevel, z,
+      -width, bottom + bevel, z,
+    )
   }
   for (let k = 0; k < sections.length - 1; k++) for (let j = 0; j < 8; j++) {
     const a = k * 8 + j, b = k * 8 + (j + 1) % 8
@@ -125,16 +135,23 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
   for (let i = 0; i < pos.count; i++) if (ids.getX(i) === wingId) wingVertices.push(i)
   root.userData.wingTips = new WingTipAnchors(mesh, wingVertices)
   const span = Math.max(...outline.map(([x]) => x))
+  const posArr = pos.array as Float32Array
   let scanEnabled = false
   let wingAmount = -1
   root.userData.setWings = (amount: number, scan = false) => {
     if (amount === wingAmount && scan === scanEnabled) return
     scanEnabled = scan
     wingAmount = amount
-    for (let i = 0; i < pos.count; i++) if (ids.getX(i) === wingId) {
-      const x = base[i * 3]
-      const reach = scan ? Math.max(-span * amount, Math.min(span * amount, x)) : x * amount
-      pos.setXYZ(i, reach, base[i * 3 + 1] * (scan && amount > 0 ? 1 : amount), amount > 0 ? base[i * 3 + 2] : 0)
+    const maxReach = span * amount
+    const minReach = -maxReach
+    const yScale = scan && amount > 0 ? 1 : amount
+    const showZ = amount > 0
+    for (let k = 0; k < wingVertices.length; k++) {
+      const off = wingVertices[k] * 3
+      const x = base[off]
+      posArr[off] = scan ? (x < minReach ? minReach : x > maxReach ? maxReach : x) : x * amount
+      posArr[off + 1] = base[off + 1] * yScale
+      posArr[off + 2] = showZ ? base[off + 2] : 0
     }
     pos.needsUpdate = true; mesh.geometry.computeBoundingSphere(); mesh.geometry.computeBoundingBox()
   }
