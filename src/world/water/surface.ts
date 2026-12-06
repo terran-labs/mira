@@ -376,8 +376,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
-  /** (1 / tile size, half a texel, height the texture is relative to). */
-  const bedFrame = uniform(new THREE.Vector3(1 / 2048, 0, 0))
+  /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
+  const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
   // river, so an unseated river is drawn exactly as before): `settle` is how far the ribbon has
   // become the still water it meets, `thin` fades an end that lies on that water to nothing.
@@ -402,7 +402,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Filtered by hand: the four texels round the pixel, each read at its centre, blended in full
   // precision along the same anti-diagonal triangle split the terrain mesh and collider use so
   // shallow shorelines never slice along bilinear-vs-triangle seams.
-  const bedTexels = float(0.5).div(bedFrame.y.max(1e-7))
+  // Precomputed on CPU in bedFrame.w (avoids per-vertex & per-fragment 0.5 / max(bedFrame.y, 1e-7)).
+  const bedTexels = bedFrame.w
   // Vertex-only height uses 3 texel fetches (the active triangle's vertices) and skips slope ALU.
   const sampleBedHeight = (xz: THREE.Node<'vec2'>) => Fn(([pos]: [any]) => {
     const bedCell = pos.mul(bedFrame.x).add(0.5).mul(bedTexels)
@@ -443,7 +444,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       })
     })
     return vec2(outH, outS)
-  })()
+  })().toVar()
   const bedHeight = bed.x
   const depth = surfaceY.sub(bedHeight)
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
@@ -570,7 +571,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         out.assign(vec4(n1, n1b, n1.mul(22).add(n2.mul(8)).mul(fbClamp), n1b.mul(22).add(n2b.mul(8)).mul(fbClamp)))
       })
       return out
-    })()
+    })().toVar()
     : vec4(0, 0, 0, 0)
   const mN1 = farWarp.x
   const mN1b = farWarp.y
@@ -614,7 +615,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         })
       }
       return vec4(sX, sZ, cSum, lSum)
-    })()
+    })().toVar()
     sx = swellSum.x
     sz = swellSum.y
     crest = swellSum.z
@@ -631,7 +632,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           out.assign(vec2(macroX.mul(macroScale), macroZ.mul(macroScale)))
         })
         return out
-      })()
+      })().toVar()
       sx = sx.add(macroSlope.x)
       sz = sz.add(macroSlope.y)
     }
@@ -742,7 +743,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         })
       })
       return vec4(cx, cz, lostDetail, nx)
-    })()
+    })().toVar()
   if (mode === 'river') {
     // uv: x across the river in metres, y metres along it. Scroll downstream at the flow speed.
     // Skip both 3D Simplex noises on settled/distant river pixels where running ripple weight is 0.
@@ -755,7 +756,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         out.assign(vec2(mx_noise_float(q), mx_noise_float(q.add(vec3(17.3, 5.1, 0)))))
       })
       return out
-    })()
+    })().toVar()
     rx = riverNoise.x
     rz = riverNoise.y
   } else {
@@ -878,7 +879,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       })
     })
     return vec2(clear, band)
-  })()
+  })().toVar()
   const shoreClear = lakeShore ? mix(float(1), lakeShore.x, settle) : stillShore(lap)
   let foam: Sum = lakeShore ? lakeShore.y.mul(settle) : float(0)
   if (mode !== 'river') {
@@ -1002,7 +1003,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       out.assign(vec4(belowCol, win))
     })
     return out
-  })()
+  })().toVar()
   const below = underside.rgb
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
@@ -1101,6 +1102,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return select(probeCut, vec4(0, 2.2, 0, 1), out)
   }
 
+  let wasEmptyField = false
+  const DEFAULT_WAVELENGTH = (Math.PI * 2) / 1e-4
+
   return {
     material,
     setColours(shallow: number, deep: number) {
@@ -1109,7 +1113,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     },
     setBed(bed: WaterBed) {
       bedMap.value = bed.texture
-      bedFrame.value.set(1 / bed.size, 0.5 / bed.texture.image.width, bed.reference)
+      const w = bed.texture.image.width
+      bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
     setEnvironment(texture: THREE.Texture | null) {
       material.envMapIntensity = waterReflection.value
@@ -1123,27 +1128,48 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       sunLightCol.value.copy(lightColor)
       computeSunPathParams(sunDir.value.y, sunLightCol.value, sunPathParams.value)
     },
-    setWaveSource(next: WaveSource | null) { source = next },
+    setWaveSource(next: WaveSource | null) { source = next; wasEmptyField = false },
     update(l: number) {
       level.value = l
       // Whatever field this body was given (the sea's by default), or flat.
       const field = source?.() ?? null
+      if (!field) {
+        if (wasEmptyField) return
+        wasEmptyField = true
+        for (let i = 0; i < WAVE_COUNT; i++) {
+          wave[i].value.set(0, 0, 0, 0)
+          waveMeta[i].value.set(0, 0, DEFAULT_WAVELENGTH)
+        }
+        ampTotal.value = 0
+        invAmpTotal.value = 1000
+        shoalDepth.value = 1
+        shoalFloor.value = 0
+        shoalLip.value = 1e-3
+        return
+      }
+      wasEmptyField = false
       let total = 0
+      const comps = field.components
       for (let i = 0; i < WAVE_COUNT; i++) {
-        const c = field?.components[i]
-        const kx = c ? c.kx : 0
-        const kz = c ? c.kz : 0
-        const geo = c && c.active !== false ? c.amplitude : 0
-        const k = Math.hypot(kx, kz)
-        wave[i].value.set(kx, kz, c ? c.phase : 0, geo)
-        waveMeta[i].value.set(c ? c.amplitude : 0, k, (Math.PI * 2) / Math.max(k, 1e-4))
-        total += geo
+        const c = comps[i]
+        if (c) {
+          const kx = c.kx, kz = c.kz
+          const geo = c.active !== false ? c.amplitude : 0
+          const kSq = kx * kx + kz * kz
+          const k = kSq > 0 ? Math.sqrt(kSq) : 0
+          wave[i].value.set(kx, kz, c.phase, geo)
+          waveMeta[i].value.set(c.amplitude, k, k > 1e-4 ? (Math.PI * 2) / k : DEFAULT_WAVELENGTH)
+          total += geo
+        } else {
+          wave[i].value.set(0, 0, 0, 0)
+          waveMeta[i].value.set(0, 0, DEFAULT_WAVELENGTH)
+        }
       }
       ampTotal.value = total
       invAmpTotal.value = 1 / Math.max(total, 0.001)
-      shoalDepth.value = Math.max(1e-3, field?.shoalDepth ?? 1)
-      shoalFloor.value = field?.shoalFloor ?? 0
-      shoalLip.value = Math.max(1e-3, field?.shoalLip ?? 1e-3)
+      shoalDepth.value = Math.max(1e-3, field.shoalDepth)
+      shoalFloor.value = field.shoalFloor ?? 0
+      shoalLip.value = Math.max(1e-3, field.shoalLip ?? 1e-3)
     },
   }
 }
@@ -1200,19 +1226,20 @@ export function buildRiverSurface(
   // (lava.ts riverStripAt), so the two agree across the width at every quality.
   const path: { x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number }[] = []
   const unit = (i: number) => {
-    const a = points[i], b = points[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z)
-    return l > 1e-9 ? [(b.x - a.x) / l, (b.z - a.z) / l] : null
+    const a = points[i], b = points[i + 1], ux = b.x - a.x, uz = b.z - a.z, l = Math.sqrt(ux * ux + uz * uz)
+    return l > 1e-9 ? [ux / l, uz / l] : null
   }
   let before: number[] | null = null
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i]
     const b = points[i + 1]
-    const run = Math.hypot(b.x - a.x, b.z - a.z)
+    const rdx = b.x - a.x, rdz = b.z - a.z
+    const run = Math.sqrt(rdx * rdx + rdz * rdz)
     const slope = run > 0 ? Math.max(0, a.y - b.y) / run : 0
     const here = unit(i)
     if (!here) continue
     let jx = here[0], jz = here[1]
-    if (before) { const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.hypot(nx, nz); if (l > 1e-6) { jx = nx / l; jz = nz / l } }
+    if (before) { const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l } }
     const n = Math.max(1, Math.ceil(run / step))
     for (let k = 0; k < n; k++) {
       const t = k / n
@@ -1253,12 +1280,17 @@ export function buildRiverSurface(
     const next = path[Math.min(path.length - 1, i + 1)]
     const dx = p.dx
     const dz = p.dz
-    const len = Math.hypot(dx, dz) || 1
-    if (i) distance += options.alongSurface ? Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) : Math.hypot(p.x - prev.x, p.z - prev.z)
+    const len = Math.sqrt(dx * dx + dz * dz) || 1
+    if (i) {
+      const pdx = p.x - prev.x, pdz = p.z - prev.z
+      if (options.alongSurface) { const pdy = p.y - prev.y; distance += Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) }
+      else distance += Math.sqrt(pdx * pdx + pdz * pdz)
+    }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (prev.slope + p.slope * 2 + next.slope) / 4
     // Let the flow texture and foam settle over the final channel width at the pool.
-    const mouthBlend = Math.min(1, Math.hypot(p.x - last.x, p.z - last.z) / width)
+    const mdx = p.x - last.x, mdz = p.z - last.z
+    const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) / width)
     // A centre sample keeps bank heights from making the entire channel look like foam.
     for (const offset of across) {
       const x = p.x - (dz / len) * offset

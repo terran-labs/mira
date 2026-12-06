@@ -51,6 +51,8 @@ const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, t
 const MAX_PADS = 1
 const ROAD_TEX_N = 512
 const ROAD_TEX_CELL = 0.375
+const INV_ROAD_TEX_CELL = 1 / ROAD_TEX_CELL
+const ROAD_TEX_HALF = ROAD_TEX_N / 2
 const ROAD_TEX_SPAN = ROAD_TEX_N * ROAD_TEX_CELL // 192 m toroidal window (96 m radius)
 // Re-centre in 16-texel (6.0 m) blocks: leaves >=90 m valid radius around the camera (shader samples <88 m)
 // while cutting 1 MB DataTexture uploads and strip rasterization by >10x while driving.
@@ -99,6 +101,7 @@ export class RoadField {
   private worldSize = 2048
   private ox = NaN
   private oz = NaN
+  private cleared = false
 
   constructor() {
     this.styles.magFilter = this.styles.minFilter = THREE.LinearFilter
@@ -114,14 +117,8 @@ export class RoadField {
   private clearAll(): void {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     this.bestD2.fill(maxD2)
-    const d = this.data
-    for (let i = 0; i < ROAD_TEX_N * ROAD_TEX_N; i++) {
-      const o = i * 4
-      d[o] = 255
-      d[o + 1] = 128
-      d[o + 2] = 128
-      d[o + 3] = 0
-    }
+    this.data32.fill(ROAD_CLEAR_U32)
+    this.cleared = true
   }
 
   setRoads(roads: readonly Road[], worldSize: number): void {
@@ -184,18 +181,23 @@ export class RoadField {
     this.slices = slices
     this.ox = NaN
     this.oz = NaN
+    if (slices.length === 0 && !this.cleared) {
+      this.clearAll()
+      this.texture.needsUpdate = true
+    }
   }
 
   /** Sample the rasterized distance stored at world `(x, z)` inside the current window. For tests. */
   distAt(x: number, z: number): number {
-    const ix = Math.floor(x / ROAD_TEX_CELL) & ROAD_TEX_MASK
-    const iz = Math.floor(z / ROAD_TEX_CELL) & ROAD_TEX_MASK
+    const ix = Math.floor(x * INV_ROAD_TEX_CELL) & ROAD_TEX_MASK
+    const iz = Math.floor(z * INV_ROAD_TEX_CELL) & ROAD_TEX_MASK
     return (this.data[(iz * ROAD_TEX_N + ix) * 4] / 255) * ROAD_FIELD_MAX_DIST
   }
 
   update(camX: number, camZ: number): void {
-    const nx = Math.floor(camX / ROAD_TEX_CELL) - ROAD_TEX_N / 2
-    const nz = Math.floor(camZ / ROAD_TEX_CELL) - ROAD_TEX_N / 2
+    if (this.slices.length === 0 && this.cleared) return
+    const nx = Math.floor(camX * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
+    const nz = Math.floor(camZ * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
     if (
       Number.isFinite(this.ox) && Number.isFinite(this.oz)
       && Math.abs(nx - this.ox) < ROAD_TEX_HYSTERESIS
@@ -246,7 +248,8 @@ export class RoadField {
         }
       }
     }
-    if (!this.slices.length) return
+    if (!this.slices.length) { this.cleared = true; return }
+    this.cleared = false
 
     const wx0 = ix0 * ROAD_TEX_CELL
     const wx1 = (ix1 + 1) * ROAD_TEX_CELL
@@ -258,7 +261,6 @@ export class RoadField {
     const whz = (wz1 - wz0) * 0.5
     const size = this.worldSize
     const invSize = 1 / size
-    const invCell = 1 / ROAD_TEX_CELL
     const invMaxDist255 = 255 / ROAD_FIELD_MAX_DIST
 
     for (let li = 0; li < this.slices.length; li++) {
@@ -281,10 +283,10 @@ export class RoadField {
         const sMaxX = (ax > bx ? ax : bx) + ROAD_FIELD_MAX_DIST
         const sMinZ = (az < bz ? az : bz) - ROAD_FIELD_MAX_DIST
         const sMaxZ = (az > bz ? az : bz) + ROAD_FIELD_MAX_DIST
-        const tx0 = Math.max(ix0, Math.floor(sMinX * invCell))
-        const tx1 = Math.min(ix1, Math.floor(sMaxX * invCell))
-        const tz0 = Math.max(iz0, Math.floor(sMinZ * invCell))
-        const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
+        const tx0 = Math.max(ix0, Math.floor(sMinX * INV_ROAD_TEX_CELL))
+        const tx1 = Math.min(ix1, Math.floor(sMaxX * INV_ROAD_TEX_CELL))
+        const tz0 = Math.max(iz0, Math.floor(sMinZ * INV_ROAD_TEX_CELL))
+        const tz1 = Math.min(iz1, Math.floor(sMaxZ * INV_ROAD_TEX_CELL))
         if (tx0 > tx1 || tz0 > tz1) continue
         const segInvLen2 = seg.invLen2
         const phase0 = seg.along0 * seg.phaseScale
@@ -292,12 +294,13 @@ export class RoadField {
         const segTier = seg.tier
         const pxStart = (tx0 + 0.5) * ROAD_TEX_CELL
         const dxInvLen2 = segDx * segInvLen2
+        const dzInvLen2 = segDz * segInvLen2
         const tStep = ROAD_TEX_CELL * dxInvLen2
         const tX0 = (pxStart - ax) * dxInvLen2
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
-          let tRaw = tX0 + pzAz * segDz * segInvLen2
+          let tRaw = tX0 + pzAz * dzInvLen2
           let px = pxStart
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
           for (let ix = tx0; ix <= tx1; ix++, px += ROAD_TEX_CELL, tRaw += tStep) {
@@ -1255,7 +1258,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (richSurface) {
       const mid10 = mid.toVar()
       const pavedLocal = paved.toVar()
-      const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y)).toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
         // 8.7/m & 23/m smoothsteps + noises and past ~12 m skip 23/m noise.
@@ -1294,7 +1296,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           )
         })
         roadMicro.mulAssign(uLegacyDetail)
-        roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
+        // Guard Alpine road-look normal recess behind uLookOn > 0.5 and dist < 60 so non-look biomes
+        // and all distant terrain skip lookRecess and resolved(1.2) completely.
+        If(uLookOn.greaterThan(0.5), () => {
+          const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
+          roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
+        })
         height.addAssign(close.add(ripple).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }
