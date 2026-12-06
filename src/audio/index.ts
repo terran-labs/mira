@@ -712,12 +712,14 @@ export class GameAudio implements System {
     const ground=needsClearance?(this.terrain?.heightAt(p.x,p.z)??p.y):p.y
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     else if (saveRemoteVel) { const rv = (this.remoteVel ??= { x: 0, y: 0, z: 0 }); rv.x = velocity.x; rv.y = velocity.y; rv.z = velocity.z }
-    const allWheels=v.getWheelEffects?.()
     let groundedCount=0,slip=0
-    if(allWheels){
-      for(let i=0;i<allWheels.length;i++){
-        const w=allWheels[i]
-        if(w.grounded){groundedCount++;if(w.slip>slip)slip=w.slip}
+    if(v.wheelsGrounded>0){
+      const allWheels=v.getWheelEffects?.()
+      if(allWheels){
+        for(let i=0;i<allWheels.length;i++){
+          const w=allWheels[i]
+          if(w.grounded){groundedCount++;if(w.slip>slip)slip=w.slip}
+        }
       }
     }
     // A slide is the body moving sideways with at least two wheels down (Engine.ts, slipVoice).
@@ -844,8 +846,13 @@ export class GameAudio implements System {
       this.vehicleEvents(vehicle, true, now)
     }
   }
-  private readonly sortNearest = (a: Vehicle, b: Vehicle) =>
-    a.object.position.distanceToSquared(this.position) - b.object.position.distanceToSquared(this.position)
+  private readonly sortNearest = (a: Vehicle, b: Vehicle) => {
+    const px = this.position.x, py = this.position.y, pz = this.position.z
+    const ap = a.object.position, bp = b.object.position
+    const adx = ap.x - px, ady = ap.y - py, adz = ap.z - pz
+    const bdx = bp.x - px, bdy = bp.y - py, bdz = bp.z - pz
+    return (adx * adx + ady * ady + adz * adz) - (bdx * bdx + bdy * bdy + bdz * bdz)
+  }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed) return
@@ -873,16 +880,27 @@ export class GameAudio implements System {
       const nearest=(this.nearestScratch??=[]);nearest.length=0
       if(this.enabled){
         const seen=(this.nearestSeen??=new Set());seen.clear()
-        for(const v of this.vehicleSource()){
+        const px=this.position.x,py=this.position.y,pz=this.position.z
+        const vehicles=this.vehicleSource()
+        for(let i=0;i<vehicles.length;i++){
+          const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
-          if(v.object.position.distanceToSquared(this.position)<350*350)nearest.push(v)
+          const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
+          if(dx*dx+dy*dy+dz*dz<122500)nearest.push(v)
         }
         if(nearest.length>1)nearest.sort(this.sortNearest)
         if(nearest.length>4)nearest.length=4
       }
-      for(const [v,voice] of this.remote)if(!nearest.includes(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
-      for(const v of nearest)if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})}
+      for(const [v,voice] of this.remote){
+        let keep=false
+        for(let i=0;i<nearest.length;i++)if(nearest[i]===v){keep=true;break}
+        if(!keep){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
+      }
+      for(let i=0;i<nearest.length;i++){
+        const v=nearest[i]
+        if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})}
+      }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
     }
