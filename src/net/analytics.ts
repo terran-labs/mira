@@ -24,7 +24,18 @@ export const EVENTS_PER_PAGE = 10
 const AID_KEY = 'mira.aid'
 const REF_KEY = 'mira.ref'
 
-const hex = (bytes: number): string => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const AID_RE = /^[0-9a-f]{32}$/
+const REF_RE = /^[a-z0-9-]{1,24}$/
+const BUILD_RE = /^[0-9A-Za-z.+_-]{1,40}$/
+const FRAME_RE = /(https?:\/\/[^\s/()]+)?(\/(?:assets|src)\/[A-Za-z0-9/._-]+\.(?:js|ts))(?:\?[^:\s)]*)?:(\d+)(?::(\d+))?/
+const HEX_LUT = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+
+const hex = (bytes: number): string => {
+  const buf = crypto.getRandomValues(new Uint8Array(bytes))
+  let out = ''
+  for (let i = 0; i < buf.length; i++) out += HEX_LUT[buf[i]]
+  return out
+}
 
 /** This page load's own random key: the rate-limit key on /e when there is no anonymous id. */
 export const PAGE_KEY = hex(8)
@@ -37,7 +48,7 @@ export function anonymousId(storage: Pick<Storage, 'getItem' | 'setItem'> | null
   try {
     if (storage) {
       id = storage.getItem(AID_KEY) ?? ''
-      if (!/^[0-9a-f]{32}$/.test(id)) { id = hex(16); storage.setItem(AID_KEY, id) }
+      if (!AID_RE.test(id)) { id = hex(16); storage.setItem(AID_KEY, id) }
       if (storage.getItem(AID_KEY) !== id) id = '' // storage that does not keep what it is given
     }
   } catch { id = '' }
@@ -52,7 +63,7 @@ const safeSession = sessionStore
 /** A campaign tag from an entry query, cleaned; '' when absent or not of the allowed shape. */
 export function cleanRef(raw: string | null | undefined): string {
   const v = (raw ?? '').trim().toLowerCase()
-  return /^[a-z0-9-]{1,24}$/.test(v) ? v : ''
+  return REF_RE.test(v) ? v : ''
 }
 
 /** The tab's campaign tag: the entry address's ?ref= the first time, kept for the tab. */
@@ -73,7 +84,7 @@ export { deviceClass }
 
 export const buildVersion = (): string => {
   const b = typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : ''
-  return /^[0-9A-Za-z.+_-]{1,40}$/.test(b) ? b : ''
+  return BUILD_RE.test(b) ? b : ''
 }
 
 /** Facts about this client, sent with the hello and with every report. */
@@ -146,7 +157,7 @@ export function stackHash(text: string): string {
 export function topFrames(stack: string, origin: string = typeof location === 'undefined' ? '' : location.origin): string {
   const frames: string[] = []
   for (const line of stack.split('\n')) {
-    const m = /(https?:\/\/[^\s/()]+)?(\/(?:assets|src)\/[A-Za-z0-9/._-]+\.(?:js|ts))(?:\?[^:\s)]*)?:(\d+)(?::(\d+))?/.exec(line)
+    const m = FRAME_RE.exec(line)
     if (!m || (m[1] && m[1] !== origin)) continue
     frames.push(`${m[2]}:${m[3]}${m[4] ? ':' + m[4] : ''}`)
     if (frames.length === 3) break
