@@ -77,9 +77,11 @@ export const LEVELS: readonly LevelBudget[] = [
 ]
 /** Older name for the level table. */
 export const QUALITY = LEVELS
+const LEGACY_TIERS = [0, 1, 1, 2, 2, 2] as const
+const LEGACY_TO_LEVEL = [0, 2, 4] as const
 export const levelNumber = (value: number): QualityLevel => Math.max(0, Math.min(5, Math.round(Number.isFinite(value) ? value : 0))) as QualityLevel
 /** The three-step value for a level: 0 stays 0, 1 and 2 read as 1, 3 to 5 read as 2. */
-export const legacyTier = (level: QualityLevel): 0 | 1 | 2 => ([0, 1, 1, 2, 2, 2] as const)[level]
+export const legacyTier = (level: QualityLevel): 0 | 1 | 2 => LEGACY_TIERS[level]
 export function qualityBudget(): LevelBudget { return LEVELS[levelNumber(qualityLevel.value)] }
 // Keep the two parameters in step with or without a controller: tests and tools that still
 // set gfx.level move the real level to the matching budget (0, 2 or 4), and any change of
@@ -90,7 +92,7 @@ params.onChange((id, value) => {
   syncing = true
   try {
     if (id === qualityLevel.def.id) params.set(graphicsLevel.def.id, legacyTier(levelNumber(Number(value))))
-    else if (legacyTier(levelNumber(qualityLevel.value)) !== value) params.set(qualityLevel.def.id, ([0, 2, 4] as const)[Math.max(0, Math.min(2, Number(value)))])
+    else if (legacyTier(levelNumber(qualityLevel.value)) !== value) params.set(qualityLevel.def.id, LEGACY_TO_LEVEL[Math.max(0, Math.min(2, Number(value)))])
   } finally { syncing = false }
 })
 /**
@@ -711,7 +713,7 @@ export class QualityGovernor {
     this.displaySamples.push(frameMs); this.displaySampleMs += frameMs
     if (this.displaySampleMs < GOVERNOR.windowMs) return
     const sorted = this.displaySamples.sort((a, b) => a - b)
-    this.noteDisplay(sorted[Math.floor(sorted.length * 0.1)], true); this.displaySamples = []; this.displaySampleMs = 0
+    this.noteDisplay(sorted[Math.floor(sorted.length * 0.1)], true); this.displaySamples.length = 0; this.displaySampleMs = 0
   }
   /**
    * Game frames can be heavy from the first one, so a game window only proves a display of
@@ -755,8 +757,8 @@ export class QualityGovernor {
   private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = 0 }
   /** First rung of the ladder that is nowhere richer than the given settings, so a remap never upgrades anything. */
   private mapRung(from: RungSettings, ladder = this.ladder) {
-    const index = ladder.findIndex(rung => notAbove(rung, from))
-    return index < 0 ? ladder.length - 1 : index
+    for (let i = 0; i < ladder.length; i++) if (notAbove(ladder[i], from)) return i
+    return ladder.length - 1
   }
   /** Automatic or startup reset of a level to where it starts: its own ratio, the post budget full. */
   reset(level: QualityLevel, reason: GovernorReason = 'manual') {
@@ -834,8 +836,15 @@ export class QualityGovernor {
     if (this.settle > 0) { this.settle -= frameMs; return null }
     this.window.push(frameMs); this.windowMs += frameMs
     if (this.windowMs < GOVERNOR.windowMs) return null
-    const sorted = this.window.sort((a, b) => a - b), at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
-    const w: FrameWindow = { frames: sorted.length, durationMs: this.windowMs, p10: at(0.1), p90: at(0.9), p95: at(0.95) }
+    const sorted = this.window.sort((a, b) => a - b)
+    const n = sorted.length, lastIdx = n - 1
+    const w: FrameWindow = {
+      frames: n,
+      durationMs: this.windowMs,
+      p10: sorted[Math.min(lastIdx, Math.floor(0.1 * n))],
+      p90: sorted[Math.min(lastIdx, Math.floor(0.9 * n))],
+      p95: sorted[Math.min(lastIdx, Math.floor(0.95 * n))],
+    }
     this.last = w; this.window.length = 0; this.windowMs = 0
     this.noteDisplay(w.p10, false)
     this.warmup += w.durationMs
