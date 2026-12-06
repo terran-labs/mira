@@ -293,6 +293,8 @@ export abstract class Vehicle implements System {
 
   /** Cached chassis mass (kg) when available; subclasses override to avoid per-step Rapier FFI calls. */
   protected bodyMass(): number { return this.body.mass() }
+  /** Public cached mass accessor for external systems (such as WeatherSystem). */
+  get mass(): number { return this.bodyMass() }
 
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }

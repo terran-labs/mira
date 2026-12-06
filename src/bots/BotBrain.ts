@@ -35,8 +35,18 @@ export function steeringError(forward: { x: number; z: number }, delta: { x: num
 export function isSafeGround(terrain: BotTerrain, x: number, z: number): boolean {
   // A wrapping world has no edge to stay away from: the far side of the seam is more ground.
   if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return false
-  const ground = terrain.heightAt(x, z), liquid = terrain.liquidHeightAt?.(x, z)
-  return Number.isFinite(ground) && (liquid == null || !Number.isFinite(liquid) || ground > liquid + 0.5 || isRoadFord(terrain, x, z))
+  const ground = terrain.heightAt(x, z)
+  if (!Number.isFinite(ground)) return false
+  const liquid = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
+  return liquid == null || !Number.isFinite(liquid) || ground > liquid + 0.5 || isRoadFord(terrain, x, z)
+}
+function flatDistSq(ax: number, az: number, bx: number, bz: number, wrap?: number): number {
+  let dx = bx - ax, dz = bz - az
+  if (wrap) {
+    dx = nearestImage(bx, ax, wrap) - ax
+    dz = nearestImage(bz, az, wrap) - az
+  }
+  return dx * dx + dz * dz
 }
 export interface BotMatch {
   mode: 'tag' | 'hill'
@@ -232,7 +242,7 @@ export class BotBrain implements System {
         const candidate = list[i]
         if (candidate === this.vehicle || !candidate.body.isValid()) continue
         const q = candidate.body.translation()
-        const m = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) : (q.x - here.x) * (q.x - here.x) + (q.z - here.z) * (q.z - here.z)
+        const m = flatDistSq(here.x, here.z, q.x, q.z, wrap)
         if (m < bestMetric) { bestMetric = m; best = candidate }
       }
     }
@@ -262,7 +272,7 @@ export class BotBrain implements System {
     return false
   }
   private afloatAt(p: { x: number; z: number }): boolean {
-    const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
+    const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(p.x, p.z) ? undefined : this.terrain.liquidHeightAt?.(p.x, p.z)
     return liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) <= liquid + 0.5 && !isRoadFord(this.terrain, p.x, p.z)
   }
   private targetAshore = true
@@ -282,20 +292,23 @@ export class BotBrain implements System {
   private roam(dt: number, input: InputState, here: { x: number; y: number; z: number }) {
     this.duck.active = false
     const status = this.mind!.step(dt, input)
-    const liquid = this.terrain.liquidHeightAt?.(here.x, here.z)
-    const afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
     // Being over liquid is trouble only for wheels: a hovercraft rides on it and a jet is above it.
     const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
+    let afloat = false
+    if (wheeled) {
+      const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
+      afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+    }
     // In liquid counts as trouble only while it is trying to drive and getting nowhere: a buggy
     // paddling, or driving along the bed, is fine, and one that stops in water by choice (it
     // sinks, since water-sinks) can drive out again whenever it likes.
     // A buggy that stops in water by choice sinks to the bed and looks stuck: it heads for the
     // nearest dry ground instead, and only then, if it cannot get there, is it in trouble.
-    if (afloat && wheeled && Math.abs(input.y) < 0.1 && !this.holdRecovery) {
+    if (afloat && Math.abs(input.y) < 0.1 && !this.holdRecovery) {
       const shore = this.shoreNear(here, here)
       if (shore) this.mind!.hold({ x: shore.x, y: here.y, z: shore.z }, 3, 15)
     }
-    this.liquidTime = afloat && wheeled && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
+    this.liquidTime = afloat && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
     this.flippedTime = status.flipped && !this.vehicle.zorbed ? this.flippedTime + dt : 0
     // A rescue holds the bot's own recovery, but never for a bot that is lost.
     if (this.holdRecovery) { if (this.lost(here)) { this.rescue(); this.mind!.reset() } return }
@@ -336,7 +349,7 @@ export class BotBrain implements System {
       const candidate = this.targets[i]
       if (candidate === this.vehicle || !candidate.body.isValid()) continue
       const q = candidate.body.translation()
-      const flatSq = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) ** 2 : (q.x - here.x) * (q.x - here.x) + (q.z - here.z) * (q.z - here.z)
+      const flatSq = flatDistSq(here.x, here.z, q.x, q.z, wrap)
       const dy = q.y - here.y
       const d = flatSq + dy * dy
       if (d < distance) { distance = d; this.target = candidate }
@@ -440,10 +453,12 @@ export class BotBrain implements System {
       if (this.zorbUntil > 0 || this.vehicle.zorbView) this.clearZorb()
       return false
     }
-    const here = this.vehicle.body.translation()
     if (this.clock >= this.zorbUntil) {
       if (this.vehicle.zorbView) this.clearZorb()
       if (this.clock < this.zorbCooldownUntil || this.clock < this.zorbCheckAt) return false
+    }
+    const here = this.vehicle.body.translation()
+    if (this.clock >= this.zorbUntil) {
       this.zorbCheckAt = this.clock + 2
       this.quaternion.copy(this.vehicle.body.rotation())
       this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
@@ -509,9 +524,7 @@ export class BotBrain implements System {
     const v = this.nearestOther(here)
     if (!v) return null
     const q = v.body.translation(), wrap = this.terrain.wrapSize
-    if (wrap) return wrapDistance(here.x, here.z, q.x, q.z, wrap) <= radius ? v : null
-    const ddx = q.x - here.x, ddz = q.z - here.z
-    return ddx * ddx + ddz * ddz <= radius * radius ? v : null
+    return flatDistSq(here.x, here.z, q.x, q.z, wrap) <= radius * radius ? v : null
   }
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
@@ -579,8 +592,12 @@ export class BotBrain implements System {
       this.hunting = Boolean(m && g?.body.isValid() && g !== this.vehicle && (m.mode === 'hill' || (m.mode === 'tag' && m.it === g && this.clock >= this.regroupUntil)))
       if (this.hunting) this.target = g
     }
+    let cachedHere: { x: number; y: number; z: number } | undefined
+    let cachedThere: { x: number; y: number; z: number } | undefined
+    let cachedTarget: Vehicle | null = null
     if (this.mind && p.canDrive.value && p.topThrottle.value > 0) {
-      const here = this.vehicle.body.translation(), there = this.target ? this.imageOf(this.target.body.translation(), here) : undefined
+      const here = cachedHere = this.vehicle.body.translation()
+      const there = this.target ? (cachedTarget = this.target, cachedThere = this.imageOf(this.target.body.translation(), here)) : undefined
       const match = this.match
       if (match?.mode === 'hill' && match.zone) {
         if (this.hunting) {
@@ -615,8 +632,7 @@ export class BotBrain implements System {
           this.mood = 'chase'; this.moodTime = Math.max(this.moodTime, 1); this.target = this.nearestOther(here) ?? this.target
         } else {
           const t = match.it.body.translation(), wrap = this.terrain.wrapSize
-          const gdx = t.x - here.x, gdz = t.z - here.z
-          const closeIt = wrap ? wrapDistance(here.x, here.z, t.x, t.z, wrap) < 70 : gdx * gdx + gdz * gdz < 4900
+          const closeIt = flatDistSq(here.x, here.z, t.x, t.z, wrap) < 4900
           if (closeIt || this.mind.activity.kind === 'flee') {
             if (this.mind.activity.kind !== 'flee') this.mind.flee(match.it, 10)
             this.mood = 'roam'; this.roam(dt, input, here); return
@@ -673,10 +689,12 @@ export class BotBrain implements System {
       if (this.mood === 'roam' || !this.target || !wheeled) { this.roam(dt, input, here); return }
     }
     if (!this.target) return
-    const here = this.vehicle.body.translation(), there = this.imageOf(this.target.body.translation(), here)
-    this.quaternion.copy(this.vehicle.body.rotation())
-    this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
-    this.up.set(0, 1, 0).applyQuaternion(this.quaternion)
+    const here = cachedHere ?? this.vehicle.body.translation()
+    const there = cachedTarget === this.target && cachedThere ? cachedThere : this.imageOf(this.target.body.translation(), here)
+    const r = this.vehicle.body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    this.quaternion.set(qx, qy, qz, qw)
+    this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     const dx = there.x - here.x, dz = there.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
     const velocity = this.vehicle.body.linvel(), speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
     // Outside races, a playful bot trails its target like a duckling. Being tagged
@@ -734,10 +752,10 @@ export class BotBrain implements System {
       const tx = meet.x - here.x, tz = meet.z - here.z, invTl = side / (Math.sqrt(tx * tx + tz * tz) || 1)
       aimX = meet.x + tz * invTl; aimZ = meet.z - tx * invTl
     }
-    const liquid = this.terrain.liquidHeightAt?.(here.x, here.z)
+    const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
     const afloat = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(here.x, here.z) <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
     // Chasing, a bot in liquid always heads for the shore (below): trouble only while slow.
-    this.liquidTime = afloat && p.canDrive.value && this.slow() ? this.liquidTime + dt : 0
+    this.liquidTime = afloat && p.canDrive.value && velocity.x * velocity.x + velocity.z * velocity.z < 2.25 ? this.liquidTime + dt : 0
     if (afloat) {
       // Bots try to crawl toward dry ground before requesting a return to their pad.
       const shore = this.shoreNear(here, there)
