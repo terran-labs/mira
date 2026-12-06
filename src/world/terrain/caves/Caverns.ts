@@ -31,6 +31,7 @@ import { type CaveRock, caveRockGeometry } from './rockMaterial'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+const _colPos = { x: 0, y: 0, z: 0 }
 
 interface CavernEntry {
   placement: CavernPlacement
@@ -184,7 +185,10 @@ export class Caverns implements System {
       if (wx === entry.colX && wz === entry.colZ) continue
       entry.colX = wx
       entry.colZ = wz
-      if (entry.collider.isValid()) entry.collider.setTranslation({ x: wx, y: 0, z: wz })
+      if (entry.collider.isValid()) {
+        _colPos.x = wx; _colPos.z = wz
+        entry.collider.setTranslation(_colPos)
+      }
     }
   }
 
@@ -232,18 +236,29 @@ export class Caverns implements System {
         const hdx = wx - hs.x, hdz = wz - hs.z
         visible = hdx * hdx + hdz * hdz <= maxDist * maxDist
       }
+      const levels = entry.levels
+      if (!visible) {
+        for (let i = 0; i < levels.length; i++) {
+          const level = levels[i]
+          if (level.ground.visible) level.ground.visible = false
+          if (level.rock.visible) level.rock.visible = false
+        }
+        continue
+      }
       const lodD = LOD_DISTANCE + c.clearRadius
       const drawD = this.drawDistance + c.clearRadius
       const near = distSq <= lodD * lodD
       const rockInRange = distSq <= drawD * drawD
-      const levels = entry.levels
       for (let i = 0; i < levels.length; i++) {
         const level = levels[i]
-        const on = visible && (i === 0) === near
-        if (level.ground.position.x !== wx || level.ground.position.z !== wz) level.ground.position.set(wx, 0, wz)
-        if (level.rock.position.x !== wx || level.rock.position.z !== wz) level.rock.position.set(wx, 0, wz)
-        level.ground.visible = on
-        level.rock.visible = on && rockInRange
+        const on = (i === 0) === near
+        if (on) {
+          if (level.ground.position.x !== wx || level.ground.position.z !== wz) level.ground.position.set(wx, 0, wz)
+          if (level.rock.position.x !== wx || level.rock.position.z !== wz) level.rock.position.set(wx, 0, wz)
+        }
+        if (level.ground.visible !== on) level.ground.visible = on
+        const rockOn = on && rockInRange
+        if (level.rock.visible !== rockOn) level.rock.visible = rockOn
       }
     }
   }
