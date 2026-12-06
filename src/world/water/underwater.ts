@@ -220,18 +220,21 @@ export class Underwater {
                   const r = q.add(warp).toVar()
                   const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
                   const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
-                  const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2)))
-                  const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
-                  // A slow second pattern dims and brightens the network so it never reads as a grid.
-                  const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                  const mainSq = lines.mul(lines).toVar()
-                  const shift = r.add(causticSunDisp).toVar()
-                  const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
-                  const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-                  const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
-                  const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
-                  const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
-                  caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
+                  const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
+                  // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
+                  If(s.abs().lessThan(0.92), () => {
+                    const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
+                    // A slow second pattern dims and brightens the network so it never reads as a grid.
+                    const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+                    const mainSq = lines.mul(lines).toVar()
+                    const shift = r.add(causticSunDisp).toVar()
+                    const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
+                    const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
+                    const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
+                    const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
+                    const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
+                    caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
+                  })
                 })
               })
             })
@@ -242,8 +245,11 @@ export class Underwater {
       // take the water's transmission here (1 elsewhere, where the lights carry it).
       // Guard caustic + pixelTransmission modulation so dry-land pixels on non-water worlds skip them.
       const lit = vec3(output.rgb).toVar()
-      If(causticGain.greaterThan(0.002).or(here.greaterThan(0.001)), () => {
-        lit.assign(output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here)))
+      If(below.greaterThan(0.05).and(causticGain.greaterThan(0.002)), () => {
+        lit.mulAssign(caustic.add(vec3(1, 1, 1)))
+      })
+      If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
+        lit.mulAssign(mix(float(1), pixelTransmission, here))
       })
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
@@ -542,12 +548,23 @@ export class Underwater {
    * medium as a plane fitted where the lens is (the sea's own drawn surface keeps the lens unless
    * this liquid is not the sea). True while it does.
    */
+  private lastLensFov = NaN
+  private lastLensAspect = NaN
+  private lastLensNear = NaN
+  private cachedLensReach = 0
+
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
     const camera = this.game.camera, p = camera.position
-    const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360)
+    const fov = camera.fov ?? 60
     const aspect = camera.aspect || 1
-    const reach = (camera.near ?? 0.1) * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
+    const near = camera.near ?? 0.1
+    if (fov !== this.lastLensFov || aspect !== this.lastLensAspect || near !== this.lastLensNear) {
+      this.lastLensFov = fov; this.lastLensAspect = aspect; this.lastLensNear = near
+      const tanHalf = Math.tan((fov * Math.PI) / 360)
+      this.cachedLensReach = near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
+    }
+    const reach = this.cachedLensReach
     let on = Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && kind === 'water' && drawnSeaNearNow()) {
       // The drawn sea decides the lens over the sea itself; a lake above sea level is its own.
