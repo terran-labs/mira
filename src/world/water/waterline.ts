@@ -214,8 +214,8 @@ export class Waterline {
 
     // Hoist view-constant waterline plane metrics and film colours to vertex varyings.
     const gradV = vec2(this.plane.y, this.plane.z).length().max(1e-6)
-    const invGradV = float(1).div(gradV)
-    const nearV = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).mul(invGradV))).mul(this.crossing)
+    const invGradV = float(1).div(gradV).toVar()
+    const nearV = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).mul(invGradV))).mul(this.crossing).toVar()
     const notSeaV = float(1).sub(lensNearSea)
     const filmNearV = mix(nearV, float(1), lensNearSea)
     const vPlaneMeta = vec4(invGradV, nearV, filmNearV, notSeaV).toVarying('vWlPlaneMeta')

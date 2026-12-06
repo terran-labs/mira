@@ -324,8 +324,8 @@ export function gustBandsAtWind(along: THREE.Node<'float'>, across: THREE.Node<'
 }
 
 export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
-  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y))
-  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y))
+  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y)).toVar()
+  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y)).toVar()
   return gustBandsAtWind(along, across)
 }
 
@@ -350,8 +350,8 @@ export function patchAtWind(along: THREE.Node<'float'>, across: THREE.Node<'floa
 }
 
 export const patchAt = (xz: THREE.Node<'vec2'>) => {
-  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y))
-  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y))
+  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y)).toVar()
+  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y)).toVar()
   return patchAtWind(along, across)
 }
 

@@ -104,7 +104,7 @@ export class Ripples {
   private sampleHeight(p:any,lighting=false):any {
     // Always sample mip 0 explicitly: the field has no mipmaps, and rippleSlope/rippleLift sample inside
     // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
-    const field=this.source.sample(p).level(float(0))
+    const field=this.source.sample(p).level(float(0)).toVar()
     return lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
   }
   private sampleCoord(p:any,lighting=false):any {
@@ -200,8 +200,8 @@ export class Ripples {
         })
       })
       const impulse=vec2(0).toVar()
-      const world=uv().mul(this.extent).add(this.origin).toVar()
       If(this.eventCount.greaterThan(0),()=>{
+        const world=uv().mul(this.extent).add(this.origin).toVar()
         const sum=vec2(0).toVar()
         // Negative packed radius marks ordinary bow/stern forcing. Both fields share
         // sampling, propagation and the existing RGBA targets in this single pass.

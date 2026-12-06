@@ -334,10 +334,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
  */
 function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const A = attribute('foamA', 'vec4'), B = attribute('foamB', 'vec4'), S = attribute('foamSide', 'vec4'), L = attribute('foamLook', 'vec4')
-  const kindLenSqRaw = S.xy.dot(S.xy)
-  const ringRaw = kindLenSqRaw.lessThan(.25)
-  const q = uv().mul(2).sub(1), t = uv().y
-  const sides = normalize(mix(S.xy, S.zw, t).add(1e-5))
+  const kindLenSqRaw = S.xy.dot(S.xy).toVar()
+  const ringRaw = kindLenSqRaw.lessThan(.25).toVar()
+  const q = uv().mul(2).sub(1).toVar(), t = uv().y
+  const sides = normalize(mix(S.xy, S.zw, t).add(1e-5)).toVar()
   const vSides = sides.toVarying('vFoamSides')
   const strip = mix(A.xyz, B.xyz, t).add(vec3(sides.x, 0, sides.y).mul(mix(A.w, B.w, t).mul(q.x)))
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
