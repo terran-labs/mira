@@ -371,7 +371,7 @@ export class PostChain {
   private lastAt = 0
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
-  private lastGradeKind: ParamValue = undefined
+  private lastGradeKind: ParamValue | undefined = undefined
   private lastGradeLook = NaN
   private lastGradeContrast = NaN
   private lastGradeSaturation = NaN
@@ -384,7 +384,6 @@ export class PostChain {
   private worldSeedParam: Param<ParamValue> | undefined
   private worldCurveParam: Param<ParamValue> | undefined
   private planetSizeParam: Param<ParamValue> | undefined
-  private cameraModeParam: Param<ParamValue> | undefined
   private cachedSunLight: THREE.DirectionalLight | null = null
   private cachedSunScene: THREE.Scene | null = null
   /** The sky, whose near-sun forward glow the sunburst modulates. */
