@@ -86,7 +86,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       out.assign(smoothstep(0.15, 0.4, a.add(at(0.07, 6.1).mul(0.3))))
     })
     return out
-  })()
+  })().toVar()
   const ridge = Fn(() => {
     const a = at(0.011, 2.4).toVar()
     const out = float(0).toVar()
@@ -94,7 +94,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       out.assign(smoothstep(0.06, 0.0, abs(a.add(at(0.05, 4.4).mul(0.2)))).mul(0.8))
     })
     return out
-  })()
+  })().toVar()
   // Pack all three crack scales and near grain into one Fn so saturated primary/secondary cracks
   // short-circuit finer crack scales that cannot win max().
   const cracksAndGrain = Fn(() => {
@@ -115,7 +115,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     })
     const n = near.toVar()
     If(n.greaterThan(0.001), () => {
-      const maxNearCrack = n.mul(0.7)
+      const maxNearCrack = n.mul(0.7).toVar()
       If(c.lessThan(maxNearCrack), () => {
         const a3 = at(0.16, 11.9).toVar()
         If(abs(a3).lessThan(0.23), () => {
@@ -128,7 +128,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       g.assign(at(0.9, 1.3).mul(0.035).mul(n))
     })
     return vec2(c, g)
-  })()
+  })().toVar()
   const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y
   let ice = mix(color(SEA_ICE.old), color(SEA_ICE.floe), floeMix)

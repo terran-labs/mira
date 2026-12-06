@@ -356,9 +356,9 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
 }
 
 function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>, along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
-  const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6))
-  const wx = mx_noise_float(q)
-  const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
+  const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6)).toVar()
+  const wx = mx_noise_float(q).toVar()
+  const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
   const d = float(0).toVar()
   const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
   const addChop = (i: number) => {
@@ -502,16 +502,16 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
   const strength = chop.mul(visual).clamp(0, 1).mul(detailOn).toVar()
   // Reject coarse outer clipmap rings and vertices past 80 m by squared distance before sqrt + smoothstep + 3D Perlin noise.
   If(strength.greaterThan(0.001).and(cell.lessThan(CHOP[0][0] / 3)), () => {
-    const delta = w.sub(cameraPosition.xz)
-    const d2 = delta.dot(delta)
+    const delta = w.sub(cameraPosition.xz).toVar()
+    const d2 = delta.dot(delta).toVar()
     If(d2.lessThan(6400), () => {
       const near = float(1).toVar()
       // Skip sqrt + smoothstep on all inner Ring 0/1 sea vertices within 20 m of the camera.
       If(d2.greaterThan(400), () => {
         near.assign(float(1).sub(smoothstep(20, 80, d2.sqrt())))
       })
-      const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y))
-      const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
+      const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y)).toVar()
+      const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y)).toVar()
       out.assign(detailSum(w, cell, patchHere ?? patchAtWind(along, across), strength, along, across).mul(near))
     })
   })
