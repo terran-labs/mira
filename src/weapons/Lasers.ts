@@ -219,6 +219,12 @@ export class Lasers implements System {
   private readonly stepFrom: V3 = [0, 0, 0]
   private readonly stepTo: V3 = [0, 0, 0]
   private readonly stepTarget: V3 = [0, 0, 0]
+  private readonly fuseRule = { ground: 0, air: 0, airHeight: 0 }
+  private readonly skipVel: V3 = [0, 0, 0]
+  private readonly skipNorm: V3 = [0, 0, 0]
+  private readonly skipOpts = { left: 0, maxAngle: 0, keep: 0, bounce: 0 }
+  private liquidTerrain: ImpactTerrain | undefined
+  private liquidFn: ((x: number, z: number) => number) | null = null
   /** Shots fired here, counted for ids. */
   private nextShotId = 1
   private readonly unwarm: () => void
@@ -577,7 +583,8 @@ export class Lasers implements System {
       const reach = Math.min(hit ? hit.timeOfImpact : dist, crossAt)
       this.stepFrom[0] = p.pos.x; this.stepFrom[1] = p.pos.y; this.stepFrom[2] = p.pos.z
       this.stepTo[0] = p.pos.x + dir.x * reach; this.stepTo[1] = p.pos.y + dir.y * reach; this.stepTo[2] = p.pos.z + dir.z * reach
-      const rule = { ground: thunderFuseGround.value, air: thunderFuseAir.value, airHeight: thunderFuseAirHeight.value }
+      const rule = this.fuseRule
+      rule.ground = thunderFuseGround.value; rule.air = thunderFuseAir.value; rule.airHeight = thunderFuseAirHeight.value
       for (const v of this.hooks.judged()) {
         if (v.id === p.shooter) continue
         // A vehicle under water or lava is out of the fuse's reach (thunderRules.ts fuseSenses).
@@ -602,9 +609,13 @@ export class Lasers implements System {
     if (p.red) {
       // Plasma Thunder off the ground: a skip if it came in shallow and has skips left, else
       // it goes off. Nothing skips off anything that moves.
-      const skip = isBody ? null : skipOff([p.vel.x, p.vel.y, p.vel.z], [n.x, n.y, n.z], {
-        left: thunderSkips.value - p.skips, maxAngle: thunderSkipAngle.value, keep: thunderSkipKeep.value, bounce: thunderSkipBounce.value,
-      })
+      this.skipVel[0] = p.vel.x; this.skipVel[1] = p.vel.y; this.skipVel[2] = p.vel.z
+      this.skipNorm[0] = n.x; this.skipNorm[1] = n.y; this.skipNorm[2] = n.z
+      this.skipOpts.left = thunderSkips.value - p.skips
+      this.skipOpts.maxAngle = thunderSkipAngle.value
+      this.skipOpts.keep = thunderSkipKeep.value
+      this.skipOpts.bounce = thunderSkipBounce.value
+      const skip = isBody ? null : skipOff(this.skipVel, this.skipNorm, this.skipOpts)
       if (!skip) { this.detonate(p, point, n, 'end'); return }
       p.vel.set(...skip)
       p.pos.copy(point).addScaledVector(n, 0.05)
@@ -629,7 +640,11 @@ export class Lasers implements System {
   /** The shared liquid surface (terrain.liquidHeightAt, with its waves), or null on a world without one. */
   private liquidLevel(): ((x: number, z: number) => number) | null {
     const t = this.hooks.terrain?.()
-    return t?.liquidHeightAt ? (x, z) => t.liquidHeightAt!(x, z) ?? -Infinity : null
+    if (t !== this.liquidTerrain) {
+      this.liquidTerrain = t
+      this.liquidFn = t?.liquidHeightAt ? (x, z) => t.liquidHeightAt!(x, z) ?? -Infinity : null
+    }
+    return this.liquidFn
   }
 
   /**

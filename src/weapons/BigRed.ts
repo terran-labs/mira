@@ -44,6 +44,7 @@ class BigRedLook {
   // The tag beam's recipe: additive light alone washes to salmon over an orange sky, so a
   // normally blended deep red core keeps it reading red at noon.
   readonly coreMat = new THREE.MeshBasicMaterial({ name: 'gear red glow core', color: new THREE.Color(0.55, 0.01, 0.01), transparent: true, opacity: 0.75, depthWrite: false })
+  lastDim = Number.NaN
   private readonly unwarm: () => void
 
   constructor(game: Game) {
@@ -214,7 +215,10 @@ export class BigRed implements System {
     const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
     if (this.charge < 0 || !o || camClose || (plasma && this.slot)) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
-    this.shared.look.mat.color.setRGB(GLOW_RGB[0] * dim, GLOW_RGB[1] * dim, GLOW_RGB[2] * dim)
+    if (dim !== this.shared.look.lastDim) {
+      this.shared.look.lastDim = dim
+      this.shared.look.mat.color.setRGB(GLOW_RGB[0] * dim, GLOW_RGB[1] * dim, GLOW_RGB[2] * dim)
+    }
     const t = this.game.time
     // Grows while charging, then throbs when ready.
     const pulse = this.charge >= 1 ? 1 + 0.18 * Math.sin(t * 22) : 1 + 0.05 * Math.sin(t * 40)
