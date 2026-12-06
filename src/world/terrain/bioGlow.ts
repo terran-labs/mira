@@ -85,11 +85,18 @@ const REST = 0.3
  * swell, so light arrives at the root first and the tips after.
  */
 export function bioSwell(seed: N, lag: N | number = 0): N {
-  const a = hash1(seed).toVar(), b = hash1(seed.add(0.371)).toVar()
-  const t = time.sub(lag).toVar()
-  const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
-  const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
-  return still(smoothstep(0.2, 0.92, fast.mul(0.6).add(slow.mul(0.4))), 0.35)
+  return Fn(() => {
+    const out = float(0.35).toVar()
+    // When water.bioPulse == 0, still(..., 0.35) returns 0.35: skip both hash1 and swell sin() calls.
+    If(bioPulseNode.greaterThan(0.001), () => {
+      const a = hash1(seed).toVar(), b = hash1(seed.add(0.371)).toVar()
+      const t = time.sub(lag).toVar()
+      const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
+      const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
+      out.assign(still(smoothstep(0.2, 0.92, fast.mul(0.6).add(slow.mul(0.4))), 0.35))
+    })
+    return out
+  })()
 }
 /** Brightness for a swell: `REST` between swells, 1 at the peak. */
 const swellLevel = (swell: N): N => swell.mul(1 - REST).add(REST)
@@ -177,7 +184,9 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   for (let i = 1; i < WAKE_POINTS; i++) {
     if (i - 1 < wakeDropCount) {
       const d = wakeDrops[i - 1]
-      wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-(now - d.born) * INV_WAKE_LINGER))
+      const decayArg = (now - d.born) * INV_WAKE_LINGER
+      // exp(-8) < 0.00034 (well below shader u.w > 0.001 cutoff): skip Math.exp on expired wake drops.
+      wakeVecs[i].set(d.x, d.y, d.z, decayArg > 8 ? 0 : d.strength * Math.exp(-decayArg))
     } else {
       wakeVecs[i].set(0, -1e5, 0, 0)
     }
@@ -359,16 +368,20 @@ export function polypGlow(o: PolypInputs): N {
         // One polyp to a cell, off centre by its own hash, so the lattice does not show.
         const cells = o.cells.toVar()
         const cell = floor(cells)
-        const h = hash3(cell).toVar(), h2 = fract(h.mul(61.7)).toVar(), h3 = fract(h.mul(113.3))
-        const dp = fract(cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)).toVar()
-        const d2 = dp.dot(dp).toVar()
-        // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
-        If(d2.lessThan(0.0576), () => {
-          // Three cells in ten are bare, and none sits on the lattice.
-          const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))).toVar()
-          polyp.assign(polypVal)
-          cellH.assign(h)
-          cellH2.assign(h2)
+        const h = hash3(cell).toVar()
+        // Three cells in ten are bare: check bare gate before computing h2/h3/fract/dot/sqrt (~26% skip).
+        const bare = fract(h.mul(29.3)).toVar()
+        If(bare.greaterThan(0.26), () => {
+          const h2 = fract(h.mul(61.7)).toVar(), h3 = fract(h.mul(113.3))
+          const dp = fract(cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)).toVar()
+          const d2 = dp.dot(dp).toVar()
+          // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
+          If(d2.lessThan(0.0576), () => {
+            const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(smoothstep(0.26, 0.3, bare)).toVar()
+            polyp.assign(polypVal)
+            cellH.assign(h)
+            cellH2.assign(h2)
+          })
         })
       })
       const own = vec3(0).toVar()
@@ -389,10 +402,13 @@ export function polypGlow(o: PolypInputs): N {
           body.assign(mix(tissue, polypLight, dots))
         })
         // 11 to 18 seconds between a colony's ripples, most of that time quiet.
-        const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5).toVar()
-        const ripple = still(front(o.along, s, 0.5), 0)
-        // Through polyps a ripple is a run of sparks, never a lit band across the colony.
-        const carried = ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), dots)).toVar()
+        const carried = float(0).toVar()
+        If(bioPulseNode.greaterThan(0.001), () => {
+          const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5).toVar()
+          const ripple = still(front(o.along, s, 0.5), 0)
+          // Through polyps a ripple is a run of sparks, never a lit band across the colony.
+          carried.assign(ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), dots)))
+        })
         // Skip bioSwell (4 sin() calls + swellTint) on ~77% of polyp pixels where body == 0 and no ripple passes.
         If(body.add(carried).greaterThan(0.001), () => {
           // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
@@ -656,7 +672,7 @@ export function crystalGlow(o: CrystalInputs): N {
       const climbed = time.mul(crystalRiseNode).toVar()
       const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1])).toVar()
       // Thin sheets where the noise crosses zero, a third of a metre in.
-      const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))))
+      const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7))))).toVar()
       // The spire's own charge, as `mineralGlow` works it out.
       const organ = o.organ.toVar()
       const a = hash1(organ).toVar(), b = hash1(organ.add(0.371)).toVar()
@@ -677,8 +693,11 @@ export function crystalGlow(o: CrystalInputs): N {
           const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
           deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
         })
-        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(organ.mul(TAU)))).toVar()
-        surge.assign(mix(float(0.5), wave.mul(wave), near))
+        // surge only multiplies seam: skip wave sin() on the ~75% of near crystal pixels outside the vein sheet.
+        If(seam.greaterThan(0.001), () => {
+          const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(organ.mul(TAU)))).toVar()
+          surge.assign(mix(float(0.5), wave.mul(wave), near))
+        })
       })
       const into = o.facing.clamp(0, 1).toVar()
       const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
