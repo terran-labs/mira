@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -20,7 +20,10 @@ const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
 const LUT_HALF_TEXEL = 0.5 / ATMO_LUT_SIZE
+const LUT_MAX_TEXEL = 1 - LUT_HALF_TEXEL
 const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
+let lastDerivedR = NaN, lastDerivedH = NaN, lastDerivedAlt = NaN
+let lastDerived2R = NaN, lastDerived2H = NaN, lastDerived2Cloud = NaN
 
 export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
@@ -31,14 +34,24 @@ export const atmoU = {
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
   /** Precomputed per-render (R + H, R + h0, 1 / H, (R + h0)^2) to skip per-sky-pixel divisions. */
   derived: liveU(derivedValue, () => {
-    const r = atmoLive.radius, h = atmoLive.height, rc = r + atmoLive.altitude
-    return derivedValue.set(r + h, rc, 1 / Math.max(1e-6, h), rc * rc)
+    const r = atmoLive.radius, h = atmoLive.height, alt = atmoLive.altitude
+    if (r !== lastDerivedR || h !== lastDerivedH || alt !== lastDerivedAlt) {
+      lastDerivedR = r; lastDerivedH = h; lastDerivedAlt = alt
+      const rc = r + alt
+      derivedValue.set(r + h, rc, 1 / Math.max(1e-6, h), rc * rc)
+    }
+    return derivedValue
   }),
   /** Precomputed per-render (-1 / (H * RAYLEIGH_SCALE_SHARE), LUT_SCALE / H, R + cloud, 1 / (R + cloud)). */
   derived2: liveU(derived2Value, () => {
-    const invH = 1 / Math.max(1e-6, atmoLive.height)
-    const shell = atmoLive.radius + atmoLive.cloudHeight
-    return derived2Value.set(-invH / RAYLEIGH_SCALE_SHARE, invH * LUT_SCALE, shell, 1 / Math.max(1e-6, shell))
+    const r = atmoLive.radius, h = atmoLive.height, cloud = atmoLive.cloudHeight
+    if (r !== lastDerived2R || h !== lastDerived2H || cloud !== lastDerived2Cloud) {
+      lastDerived2R = r; lastDerived2H = h; lastDerived2Cloud = cloud
+      const invH = 1 / Math.max(1e-6, h)
+      const shell = r + cloud
+      derived2Value.set(-invH / RAYLEIGH_SCALE_SHARE, invH * LUT_SCALE, shell, 1 / Math.max(1e-6, shell))
+    }
+    return derived2Value
   }),
   tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
@@ -59,7 +72,8 @@ const lutNode: N = texture(lutTexture)
 
 /** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
 export function writeAtmoLut(lut: AtmoLut): void {
-  for (let i = 0; i < lutData.length; i++) lutData[i] = DataUtils.toHalfFloat(lut.data[i])
+  const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
+  for (let i = 0; i < lutData.length; i++) lutData[i] = toHalfFloat(src[i])
   lutTexture.needsUpdate = true
 }
 
@@ -139,8 +153,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
         const sunCos = sunDot.mul(invPr)
-        const lutU = clamp(h.mul(hLutScale), 0.0, LUT_SCALE).add(LUT_HALF_TEXEL)
-        const lutV = clamp(sunCos, -1.0, 1.0).mul(LUT_SUN_SCALE).add(0.5)
+        const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+        const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
         const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
         const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
         const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
