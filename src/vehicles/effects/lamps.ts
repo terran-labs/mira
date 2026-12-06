@@ -92,8 +92,9 @@ export function lampPitch(pose: LampPose): number { return Math.atan2(pose.restH
 
 /** The axis in the vehicle's frame (forward is -z). */
 export function lampAxis(pose: LampPose, out: T.Vector3): T.Vector3 {
-  const p = lampPitch(pose)
-  return out.set(0, -Math.sin(p), -Math.cos(p))
+  const h = pose.restHeight, l = Math.max(.5, pose.landing)
+  const inv = 1 / Math.sqrt(h * h + l * l)
+  return out.set(0, -h * inv, -l * inv)
 }
 
 /**
@@ -187,6 +188,12 @@ export function underwaterAmount(depth: number): number {
 }
 /** The beam's multipliers for a lamp `depth` metres under water (negative or -Infinity in air). Reuses one object unless `out` is given. */
 export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): BeamBoost {
+  if (!(depth > 0)) {
+    out.spread = 1
+    out.reach = 1
+    out.gain = 1
+    return out
+  }
   const k = underwaterAmount(depth)
   out.spread = 1 + (Number(underwaterBeamWidth.value) - 1) * k
   out.reach = 1 + (Number(underwaterBeamReach.value) - 1) * k
@@ -195,6 +202,9 @@ export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): Be
   return out
 }
 
+let cachedSeaKindParam: ReturnType<typeof params.get> | undefined
+let cachedSeaFrozenParam: ReturnType<typeof params.get> | undefined
+
 /**
  * Metres of water above a lamp at world height `y`, or -Infinity where it is not in water.
  * The sea only: lakes and rivers keep the dry beam until a terrain query reaches this module.
@@ -202,7 +212,9 @@ export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): Be
  */
 export const beamWater = {
   depthAt(y: number): number {
-    const kind = params.get('world.seaKind')?.value, frozen = params.get('world.seaFrozen')?.value
+    const seaKindParam = cachedSeaKindParam ?? (cachedSeaKindParam = params.get('world.seaKind'))
+    const seaFrozenParam = cachedSeaFrozenParam ?? (cachedSeaFrozenParam = params.get('world.seaFrozen'))
+    const kind = seaKindParam?.value, frozen = seaFrozenParam?.value
     if (kind !== 1 || frozen === true) return -Infinity
     return seaLevel() - y
   },

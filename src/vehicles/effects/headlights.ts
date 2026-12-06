@@ -55,8 +55,12 @@ export const buggyHeadlights = defineParam({
   default: 0.4, min: 0, max: 2, step: 0.05,
 })
 
+const scaleScratch = { beam: 0, lamp: 0 }
+
 /** The factor the beam's and the lamps' old strengths are multiplied by, for a setting `s`. */
 export function headlightScale(s: number = Number(buggyHeadlights.value)): { beam: number; lamp: number } {
   const v = Math.max(0, Number.isFinite(s) ? s : buggyHeadlights.def.default)
-  return { beam: v, lamp: v }
+  scaleScratch.beam = v
+  scaleScratch.lamp = v
+  return scaleScratch
 }

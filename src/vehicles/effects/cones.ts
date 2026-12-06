@@ -218,6 +218,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
 }
 
 const tilt = new T.Matrix4(), shape = new T.Matrix4()
+let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
 /**
  * Write one vehicle's cones from its lamp points (even ones are the front headlights) at
  * `brightness` (the lamp's, before haze). Each follows the lamp's full outer angle, along the
@@ -247,7 +248,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     // The lamp's world height is the translation row of its matrix.
     const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
-    const slope = Math.tan(Math.min(MAX_SPREAD, pose.spread * boost.spread))
+    const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
+    if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
+    const slope = cachedSpreadTan
     // A cone that met no ground runs to the reach, which the water extends.
     const hit = lengths[k] ?? pose.reach
     const length = Math.max(.1, hit >= pose.reach ? pose.reach * boost.reach : hit), radius = length * slope

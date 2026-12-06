@@ -180,14 +180,30 @@ export class RibbonBatch {
     if(i===-1)return -1
     const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
-    for(let j=0;j<4;j++){
-      const end=j<2?a:b,s=j%2?-half:half,k=i*4+j
-      this.position.setXYZ(k,end.x+side.x*s,end.y+side.y*s,end.z+side.z*s);this.data.setXYZ(k,j<2?bornA:now,life,j<2?alphaA:alphaB);const c=j<2?colorA:colorB;this.tint.setXYZW(k,c.r,c.g,c.b,tread)
-      this.run.setXY(k,j<2?startA:startB,OPEN_END)
-    }
+    const posArr=this.position.array as Float32Array
+    const dataArr=this.data.array as Float32Array
+    const tintArr=this.tint.array as Float32Array
+    const runArr=this.run.array as Float32Array
+    const sxH=side.x*half,syH=side.y*half,szH=side.z*half
+    const b12=i*12,b16=i*16,b8=i*8
+    posArr[b12]=a.x+sxH;posArr[b12+1]=a.y+syH;posArr[b12+2]=a.z+szH
+    posArr[b12+3]=a.x-sxH;posArr[b12+4]=a.y-syH;posArr[b12+5]=a.z-szH
+    posArr[b12+6]=b.x+sxH;posArr[b12+7]=b.y+syH;posArr[b12+8]=b.z+szH
+    posArr[b12+9]=b.x-sxH;posArr[b12+10]=b.y-syH;posArr[b12+11]=b.z-szH
+    dataArr[b12]=bornA;dataArr[b12+1]=life;dataArr[b12+2]=alphaA
+    dataArr[b12+3]=bornA;dataArr[b12+4]=life;dataArr[b12+5]=alphaA
+    dataArr[b12+6]=now;dataArr[b12+7]=life;dataArr[b12+8]=alphaB
+    dataArr[b12+9]=now;dataArr[b12+10]=life;dataArr[b12+11]=alphaB
+    const ar=colorA.r,ag=colorA.g,ab=colorA.b,br=colorB.r,bg=colorB.g,bb=colorB.b
+    tintArr[b16]=ar;tintArr[b16+1]=ag;tintArr[b16+2]=ab;tintArr[b16+3]=tread
+    tintArr[b16+4]=ar;tintArr[b16+5]=ag;tintArr[b16+6]=ab;tintArr[b16+7]=tread
+    tintArr[b16+8]=br;tintArr[b16+9]=bg;tintArr[b16+10]=bb;tintArr[b16+11]=tread
+    tintArr[b16+12]=br;tintArr[b16+13]=bg;tintArr[b16+14]=bb;tintArr[b16+15]=tread
+    runArr[b8]=startA;runArr[b8+1]=OPEN_END;runArr[b8+2]=startA;runArr[b8+3]=OPEN_END
+    runArr[b8+4]=startB;runArr[b8+5]=OPEN_END;runArr[b8+6]=startB;runArr[b8+7]=OPEN_END
     this.expiry[i]=now+life
-    this.position.addUpdateRange(i*12,12);this.position.needsUpdate=true;this.data.addUpdateRange(i*12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(i*16,16);this.tint.needsUpdate=true
-    this.run.addUpdateRange(i*8,8);this.run.needsUpdate=true
+    this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true
+    this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6)
     return i+this.capacity*serial
   }
@@ -224,14 +240,31 @@ export class RibbonBatch {
     let ax=b.x-a.x,ay=b.y-a.y,az=b.z-a.z
     const l=Math.sqrt(ax*ax+ay*ay+az*az)
     if(l>1e-6){const invL=1/l;ax*=invL;ay*=invL;az*=invL}else{ax=0;ay=0;az=1}
-    for(let j=0;j<4;j++){
-      const end=j<2?a:b,k=i*4+j
-      this.position.setXYZ(k,end.x,end.y,end.z);side.setXYZW(k,ax,ay,az,j%2?-half:half)
-      this.data.setXYZ(k,j<2?bornA:now,life,j<2?alphaA:alphaB);this.tint.setXYZW(k,color.r,color.g,color.b,1)
-    }
+    const posArr=this.position.array as Float32Array
+    const sideArr=side.array as Float32Array
+    const dataArr=this.data.array as Float32Array
+    const tintArr=this.tint.array as Float32Array
+    const b12=i*12,b16=i*16
+    posArr[b12]=a.x;posArr[b12+1]=a.y;posArr[b12+2]=a.z
+    posArr[b12+3]=a.x;posArr[b12+4]=a.y;posArr[b12+5]=a.z
+    posArr[b12+6]=b.x;posArr[b12+7]=b.y;posArr[b12+8]=b.z
+    posArr[b12+9]=b.x;posArr[b12+10]=b.y;posArr[b12+11]=b.z
+    sideArr[b16]=ax;sideArr[b16+1]=ay;sideArr[b16+2]=az;sideArr[b16+3]=half
+    sideArr[b16+4]=ax;sideArr[b16+5]=ay;sideArr[b16+6]=az;sideArr[b16+7]=-half
+    sideArr[b16+8]=ax;sideArr[b16+9]=ay;sideArr[b16+10]=az;sideArr[b16+11]=half
+    sideArr[b16+12]=ax;sideArr[b16+13]=ay;sideArr[b16+14]=az;sideArr[b16+15]=-half
+    dataArr[b12]=bornA;dataArr[b12+1]=life;dataArr[b12+2]=alphaA
+    dataArr[b12+3]=bornA;dataArr[b12+4]=life;dataArr[b12+5]=alphaA
+    dataArr[b12+6]=now;dataArr[b12+7]=life;dataArr[b12+8]=alphaB
+    dataArr[b12+9]=now;dataArr[b12+10]=life;dataArr[b12+11]=alphaB
+    const cr=color.r,cg=color.g,cb=color.b
+    tintArr[b16]=cr;tintArr[b16+1]=cg;tintArr[b16+2]=cb;tintArr[b16+3]=1
+    tintArr[b16+4]=cr;tintArr[b16+5]=cg;tintArr[b16+6]=cb;tintArr[b16+7]=1
+    tintArr[b16+8]=cr;tintArr[b16+9]=cg;tintArr[b16+10]=cb;tintArr[b16+11]=1
+    tintArr[b16+12]=cr;tintArr[b16+13]=cg;tintArr[b16+14]=cb;tintArr[b16+15]=1
     this.expiry[i]=now+life
-    this.position.addUpdateRange(i*12,12);this.position.needsUpdate=true;this.data.addUpdateRange(i*12,12);this.data.needsUpdate=true
-    this.tint.addUpdateRange(i*16,16);this.tint.needsUpdate=true;side.addUpdateRange(i*16,16);side.needsUpdate=true
+    this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true
+    this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true;side.addUpdateRange(b16,16);side.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6)
     return i+this.capacity*serial
   }
@@ -257,11 +290,15 @@ export class RibbonBatch {
    * little longer than they need. Once none is left, the ring starts again from empty.
    */
   expire(){
+    if(this.live===0){if(this.count>0)this.clear();return}
     const now=this.clock.value,a=this.position.array as Float32Array
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
       const i=this.oldest,base=i*12
-      for(let k=3;k<12;k++)a[base+k]=a[base+k%3]
+      const x0=a[base],y0=a[base+1],z0=a[base+2]
+      a[base+3]=x0;a[base+4]=y0;a[base+5]=z0
+      a[base+6]=x0;a[base+7]=y0;a[base+8]=z0
+      a[base+9]=x0;a[base+10]=y0;a[base+11]=z0
       this.position.addUpdateRange(base,12);changed=true
       this.oldest=(i+1)%this.capacity;this.live--
     }
@@ -274,11 +311,13 @@ export class RibbonBatch {
    * uploads the buffer once.
    */
   shift(dx:number,dz:number){
+    if(this.count===0)return
     const a=this.position.array as Float32Array
-    for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}
-    // One range over the whole buffer. Emits later this frame add their own small ranges, which
+    const len=this.count*12
+    for(let i=0;i<len;i+=3){a[i]+=dx;a[i+2]+=dz}
+    // One range over the active quads. Emits later this frame add their own small ranges, which
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
-    this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
+    this.position.clearUpdateRanges();this.position.addUpdateRange(0,len);this.position.needsUpdate=true
   }
   clear(){
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)

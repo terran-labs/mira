@@ -159,6 +159,8 @@ class EffectWorld implements System {
     const frame=this.game.frames??0
     if(this.lampFrame===frame && this.lampCamId===camera.id)return
     this.lampFrame=frame;this.lampCamId=camera.id
+    const opticsOn=Number(headlampOptics.value)>0
+    if(!opticsOn && !this.lampsWritten)return
     // Lit from dusk to dawn as the beams are, and under water at any hour.
     const night=headlightLevel(this.game.scene)
     const switched=headlightsEnabled.value||headlightCones.value>0
@@ -166,7 +168,8 @@ class EffectWorld implements System {
     // With the preview off nothing is written, whoever draws the batch: the gear warm-up shows
     // hidden batches for its draws (weapons/warm.ts exposeBatch), and on WebGL 2 that drew the
     // lamps with the preview off. Hiding the meshes only saves their draw calls.
-    if(Number(headlampOptics.value)>0){this.lampsWritten=true;for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)}
+    if(opticsOn){this.lampsWritten=true;for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)}
+    else this.lampsWritten=false
     this.headlamps.end()
   }
   readonly cones:T.InstancedMesh
