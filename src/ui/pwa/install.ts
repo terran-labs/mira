@@ -38,6 +38,15 @@ export interface PwaInstallSnapshot {
 const IOS_STANDALONE_BROWSER = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i
 const IOS_IN_APP_BROWSER = /FBAN|FBAV|Instagram|Line\/|Twitter|LinkedInApp|Discord|MicroMessenger|Snapchat|TikTok|GSA\//i
 const CHROMIUM_UA = /Chrome|Chromium|Edg|OPR|Brave|Vivaldi|Arc/i
+const IOS_DEVICE_RE = /iPhone|iPad|iPod/i
+const MAC_DEVICE_RE = /Macintosh|MacIntel/i
+const WEBKIT_RE = /AppleWebKit/i
+const SAFARI_SLASH_RE = /Safari\//i
+const SAFARI_RE = /Safari/i
+const ANDROID_RE = /Android/i
+const MAC_UA_RE = /Macintosh|Mac OS X/i
+const FIREFOX_RE = /Firefox/i
+const SEAMONKEY_RE = /Seamonkey/i
 
 export const NUDGE_DISMISS_KEY = 'mira.keep.nudgeDismissedAt'
 export const NUDGE_COOLDOWN_MS = 7 * 86400_000
@@ -46,7 +55,7 @@ function isIosDevice(env: PwaEnv): boolean {
   const ua = env.userAgent ?? ''
   const plat = env.platform ?? ''
   const touch = env.maxTouchPoints ?? 0
-  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh|MacIntel/i.test(`${ua} ${plat}`) && touch > 1)
+  return IOS_DEVICE_RE.test(ua) || (touch > 1 && (MAC_DEVICE_RE.test(ua) || MAC_DEVICE_RE.test(plat)))
 }
 
 export function isMobilePwaPlatform(platform: PwaPlatform): boolean {
@@ -58,7 +67,7 @@ export function isInAppIosBrowser(env: PwaEnv): boolean {
   const ua = env.userAgent ?? ''
   if (IOS_IN_APP_BROWSER.test(ua)) return true
   if (IOS_STANDALONE_BROWSER.test(ua)) return false
-  return /AppleWebKit/i.test(ua) && !/Safari\//i.test(ua)
+  return WEBKIT_RE.test(ua) && !SAFARI_SLASH_RE.test(ua)
 }
 
 function safeLocalStorage(): Storage | undefined {
@@ -108,15 +117,15 @@ export function detectPwaPlatform(env: PwaEnv): PwaPlatform {
   const ua = env.userAgent ?? ''
   if (isIosDevice(env)) {
     if (IOS_STANDALONE_BROWSER.test(ua) || IOS_IN_APP_BROWSER.test(ua)) return 'ios-other'
-    return /Safari/i.test(ua) ? 'ios-safari' : 'ios-other'
+    return SAFARI_RE.test(ua) ? 'ios-safari' : 'ios-other'
   }
-  if (/Android/i.test(ua)) {
-    return /Firefox/i.test(ua) ? 'android-firefox' : 'android-chromium'
+  if (ANDROID_RE.test(ua)) {
+    return FIREFOX_RE.test(ua) ? 'android-firefox' : 'android-chromium'
   }
-  if (/Macintosh|Mac OS X/i.test(ua) && /Safari/i.test(ua) && !CHROMIUM_UA.test(ua) && !/Firefox/i.test(ua)) {
+  if (MAC_UA_RE.test(ua) && SAFARI_RE.test(ua) && !CHROMIUM_UA.test(ua) && !FIREFOX_RE.test(ua)) {
     return 'macos-safari'
   }
-  if (/Firefox/i.test(ua) && !/Seamonkey/i.test(ua)) return 'desktop-firefox'
+  if (FIREFOX_RE.test(ua) && !SEAMONKEY_RE.test(ua)) return 'desktop-firefox'
   if (CHROMIUM_UA.test(ua)) return 'desktop-chromium'
   return 'other'
 }
@@ -129,14 +138,15 @@ export function defaultGuideTab(platform: PwaPlatform): PwaGuideTab {
 }
 
 const DISPLAY_MODES = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'] as const
+const DISPLAY_MEDIA_QUERIES = DISPLAY_MODES.map((mode) => `(display-mode: ${mode})`)
 
 export function isStandaloneDisplay(win?: Window, nav?: Navigator): boolean {
   const w = win ?? (typeof window !== 'undefined' ? window : undefined)
   const n = nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
   if (n && (n as Navigator & { standalone?: boolean }).standalone === true) return true
   if (w?.matchMedia) {
-    for (const mode of DISPLAY_MODES) {
-      if (w.matchMedia(`(display-mode: ${mode})`).matches) return true
+    for (let i = 0; i < DISPLAY_MEDIA_QUERIES.length; i++) {
+      if (w.matchMedia(DISPLAY_MEDIA_QUERIES[i]).matches) return true
     }
   }
   return false
@@ -186,28 +196,42 @@ export class PwaInstallController {
     }, { signal })
 
     if (typeof win.matchMedia === 'function') {
-      for (const mode of DISPLAY_MODES) {
-        win.matchMedia(`(display-mode: ${mode})`).addEventListener('change', () => this.notify(), { signal })
+      for (let i = 0; i < DISPLAY_MEDIA_QUERIES.length; i++) {
+        win.matchMedia(DISPLAY_MEDIA_QUERIES[i]).addEventListener('change', () => this.notify(), { signal })
       }
     }
   }
 
+  private cachedEnvKey = ''
+  private cachedEnvInfo: { platform: PwaPlatform; tab: PwaGuideTab; isMobile: boolean; inAppIos: boolean } | null = null
+
   snapshot(): PwaInstallSnapshot {
     const n = this.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
-    const env: PwaEnv = {
-      userAgent: n?.userAgent ?? '',
-      platform: n?.platform,
-      maxTouchPoints: n?.maxTouchPoints,
+    const userAgent = n?.userAgent ?? ''
+    const plat = n?.platform
+    const maxTouchPoints = n?.maxTouchPoints
+    const key = `${userAgent}\0${plat ?? ''}\0${maxTouchPoints ?? ''}`
+    let info = this.cachedEnvInfo
+    if (!info || this.cachedEnvKey !== key) {
+      const env: PwaEnv = { userAgent, platform: plat, maxTouchPoints }
+      const platform = detectPwaPlatform(env)
+      info = {
+        platform,
+        tab: defaultGuideTab(platform),
+        isMobile: isMobilePwaPlatform(platform),
+        inAppIos: isInAppIosBrowser(env),
+      }
+      this.cachedEnvKey = key
+      this.cachedEnvInfo = info
     }
-    const platform = detectPwaPlatform(env)
     return {
-      platform,
-      tab: defaultGuideTab(platform),
+      platform: info.platform,
+      tab: info.tab,
       standalone: isStandaloneDisplay(this.win, this.nav),
       canPrompt: this.deferredPrompt !== null,
       justInstalled: this.justInstalled,
-      isMobile: isMobilePwaPlatform(platform),
-      inAppIos: isInAppIosBrowser(env),
+      isMobile: info.isMobile,
+      inAppIos: info.inAppIos,
     }
   }
 
