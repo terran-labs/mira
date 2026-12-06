@@ -214,23 +214,24 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
-    const noseClearance = () => {
-      if (Number.isNaN(noseClearanceCached)) {
+    if (!escaping && height < gearHeight * 3) {
+      let needsEscape = status.flipped
+      if (!needsEscape) {
         noseClearanceCached = pos.y + forward.y * gearHeight * 3 -
           surface(pos.x + forward.x * gearHeight * 3, pos.z + forward.z * gearHeight * 3)
+        needsEscape = noseClearanceCached < gearHeight * .5
       }
-      return noseClearanceCached
-    }
-    if (!escaping && height < gearHeight * 3 && (status.flipped || noseClearance() < gearHeight * .5)) {
-      // The negative terrain gradient points to open air even when sliding across the slope.
-      const gx = surface(pos.x - 3, pos.z) - surface(pos.x + 3, pos.z)
-      const gz = surface(pos.x, pos.z - 3) - surface(pos.x, pos.z + 3)
-      const gradient = Math.sqrt(gx * gx + gz * gz)
-      escaping = gradient > 1
-      const scaleEsc = 30 / Math.max(gradient, 1)
-      escapeGoal.x = pos.x + gx * scaleEsc
-      escapeGoal.z = pos.z + gz * scaleEsc
-      escapeGoal.altitude = flightAltitude
+      if (needsEscape) {
+        // The negative terrain gradient points to open air even when sliding across the slope.
+        const gx = surface(pos.x - 3, pos.z) - surface(pos.x + 3, pos.z)
+        const gz = surface(pos.x, pos.z - 3) - surface(pos.x, pos.z + 3)
+        const gradient = Math.sqrt(gx * gx + gz * gz)
+        escaping = gradient > 1
+        const scaleEsc = 30 / Math.max(gradient, 1)
+        escapeGoal.x = pos.x + gx * scaleEsc
+        escapeGoal.z = pos.z + gz * scaleEsc
+        escapeGoal.altitude = flightAltitude
+      }
     }
     if (escaping && height > altitude && up.y > .8) escaping = false
     if (escaping && status.flipped) vehicle.flipUpright()
@@ -272,7 +273,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const gdx = goal.x - goalX, gdz = goal.z - goalZ
     if (!Number.isFinite(goalX) || gdx * gdx + gdz * gdz > 25) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0 }
     const arrived = goal.stopWithin !== undefined && dist <= goal.stopWithin
-    if (!escaping && (arrived || dist < best - 1 || dist < 4 || (status.airborne && speedNow > 2 && noseClearance() > gearHeight))) { best = Math.min(best, dist); status.stuckFor = 0 }
+    let clearAhead = false
+    if (!escaping && !arrived && !(dist < best - 1 || dist < 4) && status.airborne && speedNow > 2) {
+      if (Number.isNaN(noseClearanceCached)) {
+        noseClearanceCached = pos.y + forward.y * gearHeight * 3 -
+          surface(pos.x + forward.x * gearHeight * 3, pos.z + forward.z * gearHeight * 3)
+      }
+      clearAhead = noseClearanceCached > gearHeight
+    }
+    if (!escaping && (arrived || dist < best - 1 || dist < 4 || clearAhead)) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
     return status
   }
@@ -393,9 +402,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const samples = keepWings ? 12 : 10
     for (let i = 1; i <= samples; i++) {
       const scan = speed * i * .5
-      centerPeak = Math.max(centerPeak, surface(pos.x + hx * scan, pos.z + hz * scan))
-      leftPeak = Math.max(leftPeak, surface(pos.x + lx * scan, pos.z + lz * scan))
-      rightPeak = Math.max(rightPeak, surface(pos.x + rx * scan, pos.z + rz * scan))
+      centerPeak = Math.max(centerPeak, stillSurface(pos.x + hx * scan, pos.z + hz * scan))
+      leftPeak = Math.max(leftPeak, stillSurface(pos.x + lx * scan, pos.z + lz * scan))
+      rightPeak = Math.max(rightPeak, stillSurface(pos.x + rx * scan, pos.z + rz * scan))
       // All three paths exceed the available climb gradient. Brake in hover until above the crest.
       const lowestCrest = Math.min(centerPeak, leftPeak, rightPeak)
       if (lowestCrest + gearHeight * 2 > pos.y + scan * .3) {
@@ -415,7 +424,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     }
     let peerClimbBias = 0
     if (goal.avoidPeers?.length) {
-      for (const peer of goal.avoidPeers) {
+      const peers = goal.avoidPeers
+      for (let pi = 0; pi < peers.length; pi++) {
+        const peer = peers[pi]
         const px = pos.x - peer.x, py = pos.y - peer.y, pz = pos.z - peer.z
         const d3Sq = px * px + py * py + pz * pz
         if (d3Sq > .01 && d3Sq < 576) {
@@ -446,8 +457,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const need = Math.asin(Math.min(.3, mass * g / (Math.cos(bank) * liftPerV2() * speed * speed)))
     const alpha = clamp(need + gammaError * .8 + gammaIntegral, -.1, .3)
     // Wanted flight path, its unbanked up and right, then bank and angle of attack.
-    const cosGamma = Math.cos(gammaWant), cosBank = Math.cos(bank), cosAlpha = Math.cos(alpha), sinAlpha = Math.sin(alpha)
-    fd.set(hx * cosGamma, Math.sin(gammaWant), hz * cosGamma)
+    const cosGamma = Math.cos(gammaWant), sinGamma = Math.sin(gammaWant), cosBank = Math.cos(bank), cosAlpha = Math.cos(alpha), sinAlpha = Math.sin(alpha)
+    fd.set(hx * cosGamma, sinGamma, hz * cosGamma)
     fu.set(0, 1, 0).addScaledVector(fd, -fd.y).normalize()
     fr.crossVectors(fd, fu)
     fUp.copy(fu).multiplyScalar(cosBank).addScaledVector(fr, Math.sin(bank))
@@ -462,7 +473,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     localSpin.copy(angvel).applyQuaternion(inv)
     const air = Math.max(0, atmosphereValue())
     const effStall = air > 1 ? jetStall.value / Math.sqrt(air) : jetStall.value
-    const airFactor = Math.max(0.25, density(pos.y) / 1.225)
+    const rho = density(pos.y)
+    const airFactor = Math.max(0.25, rho / 1.225)
     const authority = clamp((speed / effStall) * .7, .05, 1) * airFactor
     // Local torque from inputs (Jet.ts flight): x axis -y * pitch torque, z axis -x * roll torque.
     torque.set(2 * e.x * 3 - localSpin.x * 1.5, 0, 2 * e.z * 5 - localSpin.z * 1.5)
@@ -480,8 +492,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const cruise = goal.matchSpeed !== undefined ? clamp(goal.matchSpeed, 24, 95) : defaultCruise
     // Feed forward the throttle that holds this speed against the jet's drag (Jet.ts: a velocity
     // change of -v * drag * density every step, against thrust of flightThrust * 2g * .99).
-    const hold = speed * jetDrag.value * density(pos.y) / FIXED_DT / (jetFlightThrust.value * 2 * g * .99)
-    input.z = clamp(hold + (cruise - speed) * .08 + .5 * Math.sin(gammaWant), .02, 1)
+    const hold = speed * jetDrag.value * rho / FIXED_DT / (jetFlightThrust.value * 2 * g * .99)
+    input.z = clamp(hold + (cruise - speed) * .08 + .5 * sinGamma, .02, 1)
   }
 
   function reset(): void {
