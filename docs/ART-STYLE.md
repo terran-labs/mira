@@ -57,6 +57,13 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 - **Clean staging pads:** Paint staging aprons and materialization rings only where a physical pad visually exists, excluding grass and rocks cleanly inside pad boundaries.
 - On arrival at a new planet, the pad starts empty. The light column and cloud gather before the vehicle silhouette appears inside them. The solid vehicle appears when it can drive (owner, 4 December 2026, #302).
 
+### Underwater schools, vents and surfacing (5 December 2026)
+
+The approved underwater preview gives shoals room to part around a hull and its headlights.
+In the dark, disturbed water behind the hull scatters cyan and violet pinpoints. Deep fissures
+carry hollow, fluted mineral chimneys and fine silver bubbles. After a breach, cool beads and
+a thin draining sheet catch the light at the lens edges while the centre clears.
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.

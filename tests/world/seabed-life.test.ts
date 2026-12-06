@@ -102,7 +102,7 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
   })
 
   it('produces zero seabed life on dry, lava-sea, or frozen-sea worlds', () => {
-    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [], lanterns: [] }
+    const empty = { vents: [], cobbles: [], grass: [], fish: [], kelp: [], seaweed: [], lanterns: [] }
     applyPlanet('moon', 1)
     const moon = sharedTerrain(1, currentTerrainSettings())
     expect(buildSeabedLifeLayout(moon, 0, 1, false)).toEqual(empty)

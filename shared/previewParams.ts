@@ -161,6 +161,21 @@ export const worldGrottos = defineParam<number>({
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
 })
 
+export const reactiveFauna = defineParam<number>({
+  id: 'water.reactiveFauna', label: 'Parting shoals and luminous wakes', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const thermalVents = defineParam<number>({
+  id: 'water.thermalVents', label: 'Hydrothermal chimneys and rising water', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const surfacingDrops = defineParam<number>({
+  id: 'water.surfacingDrops', label: 'Water beads after surfacing', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const scenerySpringPhysics = defineParam<number>({
   id: 'world.scenerySpringPhysics', label: 'Spring stems and resistant underwater brush',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
