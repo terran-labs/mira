@@ -564,8 +564,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(alpine.greaterThan(0.5), () => {
         const zVal = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend))).toVar()
         z.assign(zVal)
-        const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
-        out.assign(mix(baseC, tundra, zVal.mul(float(1).sub(cliff))))
+        // Low meadows (~70% of Alpine terrain) have zVal == 0; skip tundra smoothstep and 2x vec3 mix there.
+        If(zVal.greaterThan(0.001), () => {
+          const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
+          out.assign(mix(baseC, tundra, zVal.mul(float(1).sub(cliff))))
+        })
       })
       return vec4(out, z)
     })().toVar()
@@ -587,7 +590,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })().toVar()
     col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
-    let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
 
   return { col, cliff, mid, big, zone, snow, rockAmount }
   }
