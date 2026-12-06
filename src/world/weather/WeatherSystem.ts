@@ -60,14 +60,22 @@ export class WeatherSystem implements System {
       return
     }
     const t = weatherTime()
-    const columns = terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0
+    const thVal = thermals.value, liftVal = thermalLift.value
+    const columns = terrain && f.atmosphere > 0.05 && thVal > 0 && liftVal > 0
       ? thermalColumns(terrain, f.seed)
       : null
-    for (const v of this.vehicles()) this.apply(v, f, t, terrain, columns)
+    const locTherm = columns ? localizedThermals.value : 0
+    const climbVal = locTherm ? thermalClimb.value : 0
+    const gravVal = locTherm ? worldGravity.value : 0
+    for (const v of this.vehicles()) this.apply(v, f, t, terrain, columns, thVal, liftVal, locTherm, climbVal, gravVal)
   }
 
   /** Set one vehicle's wind for this step. Public for tests. */
-  apply(v: WindVehicle, f: WindFrame, t: number, terrain: Terrain | null, knownColumns?: readonly ReturnType<typeof thermalColumns>[number][] | null): void {
+  apply(
+    v: WindVehicle, f: WindFrame, t: number, terrain: Terrain | null,
+    knownColumns?: readonly ReturnType<typeof thermalColumns>[number][] | null,
+    knownThermals?: number, knownThermalLift?: number, knownLocalized?: number, knownClimb?: number, knownGravity?: number,
+  ): void {
     const b = v.body
     v.thermalAirspeed = 0
     if (f.atmosphere <= 0 || b.isKinematic()) { v.wind.set(0, 0, 0); return }
@@ -76,21 +84,24 @@ export class WeatherSystem implements System {
     const linvel = b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), v.mass ?? b.mass(), f.atmosphere, this.a)
+    const thVal = knownThermals ?? thermals.value
+    const liftVal = knownThermalLift ?? thermalLift.value
     const cols = knownColumns !== undefined
       ? knownColumns
-      : (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 ? thermalColumns(terrain, f.seed) : null)
+      : (terrain && f.atmosphere > 0.05 && thVal > 0 && liftVal > 0 ? thermalColumns(terrain, f.seed) : null)
     if (cols && cols.length > 0 && terrain && !v.stuck && !(v.lavaDepth > 0)) {
       const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
       if (lift > 0 && hasThermalAt(cols, terrain.wrapSize, p)) {
         const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
         if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
-          const scale = lift * Math.min(1, clearance * 0.125) * f.atmosphere * thermals.value * thermalLift.value
+          const scale = lift * Math.min(1, clearance * 0.125) * f.atmosphere * thVal * liftVal
           const ambientY = this.a.y
           addThermalWind(cols, terrain.wrapSize, p, scale, this.a)
-          if (localizedThermals.value) {
+          const locTherm = knownLocalized ?? localizedThermals.value
+          if (locTherm) {
             const strength = Math.min(1, (this.a.y - ambientY) / lift)
-            const cap = thermalClimb.value * (0.6 + 0.02 * lift)
-            this.a.y = ambientY + thermalAcceleration(strength, cap, linvel.y, worldGravity.value)
+            const cap = (knownClimb ?? thermalClimb.value) * (0.6 + 0.02 * lift)
+            this.a.y = ambientY + thermalAcceleration(strength, cap, linvel.y, knownGravity ?? worldGravity.value)
           } else if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
         }
       }
@@ -108,9 +119,10 @@ export class WeatherSystem implements System {
   private exposed(v: WindVehicle, p: Vec3Like, terrain: Terrain | null): boolean {
     if (v.zorbed) return true
     if (v.stuck || v.lavaDepth > 0) return false
+    if (!terrain) return true
     const r = v.body.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-    if (upY < 0.3 && terrain) {
+    if (upY < 0.3) {
       if (p.y - terrain.heightAt(p.x, p.z) < RESCUE_HEIGHT) return false
     }
     return true
