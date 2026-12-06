@@ -33,7 +33,7 @@ const noPlane=new T.Vector4(0,1,0,1e9)
 const scratch={normal:new T.Vector3(),position:new T.Vector3(),rotation:new T.Quaternion()}
 function planeOf(vehicle:T.Object3D,out:T.Vector4):T.Vector4 {
  const state=vehicle.userData.vehicleHeat as LiquidState
- if(!vehicle.parent||vehicle.parent.type==='Scene'){
+ if(vehicle.parent?.type==='Scene'){
   scratch.position.copy(vehicle.position);scratch.rotation.copy(vehicle.quaternion)
  }else{
   vehicle.getWorldPosition(scratch.position);vehicle.getWorldQuaternion(scratch.rotation)
