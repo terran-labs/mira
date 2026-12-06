@@ -173,5 +173,12 @@ export function skyHazeDepthCpu(dirY: number, u: { density: number; height: numb
 
 /** The share of a sky ray's colour the haze replaces: 1 - exp(-tau), scaled by weather.horizonHaze. */
 export function skyHazeAmount(tau: N, strength: N): N {
-  return float(1).sub(exp(tau.mul(strength).negate()))
+  return Fn(() => {
+    const out = float(0).toVar()
+    const x = tau.mul(strength).toVar()
+    If(x.greaterThan(1e-6), () => {
+      out.assign(float(1).sub(exp(x.negate())))
+    })
+    return out
+  })()
 }
