@@ -22,11 +22,11 @@ export function mergeStatic(root:T.Object3D,flatten=false):void {
   else for(const o of [...root.children]){if(o instanceof T.Mesh&&!o.children.length&&o.visible)leaves.push(o);else if(!(o instanceof T.Mesh))mergeStatic(o)}
   const buckets=new Map<string,{material:T.Material;parts:T.BufferGeometry[];sources:T.Mesh[]}>()
   const plain:{material:T.MeshStandardMaterial;geometry:T.BufferGeometry;source:T.Mesh}[]=[]
-  const inverse=root.matrixWorld.clone().invert()
+  const inverse=root.matrixWorld.clone().invert(),matrix=new T.Matrix4()
   for(const mesh of leaves){
     if(Array.isArray(mesh.material)||mesh.geometry.morphAttributes.position?.length)continue
     const m=mesh.material,g=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone()
-    const matrix=inverse.clone().multiply(mesh.matrixWorld);g.applyMatrix4(matrix)
+    matrix.multiplyMatrices(inverse,mesh.matrixWorld);g.applyMatrix4(matrix)
     // Baking a reflection removes Three's determinant-based front-face flip.
     if(matrix.determinant()<0)for(const a of Object.values(g.attributes))for(let i=0;i<a.count;i+=3)for(let k=0;k<a.itemSize;k++){
       const a1=a.getComponent(i+1,k),a2=a.getComponent(i+2,k);a.setComponent(i+1,k,a2);a.setComponent(i+2,k,a1)
@@ -38,12 +38,14 @@ export function mergeStatic(root:T.Object3D,flatten=false):void {
     let bucket=buckets.get(key);if(!bucket){bucket={material:m,parts:[],sources:[]};buckets.set(key,bucket)}bucket.parts.push(g);bucket.sources.push(mesh)
   }
   if(plain.length>1){
-    const materials=[...new Set(plain.map(p=>p.material))],idx=attribute('surfaceId','float').round().toVar()
+    const materials:T.MeshStandardMaterial[]=[],materialIndex=new Map<T.MeshStandardMaterial,number>()
+    for(let i=0;i<plain.length;i++){const mat=plain[i].material;if(!materialIndex.has(mat)){materialIndex.set(mat,materials.length);materials.push(mat)}}
+    const idx=attribute('surfaceId','float').round().toVar()
     let color:Node<'vec3'>=vec3(0),emission:Node<'vec3'>=vec3(0),roughness:Node<'float'>=float(0),metalness:Node<'float'>=float(0)
     materials.forEach((m,i)=>{const mask=idx.equal(i).select(1,0).toVar();color=color.add(uniform(m.color).mul(mask));emission=emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask));roughness=roughness.add(mask.mul(m.roughness));metalness=metalness.add(mask.mul(m.metalness))})
     const vColor=color.toVarying('vSurfColor'),vEmit=emission.toVarying('vSurfEmit'),vRM=vec2(roughness,metalness).toVarying('vSurfRM')
     const material=new T.MeshStandardNodeMaterial();material.colorNode=vColor;material.emissiveNode=vEmit;material.roughnessNode=vRM.x;material.metalnessNode=vRM.y;mergedSurfaces.set(material,materials);standardEmission.add(vEmit)
-    const parts=plain.map(p=>{const g=p.geometry;for(const name of Object.keys(g.attributes))if(!['position','normal','uv'].includes(name))g.deleteAttribute(name);if(!g.attributes.normal)g.computeVertexNormals();if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.setAttribute('surfaceId',new T.BufferAttribute(new Float32Array(g.attributes.position.count).fill(materials.indexOf(p.material)),1));return g})
+    const parts=plain.map(p=>{const g=p.geometry;for(const name of Object.keys(g.attributes))if(name!=='position'&&name!=='normal'&&name!=='uv')g.deleteAttribute(name);if(!g.attributes.normal)g.computeVertexNormals();const count=g.attributes.position.count;if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(count*2),2));g.setAttribute('surfaceId',new T.BufferAttribute(new Float32Array(count).fill(materialIndex.get(p.material)!),1));return g})
     const geometry=mergeGeometries(parts);if(geometry){const mesh=new T.Mesh(geometry,material);mesh.name='Merged static surfaces';mesh.castShadow=plain.some(p=>p.source.castShadow);mesh.receiveShadow=plain.some(p=>p.source.receiveShadow);root.add(mesh);plain.forEach(p=>p.source.removeFromParent())}
     else material.dispose()
     parts.forEach(g=>g.dispose())
@@ -83,6 +85,7 @@ export const DETAIL_PAINT_RATIO=.75
  * flicker. Outward rather than inward: inside its distance a vehicle is always at that detail.
  */
 export const DETAIL_HYSTERESIS=.15
+const DETAIL_HYSTERESIS_SCALE=1+DETAIL_HYSTERESIS
 /** The current level's distances, in metres: full detail within `near`, reduced to `far`, plain paint beyond `paint`. */
 export function detailDistances():{near:number;far:number;paint:number} {
   const near=Math.max(1,vehicleDetailNear.value)
@@ -91,22 +94,22 @@ export function detailDistances():{near:number;far:number;paint:number} {
 /** 0 full, 1 reduced, 2 silhouette. The player's own vehicle is always 0. Hysteresis is the caller's, keyed on its last level. */
 export function detailLevel(distance:number,remote:boolean,last:0|1|2=0):0|1|2 {
   if(!remote)return 0
-  const base=Math.max(1,vehicleDetailNear.value),k=1+DETAIL_HYSTERESIS
-  const near=base*(last<1?k:1),far=base*DETAIL_FAR_RATIO*(last<2?k:1)
+  const base=Math.max(1,vehicleDetailNear.value)
+  const near=base*(last<1?DETAIL_HYSTERESIS_SCALE:1),far=base*DETAIL_FAR_RATIO*(last<2?DETAIL_HYSTERESIS_SCALE:1)
   return distance>far?2:distance>near?1:0
 }
 /** Whether another vehicle at `distance` wears plain paint, given whether it did last frame (with the same hysteresis). */
 export function paintFar(distance:number,remote:boolean,wasFar:boolean):boolean {
   if(!remote)return false
   const out=Math.max(1,vehicleDetailNear.value)*DETAIL_PAINT_RATIO
-  return distance>(wasFar?out:out*(1+DETAIL_HYSTERESIS))
+  return distance>(wasFar?out:out*DETAIL_HYSTERESIS_SCALE)
 }
 /** Whether another vehicle at `distance` should skip shadow casting (with hysteresis). */
 export function shadowFar(distance:number,remote:boolean,wasOff:boolean):boolean {
   if(!remote)return false
   const out=Math.max(0,vehicleShadowFar.value)
   if(out<=0)return true
-  return distance>(wasOff?out:out*(1+DETAIL_HYSTERESIS))
+  return distance>(wasOff?out:out*DETAIL_HYSTERESIS_SCALE)
 }
 /** Models register after loading, when their parent vehicle already exists. Viewers retain full detail. */
 export function registerVehicleDetail(root:T.Object3D,callback:VehicleDetail):()=>void {
@@ -117,14 +120,31 @@ export function registerVehicleDetail(root:T.Object3D,callback:VehicleDetail):()
 /** Distance-only mesh reduction. Quantize positions, discard collapsed faces, preserve UVs and surface IDs. */
 export function reducedGeometry(source:T.BufferGeometry,cell=.08):T.BufferGeometry {
   const g=source.index?source.toNonIndexed():source.clone(),p=g.getAttribute('position'),keep:number[]=[]
-  for(let i=0;i<p.count;i++)p.setXYZ(i,Math.round(p.getX(i)/cell)*cell,Math.round(p.getY(i)/cell)*cell,Math.round(p.getZ(i)/cell)*cell)
-  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3()
-  for(let i=0;i<p.count;i+=3){a.fromBufferAttribute(p,i);b.fromBufferAttribute(p,i+1).sub(a);c.fromBufferAttribute(p,i+2).sub(a);if(b.cross(c).lengthSq()>1e-10)keep.push(i,i+1,i+2)}
-  const low=new T.BufferGeometry()
+  const count=p.count,invCell=1/cell
+  for(let i=0;i<count;i++)p.setXYZ(i,Math.round(p.getX(i)*invCell)*cell,Math.round(p.getY(i)*invCell)*cell,Math.round(p.getZ(i)*invCell)*cell)
+  for(let i=0;i<count;i+=3){
+    const ax=p.getX(i),ay=p.getY(i),az=p.getZ(i)
+    const bx=p.getX(i+1)-ax,by=p.getY(i+1)-ay,bz=p.getZ(i+1)-az
+    const cx=p.getX(i+2)-ax,cy=p.getY(i+2)-ay,cz=p.getZ(i+2)-az
+    const nx=by*cz-bz*cy,ny=bz*cx-bx*cz,nz=bx*cy-by*cx
+    if(nx*nx+ny*ny+nz*nz>1e-10)keep.push(i,i+1,i+2)
+  }
+  const low=new T.BufferGeometry(),keepLen=keep.length
   for(const [name,attr] of Object.entries(g.attributes)){
-    const values=new Float32Array(keep.length*attr.itemSize)
-    keep.forEach((index,j)=>{for(let k=0;k<attr.itemSize;k++)values[j*attr.itemSize+k]=attr.getComponent(index,k)})
-    low.setAttribute(name,new T.BufferAttribute(values,attr.itemSize))
+    const itemSize=attr.itemSize,values=new Float32Array(keepLen*itemSize)
+    if(!('isInterleavedBufferAttribute' in attr)){
+      const src=attr.array
+      for(let j=0;j<keepLen;j++){
+        const srcOff=keep[j]*itemSize,dstOff=j*itemSize
+        for(let k=0;k<itemSize;k++)values[dstOff+k]=src[srcOff+k]
+      }
+    }else{
+      for(let j=0;j<keepLen;j++){
+        const index=keep[j],dstOff=j*itemSize
+        for(let k=0;k<itemSize;k++)values[dstOff+k]=attr.getComponent(index,k)
+      }
+    }
+    low.setAttribute(name,new T.BufferAttribute(values,itemSize))
   }
   g.dispose();low.computeBoundingSphere();return low
 }
