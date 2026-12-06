@@ -26,13 +26,13 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
     // Skip EOTF/OETF pow() calls and exposure lookup on perimeter pixels where blend == 0.
     If(blend.greaterThan(0.001), () => {
       if (tuning.exposure) {
-        const pair = tuning.exposure(at)
+        const pair = tuning.exposure(at).toVar()
         const delta = pair.x.sub(pair.y).toVar()
         // When scene brightness is steady (|delta| < 1e-4, ~95% of frames), adapted === linear:
         // evaluate sRGBTransferEOTF (3x pow(2.4)) once instead of twice. When adapting, defer
         // the second sRGBTransferEOTF(rgb) until luminance actually exceeds limit.
         If(delta.abs().lessThan(1e-4), () => {
-          const linear: N = sRGBTransferEOTF(rgb)
+          const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
           const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
           If(lum.greaterThan(limit), () => {
             const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
@@ -43,13 +43,13 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
           const adapted: N = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
           const lum = dot(adapted, vec3(.2126, .7152, .0722)).toVar()
           If(lum.greaterThan(limit), () => {
-            const linear: N = sRGBTransferEOTF(rgb)
+            const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
             const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
             out.assign(mix(rgb, safe, blend))
           })
         })
       } else {
-        const linear: N = sRGBTransferEOTF(rgb)
+        const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
         const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
         // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
         If(lum.greaterThan(limit), () => {
@@ -71,81 +71,87 @@ export interface RegularUniforms {
 }
 
 export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, size: N, dark: N, sample: (uv: N) => N, filtered?: (uv: N, width: N) => N, blurred?: (uv: N) => N, panel?: N, tuning?: RegularUniforms, knownInvSize?: N): N {
-  const radius = min(halfSize.x, halfSize.y)
-  const depth = max(distance.negate(), 0)
-  // Phase of the 32-point native grating, unwrapped from the undistorted centre.
-  const small = clamp(float(30).sub(radius).mul(1 / 6), 0, 1)
-  const reach = radius.mul(mix(.767, 1.4, small))
-  // Skip refraction pow() inside flat card interiors where depth >= reach (shift == 0).
-  const shift = float(0).toVar()
-  If(depth.lessThan(reach), () => {
-    const amplitude = mix(.743, float(.832).add(normal.y.abs().mul(.044)), small)
-    const power = mix(4.28, float(8.75).sub(normal.y.abs().mul(.34)), small)
-    shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
-  })
-  const invSize = knownInvSize ?? vec2(1).div(size)
-  const at = screen.sub(normal.mul(shift).mul(invSize))
-  const detail = filtered ? filtered(clamp(at, 0, 1), float(1.15)) : sample(clamp(at, 0, 1))
-  const wide = vec3(0).toVar()
-  if (blurred) {
-    wide.assign(blurred(screen))
-  } else if (filtered) {
-    // Four broad footprint samples approximate the second moment of the native
-    // 15.5 point Gaussian. Width describes one mip texel in logical pixels.
-    const step11 = invSize.mul(11)
-    for (const x of [-1, 1]) for (const y of [-1, 1]) {
-      wide.addAssign(filtered(clamp(screen.add(vec2(x, y).mul(step11)), 0, 1), float(24)))
-    }
-    wide.mulAssign(0.25)
-  } else {
-    const step15 = invSize.mul(15.5)
-    for (const [x, y] of wideOffsets) {
-      wide.addAssign(sample(clamp(screen.add(vec2(x, y).mul(step15)), 0, 1)))
-    }
-    wide.mulAssign(1 / wideOffsets.length)
-  }
-  const { tone, chroma } = regularResponse(detail, wide, dark, panel, tuning)
-  // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors.
-  const rim = float(0).toVar()
-  If(depth.lessThan(35), () => {
-    const vertical = normal.y.abs()
-    const v2 = vertical.mul(vertical)
-    const v4 = v2.mul(v2)
-    const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
-      mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
-    const acc = depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)).toVar()
-    If(depth.lessThan(18.5), () => {
-      acc.addAssign(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
+  return Fn(() => {
+    const radius = min(halfSize.x, halfSize.y).toVar()
+    const depth = max(distance.negate(), 0).toVar()
+    // Phase of the 32-point native grating, unwrapped from the undistorted centre.
+    const small = clamp(float(30).sub(radius).mul(1 / 6), 0, 1).toVar()
+    const reach = radius.mul(mix(.767, 1.4, small)).toVar()
+    // Skip refraction pow() inside flat card interiors where depth >= reach (shift == 0).
+    const shift = float(0).toVar()
+    If(depth.lessThan(reach), () => {
+      const absNy = normal.y.abs().toVar()
+      const amplitude = mix(.743, float(.832).add(absNy.mul(.044)), small)
+      const power = mix(4.28, float(8.75).sub(absNy.mul(.34)), small)
+      shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
     })
-    If(depth.lessThan(1.2), () => {
-      const v8 = v4.mul(v4)
-      const narrow = max(float(1).sub(depth.mul(1 / 1.17)), 0)
-      const contour = max(float(1).sub(depth.mul(1 / .48)), 0)
-      acc.addAssign(narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
-        .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
-        .add(contour.mul(response(-.1476, .0954, -.0743, .0941))))
+    const invSize = (knownInvSize ?? vec2(1).div(size)).toVar()
+    const at = clamp(screen.sub(normal.mul(shift).mul(invSize)), 0, 1)
+    const detail = (filtered ? filtered(at, float(1.15)) : sample(at)).toVar()
+    const wide = vec3(0).toVar()
+    if (blurred) {
+      wide.assign(blurred(screen))
+    } else if (filtered) {
+      // Four broad footprint samples approximate the second moment of the native
+      // 15.5 point Gaussian. Width describes one mip texel in logical pixels.
+      const step11 = invSize.mul(11).toVar()
+      for (const x of [-1, 1]) for (const y of [-1, 1]) {
+        wide.addAssign(filtered(clamp(screen.add(vec2(x, y).mul(step11)), 0, 1), float(24)))
+      }
+      wide.mulAssign(0.25)
+    } else {
+      const step15 = invSize.mul(15.5).toVar()
+      for (const [x, y] of wideOffsets) {
+        wide.addAssign(sample(clamp(screen.add(vec2(x, y).mul(step15)), 0, 1)))
+      }
+      wide.mulAssign(1 / wideOffsets.length)
+    }
+    const resp = regularResponse(detail, wide, dark, panel, tuning)
+    const tone = resp.tone.toVar()
+    const chroma = resp.chroma
+    // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors.
+    const rim = float(0).toVar()
+    If(depth.lessThan(35), () => {
+      const vertical = normal.y.abs().toVar()
+      const v2 = vertical.mul(vertical).toVar()
+      const v4 = v2.mul(v2).toVar()
+      const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
+        mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
+      const acc = depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)).toVar()
+      If(depth.lessThan(18.5), () => {
+        acc.addAssign(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
+      })
+      If(depth.lessThan(1.2), () => {
+        const v8 = v4.mul(v4)
+        const narrow = max(float(1).sub(depth.mul(1 / 1.17)), 0).toVar()
+        const contour = max(float(1).sub(depth.mul(1 / .48)), 0)
+        acc.addAssign(narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
+          .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
+          .add(contour.mul(response(-.1476, .0954, -.0743, .0941))))
+      })
+      rim.assign(acc)
     })
-    rim.assign(acc)
-  })
-  return clamp(vec3(tone.add(tuning ? rim.mul(tuning.edges.x) : rim)).add(chroma), 0, 1)
+    return clamp(vec3(tone.add(tuning ? rim.mul(tuning.edges.x) : rim)).add(chroma), 0, 1)
+  })()
 }
 
 // Shared by the folded edge and the flat interior of a card.
 export function regularResponse(detail: N, wide: N, dark: N, panel?: N, tuning?: RegularUniforms): { tone: N; chroma: N } {
-  const delta = detail.sub(wide)
-  const body = wide.add(delta.mul(0.275)).add(delta.abs().mul(mix(0.22, -0.22, dark)))
-  const luma = dot(body, vec3(.2126, .7152, .0722))
+  const delta = detail.sub(wide).toVar()
+  const body = wide.add(delta.mul(0.275)).add(delta.abs().mul(mix(0.22, -0.22, dark))).toVar()
+  const luma = dot(body, vec3(.2126, .7152, .0722)).toVar()
+  const luma2 = luma.mul(luma)
   const gain = mix(vec3(.988, .952, .979).add(vec3(-.076, .028, -.045).mul(luma)),
     vec3(1.317, 1.256, 1.314).add(vec3(-.427, -.351, -.429).mul(luma)), dark)
   const chroma = body.sub(luma).mul(gain)
   if (tuning) {
     const f = tuning.face
-    const button = luma.mul(luma).mul(f.x).add(luma.mul(f.y)).add(f.z)
+    const button = luma2.mul(f.x).add(luma.mul(f.y)).add(f.z)
     return { tone: panel ? mix(button, luma.mul(tuning.panel.x).add(tuning.panel.y), panel) : button, chroma: chroma.mul(f.w) }
   }
   // Native neutral fields from RGB 0 to 255, captured in both appearances.
-  const lightTone = luma.mul(luma).mul(-.034).add(luma.mul(.506)).add(133 / 255)
-  const darkTone = luma.mul(luma).mul(-.39).add(luma.mul(.99)).add(32 / 255)
+  const lightTone = luma2.mul(-.034).add(luma.mul(.506)).add(133 / 255)
+  const darkTone = luma2.mul(-.39).add(luma.mul(.99)).add(32 / 255)
   const controlTone = mix(lightTone, darkTone, dark)
   // Large Regular panel over native black and white fields, in both appearances.
   const panelTone = mix(luma.mul(118 / 255).add(136 / 255), luma.mul(90 / 255).add(32 / 255), dark)
