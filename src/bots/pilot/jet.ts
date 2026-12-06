@@ -135,6 +135,14 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
     return liq !== undefined && liq > ground ? liq : ground
   }
+  // Still-surface lookup for high-altitude terrain clearance lookahead: skips 10-sine ocean wave math 30x/step.
+  const stillSurface = (x: number, z: number) => {
+    const ground = terrain.heightAt(x, z)
+    const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z)
+      ? undefined
+      : (terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z))
+    return liq !== undefined && liq > ground ? liq : ground
+  }
 
   /**
    * Height to fly at: the surface a little ahead (to cancel lag) plus the altitude, raised
@@ -147,8 +155,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const here = groundHere
     const lead = tune.leadTime
     const vx = vel.x, vz = vel.z
-    const moving = vx * vx + vz * vz > 0.04
-    const near = moving ? surface(pos.x + vx * lead, pos.z + vz * lead) : here
+    const speedSq = vx * vx + vz * vz
+    const moving = speedSq > 0.04
+    const near = moving ? stillSurface(pos.x + vx * lead, pos.z + vz * lead) : here
     let target = Math.max(here, near) + altitude
     // Surface rate of change under the jet, for feed forward on the climb.
     surfaceRate = (near - here) / lead
@@ -157,10 +166,14 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const dtStep = tune.lookAheadTime * 0.1
     const climbRate = tune.maxClimb * .7
     const sideX = -vz * .2, sideZ = vx * .2
+    // When hovering slowly (< 1.5 m/s), +/- side offsets are < 0.3 m inside a 4 m cell: sample centreline only.
+    const wideScan = speedSq >= 2.25
     for (let i = 1; i <= 10; i++) {
       const t = dtStep * i
       const x = pos.x + vx * t, z = pos.z + vz * t
-      const h = Math.max(surface(x, z), surface(x + sideX, z + sideZ), surface(x - sideX, z - sideZ))
+      const h = wideScan
+        ? Math.max(stillSurface(x, z), stillSurface(x + sideX, z + sideZ), stillSurface(x - sideX, z - sideZ))
+        : stillSurface(x, z)
       // Height needed now so that climbing at 70 percent of the limit still clears h + floor at time t.
       const need = h + floor - climbRate * t
       if (need > target) target = need
@@ -200,9 +213,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const flightAltitude = Math.max(altitude, tune.flightAltitude)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
-    const noseClearance = pos.y + forward.y * gearHeight * 3 -
-      surface(pos.x + forward.x * gearHeight * 3, pos.z + forward.z * gearHeight * 3)
-    if (!escaping && height < gearHeight * 3 && (status.flipped || noseClearance < gearHeight * .5)) {
+    let noseClearanceCached = Number.NaN
+    const noseClearance = () => {
+      if (Number.isNaN(noseClearanceCached)) {
+        noseClearanceCached = pos.y + forward.y * gearHeight * 3 -
+          surface(pos.x + forward.x * gearHeight * 3, pos.z + forward.z * gearHeight * 3)
+      }
+      return noseClearanceCached
+    }
+    if (!escaping && height < gearHeight * 3 && (status.flipped || noseClearance() < gearHeight * .5)) {
       // The negative terrain gradient points to open air even when sliding across the slope.
       const gx = surface(pos.x - 3, pos.z) - surface(pos.x + 3, pos.z)
       const gz = surface(pos.x, pos.z - 3) - surface(pos.x, pos.z + 3)
@@ -253,7 +272,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const gdx = goal.x - goalX, gdz = goal.z - goalZ
     if (!Number.isFinite(goalX) || gdx * gdx + gdz * gdz > 25) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0 }
     const arrived = goal.stopWithin !== undefined && dist <= goal.stopWithin
-    if (!escaping && (arrived || dist < best - 1 || dist < 4 || (noseClearance > gearHeight && status.airborne && speedNow > 2))) { best = Math.min(best, dist); status.stuckFor = 0 }
+    if (!escaping && (arrived || dist < best - 1 || dist < 4 || (status.airborne && speedNow > 2 && noseClearance() > gearHeight))) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
     return status
   }

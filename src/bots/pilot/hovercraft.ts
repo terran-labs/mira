@@ -125,16 +125,15 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       const sub = vehicle.wingsOpen
       subCooldown = sub === wasSub ? Math.max(0, subCooldown - dt) : tune.subCooldown
       wasSub = sub
-      const surface = waterSurface(p.x, p.z)
-      const depth = surface - p.y
-      const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
       const throughWater = stop === undefined && !status.flipped && backOff <= 0 && goal.speed > 0
-      const clearRoute = (minDepth: number) =>
-        bottomClearance >= minDepth &&
-        waterDepth(p.x + dx * .5, p.z + dz * .5) >= minDepth &&
-        waterDepth(goal.x, goal.z) >= minDepth
-
       if (sub) {
+        const surface = waterSurface(p.x, p.z)
+        const depth = surface - p.y
+        const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
+        const clearRoute = (minDepth: number) =>
+          bottomClearance >= minDepth &&
+          waterDepth(p.x + dx * .5, p.z + dz * .5) >= minDepth &&
+          waterDepth(goal.x, goal.z) >= minDepth
         surfacing = !throughWater || dist < tune.subExitDistance || !clearRoute(tune.subDepth * 2)
         const targetDepth = surfacing ? 0 : tune.subDepth
         input.z = Number.isFinite(depth) ? clamp((depth - targetDepth) * .7 - v.y * .4, -1, 1) : 1
@@ -143,10 +142,16 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
           subCooldown = tune.subCooldown
         }
       } else if (subCooldown === 0 && throughWater && dist >= tune.subEntryDistance &&
-        Math.abs(facingErr) < tune.fullSteerAngle && clearRoute(tune.subEntryDepth) &&
+        Math.abs(facingErr) < tune.fullSteerAngle &&
         'canEnterSub' in vehicle && vehicle.canEnterSub) {
-        subLatch = !subLatch
-        subCooldown = tune.subCooldown
+        const surface = waterSurface(p.x, p.z)
+        const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
+        if (bottomClearance >= tune.subEntryDepth &&
+          waterDepth(p.x + dx * .5, p.z + dz * .5) >= tune.subEntryDepth &&
+          waterDepth(goal.x, goal.z) >= tune.subEntryDepth) {
+          subLatch = !subLatch
+          subCooldown = tune.subCooldown
+        }
       }
       input.special = subLatch
     }
