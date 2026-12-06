@@ -291,6 +291,10 @@ async function jetReport(world?: () => void): Promise<VehicleReport> {
     fig('From 15 m/s, full throttle and pull-back: nose past vertical', 's', (await at(() => jet.holdPullBack(15, 1, 20))).pastVertical ?? Infinity),
     fig('From 15 m/s, full throttle and pull-back: most nose ahead of path', 'deg', (await at(() => jet.holdPullBack(15, 1, 20))).maxAlpha),
   ]
+  for (const brakes of [false, true]) {
+    detail.push(fig(`Hover turn with A/D, brakes ${brakes ? 'on' : 'off'}`, 'deg/s',
+      await at(() => jet.brakeTurn('x', brakes, 1 / FIXED_DT).rate)))
+  }
   detail.push(fig('Vectoring at 12 m/s: pitch rate', 'deg/s', await at(() => jet.vectorRate('y', vector))))
   detail.push(fig('Vectoring at 12 m/s: yaw rate', 'deg/s', await at(() => jet.vectorRate('w', vector))))
   return {

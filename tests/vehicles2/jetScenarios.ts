@@ -18,6 +18,35 @@ export function withJet<T>(altitude: number, fn: (v: Jet, h: Jetbed) => T, floor
   try { return fn(v, h) } finally { v.dispose(); h.world.free() }
 }
 
+/** Four seconds of steering followed by two seconds hands off, at the requested physics cadence. */
+export function brakeTurn(axis: 'x' | 'w', brakes: boolean, hz: number, flight = false) {
+  return withJet(500, (v, h) => {
+    const dt = 1 / hz
+    h.world.timestep = dt
+    v.input.special = flight
+    v.input.brakes = brakes
+    v.input[axis] = 1
+    let minUp = 1
+    const step = () => {
+      v.fixedUpdate(dt)
+      h.world.step()
+      v.postPhysics(dt)
+      const q = v.body.rotation()
+      minUp = Math.min(minUp, 1 - 2 * (q.x * q.x + q.z * q.z))
+      return -v.body.angvel().y * 180 / Math.PI
+    }
+    let rate = 0
+    for (let i = 0; i < 4 * hz; i++) rate = step()
+    v.input[axis] = 0
+    let released = rate, minReleased = rate
+    for (let i = 0; i < 2 * hz; i++) {
+      released = step()
+      minReleased = Math.min(minReleased, released)
+    }
+    return { rate, minUp, released, minReleased }
+  })
+}
+
 export const jetSpeed = (v: Jet) => {
   const l = v.body.linvel()
   return Math.hypot(l.x, l.y, l.z)

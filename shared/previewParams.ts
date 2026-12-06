@@ -2,6 +2,11 @@
 import { defineParam } from './params'
 import './hoverSubParams'
 
+export const jetHoverBrakeTurn = defineParam<number>({
+  id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
+  default: 0, betaDefault: 1.45, min: 0, max: 2, step: 0.05,
+})
+
 export const waterDepthZones = defineParam<number>({
   id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
