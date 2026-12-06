@@ -46,10 +46,6 @@ export interface Footprint {
   w: number
 }
 
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
-  return t * t * (3 - 2 * t)
-}
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
 export class SwishField {
@@ -216,63 +212,84 @@ export class SwishField {
     const r2 = r * r, rHalf = r * 0.5, rHalf2 = rHalf * rHalf, invR = 1 / Math.max(r, 0.1), invBand = r > 0 ? 2 / r : 0, invTop255 = 255 / top
     const sx = p.fx * (2 * reach), sz = p.fz * (2 * reach), len2 = sx * sx + sz * sz, invLen2 = len2 > 0 ? 1 / len2 : 0
     const oxMin = this.ox, oxMax = oxMin + SWISH_N - 1, ozMin = this.oz, ozMax = ozMin + SWISH_N - 1
+    const reachFx = p.fx * reach, reachFz = p.fz * reach
+    const padX = Math.abs(reachFx) + r, padZ = Math.abs(reachFz) + r
+    // Early-out vehicles completely outside the 48 m camera swish window before sweeping.
+    const sweepMinX = (sweep && p.px < p.x ? p.px : p.x) - padX
+    const sweepMaxX = (sweep && p.px > p.x ? p.px : p.x) + padX
+    const sweepMinZ = (sweep && p.pz < p.z ? p.pz : p.z) - padZ
+    const sweepMaxZ = (sweep && p.pz > p.z ? p.pz : p.z) + padZ
+    if (
+      Math.floor(sweepMaxX * invCell) < oxMin || Math.floor(sweepMinX * invCell) > oxMax ||
+      Math.floor(sweepMaxZ * invCell) < ozMin || Math.floor(sweepMinZ * invCell) > ozMax
+    ) return false
+    const bend = this.bend, dirX = this.dirX, dirZ = this.dirZ, e = this.data
+    const limit = Math.min(0.35, dt * 6)
     let hit = false
     for (let s = 1; s <= steps; s++) {
       const f = s * invSteps, cx = sweep ? p.px + mx * f : p.x, cz = sweep ? p.pz + mz * f : p.z
       // The capsule's spine runs from tail to nose.
-      const ax = cx - p.fx * reach, az = cz - p.fz * reach, bx = cx + p.fx * reach, bz = cz + p.fz * reach
-      const loX = (ax < bx ? ax : bx) - r, loZ = (az < bz ? az : bz) - r
-      const hiX = (ax > bx ? ax : bx) + r, hiZ = (az > bz ? az : bz) + r
-      const i0 = Math.max(Math.floor(loX * invCell), oxMin), i1 = Math.min(Math.floor(hiX * invCell), oxMax)
-      const j0 = Math.max(Math.floor(loZ * invCell), ozMin), j1 = Math.min(Math.floor(hiZ * invCell), ozMax)
+      const ax = cx - reachFx, az = cz - reachFz
+      const i0 = Math.max(Math.floor((cx - padX) * invCell), oxMin), i1 = Math.min(Math.floor((cx + padX) * invCell), oxMax)
+      const j0 = Math.max(Math.floor((cz - padZ) * invCell), ozMin), j1 = Math.min(Math.floor((cz + padZ) * invCell), ozMax)
+      if (i0 > i1 || j0 > j1) continue
+      const colStart = mod(i0, SWISH_N)
+      let row = mod(j0, SWISH_N)
       for (let j = j0; j <= j1; j++) {
-        const z = (j + 0.5) * SWISH_CELL, rowOff = mod(j, SWISH_N) * SWISH_N
+        const z = (j + 0.5) * SWISH_CELL, rowOff = row * SWISH_N
+        let col = colStart
         for (let i = i0; i <= i1; i++) {
           const x = (i + 0.5) * SWISH_CELL
           // Nearest point on the spine.
           const u = invLen2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * sx + (z - az) * sz) * invLen2)) : 0
           const lx = x - (ax + sx * u), lz = z - (az + sz * u)
           const d2 = lx * lx + lz * lz
-          if (d2 >= r2) continue
-          // Core cells (d2 <= (r*0.5)^2) have smooth(r, r*0.5, d) == 1 without taking sqrt.
-          let fade = 1
-          if (d2 > rHalf2) {
-            const t = (r - Math.sqrt(d2)) * invBand
-            fade = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
-          }
-          const a = fade * p.w
-          if (a <= 0) continue
-          const k = rowOff + mod(i, SWISH_N), want = a * top
-          const previous = this.bend[k]
-          if (want < previous) continue
-          const fresh = previous < 0.55 * want
-          const turning = !fresh && s === steps && moved > 0.06 && this.dirX[k] * tx + this.dirZ[k] * tz < 0.4
-          if (fresh || turning) {
-            const side = ((z - cz) * tx - (x - cx) * tz) * invR
-            const invLen = 1 / Math.sqrt(1 + side * side)
-            const targetX = (tx - side * tz) * invLen, targetZ = (tz + side * tx) * invLen
-            if (fresh) {
-              this.dirX[k] = targetX
-              this.dirZ[k] = targetZ
-            } else {
-              // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
-              const from = Math.atan2(this.dirZ[k], this.dirX[k])
-              const delta = Math.atan2(targetZ, targetX) - from
-              const turn = delta >= Math.PI || delta <= -Math.PI ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta
-              const limit = Math.min(0.35, dt * 6)
-              const angle = from + Math.max(-limit, Math.min(limit, turn))
-              this.dirX[k] = Math.cos(angle)
-              this.dirZ[k] = Math.sin(angle)
+          if (d2 < r2) {
+            // Core cells (d2 <= (r*0.5)^2) have smooth(r, r*0.5, d) == 1 without taking sqrt.
+            let fade = 1
+            if (d2 > rHalf2) {
+              const t = (r - Math.sqrt(d2)) * invBand
+              fade = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
+            }
+            const a = fade * p.w
+            if (a > 0) {
+              const k = rowOff + col, want = a * top
+              const previous = bend[k]
+              if (want >= previous) {
+                const fresh = previous < 0.55 * want
+                const turning = !fresh && s === steps && moved > 0.06 && dirX[k] * tx + dirZ[k] * tz < 0.4
+                if (fresh || turning) {
+                  const side = ((z - cz) * tx - (x - cx) * tz) * invR
+                  const invLen = 1 / Math.sqrt(1 + side * side)
+                  const targetX = (tx - side * tz) * invLen, targetZ = (tz + side * tx) * invLen
+                  if (fresh) {
+                    dirX[k] = targetX
+                    dirZ[k] = targetZ
+                  } else {
+                    // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
+                    const from = Math.atan2(dirZ[k], dirX[k])
+                    const delta = Math.atan2(targetZ, targetX) - from
+                    const turn = delta >= Math.PI || delta <= -Math.PI ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta
+                    const angle = from + Math.max(-limit, Math.min(limit, turn))
+                    dirX[k] = Math.cos(angle)
+                    dirZ[k] = Math.sin(angle)
+                  }
+                }
+                if (previous <= 0) this.addActive(k)
+                bend[k] = want
+                const o = k * 4, weight = (want < 1 ? want : 1) * 127
+                const nx = (128.5 + dirX[k] * weight) | 0
+                const nz = (128.5 + dirZ[k] * weight) | 0
+                const nb = ((want < top ? want : top) * invTop255 + 0.5) | 0
+                if (e[o] !== nx) { e[o] = nx; hit = true }
+                if (e[o + 1] !== nz) { e[o + 1] = nz; hit = true }
+                if (e[o + 2] !== nb) { e[o + 2] = nb; hit = true }
+              }
             }
           }
-          if (previous <= 0) this.addActive(k)
-          this.bend[k] = want
-          const e = this.data, o = k * 4, weight = (want < 1 ? want : 1) * 127
-          e[o] = Math.round(128 + this.dirX[k] * weight)
-          e[o + 1] = Math.round(128 + this.dirZ[k] * weight)
-          e[o + 2] = Math.round((want < top ? want : top) * invTop255)
-          hit = true
+          if (++col === SWISH_N) col = 0
         }
+        if (++row === SWISH_N) row = 0
       }
     }
     return hit
