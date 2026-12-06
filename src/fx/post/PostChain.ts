@@ -138,6 +138,7 @@ export const SHAFT_HAZE_DEPTH = 700
 
 // Two neighboring full graphs plus the governor’s shared colour-only graph.
 const MAX_STANDBY_GRAPHS = 6
+const ZERO_FOG_SPEC = { steps: 0, scale: 0.3 } as const
 
 export interface PostChainHost {
   /**
@@ -255,6 +256,15 @@ export class PostChain {
   private readonly standby = new Map<string, Built>()
   private shedKey: string | undefined
   private readonly presetKeys = new Map<QualityLevel, string>()
+  private lastPruneLevel: QualityLevel | undefined
+  private lastPruneKeysSize = -1
+  private readonly liveSpec: GraphSpec = {
+    glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, flareOn: false,
+    aoOn: false, focusScale: 0.5, focusOn: false, light: null, toneMap: THREE.ACESFilmicToneMapping,
+    debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
+    cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, temporalOn: false, aaMode: 0, taauScale: 1,
+    sharpenOn: false, motionOn: false, composeOn: false,
+  }
   private scope: GraphScope | null = null
   private generation = 0
   private disposed = false
@@ -679,7 +689,7 @@ export class PostChain {
       this.tmp.setFromMatrixPosition(subject.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
       guard.set(this.tmp.x, this.tmp.y, this.tmp.z, FOCUS_SUBJECT_RADIUS)
     } else guard.w = 0
-    u.time.value = (performance.now() / 1000) % 1000
+    u.time.value = (this.lastAt * 0.001) % 1000
     u.xray.value = monumentPhenomena.value && sanctuaryVisit.effect === 2 ? sanctuaryVisit.strength : 0
     u.sanctuaryFlash.value = monumentPhenomena.value && sanctuaryVisit.effect === 3
       ? Math.max(0, 1 - sanctuaryVisit.elapsed / 0.24) ** 2 : 0
@@ -706,7 +716,14 @@ export class PostChain {
         if (built.glass) this.glass!.render(built.glass, built.pipeline)
         else this.glass?.release('glass graph not prepared')
       }
-      if (reusing) this.restoredTargets += built.targets.filter(target => target.width > 1 || target.height > 1).length
+      if (reusing) {
+        let restored = 0
+        for (let i = 0; i < built.targets.length; i++) {
+          const target = built.targets[i]
+          if (target.width > 1 || target.height > 1) restored++
+        }
+        this.restoredTargets += restored
+      }
     } catch (error) {
       this.setVolumetricCloudsActive(false)
       throw error
@@ -783,7 +800,9 @@ export class PostChain {
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? 1 : 0
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
-    const fog = effects ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale)) : { steps: 0, scale: 0.3 }
+    const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
+      ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
+      : ZERO_FOG_SPEC
     const light = effects && vPostContact > 0 ? this.resolveSun(scene) : null
     const glassOnly = !vPostOn && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
@@ -809,6 +828,16 @@ export class PostChain {
       historyKey = `${preset?.value('world.curve') ?? worldCurveP?.value}|${preset?.value('world.seed') ?? worldSeedP?.value}|${preset?.value('terrain.kind') ?? terrainKindP?.value}|${preset?.value('terrain.planetSize') ?? planetSizeP?.value}|${cameraHistory}`
     }
     const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    if (!preset) {
+      const s = this.liveSpec
+      s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn
+      s.flareOn = flareOn; s.aoOn = aoOn; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light
+      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.temporalOn = temporalOn; s.aaMode = aaMode
+      s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
+      return s
+    }
     return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
@@ -942,6 +971,7 @@ export class PostChain {
 
   private pruneStandby(level = this.host.quality.getQualityState?.().level): void {
     if (level === undefined) return
+    if (this.standby.size === 0 && level === this.lastPruneLevel && this.presetKeys.size === this.lastPruneKeysSize) return
     for (const [candidate, key] of this.presetKeys) {
       if (level > 3 && candidate < level - 1) {
         this.presetKeys.delete(candidate)
@@ -958,6 +988,8 @@ export class PostChain {
     for (const graph of this.standby.values()) {
       if (!this.isNeighborKey(graph.key)) this.evict(graph)
     }
+    this.lastPruneLevel = level
+    this.lastPruneKeysSize = this.presetKeys.size
   }
 
   private isNeighborKey(key: string): boolean {
@@ -1018,6 +1050,8 @@ export class PostChain {
     this.standby.clear()
     this.presetKeys.clear()
     this.shedKey = undefined
+    this.lastPruneLevel = undefined
+    this.lastPruneKeysSize = -1
   }
 
   dispose(): void {
@@ -1631,7 +1665,7 @@ export class PostChain {
       }
       const mask = Fn(() => {
         const p = uv().toVar()
-        const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
+        const open = smoothstep(0.99995, 1.0, depth.sample(p).level(float(0)).r).toVar()
         const glow = vec3(0).toVar()
         // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
         const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
@@ -1662,16 +1696,16 @@ export class PostChain {
         const invAspect = u.invAspect
         for (let i = 0; i < SUN_TAPS; i++) {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
-          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).r))
+          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).level(float(0)).r))
         }
         const seenVal = sum.mul(1 / SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv)))
         const stepU = invAspect.mul(SUN_PROBE * 0.5)
         const stepV = float(SUN_PROBE * 0.5)
         const rawSun = min(max(
-          max(color.sample(u.sunUv).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).rgb),
+          max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
           max(
-            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).rgb),
-            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).rgb,
+            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
+            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
           ),
         ), vec3(60000)).toVar()
         return vec4(seenVal, rawSun.r, rawSun.g, rawSun.b)
@@ -1795,10 +1829,14 @@ export class PostChain {
                     // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
                     // terrain, which holds far less light, drove channels negative and the tone mapper
                     // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-                    const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-                    const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-                    const additive = step(0, swing).mul(float(1).sub(solid))
-                    const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
+                    const moved = vec3(0).toVar()
+                    If(swing.greaterThanEqual(0).and(solid.lessThan(0.5)), () => {
+                      moved.assign(here.rgb.mul(swing).mul(inAir))
+                    }).Else(() => {
+                      const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+                      const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+                      moved.assign(out.mul(swing.mul(share)).mul(inAir))
+                    })
                     // No channel reaches the tone mapper below zero.
                     out.assign(max(inHdr.add(moved), vec3(0)))
                   })
