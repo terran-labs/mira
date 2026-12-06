@@ -1791,8 +1791,12 @@ export class NetClient implements System {
   /** The vehicle kind last announced to the room for each of our bots, by bot id. */
   private readonly botKinds = new Map<number, string>()
 
+  private vehicleState(vehicle: Vehicle) {
+    return { ...vehicle.getState(), hoverSub: vehicle.kind === 'hovercraft' && vehicle.wingsOpen && !vehicle.zorbed }
+  }
+
   private sendState(): void {
-    const s = this.ctx.player.getState()
+    const s = this.vehicleState(this.ctx.player)
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
   }
@@ -1820,7 +1824,7 @@ export class NetClient implements System {
       const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
-    const s = bot.getState()
+    const s = this.vehicleState(bot)
     this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
     this.stats.botStatesSent++
   }
@@ -2187,7 +2191,7 @@ export class NetClient implements System {
       this.finishPadStack()
       return
     }
-    const s = this.ctx.player.getState()
+    const s = this.vehicleState(this.ctx.player)
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }

@@ -3431,7 +3431,7 @@ export class Shell implements System {
     // Entering or changing vehicle: the tips when they are on; otherwise no card at all, so the
     // phone's own first-run hint (TouchControls, "Drag on the left to drive") shows again.
     if (!full) { if (controlTips.value) this.tips.restart(); if (!controlTips.value || !hint.classList.contains('is-tips')) this.hideHelp(); return }
-    renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear)
+    renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(params.get('hover.subMode')?.value))
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
     fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
@@ -3599,11 +3599,14 @@ export class Shell implements System {
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    subMode: 'dive' | 'sub' | null
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
     nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+    subMode: null,
   }
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
+  private hoverSubMode: 'dive' | 'sub' | null = null
   private updateContextHelp(dt: number, knownNow?: number): void {
     const now = knownNow ?? performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = document.pointerLockElement === this.game.canvas
@@ -3619,7 +3622,8 @@ export class Shell implements System {
     const nearPad = on && !this.menuVisible && this.nearVehiclePad()
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
-    const sunk = this.sunk
+    const subMode = this.hoverSubMode
+    const sunk = subMode === 'sub' ? null : this.sunk
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
@@ -3627,11 +3631,12 @@ export class Shell implements System {
     if (
       !c.init || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
-      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro
+      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
       c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
+      c.subMode = subMode
       this.cachedHelpEntries = helpEntries(c)
     }
     this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
@@ -3891,6 +3896,13 @@ export class Shell implements System {
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+    const hover = this.drivenVehicle
+    const subEnabled = hover?.kind === 'hovercraft' && Boolean(params.get('hover.subMode')?.value)
+    const subActive = subEnabled && hover.wingsOpen && !hover.zorbed
+    const canDive = subEnabled && !subActive && !hover.zorbed && 'canEnterSub' in hover && Boolean(hover.canEnterSub)
+    this.hoverSubMode = subActive ? 'sub' : canDive ? 'dive' : null
+    this.game.input.hoverSubTrim = subActive
+    this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.update()
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     const now = performance.now()

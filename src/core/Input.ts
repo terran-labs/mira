@@ -43,6 +43,8 @@ export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
+  /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
+  hoverSubTrim = false
   private readonly keys = new Set<string>()
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
   private paused = false
@@ -134,7 +136,7 @@ export class Input {
     }
     s.x = this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'])
     s.y = this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp'])
-    s.z = this.axis(['KeyF'], ['KeyR'])
+    s.z = this.hoverSubTrim ? this.axis(['KeyF', 'KeyQ'], ['KeyR', 'KeyE']) : this.axis(['KeyF'], ['KeyR'])
     s.w = this.axis(['KeyQ'], ['KeyE'])
     s.brakes = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     s.fire = this.keys.has('KeyL') || this.keys.has('Enter') || this.mouseFire
@@ -149,8 +151,7 @@ export class Input {
       if (py !== 0) s.y = py
       s.w = s.w || dz(pad.axes[2] ?? 0)
       // Throttle (z) on the right stick's vertical axis, with the D-pad as a digital fallback.
-      // Only the jet reads z, so ground vehicles are unaffected; without this a jet could not
-      // lift off from a gamepad at all.
+      // The jet uses z to lift off. The hovercraft uses it for submarine trim.
       const pz = -dz(pad.axes[3] ?? 0) || (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
       if (pz !== 0) s.z = pz
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)

@@ -1,9 +1,10 @@
 import type { VehicleKind } from '../vehicles'
 import { keycap, shortcut } from './keycap'
 
-export function vehicleHelp(kind: VehicleKind): string[] {
+export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   // Lift-off first: on the ground W only tips the nose, and the throttle is what flies.
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · X: zorb ball']
+  if (kind === 'hovercraft' && hoverSub) return ['W / S: thrust and reverse · A / D: turn', 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball']
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn', 'Shift: brake · Space: maglev hop · X: zorb ball']
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · X: zorb ball']
 }
@@ -28,7 +29,8 @@ export const gearTouchHelp = [
 /** Chat, on a keyboard: the left column's Chat row opens the same. */
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
 export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: chase, cockpit, orbit, stationary, roam · Right click: cockpit', 'Wheel or + / −: distance · Z: scope', 'I: interface full, driving or hidden · Esc: back to full']
-export function touchHelp(kind: VehicleKind): string {
+export function touchHelp(kind: VehicleKind, hoverSub = false): string {
+  if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, THR + climbs and THR − dives.'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball.' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball.' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball.'
 }
 /**
@@ -75,9 +77,9 @@ export function inlineParts(text: string): Array<{ key?: string; text?: string }
 export function inlineKeys(text: string): Node[] {
   return inlineParts(text).map((p) => p.key !== undefined ? keycap(p.key) : document.createTextNode(p.text!))
 }
-export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false): void {
+export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false): void {
   element.replaceChildren()
-  const lines = quick ? quickHelp(kind, touch, gear) : touch ? [touchHelp(kind), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
+  const lines = quick ? quickHelp(kind, touch, gear) : touch ? [touchHelp(kind, hoverSub), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind, hoverSub), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
   for (const text of lines) {
     const line = document.createElement('div')
     // Touch has no keys: its lines stay plain text.

@@ -99,7 +99,7 @@ export class RemotePlayer {
       // A state at or under the ground teaches nothing (and is lifted like any other sample).
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
-    this.buffer.push({ t: s.t, p, q: s.q, v: s.v, w: s.w, input: s.input, paused: s.paused }, now, sendRate, measure)
+    this.buffer.push({ ...s, p }, now, sendRate, measure)
   }
 
   /** Run before the vehicle's own fixed step. */
@@ -109,6 +109,7 @@ export class RemotePlayer {
     this.responding = s.mode !== 'stale'
     this.paused = s.paused
     Object.assign(this.vehicle.input, s.input)
+    if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = s.hoverSub && !s.input.zorb
 
     const body = this.vehicle.body
     const at = body.translation()
@@ -184,7 +185,11 @@ export class RemotePlayer {
    */
   reseat(heightAt: (x: number, z: number) => number, entered = false, preserveNewest = !entered): void {
     const newest = this.buffer.newest
-    if (entered && !preserveNewest) { Object.assign(this.vehicle.input, emptyInput()); this.vehicle.zorb.remove() }
+    if (entered && !preserveNewest) {
+      Object.assign(this.vehicle.input, emptyInput())
+      if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = false
+      this.vehicle.zorb.remove()
+    }
     this.buffer.clear()
     this.setPhysical(false)
     const t = this.vehicle.body.translation()

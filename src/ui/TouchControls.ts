@@ -113,6 +113,9 @@ export class TouchControls {
   private cancelRing?: HTMLElement
   private cordButtons: HTMLElement[] = []
   private specialButton?: HTMLElement
+  private hoverSubEnabled = false
+  private hoverSubActive = false
+  private hoverCanDive = false
   private zorbButton?: HTMLElement
   private gearButton?: HTMLButtonElement
   private gearButtonLabel?: GearButtonLabel
@@ -155,6 +158,7 @@ export class TouchControls {
       const throttle = action === 'throttleUp' || action === 'throttleDown'
       const release = () => { pointers.clear(); if (throttle) { this.thrust.delete(action); this.syncThrust() } else if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
       this.resetters.push(release)
+      if (throttle) this.trimResetters.push(release)
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
         event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
@@ -408,18 +412,40 @@ export class TouchControls {
   /** The first-run hint shows in play until this device has driven once. */
   private syncHint(): void { if (this.hint) this.hint.hidden = this.driven || !this.active }
   private readonly thrust = new Set<string>()
+  private readonly trimResetters: (() => void)[] = []
   private syncThrust(): void { this.input.external.z = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown')) }
   setVehicleKind(kind: VehicleKind): void {
     this.reset(); this.kind = kind; this.syncHandedness()
+    this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
+    this.syncModeButtons()
+  }
+
+  setHoverSub(enabled: boolean, active: boolean, canDive: boolean): void {
+    if (enabled === this.hoverSubEnabled && active === this.hoverSubActive && canDive === this.hoverCanDive) return
+    if (this.hoverSubActive && !active) for (const release of this.trimResetters) release()
+    this.hoverSubEnabled = enabled
+    this.hoverSubActive = active
+    this.hoverCanDive = canDive
+    this.syncModeButtons()
+  }
+
+  private syncModeButtons(): void {
+    const kind = this.kind
+    const hasTrim = kind === 'jet' || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
-    document.documentElement.style.setProperty('--thumb-columns', kind === 'jet' ? '3' : '2')
-    for (const button of this.element.querySelectorAll<HTMLElement>('[data-action^="throttle"]')) button.hidden = kind !== 'jet'
-    const special = this.element.querySelector<HTMLButtonElement>('[data-action="special"]')
+    this.element.toggleAttribute('data-trim', hasTrim)
+    document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
+    for (const button of this.element.querySelectorAll<HTMLElement>('[data-action^="throttle"]')) button.hidden = kind !== 'jet' && !this.hoverSubActive
+    const special = this.specialButton
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
-      (special.querySelector('.glass-press-label') ?? special).textContent = kind === 'jet' ? 'MODE' : kind === 'hovercraft' ? 'HOP' : 'WINGS'
+      const subMode = this.hoverSubActive || this.hoverCanDive
+      const label = special.querySelector('.glass-press-label') ?? special
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : 'WINGS'
+      if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
+      else special.removeAttribute('aria-label')
       special.hidden = kind === 'tank'
     }
   }
@@ -467,7 +493,7 @@ export class TouchControls {
       for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
     }
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
-    pressed(this.specialButton, this.kind !== 'hovercraft' && this.input.state.special && !this.input.state.zorb)
+    pressed(this.specialButton, (this.kind === 'hovercraft' ? this.hoverSubActive : this.input.state.special) && !this.input.state.zorb)
     pressed(this.zorbButton, this.input.state.zorb)
   }
   private flipReady = false

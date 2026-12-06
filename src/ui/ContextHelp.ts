@@ -62,6 +62,7 @@ export interface HelpState {
   readonly nearPad?: boolean
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
+  readonly subMode?: 'dive' | 'sub' | null
 }
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
@@ -107,6 +108,10 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
+    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: [s.touch ? 'MODE' : 'Space'], text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
+    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? ['THR +', 'THR −'] : [UP, DOWN], text: 'Climb / dive' })
+  }
   if (out.some(row => row.id === 'fly')) {
     const modeHint = out.findIndex(row => row.id === 'jet.mode')
     if (modeHint >= 0) out.splice(modeHint, 1)

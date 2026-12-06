@@ -19,6 +19,7 @@ export interface Snapshot {
   input: WireInput
   /** Heartbeat from a hidden tab: the vehicle is parked, not lost. */
   paused?: boolean
+  hoverSub?: boolean
 }
 
 /** The least automatic interpolation delay, seconds (VehicleNet.js 79). */
@@ -46,13 +47,14 @@ export interface Sample {
   overrun: number
   /** The newest state says the player's tab is hidden. */
   paused: boolean
+  hoverSub: boolean
 }
 
 export function emptySample(): Sample {
   return {
     p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
     input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false },
-    mode: 'empty', overrun: 0, paused: false,
+    mode: 'empty', overrun: 0, paused: false, hoverSub: false,
   }
 }
 
@@ -167,7 +169,9 @@ export class SnapshotBuffer {
         lerp3(out.v, lhs.v, rhs.v, a)
         lerp3(out.w, lhs.w, rhs.w, a)
         slerp(out.q, lhs.q, rhs.q, a)
-        Object.assign(out.input, lhs.input)
+        const controls = t >= rhs.t ? rhs : lhs
+        Object.assign(out.input, controls.input)
+        out.hoverSub = Boolean(controls.hoverSub)
       }
       out.mode = 'interpolate'
       out.overrun = 0
@@ -202,6 +206,7 @@ function copy(out: Sample, s: Snapshot): void {
   }
   for (let k = 0; k < 4; k++) out.q[k] = s.q[k]
   Object.assign(out.input, s.input)
+  out.hoverSub = Boolean(s.hoverSub)
 }
 
 function lerp3(out: number[], a: readonly number[], b: readonly number[], t: number): void {
