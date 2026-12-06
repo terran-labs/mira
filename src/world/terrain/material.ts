@@ -599,7 +599,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const roadAttr = attribute<'float'>('road', 'float')
   const roadDistVtx = clipmap?.road ?? roadAttr
   const edge = ROAD_WIDTH / 2
-  const roadFade = smoothstep(500, 280, camDist)
+  const roadFade = smoothstep(500, 280, camDist).toVar()
   const track = uniform(0)
   const wear = uniform(1)
 
@@ -685,7 +685,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const padCollar = padSignals.z
   const padSeam = padSignals.w
   // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
-  const rutPadFade = select(padDist.lessThan(50), smoothstep(11.0, 17.5, padDist), float(1))
+  const rutPadFade = select(padDist.lessThan(50), smoothstep(11.0, 17.5, padDist), float(1)).toVar()
 
   // Skip all road mask smoothsteps, rut noise, and guide channels on ~88% of off-road terrain pixels (roadDist >= 8 m),
   // and uniform-branch made-road (track == 0) vs natural-track (track == 1) paths.
@@ -780,15 +780,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return w
   })().toVar()
-  const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1))
+  const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1)).toVar()
   // Gravel fills the gaps as the fitted stones give way to the pass. Both
   // patterns meet at the same aggregate colour and roughness at equal weight.
-  const patternStrength = select(lookOverride.equal(1), smoothstep(0, 0.48, weight.sub(0.5).abs()), float(1))
+  const patternStrength = select(lookOverride.equal(1), smoothstep(0, 0.48, weight.sub(0.5).abs()), float(1)).toVar()
   const uLookOn = uniform(0)
   const uLegacyDetail = uniform(1)
-  const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1))
+  const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1)).toVar()
   /** The composite road's share: all of it with no look, only the pad apron under one. */
-  const legacyPaved = mix(paved, padMask, uLookOn)
+  const legacyPaved = mix(paved, padMask, uLookOn).toVar()
   const LOOK_REACH = edge + 4
   const FLAG = 1.45 // m, causeway flagstone spacing
   const COBBLE = 0.32 // m, the pass's loose stone spacing
@@ -853,8 +853,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const along = roadAlong.toVar()
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
-    const keep = roadFade.mul(float(1).sub(padMask)).toVar()
     If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      const keep = roadFade.mul(float(1).sub(padMask))
       If(uLook.lessThan(1.5), () => {
         // 1 Causeway: irregular fitted flagstones, nearest and second-nearest of 9 jittered points.
         const flag = cells(q, FLAG).toVar()
@@ -941,8 +941,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
     const foot = worldFootprint.toVar()
-    const keep = roadFade.mul(float(1).sub(padMask)).toVar()
     If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      const keep = roadFade.mul(float(1).sub(padMask)).toVar()
       // Stone holds damp in patches a few tens of metres across: that is what catches the sun.
       const damp = smoothstep(-0.1, 0.5, bg.add(m.mul(0.35)))
       If(uLook.lessThan(1.5), () => {
@@ -988,14 +988,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const lookColour = (c: any, pat: any, aux: any, lk: any, d: any, m: any, f: any, meadowAmt: any, zoneAmt: any, rib: any, foot: any, nearTex: any) => {
     const outCol = vec3(c).toVar()
-    const grainTone = smoothstep(-0.5, 0.5, f.mul(0.8).add(m.mul(0.45)))
+    const grainTone = smoothstep(-0.5, 0.5, f.mul(0.8).add(m.mul(0.45))).toVar()
     // Grain a hand across, only where a pixel can show it.
     const grit = float(0).toVar()
     const gritSeen = seen(foot, 0.3).toVar()
     If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(p.mul(5.5)).mul(gritSeen)) })
-    const moss = mix(color(0x34401f), color(0x4c552b), smoothstep(-0.3, 0.4, m))
     If(lk.lessThan(1.5), () => {
-      const within = pat.x.mul(7.31).fract()
+      const moss = mix(color(0x34401f), color(0x4c552b), smoothstep(-0.3, 0.4, m)).toVar()
+      const within = pat.x.mul(7.31).fract().toVar()
       const warm = pat.x.mul(13.7).fract()
       // Mostly granite in a narrow run of warm greys; about one stone in four a darker slate.
       const granite = mix(mix(color(0x57534c), color(0x7b766c), within), color(0x74695a), warm.mul(0.35))
@@ -1058,7 +1058,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const buildColour = () => {
     let col = base.col
     const before = col
-    const meadow = float(1).sub(zone).mul(float(1).sub(cliff))
+    const meadow = float(1).sub(zone).mul(float(1).sub(cliff)).toVar()
     col = Fn(() => {
       const baseC = vec3(before).toVar()
       const c = vec3(baseC).toVar()
@@ -1079,7 +1079,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return c
     })()
     if (coverShade) col = coverShade(p, col)
-    col = mix(col, col.mul(vec3(0.76, 0.89, 1.16)), snowShadowAmt.mul(0.85))
+    // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
+    col = col.mul(mix(vec3(1, 1, 1), vec3(0.76, 0.89, 1.16), snowShadowAmt.mul(0.85)))
 
     // Guard road & pad composite shading behind paved/padShoulder > 0.001 so ~92% of off-road
     // terrain pixels skip all 15 mix/smoothstep road evaluations every frame.
@@ -1240,7 +1241,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
         const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevelNode().mul(0.14)))
-        z.assign(mix(baseZoned, roadRough, pAmt))
+        z.assign(mix(z, roadRough, pAmt))
       })
       return z
     })()
@@ -1334,7 +1335,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
-    const n = clipmap?.viewNormal ?? normalView
+    const n = (clipmap?.viewNormal ?? normalView).toVar()
     const out = vec3(n).toVar()
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
