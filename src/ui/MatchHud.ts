@@ -23,10 +23,20 @@ export function matchAnnouncement(previous: MatchState | null, next: MatchState)
   if (!next.contested && next.holderName && (next.holderName !== previous?.holderName || previous?.contested)) return next.holderIsYou ? 'You hold the hill!' : `${next.holderName} holds the hill!`
   return null
 }
+const compareScoreDesc = (a: MatchScore, b: MatchScore) => b.score - a.score
 export function raceScores(scores: readonly MatchScore[]): MatchScore[] {
-  const sorted = scores.filter(row => Number.isFinite(row.score)).map(row => ({ ...row, score: Math.max(0, row.score) })).sort((a, b) => b.score - a.score)
-  const top = sorted.slice(0, 3), self = sorted.find(row => row.you)
-  if (self && !top.includes(self)) top.push(self)
+  const sorted: MatchScore[] = []
+  for (let i = 0; i < scores.length; i++) {
+    const row = scores[i]
+    if (Number.isFinite(row.score)) sorted.push({ name: row.name, score: Math.max(0, row.score), you: row.you })
+  }
+  sorted.sort(compareScoreDesc)
+  const top = sorted.slice(0, 3)
+  let self: MatchScore | undefined
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].you) { self = sorted[i]; break }
+  }
+  if (self && top.indexOf(self) < 0) top.push(self)
   return top
 }
 export class MatchHud {

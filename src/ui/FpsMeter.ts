@@ -40,6 +40,9 @@ export const traces = [
 ]
 const SAMPLES = 240
 const WIDTH = 150, HEIGHT = 40, SCALE_MS = 50
+const STEP_X = WIDTH / (SAMPLES - 1)
+const GUIDE_Y_60 = HEIGHT - Math.min(1, (1000 / 60) / SCALE_MS) * HEIGHT + .5
+const GUIDE_Y_30 = HEIGHT - Math.min(1, (1000 / 30) / SCALE_MS) * HEIGHT + .5
 
 /**
  * The interval the meter records for one animation frame: `dt` itself, or while a frame-rate cap
@@ -164,32 +167,35 @@ export class FpsMeter {
     const sx = this.canvas.width / WIDTH, sy = this.canvas.height / HEIGHT
     g.setTransform(sx, 0, 0, sy, 0, 0)
     g.clearRect(0, 0, WIDTH, HEIGHT)
-    const y = (ms: number) => HEIGHT - Math.min(1, ms / SCALE_MS) * HEIGHT
     g.strokeStyle = 'rgb(255 255 255 / .25)'; g.lineWidth = 1
-    for (const ms of [1000 / 60, 1000 / 30]) { g.beginPath(); g.moveTo(0, y(ms) + .5); g.lineTo(WIDTH, y(ms) + .5); g.stroke() }
-    for (const [index, trace] of traces.entries()) {
+    g.beginPath(); g.moveTo(0, GUIDE_Y_60); g.lineTo(WIDTH, GUIDE_Y_60); g.moveTo(0, GUIDE_Y_30); g.lineTo(WIDTH, GUIDE_Y_30); g.stroke()
+    const mask = meterSeries.value
+    const count = this.count, head = this.head
+    for (let index = 0; index < traces.length; index++) {
+      const trace = traces[index]
       const chip = this.chips[index]
-      const selected = !!(meterSeries.value & (1 << index))
+      const selected = !!(mask & (1 << index))
       if (chip.hidden === selected) chip.hidden = !selected
       if (!selected) continue
       const values = this.series[index]
       let scale = SCALE_MS
       if (trace.unit !== 'ms') {
         scale = 1
-        for (let i = 0; i < this.count; i++) {
+        for (let i = 0; i < count; i++) {
           const v = values[i]
           if (v > scale) scale = v
         }
       }
+      const invScale = 1 / scale
       const caption = trace.unit === 'ms' ? trace.label : `${trace.label} ≤${formatInt(scale)}`
       if (chip.textContent !== caption) chip.textContent = caption
       g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
       let connected = false
-      for (let i = 0; i < this.count; i++) {
-        const value = values[(this.head - this.count + i + SAMPLES) % SAMPLES]
+      for (let i = 0; i < count; i++) {
+        const value = values[(head - count + i + SAMPLES) % SAMPLES]
         if (!Number.isFinite(value)) { connected = false; continue }
-        const x = WIDTH - (this.count - 1 - i) * WIDTH / (SAMPLES - 1)
-        const height = HEIGHT - 1 - Math.min(1, value / scale) * (HEIGHT - 2)
+        const x = WIDTH - (count - 1 - i) * STEP_X
+        const height = HEIGHT - 1 - Math.min(1, value * invScale) * (HEIGHT - 2)
         if (connected) g.lineTo(x, height); else g.moveTo(x, height)
         connected = true
       }

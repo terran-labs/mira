@@ -215,8 +215,9 @@ export function cameraHeading(q: { x: number; y: number; z: number; w: number },
   const hx = fx * level - ux * fy, hz = fz * level - uz * fy
   return hx * hx + hz * hz > .0025 && Number.isFinite(hx + hz) ? Math.atan2(-hx, -hz) : last
 }
+const TWO_PI = Math.PI * 2, INV_TWO_PI = 1 / TWO_PI
 /** An angle in (-π, π]. */
-const wrapAngle = (a: number): number => a - Math.PI * 2 * Math.round(a / (Math.PI * 2))
+const wrapAngle = (a: number): number => a - TWO_PI * Math.round(a * INV_TWO_PI)
 /**
  * The map's next turn toward the camera's heading. A change of a degree or more is taken at
  * once, so the map never trails the camera; below that the step eases in proportion, which
@@ -904,21 +905,22 @@ export class Minimap {
     const base = RIM_UNITS + 1.5 * this.px, len = Math.min(15.5 * m, UNITS / 2 - base - 3)
     const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .8
     ctx.globalAlpha = alpha * .3; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-    const px = (along: number, side: number) => dx * (base + len * along) - dy * side
-    const py = (along: number, side: number) => dy * (base + len * along) + dx * side
+    const s15 = 1.5 * m, s43 = 4.3 * m
+    const r0 = base, r56 = base + len * .56, r48 = base + len * .48, r100 = base + len
     ctx.globalAlpha = alpha; ctx.fillStyle = s.color
     ctx.beginPath()
-    ctx.moveTo(px(0, -1.5 * m), py(0, -1.5 * m))
-    ctx.lineTo(px(.56, -1.5 * m), py(.56, -1.5 * m))
-    ctx.lineTo(px(.48, -4.3 * m), py(.48, -4.3 * m))
-    ctx.lineTo(px(1, 0), py(1, 0))
-    ctx.lineTo(px(.48, 4.3 * m), py(.48, 4.3 * m))
-    ctx.lineTo(px(.56, 1.5 * m), py(.56, 1.5 * m))
-    ctx.lineTo(px(0, 1.5 * m), py(0, 1.5 * m))
+    ctx.moveTo(dx * r0 + dy * s15, dy * r0 - dx * s15)
+    ctx.lineTo(dx * r56 + dy * s15, dy * r56 - dx * s15)
+    ctx.lineTo(dx * r48 + dy * s43, dy * r48 - dx * s43)
+    ctx.lineTo(dx * r100, dy * r100)
+    ctx.lineTo(dx * r48 - dy * s43, dy * r48 + dx * s43)
+    ctx.lineTo(dx * r56 - dy * s15, dy * r56 + dx * s15)
+    ctx.lineTo(dx * r0 - dy * s15, dy * r0 + dx * s15)
     ctx.closePath(); ctx.fill()
     ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
     ctx.globalAlpha = alpha * .7; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3 * this.px
-    ctx.beginPath(); ctx.moveTo(px(.1, 0), py(.1, 0)); ctx.lineTo(px(.78, 0), py(.78, 0)); ctx.stroke()
+    const r10 = base + len * .1, r78 = base + len * .78
+    ctx.beginPath(); ctx.moveTo(dx * r10, dy * r10); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
     ctx.globalAlpha = 1
   }
   private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number, now: number): void {
