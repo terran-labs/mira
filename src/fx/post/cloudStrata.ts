@@ -141,7 +141,8 @@ export function cloudVolumeStrata(
     id: -1 as number | undefined, strata: strataFor(2, 1), thickness: 0, invThickness: 1, base: 0, altitude: { mid: 0, cirrus: 0 },
     dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
     zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1,
-    cover: 0, threshold: 0.85, frequency: 1, wave3: 0, wave4: 0, lightStep: 0,
+    planetCover: 0, cover: 0, density: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
+    night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0,
   }
   const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
   const shares = { sun: 0, moon: 0 }
@@ -156,10 +157,19 @@ export function cloudVolumeStrata(
     s.thickness = deckThickness(postCloudDepth.value, s.strata, postCloudBillow.value)
     s.invThickness = 1 / Math.max(1e-6, s.thickness)
     strataAltitudes(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, s.altitude)
+    s.invTileSize = 1 / Math.max(1, clouds.worldSize)
     s.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+    s.planetCover = clouds.coverage
     s.cover = Math.min(1, clouds.coverage * s.strata.cumulus)
+    s.density = clouds.density * clouds.atmosphere * postClouds.value
     s.threshold = 0.85 - s.cover * 0.65
-    s.frequency = s.cells / Math.max(1, clouds.worldSize)
+    s.frequency = s.cells * s.invTileSize
+    s.speed = clouds.speed
+    const cf = curveFactor()
+    s.invR = cf
+    s.radius = 1 / Math.max(cf, 1e-6)
+    s.night = nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value
+    s.drift.set(clouds.offset.x * 1000, clouds.offset.y * 1000)
     const wave = (Math.PI * 2) / s.cells
     s.wave3 = wave * 3
     s.wave4 = wave * 4
@@ -200,9 +210,9 @@ export function cloudVolumeStrata(
   const frameNumber = (read: (state: typeof s) => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => read(refresh(frame)))
   const frameVec = (read: (state: typeof s) => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { self.value.copy(read(refresh(frame))) })
 
-  const planetCover = live(() => source.clouds.coverage)
+  const planetCover = frameNumber(f => f.planetCover)
   const cover = frameNumber(f => f.cover)
-  const density = live(() => source.clouds.density * source.clouds.atmosphere * postClouds.value)
+  const density = frameNumber(f => f.density)
   const base = frameNumber(f => f.base)
   const thickness = frameNumber(f => f.thickness)
   const invThickness = frameNumber(f => f.invThickness)
@@ -228,7 +238,7 @@ export function cloudVolumeStrata(
 
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
-  const invTileSize = live(() => 1 / Math.max(1, source.clouds.worldSize))
+  const invTileSize = frameNumber(f => f.invTileSize)
   const cells = frameNumber(f => f.cells)
   const invCells = frameNumber(f => 1 / f.cells)
   // Whole cells across the tile for each shell pattern, so every one of them wraps with it.
@@ -245,13 +255,13 @@ export function cloudVolumeStrata(
   const lensLong = count(0.45, 3), invLensLong = invCount(0.45, 3)
   const lensAcross = count(1.2, 5), invLensAcross = invCount(1.2, 5)
   const frequency = frameNumber(f => f.frequency)
-  const speed = live(() => source.clouds.speed)
-  const invR = live(curveFactor)
-  const drift = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
-    self.value.set(source.clouds.offset.x * 1000, source.clouds.offset.y * 1000)
+  const speed = frameNumber(f => f.speed)
+  const invR = frameNumber(f => f.invR)
+  const drift = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector2 }) => {
+    self.value.copy(refresh(frame).drift)
   })
-  const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
-  const radius = live(() => 1 / Math.max(curveFactor(), 1e-6))
+  const night = frameNumber(f => f.night)
+  const radius = frameNumber(f => f.radius)
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
   // Lattice corner hash on cell numbers already wrapped to the tile; factor per-axis fract() and XY sums across 8 corners.
@@ -326,42 +336,47 @@ export function cloudVolumeStrata(
     const h: N = altitude.sub(base).mul(invThickness).toVar()
     const result = float(0).toVar()
     If(h.greaterThan(0).and(h.lessThan(1)), () => {
-      // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
-      const horizontal = point.xz.toVar()
-      If(invR.greaterThan(0), () => {
-        const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
-        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
-      })
-      // Value noise lies on a square grid, and heaped cloud drawn straight from it lines up in
-      // rows and blocks. Each axis is pushed by a wave along the other, a whole number of waves
-      // to the tile so the field still wraps: the grid's straight lines become meanders.
-      const gx = horizontal.x.mul(frequency).add(drift.x).toVar(), gz = horizontal.y.mul(frequency).add(drift.y).toVar()
-      // Gentle: a stronger push shears heaped cloud into streaks.
-      const p: N = vec3(gx.add(sin(gz.mul(wave3)).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave4)).mul(0.14))).toVar()
       // Higher needs more: domes. An anvil lets the top spread again.
+      // Check against the strict mathematical upper bound (0.75 coarse, 1.0 + FOLD_LIFT full) before
+      // running spherical acos, inverseSqrt, meander sines, and 8-corner 3D lattice hashes.
       const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(smoothstep(0.55, 0.9, h).mul(anvil)).sub(blur.mul(0.5)).toVar()
-      const oct1: N = noise(p, square, invSquare).mul(0.5).toVar()
-      If(coarse.greaterThan(0.5), () => {
-        // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
-        // defer vertical envelope smoothsteps until the coarse field clears the threshold.
-        const approx = oct1.add(0.25).toVar()
-        If(approx.greaterThan(need), () => {
-          const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
-          result.assign(smoothstep(need, need.add(0.1), approx).mul(envelope))
+      const maxField = select(coarse.greaterThan(0.5), float(0.75), float(1.0 + FOLD_LIFT))
+      If(need.lessThan(maxField), () => {
+        // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer and clearable.
+        const horizontal = point.xz.toVar()
+        If(invR.greaterThan(0), () => {
+          const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
+          horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
         })
-      }).Else(() => {
-        // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
-        If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
-          const ev = evolve.toVar()
-          // Folded about its middle, an octave is round bulges with creases between: heaped cloud.
-          const oct12 = oct1.add(billowed(noise(p.mul(2).add(vec3(11.1, ev, 4.7)), square.mul(2), invSquare.mul(0.5))).mul(0.3)).toVar()
-          // Exact early-out: octave 3 and the lift contribute at most 0.3.
-          If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
-            const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square.mul(4), invSquare.mul(0.25))).mul(0.2)).toVar()
-            If(field.greaterThan(need), () => {
-              const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
-              // Edges soften with height into wisps; tops are denser than bases.
-              result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+        // Value noise lies on a square grid, and heaped cloud drawn straight from it lines up in
+        // rows and blocks. Each axis is pushed by a wave along the other, a whole number of waves
+        // to the tile so the field still wraps: the grid's straight lines become meanders.
+        const gx = horizontal.x.mul(frequency).add(drift.x).toVar(), gz = horizontal.y.mul(frequency).add(drift.y).toVar()
+        // Gentle: a stronger push shears heaped cloud into streaks.
+        const p: N = vec3(gx.add(sin(gz.mul(wave3)).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave4)).mul(0.14))).toVar()
+        const oct1: N = noise(p, square, invSquare).mul(0.5).toVar()
+        If(coarse.greaterThan(0.5), () => {
+          // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
+          // defer vertical envelope smoothsteps until the coarse field clears the threshold.
+          const approx = oct1.add(0.25).toVar()
+          If(approx.greaterThan(need), () => {
+            const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
+            result.assign(smoothstep(need, need.add(0.1), approx).mul(envelope))
+          })
+        }).Else(() => {
+          // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
+          If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
+            const ev = evolve.toVar()
+            // Folded about its middle, an octave is round bulges with creases between: heaped cloud.
+            const oct12 = oct1.add(billowed(noise(p.mul(2).add(vec3(11.1, ev, 4.7)), square.mul(2), invSquare.mul(0.5))).mul(0.3)).toVar()
+            // Exact early-out: octave 3 and the lift contribute at most 0.3.
+            If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
+              const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square.mul(4), invSquare.mul(0.25))).mul(0.2)).toVar()
+              If(field.greaterThan(need), () => {
+                const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
+                // Edges soften with height into wisps; tops are denser than bases.
+                result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+              })
             })
           })
         })

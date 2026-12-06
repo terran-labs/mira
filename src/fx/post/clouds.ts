@@ -96,22 +96,48 @@ export function cloudVolume(
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
   // The strata preview (post.cloudLook, issue 327) is its own graph; below is the layer as shipped.
   if (options.look) return cloudVolumeStrata(depth, camera, source, { scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
-  const live = (read: () => number) => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
-  const cover = live(() => source.clouds.coverage)
-  const density = live(() => source.clouds.density * source.clouds.atmosphere * postClouds.value)
-  // Existing elevation is dimensionless: 0..1 maps to half..one-and-a-half base height.
-  const base = live(() => postCloudBase.value * (0.5 + source.clouds.elevation))
-  const thickness = live(() => postCloudDepth.value)
-  const invThickness = live(() => 1 / Math.max(1e-6, postCloudDepth.value))
-  const threshold = live(() => 0.85 - source.clouds.coverage * 0.65)
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
   const INV_CLOUD_CELL = 1 / 0.024
-  const cells = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)))
-  const invCells = live(() => 1 / Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)))
-  const frequency = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)) / Math.max(1, source.clouds.worldSize))
-  const speed = live(() => source.clouds.speed)
-  const invR = live(curveFactor)
+  const state = {
+    id: -1 as number | undefined, cover: 0, density: 0, base: 0, thickness: 1, invThickness: 1,
+    threshold: 0.85, cells: 1, invCells: 1, frequency: 1, speed: 0, invR: 0, radius: 1e6, night: 0,
+  }
+  const refresh = (frame?: { renderId?: number }): typeof state => {
+    const id = frame?.renderId
+    if (id !== undefined && id === state.id) return state
+    state.id = id
+    const c = source.clouds
+    state.cover = c.coverage
+    state.density = c.density * c.atmosphere * postClouds.value
+    state.base = postCloudBase.value * (0.5 + c.elevation)
+    state.thickness = postCloudDepth.value
+    state.invThickness = 1 / Math.max(1e-6, state.thickness)
+    state.threshold = 0.85 - c.coverage * 0.65
+    const nCells = Math.max(1, Math.round(c.worldSize * c.scale * INV_CLOUD_CELL))
+    state.cells = nCells
+    state.invCells = 1 / nCells
+    state.frequency = nCells / Math.max(1, c.worldSize)
+    state.speed = c.speed
+    const cf = curveFactor()
+    state.invR = cf
+    state.radius = 1 / Math.max(cf, 1e-6)
+    state.night = nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value
+    return state
+  }
+  const live = (read: (s: typeof state) => number) => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => read(refresh(frame)))
+  const cover = live(s => s.cover)
+  const density = live(s => s.density)
+  // Existing elevation is dimensionless: 0..1 maps to half..one-and-a-half base height.
+  const base = live(s => s.base)
+  const thickness = live(s => s.thickness)
+  const invThickness = live(s => s.invThickness)
+  const threshold = live(s => s.threshold)
+  const cells = live(s => s.cells)
+  const invCells = live(s => s.invCells)
+  const frequency = live(s => s.frequency)
+  const speed = live(s => s.speed)
+  const invR = live(s => s.invR)
   const drift = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     self.value.set(source.clouds.offset.x * 1000, source.clouds.offset.y * 1000)
   })
@@ -124,8 +150,8 @@ export function cloudVolume(
   const ambient = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
-  const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
-  const radius = live(() => 1 / Math.max(curveFactor(), 1e-6))
+  const night = live(s => s.night)
+  const radius = live(s => s.radius)
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
   // Pre-wrapped lattice corner hash: factor per-axis fract() and XY sums across all 8 corners.
@@ -183,7 +209,7 @@ export function cloudVolume(
     })
     const h = altitude.sub(base).mul(invThickness).toVar()
     const result = float(0).toVar()
-    If(h.greaterThan(0).and(h.lessThan(1)), () => {
+    If(h.greaterThan(0).and(h.lessThan(1)).and(threshold.lessThan(select(coarse.greaterThan(0.5), float(0.75), float(1.0)))), () => {
       // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
