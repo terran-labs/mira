@@ -132,9 +132,12 @@ export const DEEP_SHARE = 0.4, DEEP_REACH = 0.25
  */
 export function beerPowder(tau: number, local: number, powder: number): number {
   const t = Math.max(0, tau)
-  const beer = Math.max(Math.exp(-t), DEEP_SHARE * Math.exp(-t * DEEP_REACH))
-  const sugar = 1 - Math.exp(-2 * (t + Math.max(0, local)))
-  return beer * (1 + (sugar * 1.7 - 1) * Math.max(0, Math.min(1, powder)))
+  const beer = t > 0 ? Math.max(Math.exp(-t), DEEP_SHARE * Math.exp(-t * DEEP_REACH)) : 1
+  const p = Math.max(0, Math.min(1, powder))
+  if (p <= 0) return beer
+  const depth = t + Math.max(0, local)
+  const sugar = depth > 0 ? 1 - Math.exp(-2 * depth) : 0
+  return beer * (1 + (sugar * 1.7 - 1) * p)
 }
 
 /** The setting sun's colours on cloud, by the sine of its height as the cloud sees it. */
@@ -158,7 +161,7 @@ const _twilightInterp: RGB = [1, 1, 1]
 
 export function twilightGrade(sunSine: number, strength: number, planet: RGB | null, out: RGB = [1, 1, 1]): RGB {
   const ramp = TWILIGHT_RAMP
-  if (sunSine >= ramp[ramp.length - 1][0]) {
+  if (sunSine >= ramp[ramp.length - 1][0] || strength <= 0) {
     out[0] = 1; out[1] = 1; out[2] = 1
     return out
   }
@@ -222,13 +225,17 @@ export const LOW_SUN_LEVEL = 0.3
  */
 export function layerSunlight(sun: Vec3, lift: number, p: SkyParams, strength: number, planet: RGB | null, out: RGB = [0, 0, 0]): RGB {
   const y = Math.max(-1, Math.min(1, sun[1] + lift))
+  const level = y >= 0 ? LOW_SUN_LEVEL + (1 - LOW_SUN_LEVEL) * smooth(0, 0.5, y) : LOW_SUN_LEVEL * smooth(SUN_GONE, 0, y)
+  if (!(level > 0)) {
+    out[0] = 0; out[1] = 0; out[2] = 0
+    return out
+  }
   const flat = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2]), keep = Math.sqrt(Math.max(0, 1 - y * y))
   _lifted[0] = flat > 1e-6 ? sun[0] / flat * keep : keep
   _lifted[1] = y
   _lifted[2] = flat > 1e-6 ? sun[2] / flat * keep : 0
   sunlightColor(_lifted, p, out)
   twilightGrade(y, strength, planet, _grade)
-  const level = y >= 0 ? LOW_SUN_LEVEL + (1 - LOW_SUN_LEVEL) * smooth(0, 0.5, y) : LOW_SUN_LEVEL * smooth(SUN_GONE, 0, y)
   // Brightest channel 1: the model's colour, without its fade. The ramp carries most of the
   // colour; the model's own reddening is taken in part, or a low sun would be reddened twice.
   const peak = Math.max(out[0], out[1], out[2])
