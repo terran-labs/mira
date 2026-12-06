@@ -120,6 +120,7 @@ export class ScorchMarks {
     this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
     this.mesh.onBeforeRender = () => {
       if (this.used === 0 || this.clock.value > this.maxExpiry) {
+        this.used = 0; this.next = 0
         this.mesh.count = 0; this.beyond.count = 0
         this.mesh.visible = false
       }
@@ -131,6 +132,10 @@ export class ScorchMarks {
   emit(at: T.Vector3, normal: T.Vector3, size: number, life: number, glow: T.Color, darkness: number, seed: number): void {
     if (this.limit <= 0 || !(life > 0)) return
     const cap = Math.min(this.limit, SCORCH_CAPACITY)
+    // Reclaim expired pool slots so a new burst draws only active instances instead of a stale full pool.
+    if (this.used > 0 && this.clock.value > this.maxExpiry) {
+      this.used = 0; this.next = 0
+    }
     const i = this.next % cap; this.next = i + 1
     if (i + 1 > this.used) this.used = i + 1
     const expiry = this.clock.value + life
