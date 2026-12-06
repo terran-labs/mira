@@ -130,7 +130,7 @@ export class Monument implements System {
     const surf = attribute('surf', 'vec3')
     // Negative course values identify secondary structures in the same vertex layout.
     // Hoist per-vertex surf decoding (arch, course, polish, glow) into one vec4 varying.
-    const archV = surf.z.lessThan(0).toFloat()
+    const archV = surf.z.lessThan(0).toFloat().toVar()
     const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
     const polishV = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), archV)
     const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
@@ -156,7 +156,7 @@ export class Monument implements System {
       If(m.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(m)) })
       return out
     })().toVar()
-    const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
+    const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch)).toVar()
     const jointAndBand = Fn(() => {
       const out = vec2(0, 0).toVar()
       const c = course.toVar()
@@ -170,7 +170,7 @@ export class Monument implements System {
     const joint = jointAndBand.x
     const band = jointAndBand.y
     const solid = this.solidMaterial
-    const detail = mix(float(1), this.archTuning.x, arch)
+    const detail = mix(float(1), this.archTuning.x, arch).toVar()
     const depositGain = this.finish.w.mul(arch).mul(matt).mul(0.27)
     const deposit = Fn(() => {
       const out = float(0).toVar()
@@ -197,11 +197,11 @@ export class Monument implements System {
     const sanctuaryOptics = this.sanctuaryOptics
     const h = attribute('moteHeight', 'float')
     const ends = attribute('boltEnds', 'vec4')
-    const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy
+    const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy.toVar()
     const radiusAttr = attribute('moteRadius', 'float')
-    const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x))
-    const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1))
-    const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15))
+    const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x)).toVar()
+    const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
+    const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
     const rise = float(0.8).add(age.mul(14.5))
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -214,8 +214,8 @@ export class Monument implements System {
       const evalAmbientMote = () => {
         If(this.ringMode.greaterThan(0.5), () => {
           const way = mSeed.x.sub(0.5).sign()
-          const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
-          const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
+          const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5)).toVar()
+          const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1)).toVar()
           out.assign(
             this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
               .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
@@ -236,11 +236,11 @@ export class Monument implements System {
         evalAmbientMote()
       }
       return out
-    })()
+    })().toVar()
     fxMat.positionNode = motePos
     // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect is off.
-    const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0))
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(effectOn)
+    const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(effectOn).toVar()
     fxMat.scaleNode = vec2(sz, sz)
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
@@ -256,12 +256,12 @@ export class Monument implements System {
         return angle
       })()
     }
-    const moteUv = uv().sub(0.5)
+    const moteUv = uv().sub(0.5).toVar()
     const disc = Fn(() => {
       const out = float(0).toVar()
       const rSq = moteUv.dot(moteUv).toVar()
       If(rSq.lessThan(0.25), () => {
-        const d = float(1).sub(smoothstep(0.05, 0.5, rSq.sqrt()))
+        const d = float(1).sub(smoothstep(0.05, 0.5, rSq.sqrt())).toVar()
         out.assign(d.mul(d))
       })
       return out
@@ -273,7 +273,7 @@ export class Monument implements System {
     fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
       const opacity = float(0).toVar()
       If(this.bolt.greaterThan(0), () => {
-        const cross = uv().x.sub(0.5).abs().mul(2)
+        const cross = uv().x.sub(0.5).abs().mul(2).toVar()
         const core = float(1).sub(smoothstep(0.05, 0.32, cross))
         const halo = float(1).sub(smoothstep(0.05, 1, cross)).mul(0.35)
         opacity.assign(core.add(halo).mul(this.bolt))

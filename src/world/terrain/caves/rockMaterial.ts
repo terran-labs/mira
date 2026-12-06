@@ -38,29 +38,27 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   // The reef's stone at the size of a cave wall. Relief and bedding fade out toward the join,
   // where the rock becomes the hill and takes the ground's own colour.
   const stone = stoneLook(p, { scale: 0.45, relief: 1.25, silt: 0.15 })
-  const inside = float(1).sub(skin)
+  const inside = float(1).sub(skin).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   // Guard ground vs rock groundColour evaluations so cavern interiors (skin=0) and outer skirts (inside=0)
   // skip the unused terrain noise graph, and skip lava glow sin() on non-volcanic caves.
   material.colorNode = Fn(() => {
-    const ins = inside.toVar()
     const groundCol = vec3(0).toVar()
     const rockCol = vec3(0).toVar()
-    If(ins.lessThan(0.999), () => {
+    If(inside.lessThan(0.999), () => {
       groundCol.assign(look.groundColour(p, normalGeometry.y, volcanic))
     })
-    If(ins.greaterThan(0.001), () => {
-      rockCol.assign(look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, ins)))
+    If(inside.greaterThan(0.001), () => {
+      rockCol.assign(look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside)))
     })
-    const blended = ins.greaterThanEqual(0.999).select(rockCol, ins.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, ins)))
+    const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
     return blended.mul(light)
   })()
   material.roughnessNode = Fn(() => {
     const out = float(0.92).toVar()
-    const ins = inside.toVar()
-    If(ins.greaterThan(0.001), () => {
-      out.assign(mix(float(0.92), stone.roughness, ins))
+    If(inside.greaterThan(0.001), () => {
+      out.assign(mix(float(0.92), stone.roughness, inside))
     })
     return out
   })()
