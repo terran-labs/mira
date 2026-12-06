@@ -106,26 +106,26 @@ export interface StoneLook {
  */
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
-  const q: N = at.mul(scale)
-  const aDx: N = at.dFdx(), aDy: N = at.dFdy()
-  const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale)
+  const q: N = at.mul(scale).toVar()
+  const aDx: N = at.dFdx().toVar(), aDy: N = at.dFdy().toVar()
+  const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale).toVar()
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
   const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
 
   // The beds: the same sums as `bedCoord`, so they fall where the shapes have their ledges.
-  const bq: N = (opt.bedAt ?? at).mul(scale)
+  const bq: N = (opt.bedAt ?? at).mul(scale).toVar()
   const b0: N = bq.y.mul(BED.rise).add(sin(bq.x.mul(BED.kx).add(BED.px)).mul(BED.ax)).add(sin(bq.z.mul(BED.kz).add(BED.pz)).mul(BED.az))
-    .add(sin(bq.x.sub(bq.z).mul(BED.kd).add(bq.y.mul(BED.ky))).mul(BED.ad))
-  const b: N = b0.add(sin(b0.mul(BED.ku).add(BED.pu)).mul(BED.uneven))
-  const bed: N = b.floor(), through: N = b.fract()
+    .add(sin(bq.x.sub(bq.z).mul(BED.kd).add(bq.y.mul(BED.ky))).mul(BED.ad)).toVar()
+  const b: N = b0.add(sin(b0.mul(BED.ku).add(BED.pu)).mul(BED.uneven)).toVar()
+  const bed: N = b.floor().toVar(), through: N = b.fract().toVar()
   /** 0 on a parting, 0.5 in the middle of a bed. */
-  const edge: N = min(through, float(1).sub(through))
+  const edge: N = min(through, float(1).sub(through)).toVar()
   // Beds thinner than a couple of pixels are one calm tone, not a moire.
-  const bedPixel: N = max(abs(b.dFdx()), abs(b.dFdy()))
-  const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding)
+  const bedPixel: N = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
+  const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding).toVar()
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
-  const broad: N = mx_noise_float(q.mul(0.21))
+  const broad: N = mx_noise_float(q.mul(0.21)).toVar()
   // Skip sub-pixel high-frequency 3D Simplex noise octaves hierarchically: since resolved(f) is
   // strictly decreasing in frequency (1.7 < 3.1 < 6.5 < 21), a pixel past the lump cutoff skips
   // all three finer smoothsteps and branches in one check.
@@ -164,12 +164,13 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       // that has healed leaves a soft change of tone and never a stair of pixels.
       // Skip neighbour hardOf/castOf (2x sin) on ~85% of bed interior pixels where into == 0.
       const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
-      const tone: N = hard.toVar()
-      const cast: N = castOf(bed).toVar()
+      const tone: N = float(hard).toVar()
+      const cast0: N = castOf(bed).toVar()
+      const cast: N = float(cast0).toVar()
       If(into.greaterThan(0.001), () => {
-        const beside: N = bed.add(through.sub(0.5).sign())
+        const beside: N = bed.add(through.sub(0.5).sign()).toVar()
         tone.assign(mix(hard, hardOf(beside), into))
-        cast.assign(mix(castOf(bed), castOf(beside), into))
+        cast.assign(mix(cast0, castOf(beside), into))
       })
       // A parting is as open as its own number says, and breaks off where the stone has healed.
       // Skip parting sin() + smoothstep on ~76% of bed interior pixels away from partings.
@@ -179,7 +180,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
         const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
         part.assign(partBand.mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bs))
       })
-      const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
+      const x: N = through.mul(2).sub(1).toVar(), x2: N = x.mul(x).toVar()
       const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
       out.assign(vec4(tone, cast, part, nose))
     })
@@ -201,10 +202,10 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge)).mul(w))
     })
     return out
-  })()
-  const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25)))
+  })().toVar()
+  const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25))).toVar()
   const silt: N = siltShare > 0
-    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare)
+    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
     : float(0)
 
   const shade: N = float(1).add(tone.sub(0.5).mul(0.42).mul(bedSeen)).add(laminae.mul(0.04)).add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
@@ -215,12 +216,13 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
   const hue: N = mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
     .mul(vec3(float(1).add(cast.mul(0.07).mul(bedSeen)), 1, float(1).sub(cast.mul(0.09).mul(bedSeen))))
-  const body: N = hue.mul(shade)
+  const body: N = hue.mul(shade).toVar()
   const pale = vec3(1.5, 1.46, 1.3)
   const paint = (base: N): N => {
-    const lum = base.dot(vec3(0.3, 0.55, 0.15))
+    const bCol = base.toVar()
+    const lum = bCol.dot(vec3(0.3, 0.55, 0.15))
     // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
-    return mix(base.mul(body), mix(base, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), silt)
+    return mix(bCol.mul(body), mix(bCol, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), silt)
   }
   const gain: N = mix(body, pale.mul(0.9), silt)
   const roughness: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
@@ -229,18 +231,18 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // finest grain.
   const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
     .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
-    .sub(pit.mul(0.022)).mul(relief / scale)
+    .sub(pit.mul(0.022)).mul(relief / scale).toVar()
   const normal = (weight: N = 1): N => Fn(() => {
-    const dH = vec2(height.dFdx(), height.dFdy()).mul(weight)
-    const sx = positionView.dFdx()
-    const sy = positionView.dFdy()
+    const dH = vec2(height.dFdx(), height.dFdy()).mul(weight).toVar()
+    const sx = positionView.dFdx().toVar()
+    const sy = positionView.dFdy().toVar()
     const n = normalView
-    const out = n.toVar()
+    const out = vec3(n).toVar()
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant pixels.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
-      const r1 = sy.cross(n)
+      const r1 = sy.cross(n).toVar()
       const r2 = n.cross(sx)
-      const det = sx.dot(r1)
+      const det = sx.dot(r1).toVar()
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
@@ -425,7 +427,7 @@ export class BenthicReef implements System {
       along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
     })
     const sight = positionWorld.sub(cameraPosition).normalize()
-    const facing = normalView.dot(positionViewDirection)
+    const facing = normalView.dot(positionViewDirection).toVar()
     this.mineralMaterial.emissiveNode = mineralGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
       along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,

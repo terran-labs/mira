@@ -1824,17 +1824,17 @@ export class SeabedLife implements System {
         const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs().toVar()
         const maxVert = height.mul(0.65).add(4.0).toVar()
         If(dy.lessThan(maxVert), () => {
-          const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
-          const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
-          const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const rawDx = foot.x.sub(vehiclePosU.x).toVar(), rawDz = foot.z.sub(vehiclePosU.z).toVar()
+          const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
+          const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
           const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
           If(hDistSq.lessThan(64.0), () => {
-            const invHDist = inverseSqrt(max(hDistSq, 0.0625))
+            const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
             const hDist = hDistSq.mul(invHDist)
             const inVert = smoothstep(maxVert, height.mul(0.32), dy)
             const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
             const radial = vec2(dx, dz).mul(invHDist)
-            const sweep = travel.mul(vec3(radial, 1)).xy
+            const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
             out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
           })
         })
@@ -1895,11 +1895,11 @@ export class SeabedLife implements System {
     const gOrig = attribute('grassOrigin', 'vec4')
     const gSpin = attribute('grassSpin', 'vec2')
     const gSurf = attribute('surf', 'vec2')
-    const cy = cos(gSpin.x), sy = sin(gSpin.x)
-    const lx = positionLocal.x.mul(gOrig.w), ly = positionLocal.y.mul(gOrig.w), lz = positionLocal.z.mul(gOrig.w)
+    const cy = cos(gSpin.x).toVar(), sy = sin(gSpin.x).toVar()
+    const lx = positionLocal.x.mul(gOrig.w).toVar(), ly = positionLocal.y.mul(gOrig.w).toVar(), lz = positionLocal.z.mul(gOrig.w).toVar()
     const rx = lx.mul(cy).sub(lz.mul(sy))
     const rz = lx.mul(sy).add(lz.mul(cy))
-    const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y)
+    const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y).toVar()
     // Skip sin/cos sway on blade root vertices where gSurf.x == 0.
     const grassSway = Fn(() => {
       const out = vec2(0).toVar()
@@ -1909,13 +1909,13 @@ export class SeabedLife implements System {
         out.assign(vec2(sin(swayAngle).mul(0.28), cos(swayAngle.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
       })
       return out
-    })()
+    })().toVar()
     const sway = grassSway.x
     const swayZ = grassSway.y
     // A vehicle close by lays the meadow over, away from itself, more toward the tips, and the
     // blades come down a little as they go so they keep their length. One lean a tuft.
-    const gHeight = gOrig.w.mul(1.1)
-    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, gSurf.x).mul(gSurf.x).mul(gHeight).mul(0.62)
+    const gHeight = gOrig.w.mul(1.1).toVar()
+    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, gSurf.x).mul(gSurf.x).mul(gHeight).mul(0.62).toVar()
     const gDrop = Fn(() => {
       const out = float(0).toVar()
       const sq = gLean.dot(gLean).toVar()
@@ -1933,7 +1933,7 @@ export class SeabedLife implements System {
     grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL))).toVarying('vGrassNormal'))
     const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
     const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vGrassBed')
-    const grassShare = bedShareNode(grassBed.w, GRASS_BAND)
+    const grassShare = bedShareNode(grassBed.w, GRASS_BAND).toVar()
     grassMat.colorNode = mix(grassOwn, grassBed.xyz, grassShare)
     grassMat.roughnessNode = mix(float(0.72), float(BED_ROUGHNESS), grassShare)
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
@@ -1968,7 +1968,7 @@ export class SeabedLife implements System {
       If(td.greaterThan(0.001).and(kelpGlowU.greaterThan(0.001)), () => {
         const nightW = tuftSwell.mul(nightVisNode).toVar()
         If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
-          const glint = sin(grassBio.x).mul(0.5).add(0.5)
+          const glint = sin(grassBio.x).mul(0.5).add(0.5).toVar()
           out.assign(
             grassGlowCol
               .mul(td)
@@ -2001,7 +2001,7 @@ export class SeabedLife implements System {
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
-      const cyF = cos(fSpin.x), syF = sin(fSpin.x)
+      const cyF = cos(fSpin.x).toVar(), syF = sin(fSpin.x).toVar()
       // How much of the way to the plain form this plant is: 1 at the detail distance and
       // beyond, 0 once the camera is the morph band nearer. Decided once a plant, from its
       // middle, exactly as `sortDetail` measures it, so a plant changes form when it is wholly
@@ -2015,41 +2015,41 @@ export class SeabedLife implements System {
           w.assign(smoothstep(kelpMorphU.x, kelpMorphU.y, middle.sub(cameraPosition).length()))
         })
         return w
-      })() : float(0)
+      })().toVar() : float(0)
       const local: N = morphs ? Fn(() => {
         const out = vec3(positionLocal).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
           out.addAssign(attribute('floraMorphPos', 'vec3').mul(toPlain))
         })
         return out
-      })() : positionLocal
-      const sx = local.x.mul(fSpin.z)
-      const syL = local.y.mul(fOrig.w)
-      const sz = local.z.mul(fSpin.z)
+      })().toVar() : positionLocal
+      const sx = local.x.mul(fSpin.z).toVar()
+      const syL = local.y.mul(fOrig.w).toVar()
+      const sz = local.z.mul(fSpin.z).toVar()
       const rxF = sx.mul(cyF).sub(sz.mul(syF))
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
-      const u = fSurf.x.clamp(0.0, 1.0)
-      const phase = time.mul(swaySpeed).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(waveTravel)).add(fSurf.y)
+      const u = fSurf.x.clamp(0.0, 1.0).toVar()
+      const phase = time.mul(swaySpeed).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(waveTravel)).add(fSurf.y).toVar()
       // Skip sin/cos sway on holdfast/root vertices where u == 0.
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
-        const uv = u.toVar()
+        const uv = float(u).toVar()
         If(uv.greaterThan(0.001), () => {
           const amp = fOrig.w.mul(swayAmp).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
           out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
         })
         return out
-      })()
+      })().toVar()
       const swayX = floraSway.x
       const swayZ = floraSway.y
 
       // A vehicle close by parts the plant away from itself. Linear up the plant, and further
       // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
-      const lean = leanAway(fOrig, fOrig.w, u).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
+      const lean = leanAway(fOrig, fOrig.w, u).mul(u).mul(fOrig.w.mul(0.16).add(1.4)).toVar()
 
-      const totX = swayX.add(lean.x)
-      const totZ = swayZ.add(lean.y)
+      const totX = swayX.add(lean.x).toVar()
+      const totZ = swayZ.add(lean.y).toVar()
       const dropY = min(fOrig.w.mul(0.16), totX.mul(totX).add(totZ.mul(totZ)).div(fOrig.w.mul(2.4).add(0.8)))
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
@@ -2060,7 +2060,7 @@ export class SeabedLife implements System {
           out.addAssign(attribute('floraMorphNor', 'vec3').mul(toPlain))
         })
         return out
-      })() : attribute('normal', 'vec3')
+      })().toVar() : attribute('normal', 'vec3')
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
@@ -2076,7 +2076,7 @@ export class SeabedLife implements System {
       })() : attribute('color', 'vec3')
       const floraOwn = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
       const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
-      const floraShare = bedShareNode(floraBed.w, FLORA_BAND)
+      const floraShare = bedShareNode(floraBed.w, FLORA_BAND).toVar()
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
       mat.roughnessNode = mix(float(roughness), float(BED_ROUGHNESS), floraShare)
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
@@ -2104,7 +2104,7 @@ export class SeabedLife implements System {
           const out = float(1).toVar()
           const s = share.toVar()
           If(s.notEqual(0), () => {
-            const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189))
+            const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189)).toVar()
             const plainKeeps = step(s, grain)
             const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
             out.assign(plainKeeps.mul(fullKeeps))
@@ -2149,56 +2149,56 @@ export class SeabedLife implements System {
     const fOrbit = attribute('fishOrbit', 'vec4') // radius, speed, phase, bobAmp
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale
     const fSurf = attribute('fishSurf', 'vec4') // see FISH_SURF
-    const school = fCenter.x.mul(0.37).add(fCenter.z.mul(0.21))
+    const school = fCenter.x.mul(0.37).add(fCenter.z.mul(0.21)).toVar()
     const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
     // Compute fish orbit position and its exact analytical tangent in one pass, saving 2 trig
     // calls and all duplicate phase arithmetic compared to finite-differencing swimAt(clock+0.08).
-    const a1 = clock.mul(0.23).add(fOrbit.z.mul(3.1))
-    const theta = fOrbit.z.add(clock.mul(fOrbit.y)).add(sin(a1).mul(0.3))
-    const dTheta = fOrbit.y.add(cos(a1).mul(0.069))
-    const a2 = theta.mul(2).add(school)
-    const a3 = clock.mul(0.31).add(fOrbit.z.mul(7))
-    const r = fOrbit.x.mul(float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08)))
-    const dr = fOrbit.x.mul(cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248)))
-    const a4 = theta.add(school.mul(1.7))
-    const a5 = clock.mul(0.9).add(fOrbit.z.mul(2.3))
+    const a1 = clock.mul(0.23).add(fOrbit.z.mul(3.1)).toVar()
+    const theta = fOrbit.z.add(clock.mul(fOrbit.y)).add(sin(a1).mul(0.3)).toVar()
+    const dTheta = fOrbit.y.add(cos(a1).mul(0.069)).toVar()
+    const a2 = theta.mul(2).add(school).toVar()
+    const a3 = clock.mul(0.31).add(fOrbit.z.mul(7)).toVar()
+    const r = fOrbit.x.mul(float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08))).toVar()
+    const dr = fOrbit.x.mul(cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248))).toVar()
+    const a4 = theta.add(school.mul(1.7)).toVar()
+    const a5 = clock.mul(0.9).add(fOrbit.z.mul(2.3)).toVar()
     const hereY = sin(a4).mul(0.6).add(sin(a5).mul(0.4)).mul(fOrbit.w)
     const dy = cos(a4).mul(dTheta.mul(0.6)).add(cos(a5).mul(0.36)).mul(fOrbit.w)
-    const cTh = cos(theta), sTh = sin(theta)
-    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75))
+    const cTh = cos(theta).toVar(), sTh = sin(theta).toVar()
+    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75)).toVar()
     const dX = cTh.mul(dr).sub(sTh.mul(r).mul(dTheta))
     const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(0.75)
-    const fwd: N = normalize(vec3(dX, dy, dZ))
-    const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()))
-    const up: N = cross(fwd, right)
+    const fwd: N = normalize(vec3(dX, dy, dZ)).toVar()
+    const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate())).toVar()
+    const up: N = cross(fwd, right).toVar()
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
     const fishShy = Fn(() => {
       const out = vec2(0).toVar()
       If(vehiclePosU.w.greaterThan(0.001), () => {
-        const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
+        const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y).toVar()
         const awayY2 = awayY.mul(awayY).toVar()
         // Reject vertically out-of-reach fish before both torus-wrap floor() chains.
         If(awayY2.lessThan(49.0), () => {
-          const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
-          const awayX = fromX.sub(floor(fromX.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
-          const awayZ = fromZ.sub(floor(fromZ.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x).toVar(), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z).toVar()
+          const awayX = fromX.sub(floor(fromX.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
+          const awayZ = fromZ.sub(floor(fromZ.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
           const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
           const distSq = levelSq.add(awayY2).toVar()
           If(distSq.lessThan(49.0), () => {
             const invLevel = inverseSqrt(max(levelSq, 0.09))
-            const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel)
+            const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel).toVar()
             out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
           })
         })
       })
       return out
-    })()
+    })().toVar()
     const separation = attribute('fishSeparation','vec2')
-    const swimX = fCenter.x.add(here.x).add(fishShy.x).add(separation.x)
-    const swimY = fCenter.y.add(here.y)
-    const swimZ = fCenter.z.add(here.z).add(fishShy.y).add(separation.y)
+    const swimX = fCenter.x.add(here.x).add(fishShy.x).add(separation.x).toVar()
+    const swimY = fCenter.y.add(here.y).toVar()
+    const swimZ = fCenter.z.add(here.z).add(fishShy.y).add(separation.y).toVar()
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
-    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5))
+    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5)).toVar()
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
     // Skip fin-flutter sin() on body vertices where fSurf.w == 0 (~75% of fish vertices).
     const flutter = Fn(() => {
@@ -2207,7 +2207,7 @@ export class SeabedLife implements System {
         out.assign(sin(beat.mul(1.3).sub(fSurf.y.mul(9))).mul(fSurf.w).mul(fSurf.z).mul(0.022))
       })
       return out
-    })()
+    })().toVar()
     const flx = positionLocal.x.add(wave).add(flutter).mul(fTint.w)
     const fly = positionLocal.y.add(flutter.mul(0.6)).mul(fTint.w)
     const flz = positionLocal.z.mul(fTint.w)
