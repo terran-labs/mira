@@ -380,7 +380,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
-  const camDist = p.sub(cameraPosition).length()
+  const camDist = p.sub(cameraPosition).length().toVar()
   // ~1.5 m micro-grain falls below a pixel past ~150 m; fade out and skip 3D Simplex noise past 220 m.
   const fineFade = smoothstep(220, 140, camDist)
   const fine = Fn(() => {
@@ -390,7 +390,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(mx_noise_float(p.mul(0.7)).mul(w))
     })
     return out
-  })()
+  })().toVar()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const slowNoise = (at: any) => vec4(
@@ -454,21 +454,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ground = (at: any, normalY: any, rockMask: any, rockOnly = false) => {
-    const slow = at === p ? terrainSlow : slowNoise(at)
+    const slow = at === p ? terrainSlow : slowNoise(at).toVar()
     const huge = slow.x
-    const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012))
-    const mid = mx_noise_float(at.mul(0.09))
-    const slope = float(1).sub(normalY)
+    const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012)).toVar()
+    const mid = mx_noise_float(at.mul(0.09)).toVar()
+    const slope = float(1).sub(normalY).toVar()
     // ~1.5 m grain; the terrain's own pixels already have it.
-    const grit = at === p ? fine : mx_noise_float(at.mul(0.7))
+    const grit = at === p ? fine : mx_noise_float(at.mul(0.7)).toVar()
     // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
     // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
     // wander needs some slope, so level ground never grows rock.
     const wander = rockOnly ? float(0) : huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(smoothstep(0.02, 0.12, slope))
-    const cliff = rockOnly ? float(1) : smoothstep(
+    const cliff = (rockOnly ? float(1) : smoothstep(
       float(0.16).sub(uBlend.mul(0.08)), float(0.38).add(uBlend.mul(0.08)),
       slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wander),
-    )
+    )).toVar()
     let col: GroundNode
     if (rockOnly) {
       const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
@@ -477,18 +477,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const soil = mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
       // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground).
       col = Fn(() => {
-        const out = vec3(soil).toVar()
+        const soilCol = soil.toVar()
+        const out = vec3(soilCol).toVar()
         const c = cliff.toVar()
         If(c.greaterThan(0.001), () => {
           const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
-          const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
-          const rockMix = mix(soil, rock, c)
+          const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35)).toVar()
+          const rockMix = mix(soilCol, rock, c).toVar()
           out.assign(rockMix)
           // Scree and talus only live in the cliff-foot transition band (0 < cliff < 1).
-          const screeAmt = c.mul(float(1).sub(c)).mul(4).mul(uScree).mul(0.7)
+          const screeAmt = c.mul(float(1).sub(c)).mul(4).mul(uScree).mul(0.7).toVar()
           If(screeAmt.greaterThan(0.001), () => {
             const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
-            const talus = mix(soil.mul(0.88), rock.mul(1.1), stones)
+            const talus = mix(soilCol.mul(0.88), rock.mul(1.1), stones)
             out.assign(mix(rockMix, talus, screeAmt))
           })
         })
@@ -499,19 +500,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Skip basalt rock blending on all non-volcanic worlds and off-volcano pixels (rockMask == 0).
     const preBasalt = col
     const basaltRes = Fn(() => {
-      const c = vec3(preBasalt).toVar()
+      const baseC = vec3(preBasalt).toVar()
+      const c = vec3(baseC).toVar()
       const amt = float(0).toVar()
       const rm = rockMask.toVar()
       If(rm.greaterThan(0.0001), () => {
         const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
         // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
         const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
-        const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
-        c.assign(mix(preBasalt, basalt, clamped))
+        const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1).toVar()
+        c.assign(mix(baseC, basalt, clamped))
         amt.assign(clamped)
       })
       return vec4(c, amt)
-    })()
+    })().toVar()
     col = basaltRes.xyz
     const rockAmount = basaltRes.w
 
@@ -526,14 +528,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (rich) {
       const m1 = slow.y
       const m2 = slow.z
-      const warm = m2.mul(0.07).mul(uMacro)
+      const warm = m2.mul(0.07).mul(uMacro).toVar()
       col = col.mul(m1.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm)))
       // Uniform-guard accent streak and shore-margin math when the active biome has no accent colour.
       const preAccent = col
       col = Fn(() => {
-        const out = vec3(preAccent).toVar()
+        const baseC = vec3(preAccent).toVar()
+        const out = vec3(baseC).toVar()
         If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
-          const where = smoothstep(0.0, 0.45, slow.w)
+          const where = smoothstep(0.0, 0.45, slow.w).toVar()
           If(where.greaterThan(0.001), () => {
             const streak = float(0).toVar()
             const c = cliff.toVar()
@@ -542,10 +545,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
             const margin = float(0).toVar()
             If(accentMode.y.greaterThan(0.01), () => {
-              const up = at.y.sub(sea)
+              const up = at.y.sub(sea).toVar()
               margin.assign(smoothstep(1.5, 4, up).mul(smoothstep(16, 7, up)).mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
             })
-            out.assign(mix(preAccent, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
+            out.assign(mix(baseC, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
           })
         })
         return out
@@ -555,16 +558,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Uniform-guard Alpine tundra zone so the other 8 biomes skip zone & tundra blends completely.
     const preAlpine = col
     const alpineRes = Fn(() => {
-      const out = vec3(preAlpine).toVar()
+      const baseC = vec3(preAlpine).toVar()
+      const out = vec3(baseC).toVar()
       const z = float(0).toVar()
       If(alpine.greaterThan(0.5), () => {
-        const zVal = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)))
+        const zVal = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend))).toVar()
         z.assign(zVal)
         const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
-        out.assign(mix(preAlpine, tundra, zVal.mul(float(1).sub(cliff))))
+        out.assign(mix(baseC, tundra, zVal.mul(float(1).sub(cliff))))
       })
       return vec4(out, z)
-    })()
+    })().toVar()
     col = alpineRes.xyz
     const zone = alpineRes.w
 
@@ -580,7 +584,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         )
       })
       return s
-    })()
+    })().toVar()
     col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
     return { col, cliff, mid, big, zone, snow, rockAmount }
@@ -613,9 +617,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(texture(roadField.texture, pxz.mul(1 / ROAD_TEX_SPAN)).level(float(0)))
     })
     return out
-  })()
-  const texBlend = smoothstep(84, 66, camDist).mul(roadTexActive)
-  const roadDist = mix(roadDistVtx, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend)
+  })().toVar()
+  const texBlend = smoothstep(84, 66, camDist).mul(roadTexActive).toVar()
+  const roadDist = mix(roadDistVtx, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend).toVar()
 
   // Analytic wrapped distance to the nearest spawn / materialization pad for circular staging surfaces (#169).
   // All pad terms multiply by roadFade (0 past 500 m), so distant terrain skips the pad check + sqrt.
@@ -626,17 +630,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const p2 = vec2(p.x, p.z)
       let best2: GroundNode
       if (MAX_PADS === 1) {
-        const d = p2.sub(padUniforms[0])
-        const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5))))
-        best2 = wd.dot(wd)
+        const d = p2.sub(padUniforms[0]).toVar()
+        const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5)))).toVar()
+        best2 = wd.dot(wd).toVar()
       } else {
-        best2 = float(1e9)
+        best2 = float(1e9).toVar()
         for (let k = 0; k < MAX_PADS; k++) {
-          const d = p2.sub(padUniforms[k])
-          const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5))))
+          const d = p2.sub(padUniforms[k]).toVar()
+          const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5)))).toVar()
           const d2 = wd.dot(wd)
-          const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
-          best2 = min(best2, activeD2)
+          const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount)).toVar()
+          If(activeD2.lessThan(best2), () => { best2.assign(activeD2) })
         }
       }
       // Pad aprons/shoulders fade out within ~36 m (best2 < 1600); skip sqrt on ~99% of terrain pixels.
@@ -645,10 +649,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     })
     return out
-  })()
+  })().toVar()
 
   // Sci-fi composite road detail signals (strictly zero Mario Kart white stripes).
-  const nearRoadFade = smoothstep(64, 16, camDist)
+  const nearRoadFade = smoothstep(64, 16, camDist).toVar()
 
   // Circular staging apron around every materialization pad (explicitly NOT a road loop).
   // Pad aprons and shoulders vanish past ~36 m (padDist == 1000 on ~99% of terrain pixels);
@@ -657,7 +661,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec4(0, 0, 0, 0).toVar()
     const dPad = padDist.toVar()
     If(dPad.lessThan(50), () => {
-      const padRagged = dPad.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather))
+      const padRagged = dPad.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather)).toVar()
       const padMade = smoothstep(
         uPadFeather.mul(0.55).add(PAD_SURFACE_RADIUS + 0.35), uPadFeather.mul(-0.45).add(PAD_SURFACE_RADIUS - 0.35), padRagged)
       const padWorn = smoothstep(
@@ -675,7 +679,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(vec4(pMask, pShoulder, pCollar, pSeam))
     })
     return out
-  })()
+  })().toVar()
   const padMask = padSignals.x
   const padShoulder = padSignals.y
   const padCollar = padSignals.z
@@ -692,12 +696,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(d.lessThan(8.0).and(rf.greaterThan(0.001)), () => {
       const fade = rutPadFade.toVar()
       If(track.lessThan(0.5), () => {
-        const m = smoothstep(edge + 0.35, edge - 0.35, d)
+        const m = smoothstep(edge + 0.35, edge - 0.35, d).toVar()
         // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
         const gChannel = smoothstep(0.65, 0.16, d.sub(1.65).abs()).mul(nearRoadFade).mul(fade)
         out.assign(vec4(m.mul(rf), m, float(0), gChannel))
       }).Else(() => {
-        const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42))
+        const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42)).toVar()
         const worn = smoothstep(4.4, 1.6, ragged)
         const r = float(0).toVar()
         If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
@@ -710,12 +714,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     })
     return out
-  })()
+  })().toVar()
   const roadPaved = roadSignals.x
   const made = roadSignals.y
   const rut = roadSignals.z
   const guideChannel = roadSignals.w
-  const paved = max(roadPaved, padMask)
+  const paved = max(roadPaved, padMask).toVar()
 
   // Guard alongVec.length(), atan2, sin (8 m joints), and cos (0.5 m ribs) to road pixels within 64 m (~97% of terrain skips all 4).
   const roadWave = Fn(() => {
@@ -723,15 +727,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dCam = camDist.toVar()
     const dRoad = roadDist.toVar()
     If(dCam.lessThan(66).and(dRoad.lessThan(6.0)).and(roadTexActive.greaterThan(0.5)), () => {
-      const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1)
+      const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1).toVar()
       const alongValid = smoothstep(0.28, 0.75, alongVec.length()).mul(texBlend)
-      const theta = atan(alongVec.y, alongVec.x)
+      const theta = atan(alongVec.y, alongVec.x).toVar()
       const joint = float(1).sub(smoothstep(0.02, 0.095, sin(theta).abs())).mul(alongValid).mul(nearRoadFade)
       const rib = cos(theta.mul(32)).mul(0.5).add(0.5)
       out.assign(vec2(joint, rib))
     })
     return out
-  })()
+  })().toVar()
   const slabJoint = roadWave.x
   const ribWave = roadWave.y
   const shoulderBevelNode = () => smoothstep(4.15, 4.85, roadDist).mul(smoothstep(5.65, 5.05, roadDist)).mul(nearRoadFade)
@@ -745,11 +749,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
     })
     return out
-  })()
+  })().toVar()
   // Share one world-space pixel footprint between surface sparkle, normal-map resolution gating and
   // the road looks' pattern filtering (1 sqrt instead of 3).
-  const pDx = p.dFdx(), pDy = p.dFdy()
-  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
+  const pDx = p.dFdx().toVar(), pDy = p.dFdy().toVar()
+  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().toVar()
 
   // ---- Alpine road looks (#319, `terrain.alpineRoadLook`) ----------------------------------------
   // Three ways to draw Alpine's made road, picked by one uniform so that switching builds nothing:
@@ -775,7 +779,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       w.assign(texture(roadField.styles, uv).level(float(0)).r)
     })
     return w
-  })()
+  })().toVar()
   const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1))
   // Gravel fills the gaps as the fitted stones give way to the pass. Both
   // patterns meet at the same aggregate colour and roughness at equal weight.
@@ -801,21 +805,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cells = (at: any, size: number) => {
-    const cellAt = at.div(size)
-    const cell = floor(cellAt)
-    const fr = cellAt.sub(cell)
+    const cellAt = at.div(size).toVar()
+    const cell = floor(cellAt).toVar()
+    const fr = cellAt.sub(cell).toVar()
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
       const h = hash2(cell.add(vec2(i, j))).toVar()
-      const r = vec2(i, j).add(h.mul(0.76).add(0.12)).sub(fr)
+      const r = vec2(i, j).add(h.mul(0.76).add(0.12)).sub(fr).toVar()
       const d2 = r.dot(r).toVar()
       f2.assign(min(f2, max(f1, d2)))
       id.assign(select(d2.lessThan(f1), h.x, id))
       f1.assign(min(f1, d2))
     }
-    const near = f1.sqrt()
+    const near = f1.sqrt().toVar()
     return vec3(near.mul(size), f2.sqrt().sub(near).mul(size), id)
   }
 
@@ -827,11 +831,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const sample = roadSample.toVar()
     const blend = texBlend.toVar()
     If(uLookOn.greaterThan(0.5).and(dCam.lessThan(66)).and(dRoad.lessThan(LOOK_REACH)).and(roadTexActive.greaterThan(0.5)), () => {
-      const alongVec = vec2(sample.g, sample.b).mul(2).sub(1)
+      const alongVec = vec2(sample.g, sample.b).mul(2).sub(1).toVar()
       out.assign(vec2(atan(alongVec.y, alongVec.x), smoothstep(0.28, 0.75, alongVec.length()).mul(blend).mul(smoothstep(64, 44, dCam))))
     })
     return out
-  })()
+  })().toVar()
 
   /**
    * The pattern. x: tone (which stone, panel or bedrock), y: joint, crack or recess, z: how much
@@ -856,15 +860,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const flag = cells(q, FLAG).toVar()
         const gap = flag.y
         const id = flag.z
-        const jointW = max(float(0.06), foot.mul(0.9))
-        const stones = seen(foot, FLAG)
+        const jointW = max(float(0.06), foot.mul(0.9)).toVar()
+        const stones = seen(foot, FLAG).toVar()
         // 1 in the joint itself, falling through 0.35 across each stone's worn shoulder.
         const joint = max(
           float(1).sub(smoothstep(jointW.mul(0.35), jointW.mul(1.5), gap)),
           float(1).sub(smoothstep(0.0, 0.34, gap)).mul(0.35),
         ).mul(stones)
         // A course of kerb stones along each edge, a metre long, with one seam inside it.
-        const kerb = smoothstep(edge - 1.12, edge - 1.0, d).mul(smoothstep(edge + 0.12, edge - 0.04, d))
+        const kerb = smoothstep(edge - 1.12, edge - 1.0, d).mul(smoothstep(edge + 0.12, edge - 0.04, d)).toVar()
         const kerbJoint = float(1).sub(smoothstep(0.03, 0.14, sin(along.x.mul(8)).abs())).mul(along.y)
         const kerbSeam = float(1).sub(smoothstep(0.02, 0.07, d.sub(edge - 1.06).abs())).mul(seen(foot, 0.5))
         out.assign(vec4(
@@ -876,17 +880,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }).ElseIf(uLook.lessThan(2.5), () => {
         // 2 Decking: hexagonal basalt panels, a brushed mineral kerb, wheel troughs near the camera.
         const s = vec2(1, 1.7320508)
-        const h = q.div(HEX)
-        const a = wrap(h, s).sub(s.mul(0.5))
-        const b = wrap(h.sub(s.mul(0.5)), s).sub(s.mul(0.5))
+        const h = q.div(HEX).toVar()
+        const a = wrap(h, s).sub(s.mul(0.5)).toVar()
+        const b = wrap(h.sub(s.mul(0.5)), s).sub(s.mul(0.5)).toVar()
         const g = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
         const tone = hash2(floor(h.sub(g).mul(2).add(0.5))).x
-        const gAbs: GroundNode = g.abs()
+        const gAbs: GroundNode = g.abs().toVar()
         const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX)
-        const jointW = max(float(0.07), foot.mul(0.85))
-        const panels = seen(foot, HEX)
+        const jointW = max(float(0.07), foot.mul(0.85)).toVar()
+        const panels = seen(foot, HEX).toVar()
         const joint = float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels)
-        const kerb = smoothstep(edge - 1.0, edge - 0.9, d).mul(smoothstep(edge - 0.2, edge - 0.3, d))
+        const kerb = smoothstep(edge - 1.0, edge - 0.9, d).mul(smoothstep(edge - 0.2, edge - 0.3, d)).toVar()
         const kerbSeam = float(1).sub(smoothstep(0.015, 0.05, d.sub(edge - 0.95).abs())).mul(seen(foot, 0.4))
         out.assign(vec4(
           mix(float(0.45), tone, panels),
@@ -898,13 +902,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // 3 Pass: compacted gravel with a ragged edge, worn through to pale bedrock in places, and
         // loose stones: a few bedded in the road, many thrown to its shoulders.
         const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
-        const slab = smoothstep(0.05, 0.5, slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)))
+        const slab = smoothstep(0.05, 0.5, slabNoise.add(bg.mul(0.3)).add(m.mul(0.2))).toVar()
         const shoulder = smoothstep(edge - 3.2, edge - 0.6, d.add(m)).mul(smoothstep(edge + 3.6, edge + 1.0, d.add(m.mul(0.8))))
         const cob = cells(q, COBBLE).toVar()
         // Which cells hold a stone, and how big: more and bigger on the shoulders.
         const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z)
         // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
-        const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035)
+        const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035).toVar()
         const edgeW = max(float(0.015), foot.mul(0.7))
         const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(holds).mul(seen(foot, COBBLE * 0.7))
         const ruts = smoothstep(0.7, 0.25, d.sub(1.55).add(m.mul(0.12)).abs()).mul(nearTex).mul(rutFade)
@@ -918,7 +922,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.z.mulAssign(keep)
     })
     return out
-  })()
+  })().toVar()
 
   /**
    * x: roughness of the road surface, y: snow lying on it or its verge, z: light from the decking's
@@ -951,14 +955,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const verge = smoothstep(edge + 2.6, edge + 0.1, d.add(m.mul(0.9)).add(f.mul(0.3))).mul(float(1).sub(pat.z))
         out.assign(vec4(rough, smoothstep(0.3, 0.7, snow), 0, verge))
       }).ElseIf(uLook.lessThan(2.5), () => {
-        const trough = smoothstep(0.66, 0.34, d.sub(1.65).abs()).mul(nearTex).mul(rutFade)
+        const trough = smoothstep(0.66, 0.34, d.sub(1.65).abs()).mul(nearTex).mul(rutFade).toVar()
         const polished = smoothstep(0.7, 0.86, pat.x)
         const panel = mix(float(0.62), float(0.3), polished).sub(damp.mul(0.12))
         const rough = mix(mix(mix(panel, float(0.72), trough), float(0.28), pat.w), float(0.9), pat.y)
         // The deck sheds its snow, joints included (white joints read as painted lines): it banks
         // against the kerb only.
         const drift = smoothstep(edge - 1.5, edge + 0.2, d.add(m.mul(0.9)))
-        const snow = smoothstep(0.3, 0.7, sn.mul(drift))
+        const snow = smoothstep(0.3, 0.7, sn.mul(drift)).toVar()
         // A flush lozenge in the kerb every 8 m.
         const marker = float(1).sub(smoothstep(0.035, 0.06, sin(along.x).abs())).mul(along.y)
           .mul(smoothstep(0.1, 0.06, d.sub(edge - 0.6).abs())).mul(seen(foot, 0.3))
@@ -978,7 +982,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.w.mulAssign(keep)
     })
     return out
-  })()
+  })().toVar()
 
   /** The ground's colour `c` with the look's road, verge and snow laid over it. Call inside a guard. */
   /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1056,10 +1060,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const before = col
     const meadow = float(1).sub(zone).mul(float(1).sub(cliff))
     col = Fn(() => {
-      const c = vec3(before).toVar()
+      const baseC = vec3(before).toVar()
+      const c = vec3(baseC).toVar()
       const open = meadow.toVar()
       If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
-        const patch = smoothstep(0.25, 0.6, mx_noise_float(p.mul(0.021).add(40)))
+        const patch = smoothstep(0.25, 0.6, mx_noise_float(p.mul(0.021).add(40))).toVar()
         // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
         If(patch.greaterThan(0.001), () => {
           const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9))).toVar()
@@ -1067,7 +1072,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(petal.greaterThan(0.001), () => {
             const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
             const nearGround = smoothstep(160, 30, camDist)
-            c.assign(mix(before, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+            c.assign(mix(baseC, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
           })
         })
       })
@@ -1080,7 +1085,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // terrain pixels skip all 15 mix/smoothstep road evaluations every frame.
     const groundCol = col
     col = Fn(() => {
-      const c = vec3(groundCol).toVar()
+      const baseG = vec3(groundCol).toVar()
+      const c = vec3(baseG).toVar()
       const pAmt = legacyPaved.toVar()
       const shAmt = padShoulder.toVar()
       const pat = lookPat.toVar()
@@ -1098,8 +1104,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt.greaterThan(0.001)), () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
         // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
-        const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
-        const baseCol = mix(groundCol, mix(groundCol.mul(0.8), rawPacked, 0.45), shAmt)
+        const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35)))).toVar()
+        const baseCol = mix(baseG, mix(baseG.mul(0.8), rawPacked, 0.45), shAmt).toVar()
         c.assign(baseCol)
         If(pAmt.greaterThan(0.001), () => {
           // Uniform-branch made-road (track == 0) vs natural-track (track == 1) shading to halve road ALU.
@@ -1107,7 +1113,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(track.lessThan(0.5), () => {
             const shoulderBevel = shoulderBevelNode()
             const slateComposite = mix(color(0x282d34), color(0x414752), smoothstep(-0.55, 0.55, mid.mul(0.6).add(fine.mul(0.55))))
-            const madeSurface = mix(rawPacked, slateComposite, roadProfile.x)
+            const madeSurface = mix(rawPacked, slateComposite, roadProfile.x).toVar()
             // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
             const ribTint = mix(float(0.84), float(0.95), ribWave)
             let madeDetailed = mix(madeSurface, madeSurface.mul(ribTint), guideChannel.mul(roadProfile.y))
@@ -1120,7 +1126,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             roadShade.assign(mix(madeDetailed, madePad, padMask))
           }).Else(() => {
             // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
-            const compactedTrack = mix(baseCol.mul(0.64), rawPacked, 0.62)
+            const compactedTrack = mix(baseCol.mul(0.64), rawPacked, 0.62).toVar()
             const cleatShade = mix(float(0.94), float(1.02), ribWave)
             const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
             // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
@@ -1155,7 +1161,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(h.lessThan(1.2), () => {
         cracks.assign(smoothstep(0.62, 0.85, mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5)))
       })
-      const shoreS = smoothstep(3, -1.5, h)
+      const shoreS = smoothstep(3, -1.5, h).toVar()
       out.assign(
         shoreS.mul(shoreS).mul(0.55)
           .add(smoothstep(1.2, -0.2, h).mul(cracks).mul(1.4))
@@ -1170,11 +1176,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const lakeGlow = Fn(() => {
     const out = float(0).toVar()
     If(glow.greaterThan(0.001).and(lake.z.greaterThan(0.5)), () => {
-      const toLake = vec2(lake.x.sub(p.x), lake.y.sub(p.z))
-      const d2 = toLake.dot(toLake)
-      const maxR = lake.z.mul(2.6)
+      const toLake = vec2(lake.x.sub(p.x), lake.y.sub(p.z)).toVar()
+      const d2 = toLake.dot(toLake).toVar()
+      const maxR = lake.z.mul(2.6).toVar()
       If(d2.lessThan(maxR.mul(maxR)), () => {
-        const invLakeDist = inverseSqrt(max(d2, 1e-6))
+        const invLakeDist = inverseSqrt(max(d2, 1e-6)).toVar()
         const lakeDist = d2.mul(invLakeDist)
         const facing = vec2(surfaceNormal.x, surfaceNormal.z).dot(toLake).mul(invLakeDist).max(0)
         const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
@@ -1217,7 +1223,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     })
     return s
-  })()
+  })().toVar()
 
   const buildRoughness = () => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
@@ -1325,24 +1331,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign(cliffH.mul(cliffAmount).mul(cliffFade).mul(2.4))
       })
     })
-    const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief)
-    const sx = positionView.dFdx()
-    const sy = positionView.dFdy()
+    const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief).toVar()
+    const sx = positionView.dFdx().toVar()
+    const sy = positionView.dFdy().toVar()
     const n = clipmap?.viewNormal ?? normalView
-    const out = n.toVar()
+    const out = vec3(n).toVar()
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
-      const r1 = sy.cross(n)
+      const r1 = sy.cross(n).toVar()
       const r2 = n.cross(sx)
-      const det = sx.dot(r1)
+      const det = sx.dot(r1).toVar()
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
     if (!richSurface) return out
     const glint = spark.toVar()
-    const finalN = out.toVar()
+    const finalN = vec3(out).toVar()
     If(glint.greaterThan(0), () => {
-      const cellAt = p.mul(45).floor().mul(0.731)
+      const cellAt = p.mul(45).floor().mul(0.731).toVar()
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
       finalN.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
