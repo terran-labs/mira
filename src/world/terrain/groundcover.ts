@@ -1340,17 +1340,18 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const pick = fract(param.x.mul(1.37))
   // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
-  const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
   const drawnReach = reachScale.mul(reach)
-  const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-  const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
   const sizeDist = Fn(() => {
     const out = vec2(0, 0).toVar()
+    const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1)).toVar()
+    const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
     If(inView, () => {
-      const d2 = viewOrigin.xyz.dot(viewOrigin.xyz)
+      const dReach = drawnReach.toVar()
+      const goneAt = pick.mul(0.45).add(0.5).mul(dReach).toVar()
+      const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
-        const d = d2.sqrt()
-        const sz = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, d)))
+        const d = d2.sqrt().toVar()
+        const sz = param.y.mul(float(1).sub(smoothstep(goneAt.sub(dReach.mul(0.2)), goneAt, d)))
         out.assign(vec2(sz, d))
       })
     })
@@ -1368,23 +1369,24 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
   const worldPos = Fn(() => {
-    const out = (origin as any).toVar()
+    const out = vec3(origin).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
-      const c = cos(param.x)
-      const s = sin(param.x)
-      const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz)
+      const c = cos(param.x).toVar()
+      const s = sin(param.x).toVar()
+      const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz).toVar()
       // Clump lean: the whole plant shears sideways with height.
-      const up = local.y.mul(sz)
+      const up = local.y.mul(sz).toVar()
       const lean = vec3(param.z, 0, param.w).mul(up)
       // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
       // tips and leaving the roots still. Skip wind trig on root vertices where tipness == 0.
       const bend = float(0).toVar()
-      If(tipness.greaterThan(0.001), () => {
+      const tip = tipness.toVar()
+      If(tip.greaterThan(0.001), () => {
         const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
         const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
         const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
-        bend.assign(tipness.mul(tipness).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035))))
+        bend.assign(tip.mul(tip).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035))))
       })
       // Vehicles & tyre tracks: skip all 12 benders and swish texture fetch on root vertices (up == 0),
       // and pre-reject each bender by squared radius so >99% of vertices skip sqrt/smoothstep/div.
@@ -1393,15 +1395,15 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const lying = float(0).toVar()
       const laid = vec3(0, 0, 0).toVar()
       If(up.greaterThan(0.0001), () => {
-        const foot = vec2(origin.x, origin.z)
+        const foot = vec2(origin.x, origin.z).toVar()
         for (const b of benders) {
           If(b.w.greaterThan(0.001), () => {
-            const d = foot.sub(vec2(b.x, b.y))
-            const d2 = d.dot(d)
+            const d = foot.sub(vec2(b.x, b.y)).toVar()
+            const d2 = d.dot(d).toVar()
             If(d2.lessThan(b.z.mul(b.z)), () => {
-              const invLen = inverseSqrt(d2.max(0.0025))
+              const invLen = inverseSqrt(d2.max(0.0025)).toVar()
               const len = d2.mul(invLen)
-              const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
+              const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w).toVar()
               If(w.greaterThan(press), () => { press.assign(w) })
               push.addAssign(d.mul(w.mul(invLen)))
             })
@@ -1409,16 +1411,16 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         }
         // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
         If(swishTop.greaterThan(0.001).and(swishBend.greaterThan(0.001)), () => {
-          const edge = foot.sub(swishCentre).abs()
-          const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
+          const edge = foot.sub(swishCentre).abs().toVar()
+          const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y)).toVar()
           If(inMap.greaterThan(0.001), () => {
-            const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0))
+            const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
             lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
             If(lying.greaterThan(0.001), () => {
-              const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-              const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8)))
-              const angle = lying.mul(swishBend).mul(LAY).min(1.54)
-              const sA = sin(angle)
+              const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
+              const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
+              const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
+              const sA = sin(angle).toVar()
               laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
             })
           })
@@ -1428,11 +1430,11 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
       const shiver = float(0).toVar()
       If(press.greaterThan(0.001), () => {
-        shiver.assign(sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(sz))
+        shiver.assign(sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tip).mul(sz))
       })
       // A plant lying in a track sways less, and takes the wind back as it rises.
-      const calm = float(1).sub(lying.mul(0.75))
-      const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
+      const bendCalm = bend.mul(float(1).sub(lying.mul(0.75))).toVar()
+      const blown = vec3(wind.x.mul(bendCalm).add(shiver), 0, wind.y.mul(bendCalm).add(shiver))
       // Seated on the slope under it and sunk a little (terrain.vegBlend; nothing while it is off).
       const seatY = float(0).toVar()
       If(blendU.x.greaterThan(0.5), () => {
@@ -1472,8 +1474,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const fallbackSoil = vec3(0.35, 0.3, 0.25)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const plantColour = (): any => {
-    const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
-    const mine = rawMine.toVar()
+    const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+    const mine = vec3(rawMine).toVar()
     If(hueOn.greaterThan(0.5), () => {
       mine.assign((hueTurn as any).mul(rawMine).max(0))
     })
@@ -1488,9 +1490,9 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       // follow the ground's colour across it; off, the plant's foot, skipping yaw cos/sin.
       const at = vec3(origin).toVar()
       If(blendU.x.greaterThan(0.5), () => {
-        const c = cos(param.x)
-        const s = sin(param.x)
-        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x)
+        const c = cos(param.x).toVar()
+        const s = sin(param.x).toVar()
+        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x).toVar()
         at.assign(vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y)))
       })
       const surface = look
@@ -1529,8 +1531,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       // terrain shades itself with, faded with distance exactly as the terrain's shade is.
       const dense = float(0).toVar()
       if (coverMap) {
-        const shadeReach = reachScale.mul(SHADE_REACH)
-        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
+        const shadeReach = reachScale.mul(SHADE_REACH).toVar()
+        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist).toVar()
         If(near.greaterThan(0.001), () => {
           const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
           dense.assign(smoothstep(0.1, 0.8, d).mul(near))
@@ -1573,10 +1575,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
       const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
-      const g = glow.mul(float(1).sub(far))
+      const g = glow.mul(float(1).sub(far)).toVar()
       If(g.greaterThan(0.001), () => {
-        const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
-        const mine = rawMine.toVar()
+        const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+        const mine = vec3(rawMine).toVar()
         If(hueOn.greaterThan(0.5), () => {
           mine.assign((hueTurn as any).mul(rawMine).max(0))
         })
@@ -1675,16 +1677,16 @@ export class GroundCover implements System {
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
         // squared-distance pre-check skips sqrt() + smoothstep() on ~80% of terrain pixels past ~62 m.
         If(shadeStrength.greaterThan(0.001), () => {
-          const shadeReach = reachScale.mul(SHADE_REACH)
-          const maxR = shadeReach.mul(0.95)
-          const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z))
-          const d2 = delta.dot(delta)
+          const shadeReach = reachScale.mul(SHADE_REACH).toVar()
+          const maxR = shadeReach.mul(0.95).toVar()
+          const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
+          const d2 = delta.dot(delta).toVar()
           If(d2.lessThan(maxR.mul(maxR)), () => {
-            const dist = d2.sqrt()
+            const dist = d2.sqrt().toVar()
             const near = smoothstep(maxR, shadeReach.mul(0.5), dist)
-            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
             const o = 1.6 / SHADE_N
-            const mip = smoothstep(20, 65, dist).mul(1.5)
+            const mip = smoothstep(20, 65, dist).mul(1.5).toVar()
             const d = texture(t, uv).level(mip).r
               .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)

@@ -271,7 +271,7 @@ export const puddles = new PuddleField()
 const puddleShadeFn = Fn(([px, pz]: [N, N]) => {
   const out = float(0).toVar()
   If(puddleU.x.greaterThan(0.001), () => {
-    const d = vec2(px, pz).sub(vec2(puddleU.y, puddleU.z))
+    const d = vec2(px, pz).sub(vec2(puddleU.y, puddleU.z)).toVar()
     const d2 = d.dot(d).toVar()
     If(d2.lessThan(PUDDLE_REACH * PUDDLE_REACH), () => {
       const v = texture(puddles.texture, vec2(px, pz).mul(1 / PUDDLE_SPAN)).level(float(0)).r.toVar()
@@ -325,9 +325,9 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
       If(blendU.w.greaterThan(0.001), () => {
         const w = tip.mul(blendU.w).toVar()
         If(w.greaterThan(0.001), () => {
-          const nl = normalView.dot(lightDirection)
+          const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
-          const behind = lightDirection.dot(positionViewDirection).negate().clamp()
+          const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
           const through = behind.mul(behind).mul(behind)
           out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
             .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))
