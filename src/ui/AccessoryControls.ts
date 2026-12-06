@@ -78,9 +78,11 @@ export class AccessoryControls {
 
   /** The column above stacks on the number of rows showing (hud-column.css, --acc-rows). */
   private count(): void {
-    const shown = this.rows.filter(row => row.visible).length
-    this.element.dataset.count = String(shown)
-    this.element.parentElement?.style.setProperty('--acc-rows', String(shown))
+    let shown = 0
+    for (let i = 0; i < this.rows.length; i++) if (this.rows[i].visible) shown++
+    const text = String(shown)
+    this.element.dataset.count = text
+    this.element.parentElement?.style.setProperty('--acc-rows', text)
   }
 
   /** Show the column at full strength for a moment: after a change, or while pointed at. */
@@ -90,7 +92,9 @@ export class AccessoryControls {
     if (!vehicle) return
     if (vehicle.kind !== this.kind) this.build(vehicle.kind)
     let recount = false
-    for (const row of this.rows) {
+    const rows = this.rows
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
       const visible = row.accessory.shown?.(vehicle) ?? true
       if (visible !== row.visible) {
         row.visible = visible; row.button.hidden = !visible; recount = true
@@ -107,14 +111,15 @@ export class AccessoryControls {
       // progress changes, about ten times in a second, and Chrome counts rewriting an attribute
       // with its own value as a change.
       if (s.on !== row.on) {
-        row.button.setAttribute('aria-pressed', String(s.on))
+        row.button.setAttribute('aria-pressed', s.on ? 'true' : 'false')
         row.button.classList.toggle('is-on', s.on)
       }
       if (moving !== row.moving) {
-        row.button.classList.toggle('is-moving', moving >= 0)
-        row.button.style.setProperty('--acc-moving', String(Math.max(0, moving)))
+        const isMoving = moving >= 0
+        if (isMoving !== (row.moving >= 0)) row.button.classList.toggle('is-moving', isMoving)
+        row.button.style.setProperty('--acc-moving', String(isMoving ? moving : 0))
       }
-      if (s.unavailable !== row.unavailable) row.button.setAttribute('aria-disabled', String(Boolean(s.unavailable)))
+      if (s.unavailable !== row.unavailable) row.button.setAttribute('aria-disabled', s.unavailable ? 'true' : 'false')
       row.on = s.on; row.shown = s.value; row.unavailable = s.unavailable; row.moving = moving
       const label = `${row.accessory.name}: ${s.unavailable ? this.reason(row) : s.value}. Key ${row.accessory.cap}.`
       if (row.ariaLabel !== label) { row.ariaLabel = label; row.button.setAttribute('aria-label', label) }
