@@ -26,3 +26,20 @@ test('release publication and manual runs verify artifacts before upload', () =>
   assert.match(workflow, /workflow_dispatch:/)
   assert.match(workflow, /apksigner" verify[\s\S]+actions\/upload-artifact[\s\S]+github.event_name == 'release'[\s\S]+gh release upload/)
 })
+
+test('MainActivity supports file pickers, external browser tabs, and MediaStore screenshot saves', () => {
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  for (const required of [
+    'setSupportMultipleWindows(true)',
+    'onCreateWindow',
+    'onShowFileChooser',
+    'onActivityResult',
+    'openExternal',
+    'saveImage',
+    'MediaStore.Images.Media.EXTERNAL_CONTENT_URI',
+    'selector = Intent(Intent.ACTION_VIEW',
+  ]) {
+    assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
+  }
+  assert.doesNotMatch(mainActivity, /\bimport androidx\./)
+})
