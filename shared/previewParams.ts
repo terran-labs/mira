@@ -1,6 +1,15 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const waterDepthZones = defineParam<number>({
+  id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+export const underwaterAmbience = defineParam<number>({
+  id: 'audio.underwaterAmbience', label: 'Underwater ambience gain', group: 'Audio', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+
 export const terrainClipmap = defineParam<number>({
   id: 'terrain.clipmap', label: 'Camera-centred terrain rings', group: 'Terrain', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,

@@ -1,3 +1,5 @@
+import { UnderwaterAmbience } from './UnderwaterAmbience'
+import { underwaterAmbience } from '../../shared/previewParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
 import { touchdownFall } from '../world/water/spraySim'
@@ -91,6 +93,7 @@ export class GameAudio implements System {
   private vehicleImpactCeiling?: { input: AudioNode; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
+  private ambience?: UnderwaterAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
@@ -332,6 +335,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.ambience?.dispose(); this.ambience = undefined
     for (const voice of [...this.materializing.values()]) voice.stop()
     for (const source of this.voices) source.stop()
     for(const stop of [...this.cueStops])stop()
@@ -656,7 +660,10 @@ export class GameAudio implements System {
     const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
     return IMPACT_SURFACE[surface]
   }
-  setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()}
+  setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
+    if (terrain !== this.terrain) { this.ambience?.dispose(); this.ambience = undefined }
+    this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
+  }
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
   /** The match as the score hears it: holding the hill is triumph, a contested hill is tension. */
   setMatch(match:MatchMood|null):void {this.match=match;this.score?.setMatch(match)}
@@ -893,6 +900,15 @@ export class GameAudio implements System {
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now)
     const m=this.motion,submerged=this.submersion()
+    // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
+    const volume = underwaterAmbience.value * worldVolume.value
+    if (volume > 0 || this.ambience) {
+      const p = this.position
+      const kind = submerged > 0 && volume > 0 && (cameraMediumFor(this.camera)?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
+      const depth = kind === 'water' ? submerged : 0
+      if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
+      this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
+    }
     if(this.senseFrame++%10===0)this.sense(now)
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.

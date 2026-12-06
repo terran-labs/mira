@@ -28,6 +28,7 @@ import {
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
+import { waterDepthZones } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
@@ -72,7 +73,7 @@ export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
 interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
-interface LightState { light: T.Light; before: number; applied: number }
+interface LightState { light: T.Light; before: number; applied: number; red: number; appliedRed: number; groundRed: number; appliedGroundRed: number }
 
 const srgbToLinear = (hex: number): [number, number, number] => {
   const c = new T.Color(hex)
@@ -302,6 +303,8 @@ export class Underwater {
     for (let i = 0; i < this.lights.length; i++) {
       const s = this.lights[i]
       if (s.light.intensity === s.applied) s.light.intensity = s.before
+      if (s.light.color.r === s.appliedRed) s.light.color.r = s.red
+      if (s.light instanceof T.HemisphereLight && s.light.groundColor.r === s.appliedGroundRed) s.light.groundColor.r = s.groundRed
     }
     this.lights.length = 0
     this.active = false
@@ -377,7 +380,7 @@ export class Underwater {
     liquidDaylight.value = this.settings.daylight
     const nearSea = lensNearSeaNow()
     const needsWaterLook = !(kind === 'lava' && (wet || split)) && (wet || wash > 0 || nearSea || this.blend.value > 0)
-    const look = needsWaterLook ? underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings, this.lookOut) : this.lookOut
+    const look = needsWaterLook ? underwaterLook(mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
     if (kind === 'lava' && (wet || split)) {
       this.lava.value = 1
@@ -432,12 +435,25 @@ export class Underwater {
     const children = scene.children
     for (let i = 0; i < children.length; i++) {
       const object = children[i]
-      if (!(object instanceof T.DirectionalLight || object instanceof T.HemisphereLight)) continue
+      const zoned = wet && waterDepthZones.value > 0
+      if (!(object instanceof T.DirectionalLight || object instanceof T.HemisphereLight || (zoned && object instanceof T.AmbientLight))) continue
       const before = object.intensity, applied = before * transmission
       const slotIdx = this.lights.length
       let entry = this.lightPool[slotIdx]
-      if (!entry) { entry = { light: object, before, applied }; this.lightPool[slotIdx] = entry }
-      else { entry.light = object; entry.before = before; entry.applied = applied }
+      if (!entry) {
+        entry = { light: object, before, applied, red: 0, appliedRed: 0, groundRed: 0, appliedGroundRed: 0 }
+        this.lightPool[slotIdx] = entry
+      }
+      entry.light = object; entry.before = before; entry.applied = applied
+      // Downwelling light loses red on its way from the surface. Local lamps and emission
+      // retain their spectrum at the source and still receive the usual sight-line fog.
+      const redScale = zoned ? 1 - waterDepthZones.value * (1 - look.transmission) * .78 : 1
+      entry.red = object.color.r
+      entry.appliedRed = object.color.r *= redScale
+      if (object instanceof T.HemisphereLight) {
+        entry.groundRed = object.groundColor.r
+        entry.appliedGroundRed = object.groundColor.r *= redScale
+      }
       this.lights.push(entry)
       object.intensity = applied
     }
