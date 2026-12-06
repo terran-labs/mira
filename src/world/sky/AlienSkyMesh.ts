@@ -693,7 +693,7 @@ export class AlienSkyMesh extends Mesh {
 
       // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics hoisted to vertex varyings.
       const cometStr = this.cometStrength as N
-      If(skyNeed.and(vCometHead.w.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
+      If(skyNeed.and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(vCometHead.w.greaterThan(0.001)).and(skyY.greaterThan(0.03)), () => {
         const rel = direction.sub(vCometHead.xyz)
         const relSq = dot(rel, rel).toVar()
         // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
