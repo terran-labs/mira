@@ -174,11 +174,20 @@ function newField(): LiquidWaveField { return { components: [], shoalDepth: 3.6,
 export function liquidWaves(body: LiquidBody): LiquidWaveField {
   const which = fieldOf(body)
   if (!which) return EMPTY
-  const t = waterTime(), k = waveScale()
-  const wt = weatherTime(), windStr = prevailingWindStrength(), wDir = windDirection.value
-  const grav = worldGravity.value, seed = worldSeed.value | 0
-  const wh = waterWaveHeight.value, wl = waterWaveLength.value, wturn = waterWaveTurn.value
+  const t = waterTime(), k = waveScale(), grav = worldGravity.value
   const cache = caches[which]
+  if (which === 'lava') {
+    // Lava swells are wind- and slider-independent: skip 7 weather/param reads per buoyancy query.
+    if (cache.t === t && cache.k === k && cache.tile === tileSize && cache.grav === grav) return fields.lava
+    liquidWavesAt(body, t, fields.lava)
+    cache.t = t; cache.k = k; cache.tile = tileSize; cache.grav = grav
+    const comps = fields.lava.components
+    for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
+    return fields.lava
+  }
+  const wt = weatherTime(), windStr = prevailingWindStrength(), wDir = windDirection.value
+  const seed = worldSeed.value | 0
+  const wh = waterWaveHeight.value, wl = waterWaveLength.value, wturn = waterWaveTurn.value
   if (
     cache.t === t && cache.k === k && cache.tile === tileSize && cache.wt === wt
     && cache.windStr === windStr && cache.windDir === wDir && cache.grav === grav
@@ -188,7 +197,8 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
   cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
   cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav
   cache.seed = seed; cache.wh = wh; cache.wl = wl; cache.wturn = wturn
-  for (const c of fields[which].components) c.amplitude *= k
+  const comps = fields[which].components
+  for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
   return fields[which]
 }
 const fieldOf = (body: LiquidBody) => (body.frozen || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
@@ -219,7 +229,12 @@ export function fieldOffset(f: LiquidWaveField, x: number, z: number, depth: num
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
   let h = 0
-  for (const c of f.components) if (isActiveWaveComponent(c)) h += c.amplitude * Math.sin(c.kx * x + c.kz * z + c.phase)
+  const comps = f.components
+  for (let i = 0, len = comps.length; i < len; i++) {
+    const c = comps[i]
+    const amp = c.amplitude
+    if (amp !== 0) h += amp * Math.sin(c.kx * x + c.kz * z + c.phase)
+  }
   return s * h
 }
 /** Vertical speed of a field's surface at (x, z), m/s. */
@@ -227,7 +242,12 @@ export function fieldSpeed(f: LiquidWaveField, x: number, z: number, depth: numb
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
   let v = 0
-  for (const c of f.components) if (isActiveWaveComponent(c)) v -= c.amplitude * c.omega * Math.cos(c.kx * x + c.kz * z + c.phase)
+  const comps = f.components
+  for (let i = 0, len = comps.length; i < len; i++) {
+    const c = comps[i]
+    const amp = c.amplitude
+    if (amp !== 0) v -= amp * c.omega * Math.cos(c.kx * x + c.kz * z + c.phase)
+  }
   return s * v
 }
 const EMPTY: LiquidWaveField = { components: [], shoalDepth: 1, shoalFloor: 0, shoalLip: 0.3 }

@@ -223,7 +223,9 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const uBasis = uRaw.toVarying('vLampU') as N
   const vBasis = vRaw.toVarying('vLampV') as N
   const light = attribute('lampLight', 'vec4') as N
-  const vHotLight = light.xyz.mul(hotExposureNode()).toVarying('vHeadlampLight')
+  // Pack hot-exposed emissive colour and lit flag into one vec4 varying so unlit headlamps
+  // skip duplicate view transforms, bowl speculars, core exp(), and bezel rim math.
+  const vHotLight = vec4(light.xyz.mul(hotExposureNode()), light.w).toVarying('vHeadlampLight')
   const P = positionGeometry as N
   // Guard all interior lens optics (refract, atan, 3x sin, exp, normalize) behind lens > 0.5
   // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
@@ -247,6 +249,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const inBowl = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))) as N
   const lensShade = Fn(() => {
     const out = vec4(normalView, float(0)).toVar() as N
+    const isLit = vHotLight.w.greaterThan(0.001)
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
       const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))) as N
@@ -263,12 +266,15 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
           .add(tangent.mul(flute.mul(.55).mul(sparkle)))
           .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
         innerSum.addAssign(bowlNormal.mul(inB))
-        const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
-        const s1 = abs(dot(bowlNormal, view)) as N
-        const s2 = s1.mul(s1) as N
-        const s4 = s2.mul(s2) as N
-        const spark = s4.mul(s4) as N
-        bowlLit.assign(inB.mul(float(.25).add(spark.mul(1.6))))
+        // Skip duplicate view quaternion transform and s^8 spark when headlamps are off.
+        If(isLit, () => {
+          const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
+          const s1 = abs(dot(bowlNormal, view)) as N
+          const s2 = s1.mul(s1) as N
+          const s4 = s2.mul(s2) as N
+          const spark = s4.mul(s4) as N
+          bowlLit.assign(inB.mul(float(.25).add(spark.mul(1.6))))
+        })
       })
       // Skip core sin(r*90) and normalize outside the inner projector core (~90% of lens pixels).
       If(inC.greaterThan(0.001), () => {
@@ -278,13 +284,22 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
       const inner = normalize(innerSum) as N
       // turn(inner, q) is unit-length and cameraViewMatrix is orthonormal: skip redundant normalize().
       const innerView = cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz as N
-      const onAxis = lensRay.w.mul(lensRay.w) as N
-      const rCore = r.mul(1 / .24) as N
-      const core = exp(rCore.mul(rCore).negate()).mul(9) as N
-      const lit = core.add(bowlLit).mul(mix(float(.3), float(1), onAxis)) as N
+      const lit = float(0).toVar() as N
+      // Skip core exp() when headlamps are off or outside r <= 0.9 (exp(-(0.9/0.24)^2) < 1e-6).
+      If(isLit, () => {
+        const onAxis = lensRay.w.mul(lensRay.w) as N
+        const core = float(0).toVar() as N
+        If(r.lessThan(0.9), () => {
+          const rCore = r.mul(1 / .24) as N
+          core.assign(exp(rCore.mul(rCore).negate()).mul(9))
+        })
+        lit.assign(core.add(bowlLit).mul(mix(float(.3), float(1), onAxis)))
+      })
       out.assign(vec4(innerView, lit))
     }).Else(() => {
-      out.w.assign(float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12))
+      If(isLit, () => {
+        out.w.assign(float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12))
+      })
     })
     return out
   })() as N
@@ -309,7 +324,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   m.colorNode = surfaceCR.xyz
   m.metalnessNode = float(1)
   m.roughnessNode = surfaceCR.w
-  m.emissiveNode = vHotLight.mul(lensShade.w)
+  m.emissiveNode = vHotLight.xyz.mul(lensShade.w)
   applyCurve(m, 'vehicle')
   return m
 }
@@ -468,9 +483,16 @@ export class HeadlampBatch {
    * burn: 0 off, 1 on in air, more under water.
    */
   write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1): void {
+    const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
+    // Skip Matrix4.decompose() and per-mount projections for distant unlit vehicles (e.g., daytime bots).
+    if (glareGain <= 0) {
+      const ve = vehicle.elements
+      const cdx = ve[12] - this.eye.x, cdy = ve[13] - this.eye.y, cdz = ve[14] - this.eye.z
+      const coarseFar = HEADLAMP_DETAIL_FAR + 16 * Math.max(1, size)
+      if (cdx * cdx + cdy * cdy + cdz * cdz > coarseFar * coarseFar) return
+    }
     vehicle.decompose(at, worldQuat, scale)
     aimWorld.copy(axis).applyQuaternion(worldQuat)
-    const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
     const detailFarSq = HEADLAMP_DETAIL_FAR * HEADLAMP_DETAIL_FAR
     for (const mount of mounts) {
       at.copy(mount.at).applyMatrix4(vehicle)

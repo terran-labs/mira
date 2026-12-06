@@ -246,10 +246,23 @@ export class Trees implements System {
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
+  private patchCX = new Float64Array(0)
+  private patchCY = new Float64Array(0)
+  private patchCZ = new Float64Array(0)
+  private patchOx = new Float64Array(0)
+  private patchOz = new Float64Array(0)
   private patchHorizBase: number[] = []
   private patchTopAngleR = 0
   private patchMaxD2: number[] = []
   private patchMaxD2DrawDist = -1
+  private lastUpdCamX = NaN
+  private lastUpdCamY = NaN
+  private lastUpdCamZ = NaN
+  private lastUpdHx = NaN
+  private lastUpdHz = NaN
+  private lastUpdHR = NaN
+  private lastUpdEyeDist = NaN
+  private lastUpdDrawDist = NaN
   /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
   private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
@@ -336,6 +349,19 @@ export class Trees implements System {
       this.patches.push(mesh)
       this.group.add(mesh)
     })
+    const nPatches = this.patches.length
+    this.patchCX = new Float64Array(nPatches)
+    this.patchCY = new Float64Array(nPatches)
+    this.patchCZ = new Float64Array(nPatches)
+    this.patchOx = new Float64Array(nPatches)
+    this.patchOz = new Float64Array(nPatches)
+    for (let i = 0; i < nPatches; i++) {
+      const sc = this.patches[i].boundingSphere!.center
+      this.patchCX[i] = sc.x
+      this.patchCY[i] = sc.y
+      this.patchCZ[i] = sc.z
+    }
+    this.lastUpdCamX = NaN
     markStaticCurveTree(this.group)
   }
 
@@ -409,43 +435,56 @@ export class Trees implements System {
   }
 
   update(): void {
+    const patches = this.patches
+    const nPatches = patches.length
+    if (nPatches === 0) return
     const c = this.camera.position
     const camX = c.x, camY = c.y, camZ = c.z
+    const drawDist = this.drawDistance
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeDist = curved ? hs.eyeAngleMargin * hR : 0
+    if (
+      camX === this.lastUpdCamX && camY === this.lastUpdCamY && camZ === this.lastUpdCamZ
+      && hx === this.lastUpdHx && hz === this.lastUpdHz && hR === this.lastUpdHR
+      && eyeDist === this.lastUpdEyeDist && drawDist === this.lastUpdDrawDist
+    ) return
+    this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
+    this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR
+    this.lastUpdEyeDist = eyeDist; this.lastUpdDrawDist = drawDist
     const size = this.sampler.data.size
     const half = size * 0.5
     const invSize = 1 / size
-    const drawDist = this.drawDistance
-    const patches = this.patches
-    const hs = horizonState()
-    const curved = hs.invR > 0
-    const hx = hs.x, hz = hs.z, hR = hs.R, eyeDist = hs.eyeAngleMargin * hR
     const horizBase = this.patchHorizBase
     if (curved && this.patchTopAngleR !== hR) {
       this.patchTopAngleR = hR
-      horizBase.length = patches.length
-      for (let i = 0; i < patches.length; i++) {
+      horizBase.length = nPatches
+      for (let i = 0; i < nPatches; i++) {
         const s = patches[i].boundingSphere!
         const top = s.center.y + s.radius
         horizBase[i] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2)) * hR + s.radius
       }
     }
     const maxD2s = this.patchMaxD2
-    if (this.patchMaxD2DrawDist !== drawDist || maxD2s.length !== patches.length) {
+    if (this.patchMaxD2DrawDist !== drawDist || maxD2s.length !== nPatches) {
       this.patchMaxD2DrawDist = drawDist
-      maxD2s.length = patches.length
-      for (let i = 0; i < patches.length; i++) {
+      maxD2s.length = nPatches
+      for (let i = 0; i < nPatches; i++) {
         const maxD = drawDist + patches[i].boundingSphere!.radius
         maxD2s[i] = maxD * maxD
       }
     }
-    for (let i = 0; i < patches.length; i++) {
+    const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ
+    const patchOx = this.patchOx, patchOz = this.patchOz
+    for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
-      const s = p.boundingSphere!
-      const scx = s.center.x, scy = s.center.y, scz = s.center.z
+      const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
       const relX = camX - scx, relZ = camZ - scz
       const ox = relX > -half && relX < half ? 0 : size * Math.round(relX * invSize)
       const oz = relZ > -half && relZ < half ? 0 : size * Math.round(relZ * invSize)
-      if (ox !== p.position.x || oz !== p.position.z) {
+      if (ox !== patchOx[i] || oz !== patchOz[i]) {
+        patchOx[i] = ox
+        patchOz[i] = oz
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
@@ -474,10 +513,16 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.patchCX = new Float64Array(0)
+    this.patchCY = new Float64Array(0)
+    this.patchCZ = new Float64Array(0)
+    this.patchOx = new Float64Array(0)
+    this.patchOz = new Float64Array(0)
     this.patchHorizBase = []
     this.patchTopAngleR = 0
     this.patchMaxD2 = []
     this.patchMaxD2DrawDist = -1
+    this.lastUpdCamX = NaN
     this.stemBuckets = []
     this.count = 0
   }
