@@ -38,6 +38,13 @@ const MAX_PARKED_PER_KIND = 16
 
 type Parked = { vehicle: Vehicle; afterFrame: number }
 
+function hasArrivalGhost(object: Object3D): boolean {
+  if (object.userData.arrivalGhost === true) return true
+  const children = object.children
+  for (let i = 0; i < children.length; i++) if (hasArrivalGhost(children[i])) return true
+  return false
+}
+
 /** Park unused models between actor lifetimes without giving two actors the same vehicle. */
 export class BotRenderWarm {
   private readonly parked = new Map<VehicleKind, Parked[]>()
@@ -73,9 +80,7 @@ export class BotRenderWarm {
       const { vehicle, afterFrame } = entries[i]
       if (this.game.frames <= afterFrame) continue
       // Ghosts use the old actor's live meshes and instance matrices until the last fade.
-      let ghost = false
-      vehicle.object.traverse(object => { ghost ||= object.userData.arrivalGhost === true })
-      if (ghost) continue
+      if (hasArrivalGhost(vehicle.object)) continue
       entries.splice(i, 1)
       return vehicle
     }
@@ -207,7 +212,8 @@ export class BotRenderWarm {
 
   private draw(vehicle: Vehicle, look: Look, warm: CoveredWarm): void {
     const camera = this.game.camera
-    const parkedPosition = vehicle.object.position.clone(), parkedScale = vehicle.object.scale.clone()
+    const pos = vehicle.object.position, sc = vehicle.object.scale
+    const px = pos.x, py = pos.y, pz = pos.z, sx = sc.x, sy = sc.y, sz = sc.z
     camera.getWorldDirection(this.forward)
     this.detailPosition.copy(camera.position).addScaledVector(this.forward, look.distance)
     camera.getWorldPosition(this.drawPosition).addScaledVector(this.forward, 12)
@@ -268,9 +274,9 @@ export class BotRenderWarm {
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false
       for (const object of unculled) object.frustumCulled = true
-      vehicle.object.scale.copy(parkedScale)
+      vehicle.object.scale.set(sx, sy, sz)
       vehicle.object.removeFromParent()
-      vehicle.object.position.copy(parkedPosition)
+      vehicle.object.position.set(px, py, pz)
       if (look.gearDown) vehicle.resetForWorld()
     }
   }
