@@ -131,9 +131,10 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })().toVar()
   const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y
-  let ice = mix(color(SEA_ICE.old), color(SEA_ICE.floe), floeMix)
+  const floeCol = color(SEA_ICE.floe)
+  let ice = mix(color(SEA_ICE.old), floeCol, floeMix)
   ice = mix(ice, color(SEA_ICE.scour), scour.mul(0.75))
-  ice = mix(ice, color(SEA_ICE.floe).mul(1.06), ridge)
+  ice = mix(ice, floeCol.mul(1.06), ridge)
   material.colorNode = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))

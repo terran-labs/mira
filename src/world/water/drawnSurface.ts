@@ -348,9 +348,16 @@ export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null
  * band: 'above' (wholly clear of the liquid), 'under' (wholly in it), 'split', or null while the
  * medium is not decided per pixel. For skipping work the picture would hide anyway.
  */
+let lastCoverFov = NaN
+let lastCoverTanHalf = 0
+
 export function lensCoverNow(camera: THREE.PerspectiveCamera): 'above' | 'under' | 'split' | null {
   if (!near) return null
-  const n = camera.near, halfH = n * Math.tan((camera.fov * Math.PI) / 360), halfW = halfH * (camera.aspect || 1)
+  if (camera.fov !== lastCoverFov) {
+    lastCoverFov = camera.fov
+    lastCoverTanHalf = Math.tan((camera.fov * Math.PI) / 360)
+  }
+  const n = camera.near, halfH = n * lastCoverTanHalf, halfW = halfH * (camera.aspect || 1)
   const e = camera.matrixWorld.elements
   // Height of the near plane's centre (the camera looks down its -z), and its corners' reach.
   const cy = e[13] - e[9] * n
@@ -621,13 +628,24 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
  */
 export const FILM_UNDER = 2.5
 export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
-  const invW = float(1).div(width.max(1e-3)).toVar()
-  const over = px.sub(FEATHER_PX).mul(invW).toVar()
-  const up = float(1).sub(smoothstep(0, 1, over))
-  const down = float(1).sub(smoothstep(0, FILM_UNDER, px.negate().mul(invW)))
-  const shade = select(px.greaterThan(0), up, down)
-  const sheen = smoothstep(0.05, 0.3, over).mul(float(1).sub(smoothstep(0.3, 0.95, over)))
-  return { shade, sheen }
+  // Guard divide and 4 smoothsteps to the narrow meniscus band [-FILM_UNDER*w, FEATHER_PX+w]
+  // so ~90% of the full-screen waterline pass (FAR_PX / far-from-line pixels) skips them.
+  const res = Fn(([p, w]: [N, N]) => {
+    const out = vec2(0, 0).toVar()
+    const safeW = w.max(1e-3).toVar()
+    If(p.greaterThan(safeW.mul(-FILM_UNDER)).and(p.lessThan(safeW.add(FEATHER_PX))), () => {
+      const invW = float(1).div(safeW).toVar()
+      If(p.greaterThan(0), () => {
+        const over = p.sub(FEATHER_PX).mul(invW).toVar()
+        out.x.assign(float(1).sub(smoothstep(0, 1, over)))
+        out.y.assign(smoothstep(0.05, 0.3, over).mul(float(1).sub(smoothstep(0.3, 0.95, over))))
+      }).Else(() => {
+        out.x.assign(float(1).sub(smoothstep(0, FILM_UNDER, p.negate().mul(invW))))
+      })
+    })
+    return out
+  })(px, width).toVar()
+  return { shade: res.x, sheen: res.y }
 }
 
 /**
