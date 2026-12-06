@@ -305,7 +305,7 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
       If(w.greaterThan(0.001), () => {
         const nl = normalView.dot(lightDirection)
         const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
-        const behind = lightDirection.dot(positionViewDirection.negate()).clamp()
+        const behind = lightDirection.dot(positionViewDirection).negate().clamp()
         const through = behind.mul(behind).mul(behind)
         out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
           .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))

@@ -1022,6 +1022,9 @@ class Layer {
     let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
     if (best <= 0) return 1
     const pools = this.nearPools
+    const rivers = this.nearRivers
+    // Fast-path Alpine/highland cells far above sea level with no nearby pools or rivers (~90% of hills).
+    if (pools.length === 0 && rivers.length === 0 && best >= FLOW_REACH) return 0
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
       const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
@@ -1034,7 +1037,6 @@ class Layer {
         best = d
       }
     }
-    const rivers = this.nearRivers
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i]
       const b = r.bounds
@@ -1153,15 +1155,15 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
-    const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
-    const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
-    const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
+    const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
+    const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
+    const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
     const g = this.ground
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
@@ -1251,31 +1253,46 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
  * world (`period` clump cells across it).
  */
 const INV_CLUMP = 1 / CLUMP
+// Bit-exact 9-point Voronoi cell cache: row-major treadmill scans revisit the same (ix, iz) ~6-8x in a row.
+let lastClumpIx = Number.NaN
+let lastClumpIz = Number.NaN
+let lastClumpPeriod = -1
+let lastClumpSeed = -1
+const clumpPx = new Float64Array(9)
+const clumpPz = new Float64Array(9)
+const clumpPh = new Int32Array(9)
 
 export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const fx = x * INV_CLUMP, fz = z * INV_CLUMP
   const ix = Math.floor(fx), iz = Math.floor(fz)
-  // Pre-wrap the 3x3 lattice indices once (2 modulos instead of 18) and call hash2 directly.
-  const wx1 = ((ix % period) + period) % period
-  const wx0 = wx1 === 0 ? period - 1 : wx1 - 1
-  const wx2 = wx1 + 1 === period ? 0 : wx1 + 1
-  const wz1 = ((iz % period) + period) % period
-  const wz0 = wz1 === 0 ? period - 1 : wz1 - 1
-  const wz2 = wz1 + 1 === period ? 0 : wz1 + 1
-  let bestSq = Infinity, bh = 0, bx = 0, bz = 0
-  for (let dz = -1; dz <= 1; dz++) {
-    const cz = iz + dz
-    const wz = dz === -1 ? wz0 : dz === 0 ? wz1 : wz2
-    for (let dx = -1; dx <= 1; dx++) {
-      const cx = ix + dx
-      const wx = dx === -1 ? wx0 : dx === 0 ? wx1 : wx2
-      const h = hash2(wx, wz, seed)
-      const px = cx + 0.15 + 0.7 * unit(h, 0)
-      const pz = cz + 0.15 + 0.7 * unit(h, 10)
-      const ddx = fx - px, ddz = fz - pz
-      const d2 = ddx * ddx + ddz * ddz
-      if (d2 < bestSq) { bestSq = d2; bh = h; bx = px; bz = pz }
+  if (ix !== lastClumpIx || iz !== lastClumpIz || period !== lastClumpPeriod || seed !== lastClumpSeed) {
+    lastClumpIx = ix; lastClumpIz = iz; lastClumpPeriod = period; lastClumpSeed = seed
+    const wx1 = ((ix % period) + period) % period
+    const wx0 = wx1 === 0 ? period - 1 : wx1 - 1
+    const wx2 = wx1 + 1 === period ? 0 : wx1 + 1
+    const wz1 = ((iz % period) + period) % period
+    const wz0 = wz1 === 0 ? period - 1 : wz1 - 1
+    const wz2 = wz1 + 1 === period ? 0 : wz1 + 1
+    let k = 0
+    for (let dz = -1; dz <= 1; dz++) {
+      const cz = iz + dz
+      const wz = dz === -1 ? wz0 : dz === 0 ? wz1 : wz2
+      for (let dx = -1; dx <= 1; dx++, k++) {
+        const cx = ix + dx
+        const wx = dx === -1 ? wx0 : dx === 0 ? wx1 : wx2
+        const h = hash2(wx, wz, seed)
+        clumpPh[k] = h
+        clumpPx[k] = cx + 0.15 + 0.7 * unit(h, 0)
+        clumpPz[k] = cz + 0.15 + 0.7 * unit(h, 10)
+      }
     }
+  }
+  let bestSq = Infinity, bh = 0, bx = 0, bz = 0
+  for (let k = 0; k < 9; k++) {
+    const px = clumpPx[k], pz = clumpPz[k]
+    const ddx = fx - px, ddz = fz - pz
+    const d2 = ddx * ddx + ddz * ddz
+    if (d2 < bestSq) { bestSq = d2; bh = clumpPh[k]; bx = px; bz = pz }
   }
   const bestNorm = Math.sqrt(bestSq)
   g.clumpD = bestNorm * CLUMP
