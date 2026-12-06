@@ -1144,6 +1144,8 @@ export class NetClient implements System {
       const radius = netProxyRadius.value
       const blend = netProxyBlend.value
       const maxEx = netExtrapolate.value
+      const interpDelay = netInterpDelay.value
+      const maxDelay = netMaxDelay.value
       for (const [id, r] of this.remotes) {
         // Defensive: a replica whose body left the world (it should not happen: we own them).
         if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
@@ -1152,7 +1154,7 @@ export class NetClient implements System {
           this.uiDirty = true
           continue
         }
-        r.delay = r.buffer.delay(dt, netInterpDelay.value, netMaxDelay.value)
+        r.delay = r.buffer.delay(dt, interpDelay, maxDelay)
         r.wrapSize = this.wrapSize
         r.groundAt = this.groundAt
         r.steer(now - r.delay, maxEx, lp, radius, blend)
@@ -1327,13 +1329,13 @@ export class NetClient implements System {
       tag.color = vehicle.colors.body
       // Only the room's word: a bot never carries a role.
       tag.role = tag.bot ? undefined : this.players.get(id)?.role
-      const notes: string[] = []
-      if (id === it) notes.push('IT')
-      if (id === holder) notes.push('HILL')
-      if (id === this.game.host) notes.push('HOST')
-      if (stuck[id]) notes.push('STUCK')
-      if (state) notes.push(state)
-      tag.note = notes.join(' · ')
+      let note = ''
+      if (id === it) note = 'IT'
+      if (id === holder) note = note ? `${note} · HILL` : 'HILL'
+      if (id === this.game.host) note = note ? `${note} · HOST` : 'HOST'
+      if (stuck[id]) note = note ? `${note} · STUCK` : 'STUCK'
+      if (state) note = note ? `${note} · ${state}` : state
+      tag.note = note
     }
     for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
@@ -1369,8 +1371,12 @@ export class NetClient implements System {
       list.push({ x: zone.x, z: zone.z, heading: 0, color, kind: 'zone' })
     }
     if (this.players.get(this.id)?.role === 'creator') {
-      for (const lm of this.ctx.terrain.landmarks?.() ?? []) {
-        list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
+      const landmarks = this.ctx.terrain.landmarks?.()
+      if (landmarks) {
+        for (let i = 0; i < landmarks.length; i++) {
+          const lm = landmarks[i]
+          list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
+        }
       }
     }
     return list
@@ -1382,13 +1388,15 @@ export class NetClient implements System {
     if (koth && this.zoneTimer <= 0) {
       this.zoneTimer = 1
       this.localZone = computeHillZone(this.ctx.terrain as unknown as HillTerrain, kothZoneRadius.value)
-      const key = JSON.stringify(this.localZone)
-      const roomKey = JSON.stringify(this.game.koth.zone)
-      if (this.isHost && key !== roomKey && key !== this.localZoneKey) {
-        this.localZoneKey = key
-        this.send({ type: 'zone', zone: this.localZone })
+      if (this.isHost) {
+        const key = JSON.stringify(this.localZone)
+        const roomKey = JSON.stringify(this.game.koth.zone)
+        if (key !== roomKey && key !== this.localZoneKey) {
+          this.localZoneKey = key
+          this.send({ type: 'zone', zone: this.localZone })
+        }
+        if (key === roomKey) this.localZoneKey = ''
       }
-      if (key === roomKey) this.localZoneKey = ''
     }
     this.hill.setZone(koth ? this.zone : null)
     const k = this.game.koth
