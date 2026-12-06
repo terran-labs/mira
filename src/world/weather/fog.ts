@@ -140,8 +140,9 @@ export interface FogSun {
  * exp(-ac): the camera's term, the same for every pixel, so it arrives as a uniform.
  */
 function meanExp(ac: N, ec: N, ap: N): N {
-  const d = ap.sub(ac).toVar() as N
-  return select(abs(d).lessThan(1e-3), ec.mul(float(1).sub(d.mul(0.5))), ec.sub(exp(ap.negate())).div(d))
+  const apv = ap.toVar() as N
+  const d = apv.sub(ac).toVar() as N
+  return select(abs(d).lessThan(1e-3), ec.mul(float(1).sub(d.mul(0.5))), ec.sub(exp(apv.negate())).div(d))
 }
 
 /**
@@ -211,9 +212,9 @@ export interface FogBanksInput {
 // so rotating it by cameraWorldMatrix recovers the curved world sight ray and length(positionView)
 // recovers its exact length without running curveWorldOffset (sqrt, sin, cos, 2x div) per fragment.
 export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as N
-const fogLenSq = max(dot(positionView, positionView), 1e-8) as N
-const invFogLen = inverseSqrt(fogLenSq) as N
-export const fogLength = fogLenSq.mul(invFogLen) as N
+const fogLenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
+const invFogLen = inverseSqrt(fogLenSq).toVar() as N
+export const fogLength = fogLenSq.mul(invFogLen).toVar() as N
 export const fogDir = (fogRay as N).mul(invFogLen) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
@@ -256,7 +257,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const a = above / h.height, b = above / aerialHeightNow()
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
   })
-  const above = max(y.sub(sea), -5.0) as N
+  const above = max(y.sub(sea), -5.0).toVar() as N
   // The aerial layer's mean density along the sight line, for its own depth below. With the
   // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
   // sight line is mostly thin air, and an even fog over its whole length veiled the island.
@@ -270,7 +271,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     })
     return out
   })().toVar() as N
-  const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)) as N
+  const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)).toVar() as N
   const hazeTau = Fn(() => {
     const out = float(0).toVar() as N
     If((density as N).greaterThan(1e-7), () => {
@@ -296,20 +297,21 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
-        const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N
+        const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
         const invSpan = float(-1).toVar() as N
         const invValleySoft = float(1 / VALLEY_TOP_SOFTNESS) as N
         const profile = (top: N, invSoft: N): N => {
           const res = float(1).toVar() as N
+          const topV = top.toVar() as N
           // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
-          If(hi.greaterThan(top), () => {
+          If(hi.greaterThan(topV), () => {
             If(invSpan.lessThan(0), () => {
               invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
             })
-            const below = clamp(top.sub(lo).mul(invSpan), 0.0, 1.0) as N
-            const aLo = max(lo.sub(top), 0.0).mul(invSoft) as N
-            const aHi = max(hi.sub(top), 0.0).mul(invSoft) as N
+            const below = clamp(topV.sub(lo).mul(invSpan), 0.0, 1.0).toVar() as N
+            const aLo = max(lo.sub(topV), 0.0).mul(invSoft).toVar() as N
+            const aHi = max(hi.sub(topV), 0.0).mul(invSoft) as N
             const ec = float(1).toVar() as N
             If(aLo.greaterThan(0), () => { ec.assign(exp(aLo.negate())) })
             res.assign(below.add(float(1).sub(below).mul(meanExp(aLo, ec, aHi))))
@@ -319,7 +321,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
-        const atPixel = mapAt(1)
+        const atPixel = mapAt(1).toVar()
         const hasCoast = banks.weights.x.greaterThan(0.0001)
         const hasValley = banks.weights.y.greaterThan(0.0001)
         const coastSum = banks.atCamera.x.add(atPixel.r).toVar() as N
@@ -335,7 +337,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
-          const mid = mapAt(0.5)
+          const mid = mapAt(0.5).toVar()
           coastSum.addAssign(mid.r.mul(4))
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
             valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
@@ -349,7 +351,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
-          const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z)))
+          const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
           const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
           out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
         })
@@ -371,7 +373,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
     }).Else(() => {
       If(tau.greaterThan(1e-7), () => {
-        const s = exp(tau.negate())
+        const s = exp(tau.negate()).toVar()
         out.assign(vec3(s, s, s))
       })
     })
@@ -379,7 +381,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   })().toVar() as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
-    const tb = (tauBank as N).toVar() as N
+    const tb = float(tauBank as N).toVar() as N
     If(tb.greaterThan(0.0001), () => { out.assign(exp(tb.negate())) })
     return out
   })().toVar() as N
@@ -414,8 +416,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const c1 = dot(view, sDir).toVar() as N
         If(c1.greaterThan(0.25), () => {
           // The eighth power as three squarings: pow costs a log and an exp per pixel.
-          const c2 = c1.mul(c1) as N
-          const c4 = c2.mul(c2) as N
+          const c2 = c1.mul(c1).toVar() as N
+          const c4 = c2.mul(c2).toVar() as N
           const lobe = c4.mul(c4) as N
           const share = tauA.div(tau.add(tauA).add(1e-6)) as N
           out.assign(vec3(sCol).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
