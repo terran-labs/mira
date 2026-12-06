@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, smoothstep, step, uniform, uv, vec2, vec3, vec4,
+  positionView, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -128,14 +128,23 @@ export class MaterializationPad implements System {
       })
       return out
     })()
-    // Inner target ring at r = 1.85 m.
-    const innerRing = float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs()))
-    // Forward exit chevron pointing toward -Z (volcano road direction).
-    const absPosX = abs(pos.x).toVar()
-    const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
-    const chevronBand = float(1).sub(smoothstep(0.06, 0.16, fwdDist))
-    const chevronSpan = step(pos.z, -2.6).mul(step(absPosX, 1.35))
-    const chevron = chevronBand.mul(chevronSpan)
+    // Inner target ring at r = 1.85 m and forward exit chevron pointing toward -Z (volcano road).
+    const innerRing = Fn(() => {
+      const out = float(0).toVar()
+      If(r.lessThan(2.05), () => {
+        out.assign(float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs())))
+      })
+      return out
+    })()
+    const chevron = Fn(() => {
+      const out = float(0).toVar()
+      const absPosX = abs(pos.x).toVar()
+      If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
+        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
+        out.assign(float(1).sub(smoothstep(0.06, 0.16, fwdDist)))
+      })
+      return out
+    })()
 
     const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
     const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r))).toVar()
