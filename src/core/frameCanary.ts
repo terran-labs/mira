@@ -73,18 +73,19 @@ export class FrameCanary {
 
   private wrap(): void {
     const device = this.device, create = device.createCommandEncoder.bind(device)
+    const slotMask = CANARY_SLOTS - 1, readMask = READ_EVERY - 1
     device.createCommandEncoder = (descriptor?: GPUCommandEncoderDescriptor) => {
       const encoder = create(descriptor)
-      const finish = encoder.finish.bind(encoder)
+      const rawFinish = encoder.finish
       encoder.finish = (d?: GPUCommandBufferDescriptor) => {
         this.events.pixelRatio(this.host.pixelRatio())
-        const n = this.seq++, slot = n % CANARY_SLOTS
+        const n = this.seq++, slot = n & slotMask
         // Clear this buffer's slot on the queue (ordered before its submit), then mark it from inside.
         device.queue.writeBuffer(this.ring, slot * 4, this.zero)
         encoder.copyBufferToBuffer(this.ones, 0, this.ring, slot * 4, 4)
         this.frameOf.set(n, this.host.frames())
         let read = -1
-        if (n % READ_EVERY === READ_EVERY - 1) {
+        if ((n & readMask) === readMask) {
           read = this.stagingBusy.indexOf(false)
           if (read >= 0) {
             this.stagingBusy[read] = true
@@ -92,7 +93,7 @@ export class FrameCanary {
             encoder.copyBufferToBuffer(this.ring, 0, this.staging[read], 0, CANARY_SLOTS * 4)
           }
         }
-        const buffer = finish(d)
+        const buffer = rawFinish.call(encoder, d)
         this.bufferSeq.set(buffer, n)
         if (read >= 0) this.pendingRead.set(n, read)
         return buffer
@@ -101,8 +102,7 @@ export class FrameCanary {
     }
     const queue = device.queue, submit = queue.submit.bind(queue)
     queue.submit = (buffers: Iterable<GPUCommandBuffer>) => {
-      const all = Array.from(buffers)
-      let list = all
+      let list: GPUCommandBuffer[] = Array.isArray(buffers) ? buffers : Array.from(buffers)
       // The test hook: the last buffer is accepted as far as the game knows, and never runs,
       // exactly what a silently dropped command buffer looks like.
       if (this.withhold > 0 && list.length) {
@@ -116,8 +116,8 @@ export class FrameCanary {
         }
       }
       submit(list)
-      for (const b of list) {
-        const n = this.bufferSeq.get(b)
+      for (let i = 0; i < list.length; i++) {
+        const n = this.bufferSeq.get(list[i])
         if (n === undefined) continue
         this.submitted.add(n)
         const read = this.pendingRead.get(n)
@@ -130,21 +130,30 @@ export class FrameCanary {
   /** Read the ring as the buffer `upTo` left it: every submitted buffer up to it should have marked its slot. */
   private async check(upTo: number, read: number): Promise<void> {
     const staging = this.staging[read]
+    const slotMask = CANARY_SLOTS - 1
+    let mapped = false
     try {
       await staging.mapAsync(MAP_READ_MODE)
-      const ring = new Uint32Array(staging.getMappedRange().slice(0))
-      staging.unmap()
+      mapped = true
+      const ring = new Uint32Array(staging.getMappedRange())
       // The reading buffer itself never ran: count it; the others are checked by the next read.
-      if (ring[upTo % CANARY_SLOTS] === SENTINEL) { this.submitted.delete(upTo); this.checked++; this.drop(upTo); return }
+      if (ring[upTo & slotMask] === SENTINEL) {
+        staging.unmap(); mapped = false
+        this.submitted.delete(upTo); this.checked++; this.drop(upTo); return
+      }
       const from = Math.max(this.checkedUpTo + 1, upTo - CANARY_SLOTS + 1)
       for (let n = from; n <= upTo; n++) {
         if (!this.submitted.has(n)) continue // never submitted by the game: not the browser's doing
         this.submitted.delete(n); this.checked++
-        if (ring[n % CANARY_SLOTS] !== 1) this.drop(n)
+        if (ring[n & slotMask] !== 1) this.drop(n)
         this.frameOf.delete(n)
       }
+      staging.unmap(); mapped = false
       this.checkedUpTo = upTo
-    } catch { /* A lost device: the loss record says so. */ } finally { this.stagingBusy[read] = false }
+    } catch { /* A lost device: the loss record says so. */ } finally {
+      if (mapped) { try { staging.unmap() } catch { /* already unmapped or lost */ } }
+      this.stagingBusy[read] = false
+    }
   }
 
   private drop(n: number): void {
