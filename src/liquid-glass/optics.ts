@@ -1,4 +1,4 @@
-import { Fn, If, clamp, dot, float, max, min, mix, reflect, refract, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Fn, If, clamp, dot, float, max, min, mix, refract, smoothstep, vec2, vec3 } from 'three/tsl'
 
 type N = any // Composable TSL expression, as in PostChain.
 
@@ -32,13 +32,14 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       const arc = max(float(1).sub(u.mul(u)), 0).sqrt().toVar()
       const rise = thickness.mul(0.48).toVar()
       const height = thickness.sub(rise).add(rise.mul(arc)).toVar()
+      const heightInvSize = invSize.mul(height).toVar()
       // dz/dd = -rise*u/(width*arc). Multiply the normal through by the
       // denominator so the vertical tangent at the edge remains finite.
       const normal = vec3(vec2(gradient.mul(rise.mul(u))), float(width.mul(arc) as N)).normalize().toVar()
       const incident = vec3(0, 0, -1)
       const exit = (index: N) => {
         const ray = refract(incident, normal, float(1).div(index)).toVar()
-        return clamp(screen.add(ray.xy.mul(height).div(max(ray.z.negate(), 0.001)).mul(invSize)), 0, 1)
+        return clamp(screen.add(ray.xy.div(max(ray.z.negate(), 0.001)).mul(heightInvSize)), 0, 1)
       }
       const halfSpread = material.w.mul(0.5).toVar()
       const gUv = exit(ior).toVar()
@@ -48,21 +49,21 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       const omz2 = omz.mul(omz).toVar()
       fresnel.assign(f0.add(float(1).sub(f0).mul(omz2.mul(omz2).mul(omz))))
       // A broad window and a dark surround, reflected by the very same surface.
-      const reflected = reflect(incident, normal)
-      // Pre-normalised (-0.62, -0.70, 0.35) avoids per-fragment constant normalize().
-      const window = smoothstep(-0.15, 0.8, dot(reflected, vec3(-0.6209349, -0.7010556, 0.3505278)))
+      // reflect((0,0,-1), n) dot w === 2 * n.z * dot(n, w) - w.z for unit normal n.
+      const winDot = normal.z.mul(2).mul(dot(normal, vec3(-0.6209349, -0.7010556, 0.3505278))).sub(0.3505278)
+      const window = smoothstep(-0.15, 0.8, winDot)
       environment.assign(mix(vec3(0.12, 0.13, 0.15), vec3(1.12, 1.15, 1.18), window))
     }).Else(() => {
       through.assign(sample(screen))
     })
     // A small scatter around the green ray supplies frost without blurring away
-    // the image folded through the bevel. Skip 2 scatter fetches when frost is 0.
-    const frost = vec3(through).toVar()
+    // the image folded through the bevel. Skip 2 scatter fetches and mix when frost is 0.
     If(state.x.greaterThan(0.001), () => {
       const scatter = vec2(0.16, -0.16).mul(state.x).mul(invSize).toVar()
-      frost.assign(sample(clamp(green.add(scatter), 0, 1)).add(sample(clamp(green.sub(scatter), 0, 1))).mul(0.5))
+      const frost = sample(clamp(green.add(scatter), 0, 1)).add(sample(clamp(green.sub(scatter), 0, 1))).mul(0.5)
+      through.assign(mix(through, frost, 0.065))
     })
-    const transmitted = mix(mix(through, frost, 0.065), tint.rgb, tint.a)
+    const transmitted = mix(through, tint.rgb, tint.a)
     return mix(transmitted, environment, fresnel)
   })()
 }
