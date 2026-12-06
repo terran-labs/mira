@@ -37,8 +37,8 @@ export function skipFactors(kind:string):{friction:number;keep:number}{
 export function planingFactor(kind:string):number{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?p.planing.value:1}
 const point=new THREE.Vector3(),q=new THREE.Quaternion(),flow={x:0,z:0},slope={x:0,z:0}
 /** Match the four hull columns used by the force pass, including pitched contact. */
-export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain):boolean {
- const p=body.translation(),r=body.rotation();q.set(r.x,r.y,r.z,r.w)
+export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain,pos?:{x:number;y:number;z:number},rot?:{x:number;y:number;z:number;w:number}):boolean {
+ const p=pos??body.translation(),r=rot??body.rotation();q.set(r.x,r.y,r.z,r.w)
  for(let i=0;i<4;i++){
   point.set(i&1?.8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
   if(terrain.liquidKindAt?.(point.x,point.z)==='water' &&
