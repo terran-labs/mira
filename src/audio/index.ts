@@ -647,8 +647,8 @@ export class GameAudio implements System {
     const now = this.context?.currentTime ?? 0
     for (const [other, scrape] of this.scrapes) if (all || now - scrape.at > 0.1 || !alive(other)) { if (immediate) scrape.voice.stop(); else scrape.voice.release(); this.scrapes.delete(other) }
   }
-  private readonly pairAt: Position = { x: 0, y: 0, z: 0 }
-  private readonly pairScratch = { along: 0, slide: 0, total: 0, at: { x: 0, y: 0, z: 0 } }
+  private pairAt?: Position
+  private pairScratch?: { along: number; slide: number; total: number; at: Position }
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
     const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
@@ -657,10 +657,10 @@ export class GameAudio implements System {
     const total = Math.sqrt(totalSq)
     const along = dSq > 1e-6 ? (rx * dx + ry * dy + rz * dz) / Math.sqrt(dSq) : total
     // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
-    const at = this.pairAt
+    const at = (this.pairAt ??= { x: 0, y: 0, z: 0 })
     if (dSq < 144) { at.x = (pa.x + pb.x) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + pb.z) * 0.5 }
     else { at.x = pa.x; at.y = pa.y; at.z = pa.z }
-    const out = this.pairScratch
+    const out = (this.pairScratch ??= { along: 0, slide: 0, total: 0, at })
     out.along = along
     out.slide = Math.sqrt(Math.max(0, totalSq - along * along))
     out.total = total
