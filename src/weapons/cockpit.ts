@@ -22,8 +22,6 @@ export function clearCockpit(handle: number): void {
   cockpits.delete(handle)
 }
 
-const q = new THREE.Quaternion()
-
 /**
  * The muzzle in the body's frame: its cockpit if registered, else `up` metres above and
  * `ahead` metres in front of its centre.
@@ -35,6 +33,15 @@ export function muzzleLocal(handle: number, out: THREE.Vector3, up = 0.4, ahead 
 
 /** The muzzle in the world, from the body's simulated pose. */
 export function muzzleWorld(body: { handle: number; translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }, out: THREE.Vector3, up = 0.4, ahead = 2.4): THREE.Vector3 {
+  muzzleLocal(body.handle, out, up, ahead)
   const r = body.rotation(), t = body.translation()
-  return muzzleLocal(body.handle, out, up, ahead).applyQuaternion(q.set(r.x, r.y, r.z, r.w)).add(t as THREE.Vector3Like)
+  const vx = out.x, vy = out.y, vz = out.z
+  const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+  const tx = 2 * (qy * vz - qz * vy)
+  const ty = 2 * (qz * vx - qx * vz)
+  const tz = 2 * (qx * vy - qy * vx)
+  out.x = vx + qw * tx + (qy * tz - qz * ty) + t.x
+  out.y = vy + qw * ty + (qz * tx - qx * tz) + t.y
+  out.z = vz + qw * tz + (qx * ty - qy * tx) + t.z
+  return out
 }
