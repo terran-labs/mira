@@ -48,6 +48,8 @@ let previous: (() => number) | null = null
 let switchedAt = -Infinity
 /** Seconds to calm the sea before a clock change and to raise it after: half each. */
 export const CLOCK_SWITCH_SECONDS = 1.2
+const HALF_CLOCK_SWITCH = CLOCK_SWITCH_SECONDS * 0.5
+const INV_HALF_CLOCK_SWITCH = 1 / HALF_CLOCK_SWITCH
 const wall = () => (typeof performance === 'undefined' ? Date.now() : performance.now()) / 1000
 
 /**
@@ -64,7 +66,7 @@ export function setWaterClock(fn: () => number): void {
 export function waterTime(): number {
   if (!previous) return clock()
   const since = wall() - switchedAt
-  if (since >= CLOCK_SWITCH_SECONDS / 2) {
+  if (since >= HALF_CLOCK_SWITCH) {
     previous = null
     return clock()
   }
@@ -78,8 +80,7 @@ export function waveScale(): number {
     switchedAt = -Infinity
     return 1
   }
-  const half = CLOCK_SWITCH_SECONDS * 0.5
-  const x = Math.min(1, Math.abs(since - half) / half)
+  const x = Math.min(1, Math.abs(since - HALF_CLOCK_SWITCH) * INV_HALF_CLOCK_SWITCH)
   return x * x * (3 - 2 * x)
 }
 
@@ -136,7 +137,9 @@ class SeaWaves {
       })
       this.fans.set(k, set)
       // Keep only the fans in use and the next one.
-      for (const old of this.fans.keys()) if (old < k - 1) this.fans.delete(old)
+      if (this.fans.size > 3) {
+        for (const old of this.fans.keys()) if (old < k - 1) this.fans.delete(old)
+      }
     }
     return set
   }
