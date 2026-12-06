@@ -66,6 +66,12 @@ export const AERIAL_SUN_GLOW = 0.25
 let rayleighRParam = params.get('sky.rayleighR')
 let rayleighGParam = params.get('sky.rayleighG')
 let rayleighBParam = params.get('sky.rayleighB')
+let lastRayR = NaN
+let lastRayG = NaN
+let lastRayB = NaN
+let cachedAerialX = 1
+let cachedAerialY = 1
+let cachedAerialZ = 1
 
 /**
  * Per channel weights for the aerial layer: the sky's Rayleigh scattering (sky.rayleighR, G
@@ -76,9 +82,15 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
   if (!rayleighGParam) rayleighGParam = params.get('sky.rayleighG')
   if (!rayleighBParam) rayleighBParam = params.get('sky.rayleighB')
   const r = Number(rayleighRParam?.value ?? 1), g = Number(rayleighGParam?.value ?? 1), b = Number(rayleighBParam?.value ?? 1)
-  const mean = (r + g + b) * (1 / 3) || 1
-  const halfInvMean = 0.5 / mean
-  return out.set(0.5 + r * halfInvMean, 0.5 + g * halfInvMean, 0.5 + b * halfInvMean)
+  if (r !== lastRayR || g !== lastRayG || b !== lastRayB) {
+    lastRayR = r; lastRayG = g; lastRayB = b
+    const mean = (r + g + b) * (1 / 3) || 1
+    const halfInvMean = 0.5 / mean
+    cachedAerialX = 0.5 + r * halfInvMean
+    cachedAerialY = 0.5 + g * halfInvMean
+    cachedAerialZ = 0.5 + b * halfInvMean
+  }
+  return out.set(cachedAerialX, cachedAerialY, cachedAerialZ)
 }
 
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
@@ -236,10 +248,15 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const density = live(state.density, (f) => readHaze(f).density)
   const invHeight = live(1 / state.height, (f) => 1 / readHaze(f).height)
   const sea = live(state.sea, (f) => readHaze(f).sea)
+  let lastTintR = NaN, lastTintG = NaN, lastTintB = NaN
   const tintNormU = live(tintNorm, () => {
     const r = hazeTintR.value, g = hazeTintG.value, b = hazeTintB.value
-    const invLum = 1 / Math.max(r * 0.2126 + g * 0.7152 + b * 0.0722, 0.05)
-    return tintNorm.set(r * invLum, g * invLum, b * invLum)
+    if (r !== lastTintR || g !== lastTintG || b !== lastTintB) {
+      lastTintR = r; lastTintG = g; lastTintB = b
+      const invLum = 1 / Math.max(r * 0.2126 + g * 0.7152 + b * 0.0722, 0.05)
+      tintNorm.set(r * invLum, g * invLum, b * invLum)
+    }
+    return tintNorm
   })
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
@@ -250,12 +267,18 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The camera's scaled height in each layer and its exp, once per render rather than per
   // pixel: (haze a_c, exp(-a_c), aerial a_c, exp(-a_c)). Same camera as `cameraPosition`.
   const camTerms = new THREE.Vector4(0, 1, 0, 1)
+  let lastCamY = NaN, lastCamSea = NaN, lastCamH = NaN, lastCamAH = NaN
   const camU = live(camTerms, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
     const h = readHaze(frame)
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
-    const above = Math.max(camY - h.sea, -5)
-    const a = above / h.height, b = above / aerialHeightNow()
-    return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
+    const ahNow = aerialHeightNow()
+    if (camY !== lastCamY || h.sea !== lastCamSea || h.height !== lastCamH || ahNow !== lastCamAH) {
+      lastCamY = camY; lastCamSea = h.sea; lastCamH = h.height; lastCamAH = ahNow
+      const above = Math.max(camY - h.sea, -5)
+      const a = above / h.height, b = above / ahNow
+      camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
+    }
+    return camTerms
   })
   const above = max(y.sub(sea), -5.0).toVar() as N
   // The aerial layer's mean density along the sight line, for its own depth below. With the
@@ -325,7 +348,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const atPixel = mapAt(1).toVar()
         const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
         const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
-        const coastSum = banks.atCamera.x.add(atPixel.r).toVar() as N
+        const coastSum = float(0).toVar() as N
+        If(hasCoast, () => {
+          coastSum.assign(banks.atCamera.x.add(atPixel.r))
+        })
         const valleySum = float(0).toVar() as N
         If(hasValley, () => {
           If(banks.atCamera.y.greaterThan(0.0001), () => {
@@ -339,7 +365,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
           const mid = mapAt(0.5).toVar()
-          coastSum.addAssign(mid.r.mul(4))
+          If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
             valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
           })
@@ -434,9 +460,13 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // by taking the planet's blue haze tint or the ground's green.
   let bankColor: N
   if (banks && sun?.sky) {
-    // Lit mist colour depends only on per-frame sky/sun uniforms; evaluate once per frame on CPU.
+    // Lit mist colour depends only on per-frame sky/sun uniforms; evaluate once per render on CPU.
     const bankLitValue = new THREE.Vector3()
-    bankColor = live(bankLitValue, () => {
+    let lastBankRenderId = -1
+    bankColor = live(bankLitValue, (frame?: { renderId?: number }) => {
+      const rid = frame?.renderId
+      if (rid !== undefined && rid === lastBankRenderId) return bankLitValue
+      if (rid !== undefined) lastBankRenderId = rid
       const skyC = sun.sky!()
       const sunD = sun.direction()
       const sunC = sun.color()
