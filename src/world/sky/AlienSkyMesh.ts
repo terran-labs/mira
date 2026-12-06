@@ -201,8 +201,11 @@ const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
   If(g.greaterThan(0.001), () => {
     const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9).toVar() as N
     const lumRatio = lum.mul(1 / GLOW_KNEE).toVar()
-    const above = max(lumRatio, 1.0)
-    const gradedLum = float(GLOW_KNEE).mul(min(lumRatio, 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
+    // Most dusk/dawn sky pixels away from the solar cone have lumRatio <= 1 (above == 1); skip pow(1, p).
+    const gradedLum = float(lum).toVar()
+    If(lumRatio.greaterThan(1.0), () => {
+      gradedLum.assign(float(GLOW_KNEE).mul(pow(lumRatio, float(1.0).sub(g.mul(1.0 - GLOW_POWER)))))
+    })
     const hi = max(b.x, max(b.y, b.z)).toVar(), lo = min(b.x, min(b.y, b.z))
     const invHi = float(1.0).div(max(hi, 1e-9)).toVar()
     const sat = hi.sub(lo).mul(invHi)
@@ -569,13 +572,16 @@ export class AlienSkyMesh extends Mesh {
           atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
           air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
           open.assign(float(1.0).sub(ray.ground))
-          // A low sun's light leans to the planet's glow tint along deep sight lines (planetaryAtmo.planetarySkyBase).
-          const tint = this.glowTint as N
-          const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
           // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
           const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
           const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
-          const scattered = rayPow.mul(atmoU.light.x).mul(warm).toVar() as N
+          const scattered = rayPow.mul(atmoU.light.x).toVar() as N
+          // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
+          If(grade.greaterThan(0.001), () => {
+            const tint = this.glowTint as N
+            const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
+            scattered.mulAssign(warm)
+          })
           // Deep air glows pale: the light scattered more than once that single scattering leaves out.
           const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column).toVar()
           const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722)).toVar()
@@ -664,8 +670,17 @@ export class AlienSkyMesh extends Mesh {
       const starsPossible = field.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
       If(starsPossible, () => {
         // Above the air the stars are out by day wherever the sky is dark, and never in front of the planet.
-        const dark = float(1.0).sub(smoothstep(0.02, 0.4, dot(graded, vec3(0.2126, 0.7152, 0.0722))))
-        const starsHere = select(atmoOn, max(field, (atmoU.extra.y as N).mul(dark)).mul(open), field).toVar() as N
+        // Uniform-guard sky luminance dot + smoothstep so ground-level night skies (extra.y == 0) skip them.
+        const starsHere = float(field).toVar() as N
+        If(atmoOn, () => {
+          const dayStar = atmoU.extra.y as N
+          If(dayStar.greaterThan(0.001), () => {
+            const dark = float(1.0).sub(smoothstep(0.02, 0.4, dot(graded, vec3(0.2126, 0.7152, 0.0722))))
+            starsHere.assign(max(field, dayStar.mul(dark)).mul(open))
+          }).Else(() => {
+            starsHere.assign(field.mul(open))
+          })
+        })
         const sp = direction.mul(STAR_CELLS).toVar() as N
         // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
         const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
