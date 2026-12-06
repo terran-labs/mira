@@ -72,12 +72,15 @@ export class RemoteCharges {
   update(dt: number): void {
     if (this.live.size === 0) return
     const time = this.game.time, plasma = thunderPlasmaLook.value
+    const posDt = dt > 0 ? dt : 0
+    const chargeStep = posDt / Math.max(0.05, bigRedCharge.value)
+    const aimAlpha = 1 - Math.exp(-posDt * 14)
     for (const [id, c] of this.live) {
       const vehicle = this.hooks.vehicleOf(id)
       if (!vehicle || time - c.heardAt > CHARGE_SILENCE) { this.end(id); continue }
-      c.charge = Math.min(1, c.charge + Math.max(0, dt) / Math.max(0.05, bigRedCharge.value))
+      c.charge = Math.min(1, c.charge + chargeStep)
       // Toward the aim last heard, most of the way in a tenth of a second.
-      c.shown.lerp(c.heard, 1 - Math.exp(-Math.max(0, dt) * 14))
+      c.shown.lerp(c.heard, aimAlpha)
       if (c.shown.lengthSq() < 1e-6) c.shown.copy(c.heard)
       c.shown.normalize()
       if (!plasma) { c.slot?.release(); c.slot = null; continue }
