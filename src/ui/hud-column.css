@@ -362,6 +362,7 @@
   animation: hh-in .16s ease-out; transition: opacity .16s ease;
 }
 .hud-help .hh-row.is-leaving { opacity: 0; }
+:root .mira-shell .hud-help .hh-row.is-learned { opacity: 0; animation: none; }
 @keyframes hh-in { from { opacity: 0; } }
 .hud-help .hh-caps { display: flex; gap: 3px; }
 .hud-help .hh-row[data-kind=prompt] { color: var(--s3-ink); }

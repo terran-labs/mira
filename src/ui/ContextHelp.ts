@@ -23,6 +23,7 @@
  *
  * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
  */
+import type { PilotingAction } from './PilotingHints'
 import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
@@ -37,6 +38,7 @@ export interface HelpEntry {
   /** Keys on a keyboard, button names on touch; drawn as caps. */
   readonly caps: readonly string[]
   readonly text: string
+  readonly learned?: boolean
   readonly action?: HelpAction
 }
 
@@ -57,6 +59,7 @@ export interface HelpState {
   /** A parked jet pushed but not lifted (PlayHints), for a few seconds. */
   readonly liftOff: boolean
   /** Touch: the jet's first-use list is still to be seen on this device. */
+  readonly performed?: ReadonlySet<PilotingAction>
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
   readonly nearPad?: boolean
@@ -121,8 +124,29 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       if (out[i].id === 'jet.mode') { out.splice(i, 1); break }
     }
   }
+  // Keep a learned row's grid cell so later hints and the Escape key stay anchored.
+  if (s.performed?.size) {
+    for (let i = 0; i < out.length; i++) {
+      const row = out[i]
+      const action = pilotingAction(row.id, s.flight)
+      if (action && s.performed.has(action)) out[i] = { ...row, learned: true }
+    }
+  }
   if (out.length > 1) out.sort((a, b) => a.priority - b.priority)
   return out
+}
+
+// Expanded keyboard, locked keyboard and touch rows teach the same controls.
+function pilotingAction(id: string, flight: boolean): PilotingAction | undefined {
+  switch (id) {
+    case 'jet.0': case 'jet.touch.0': case 'jet.throttle': return flight ? 'latch' : 'lift'
+    case 'jet.1': return flight ? 'pitch' : 'move'
+    case 'jet.pitch': case 'jet.touch.1': return 'pitch'
+    case 'jet.2': return flight ? 'bank' : 'turn'
+    case 'jet.3': return 'brake'
+    case 'jet.mode': case 'jet.touch.2': case 'fly': case 'hovercraft.mode': return 'mode'
+    case 'hovercraft.trim': return 'trim'
+  }
 }
 
 /** Where the stack hangs: under the column's rows (desktop, cursor free) or under the gear drum. */
@@ -193,7 +217,7 @@ export class ContextHelp {
       this.element.classList.remove('is-moving')
     }
     if (entries === this.lastEntries) return
-    const key = entries.map(e => `${e.id}:${e.text}:${e.caps.join('+')}`).join('|')
+    const key = entries.map(e => `${e.id}:${e.learned ? 1 : 0}:${e.text}:${e.caps.join('+')}`).join('|')
     this.lastEntries = entries
     if (key === this.key) return
     this.key = key
@@ -205,6 +229,7 @@ export class ContextHelp {
       if (row) {
         if (row.leaving) { row.leaving = 0; row.el.classList.remove('is-leaving') }
         if (row.entry.text !== entry.text || row.entry.caps.join('+') !== entry.caps.join('+')) this.fill(row.el, entry)
+        if (row.entry.learned !== entry.learned) this.setLearned(row.el, entry)
         row.entry = entry
       } else {
         row = { entry, el: this.make(entry), leaving: 0 }
@@ -233,7 +258,13 @@ export class ContextHelp {
     }
     el.className = 'hh-row'; el.dataset.id = entry.id; el.dataset.kind = entry.kind
     this.fill(el, entry)
+    if (entry.learned) this.setLearned(el, entry)
     return el
+  }
+
+  private setLearned(el: HTMLElement, entry: HelpEntry): void {
+    el.inert = Boolean(entry.learned)
+    el.classList.toggle('is-learned', el.inert)
   }
 
   private fill(el: HTMLElement, entry: HelpEntry): void {
