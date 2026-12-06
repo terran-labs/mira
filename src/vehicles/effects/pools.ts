@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, normalize, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -93,6 +93,11 @@ export interface PoolSource {
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water. */
 export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean) => void
 
+const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
+const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
+const INV_FADE_FAR = 1 / FADE_FAR
+const INV_MAX_CELLS_M1 = 1 / (MAX_CELLS - 1)
+const INV_LN2 = 1 / Math.LN2
 const local = new T.Vector3(), lamp = new T.Vector3(), axis = new T.Vector3(), lower = new T.Vector3(), along = new T.Vector3(), q = new T.Quaternion()
 
 export class GroundPools {
@@ -161,13 +166,17 @@ export class GroundPools {
    */
   update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number): void {
     let n = 0, vertexCount = 0, indexCount = 0
-    for (const s of sources) {
+    const positions = this.positions, strengths = this.strengths, beneath = this.beneath
+    const tints = this.tints, lamps = this.lamps, axes = this.axes, slopes = this.slopes, indices = this.indices
+    const hasGroundAt = groundAt !== undefined
+    for (let si = 0; si < sources.length; si++) {
+      const s = sources[si]
       if (n >= this.capacity) break
       if (!(s.strength > 0) || !s.object.visible) continue
       const o = s.object
       const distSq = camera.distanceToSquared(o.position)
-      if (distSq > POOL_RANGE * POOL_RANGE) continue
-      const fade = distSq <= (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR) ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * (1 / FADE_FAR)
+      if (distSq > POOL_RANGE_SQ) continue
+      const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
       const strength = s.strength * fade
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose.
@@ -194,14 +203,14 @@ export class GroundPools {
       const rz = radius * Math.sqrt(Math.max(0, 1 - axis.z * axis.z))
       const minX = Math.min(lamp.x, endX - rx), maxX = Math.max(lamp.x, endX + rx)
       const minZ = Math.min(lamp.z, endZ - rz), maxZ = Math.max(lamp.z, endZ + rz)
-      const minPitch = Math.max(maxX - minX, maxZ - minZ) * (1 / (MAX_CELLS - 1))
-      const pitch = minPitch <= cell ? cell : cell * 2 ** Math.ceil(Math.log2(minPitch / cell))
+      const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
+      const pitch = minPitch <= cell ? cell : cell * (1 << Math.ceil(Math.log(minPitch / cell) * INV_LN2))
       const invPitch = 1 / pitch
       const left = origin + pitch * Math.floor((minX - origin) * invPitch)
       const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
       const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
       const tx = lamp.x + along.x * 8, tz = lamp.z + along.z * 8
-      tintAt(tx, tz, this.tint, groundAt !== undefined && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
+      tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const cosSpread = Math.cos(pose.spread)
       const first = vertexCount
       const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
@@ -213,13 +222,13 @@ export class GroundPools {
           const v = vertexCount++
           const v3 = v * 3, v4 = v * 4
           const y = surfaceAt(x, z)
-          this.positions[v3] = x; this.positions[v3 + 1] = y + LIFT; this.positions[v3 + 2] = z
-          this.strengths[v] = strength
+          positions[v3] = x; positions[v3 + 1] = y + LIFT; positions[v3 + 2] = z
+          strengths[v] = strength
           // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
-          this.beneath[v] = groundAt !== undefined && y < heightAt(x, z) - 0.01 ? 1 : 0
-          this.tints[v3] = tr; this.tints[v3 + 1] = tg; this.tints[v3 + 2] = tb
-          this.lamps[v4] = lx; this.lamps[v4 + 1] = ly; this.lamps[v4 + 2] = lz; this.lamps[v4 + 3] = cosSpread
-          this.axes[v4] = ax; this.axes[v4 + 1] = ay; this.axes[v4 + 2] = az; this.axes[v4 + 3] = reach
+          beneath[v] = hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
+          tints[v3] = tr; tints[v3 + 1] = tg; tints[v3 + 2] = tb
+          lamps[v4] = lx; lamps[v4 + 1] = ly; lamps[v4 + 2] = lz; lamps[v4 + 3] = cosSpread
+          axes[v4] = ax; axes[v4 + 1] = ay; axes[v4 + 2] = az; axes[v4 + 3] = reach
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
@@ -234,11 +243,11 @@ export class GroundPools {
           const v = rowBase + i
           const hasW = i > 0, hasE = i + 1 < cols
           const west = hasW ? v - 1 : v, east = hasE ? v + 1 : v
-          this.slopes[v * 2] = (this.positions[east * 3 + 1] - this.positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
-          this.slopes[v * 2 + 1] = (this.positions[(v + southOff) * 3 + 1] - this.positions[(v + northOff) * 3 + 1]) * scaleZ
+          slopes[v * 2] = (positions[east * 3 + 1] - positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+          slopes[v * 2 + 1] = (positions[(v + southOff) * 3 + 1] - positions[(v + northOff) * 3 + 1]) * scaleZ
           if (!hasE || !hasS) continue
-          this.indices[indexCount++] = v; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + 1
-          this.indices[indexCount++] = v + 1; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + cols + 1
+          indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
+          indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
         }
       }
       n++
@@ -310,8 +319,7 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
         const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)).toVar() as N
         If(spot.greaterThan(0.001), () => {
           // A rising slope can face the lamp even above its elevation.
-          const upward = normalize(vec3(slope.x.negate(), 1, slope.y.negate()))
-          const facing = max(dot(l, upward), float(0)) as N
+          const facing = max(l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))), float(0)) as N
           const dRatio = distance.div(axisA.w).toVar() as N
           const dRatio2 = dRatio.mul(dRatio).toVar() as N
           const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
