@@ -150,19 +150,18 @@ export const SPOT_PENUMBRA = 1, SPOT_DECAY = 1
 export const SPOT_MATCH = 1 / 8
 /** The beam's colour at the old full strength (the spot lights' and the cones'). */
 export const BEAM_COLOUR = new T.Color(1, .9965517, .875)
-const spotAxis = new T.Vector3(), spotWorld = new T.Vector3()
+const spotAxis = new T.Vector3()
 /**
  * Pose a spot light at lamp `x` (vehicle frame, already scaled) on a vehicle drawn at `size`.
  * Under water the beam widens, throws farther and brightens (underwaterBeam): the spot's
  * angle, distance and colour carry it, so its intensity stays the effects' own.
  */
 export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1): void {
-  spot.position.set(x, pose.y * size, pose.z * size)
+  const py = pose.y * size, pz = pose.z * size
+  spot.position.set(x, py, pz)
   // The lamp's depth from where its rig was last drawn: a frame behind, which is invisible.
-  const seaKindParam = cachedSeaKindParam ?? (cachedSeaKindParam = params.get('world.seaKind'))
-  const seaFrozenParam = cachedSeaFrozenParam ?? (cachedSeaFrozenParam = params.get('world.seaFrozen'))
-  const hasWaterSea = seaKindParam?.value === 1 && seaFrozenParam?.value !== true
-  const depth = hasWaterSea && spot.parent ? lampDepth(spotWorld.copy(spot.position).applyMatrix4(spot.parent.matrixWorld).y) : -Infinity
+  const e = spot.parent?.matrixWorld.elements
+  const depth = e ? lampDepth(e[1] * x + e[5] * py + e[9] * pz + e[13]) : -Infinity
   const boost = underwaterBeam(depth)
   spot.angle = Math.min(MAX_SPREAD, pose.spread * boost.spread); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
   spot.distance = pose.reach * boost.reach
