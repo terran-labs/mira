@@ -104,6 +104,9 @@ export interface SunkenSite {
 
 const unit01 = (bits: number): number => (bits >>> 0) / 4294967296
 const TAU = Math.PI * 2
+const FOOTPRINT_X = Float64Array.from({ length: 12 }, (_, k) => Math.cos((k / (k < 8 ? 8 : 4)) * TAU) * (k < 8 ? 1 : 0.5))
+const FOOTPRINT_Z = Float64Array.from({ length: 12 }, (_, k) => Math.sin((k / (k < 8 ? 8 : 4)) * TAU) * (k < 8 ? 1 : 0.5))
+const STARSHIP_REAR_R_REV = [5.0, 5.4, 5.9, 6.2, 6.3, 6.3] as const
 
 const layouts = new WeakMap<TerrainData, Map<number, SunkenSite[]>>()
 const ringGatesByLayout = new WeakMap<readonly SunkenSite[], { gates: SunkenSite[]; maxY: number }>()
@@ -153,21 +156,22 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   const clearOfMonument = (x: number, z: number, radius: number): boolean => {
     const m = data.monument
     if (!m) return true
-    return Math.hypot(wrapDelta(x, m.x, size), wrapDelta(z, m.z, size)) >= m.radius + radius + 24
+    const dx = wrapDelta(x, m.x, size), dz = wrapDelta(z, m.z, size), lim = m.radius + radius + 24
+    return dx * dx + dz * dz >= lim * lim
   }
   const clearOfSpawns = (x: number, z: number, minPad0: number, minOther: number): boolean => {
     const spawns = data.layout.spawns
+    const lim0Sq = minPad0 * minPad0, limOSq = minOther * minOther
     for (let i = 0; i < spawns.length; i++) {
       const sp = spawns[i]
-      const d = Math.hypot(wrapDelta(x, sp.x, size), wrapDelta(z, sp.z, size))
-      if (d < (i === 0 ? minPad0 : minOther)) return false
+      const dx = wrapDelta(x, sp.x, size), dz = wrapDelta(z, sp.z, size)
+      if (dx * dx + dz * dz < (i === 0 ? lim0Sq : limOSq)) return false
     }
     return true
   }
   const footprintLevel = (x: number, z: number, y: number, radius: number, maxDiff: number, minSubmerged: number): boolean => {
     for (let k = 0; k < 12; k++) {
-      const a = (k / (k < 8 ? 8 : 4)) * TAU, rr = k < 8 ? radius : radius * 0.5
-      const h = s.heightAt(x + Math.cos(a) * rr, z + Math.sin(a) * rr)
+      const h = s.heightAt(x + FOOTPRINT_X[k] * radius, z + FOOTPRINT_Z[k] * radius)
       if (Math.abs(h - y) >= maxDiff) return false
       if (minSubmerged > 0 && sea - h < minSubmerged) return false
     }
@@ -175,6 +179,7 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   }
 
   const spacing = size * 0.18
+  const spacingSq = spacing * spacing
   const sites: SunkenSite[] = []
 
   for (let slot = 0; slot < want; slot++) {
@@ -182,14 +187,20 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
     const wish = 0.9 + 0.25 * unit01(hash2(slot, 3, seed))
     let best: SunkenSite | null = null
     let bestScore = -Infinity
-    for (const c of deep) {
+    for (let ci = 0; ci < deep.length; ci++) {
+      const c = deep[ci]
       const scale = Math.min(wish, (c.depth - SUNKEN_HEADROOM) / SUNKEN_KIND_HEIGHT[kind])
       if (scale < 0.7) continue
       // Shallower beds catch more daylight; deep ones still invite exploration by glow beams.
       const light = 1 - Math.min(1, Math.max(0, (c.depth - 22) / 36))
       const score = scale * 2 + light * 3 + c.tie * 0.8
       if (score <= bestScore) continue
-      if (sites.some(o => Math.hypot(wrapDelta(c.x, o.x, size), wrapDelta(c.z, o.z, size)) < spacing)) continue
+      let tooClose = false
+      for (let si = 0; si < sites.length; si++) {
+        const dx = wrapDelta(c.x, sites[si].x, size), dz = wrapDelta(c.z, sites[si].z, size)
+        if (dx * dx + dz * dz < spacingSq) { tooClose = true; break }
+      }
+      if (tooClose) continue
       const radius = SUNKEN_KIND_RADIUS[kind] * scale
       if (!clearOfMonument(c.x, c.z, radius)) continue
       if (!clearOfSpawns(c.x, c.z, radius + 35, radius + 30)) continue
@@ -345,8 +356,7 @@ function starship(b: SolidBuilder, d: Dice, salt: number): void {
   }
 
   // Rear half: knocked aside and settled level, open front-to-back as a clear drive-through bay.
-  const rearR = [6.3, 6.3, 6.2, 5.9, 5.4, 5.0]
-  const rear = pathRings(spec.rearPts, (_, i) => ({ r: [...rearR].reverse()[i], c: PLATE }), 1, [0, 1, 0])
+  const rear = pathRings(spec.rearPts, (_, i) => ({ r: STARSHIP_REAR_R_REV[i], c: PLATE }), 1, [0, 1, 0])
   rear[5] = lean(rear[5], -spec.shear)
   pipe(b, rear, 0.8, seg, (i, k, inner) => {
     if (inner) {
