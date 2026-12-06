@@ -72,7 +72,6 @@ export interface WaterKnown {
 }
 export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1,known?:WaterKnown):void {
  if(known?.kinematic ?? body.isKinematic())return
- const profile=waterProfileOf(kind)
  const p=centre??known?.pos??body.translation()
  let rxX=0,rxY=0,rxZ=0,rzX=0,rzY=0,rzZ=0
  if(!radius){
@@ -82,9 +81,10 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   rxX=(1-(yy+zz))*.8;rxY=(xy+wz)*.8;rxZ=(xz-wy)*.8
   rzX=(xz+wy)*1.2;rzY=(yz-wx)*1.2;rzZ=(1-(xx+yy))*1.2
  }
- const mass=known?.mass??body.mass(),g=-world.gravity.y,n=radius?1:4,share=mass/n
- const buoyCoeff=profile.buoyancy.value,buoyScale=buoyCoeff*share*g,bulkShare=bulk*share
- const maxDrag=.8/Math.max(dt,.001),linDrag=waterLinearDrag.value,quadDrag=waterQuadraticDrag.value
+ const n=radius?1:4
+ // Defer mass/buoyancy/drag param reads until at least one column is actually submerged.
+ let wetInit=false
+ let buoyCoeff=0,buoyScale=0,bulkShare=0,maxDrag=0,linDrag=0,quadDrag=0
  let lin:{x:number;y:number;z:number}|null=known?.lin??null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
  let netFx=0,netFy=0,netFz=0,netTx=0,netTy=0,netTz=0,hasForce=false
  for(let i=0;i<n;i++){
@@ -97,6 +97,13 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const depth=surface-py
   const fraction=radius?THREE.MathUtils.clamp((depth+radius)*INV_ZORB_SPAN,0,1):THREE.MathUtils.clamp(depth+.5,0,1)
   if(fraction<=0)continue
+  if(!wetInit){
+   wetInit=true
+   const profile=waterProfileOf(kind)
+   const mass=known?.mass??body.mass(),g=-world.gravity.y,share=mass/n
+   buoyCoeff=profile.buoyancy.value;buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
+   maxDrag=.8/Math.max(dt,.001);linDrag=waterLinearDrag.value;quadDrag=waterQuadraticDrag.value
+  }
   flow.x=0;flow.z=0;terrain.liquidFlowAt?.(px,pz,flow)
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
   const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(px,pz)??0

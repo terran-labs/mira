@@ -419,11 +419,14 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
   // Push (per unit of the hull's mass) a tyre may apply at itself: water.buggy.wheelTorque of its quarter of the weight.
   const tyreCap = tyres ? Math.max(0, wheelSkipTorque.value) * g * 0.25 : 0
-  // Precompute body orthonormal basis (X=tyreAxle, Y=tyreUp, Z=fwd) once to avoid 4 per-corner applyQuaternion calls.
-  tyreAxle.set(1, 0, 0).applyQuaternion(rq); tyreUp.set(0, 1, 0).applyQuaternion(rq)
-  const bzX = tyreAxle.y * tyreUp.z - tyreAxle.z * tyreUp.y
-  const bzY = tyreAxle.z * tyreUp.x - tyreAxle.x * tyreUp.z
-  const bzZ = tyreAxle.x * tyreUp.y - tyreAxle.y * tyreUp.x
+  // Precompute body orthonormal basis (X=tyreAxle, Y=tyreUp, Z=fwd) directly from r without rq.set + 2x applyQuaternion.
+  const rx2 = r.x + r.x, ry2 = r.y + r.y, rz2 = r.z + r.z
+  const rxx = r.x * rx2, rxy = r.x * ry2, rxz = r.x * rz2
+  const ryy = r.y * ry2, ryz = r.y * rz2, rzz = r.z * rz2
+  const rwx = r.w * rx2, rwy = r.w * ry2, rwz = r.w * rz2
+  tyreAxle.set(1 - (ryy + rzz), rxy + rwz, rxz - rwy)
+  tyreUp.set(rxy - rwz, 1 - (rxx + rzz), ryz + rwx)
+  const bzX = rxz + rwy, bzY = ryz - rwx, bzZ = 1 - (rxx + ryy)
   if (tyres) {
     // Each tyre's lowest point: down in the wheel's own plane (across its axle, the body's x).
     tyreDown.set(0, -1, 0).addScaledVector(tyreAxle, tyreAxle.y)
@@ -678,25 +681,20 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
   const step = Math.max(dt, 1e-3)
   const k = Math.min(0.5 / step, wetGripWallow.value * (1 - hullGiveWay(skipping)) * slow)
   if (!(k > 0) || !(wheels.radius > 0)) return
-  const r = known?.rot ?? body.rotation(), mass = known?.mass ?? body.mass(), share = mass * 0.25
-  const I = body.principalInertia()
-  const mEff = 1 / (1 / mass + (wheels.x * wheels.x + wheels.z * wheels.z) / Math.max(1e-3, I.y))
-  wq.set(r.x, r.y, r.z, r.w)
-  // Precompute orthonormal body basis (bx, by, bz) once to avoid 6 applyQuaternion calls.
-  const bxX = 1 - 2 * (wq.y * wq.y + wq.z * wq.z), bxY = 2 * (wq.x * wq.y + wq.w * wq.z), bxZ = 2 * (wq.x * wq.z - wq.w * wq.y)
-  const byX = 2 * (wq.x * wq.y - wq.w * wq.z), byY = 1 - 2 * (wq.x * wq.x + wq.z * wq.z), byZ = 2 * (wq.y * wq.z + wq.w * wq.x)
-  const bzX = 2 * (wq.x * wq.z + wq.w * wq.y), bzY = 2 * (wq.y * wq.z - wq.w * wq.x), bzZ = 1 - 2 * (wq.x * wq.x + wq.y * wq.y)
-  hub.set(byX * wheels.radius, byY * wheels.radius, byZ * wheels.radius)
-  const frontGrip = wetGripFront.value
-  const af = wheels.steerFront ?? 0, ar = wheels.steerRear ?? 0
-  if (af === 0) frontLat.set(bxX, bxY, bxZ)
-  else { const cf = Math.cos(af), sf = Math.sin(af); frontLat.set(bxX * cf - bzX * sf, bxY * cf - bzY * sf, bxZ * cf - bzZ * sf) }
-  if (ar === af) rearLat.copy(frontLat)
-  else if (ar === 0) rearLat.set(bxX, bxY, bxZ)
-  else { const cr = Math.cos(ar), sr = Math.sin(ar); rearLat.set(bxX * cr - bzX * sr, bxY * cr - bzY * sr, bxZ * cr - bzZ * sr) }
+  const r = known?.rot ?? body.rotation()
+  // Precompute orthonormal body basis (bx, by, bz) directly from r.
+  const rx2 = r.x + r.x, ry2 = r.y + r.y, rz2 = r.z + r.z
+  const rxx = r.x * rx2, rxy = r.x * ry2, rxz = r.x * rz2
+  const ryy = r.y * ry2, ryz = r.y * rz2, rzz = r.z * rz2
+  const rwx = r.w * rx2, rwy = r.w * ry2, rwz = r.w * rz2
+  const bxX = 1 - (ryy + rzz), bxY = rxy + rwz, bxZ = rxz - rwy
+  const byX = rxy - rwz, byY = 1 - (rxx + rzz), byZ = ryz + rwx
+  const bzX = rxz + rwy, bzY = ryz - rwx, bzZ = 1 - (rxx + ryy)
   const invRadius = 1 / wheels.radius
-  const capCoeff = (0.45 * mEff) / (step * 4)
   const canFuse = Boolean(body.worldCom && body.linvel)
+  // Defer principalInertia() WASM call, mass, steer trig, and hub setup until at least one wheel is wet.
+  let wetInit = false
+  let share = 0, capCoeff = 0, frontGrip = 1
   let wCom: { x: number; y: number; z: number } | null = null
   let ang: { x: number; y: number; z: number } | null = null
   let netFx = 0, netFy = 0, netFz = 0
@@ -712,6 +710,22 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     // Wet from the tyre's bottom up to its hub, then wholly.
     const wet = THREE.MathUtils.clamp((surface - wp.y) * invRadius, 0, 1)
     if (!(wet > 0)) continue
+    if (!wetInit) {
+      wetInit = true
+      const mass = known?.mass ?? body.mass()
+      share = mass * 0.25
+      const I = body.principalInertia()
+      const mEff = 1 / (1 / mass + (wheels.x * wheels.x + wheels.z * wheels.z) / Math.max(1e-3, I.y))
+      capCoeff = (0.45 * mEff) / (step * 4)
+      hub.set(byX * wheels.radius, byY * wheels.radius, byZ * wheels.radius)
+      frontGrip = wetGripFront.value
+      const af = wheels.steerFront ?? 0, ar = wheels.steerRear ?? 0
+      if (af === 0) frontLat.set(bxX, bxY, bxZ)
+      else { const cf = Math.cos(af), sf = Math.sin(af); frontLat.set(bxX * cf - bzX * sf, bxY * cf - bzY * sf, bxZ * cf - bzZ * sf) }
+      if (ar === af) rearLat.copy(frontLat)
+      else if (ar === 0) rearLat.set(bxX, bxY, bxZ)
+      else { const cr = Math.cos(ar), sr = Math.sin(ar); rearLat.set(bxX * cr - bzX * sr, bxY * cr - bzY * sr, bxZ * cr - bzZ * sr) }
+    }
     const lat = front ? frontLat : rearLat
     // At the hub: a tyre radius up the body's own up axis from its bottom.
     wp.add(hub)
