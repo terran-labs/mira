@@ -615,6 +615,7 @@ export class JetPlume implements ThrusterOutletSource {
   private easedOnce = false
   /** Eased submersion of each nozzle, then each port (setWater). */
   private readonly wet: Eased[]
+  private allDry = true
   private readonly fittings: PlumeFittings
   private readonly shapeOf: PlumeShape
   /** Whether setColor has given an accent (thrusterAccent). */
@@ -721,22 +722,31 @@ export class JetPlume implements ThrusterOutletSource {
     this.portJet.x = hover && repulsorLoad > 0 ? (this.portJet.x + step * repulsorLoad * jetPortTravel.value) % 1 : 0
     const v = this.easedScratch
     for (let i = 0; i < 6; i++) {
-      const lightingPort = repulsorLoad > 0 && (i === 2 || i === 3) && tgt[i] > this.eased[i].x
-      v[i] = criticalEase(this.eased[i], tgt[i], lightingPort ? time * .2 : time, step)
+      const e = this.eased[i], target = tgt[i]
+      if (e.x === target && e.v === 0) { v[i] = target; continue }
+      const lightingPort = repulsorLoad > 0 && (i === 2 || i === 3) && target > e.x
+      v[i] = criticalEase(e, target, lightingPort ? time * .2 : time, step)
     }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
     this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1 + PORT_LOAD_WIDTH, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
   }
 
-  private sampleWaterPoint(water: PlumeWater | undefined, m: THREE.Matrix4, step: number, x: number, y: number, z: number, i: number): number {
-    scratch.set(x, y, z).applyMatrix4(m)
+  private sampleWaterPoint(water: PlumeWater | undefined, e: readonly number[], step: number, x: number, y: number, z: number, i: number): number {
+    const w = this.wet[i]
     let goal = 0
-    if (water?.liquidKindAt?.(scratch.x, scratch.z) === 'water') {
-      const under = (water.liquidHeightAt?.(scratch.x, scratch.z) ?? -Infinity) - scratch.y
-      const u = Math.min(1, Math.max(0, (under + WATERLINE_BAND) / (2 * WATERLINE_BAND)))
-      goal = u * u * (3 - 2 * u)
+    if (water?.liquidKindAt) {
+      const wx = e[0] * x + e[4] * y + e[8] * z + e[12]
+      const wy = e[1] * x + e[5] * y + e[9] * z + e[13]
+      const wz = e[2] * x + e[6] * y + e[10] * z + e[14]
+      if (water.liquidKindAt(wx, wz) === 'water') {
+        const under = (water.liquidHeightAt?.(wx, wz) ?? -Infinity) - wy
+        const u = Math.min(1, Math.max(0, (under + WATERLINE_BAND) * (1 / (2 * WATERLINE_BAND))))
+        goal = u * u * (3 - 2 * u)
+      }
     }
-    return Math.min(1, Math.max(0, criticalEase(this.wet[i], goal, step > 0 ? WATERLINE_EASE : 0, step)))
+    if (goal === 0 && w.x === 0 && w.v === 0) return 0
+    const next = criticalEase(w, goal, step > 0 ? WATERLINE_EASE : 0, step)
+    return next <= 0 ? 0 : next >= 1 ? 1 : next
   }
 
   /**
@@ -745,21 +755,30 @@ export class JetPlume implements ThrusterOutletSource {
    * Without `water`, or with dt 0 on the first call, every thruster is in air.
    */
   setWater(water: PlumeWater | undefined, dt: number): void {
-    this.mesh.updateWorldMatrix(true, false)
-    const m = this.mesh.matrixWorld, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
+    if (!water?.liquidKindAt && this.allDry) {
+      submergedThrusters.delete(this)
+      return
+    }
+    if (water?.liquidKindAt) this.mesh.updateWorldMatrix(true, false)
+    const e = this.mesh.matrixWorld.elements, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
     let any = 0
+    let anyActive = false
     this.subRear.set(0, 0, 0, 0)
     for (let i = 0; i < nozzles.length; i++) {
-      const n = nozzles[i], wet = this.sampleWaterPoint(water, m, step, n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
-      any = Math.max(any, wet)
+      const n = nozzles[i], wet = this.sampleWaterPoint(water, e, step, n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
+      if (wet > any) any = wet
+      if (this.wet[i].x !== 0 || this.wet[i].v !== 0) anyActive = true
       if (side < 0) this.subRear.x = wet; else if (side > 0) this.subRear.z = wet; else this.subRear.y = wet
     }
     this.subPort.set(0, 0, 0, 0)
     for (let i = 0; i < ports.length; i++) {
-      const p = ports[i], wet = this.sampleWaterPoint(water, m, step, p.x, p.y, p.z, nozzles.length + i)
-      any = Math.max(any, wet)
+      const wi = nozzles.length + i
+      const p = ports[i], wet = this.sampleWaterPoint(water, e, step, p.x, p.y, p.z, wi)
+      if (wet > any) any = wet
+      if (this.wet[wi].x !== 0 || this.wet[wi].v !== 0) anyActive = true
       if (i < 4) this.subPort.setComponent(i, wet)
     }
+    this.allDry = !anyActive
     if (any > .02 && this.mesh.visible) submergedThrusters.add(this); else submergedThrusters.delete(this)
   }
 
@@ -767,18 +786,27 @@ export class JetPlume implements ThrusterOutletSource {
   forEachOutlet(visit: (x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, power: number) => void): void {
     if (!this.mesh.visible) return
     const m = this.mesh.matrixWorld, { nozzles, ports } = this.fittings, bubbles = thrusterUnderwaterBubbles.value
-    const out = (x: number, y: number, z: number, dx: number, dy: number, dz: number, designed: number, length: number, power: number, wet: number) => {
-      if (wet < .05 || power <= 0) return
-      scratch.set(x, y, z).applyMatrix4(m)
-      direction.set(dx, dy, dz).transformDirection(m)
-      const scale = Math.cbrt(Math.abs(m.determinant()))
-      visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, designed * length * this.look.y * this.under.x * scale, power * wet * bubbles)
+    const scale = Math.cbrt(Math.abs(m.determinant()))
+    const reachScale = this.look.y * this.under.x * scale
+    const stateX = this.state.x, stateY = this.state.y, stateZ = this.state.z, stateW = this.state.w
+    const widthZ = this.widths.z, mainShape = this.shapeOf.main, portShape = this.shapeOf.port
+    for (let i = 0; i < nozzles.length; i++) {
+      const n = nozzles[i], wet = this.wet[i].x
+      const nacelle = Math.abs(n.x) < .01 ? 1 : widthZ
+      const power = stateY * nacelle
+      if (wet < .05 || power <= 0) continue
+      scratch.set(n.x, n.y, n.z).applyMatrix4(m)
+      direction.set(0, 0, 1).transformDirection(m)
+      visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, n.r * mainShape * stateX * nacelle * reachScale, power * wet * bubbles)
     }
-    nozzles.forEach((n, i) => {
-      const nacelle = Math.abs(n.x) < .01 ? 1 : this.widths.z
-      out(n.x, n.y, n.z, 0, 0, 1, n.r * this.shapeOf.main, this.state.x * nacelle, this.state.y * nacelle, this.wet[i].x)
-    })
-    ports.forEach((p, i) => out(p.x, p.y, p.z, 0, -1, 0, p.r * this.shapeOf.port, this.state.z, this.state.w * (1 + (i < 4 ? this.push.getComponent(i) : 0)), this.wet[nozzles.length + i].x))
+    for (let i = 0; i < ports.length; i++) {
+      const p = ports[i], wet = this.wet[nozzles.length + i].x
+      const power = stateW * (1 + (i < 4 ? this.push.getComponent(i) : 0))
+      if (wet < .05 || power <= 0) continue
+      scratch.set(p.x, p.y, p.z).applyMatrix4(m)
+      direction.set(0, -1, 0).transformDirection(m)
+      visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, p.r * portShape * stateZ * reachScale, power * wet * bubbles)
+    }
   }
 
   /** What is drawn now: [rear length, rear strength, port length, port strength]. For tests. */
