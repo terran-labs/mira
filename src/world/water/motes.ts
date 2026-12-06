@@ -10,7 +10,7 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, fract, inverseSqrt, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
 import { planktonWake } from '../../../shared/previewParams'
 import { samplePlanktonSources, type PlanktonSource } from '../../vehicles/effects'
@@ -77,9 +77,10 @@ export class Motes {
             const radiusSq = radial.dot(radial).toVar()
             // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
             If(radiusSq.lessThan(6.76), () => {
-              const radius = radiusSq.sqrt().toVar()
+              const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
+              const radius = radiusSq.mul(invRadius)
               const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
-              out.addAssign(radial.add(flow.cross(radial).mul(.32)).div(radius.max(.4)).mul(force))
+              out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
             })
           })
         }
@@ -128,8 +129,9 @@ export class Motes {
             const distSq = ray.dot(ray).toVar()
             // Falloff reaches 0 at 32 m (1024 m^2).
             If(distSq.lessThan(1024), () => {
-              const distance = distSq.sqrt().toVar()
-              const angle = ray.dot(source.axis.xyz).div(distance.max(.001)).toVar()
+              const invDist = inverseSqrt(distSq.max(1e-6)).toVar()
+              const distance = distSq.mul(invDist)
+              const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
               If(angle.greaterThan(source.axis.w), () => {
                 const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
                 const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance))).toVar()

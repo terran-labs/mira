@@ -120,7 +120,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     // Elevation in the display's own terms. Defer plane projection, normalize, and pole dot inside active branches.
     const y = direction.y.div(u.height as N).toVar() as N
     const pole = u.pole as N
-    const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0))
+    const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0)).toVar() as N
     const light = vec3(0.0).toVar() as N
 
     If((u.style as N).lessThan(1.5), () => {
