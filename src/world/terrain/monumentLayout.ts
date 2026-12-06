@@ -121,15 +121,51 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * data.resolution + ix]
 }
 
+const FOOTPRINT_COS = new Float64Array(12)
+const FOOTPRINT_SIN = new Float64Array(12)
+const FOOTPRINT_SCALE = new Float64Array(12)
+for (let k = 0; k < 12; k++) {
+  const a = (k / (k < 8 ? 8 : 4)) * Math.PI * 2
+  FOOTPRINT_COS[k] = Math.cos(a)
+  FOOTPRINT_SIN[k] = Math.sin(a)
+  FOOTPRINT_SCALE[k] = k < 8 ? 1 : 0.5
+}
+
+const MACRO_COS = new Float64Array(8)
+const MACRO_SIN = new Float64Array(8)
+for (let k = 0; k < 8; k++) {
+  const a = (k / 8) * Math.PI * 2
+  MACRO_COS[k] = Math.cos(a)
+  MACRO_SIN[k] = Math.sin(a)
+}
+
 function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
+  const size = data.size
   const v = data.layout.volcano
   const lake = data.lava.lake
-  if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + 35) return false
-  if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.radius * 1.04) return false
-  for (const p of data.lava.pools) {
-    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return false
+  if (lake) {
+    const dx = wrapDelta(x, lake.x, size)
+    const dz = wrapDelta(z, lake.z, size)
+    const r = lake.radius + 35
+    if (dx * dx + dz * dz < r * r) return false
   }
-  for (const r of data.lava.rivers) {
+  {
+    const dx = wrapDelta(x, v.x, size)
+    const dz = wrapDelta(z, v.z, size)
+    const r = v.radius * 1.04
+    if (dx * dx + dz * dz < r * r) return false
+  }
+  const pools = data.lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i]
+    const dx = wrapDelta(x, p.x, size)
+    const dz = wrapDelta(z, p.z, size)
+    const r = p.radius + pad
+    if (dx * dx + dz * dz < r * r) return false
+  }
+  const rivers = data.lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
     if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
@@ -146,10 +182,11 @@ function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: n
   let worst = 0
   for (let k = 0; k < 12; k++) {
     // Eight points round the rim and four half way in.
-    const a = (k / (k < 8 ? 8 : 4)) * Math.PI * 2, rr = k < 8 ? r : r * 0.5
-    const h = s.heightAt(x + Math.cos(a) * rr, z + Math.sin(a) * rr)
+    const rr = r * FOOTPRINT_SCALE[k]
+    const h = s.heightAt(x + FOOTPRINT_COS[k] * rr, z + FOOTPRINT_SIN[k] * rr)
     if (wet && h < 0.3) return Infinity
-    worst = Math.max(worst, Math.abs(h - y))
+    const diff = Math.abs(h - y)
+    if (diff > worst) worst = diff
   }
   return worst
 }
@@ -158,13 +195,14 @@ function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: n
 function macroRelief(s: HeightSampler, x: number, z: number, y: number): number {
   let minH = y
   let maxH = y
-  for (const r of [65, 135]) {
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2
-      const h = s.heightAt(x + Math.cos(a) * r, z + Math.sin(a) * r)
-      if (h < minH) minH = h
-      if (h > maxH) maxH = h
-    }
+  for (let k = 0; k < 8; k++) {
+    const c = MACRO_COS[k], sn = MACRO_SIN[k]
+    const h1 = s.heightAt(x + c * 65, z + sn * 65)
+    if (h1 < minH) minH = h1
+    if (h1 > maxH) maxH = h1
+    const h2 = s.heightAt(x + c * 135, z + sn * 135)
+    if (h2 < minH) minH = h2
+    if (h2 > maxH) maxH = h2
   }
   return Math.max(maxH - y, y - minH)
 }
@@ -224,6 +262,7 @@ export const monumentPass: TerrainPass = {
     }
 
     const needsApproach = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[kind]?.monument
+    const outerR2 = (L.islandRadius * 0.92) * (L.islandRadius * 0.92)
     let approach: ReturnType<typeof planMonumentApproach>
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
@@ -242,7 +281,9 @@ export const monumentPass: TerrainPass = {
         let horizonBlocked = false
         for (let pi = 0; pi < L.spawns.length; pi++) {
           const p = L.spawns[pi]
-          const dp = Math.hypot(wrapDelta(cx, p.x, size), wrapDelta(cz, p.z, size))
+          const dpx = wrapDelta(cx, p.x, size)
+          const dpz = wrapDelta(cz, p.z, size)
+          const dp = Math.sqrt(dpx * dpx + dpz * dpz)
           if (pi === 0) d0 = dp
           if (dp < padMin) padMin = dp
           if (tier.allPads || (pi === 0 && tier.pad0Horizon)) {
@@ -266,7 +307,7 @@ export const monumentPass: TerrainPass = {
         const remote = smoothstep(520, 950, padMin) * 1.8 + smoothstep(700, 1350, d0) * 1.2
         const elev = smoothstep(8, 36, y) * (1 - 0.35 * smoothstep(140, 260, y))
         const drama = smoothstep(8, 55, macroRelief(s, cx, cz, y))
-        const outer = Math.hypot(cx, cz) > L.islandRadius * 0.92 ? 0.55 : 0
+        const outer = cx * cx + cz * cz > outerR2 ? 0.55 : 0
         const flat = (n.y - tier.minNy) / Math.max(0.05, 1 - tier.minNy)
         const baseScore = remote + drama * 1.1 + elev * 0.75 + outer + flat * 0.9
         if (baseScore > maxBase) maxBase = baseScore
