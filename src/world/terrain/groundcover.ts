@@ -1893,6 +1893,8 @@ export class GroundCover implements System {
   private lastHeading = NaN
   private lastCosH = 1
   private lastSinH = 0
+  private lastFootDt = -1
+  private lastFootBlend = 0
 
   update(dt = 1 / 60): void {
     this.applyBudget()
@@ -2089,7 +2091,11 @@ export class GroundCover implements System {
     const dmx = x - px, dmz = z - pz
     const maxMove = 2 + 80 * dt
     if (dt > 0 && dmx * dmx + dmz * dmz < maxMove * maxMove) {
-      const blend = -Math.expm1(-dt * (1 / 0.14))
+      if (dt !== this.lastFootDt) {
+        this.lastFootDt = dt
+        this.lastFootBlend = -Math.expm1(-dt * (1 / 0.14))
+      }
+      const blend = this.lastFootBlend
       const invDt = 1 / dt
       was.vx += (dmx * invDt - was.vx) * blend
       was.vz += (dmz * invDt - was.vz) * blend
