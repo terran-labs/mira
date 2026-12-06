@@ -65,7 +65,7 @@ export function mountMobileNudge(parent: HTMLElement, opts: MobileNudgeOptions):
   let prompting = false
   let disposed = false
   let wasShown = false
-  let lastModeKey = ''
+  let lastModeMask = -1
 
   const element = document.createElement('div')
   element.className = 'keep-mobile-nudge liquid-glass'
@@ -100,20 +100,36 @@ export function mountMobileNudge(parent: HTMLElement, opts: MobileNudgeOptions):
 
   const sync = () => {
     if (disposed) return
-    const snap = controller.snapshot()
-    const suppressed = opts.isSuppressed?.() ?? false
-    const show = triggered && !dismissedInSession && !suppressed && shouldShowMobileNudge(snap, opts.storage)
-    if (!show) {
-      if (!element.hidden || wasShown) {
+    // Fast-path before snapshot() and localStorage checks on every lobby frame while untriggered or dismissed.
+    if (!triggered || dismissedInSession) {
+      if (wasShown || !element.hidden) {
         wasShown = false
         element.classList.remove('is-visible')
         element.hidden = true
       }
       return
     }
-    const modeKey = `${snap.inAppIos ? 'inapp' : 'std'}:${snap.canPrompt ? 'prompt' : 'guide'}:${prompting ? 'busy' : 'idle'}`
-    if (modeKey !== lastModeKey) {
-      lastModeKey = modeKey
+    const suppressed = opts.isSuppressed?.() ?? false
+    if (suppressed) {
+      if (wasShown || !element.hidden) {
+        wasShown = false
+        element.classList.remove('is-visible')
+        element.hidden = true
+      }
+      return
+    }
+    const snap = controller.snapshot()
+    if (!shouldShowMobileNudge(snap, opts.storage)) {
+      if (wasShown || !element.hidden) {
+        wasShown = false
+        element.classList.remove('is-visible')
+        element.hidden = true
+      }
+      return
+    }
+    const modeMask = (snap.inAppIos ? 1 : 0) | (snap.canPrompt ? 2 : 0) | (prompting ? 4 : 0)
+    if (modeMask !== lastModeMask) {
+      lastModeMask = modeMask
       titleEl.textContent = snap.inAppIos ? 'Open in Safari to pin' : 'Play Mira full screen'
       subEl.textContent = prompting
         ? 'Opening install prompt...'
@@ -140,11 +156,11 @@ export function mountMobileNudge(parent: HTMLElement, opts: MobileNudgeOptions):
       return
     }
     prompting = true
-    lastModeKey = ''
+    lastModeMask = -1
     sync()
     const outcome = await controller.prompt()
     prompting = false
-    lastModeKey = ''
+    lastModeMask = -1
     if (outcome === 'accepted') {
       sync()
       return
