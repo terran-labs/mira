@@ -148,7 +148,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       })
     })
     return out
-  })()
+  })().toVar()
   const lump: N = fineNoise.x
   const pit: N = fineNoise.y
   const grit: N = fineNoise.z
@@ -184,7 +184,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       out.assign(vec4(tone, cast, part, nose))
     })
     return out
-  })()
+  })().toVar()
   const tone: N = bedData.x
   const cast: N = bedData.y
   const parting: N = bedData.z
@@ -338,6 +338,17 @@ export class BenthicReef implements System {
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly cullSphere = new THREE.Sphere()
+  private readonly colliderPos = { x: 0, y: 0, z: 0 }
+  private readonly lastCamMat = new Float32Array(16)
+  private lastProj0 = NaN
+  private lastCullSea = NaN
+  private lastCullClarity = NaN
+  private lastCullDist = NaN
+  private lastCullHx = NaN
+  private lastCullHz = NaN
+  private lastCullR = NaN
+  private lastCullMargin = NaN
+  private cullDirty = true
   private readonly unregisterPrePassSkip: () => void
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private syncX = NaN
@@ -375,7 +386,7 @@ export class BenthicReef implements System {
       const w = fineMottleW.toVar()
       If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
       return out
-    })()
+    })().toVar()
     const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fineMottle).add(1)
     this.polypMaterial.colorNode = vec3(mottle)
 
@@ -491,6 +502,7 @@ export class BenthicReef implements System {
     this.layout = null
     this.syncX = NaN
     this.syncZ = NaN
+    this.cullDirty = true
     this.count = 0
   }
 
@@ -659,6 +671,7 @@ export class BenthicReef implements System {
       total += p.mesh.count
     }
     this.count = total
+    this.cullDirty = true
   }
 
   /** One mesh of each material this world drew. */
@@ -689,7 +702,10 @@ export class BenthicReef implements System {
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx
       c.wz = wz
-      if (c.collider.isValid()) c.collider.setTranslation({ x: wx, y: c.y, z: wz })
+      if (c.collider.isValid()) {
+        this.colliderPos.x = wx; this.colliderPos.y = c.y; this.colliderPos.z = wz
+        c.collider.setTranslation(this.colliderPos)
+      }
     }
   }
 
@@ -771,17 +787,42 @@ export class BenthicReef implements System {
     // formations (> 1.8x water clarity below the surface) < 1% visible. Skip them until the
     // camera approaches or enters the water.
     const aboveSea = c.y > sea + 1.5
-    const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
+    const clarity = waterClarity.value
+    const deepCutoffY = sea - Math.max(18, clarity * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
-    const hasFrustum = aboveSea && Math.abs(this.camera.projectionMatrix.elements[0]) > 1e-6
-    if (hasFrustum) {
-      this.camera.updateMatrixWorld()
-      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
-      this.frustum.setFromProjectionMatrix(this.projScreen)
-    }
+    const proj0 = this.camera.projectionMatrix.elements[0]
+    const hasFrustum = aboveSea && Math.abs(proj0) > 1e-6
+    if (hasFrustum) this.camera.updateMatrixWorld()
     const hs = horizonState()
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const camInv = this.camera.matrixWorldInverse.elements
+    let camChanged = this.cullDirty
+      || proj0 !== this.lastProj0
+      || sea !== this.lastCullSea
+      || clarity !== this.lastCullClarity
+      || maxDist !== this.lastCullDist
+      || (curved ? (hx !== this.lastCullHx || hz !== this.lastCullHz || hR !== this.lastCullR || eyeMargin !== this.lastCullMargin) : this.lastCullR !== 0)
+    if (!camChanged) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { camChanged = true; break }
+      }
+    }
+    if (!camChanged) return
+    this.cullDirty = false
+    this.lastProj0 = proj0
+    this.lastCullSea = sea
+    this.lastCullClarity = clarity
+    this.lastCullDist = maxDist
+    this.lastCullHx = curved ? hx : 0
+    this.lastCullHz = curved ? hz : 0
+    this.lastCullR = curved ? hR : 0
+    this.lastCullMargin = curved ? eyeMargin : 0
+    for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+    if (hasFrustum) {
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     const angles = this.patchTopAngles
     if (curved && this.patchTopAngleR !== hR) {
       this.patchTopAngleR = hR

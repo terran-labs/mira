@@ -218,6 +218,8 @@ export class MiraBuggySkin implements BuggySkin {
   private readonly lastSpin = [0, 0, 0, 0]
   private readonly spinRate = [0, 0, 0, 0]
   private readonly sparkDebt = [0, 0, 0, 0]
+  private readonly lastWheelPose = new Float64Array(4 * 5).fill(NaN)
+  private readonly lastHaloOn = [true, true, true, true]
   private lastDriveTime = -1
   private readonly start = performance.now()
   private readonly random = mulberry32(0x5e3d)
@@ -481,7 +483,7 @@ export class MiraBuggySkin implements BuggySkin {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      const res = wingEnergyEval(waterHalfWeight(positionWorld, half), field.lattice, field.contact)
+      const res = wingEnergyEval(waterHalfWeight(positionWorld, half), field.lattice, field.contact).toVar()
       m.colorNode = vWingEnergyCol.mul(res.x).add(vWingExp.mul(res.y))
       m.opacityNode = res.z
       return m
@@ -559,7 +561,7 @@ export class MiraBuggySkin implements BuggySkin {
   private syncAllWheels(): void {
     for (let i = 0; i < this.wheels.length; i++) {
       const w = this.wheels[i]
-      this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x)
+      this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x, true)
     }
   }
 
@@ -572,9 +574,21 @@ export class MiraBuggySkin implements BuggySkin {
     this.syncAllWheels()
   }
 
-  setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number): void {
+  setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number, force = false): void {
     const wheel = this.wheels[index]
     if (!wheel) throw new RangeError('Wheel index must be 0 to 3')
+    const pOff = index * 5
+    const lp = this.lastWheelPose
+    if (
+      !force
+      && lp[pOff] === localPosition.x && lp[pOff + 1] === localPosition.y && lp[pOff + 2] === localPosition.z
+      && lp[pOff + 3] === steerAngle && lp[pOff + 4] === spinAngle
+    ) {
+      this.spinRate[index] = 0
+      return
+    }
+    lp[pOff] = localPosition.x; lp[pOff + 1] = localPosition.y; lp[pOff + 2] = localPosition.z
+    lp[pOff + 3] = steerAngle; lp[pOff + 4] = spinAngle
     wheel.position.copy(localPosition)
     wheel.scale.copy(this.tyreScale)
     // Same transform as the former single 'YXZ' Euler (steer, then spin), split so the Mira
@@ -719,7 +733,7 @@ export class MiraBuggySkin implements BuggySkin {
     this.object.add(this.shocks)
     this.sparks = new MotorSparks(8, 48)
     this.object.add(this.sparks.mesh)
-    this.wheels.forEach((w, i) => this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x))
+    this.syncAllWheels()
   }
 
   fieldHit(worldPoint: THREE.Vector3, strength: number): void {
@@ -734,6 +748,7 @@ export class MiraBuggySkin implements BuggySkin {
   private lastWingScan: boolean | null = null
 
   setLights(braking: boolean, headlights = true, night = 1): void {
+    if (braking === this.lastBraking && headlights === this.headlightsOn && night === this.lampNight) return
     if (braking !== this.lastBraking || night !== this.lampNight) {
       this.lastBraking = braking
       this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP * night, 0, 0)
@@ -770,12 +785,15 @@ export class MiraBuggySkin implements BuggySkin {
       return
     }
     const wheel = this.wheels[index], out = index % 2 ? 1 : -1
-    if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
     const haloSize = lit > .004 ? .08 + .16 * effort : 0
-    const hr = c.r * lit, hg = c.g * lit, hb = c.b * lit
-    for (let tip = 0; tip < 2; tip++) {
-      const p = scratch.point.set(out * STATOR_FACE, 0, tip ? STATOR_TIP : -STATOR_TIP).applyMatrix4(wheel.matrix)
-      this.sparks.setHalo(index * 2 + tip, p.x, p.y, p.z, haloSize, hr, hg, hb)
+    if (haloSize > 0 || this.lastHaloOn[index]) {
+      this.lastHaloOn[index] = haloSize > 0
+      if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
+      const hr = c.r * lit, hg = c.g * lit, hb = c.b * lit
+      for (let tip = 0; tip < 2; tip++) {
+        const p = scratch.point.set(out * STATOR_FACE, 0, tip ? STATOR_TIP : -STATOR_TIP).applyMatrix4(wheel.matrix)
+        this.sparks.setHalo(index * 2 + tip, p.x, p.y, p.z, haloSize, hr, hg, hb)
+      }
     }
     // Sparks: only at the motor's peak load (the caller's `sparks`), a few per second rising
     // to a spray, from a random tip.
@@ -788,18 +806,21 @@ export class MiraBuggySkin implements BuggySkin {
     }
     const now = scratch.now
     const hard = regen ? 0 : THREE.MathUtils.clamp(sparks, 0, 1)
-    this.sparkDebt[index] = Math.min(3, this.sparkDebt[index] + hard * hard * 36 * motorSparkAmount.value * scratch.dt)
-    while (this.sparkDebt[index] >= 1) {
-      this.sparkDebt[index] -= 1
-      const tip = this.random() < .5 ? 1 : -1, rnd = this.random
-      const p = scratch.point.set(out * STATOR_FACE * (.6 + .4 * rnd()), (rnd() - .5) * .08, tip * STATOR_TIP).applyMatrix4(wheel.matrix)
-      // Thrown along the rotor's surface motion at that tip (spin about the axle: v = w x r has
-      // only a vertical part there), then out of the hub face, with some scatter.
-      const along = -Math.sign(this.spinRate[index] || -1) * tip
-      const v = scratch.velocity.set(out * (1 + rnd() * 1.6), along * (1.2 + rnd() * 1.6), (rnd() - .5) * 1.4).applyQuaternion(wheel.quaternion)
-      const heat = .7 + rnd() * .3
-      this.sparks.emit(p.x, p.y, p.z, v.x, v.y, v.z, .14 + rnd() * .18, .035 + rnd() * .03,
-        1.6 * heat, (1.1 + c.g * .5) * heat, (.45 + c.b * .8) * heat)
+    if (hard > 0 || this.sparkDebt[index] >= 1) {
+      if (hard > 0) this.sparkDebt[index] = Math.min(3, this.sparkDebt[index] + hard * hard * 36 * motorSparkAmount.value * scratch.dt)
+      while (this.sparkDebt[index] >= 1) {
+        this.sparkDebt[index] -= 1
+        if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
+        const tip = this.random() < .5 ? 1 : -1, rnd = this.random
+        const p = scratch.point.set(out * STATOR_FACE * (.6 + .4 * rnd()), (rnd() - .5) * .08, tip * STATOR_TIP).applyMatrix4(wheel.matrix)
+        // Thrown along the rotor's surface motion at that tip (spin about the axle: v = w x r has
+        // only a vertical part there), then out of the hub face, with some scatter.
+        const along = -Math.sign(this.spinRate[index] || -1) * tip
+        const v = scratch.velocity.set(out * (1 + rnd() * 1.6), along * (1.2 + rnd() * 1.6), (rnd() - .5) * 1.4).applyQuaternion(wheel.quaternion)
+        const heat = .7 + rnd() * .3
+        this.sparks.emit(p.x, p.y, p.z, v.x, v.y, v.z, .14 + rnd() * .18, .035 + rnd() * .03,
+          1.6 * heat, (1.1 + c.g * .5) * heat, (.45 + c.b * .8) * heat)
+      }
     }
     if (index === 3) this.sparks.commit(now, this.sparksAllowed)
   }
@@ -853,14 +874,19 @@ export class MiraBuggySkin implements BuggySkin {
 
   setWings(openAmount: number, steer: number, pitch: number): void {
     const scan = !!wingScan.value
+    const visible = openAmount > 0
+    if (!visible && this.lastWingOpen === 0 && this.lastWingScan === scan) {
+      this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
+      return
+    }
     this.scanOpen.value = scan ? openAmount : 1
     this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
     const clamped = THREE.MathUtils.clamp(openAmount, 0, 1)
     for (let i = 0; i < this.distantBodies.length; i++) this.distantBodies[i].userData.setWings(clamped, scan)
-    const visible = openAmount > 0
     if (!visible) {
       for (let i = 0; i < this.wings.length; i++) this.wings[i].mesh.visible = false
       this.lastWingOpen = 0
+      this.lastWingScan = scan
       return
     }
     const shapeOpen = scan ? 1 : openAmount
