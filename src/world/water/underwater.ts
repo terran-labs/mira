@@ -214,14 +214,14 @@ export class Underwater {
                   const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
                   // A slow second pattern dims and brightens the network so it never reads as a grid.
                   const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                  const mainC = lines.mul(lines).mul(patch)
+                  const mainSq = lines.mul(lines)
                   const shift = r.add(causticSunDisp)
                   const sx95 = shift.x.mul(-0.95), sy165 = shift.y.mul(1.65)
                   const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
                   const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
-                  const dispC = lines2.mul(lines2).mul(patch)
-                  const caustRgb = vec3(mainC).add(vec3(0.35, 0, 0.25).mul(dispC.sub(mainC)))
-                  caustic.assign(caustRgb.mul(nearGain).mul(upFace).mul(1.9))
+                  const dispDelta = lines2.mul(lines2).sub(mainSq)
+                  const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
+                  caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
                 })
               })
             })
@@ -236,11 +236,11 @@ export class Underwater {
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
       // and a sunk vehicle darkens into it instead of floating pale on top. Under water the
       // medium below does this along the sight line instead.
-      // Guard column absorption so dry-land pixels above sea level skip normalize() and vec3 exp().
+      // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
+      // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = lit.toVar()
       If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
-        const delta = p.sub(cameraPosition)
-        const absSightY = delta.y.abs().mul(inverseSqrt(max(delta.dot(delta), 1e-10)))
+        const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
         seen.assign(mix(lit.mul(absorb), lit, here))

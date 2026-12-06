@@ -171,7 +171,7 @@ export class WaterEffects implements System {
         if((p.y>surface+18)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
           if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
           this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
-          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
+          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.mass
           let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
           if(p.y<surface){
@@ -180,29 +180,35 @@ export class WaterEffects implements System {
           }
           continue
         }
-        // Single Rapier collider pass computes both oriented chassis cuboids (bottom/top)
-        // and full solid bounds including convex hulls (realBottom/realTop), halving WASM FFI calls.
+        // A Zorb's ball is what meets the water: when zorbed in water, bottom/top/realBottom/realTop
+        // come solely from the ball collider, so skip scanning the chassis colliders via Rapier FFI.
+        const ball=v.zorbed?v.zorb.collider:null
+        const zorbWaterOnly=Boolean(ball&&v.zorb.radius>0&&kind==='water')
         let bottom=Infinity,top=-Infinity,realBottom=Infinity,realTop=-Infinity
-        const nCol=v.body.numColliders()
-        for(let i=0;i<nCol;i++){
-          const c=v.body.collider(i)
-          if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
-          const box=localBox(c)
-          if(!box)continue
-          const q=c.rotation(),t=c.translation()
-          if(box.rawH){
-            const half=verticalHalfExtent(box.rawH,q)
-            const lo=t.y-half,hi=t.y+half
-            if(lo<bottom)bottom=lo
-            if(hi>top)top=hi
-            if(lo<realBottom)realBottom=lo
-            if(hi>realTop)realTop=hi
-            if(box.sameAsRaw)continue
+        if(!zorbWaterOnly){
+          // Single Rapier collider pass computes both oriented chassis cuboids (bottom/top)
+          // and full solid bounds including convex hulls (realBottom/realTop), halving WASM FFI calls.
+          const nCol=v.body.numColliders()
+          for(let i=0;i<nCol;i++){
+            const c=v.body.collider(i)
+            if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
+            const box=localBox(c)
+            if(!box)continue
+            const q=c.rotation(),t=c.translation()
+            if(box.rawH){
+              const half=verticalHalfExtent(box.rawH,q)
+              const lo=t.y-half,hi=t.y+half
+              if(lo<bottom)bottom=lo
+              if(hi>top)top=hi
+              if(lo<realBottom)realBottom=lo
+              if(hi>realTop)realTop=hi
+              if(box.sameAsRaw)continue
+            }
+            // The box centre's height after the collider's rotation, and its half height.
+            const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
+            if(cy+half>realTop)realTop=cy+half
+            if(cy-half<realBottom)realBottom=cy-half
           }
-          // The box centre's height after the collider's rotation, and its half height.
-          const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
-          if(cy+half>realTop)realTop=cy+half
-          if(cy-half<realBottom)realBottom=cy-half
         }
         // How high the craft's own hull rides above the liquid, for a cushion or a downwash.
         const clearance=bottom-surface
@@ -210,8 +216,6 @@ export class WaterEffects implements System {
         // buggy's thin skid plate can already be dry while those columns still lift it.
         // Include that same envelope so a supported skimming hull still makes spray.
         bottom=Math.min(bottom,p.y-.5);top=Math.max(top,p.y+.5)
-        // A Zorb's ball is what meets the water: each skip of the ball splashes, sized by its speed.
-        const ball=v.zorbed?v.zorb.collider:null
         // Measured over the ball's bottom metre: a floating ball dips only its base, a few per cent
         // of its height, and a skip must still read as an entry.
         if(ball&&v.zorb.radius>0){
@@ -234,7 +238,7 @@ export class WaterEffects implements System {
         this.shape.air=hover?'cushion':jet?'downwash':null
         this.shape.near=(hover?1-clearance*INV_HOVER_REACH:jet?1-clearance*INV_JET_REACH:0)*presence
         this.shape.beam=hover?1.6:1.2 + (v.object.userData?.repulsorLoad ?? 0) * .5
-        this.shape.mass=v.body.mass()
+        this.shape.mass=v.mass
         const fraction=submergedFraction(bottom,top,surface)*presence
         let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
         if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
@@ -260,7 +264,7 @@ export class WaterEffects implements System {
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
     const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
-    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI
+    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
     shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
     this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
     let splitView=false
@@ -302,13 +306,16 @@ export class WaterEffects implements System {
    * where its headlights point. Beams are lit from dusk to dawn, as the real lamps are, and
    * a Zorb's ball has none.
    */
-  private addFaunaStimulus(v:Vehicle,size:number,camX:number,camY:number,camZ:number,night:number):void {
+  private addFaunaStimulus(
+    v:Vehicle,size:number,camX:number,camY:number,camZ:number,night:number,
+    knownPos?:{x:number;y:number;z:number}|null,knownVel?:{x:number;y:number;z:number}|null,
+  ):void {
     const out=this.stirring
-    if(out.length>=FAUNA_STIRRERS||!this.game.world.getRigidBody(v.body.handle))return
-    const p=v.body.translation(),x=nearestImage(p.x,camX,size),z=nearestImage(p.z,camZ,size)
+    if(out.length>=FAUNA_STIRRERS||(!knownPos&&!this.game.world.getRigidBody(v.body.handle)))return
+    const p=knownPos??v.body.translation(),x=nearestImage(p.x,camX,size),z=nearestImage(p.z,camZ,size)
     const dx=x-camX,dz=z-camZ
     if(dx*dx+dz*dz>FAUNA_STIR_REACH*FAUNA_STIR_REACH)return
-    const s=this.stirrers[out.length],l=v.body.linvel(),r=v.body.rotation()
+    const s=this.stirrers[out.length],l=knownVel??v.body.linvel(),r=v.body.rotation()
     s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
     // The body's forward, -z, turned by its rotation.
     s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
@@ -316,12 +323,16 @@ export class WaterEffects implements System {
     s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
     out.push(s)
   }
-  private faunaStimuli():readonly FaunaStimulus[]{
+  private faunaStimuli(
+    activeVehicles?:Iterable<Vehicle>,
+    playerPos?:{x:number;y:number;z:number}|null,
+    playerVel?:{x:number;y:number;z:number}|null,
+  ):readonly FaunaStimulus[]{
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,camera=game.camera.position,out=this.stirring
     out.length=0
     const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)*2.5,0,1)
-    this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night)
-    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
+    this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night,playerPos,playerVel)
+    for(const v of activeVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
     return out
   }
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */

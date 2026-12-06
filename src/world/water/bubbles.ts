@@ -159,9 +159,15 @@ export class UnderwaterBubbles {
     g.instanceCount=0
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
-    // Guard both sqrt()s and smoothsteps behind r^2 < 1 to skip ~21.5% outer quad corners.
+    // Hoist per-bubble glint/fade gains into one vertex varying and guard both sqrt()s behind r^2 < 1.
     const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r2=p.dot(p)
-    const glint=look.z.max(0)
+    const glint=look.z.max(0),fade=look.y
+    const vGain=vec4(
+      glint.mul(.6).add(.4),
+      glint.mul(.9).add(.15),
+      glint.mul(.35).add(.3).mul(fade),
+      glint.mul(.5).add(.25).mul(fade),
+    ).toVarying('vBubbleGain')
     const shade=Fn(()=>{
       const out=vec4(0,0,0,0).toVar()
       const d2=r2.toVar()
@@ -177,8 +183,8 @@ export class UnderwaterBubbles {
         If(hlD2.lessThan(0.09),()=>{
           highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
         })
-        const rgb=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
-        const alpha=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
+        const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
+        const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
         out.assign(vec4(rgb,alpha))
         If(look.z.lessThan(0),()=>{
           const hue=look.z.negate()
