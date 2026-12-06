@@ -664,9 +664,11 @@ export class Jet extends Vehicle {
     if(speed>1){
       const ratio=speed/effStall
       const vane=jetWeathervane.value*mass*Math.min(1,ratio*ratio)*density
-      const pitchError=Math.atan2(local.y,-local.z)
-      out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_ABOVE,JET_LIFT_BAND_BELOW))
-      out.y-=vane*Math.atan2(local.x,-local.z)
+      if(vane>0){
+        const pitchError=Math.atan2(local.y,-local.z)
+        out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_ABOVE,JET_LIFT_BAND_BELOW))
+        out.y-=vane*Math.atan2(local.x,-local.z)
+      }
     }
     // Rate damping, scaled like the control surfaces (capped so Euler step stays stable in dense air).
     out.x-=jetPitchDamping.value*mass*w.x*dampAuth
@@ -678,6 +680,8 @@ export class Jet extends Vehicle {
     }
     return out
   }
+  private lastCtrlDt = -1
+  private lastCtrlAlpha = 0
   override update(dt:number,alpha:number):void {
     super.update(dt,alpha)
     // Visual only: the moving parts follow the stick in both modes. Pulling back (y below 0) is
@@ -687,7 +691,10 @@ export class Jet extends Vehicle {
     // zorb ball the stick drives the ball and the parts rest.
     const i=this.input,still=this.zorbed||this.object.userData.materializing===true
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
-    if(!this.controls.equals(this.controlTarget))this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
+    if(!this.controls.equals(this.controlTarget)){
+      if(dt!==this.lastCtrlDt){this.lastCtrlDt=dt;this.lastCtrlAlpha=1-Math.exp(-dt*CONTROL_GLIDE)}
+      this.controls.lerp(this.controlTarget,this.lastCtrlAlpha)
+    }
     const hoverOpen=this.hoverMode&&!this.zorbed
     const posNow=hoverOpen || this.model.foldable ? this.body.translation() : null
     const groundY=hoverOpen && posNow ? this.terrain.heightAt(posNow.x,posNow.z) : 0
