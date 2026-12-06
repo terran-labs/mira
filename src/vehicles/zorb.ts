@@ -1072,41 +1072,45 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
-  const w = waterHalfWeight(positionWorld, half).toVar()
-  // Guard plasma fBM & ramp behind alpha > 0 and water half weight > 0 so the non-visible
-  // water half skips 6x 3D Perlin noise evaluations across the whole sphere.
-  const strength = Fn(() => {
-    const out = float(0).toVar()
-    If(alpha.greaterThan(0.001).and(w.greaterThan(0.001)), () => {
-      // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
-      // world direction from the centre: no UVs, so no pinching at the poles.
-      const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
-      const patch = float(0).toVar()
-      // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
-      If(contact.greaterThan(0.001), () => {
-        patch.assign(smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact))
+  // Guard waterHalfWeight, plasma fBM, and ramp behind alpha > 0 so transparent shields skip
+  // the 10-sine wave split check and non-visible water halves skip 6x 3D Perlin noise.
+  const shieldEval = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    If(alpha.greaterThan(0.001), () => {
+      const wHalf = waterHalfWeight(positionWorld, half).toVar()
+      If(wHalf.greaterThan(0.001), () => {
+        // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
+        // world direction from the centre: no UVs, so no pinching at the poles.
+        const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
+        const patch = float(0).toVar()
+        // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
+        If(contact.greaterThan(0.001), () => {
+          patch.assign(smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact))
+        })
+        const ramp = facingRamp()
+        if (cheap) {
+          // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
+          out.assign(vec2(ramp.mul(0.45).add(patch.mul(0.35)).mul(alpha), wHalf))
+        } else {
+          // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
+          // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
+          // drifts slowly, so the pattern swirls rather than just sliding.
+          const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
+          const warp = mx_noise_vec3(p.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05))))
+          const n = mx_fractal_noise_float(p.add(warp.mul(1.3)), 3, 2, 0.5).toVar()
+          const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
+          const b2 = base.mul(base).toVar()
+          const ridge = b2.mul(b2).mul(base).toVar()
+          const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
+          // Where the ball meets the ground the ridges brighten into a caustic-like patch.
+          out.assign(vec2(marble.mul(ramp).add(patch.mul(ridge.mul(1.3).add(0.1))).mul(alpha), wHalf))
+        }
       })
-      const ramp = facingRamp()
-      if (cheap) {
-        // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-        out.assign(ramp.mul(0.45).add(patch.mul(0.35)).mul(alpha))
-      } else {
-        // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
-        // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
-        // drifts slowly, so the pattern swirls rather than just sliding.
-        const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
-        const warp = mx_noise_vec3(p.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05))))
-        const n = mx_fractal_noise_float(p.add(warp.mul(1.3)), 3, 2, 0.5).toVar()
-        const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
-        const b2 = base.mul(base).toVar()
-        const ridge = b2.mul(b2).mul(base).toVar()
-        const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-        // Where the ball meets the ground the ridges brighten into a caustic-like patch.
-        out.assign(marble.mul(ramp).add(patch.mul(ridge.mul(1.3).add(0.1))).mul(alpha))
-      }
     })
     return out
   })().toVar()
+  const strength = shieldEval.x
+  const w = shieldEval.y
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   })
@@ -1174,7 +1178,6 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
   const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
   const w = MORPH_EDGE
-  const weight = waterHalfWeight(positionWorld, half).toVar()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
   // Keep derivative in uniform control flow (style is uniform per draw) so styles 1 & 3 skip fwidth+length.
@@ -1184,100 +1187,104 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
       out.assign(length(fwidth(dir)))
     })
     return out
-  })()
+  })().toVar()
   const styleResult: N = Fn(() => {
-    const out = vec2(0, 0).toVar() // (hot, strength)
-    If(light.greaterThan(0.001).and(weight.greaterThan(0.001)), () => {
-      // A slow drifting noise: it wobbles each front and unevens the light behind it.
-      const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVar()
-      /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
-      const sweep = (u: N, span: number) => {
-        const at: N = u.add(wisp.mul(0.035)).toVar()
-        const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
-        const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at)).toVar()
-        const d: N = at.sub(front).mul(1 / w).toVar()
-        const d2: N = d.mul(d).toVar()
-        const edge: N = float(0).toVar()
-        // exp(-12.25) < 5e-6: skip exp() on ~85% of sphere away from the thin morph edge.
-        If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
-        const behind: N = max(front.sub(at), 0).toVar()
-        const trail: N = float(0).toVar()
-        If(covered.greaterThan(0.001), () => { trail.assign(exp(behind.mul(-3.5))) })
-        const fresh = () => {
-          const fVal: N = float(0).toVar()
-          If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
-          return fVal
+    const out = vec3(0, 0, 0).toVar() // (hot, strength, waterWeight)
+    If(light.greaterThan(0.001), () => {
+      const wHalf = waterHalfWeight(positionWorld, half).toVar()
+      If(wHalf.greaterThan(0.001), () => {
+        // A slow drifting noise: it wobbles each front and unevens the light behind it.
+        const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVar()
+        /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
+        const sweep = (u: N, span: number) => {
+          const at: N = u.add(wisp.mul(0.035)).toVar()
+          const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
+          const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at)).toVar()
+          const d: N = at.sub(front).mul(1 / w).toVar()
+          const d2: N = d.mul(d).toVar()
+          const edge: N = float(0).toVar()
+          // exp(-12.25) < 5e-6: skip exp() on ~85% of sphere away from the thin morph edge.
+          If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
+          const behind: N = max(front.sub(at), 0).toVar()
+          const trail: N = float(0).toVar()
+          If(covered.greaterThan(0.001), () => { trail.assign(exp(behind.mul(-3.5))) })
+          const fresh = () => {
+            const fVal: N = float(0).toVar()
+            If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
+            return fVal
+          }
+          return { covered, edge, trail, fresh }
         }
-        return { covered, edge, trail, fresh }
-      }
-      const pat = vec2(0, 0).toVar()
-      If(abs(style.sub(1)).lessThan(0.5), () => {
-        // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
-        const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4)).toVar()
-        const a = sweep(turn.mul(2 / Math.PI), 1)
-        const meridian: N = float(0).toVar()
-        If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
-          // Ribs of longitude, faded where they run together at the nose and tail.
-          const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
-          const hub: N = smoothstep(0.04, 0.4, axial).toVar()
-          const body: N = float(0).toVar()
-          If(a.covered.greaterThan(0.001), () => {
-            const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
-            const r2: N = ribBase.mul(ribBase).toVar()
-            const ribs: N = r2.mul(r2).mul(r2).mul(ribBase)
-            const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
-            body.assign(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
+        const pat = vec2(0, 0).toVar()
+        If(abs(style.sub(1)).lessThan(0.5), () => {
+          // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
+          const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4)).toVar()
+          const a = sweep(turn.mul(2 / Math.PI), 1)
+          const meridian: N = float(0).toVar()
+          If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
+            // Ribs of longitude, faded where they run together at the nose and tail.
+            const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
+            const hub: N = smoothstep(0.04, 0.4, axial).toVar()
+            const body: N = float(0).toVar()
+            If(a.covered.greaterThan(0.001), () => {
+              const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
+              const r2: N = ribBase.mul(ribBase).toVar()
+              const ribs: N = r2.mul(r2).mul(r2).mul(ribBase)
+              const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
+              body.assign(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
+            })
+            meridian.assign(a.edge.mul(1.5).mul(hub).add(body))
           })
-          meridian.assign(a.edge.mul(1.5).mul(hub).add(body))
+          pat.assign(vec2(a.edge, meridian))
+        }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
+          // 2. Lattice bloom: height from the belt, either way.
+          const b = sweep(abs(dir.y), 1)
+          const bloom: N = float(0).toVar()
+          // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front.
+          If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
+            const aDir: N = abs(dir).toVar()
+            const n2: N = aDir.mul(aDir).toVar()
+            const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
+            const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
+            const wall = float(0).toVar()
+            If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
+            If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
+            If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
+            const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
+            const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint))).toVar()
+            // A cell flashes whole as the front reaches it, then only its walls stay lit.
+            const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh()).mul(0.5)
+            bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
+          })
+          pat.assign(vec2(b.edge, bloom))
+        }).Else(() => {
+          // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
+          const rise: N = dir.y.mul(0.5).add(0.5).toVar()
+          const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+          // The petals run together into a plain ring where they meet at the floor and the roof.
+          const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0))).toVar()
+          const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown).toVar()
+          const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
+          const unfurl: N = c.edge.mul(1.45).toVar()
+          If(c.covered.greaterThan(0.001), () => {
+            // Each petal's midrib.
+            const p2: N = petal.mul(petal).toVar()
+            const p4: N = p2.mul(p2).toVar()
+            const midrib: N = p4.mul(p4).mul(petal).mul(crown)
+            unfurl.addAssign(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh()).mul(0.3)).add(0.05)))
+          })
+          pat.assign(vec2(c.edge, unfurl))
         })
-        pat.assign(vec2(a.edge, meridian))
-      }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
-        // 2. Lattice bloom: height from the belt, either way.
-        const b = sweep(abs(dir.y), 1)
-        const bloom: N = float(0).toVar()
-        // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front.
-        If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
-          const aDir: N = abs(dir).toVar()
-          const n2: N = aDir.mul(aDir).toVar()
-          const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
-          const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
-          const wall = float(0).toVar()
-          If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
-          If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
-          If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
-          const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
-          const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint))).toVar()
-          // A cell flashes whole as the front reaches it, then only its walls stay lit.
-          const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh()).mul(0.5)
-          bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
-        })
-        pat.assign(vec2(b.edge, bloom))
-      }).Else(() => {
-        // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
-        const rise: N = dir.y.mul(0.5).add(0.5).toVar()
-        const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
-        // The petals run together into a plain ring where they meet at the floor and the roof.
-        const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0))).toVar()
-        const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown).toVar()
-        const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
-        const unfurl: N = c.edge.mul(1.45).toVar()
-        If(c.covered.greaterThan(0.001), () => {
-          // Each petal's midrib.
-          const p2: N = petal.mul(petal).toVar()
-          const p4: N = p2.mul(p2).toVar()
-          const midrib: N = p4.mul(p4).mul(petal).mul(crown)
-          unfurl.addAssign(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh()).mul(0.3)).add(0.05)))
-        })
-        pat.assign(vec2(c.edge, unfurl))
+        // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
+        const strengthVal: N = pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
+        out.assign(vec3(pat.x, strengthVal, wHalf))
       })
-      // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
-      const strengthVal: N = pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
-      out.assign(vec2(pat.x, strengthVal))
     })
     return out
   })().toVar()
   const hot: N = styleResult.x
   const strength: N = styleResult.y
+  const weight: N = styleResult.z
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.fog = false
   material.forceSinglePass = true

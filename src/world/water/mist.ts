@@ -209,7 +209,7 @@ export class WaterfallMist {
 
     const toCamera = cameraPosition.sub(centre).toVar()
     const distSq = max(toCamera.dot(toCamera), 1e-8).toVar()
-    const active = distSq.lessThan(242 * 242).and(this.strength.greaterThan(0.001))
+    const active = distSq.lessThan(242 * 242).and(this.strength.greaterThan(0.001)).toVar()
     const q = uv().mul(2).sub(1).toVar()
     // Guard billboard basis, spin trig, and fade/scatter math behind active (< 242 m and strength > 0)
     // so distant waterfalls collapse to a zero-area quad without inverseSqrt, 3x cross, cos/sin, or smoothsteps.
@@ -252,7 +252,7 @@ export class WaterfallMist {
     })()
 
     const activeQuad = select(active, float(1), float(0))
-    const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55).mul(activeQuad)
+    const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55).mul(activeQuad).toVar()
     const material = new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     })

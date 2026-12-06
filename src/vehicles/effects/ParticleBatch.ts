@@ -81,15 +81,15 @@ export class ParticleBatch {
   constructor(capacity:number,sprite:Sprite,additive=false,octaves=2,motion:ParticleMotion={}){
     this.buffers = particleBuffers(capacity)
     const cfg=attribute('fxSettings','vec4'),age=this.clock.sub(cfg.x).toVar(),unit=age.div(cfg.y).clamp(0,1).toVar()
-    const aliveBool = age.greaterThanEqual(0).and(age.lessThan(cfg.y))
+    const aliveBool = age.greaterThanEqual(0).and(age.lessThan(cfg.y)).toVar()
     // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
     // The size grew with age without end, so every dead slot was still drawn, transparent and
     // ever larger, for as long as the batch lived.
-    const size=cfg.z.add(cfg.w.mul(age.max(0))).max(0).mul(aliveBool.select(1,0))
+    const t=age.max(0).toVar(),birthVelocity=attribute('fxVelocity','vec3')
+    const size=cfg.z.add(cfg.w.mul(t)).max(0).mul(aliveBool.select(1,0)).toVar()
     // Motion is solved in closed form from the birth record, so nothing uploads after emission:
     // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
-    const t=age.max(0).toVar(),birthVelocity=attribute('fxVelocity','vec3')
     const slowed = drag > 0
       ? Fn(() => {
         const r = float(1).toVar()
