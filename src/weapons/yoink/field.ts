@@ -19,24 +19,26 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
   const p: N = uv()
   const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying(half === 'far' ? 'vLiftFarTint' : 'vLiftNearTint')
   const w: N = waterHalfWeight(positionWorld, half)
-  // Guard band and glint ALU on the inactive water-half pass and skip glints at level 0.
+  // Guard band, edge fade, and glint ALU on the inactive water-half pass and outside the band (~71% of cylinder).
   const shapeW = Fn(([hw]: [N]) => {
     const out = float(0).toVar()
     If(hw.greaterThan(0.001), () => {
       const y = p.y
-      const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
       const phase = y.mul(3).sub(clock.mul(0.65)).fract()
       const phaseDist = phase.sub(0.5).abs().toVar()
-      const bandBase = max(float(0), float(1).sub(phaseDist.mul(10))).toVar()
-      const accum = bandBase.mul(bandBase).mul(0.25).toVar()
-      // Glints vanish when phaseDist >= 1/7 (~71% of cylinder surface): skip fract and cubic ALU outside band.
-      If(detail.greaterThan(0.5).and(phaseDist.lessThan(1 / 7)), () => {
-        const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
-        const dotX = max(float(0), float(1).sub(x.mul(10))).toVar()
-        const dotY = float(1).sub(phaseDist.mul(7)).toVar()
-        accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
+      // Both band (phaseDist < 0.1) and glints (phaseDist < 1/7) vanish outside 1/7: skip edge smoothsteps too.
+      If(phaseDist.lessThan(1 / 7), () => {
+        const bandBase = max(float(0), float(1).sub(phaseDist.mul(10))).toVar()
+        const accum = bandBase.mul(bandBase).mul(0.25).toVar()
+        If(detail.greaterThan(0.5), () => {
+          const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
+          const dotX = max(float(0), float(1).sub(x.mul(10))).toVar()
+          const dotY = float(1).sub(phaseDist.mul(7)).toVar()
+          accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
+        })
+        const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
+        out.assign(accum.mul(edges).mul(breath).mul(hw))
       })
-      out.assign(accum.mul(edges).mul(breath).mul(hw))
     })
     return out
   })(w).toVar()
@@ -57,6 +59,7 @@ export class LiftFieldLook {
   private readonly clock: N = uniform(0)
   private readonly breath: N = uniform(0.92)
   private readonly detail: N = uniform(1)
+  private lastDetail = 1
   private readonly unwarm: () => void
 
   constructor(game: Game, readonly options = liftFieldOptions) {
@@ -77,7 +80,11 @@ export class LiftFieldLook {
   update(time: number): void {
     this.clock.value = time
     this.breath.value = Math.sin(time * 2) * 0.08 + 0.92
-    this.detail.value = levelNumber(graphicsLevel.value) === 0 ? 0 : 1
+    const nextDetail = levelNumber(graphicsLevel.value) === 0 ? 0 : 1
+    if (nextDetail !== this.lastDetail) {
+      this.lastDetail = nextDetail
+      this.detail.value = nextDetail
+    }
   }
 
   dispose(): void { this.unwarm(); this.geometry.dispose(); this.material.dispose(); this.beyondMaterial.dispose() }
