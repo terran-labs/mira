@@ -62,9 +62,20 @@ export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
  * It depends only on the layout, never on the graphics level, so every player in a room
  * meets the same obstacles.
  */
-export function benthicSolid(kind: number, scale: number): boolean {
+const MIN_SOLID_SCALE = new Float64Array(REEF_KIND_COUNT)
+MIN_SOLID_SCALE.fill(Infinity)
+for (let kind = 0; kind < REEF_KIND_COUNT; kind++) {
   const entry = reefCatalog[kind]
-  return !!entry && Object.values(entry.parts).some(part => part.tier === 'solid' && scale >= part.minimumScale)
+  if (!entry) continue
+  let minScale = Infinity
+  for (const part of Object.values(entry.parts)) {
+    if (part.tier === 'solid' && part.minimumScale < minScale) minScale = part.minimumScale
+  }
+  MIN_SOLID_SCALE[kind] = minScale
+}
+
+export function benthicSolid(kind: number, scale: number): boolean {
+  return kind >= 0 && kind < MIN_SOLID_SCALE.length && scale >= MIN_SOLID_SCALE[kind]
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
@@ -109,10 +120,9 @@ function biomeWeightsForLook(look: number): readonly (readonly [number, number])
   return VOLCANIC_WEIGHTS
 }
 
-function pickBiomeCoralKind(look: number, roll: number, archFits: boolean): number {
+function pickBiomeCoralKind(weights: readonly (readonly [number, number])[], roll: number, archFits: boolean): number {
   if (roll < 0.07 && archFits) return REEF_KIND.coralArch
   const u = Math.max(0, Math.min(0.999999, (roll - 0.07) / 0.93))
-  const weights = biomeWeightsForLook(look)
   let acc = 0
   for (let i = 0; i < weights.length; i++) {
     acc += weights[i][1]
@@ -150,16 +160,21 @@ export function buildBenthicLayout(
 
   const out: number[] = []
   const colliders: BenthicCollider[] = []
-  /** The largest scale that keeps `kind` under the sea at this depth. */
-  const fits = (kind: number, depth: number): number => (depth - BENTHIC_HEADROOM) / REEF_KIND_HEIGHT[kind]
+  const maxLen = maxCount * BENTHIC_STRIDE
+  const biomeWeights = biomeWeightsForLook(look)
+  const archHeight = REEF_KIND_HEIGHT[BENTHIC_KIND.coralArch]
+  const size = data.size
+  const monument = data.monument
+  const monumentR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
+  const seed19 = seed + 19, seed31 = seed + 31, seed43 = seed + 43, seed57 = seed + 57, seed71 = seed + 71, seed7 = seed + 7
 
-  for (let cz = 0; cz < cells; cz++) {
+  outer: for (let cz = 0; cz < cells; cz++) {
     for (let cx = 0; cx < cells; cx++) {
+      if (out.length >= maxLen) break outer
       // One whole hash per roll. (Shifted bits of one hash, read as a 32-bit fraction, are all
       // near zero: every cell was filled, at its smallest size, facing the same way.)
-      const roll01 = (stream: number): number => unit(hash2(cx, cz, seed + stream))
-      const x = -half + (cx + 0.15 + 0.7 * roll01(0)) * spacing
-      const z = -half + (cz + 0.15 + 0.7 * roll01(19)) * spacing
+      const x = -half + (cx + 0.15 + 0.7 * unit(hash2(cx, cz, seed))) * spacing
+      const z = -half + (cz + 0.15 + 0.7 * unit(hash2(cx, cz, seed19))) * spacing
 
       const y = s.heightAt(x, z)
       const depth = sea - y
@@ -169,12 +184,12 @@ export function buildBenthicLayout(
 
       const reefNoise = fbm(x * 0.0085, z * 0.0085, reefSeed, 2)
       const rockNoise = fbm(x * 0.011 + 31, z * 0.011 - 17, reefSeed + 5, 2)
-      const roll = roll01(31)
-      const pick = roll01(43)
-      const sizeRoll = roll01(57)
-      const yaw = roll01(71) * Math.PI * 2
+      const roll = unit(hash2(cx, cz, seed31))
+      const pick = unit(hash2(cx, cz, seed43))
+      const sizeRoll = unit(hash2(cx, cz, seed57))
+      const yaw = unit(hash2(cx, cz, seed71)) * Math.PI * 2
       // An arch wants level ground under both feet and water over its crown.
-      const archFits = flat >= 0.9 && fits(BENTHIC_KIND.coralArch, depth) >= 0.85
+      const archFits = flat >= 0.9 && (depth - BENTHIC_HEADROOM) / archHeight >= 0.85
 
       let kind = -1
       let scale = 1
@@ -182,7 +197,7 @@ export function buildBenthicLayout(
         // Groves are thickest in the lit shallows and thin out, but do not stop, in the deep.
         const groveChance = smoothstep(-0.08, 0.28, reefNoise) * 0.9 * densityScale * (1 - 0.5 * smoothstep(28, 58, depth))
         if (roll < groveChance) {
-          kind = pickBiomeCoralKind(look, pick, archFits)
+          kind = pickBiomeCoralKind(biomeWeights, pick, archFits)
           scale = kind === BENTHIC_KIND.coralArch
             ? 0.9 + sizeRoll * 0.6
             : kind === BENTHIC_KIND.anemoneCrown
@@ -206,30 +221,34 @@ export function buildBenthicLayout(
       }
 
       if (kind < 0) continue
-      scale = Math.min(scale, fits(kind, depth))
+      scale = Math.min(scale, (depth - BENTHIC_HEADROOM) / REEF_KIND_HEIGHT[kind])
       if (scale < 0.5) continue
 
-      if (data.monument) {
-        const dx = wrapDelta(x, data.monument.x, data.size)
-        const dz = wrapDelta(z, data.monument.z, data.size)
-        const mr = data.monument.radius + 6
-        if (dx * dx + dz * dz < mr * mr) continue
+      if (monument) {
+        const dx = wrapDelta(x, monument.x, size)
+        const dz = wrapDelta(z, monument.z, size)
+        if (dx * dx + dz * dz < monumentR2) continue
       }
       // Nothing grows through a wreck; arches stand a little further off.
       const reach = kind === BENTHIC_KIND.coralArch ? 12 : 3
-      if (wrecks.some(w => Math.hypot(wrapDelta(x, w.x, data.size), wrapDelta(z, w.z, data.size)) < w.radius + reach)) continue
-
-      if (out.length < maxCount * BENTHIC_STRIDE) {
-        const index = out.length / BENTHIC_STRIDE
-        // An arch keeps its proportions so its gap stays drivable; the rest vary in girth.
-        const girth = kind === BENTHIC_KIND.coralArch ? scale : scale * (0.85 + 0.3 * unit(hash2(index, kind, seed + 7)))
-        const entry = reefCatalog[kind]
-        const radius = entry.radius * girth
-        if (occupancy.overlaps(x, z, radius, entry.clearance)) continue
-        occupancy.register({ x, z, radius, clearance: entry.clearance, category: 'reef' })
-        out.push(x, y, z, scale, yaw, kind, girth)
-        if (benthicSolid(kind, scale)) colliders.push({ index, x, y, z, scale, girth, yaw, kind })
+      let nearWreck = false
+      for (let wi = 0; wi < wrecks.length; wi++) {
+        const w = wrecks[wi]
+        const dx = wrapDelta(x, w.x, size), dz = wrapDelta(z, w.z, size)
+        const r = w.radius + reach
+        if (dx * dx + dz * dz < r * r) { nearWreck = true; break }
       }
+      if (nearWreck) continue
+
+      const index = out.length / BENTHIC_STRIDE
+      // An arch keeps its proportions so its gap stays drivable; the rest vary in girth.
+      const girth = kind === BENTHIC_KIND.coralArch ? scale : scale * (0.85 + 0.3 * unit(hash2(index, kind, seed7)))
+      const entry = reefCatalog[kind]
+      const radius = entry.radius * girth
+      if (occupancy.overlaps(x, z, radius, entry.clearance)) continue
+      occupancy.register({ x, z, radius, clearance: entry.clearance, category: 'reef' })
+      out.push(x, y, z, scale, yaw, kind, girth)
+      if (benthicSolid(kind, scale)) colliders.push({ index, x, y, z, scale, girth, yaw, kind })
     }
   }
 
