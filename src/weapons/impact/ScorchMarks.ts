@@ -39,8 +39,8 @@ export class ScorchMarks {
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.state.setXYZW(i, -1e4, 1, 0, 0)
     g.setAttribute('scorchState', this.state); g.setAttribute('scorchGlow', this.glow)
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
-    const age: N = this.clock.sub(s.x), life: N = s.y.max(0.1)
-    const live: N = age.greaterThanEqual(0).and(age.lessThan(life)).select(float(1), float(0))
+    const age: N = this.clock.sub(s.x).toVar(), life: N = s.y.max(0.1).toVar()
+    const live: N = age.greaterThanEqual(0).and(age.lessThan(life)).select(float(1), float(0)).toVar()
     const heat: N = exp(age.max(0).mul(-1 / 0.15)).mul(live)
     const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(smoothstep(0, 0.08, age)).mul(s.w).mul(live)
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
@@ -81,10 +81,13 @@ export class ScorchMarks {
               const band: N = r.sub(edge.sub(0.04)).mul(1 / 0.035).toVar()
               rim.assign(exp(band.mul(band).negate()))
             })
-            // 16th power as 4 squarings instead of pow(16) log2/exp2 per pixel.
-            const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
-            const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
-            const rays: N = r16.mul(float(1).sub(smoothstep(edge, edge.add(0.5), r))).mul(smoothstep(edge.sub(0.1), edge, r))
+            // 16th power as 4 squarings instead of pow(16) log2/exp2 per pixel; skip sin() and squarings outside the ray band.
+            const rays: N = float(0).toVar()
+            If(vScorch.y.greaterThan(0.001).and(r.greaterThan(edge.sub(0.1))).and(r.lessThan(edge.add(0.5))), () => {
+              const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
+              const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
+              rays.assign(r16.mul(float(1).sub(smoothstep(edge, edge.add(0.5), r))).mul(smoothstep(edge.sub(0.1), edge, r)))
+            })
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)
             out.assign(vec4(col, op))

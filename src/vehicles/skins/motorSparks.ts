@@ -12,8 +12,8 @@ let materialUsers = 0
 function makeMaterial(): T.SpriteNodeMaterial {
   const clock=uniform(0).onObjectUpdate(({object})=>object ? clocks.get(object)?.value ?? 0 : 0)
   const info=attribute('sparkInfo','vec4'),halo=info.w,spark=float(1).sub(halo).toVar()
-  const age=clock.sub(info.x).max(0).toVar(),unit=age.div(info.y).clamp(0,1).toVar()
-  const alive=halo.max(clock.sub(info.x).greaterThanEqual(0).and(age.lessThan(info.y)).select(1,0)).toVar()
+  const rawAge=clock.sub(info.x).toVar(),age=rawAge.max(0).toVar(),unit=age.div(info.y).clamp(0,1).toVar()
+  const alive=halo.max(rawAge.greaterThanEqual(0).and(age.lessThan(info.y)).select(1,0)).toVar()
   const m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending})
   m.fog=false
   // Halos stay put; sparks fly out along their launch velocity and fall in the vehicle frame.

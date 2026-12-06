@@ -105,7 +105,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
     contact = Fn(() => {
       const c = float(0).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
-        const behind = perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar).negate().sub(positionView.z.negate()).toVar()
+        const behind = positionView.z.sub(perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar)).toVar()
         const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind)).toVar()
         // Nothing in front of the field counts (that part of it is hidden anyway).
         c.assign(near.mul(near).mul(smoothstep(-.05, 0, behind)))
