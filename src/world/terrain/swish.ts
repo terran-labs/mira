@@ -23,6 +23,7 @@ import { defineParam } from '../../../shared/params'
 /** Cells across the map, and metres per cell: 48 m square, the camera at its centre. */
 export const SWISH_N = 96
 export const SWISH_CELL = 0.5
+const INV_SWISH_CELL = 1 / SWISH_CELL
 
 /** Seconds a track stays fully bent before it starts to rise. */
 const HOLD = 0.5
@@ -133,10 +134,11 @@ export class SwishField {
   /** Follow the camera, let bent cells rise, then press the footprints in. */
   update(dt: number, camX: number, camZ: number, prints: readonly Footprint[], count: number, rise: number): void {
     this.follow(camX, camZ)
-    const top = 1 + HOLD / Math.max(0.1, rise)
+    const invRise = 1 / Math.max(0.1, rise)
+    const top = 1 + HOLD * invRise
     let changed = false
     if (this.activeCount > 0 && dt > 0) {
-      const fall = dt / Math.max(0.1, rise), b = this.bend, d = this.data, invTop255 = 255 / top
+      const fall = dt * invRise, b = this.bend, d = this.data, invTop255 = 255 / top
       const list = this.activeList
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = list[idx]
@@ -162,8 +164,8 @@ export class SwishField {
 
   /** Move the window so the camera is at its centre, clearing the rows and columns it takes on. */
   private follow(camX: number, camZ: number): void {
-    const half = SWISH_N / 2
-    const ox = Math.floor(camX / SWISH_CELL) - half, oz = Math.floor(camZ / SWISH_CELL) - half
+    const half = SWISH_N * 0.5
+    const ox = Math.floor(camX * INV_SWISH_CELL) - half, oz = Math.floor(camZ * INV_SWISH_CELL) - half
     this.centre.set((ox + half) * SWISH_CELL, (oz + half) * SWISH_CELL)
     if (ox === this.ox && oz === this.oz) return
     const dx = ox - this.ox, dz = oz - this.oz
@@ -199,14 +201,14 @@ export class SwishField {
     // Teleports and respawns are not drives: press only where it is now. Anything a vehicle
     // could cover in the frame (80 m/s, plus slack) is a drive, however slow the frame.
     const sweep = moved < 2 + 80 * Math.max(dt, 1 / 60)
-    const invCell = 1 / SWISH_CELL
+    const invCell = INV_SWISH_CELL
     const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved * invCell))) : 1
     const invSteps = 1 / steps
     const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
     const moving = sweep && moved > 0.06
     const tx = p.travelX ?? (moving ? mx / moved : p.fx)
     const tz = p.travelZ ?? (moving ? mz / moved : p.fz)
-    const r2 = r * r, rHalf = r * 0.5, rHalf2 = rHalf * rHalf, invR = 1 / Math.max(r, 0.1), invTop255 = 255 / top
+    const r2 = r * r, rHalf = r * 0.5, rHalf2 = rHalf * rHalf, invR = 1 / Math.max(r, 0.1), invBand = r > 0 ? 2 / r : 0, invTop255 = 255 / top
     const sx = p.fx * (2 * reach), sz = p.fz * (2 * reach), len2 = sx * sx + sz * sz, invLen2 = len2 > 0 ? 1 / len2 : 0
     const oxMin = this.ox, oxMax = oxMin + SWISH_N - 1, ozMin = this.oz, ozMax = ozMin + SWISH_N - 1
     let hit = false
@@ -228,7 +230,12 @@ export class SwishField {
           const d2 = lx * lx + lz * lz
           if (d2 >= r2) continue
           // Core cells (d2 <= (r*0.5)^2) have smooth(r, r*0.5, d) == 1 without taking sqrt.
-          const a = (d2 <= rHalf2 ? 1 : smooth(r, rHalf, Math.sqrt(d2))) * p.w
+          let fade = 1
+          if (d2 > rHalf2) {
+            const t = (r - Math.sqrt(d2)) * invBand
+            fade = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
+          }
+          const a = fade * p.w
           if (a <= 0) continue
           const k = rowOff + mod(i, SWISH_N), want = a * top
           const previous = this.bend[k]
@@ -246,7 +253,7 @@ export class SwishField {
               // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
               const from = Math.atan2(this.dirZ[k], this.dirX[k])
               const delta = Math.atan2(targetZ, targetX) - from
-              const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
+              const turn = delta >= Math.PI || delta <= -Math.PI ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta
               const limit = Math.min(0.35, dt * 6)
               const angle = from + Math.max(-limit, Math.min(limit, turn))
               this.dirX[k] = Math.cos(angle)
