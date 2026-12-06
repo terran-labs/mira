@@ -1139,9 +1139,20 @@ export class Game {
     const start = performance.now()
     const stop = new AbortController()
     const limit = 15_000
-    const deadline = start + limit
+    // Both backends prepare the full fleet through the driver. A slow but advancing
+    // sweep must keep its cover. Still bound both a stalled operation and the whole entry.
+    const hardDeadline = start + MANUAL_PREPARE_HARD_MS
+    let deadline = start + limit
+    const phase = (label: string) => {
+      deadline = Math.min(hardDeadline, performance.now() + limit)
+      progress?.(label)
+    }
     try {
-      const result = await withDeadline(this.warmEntry(stop.signal, deadline, progress), limit)
+      const work = this.warmEntry(stop.signal, () => deadline, phase)
+      let result = await withDeadline(work, limit)
+      while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
+        result = await withDeadline(work, Math.max(1, deadline - performance.now()))
+      }
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) {
         recordEntryWarmIssue('GPU device lost during entry')
       } else if (!result.ok) {
@@ -1157,7 +1168,7 @@ export class Game {
     }
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: number, progress?: (label: string) => void): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label: string) => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -1165,7 +1176,7 @@ export class Game {
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
-      if (performance.now() >= deadline) throw new Error('Entry warm-up timed out')
+      if (performance.now() >= deadline()) throw new Error('Entry warm-up timed out')
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let sliceStart = performance.now()
