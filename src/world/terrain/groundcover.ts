@@ -1072,8 +1072,9 @@ class Layer {
     // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
-    const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
     const worldSize = data.size, halfWorld = this.halfSize
+    const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
+    const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
     let minPadDist2 = Infinity
     const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
@@ -1152,8 +1153,9 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
-    const gi = Math.min(this.maxIdx, Math.round((wz + this.halfSize) * this.invCell)) * data.resolution +
-      Math.min(this.maxIdx, Math.round((wx + this.halfSize) * this.invCell))
+    const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
+    const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
+    const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
@@ -1829,7 +1831,7 @@ export class GroundCover implements System {
     if (night > 0.02 && this.flyLook) {
       applyFireflyParams()
       const rough = Math.max(strength, Math.max(0, (storminess.value - 0.5) * 2))
-      fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) / 0.6))
+      fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) * (1 / 0.6)))
       fireflies.wind.value.set(cosH, sinH).multiplyScalar(0.3 + 1.2 * strength)
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
@@ -1870,11 +1872,13 @@ export class GroundCover implements System {
    * to touch the grass, and at two points on the nearest one's trail, so the grass it
    * crossed takes a moment to stand up again.
    */
+  private static readonly SWISH_FOOTPRINT_REACH_SQ = (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2
+
   private press(dt: number): void {
     const cam = this.camera.position, slots = this.pressing
     for (const s of slots) { s.w = 0; s.d2 = Infinity; s.o = null }
     let prints = 0
-    const swishFootprintReachSq = (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2
+    const swishFootprintReachSq = GroundCover.SWISH_FOOTPRINT_REACH_SQ
     if (this.vehicles) {
       for (const o of this.vehicles()) {
         const x = o.position.x, z = o.position.z
@@ -1893,7 +1897,7 @@ export class GroundCover implements System {
         // A hovercraft's or a jet's wash flutters the grass: wheels press hardest; a
         // hovercraft a metre or two up still flattens it with its wash, over a wider
         // circle; nothing higher than about 6 m reaches the ground.
-        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) / 4.5))
+        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) * (1 / 4.5)))
         if (w <= 0) continue
         // Keep the four nearest, nearest first.
         let i = slots.length - 1
@@ -1950,14 +1954,14 @@ export class GroundCover implements System {
     } else if (size) {
       halfLength = size.halfLength; halfWidth = size.halfWidth
       // Wheels on the ground; copies whose contact is not simulated go by their height.
-      w = touch.grounded > 0 ? 1 : clearance < 1.0 ? 1 : clearance < 1.6 ? (1.6 - clearance) / 0.6 : 0
+      w = touch.grounded > 0 ? 1 : clearance < 1.0 ? 1 : clearance < 1.6 ? (1.6 - clearance) * (1 / 0.6) : 0
     } else return 'wash'
     const x = o.position.x, z = o.position.z
     let was = this.last.get(o)
     if (!was) { was = { x, z, vx: 0, vz: 0 }; this.last.set(o, was) }
     const px = was.x, pz = was.z
     was.x = x; was.z = z
-    if (w <= 0 || d2 > (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2) return 'off'
+    if (w <= 0 || d2 > GroundCover.SWISH_FOOTPRINT_REACH_SQ) return 'off'
     // Its heading on the ground: the object's forward (-z), flattened.
     const q = o.quaternion
     let fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))

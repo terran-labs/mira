@@ -397,6 +397,7 @@ export class AbyssalField {
       const ci = mod(i, perSide), cj = mod(j, perSide), c = this.cellAt(ci, cj)
       // The image of this cell the eye is in: whole tiles away from its canonical place.
       const sx = (i - ci) * cell, sz = (j - cj) * cell
+      const offX = sx - eye.x, offZ = sz - eye.z
       const jellies = c.jellies
       for (let ji = 0; ji < jellies.length; ji++) {
         const it = jellies[ji]
@@ -404,7 +405,7 @@ export class AbyssalField {
         const jReach = FAUNA_REACH + 5.0 + it.sway
         const jdy = it.y - eye.y
         if (Math.abs(jdy) >= jReach) { it.flare = 0; continue }
-        const jdx = it.x + sx - eye.x, jdz = it.z + sz - eye.z
+        const jdx = it.x + offX, jdz = it.z + offZ
         if (jdx * jdx + jdy * jdy + jdz * jdz >= jReach * jReach) { it.flare = 0; continue }
         const p = it.phase * 40
         const x = it.x + sx + Math.sin(t011 + p) * 2 + Math.sin(t047 + p * 1.7) * 1.5
@@ -427,33 +428,40 @@ export class AbyssalField {
         const it = mantas[mi]
         if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
         if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
-        const mdx = it.cx + sx - eye.x, mdz = it.cz + sz - eye.z
+        const mdx = it.cx + offX, mdz = it.cz + offZ
         const mReach = FAUNA_REACH + (it.a > it.b ? it.a : it.b)
         if (mdx * mdx + mdz * mdz >= mReach * mReach) { it.flare = 0; continue }
         const th = it.phase * Math.PI * 2 + t * it.rate, ct = it.ct, st = it.st
         const cosTh = Math.cos(th), sinTh = Math.sin(th)
         const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
-        const x = it.cx + sx + ex * ct - ez * st, z = it.cz + sz + ex * st + ez * ct
+        const rxLocal = ex * ct - ez * st, rzLocal = ex * st + ez * ct
+        const x = it.cx + sx + rxLocal, z = it.cz + sz + rzLocal
         const y = it.y + Math.sin(t13 + it.phase * 40) * it.heave
         const fade = this.fade(x, y, z, eye)
         if (!(fade > 0)) { it.flare = 0; continue }
         // Forward is the model's -z: heading turns it to the direction of travel.
         const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
-        const vLenSq = vx * vx + vz * vz
-        let rx = 1, rz = 0
-        if (vLenSq > 1e-12) {
-          const invV = 1 / Math.sqrt(vLenSq)
-          rx = -vz * invV
-          rz = vx * invV
-        }
         let ax = x, ay = y, az = z
         if (hasStim || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
           const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
           ax = at.x; ay = at.y; az = at.z
         }
         // Lean into the circuit's turn, and away from whatever it is drifting round.
-        const inward = (it.cx + sx - x) * rx + (it.cz + sz - z) * rz, aside = it.ox * rx + it.oz * rz
-        const bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
+        let bank: number
+        const vLenSq = vx * vx + vz * vz
+        if (it.ox === 0 && it.oz === 0) {
+          const inwardRaw = vLenSq > 1e-12 ? rxLocal * vz - rzLocal * vx : -rxLocal
+          bank = -Math.sign(inwardRaw) * 0.2
+        } else {
+          let rx = 1, rz = 0
+          if (vLenSq > 1e-12) {
+            const invV = 1 / Math.sqrt(vLenSq)
+            rx = -vz * invV
+            rz = vx * invV
+          }
+          const inward = -rxLocal * rx - rzLocal * rz, aside = it.ox * rx + it.oz * rz
+          bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
+        }
         const o = this.mantaCount++ * 4, h = HUES[it.hue]
         this.mantaAt[o] = ax; this.mantaAt[o + 1] = ay; this.mantaAt[o + 2] = az; this.mantaAt[o + 3] = it.scale
         this.mantaPose[o] = heading; this.mantaPose[o + 1] = bank; this.mantaPose[o + 2] = it.phase; this.mantaPose[o + 3] = it.flare

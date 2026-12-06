@@ -3890,7 +3890,7 @@ export class Shell implements System {
   driveGlassFrame?: (playing: boolean, eligible: boolean) => void
   private glassMarked = false
   private lastUiFrost = ''
-  private lastDocGfx = ''
+  private lastDocGfxNum = -1
   private bootSettled = false
 
   update(dt = 0): void {
@@ -3926,7 +3926,7 @@ export class Shell implements System {
     }
     this.updateGear()
     this.gearSelector.update(focus)
-    this.accessories.update(this.drivenVehicle)
+    this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
     if (this.inspector.open) this.updateGI()
@@ -3962,10 +3962,10 @@ export class Shell implements System {
         !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden && bootOk)
     }
     const qLevel = qualityLevel()
-    const gfx = qLevel >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
+    const gfxNum = qLevel >= 2 ? 0 : levelNumber(graphicsLevel.value)
     const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
     if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
-    if (this.lastDocGfx !== gfx) { this.lastDocGfx = gfx; document.documentElement.dataset.gfx = gfx }
+    if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()

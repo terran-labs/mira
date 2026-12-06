@@ -140,7 +140,7 @@ export function hoverCoastDecel(speed: number, scale = 1): number {
  * One pad's push, newtons, at `gap` metres opening at `rate` m/s (negative closing), from the
  * registry, for a world whose gravity is `scale` times Earth's (see `gravityScale`).
  */
-let cachedPadRange = NaN, cachedPadExp = NaN, cachedRangePow = 0
+let cachedPadRange = NaN, cachedPadExp = NaN, cachedRangePow = 0, cachedInvDampSpan = 0
 export function padForce(gap: number, rate = 0, scale = 1): number {
   const range = hoverPadRange.value
   if (!(gap < range)) return 0
@@ -149,12 +149,13 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
     cachedPadRange = range
     cachedPadExp = n
     cachedRangePow = range ** -n
+    cachedInvDampSpan = 1 / (.3 * range)
   }
   const max = hoverPadMaxForce.value
   // The spring is capped before damping, so a pad pressed to its limit still damps a rebound.
   const spring = Math.min(max, hoverPadStrength.value * (g ** -n - cachedRangePow))
   // Damping fades out over the last 30% of the range, so the push is continuous at its edge.
-  const damping = hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) / (.3 * range), 0, 1)
+  const damping = hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) * cachedInvDampSpan, 0, 1)
   return THREE.MathUtils.clamp(spring - damping, 0, max) * scale
 }
 
@@ -344,7 +345,7 @@ export class Hovercraft extends Vehicle {
     let cap = THREE.MathUtils.lerp(yielding, hoverPadMaxForce.value * scale, Math.min(1, gap))
     if (this.hitLiquidKind === 'water' && this.hitSubmergedDepth > 0) {
       // Hull buoyancy (water.hovercraft.buoyancy) already lifts a submerged hovercraft cleanly.
-      cap *= THREE.MathUtils.clamp(1 - this.hitSubmergedDepth / .8, 0, 1)
+      cap *= THREE.MathUtils.clamp(1 - this.hitSubmergedDepth * 1.25, 0, 1)
     }
     return cap
   }
@@ -358,12 +359,13 @@ export class Hovercraft extends Vehicle {
     const range=hoverPadRange.value,t=this.terrain,n=this.hitNormal.set(0,1,0)
     this.hitLiquid=false;this.hitStructure=false;this.hitSubmergedDepth=0;this.hitLiquidKind=null;this.hitX=p.x;this.hitZ=p.z
     if(d.y>-.05)return Infinity
+    const invNegDy = -1 / d.y
     const f0=this.groundGap(p,d,0)
     let gap:number
     if(f0<=0)gap=0
     else if(d.y<-.5&&f0>3*range)gap=Infinity
     else{
-      let s0=0,g0=f0,s1=f0/-d.y,f1=this.groundGap(p,d,s1)
+      let s0=0,g0=f0,s1=f0*invNegDy,f1=this.groundGap(p,d,s1)
       for(let i=0;i<3&&Math.abs(f1)>1e-3&&f1!==g0;i++){
         const s2=Math.min(4*range,Math.max(0,s1-f1*(s1-s0)/(f1-g0)))
         s0=s1;g0=f1;s1=s2;f1=this.groundGap(p,d,s1)
@@ -381,21 +383,23 @@ export class Hovercraft extends Vehicle {
       n.copy(hit.normal)
       this.hitStructure=true
     }
-    const l0 = t.liquidKindAt && !t.liquidKindAt(p.x, p.z) ? undefined : t.liquidHeightAt?.(p.x, p.z)
+    const k0 = t.liquidKindAt ? t.liquidKindAt(p.x, p.z) : null
+    const l0 = t.liquidKindAt && !k0 ? undefined : t.liquidHeightAt?.(p.x, p.z)
     if(l0!==undefined&&Number.isFinite(l0)){
-      const over0=p.y<=l0?0:(p.y-l0)/-d.y
+      const over0=p.y<=l0?0:(p.y-l0)*invNegDy
       // Skip the second angled liquid wave sample whenever the pad is well above liquid relative to
       // both ground gap and pad range (normal overland driving).
       if(over0<gap+4&&over0<range*2+4){
         const lx=p.x+d.x*over0,lz=p.z+d.z*over0
-        const l1 = t.liquidKindAt && !t.liquidKindAt(lx, lz) ? undefined : t.liquidHeightAt?.(lx, lz)
+        const k1 = t.liquidKindAt ? t.liquidKindAt(lx, lz) : null
+        const l1 = t.liquidKindAt && !k1 ? undefined : t.liquidHeightAt?.(lx, lz)
         const validRay=l1!==undefined&&Number.isFinite(l1)
         const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
-        const over=p.y<=liquid?0:(p.y-liquid)/-d.y
+        const over=p.y<=liquid?0:(p.y-liquid)*invNegDy
         if(over<gap){
           gap=over;n.set(0,1,0);this.hitLiquid=true;this.hitStructure=false
           this.hitSubmergedDepth=Math.max(0,liquid-p.y)
-          this.hitLiquidKind=t.liquidKindAt?.(lvx,lvz)??null
+          this.hitLiquidKind=validRay?k1:k0
           this.hitX=lvx;this.hitZ=lvz
         }
       }
@@ -416,7 +420,7 @@ export class Hovercraft extends Vehicle {
   }
 
   protected applyForces(dt: number): void {
-    if (this.body.isKinematic()) return
+    if (this.stepPreReady ? this.stepKinematic : this.body.isKinematic()) return
     this.configureMass()
     this.syncBounce()
     const forces=this.padForces
@@ -429,9 +433,13 @@ export class Hovercraft extends Vehicle {
       this.wasZorbed = false
     }
     const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=this.cachedMass
-    const up=this.up.set(0,1,0).applyQuaternion(q),down=this.down.copy(up).negate()
-    const forward=this.forward.set(0,0,-1).applyQuaternion(q),right=this.right.set(1,0,0).applyQuaternion(q)
-    const v=this.v.copy(b.linvel()),w=this.w.copy(b.angvel())
+    const qx=q.x,qy=q.y,qz=q.z,qw=q.w
+    const up=this.up.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
+    const down=this.down.set(-up.x,-up.y,-up.z)
+    const forward=this.forward.set(-2*(qx*qz+qw*qy),-2*(qy*qz-qw*qx),-(1-2*(qx*qx+qy*qy)))
+    const right=this.right.set(1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy))
+    const v=this.v.copy(this.stepPreReady ? this.liquidState.preV : b.linvel())
+    const w=this.w.copy(this.stepPreReady ? this.liquidState.preW : b.angvel())
     const g=Math.max(.01,-this.game.world.gravity.y),scale=gravityScale(this.game.world.gravity.y),rootScale=Math.sqrt(scale)
     let pressedSpecial = this.input.special !== this.lastSpecial
     this.lastSpecial = this.input.special
@@ -470,12 +478,12 @@ export class Hovercraft extends Vehicle {
     } else if (this.wingsOpen) {
       this.wingsOpen = false
     }
-    const tiltScale=THREE.MathUtils.clamp((-down.y-.05)/.2,0,1)
-    const padWeight=mass*g/4
+    const tiltScale=THREE.MathUtils.clamp((-down.y-.05)*5,0,1)
+    const padWeight=mass*g*0.25
     const along=v.dot(forward)
     const reversing=!this.input.brakes&&this.input.y<0
     const rev=reversing?THREE.MathUtils.clamp(-this.input.y,0,1):0
-    const revEngage=rev>0?rev*THREE.MathUtils.clamp((1.5-along)/1.5,0,1):0
+    const revEngage=rev>0?rev*THREE.MathUtils.clamp((1.5-along)*(2/3),0,1):0
     // The pads: each pushes off the surface under it, at its own position.
     let total=0,grounded=0
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
@@ -626,10 +634,10 @@ export class Hovercraft extends Vehicle {
     let ductForce=0,ductSupport=0
     if(this.input.brakes){
       ductSupport=rearSupport
-      ductForce=-hoverBrakeForce.value*scale*THREE.MathUtils.clamp(along/2,-1,1)
+      ductForce=-hoverBrakeForce.value*scale*THREE.MathUtils.clamp(along*0.5,-1,1)
     }else if(this.input.y<0&&along>.2){
       ductSupport=rearSupport
-      ductForce=-hoverBrakeForce.value*scale*rev*THREE.MathUtils.clamp(along/2,0,1)
+      ductForce=-hoverBrakeForce.value*scale*rev*THREE.MathUtils.clamp(along*0.5,0,1)
     }else if(this.input.y>0){
       ductSupport=frontSupport
       ductForce=hoverThrust.value*scale*Math.min(1,this.input.y)
@@ -691,8 +699,8 @@ export class Hovercraft extends Vehicle {
     // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
     // pads pushed on the last step; a remote copy works it out from its drawn pose.
     const scale=gravityScale(this.game.world.gravity.y)
-    const padWeight=this.cachedMass*Math.max(.01,-this.game.world.gravity.y)/4
-    const weight=Math.max(1,padWeight)
+    const padWeight=this.cachedMass*Math.max(.01,-this.game.world.gravity.y)*0.25
+    const invWeight=1/Math.max(1,padWeight)
     const simulated=!this.body.isKinematic()
     const q=this.object.quaternion
     let down=this.down,tiltScale=0
@@ -710,7 +718,7 @@ export class Hovercraft extends Vehicle {
         const raw=padForce(gap,0,scale)
         force=(this.hitLiquid?Math.min(raw,this.padLiquidCap(gap,padWeight,scale)):raw)*tiltScale
       }
-      this.padPush[i]=THREE.MathUtils.clamp(force/weight-1+(i<2?.45*this.lastRevEngage:0)+this.landingFlare,-.7,3)
+      this.padPush[i]=THREE.MathUtils.clamp(force*invWeight-1+(i<2?.45*this.lastRevEngage:0)+this.landingFlare,-.7,3)
     }
     if (!rest) {
       if (!this.remoteSpecialSynced) {

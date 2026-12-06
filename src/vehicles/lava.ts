@@ -2,7 +2,7 @@ import { hoverSubMode } from '../../shared/previewParams'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
-import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
+import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type PlaningPatch, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
 import { defineParam } from '../../shared/params'
 import { buggySpeed } from './buggyParams'
 import type { RAPIER } from '../core/physics'
@@ -39,7 +39,7 @@ export function applyLava(
   const terrain=liquidTerrains.get(ub.body)
   if (terrain && liquidKind(terrain,ub.pos.x,ub.pos.z)!=='water') return false
   // The shared hydrodynamic pass owns forces, but controllers still need contact for motor drag.
-  if (waterSinking.value) return terrain ? hasWaterContact(ub.body, terrain) : false
+  if (waterSinking.value) return terrain ? hasWaterContact(ub.body, terrain, ub.pos, ub.q) : false
   if (!buggyLavaFloat.value) return false
   const b = ub.body
   const pos = ub.pos
@@ -181,8 +181,8 @@ const waterHull:HullProfile={buoyancy:1.6,thickness:1,linear:.5,quadratic:.04,he
  * `planing` (how far it has risen onto the plane, which wets less hull) is the buggy's derived
  * planing speed.
  */
-function waterProfile(body:RAPIER.RigidBody,g:number):HullProfile{
- const w=waterProfiles.buggy,patch=planingPatch(body)
+function waterProfile(body:RAPIER.RigidBody,g:number,patch:PlaningPatch|null):HullProfile{
+ const w=waterProfiles.buggy
  waterHull.buoyancy=w.buoyancy.value;waterHull.thickness=waterThickness.value;waterHull.paddle=waterPaddle.value
  waterHull.planing=patch?planingSpeed(body.mass(),patch.area,g,w.planing.value):Infinity
  waterHull.porpoise=waterPorpoise.value;waterHull.waddle=waterWaddle.value;waterHull.planeLift=0;waterHull.steer=waterSteer.value;waterHull.liftSpeed=waterLiftSpeed.value;waterHull.coast=waterCoast.value
@@ -291,7 +291,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   softenController(body,state,wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2))
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
-  const profile=lava?lavaProfile():waterProfile(body,-world.gravity.y)
+  const patch=lava?null:planingPatch(body)
+  const profile=lava?lavaProfile():waterProfile(body,-world.gravity.y,patch)
   // Water holds a buggy up only while it works to stay up; open wings carry it instead.
   if(!lava)profile.sink=wingsOpen?undefined:waterSink.value
   // Skipping and planing: the shared planing contact on the buggy's own hull, first, so the
@@ -304,7 +305,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
   skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
-  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips)
+  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch)
   // Flat out near top speed the tyres hold the skim (water.buggy.skimAbove): they cancel the
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
   // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. Coasting does nothing.

@@ -314,7 +314,7 @@ export class Waterline {
    * -Infinity, `slopeX` and `slopeZ` its rise per metre there; `kind` which liquid; `tint` its
    * colour as seen from inside.
    */
-  update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0): void {
+  update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0, knownCover?: ReturnType<typeof lensCoverNow>): void {
     this.crossing.value = Math.min(1, crossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
     const under = height < 0
@@ -329,7 +329,7 @@ export class Waterline {
     // conservative surface band (and neither lens drops nor debug probes are on), every fragment
     // outputs alpha 0; hide the full-screen quad to skip the transparent overdraw pass.
     if (nearSea && !dropsActive && !probe) {
-      const cover = lensCoverNow(camera)
+      const cover = knownCover ?? lensCoverNow(camera)
       if (cover === 'above' || cover === 'under') {
         this.mesh.visible = false
         return
@@ -352,8 +352,8 @@ export class Waterline {
     this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
     waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
-    const p = this.plane.value, reach = Math.sqrt(p.y * p.y + p.z * p.z)
-    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || nearSea
+    const p = this.plane.value
+    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && crossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return
     if (kind) {

@@ -147,7 +147,7 @@ export class Tank extends Vehicle {
   }
   protected applyForces(dt:number){
     // A copy driven by the network is not pushed, but its pods still follow the ground.
-    const driven=!this.body.isKinematic()
+    const driven=!(this.stepPreReady ? this.stepKinematic : this.body.isKinematic())
     if(driven&&this.cg!==tankCG.value)this.setMass()
     this.lastLift.set(this.podLift);this.lastRock.set(this.podRock);this.lastRun.set(this.podRun)
     if(this.zorbed){
@@ -160,15 +160,24 @@ export class Tank extends Vehicle {
       return
     }
     // Scratch vectors throughout: this runs for every tank every step and creates nothing.
-    const q=Q.copy(this.body.rotation()),inv=INV.copy(q).invert(),position=POSITION.copy(this.body.translation())
-    const up=UP.set(0,1,0).applyQuaternion(q),right=RIGHT.set(1,0,0).applyQuaternion(q),down=DOWN.copy(up).negate()
-    const velocity=VELOCITY.copy(this.body.linvel()),speed=velocity.length()
+    const q=Q.copy(this.body.rotation()),qx=q.x,qy=q.y,qz=q.z,qw=q.w
+    const inv=INV.set(-qx,-qy,-qz,qw),position=POSITION.copy(this.body.translation())
+    const up=UP.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
+    const right=RIGHT.set(1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy))
+    const down=DOWN.set(-up.x,-up.y,-up.z)
+    const velocity=VELOCITY.copy(this.stepPreReady ? this.liquidState.preV : this.body.linvel()),speed=velocity.length()
     const parked=this.input.brakes&&speed<3
     // TankMe.js 7-19: stationary braking differs from the ordinary .01 drag and 2 angular drag.
-    if(!driven){ANGULAR.copy(this.body.angvel())}
+    const rawW=this.stepPreReady ? this.liquidState.preW : this.body.angvel()
+    if(!driven){ANGULAR.copy(rawW)}
     else if(parked){velocity.set(0,0,0);ANGULAR.set(0,0,0);this.body.setLinvel(ZERO,true);this.body.setAngvel(ZERO,true)}
-    else{velocity.multiplyScalar(Math.max(0,1-.01*dt));this.body.setLinvel(velocity,true);ANGULAR.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-2*dt));this.body.setAngvel(ANGULAR,true)}
+    else{velocity.multiplyScalar(Math.max(0,1-.01*dt));this.body.setLinvel(velocity,true);ANGULAR.copy(rawW).multiplyScalar(Math.max(0,1-2*dt));this.body.setAngvel(ANGULAR,true)}
     const com=this.body.worldCom()
+    const f=Math.fround
+    const comX=f(com.x),comY=f(com.y),comZ=f(com.z)
+    const vxF=f(velocity.x),vyF=f(velocity.y),vzF=f(velocity.z)
+    const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
+    const climbLimit=tankClimb.value,invClimbFade=1/CLIMB_FADE,rad2deg=180/Math.PI
     this.groundedTracks=0
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
@@ -186,13 +195,11 @@ export class Tank extends Vehicle {
       if(!hit||!touching)continue
       this.groundedTracks++
       const point=POINT.copy(hit.witness1)
-      const f=Math.fround
-      const rx=f(f(point.x)-f(com.x)),ry=f(f(point.y)-f(com.y)),rz=f(f(point.z)-f(com.z))
-      const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
+      const rx=f(f(point.x)-comX),ry=f(f(point.y)-comY),rz=f(f(point.z)-comZ)
       const pointVelocity=POINT_VELOCITY.set(
-        f(f(velocity.x)+f(f(wy*rz)-f(wz*ry))),
-        f(f(velocity.y)+f(f(wz*rx)-f(wx*rz))),
-        f(f(velocity.z)+f(f(wx*ry)-f(wy*rx))),
+        f(vxF+f(f(wy*rz)-f(wz*ry))),
+        f(vyF+f(f(wz*rx)-f(wx*rz))),
+        f(vzF+f(f(wx*ry)-f(wy*rx))),
       )
       const v=LOCAL.copy(pointVelocity).applyQuaternion(inv).clampLength(0,1000)
       // The belt runs with the ground under it, as the original scrolled its tread texture.
@@ -207,8 +214,7 @@ export class Tank extends Vehicle {
         sumTx+=sry*sfz-srz*sfy;sumTy+=srz*sfx-srx*sfz;sumTz+=srx*sfy-sry*sfx
       }
       if(parked&&!this.input.y)continue
-      const slope=Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*180/Math.PI
-      const climb=tankClimb.value>=90?1:THREE.MathUtils.clamp(1-(slope-tankClimb.value)/CLIMB_FADE,0,1)
+      const climb=climbLimit>=90?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
       const motor=this.motor(i,-v.z,dt)*climb,forward=FORWARD.copy(normal).cross(right).normalize(),side=SIDE.copy(forward).cross(normal).normalize()
       // TankTrack.js 102-109: sideways150, rolling50, lift10, raised application point.
       const force=side.multiplyScalar(-v.x*150).addScaledVector(normal,10).addScaledVector(forward,Math.abs(motor)>.1?motor:v.z*50)

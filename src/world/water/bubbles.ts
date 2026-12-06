@@ -154,8 +154,11 @@ export class UnderwaterBubbles {
       const out=vec4(0,0,0,0).toVar()
       const d2=r2.toVar()
       If(d2.lessThan(1),()=>{
-        const r=d2.sqrt()
-        const ring=smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r)))
+        const ring=float(0).toVar()
+        If(d2.greaterThan(0.36),()=>{
+          const r=d2.sqrt()
+          ring.assign(smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r))))
+        })
         const hlD=p.sub(vec2(-.3,.36))
         const hlD2=hlD.dot(hlD).toVar()
         const highlight=float(0).toVar()

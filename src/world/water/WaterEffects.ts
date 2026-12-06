@@ -258,10 +258,11 @@ export class WaterEffects implements System {
         const slope=liquidSurfaceSlope(terrain,camPos.x,camPos.z,camSurface,camKind)
         sx=slope.sx;sz=slope.sz
       }
-      this.waterline.update(game.camera,camSurface,camKind,this.underwater.tintColour,dt,lensWash(this.lens),sx,sz)
+      const cover=lensCoverNow(game.camera)
+      this.waterline.update(game.camera,camSurface,camKind,this.underwater.tintColour,dt,lensWash(this.lens),sx,sz,cover)
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
-      const medium=cameraMedium(),cover=lensCoverNow(game.camera)
+      const medium=cameraMedium()
       splitView=cover==='split'
       if(cover==='split'||cover==='under')this.motes.update(camKind,1,this.underwater.tintColour,camSurface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
@@ -302,7 +303,7 @@ export class WaterEffects implements System {
   private faunaStimuli():readonly FaunaStimulus[]{
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,camera=game.camera.position,out=this.stirring
     out.length=0
-    const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)/.4,0,1)
+    const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)*2.5,0,1)
     this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night)
     for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
     return out

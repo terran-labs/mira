@@ -6,17 +6,21 @@ export function repulsorHumGain(load = 0): number { return load * .27 * engineVo
 
 export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
+const INV_55 = 1 / 55
+const INV_600 = 1 / 600
+const INV_30 = 1 / 30
+const INV_25 = 1 / 25
 const throttleLoad = (m: Pick<MotionAudio, 'kind' | 'throttle'>) =>
   m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
 export interface MotionMixOut { pitch: number; engine: number; dirt: number; wind: number }
 export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }): MotionMixOut {
-  const speed = unit(Math.abs(motion.speed) / 55), load = throttleLoad(motion)
+  const speed = unit(Math.abs(motion.speed) * INV_55), load = throttleLoad(motion)
   out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
   out.engine = motion.kind === 'jet'
     ? engineVolume.value * (0.05 + load * 0.67 + speed * 0.28 * load)
     : engineVolume.value * (.22 + load * .5 + speed * .28)
   out.dirt = motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed)
-  out.wind = windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) / 600) * .3)
+  out.wind = windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) * INV_600) * .3)
   return out
 }
 /** Blend a circular overlap so decoded loops and generated noise have no boundary jump. */
@@ -91,15 +95,19 @@ export function slipVoice(
   const ground = SCRUB[m.surface ?? ''] ?? SCRUB_GENERAL
   // Brighter the harder and faster the tyres slide, within the band below the most sensitive part of hearing.
   out.level = amount * ground.level
-  out.centre = Math.min(1500, ground.centre * (0.55 + 0.45 * amount) * (0.85 + 0.3 * unit(slip / 30)))
+  out.centre = Math.min(1500, ground.centre * (0.55 + 0.45 * amount) * (0.85 + 0.3 * unit(slip * INV_30)))
   out.body = ground.body
   out.grit = ground.grit
-  out.rate = ground.rate * (0.7 + 0.6 * unit(slip / 25))
+  out.rate = ground.rate * (0.7 + 0.6 * unit(slip * INV_25))
   return out
 }
 /** Seconds for the heard slide to rise and to fall: brief kicks are smoothed away, a held slide comes through. */
 export const SLIDE_ATTACK = 0.15, SLIDE_RELEASE = 0.1
-export const followSlide = (held: number, slip: number, dt: number) => held + (slip - held) * (1 - Math.exp(-Math.max(0, dt) / (slip > held ? SLIDE_ATTACK : SLIDE_RELEASE)))
+const INV_SLIDE_ATTACK = 1 / SLIDE_ATTACK, INV_SLIDE_RELEASE = 1 / SLIDE_RELEASE
+export const followSlide = (held: number, slip: number, dt: number) => {
+  if (held === slip || dt <= 0) return held
+  return held + (slip - held) * (1 - Math.exp(-dt * (slip > held ? INV_SLIDE_ATTACK : INV_SLIDE_RELEASE)))
+}
 /** The scrub's gain for a `slipVoice` level: on the Tyre slip volume alone, never the Engine volume. */
 export const scrubGain = (level: number) => unit(level) * slipVolume.value * 0.25
 /** White noise for the scrub, one buffer per context: the engine's noise is red and has little above 500 Hz. */
@@ -117,7 +125,7 @@ function whiteBuffer(context: BaseAudioContext): AudioBuffer {
 
 export interface VoiceProfileOut { pitch: number; tone: number; roar: number; cutoff: number; pulse: number; depth: number }
 export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, tone: 0, roar: 0, cutoff: 0, pulse: 0, depth: 0 }): VoiceProfileOut {
-  const speed = unit(Math.abs(m.speed) / 55), load = throttleLoad(m), flight = m.wings ? 1 : 0
+  const speed = unit(Math.abs(m.speed) * INV_55), load = throttleLoad(m), flight = m.wings ? 1 : 0
   switch (m.kind) {
     case 'jet':
       out.pitch = 58 + load * 86 + speed * 25 * (0.2 + 0.8 * load)
@@ -129,7 +137,7 @@ export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, 
       return out
     case 'hovercraft':
       out.pitch = 62 + load * 44 + speed * 20; out.tone = .65
-      out.roar = .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) / 8))
+      out.roar = .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) * 0.125))
       out.cutoff = 500 + speed * 850; out.pulse = 32 + load * 15; out.depth = .18
       return out
     case 'tank':
@@ -248,7 +256,7 @@ export class Engine {
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
     this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
-    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*(1/55))*400,now,.12,5e-4)
+    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*INV_55)*400,now,.12,5e-4)
     this.setTarget(9,this.wind.gain,m.wind*level,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
     this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)

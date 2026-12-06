@@ -232,7 +232,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const hx = HULL.x + Math.max(0, wheel.x - STANDARD_WHEEL.x), hz = HULL.z + Math.max(0, wheel.z - STANDARD_WHEEL.z)
   const extra = Math.max(0, wheel.radius - STANDARD_WHEEL.radius)
   const colBottom = HULL.bottom - 1.2 * extra, colHeight = HULL.height + 1.2 * extra
-  const reach = Math.sqrt(Math.max(0.5, wheel.radius / STANDARD_WHEEL.radius))
+  const reach = Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
   const steer = THREE.MathUtils.clamp(input.steer ?? 0, -1, 1)
   const angle = STEER.angle * p.steer * steer
   const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)

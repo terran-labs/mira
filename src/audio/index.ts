@@ -764,7 +764,7 @@ export class GameAudio implements System {
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
       // A tyred hull splashes at each tyre instead (wheelSplashes).
       else if(this.wheelSplashes(v,now)){/* heard at the tyres */}
-      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP&&v.body.linvel().y< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(v.body.linvel().y)/4,.25,1.2)})
+      else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP){const vy=v.body.linvel().y;if(vy< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(vy)*0.25,.25,1.2)})}
     }
     // Coming out going up: water running off, quieter than the entry, more of a rush, louder the
     // faster and deeper. A Zorb's ball is what breaches, the loudest of them; it counts zorbed too.
@@ -843,6 +843,8 @@ export class GameAudio implements System {
       this.vehicleEvents(vehicle, true, now)
     }
   }
+  private readonly sortNearest = (a: Vehicle, b: Vehicle) =>
+    a.object.position.distanceToSquared(this.position) - b.object.position.distanceToSquared(this.position)
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed) return
@@ -861,7 +863,10 @@ export class GameAudio implements System {
       this.camera.getWorldPosition(this.position)
       this.camera.getWorldQuaternion(this.rotation)
     }
-    this.forward.set(0, 0, -1).applyQuaternion(this.rotation); this.up.set(0, 1, 0).applyQuaternion(this.rotation)
+    const q = this.rotation
+    const qx = q.x, qy = q.y, qz = q.z, qw = q.w
+    this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+    this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     if(now>=this.nextSpatial){
       this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
@@ -872,7 +877,7 @@ export class GameAudio implements System {
           seen.add(v)
           if(v.object.position.distanceToSquared(this.position)<350*350)nearest.push(v)
         }
-        if(nearest.length>1)nearest.sort((a,b)=>a.object.position.distanceToSquared(this.position)-b.object.position.distanceToSquared(this.position))
+        if(nearest.length>1)nearest.sort(this.sortNearest)
         if(nearest.length>4)nearest.length=4
       }
       for(const [v,voice] of this.remote)if(!nearest.includes(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
@@ -882,9 +887,9 @@ export class GameAudio implements System {
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
-    for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
     for(const [v,voice] of this.remote){
+      if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
       if(this.enabled){
         const p=v.object.position
         if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){

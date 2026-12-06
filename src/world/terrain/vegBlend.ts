@@ -194,22 +194,23 @@ export class PuddleField {
     if (dx * dx + dz * dz > PUDDLE_REACH * PUDDLE_REACH || !(weight > 0.02)) return
     const radius = puddleRadius(scale), data = this.data
     const radiusSq = radius * radius
-    const invRadius = 1 / radius
+    const invRadiusSq = 1 / radiusSq
     const invCell = 1 / PUDDLE_CELL
     const scale255 = 255 * weight
     const mask = PUDDLE_N - 1
     const i0 = Math.floor((x - radius) * invCell), i1 = Math.floor((x + radius) * invCell)
     const j0 = Math.floor((z - radius) * invCell), j1 = Math.floor((z + radius) * invCell)
-    for (let j = j0; j <= j1; j++) {
-      const tz = (j + 0.5) * PUDDLE_CELL - z
+    const txStart = (i0 + 0.5) * PUDDLE_CELL - x
+    let tz = (j0 + 0.5) * PUDDLE_CELL - z
+    for (let j = j0; j <= j1; j++, tz += PUDDLE_CELL) {
       const tz2 = tz * tz
       const row = (j & mask) * PUDDLE_N
-      for (let i = i0; i <= i1; i++) {
-        const tx = (i + 0.5) * PUDDLE_CELL - x
+      let tx = txStart
+      for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
         const d2 = tx * tx + tz2
         if (d2 >= radiusSq) continue
-        const t = Math.sqrt(d2) * invRadius
-        const k = 1 - t * t * (3 - 2 * t)
+        const t2 = d2 * invRadiusSq
+        const k = 1 - t2 * (3 - 2 * Math.sqrt(t2))
         const v = (scale255 * k * k + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & mask)

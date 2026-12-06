@@ -10,6 +10,7 @@ export type AudioTerrain = Terrain & {
 /** The landmark's chord is its own voice since 3 December 2026 (landmarkVoice.ts). */
 export interface WorldAudioMix { waterfall?: number; archDraft?: number }
 const RING_RADII = [0, 12, 32, 70] as const
+const INV_70 = 1 / 70
 const RING_COS = Array.from({ length: 8 }, (_, i) => Math.cos((i * Math.PI) / 4))
 const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4))
 
@@ -33,7 +34,7 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
         }
       }
     }
-    if(bestD2<10000)near=unit(1-Math.sqrt(bestD2)/100)
+    if(bestD2<10000)near=unit(1-Math.sqrt(bestD2)*0.01)
   }
   const vents=terrain.vents?.()
   if(vents){
@@ -42,7 +43,7 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
       const v=vents[i],dx=v.x-p.x,dy=v.y-p.y,dz=v.z-p.z,d2=dx*dx+dy*dy+dz*dz
       if(d2<bestVentD2)bestVentD2=d2
     }
-    if(bestVentD2<4900)near=Math.max(near,unit(1-Math.sqrt(bestVentD2)/70))
+    if(bestVentD2<4900)near=Math.max(near,unit(1-Math.sqrt(bestVentD2)*INV_70))
   }
   return near
 }
