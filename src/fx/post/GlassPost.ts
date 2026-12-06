@@ -119,7 +119,8 @@ export class GlassPost {
 
   private controls?: GlassButton
   private readonly material = uniform(new THREE.Vector4())
-  private readonly sourceWidth = uniform(1)
+  private readonly sourcePerPoint = uniform(1)
+  private readonly blurMipLevel = uniform(0)
   private readonly buffer = new THREE.Vector2()
   private renderer?: THREE.WebGPURenderer
 
@@ -190,13 +191,17 @@ export class GlassPost {
         targetTexture.generateMipmaps = true
         targetTexture.minFilter = THREE.LinearMipmapLinearFilter
         const displaySample = (coord: N, footprint: N) => {
-          const level = max(footprint.mul(this.sourceWidth).div(glass.viewport.x.max(1)), 1).log2()
+          const level = max(footprint.mul(this.sourcePerPoint), 1).log2()
           const raw = source.sample(coord).level(level).rgb
+          return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+        }
+        const blurSample = (coord: N) => {
+          const raw = source.sample(coord).level(this.blurMipLevel).rgb
           return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
         }
         const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb)
         if (blurMode !== 'mip' && !glass.clearMaterial) {
-          blur = createGlassGaussian(at => displaySample(at, float(2)), glass.viewport, this.frost)
+          blur = createGlassGaussian(blurSample, glass.viewport, this.frost)
           for (const pass of blur.passes) registerCoveredComposite(pass)
           const gaussian = blur
           blurred = at => gaussian.sample(at).add(correction)
@@ -239,10 +244,13 @@ export class GlassPost {
       return
     }
     this.drawPlain = false
-    this.sourceWidth.value = this.renderer!.getDrawingBufferSize(this.buffer).x
+    const srcW = this.renderer!.getDrawingBufferSize(this.buffer).x
     this.material.value.set(glassThickness.value, glassBevel.value, glassIndex.value, glassDispersion.value)
     controls.update()
     const view = controls.viewport.value
+    const perPoint = srcW / Math.max(1, view.x)
+    this.sourcePerPoint.value = perPoint
+    this.blurMipLevel.value = Math.log2(Math.max(2 * perPoint, 1))
     graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
     if (covered) {
       graph.resting?.render()

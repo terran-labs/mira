@@ -52,8 +52,8 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
       const flow = age.mul(float(1.5).add(seed.x.mul(0.9))).add(seed.y.mul(17))
       const shape = flameWisp(q, seed, flow, shared!.turbulence)
       // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
-      // keeps the noise outside it from leaking through the haze.
-      const inside = smoothstep(0, 0.04, qy).mul(float(1).sub(smoothstep(0.96, 1, qy)))
+      // keeps the noise outside it from leaking through the haze. (0.04 < 0.5 => single smoothstep on min).
+      const inside = smoothstep(0, 0.04, qy.min(float(1).sub(qy)))
       // It swells in and sinks back slowly, as the surface gases do; the batch adds its own short fade.
       const breath = smoothstep(0, 0.25, life).mul(float(1).sub(smoothstep(0.55, 1, life)))
       const lit = wispOutput(shape, breath.mul(inside), fireBody())

@@ -25,21 +25,38 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
     const blend = clamp(distance.negate().sub(1), 0, 1).mul(tuning.inkResponse ?? 1).toVar()
     // Skip EOTF/OETF pow() calls and exposure lookup on perimeter pixels where blend == 0.
     If(blend.greaterThan(0.001), () => {
-      const linear: N = sRGBTransferEOTF(rgb)
-      let adapted: N = linear
       if (tuning.exposure) {
         const pair = tuning.exposure(at)
-        const delta = pair.x.sub(pair.y)
-        // f(history) - f(now) for the measured quadratic button transfer.
-        const slope = pair.x.add(pair.y).mul(tuning.face.x).add(tuning.face.y)
-        adapted = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
+        const delta = pair.x.sub(pair.y).toVar()
+        // When scene brightness is steady (|delta| < 1e-4, ~95% of frames), adapted === linear:
+        // evaluate sRGBTransferEOTF (3x pow(2.4)) once instead of twice. When adapting, defer
+        // the second sRGBTransferEOTF(rgb) until luminance actually exceeds limit.
+        If(delta.abs().lessThan(1e-4), () => {
+          const linear: N = sRGBTransferEOTF(rgb)
+          const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
+          If(lum.greaterThan(limit), () => {
+            const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
+            out.assign(mix(rgb, safe, blend))
+          })
+        }).Else(() => {
+          const slope = pair.x.add(pair.y).mul(tuning.face.x).add(tuning.face.y)
+          const adapted: N = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
+          const lum = dot(adapted, vec3(.2126, .7152, .0722)).toVar()
+          If(lum.greaterThan(limit), () => {
+            const linear: N = sRGBTransferEOTF(rgb)
+            const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
+            out.assign(mix(rgb, safe, blend))
+          })
+        })
+      } else {
+        const linear: N = sRGBTransferEOTF(rgb)
+        const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
+        // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
+        If(lum.greaterThan(limit), () => {
+          const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
+          out.assign(mix(rgb, safe, blend))
+        })
       }
-      const lum = dot(adapted, vec3(.2126, .7152, .0722)).toVar()
-      // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
-      If(lum.greaterThan(limit), () => {
-        const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
-        out.assign(mix(rgb, safe, blend))
-      })
     })
     return out
   })()
@@ -53,7 +70,7 @@ export interface RegularUniforms {
   edges: N // Rim, hairline and pressed brightness
 }
 
-export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, size: N, dark: N, sample: (uv: N) => N, filtered?: (uv: N, width: N) => N, blurred?: (uv: N) => N, panel?: N, tuning?: RegularUniforms): N {
+export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, size: N, dark: N, sample: (uv: N) => N, filtered?: (uv: N, width: N) => N, blurred?: (uv: N) => N, panel?: N, tuning?: RegularUniforms, knownInvSize?: N): N {
   const radius = min(halfSize.x, halfSize.y)
   const depth = max(distance.negate(), 0)
   // Phase of the 32-point native grating, unwrapped from the undistorted centre.
@@ -66,7 +83,7 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     const power = mix(4.28, float(8.75).sub(normal.y.abs().mul(.34)), small)
     shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
   })
-  const invSize = vec2(1).div(size)
+  const invSize = knownInvSize ?? vec2(1).div(size)
   const at = screen.sub(normal.mul(shift).mul(invSize))
   const detail = filtered ? filtered(clamp(at, 0, 1), float(1.15)) : sample(clamp(at, 0, 1))
   const wide = vec3(0).toVar()

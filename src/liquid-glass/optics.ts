@@ -12,7 +12,7 @@ const FLAT_ENV_B = 0.15 + (1.18 - 0.15) * FLAT_WINDOW
 /** Orthographic view ray through a flat-backed slab. All lengths are CSS pixels
  * and the sampled scene is on the rear plane. The curved part of the front
  * surface is a quarter ellipse tangent to the flat central face. */
-export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, size: N, material: N, state: N, tint: N, sample: (uv: N) => N): N {
+export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, size: N, material: N, state: N, tint: N, sample: (uv: N) => N, knownInvSize?: N): N {
   return Fn(() => {
     const half = min(localHalf.x, localHalf.y)
     const width = max(half.mul(material.y).mul(float(1).add(state.w.mul(0.24))), 0.5)
@@ -24,7 +24,7 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
     const green = vec2(screen).toVar()
     const fresnel = f0.toVar()
     const environment = vec3(FLAT_ENV_R, FLAT_ENV_G, FLAT_ENV_B).toVar()
-    const invSize = vec2(1).div(size)
+    const invSize = knownInvSize ?? vec2(1).div(size)
     // Flat central face (u == 0) has normal = (0,0,1): all 3 chromatic rays hit `screen` identically,
     // skipping 3x refract, 2 extra texture fetches, sqrt, normalize, and reflect on ~65-75% of button pixels.
     If(u.greaterThan(0.001), () => {

@@ -234,8 +234,8 @@ export class TetherLook {
     const m = new THREE.MeshBasicNodeMaterial({ name: sideHalf === 'far' ? 'gear bungee tether beyond water' : 'gear bungee tether' })
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
-    const vHot: N = hotExposureNode().toVarying(sideHalf === 'far' ? 'vTetherFarHot' : 'vTetherNearHot')
-    const vDist: N = positionWorld.distance(cameraPosition).toVarying(sideHalf === 'far' ? 'vTetherFarDist' : 'vTetherNearDist')
+    // Pack hotExposure and camera distance into one vec2 varying (saves 1 varying slot).
+    const vMeta: N = vec2(hotExposureNode(), positionWorld.distance(cameraPosition)).toVarying(sideHalf === 'far' ? 'vTetherFarMeta' : 'vTetherNearMeta')
     const w: N = waterHalfWeight(positionWorld, sideHalf)
     // Pass waterHalfWeight as an explicit Fn arg so node traversal keeps seeing it, while guarding
     // the full filament/pulse/sheath/bead ALU on the inactive water-half pass (w == 0) and faded cords.
@@ -244,19 +244,29 @@ export class TetherLook {
       If(hw.greaterThan(0.001).and(fade.greaterThan(0.001)), () => {
         const s = along.x, rest = along.y, across = along.z.abs(), tension = along.w
         const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest))
-        const dist = vDist
+        const dist = vMeta.y
         const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
         const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half))
         const c = max(float(0), float(1).sub(across.div(core)))
         const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
-        const pf = s.add(col.w.mul(0.5)).mul(1 / PULSE_SPACING).fract().sub(0.5).abs().mul(1 / PULSE_HALF)
-        const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
+        const pulse = float(0).toVar()
+        // Slack cords (tension == 0) skip pulse fract/smoothstep.
+        If(tension.greaterThan(0.001), () => {
+          const pf = s.add(col.w.mul(0.5)).mul(1 / PULSE_SPACING).fract().sub(0.5).abs().mul(1 / PULSE_HALF)
+          pulse.assign(float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends))
+        })
         const soft = float(1).sub(across)
         const soft2 = soft.mul(soft)
-        const soft3 = soft2.mul(soft)
         const soft4 = soft2.mul(soft2)
-        const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)
-        const sheath = soft3.mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
+        const sheath = float(0).toVar()
+        // Level 0 (sheath == 0) skips shimmer sin() and sheath lighting completely.
+        If(this.sheath.greaterThan(0.001), () => {
+          const shimmer = float(0.7).toVar()
+          If(tension.lessThan(0.999), () => {
+            shimmer.assign(sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7))
+          })
+          sheath.assign(soft2.mul(soft).mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32))
+        })
         const f = s.add(col.w).mul(1 / BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING / BEAD_HALF)
         const along1 = max(float(0), float(1).sub(f))
         const wide = max(float(0), float(1).sub(across.div(this.core.mul(2.6))))
@@ -265,7 +275,7 @@ export class TetherLook {
         const nightA = soft2.mul(0.42)
         const dayA = soft4.mul(DAY_DARKEN)
         const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade)
-        const rgb = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(vHot).mul(hw)
+        const rgb = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(vMeta.x).mul(hw)
         out.assign(vec4(rgb, tintA.mul(hw)))
       })
       return out

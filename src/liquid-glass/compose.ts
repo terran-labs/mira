@@ -24,8 +24,9 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
   return Fn(() => {
     const result = original.toVar()
     const size = glass.viewport.xy.max(vec2(1))
+    const invSize = vec2(1).div(size)
     const pixel = uv().mul(size)
-    const pixelsPerPoint = screenSize.x.div(size.x)
+    const pixelsPerPoint = screenSize.x.mul(invSize.x)
     const pair = mergePair && filtered && blurred ? glass.pairSlots : undefined
     Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
       const box: N = glass.boxes.element(i)
@@ -64,12 +65,16 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           If(spine.greaterThan(0.001).and(radius.greaterThan(short.mul(0.9))), () => {
             const horizontal = step(box.w, box.z)
             const along = mix(local.y.abs(), local.x.abs(), horizontal)
-            const acrossNormal = mix(gradient.x.abs(), gradient.y.abs(), horizontal)
             const capPosition = along.sub(spine).sub(short.mul(.12)).div(max(short.mul(.28), .01))
-            const invShort = float(1).div(short.max(1e-4))
-            join.assign(capPosition.mul(capPosition).negate().exp().mul(short.mul(.017))
-              .mul(acrossNormal.mul(acrossNormal)).mul(clamp(spine.mul(invShort), 0, 1))
-              .mul(clamp(radius.mul(invShort).sub(.9).mul(10), 0, 1)))
+            const cap2 = capPosition.mul(capPosition).toVar()
+            // exp(-12.25) < 5e-6: skip exp() across the flat middle spine of wide capsule pills.
+            If(cap2.lessThan(12.25), () => {
+              const acrossNormal = mix(gradient.x.abs(), gradient.y.abs(), horizontal)
+              const invShort = float(1).div(short.max(1e-4))
+              join.assign(cap2.negate().exp().mul(short.mul(.017))
+                .mul(acrossNormal.mul(acrossNormal)).mul(clamp(spine.mul(invShort), 0, 1))
+                .mul(clamp(radius.mul(invShort).sub(.9).mul(10), 0, 1)))
+            })
           })
           const distance = roundDistance.add(join)
           const coverage = clamp(float(.5).sub(distance.mul(pixelsPerPoint)), 0, 1)
@@ -94,10 +99,10 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           If(coverage.greaterThan(0), () => {
             const body = vec3(0).toVar()
             If(clear, () => {
-              body.assign(glassOptics(box.zw, distance, gradient, uv(), size, material, glass.filters.element(i), glass.bodies.element(i), sample))
+              body.assign(glassOptics(box.zw, distance, gradient, uv(), size, material, glass.filters.element(i), glass.bodies.element(i), sample, invSize))
             }).Else(() => {
               const opticalSize = presentation ? mix(box.zw, vec2(radius.max(1)), presentation.y) : box.zw
-              body.assign(regularGlass(opticalSize, distance, gradient, uv(), size, dark, sample, filtered, blurred, tuning ? undefined : presentation?.y, tuning))
+              body.assign(regularGlass(opticalSize, distance, gradient, uv(), size, dark, sample, filtered, blurred, tuning ? undefined : presentation?.y, tuning, invSize))
             })
             if (presentation) {
               body.addAssign(vec3(1).sub(body).mul(presentation.w.mul(tuning?.edges.z ?? .405)))
