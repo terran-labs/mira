@@ -87,35 +87,68 @@ export function skin(sections: Sections, along: number, half: number, tag: Tagge
     }
   })
   if (o.warp) { const v = new THREE.Vector3(); for (let k = 0; k < P.length; k += 3) { v.set(P[k], P[k + 1], P[k + 2]); o.warp(v); P[k] = v.x; P[k + 1] = v.y; P[k + 2] = v.z } }
-  const p = (j: number, i: number) => { const k = (Math.min(Math.max(j, 0), m - 1) * N + ((i % N) + N) % N) * 3; return new THREE.Vector3(P[k], P[k + 1], P[k + 2]) }
   // Vertex normals: around-tangent cross along-tangent points out for this ring order.
   const Nn = new Float32Array(P.length)
-  for (let j = 0; j < m; j++) for (let i = 0; i < N; i++) {
-    const ti = p(j, i + 1).sub(p(j, i - 1)), tj = p(j + 1, i).sub(p(j - 1, i))
-    if (tj.lengthSq() < 1e-12) tj.set(0, 0, 1)
-    const n = ti.cross(tj).normalize(), k = (j * N + i) * 3
-    Nn[k] = n.x; Nn[k + 1] = n.y; Nn[k + 2] = n.z
+  for (let j = 0; j < m; j++) {
+    const jPrev = j > 0 ? j - 1 : 0, jNext = j + 1 < m ? j + 1 : m - 1
+    const rowCur = j * N, rowPrev = jPrev * N, rowNext = jNext * N
+    for (let i = 0; i < N; i++) {
+      const iPrev = i === 0 ? N - 1 : i - 1, iNext = i + 1 === N ? 0 : i + 1
+      const kp1 = (rowCur + iNext) * 3, km1 = (rowCur + iPrev) * 3
+      const tix = P[kp1] - P[km1], tiy = P[kp1 + 1] - P[km1 + 1], tiz = P[kp1 + 2] - P[km1 + 2]
+      const kjp = (rowNext + i) * 3, kjm = (rowPrev + i) * 3
+      let tjx = P[kjp] - P[kjm], tjy = P[kjp + 1] - P[kjm + 1], tjz = P[kjp + 2] - P[kjm + 2]
+      if (tjx * tjx + tjy * tjy + tjz * tjz < 1e-12) { tjx = 0; tjy = 0; tjz = 1 }
+      const nx = tiy * tjz - tiz * tjy, ny = tiz * tjx - tix * tjz, nz = tix * tjy - tiy * tjx
+      const invL = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+      const k = (rowCur + i) * 3
+      Nn[k] = nx * invL; Nn[k + 1] = ny * invL; Nn[k + 2] = nz * invL
+    }
   }
   const pieces = new Map<Role, { pos: number[]; nor: number[] }>()
-  const put = (role: Role, verts: [number, number][]) => {
-    let g = pieces.get(role); if (!g) pieces.set(role, g = { pos: [], nor: [] })
-    for (const [j, i] of verts) { const k = (j * N + (i % N)) * 3; g.pos.push(P[k], P[k + 1], P[k + 2]); g.nor.push(Nn[k], Nn[k + 1], Nn[k + 2]) }
+  const pushV = (g: { pos: number[]; nor: number[] }, k: number) => {
+    g.pos.push(P[k], P[k + 1], P[k + 2])
+    g.nor.push(Nn[k], Nn[k + 1], Nn[k + 2])
   }
-  for (let j = 0; j < m - 1; j++) for (let i = 0; i < N; i++) {
-    const c = p(j, i).add(p(j + 1, i)).add(p(j, i + 1)).add(p(j + 1, i + 1)).multiplyScalar(.25)
-    const k0 = (j * N + i) * 3, k1 = ((j + 1) * N + (i + 1) % N) * 3
-    const role = tag(c.x, c.y, c.z, [(Nn[k0] + Nn[k1]) / 2, (Nn[k0 + 1] + Nn[k1 + 1]) / 2, (Nn[k0 + 2] + Nn[k1 + 2]) / 2])
-    if (!role) continue
-    put(role, [[j, i], [j, i + 1], [j + 1, i], [j, i + 1], [j + 1, i + 1], [j + 1, i]])
+  const normalBuf: [number, number, number] = [0, 0, 0]
+  for (let j = 0; j < m - 1; j++) {
+    const row0 = j * N, row1 = (j + 1) * N
+    for (let i = 0; i < N; i++) {
+      const iNext = i + 1 === N ? 0 : i + 1
+      const k00 = (row0 + i) * 3, k01 = (row0 + iNext) * 3
+      const k10 = (row1 + i) * 3, k11 = (row1 + iNext) * 3
+      const cx = (P[k00] + P[k10] + P[k01] + P[k11]) * 0.25
+      const cy = (P[k00 + 1] + P[k10 + 1] + P[k01 + 1] + P[k11 + 1]) * 0.25
+      const cz = (P[k00 + 2] + P[k10 + 2] + P[k01 + 2] + P[k11 + 2]) * 0.25
+      normalBuf[0] = (Nn[k00] + Nn[k11]) * 0.5
+      normalBuf[1] = (Nn[k00 + 1] + Nn[k11 + 1]) * 0.5
+      normalBuf[2] = (Nn[k00 + 2] + Nn[k11 + 2]) * 0.5
+      const role = tag(cx, cy, cz, normalBuf)
+      if (!role) continue
+      let g = pieces.get(role); if (!g) pieces.set(role, g = { pos: [], nor: [] })
+      pushV(g, k00); pushV(g, k01); pushV(g, k10)
+      pushV(g, k01); pushV(g, k11); pushV(g, k10)
+    }
   }
   // End caps: a fan from the ring's centre, each triangle tagged like a cell facing along Z.
-  if (o.caps !== false) for (const [j, s] of [[0, -1], [m - 1, 1]]) {
-    const c = new THREE.Vector3(); for (let i = 0; i < N; i++) c.add(p(j, i)); c.divideScalar(N)
+  if (o.caps !== false) for (let endIdx = 0; endIdx < 2; endIdx++) {
+    const j = endIdx === 0 ? 0 : m - 1, s = endIdx === 0 ? -1 : 1
+    const row = j * N
+    let cx = 0, cy = 0, cz = 0
+    for (let i = 0; i < N; i++) { const k = (row + i) * 3; cx += P[k]; cy += P[k + 1]; cz += P[k + 2] }
+    cx /= N; cy /= N; cz /= N
+    normalBuf[0] = 0; normalBuf[1] = 0; normalBuf[2] = s
     for (let i = 0; i < N; i++) {
-      const a = p(j, i), b = p(j, i + 1), tri = s > 0 ? [c, a, b] : [c, b, a], m3 = c.clone().add(a).add(b).divideScalar(3)
-      const role = tag(m3.x, m3.y, m3.z, [0, 0, s]); if (!role) continue
+      const ka = (row + i) * 3, kb = (row + (i + 1 === N ? 0 : i + 1)) * 3
+      const role = tag((cx + P[ka] + P[kb]) / 3, (cy + P[ka + 1] + P[kb + 1]) / 3, (cz + P[ka + 2] + P[kb + 2]) / 3, normalBuf)
+      if (!role) continue
       let g = pieces.get(role); if (!g) pieces.set(role, g = { pos: [], nor: [] })
-      for (const q of tri) { g.pos.push(q.x, q.y, q.z); g.nor.push(0, 0, s) }
+      if (s > 0) {
+        g.pos.push(cx, cy, cz, P[ka], P[ka + 1], P[ka + 2], P[kb], P[kb + 1], P[kb + 2])
+      } else {
+        g.pos.push(cx, cy, cz, P[kb], P[kb + 1], P[kb + 2], P[ka], P[ka + 1], P[ka + 2])
+      }
+      g.nor.push(0, 0, s, 0, 0, s, 0, 0, s)
     }
   }
   return [...pieces].map(([role, g]) => {
@@ -170,18 +203,27 @@ export const DETAIL: Record<0 | 1 | 2, [number, number]> = { 0: [64, 22], 1: [26
  */
 export interface Ellipse { role: Role | null; plane: 'xz' | 'zy' | 'xy'; c: [number, number]; r: [number, number]; band: [number, number]; facing: number; snap?: number }
 
-const coords = (e: Ellipse, x: number, y: number, z: number): [number, number, number] => e.plane === 'xz' ? [Math.abs(x), z, y] : e.plane === 'zy' ? [z, y, Math.abs(x)] : [Math.abs(x), y, z]
 const facingOf = (e: Ellipse, n: [number, number, number], x: number) => e.plane === 'xz' ? n[1] : e.plane === 'zy' ? n[0] * (Math.sign(x) || 1) : n[2]
-/** Ellipse measure: below 1 is inside. A centre at 0 across X makes one ellipse over both halves. */
-const measureE = (e: Ellipse, a: number, b: number) => Math.hypot((a - e.c[0]) / e.r[0], e.r[1] > 10 ? 0 : (b - e.c[1]) / e.r[1])
+/** Squared ellipse measure: below 1 is inside. A centre at 0 across X makes one ellipse over both halves. */
+const measureSqE = (e: Ellipse, a: number, b: number) => {
+  const da = (a - e.c[0]) / e.r[0]
+  if (e.r[1] > 10) return da * da
+  const db = (b - e.c[1]) / e.r[1]
+  return da * da + db * db
+}
 
 /** Tag cells by the first feature that contains them, else by `rest`. */
 export function featureTagger(list: Ellipse[], rest: Tagger): Tagger {
   return (x, y, z, n) => {
-    for (const e of list) {
-      const [a, b, w] = coords(e, x, y, z)
+    const ax = Math.abs(x)
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]
+      let a: number, b: number, w: number
+      if (e.plane === 'xz') { a = ax; b = z; w = y }
+      else if (e.plane === 'zy') { a = z; b = y; w = ax }
+      else { a = ax; b = y; w = z }
       if (w < e.band[0] || w > e.band[1] || facingOf(e, n, x) * Math.sign(e.facing) < Math.abs(e.facing)) continue
-      if (measureE(e, a, b) < 1) return e.role
+      if (measureSqE(e, a, b) < 1) return e.role
     }
     return rest(x, y, z, n)
   }
@@ -190,12 +232,21 @@ export function featureTagger(list: Ellipse[], rest: Tagger): Tagger {
 /** Move grid vertices close to a feature's edge onto it, scaling about the centre. */
 export function featureWarp(list: Ellipse[]): (p: THREE.Vector3) => void {
   return p => {
-    for (const e of list) {
-      const [a, b, w] = coords(e, p.x, p.y, p.z)
-      if (!e.snap || w < e.band[0] || w > e.band[1]) continue
-      const m = measureE(e, a, b); if (m < 1e-6) continue
+    const ax = Math.abs(p.x)
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]
+      if (!e.snap) continue
+      let a: number, b: number, w: number
+      if (e.plane === 'xz') { a = ax; b = p.z; w = p.y }
+      else if (e.plane === 'zy') { a = p.z; b = p.y; w = ax }
+      else { a = ax; b = p.y; w = p.z }
+      if (w < e.band[0] || w > e.band[1]) continue
+      const m2 = measureSqE(e, a, b)
+      if (m2 < 1e-12) continue
+      const m = Math.sqrt(m2)
       const na = e.c[0] + (a - e.c[0]) / m, nb = e.r[1] > 10 ? b : e.c[1] + (b - e.c[1]) / m
-      if (Math.hypot(na - a, nb - b) > e.snap) continue
+      const da = na - a, db = nb - b
+      if (da * da + db * db > e.snap * e.snap) continue
       const sx = Math.sign(p.x) || 1
       if (e.plane === 'xz') { if (p.x !== 0) p.x = sx * Math.max(na, 0); p.z = nb }
       else if (e.plane === 'zy') { p.z = na; p.y = nb }
