@@ -4,6 +4,7 @@ export interface Point { x: number; y: number; z: number }
 const segA: Point = { x: 0, y: 0, z: 0 }
 const segB: Point = { x: 0, y: 0, z: 0 }
 const cuts: number[] = []
+const compareAsc = (a: number, b: number) => a - b
 
 /**
  * Split a sight line at tile boundaries. The physics terrain is canonical, while the camera
@@ -43,7 +44,7 @@ export function wrappedOccluded(from: Point, to: Point, size: number, hit: (a: P
       if (t > 1e-8 && t < 1 - 1e-8) cuts.push(t)
     }
   }
-  if (cuts.length > 2) cuts.sort((a, b) => a - b)
+  if (cuts.length > 2) cuts.sort(compareAsc)
   const dyAll = to.y - from.y
   for (let i = 1; i < cuts.length; i++) {
     const a = cuts[i - 1], b = cuts[i]

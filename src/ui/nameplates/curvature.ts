@@ -38,6 +38,30 @@ export class CurvedProjection {
   }
 }
 
+const FLAT_A: Point = { x: 0, y: 0, z: 0 }
+const FLAT_B: Point = { x: 0, y: 0, z: 0 }
+const MID_STACK: Point[] = Array.from({ length: 8 }, () => ({ x: 0, y: 0, z: 0 }))
+const FM_STACK: Point[] = Array.from({ length: 8 }, () => ({ x: 0, y: 0, z: 0 }))
+const traceState = { segments: 0 }
+
+function traceCurved(
+  a: Point, b: Point, fa: Point, fb: Point, level: number,
+  bend: Vector3, size: number, hit: (a: Point, b: Point) => boolean,
+): boolean {
+  const mid = MID_STACK[level], fm = FM_STACK[level]
+  mid.x = (a.x + b.x) * 0.5; mid.y = (a.y + b.y) * 0.5; mid.z = (a.z + b.z) * 0.5
+  if (!unbendPoint(mid, bend, fm)) return true
+  const ex = fm.x - (fa.x + fb.x) * 0.5, ey = fm.y - (fa.y + fb.y) * 0.5, ez = fm.z - (fa.z + fb.z) * 0.5
+  const lx = b.x - a.x, ly = b.y - a.y, lz = b.z - a.z
+  if (ex * ex + ey * ey + ez * ez > 0.01 || lx * lx + ly * ly + lz * lz > 1024) {
+    if (level >= 7) return true
+    return traceCurved(a, mid, fa, fm, level + 1, bend, size, hit) ||
+      traceCurved(mid, b, fm, fb, level + 1, bend, size, hit)
+  }
+  if (++traceState.segments > 128) return true
+  return wrappedOccluded(fa, fb, size, hit)
+}
+
 /**
  * A straight visual ray becomes a curved path in flat physics space. Approximate that path
  * with short chords, then split each chord at wrap seams before the terrain-only ray query.
@@ -50,20 +74,7 @@ export class CurvedProjection {
 export function curvedTerrainOccluded(from: Point, to: Point, bend: Vector3, size: number,
   hit: (a: Point, b: Point) => boolean): boolean {
   if (!(bend.z > 0)) return wrappedOccluded(from, to, size, hit)
-  const flatA = { x: 0, y: 0, z: 0 }, flatB = { x: 0, y: 0, z: 0 }
-  if (!unbendPoint(from, bend, flatA) || !unbendPoint(to, bend, flatB)) return true
-  let segments = 0
-  const trace = (a: Point, b: Point, fa: Point, fb: Point, level: number): boolean => {
-    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }, fm = { x: 0, y: 0, z: 0 }
-    if (!unbendPoint(mid, bend, fm)) return true
-    const ex = fm.x - (fa.x + fb.x) * 0.5, ey = fm.y - (fa.y + fb.y) * 0.5, ez = fm.z - (fa.z + fb.z) * 0.5
-    const lx = b.x - a.x, ly = b.y - a.y, lz = b.z - a.z
-    if (ex * ex + ey * ey + ez * ez > 0.01 || lx * lx + ly * ly + lz * lz > 1024) {
-      if (level >= 7) return true
-      return trace(a, mid, fa, fm, level + 1) || trace(mid, b, fm, fb, level + 1)
-    }
-    if (++segments > 128) return true
-    return wrappedOccluded(fa, fb, size, hit)
-  }
-  return trace(from, to, flatA, flatB, 0)
+  if (!unbendPoint(from, bend, FLAT_A) || !unbendPoint(to, bend, FLAT_B)) return true
+  traceState.segments = 0
+  return traceCurved(from, to, FLAT_A, FLAT_B, 0, bend, size, hit)
 }
