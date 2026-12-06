@@ -92,6 +92,9 @@ export interface GrottoSite { x: number; z: number; style: number; species: numb
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
 
 const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
+const GROTTO_RING8_COS = Float64Array.from({ length: 8 }, (_, i) => Math.cos((i / 8) * Math.PI * 2))
+const GROTTO_RING8_SIN = Float64Array.from({ length: 8 }, (_, i) => Math.sin((i / 8) * Math.PI * 2))
+const TABLE_SCALES = [2.5, 1.9, 1.5] as const
 
 /**
  * Where a world's grottos stand. Deterministic for a world, seed, treatment and density.
@@ -130,10 +133,12 @@ export function buildGrottoLayout(
     if (!dry(x, z, y) || slopeAt(x, z) > 0.1 || roadAt(x, z) < 16) continue
     let open = true
     for (let i = 0; i < 8 && open; i++) {
-      const a = i / 8 * Math.PI * 2, qx = x + Math.cos(a) * 9, qz = z + Math.sin(a) * 9
-      open = dry(qx, qz, heightAt(qx, qz)) && Math.abs(heightAt(qx, qz) - y) < 1.6
-        // and a little further out, where the grown ones of a grove stand.
-        && dry(x + Math.cos(a) * 12, z + Math.sin(a) * 12, heightAt(x + Math.cos(a) * 12, z + Math.sin(a) * 12))
+      const ca = GROTTO_RING8_COS[i], sa = GROTTO_RING8_SIN[i]
+      const qx = x + ca * 9, qz = z + sa * 9, qy = heightAt(qx, qz)
+      if (!dry(qx, qz, qy) || Math.abs(qy - y) >= 1.6) { open = false; break }
+      // and a little further out, where the grown ones of a grove stand.
+      const ox = x + ca * 12, oz = z + sa * 12
+      if (!dry(ox, oz, heightAt(ox, oz))) open = false
     }
     if (!open) continue
     const m = data.monument
@@ -202,7 +207,7 @@ export function buildGrottoLayout(
     } else {
       // Three tables of different heights standing close, their caps overlapping, and the small ones round them.
       const turn = r(0) * Math.PI * 2
-      for (let i = 0; i < 3; i++) { const a = turn + i * 2.1, d = 2.6 + 1.2 * r(10 + i); put(x + Math.cos(a) * d, z + Math.sin(a) * d, [2.5, 1.9, 1.5][i] * (0.92 + 0.16 * r(20 + i)), i) }
+      for (let i = 0; i < 3; i++) { const a = turn + i * 2.1, d = 2.6 + 1.2 * r(10 + i); put(x + Math.cos(a) * d, z + Math.sin(a) * d, TABLE_SCALES[i] * (0.92 + 0.16 * r(20 + i)), i) }
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
@@ -474,7 +479,7 @@ export class Grottos implements System {
     this.slots.clear()
     for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
-    for (const s of this.stands) for (const mesh of s.meshes.flat()) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
+    for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
     this.stands = []
     this.sites = []
     this.footprints = undefined
@@ -589,7 +594,8 @@ export class Grottos implements System {
 
   /** One mesh of the one material, so entering a world with grottos builds it under the veil. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const mesh of this.stands[0]?.meshes.flat() ?? []) { yield mesh; break }
+    const first = this.stands[0]?.allMeshes[0]
+    if (first) yield first
   }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
