@@ -202,9 +202,6 @@ export class Monument implements System {
     const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy.toVar()
     const radiusAttr = attribute('moteRadius', 'float')
     const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x)).toVar()
-    const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
-    const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
-    const rise = float(0.8).add(age.mul(14.5))
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -223,6 +220,9 @@ export class Monument implements System {
               .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
           )
         }).Else(() => {
+          const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
+          const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
+          const rise = float(0.8).add(age.mul(14.5))
           out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
         })
       }
@@ -258,8 +258,8 @@ export class Monument implements System {
         return angle
       })()
     }
-    const moteUv = uv().sub(0.5).toVar()
-    const disc = Fn(() => {
+    const evalDisc = () => {
+      const moteUv = uv().sub(0.5).toVar()
       const out = float(0).toVar()
       const rSq = moteUv.dot(moteUv).toVar()
       If(rSq.lessThan(0.25), () => {
@@ -267,7 +267,7 @@ export class Monument implements System {
         out.assign(d.mul(d))
       })
       return out
-    })()
+    }
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
     const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
@@ -282,14 +282,14 @@ export class Monument implements System {
       }).Else(() => {
         const alphaW = moteAlpha.add(this.pillar.mul(0.65)).toVar()
         If(alphaW.greaterThan(0.001), () => {
-          opacity.assign(disc.mul(alphaW))
+          opacity.assign(evalDisc().mul(alphaW))
         })
       })
       return opacity.mul(this.effect)
     })() : Fn(() => {
       const opacity = float(0).toVar()
       If(moteAlpha.greaterThan(0.001), () => {
-        opacity.assign(disc.mul(moteAlpha).mul(this.effect))
+        opacity.assign(evalDisc().mul(moteAlpha).mul(this.effect))
       })
       return opacity
     })()
