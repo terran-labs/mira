@@ -25,28 +25,38 @@ export function visitNearPolyline(
   const n = data.resolution
   const c = data.cell
   const half = data.size / 2
-  const segs = closed ? pts.length : pts.length - 1
+  const ptsLen = pts.length
+  const segs = closed ? ptsLen : ptsLen - 1
+  const r2 = radius * radius
+  const nMax = n - 1
   for (let s = 0; s < segs; s++) {
     const a = pts[s]
-    const b = pts[(s + 1) % pts.length]
-    const minX = Math.max(0, Math.floor(((a.x < b.x ? a.x : b.x) - radius + half) / c))
-    const maxX = Math.min(n - 1, Math.ceil(((a.x > b.x ? a.x : b.x) + radius + half) / c))
-    const minZ = Math.max(0, Math.floor(((a.z < b.z ? a.z : b.z) - radius + half) / c))
-    const maxZ = Math.min(n - 1, Math.ceil(((a.z > b.z ? a.z : b.z) + radius + half) / c))
-    const dx = b.x - a.x
-    const dz = b.z - a.z
+    const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const minXRaw = Math.floor(((ax < bx ? ax : bx) - radius + half) / c)
+    const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + radius + half) / c)
+    const minZRaw = Math.floor(((az < bz ? az : bz) - radius + half) / c)
+    const maxZRaw = Math.ceil(((az > bz ? az : bz) + radius + half) / c)
+    const minX = minXRaw > 0 ? minXRaw : 0
+    const maxX = maxXRaw < nMax ? maxXRaw : nMax
+    const minZ = minZRaw > 0 ? minZRaw : 0
+    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+    const dx = bx - ax
+    const dz = bz - az
     const len2 = dx * dx + dz * dz
-    const r2 = radius * radius
+    const hasLen = len2 > 0
     for (let iz = minZ; iz <= maxZ; iz++) {
       const z = -half + iz * c
+      const zDot = (z - az) * dz
+      const izRow = iz * n
       for (let ix = minX; ix <= maxX; ix++) {
         const x = -half + ix * c
-        let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+        let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
         t = t < 0 ? 0 : t > 1 ? 1 : t
-        const px = a.x + dx * t - x
-        const pz = a.z + dz * t - z
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
         const d2 = px * px + pz * pz
-        if (d2 <= r2) visit(iz * n + ix, Math.sqrt(d2), s, t)
+        if (d2 <= r2) visit(izRow + ix, Math.sqrt(d2), s, t)
       }
     }
   }
@@ -55,17 +65,19 @@ export function visitNearPolyline(
 /** Distance from (x, z) to the nearest segment of a polyline. */
 export function distanceToPolyline(pts: readonly P2[], closed: boolean, x: number, z: number): number {
   let best = Infinity
-  const segs = closed ? pts.length : pts.length - 1
+  const ptsLen = pts.length
+  const segs = closed ? ptsLen : ptsLen - 1
   for (let s = 0; s < segs; s++) {
     const a = pts[s]
-    const b = pts[(s + 1) % pts.length]
-    const dx = b.x - a.x
-    const dz = b.z - a.z
+    const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+    const ax = a.x, az = a.z
+    const dx = b.x - ax
+    const dz = b.z - az
     const len2 = dx * dx + dz * dz
-    let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+    let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
     t = t < 0 ? 0 : t > 1 ? 1 : t
-    const px = a.x + dx * t - x
-    const pz = a.z + dz * t - z
+    const px = ax + dx * t - x
+    const pz = az + dz * t - z
     const d2 = px * px + pz * pz
     if (d2 < best) best = d2
   }
