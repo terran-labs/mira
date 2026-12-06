@@ -167,11 +167,16 @@ export const seatDropNode = (offX: N, offZ: N, n: N): N =>
 /** Texels a side, and metres a texel: a 32 m square that repeats, of which the middle is in use. */
 export const PUDDLE_N = 256
 export const PUDDLE_CELL = 0.125
+const INV_PUDDLE_CELL = 1 / PUDDLE_CELL
 const PUDDLE_SPAN = PUDDLE_N * PUDDLE_CELL
+const INV_PUDDLE_SPAN = 1 / PUDDLE_SPAN
+const PUDDLE_MASK = PUDDLE_N - 1
 /** Plants within this many metres of the map's centre are drawn into it. */
 export const PUDDLE_REACH = 14
+const PUDDLE_REACH_SQ = PUDDLE_REACH * PUDDLE_REACH
 /** The shade fades out between this distance from the centre and PUDDLE_REACH. */
 const PUDDLE_FADE = 9.5
+const PUDDLE_FADE_SQ = PUDDLE_FADE * PUDDLE_FADE
 const PUDDLE_LUT_STEPS = 1024
 const PUDDLE_FALLOFF_LUT = new Float32Array(PUDDLE_LUT_STEPS + 1)
 for (let i = 0; i <= PUDDLE_LUT_STEPS; i++) {
@@ -220,23 +225,22 @@ export class PuddleField {
 
   /** Draw one plant's shade. `weight` 0..1 thins it (dense growth already shades its ground). */
   splat(x: number, z: number, scale: number, weight: number): void {
+    if (!(weight > 0.02)) return
     const dx = x - this.cx, dz = z - this.cz
-    if (dx * dx + dz * dz > PUDDLE_REACH * PUDDLE_REACH || !(weight > 0.02)) return
+    if (dx * dx + dz * dz > PUDDLE_REACH_SQ) return
     const radius = puddleRadius(scale), data = this.data
     const radiusSq = radius * radius
     const invRadiusSq = 1 / radiusSq
-    const invCell = 1 / PUDDLE_CELL
     const scale255 = 255 * weight
-    const mask = PUDDLE_N - 1
-    const i0 = Math.floor((x - radius) * invCell), i1 = Math.floor((x + radius) * invCell)
-    const j0 = Math.floor((z - radius) * invCell), j1 = Math.floor((z + radius) * invCell)
+    const i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
+    const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
     const txStart = (i0 + 0.5) * PUDDLE_CELL - x
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
     for (let j = j0; j <= j1; j++, tz += PUDDLE_CELL) {
       const tz2 = tz * tz
       if (tz2 >= radiusSq) continue
       const remSq = radiusSq - tz2
-      const row = (j & mask) * PUDDLE_N
+      const row = (j & PUDDLE_MASK) * PUDDLE_N
       let tx = txStart
       for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
         const tx2 = tx * tx
@@ -244,7 +248,7 @@ export class PuddleField {
         const t2 = (tx2 + tz2) * invRadiusSq
         const v = (scale255 * PUDDLE_FALLOFF_LUT[(t2 * PUDDLE_LUT_STEPS + 0.5) | 0] + 0.5) | 0
         if (v <= 0) continue
-        const at = row + (i & mask)
+        const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
         if (v > data[at]) { data[at] = v; this.pending = true }
       }
@@ -282,13 +286,14 @@ export const puddles = new PuddleField()
 const puddleShadeFn = Fn(([px, pz]: [N, N]) => {
   const out = float(0).toVar()
   If(puddleU.x.greaterThan(0.001), () => {
-    const d = vec2(px, pz).sub(vec2(puddleU.y, puddleU.z)).toVar()
+    const pos = vec2(px, pz).toVar()
+    const d = pos.sub(vec2(puddleU.y, puddleU.z)).toVar()
     const d2 = d.dot(d).toVar()
-    If(d2.lessThan(PUDDLE_REACH * PUDDLE_REACH), () => {
-      const v = texture(puddles.texture, vec2(px, pz).mul(1 / PUDDLE_SPAN)).level(float(0)).r.toVar()
+    If(d2.lessThan(PUDDLE_REACH_SQ), () => {
+      const v = texture(puddles.texture, pos.mul(INV_PUDDLE_SPAN)).level(float(0)).r.toVar()
       // Skip sqrt() + smoothstep() on open ground texels (v === 0) and inside the inner 9.5 m disc.
       If(v.greaterThan(0.001), () => {
-        If(d2.greaterThan(PUDDLE_FADE * PUDDLE_FADE), () => {
+        If(d2.greaterThan(PUDDLE_FADE_SQ), () => {
           out.assign(v.mul(float(1).sub(smoothstep(PUDDLE_FADE, PUDDLE_REACH, d2.sqrt()))).mul(puddleU.x))
         }).Else(() => {
           out.assign(v.mul(puddleU.x))
@@ -313,8 +318,9 @@ export const puddleShadeNode = (x: N, z: N): N => puddleShadeFn(x, z)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
 
-/** Light that has come through a leaf is warmer and greener than the light that went in. */
-const THROUGH_TINT = vec3(1.12, 1.0, 0.5)
+/** Light that has come through a leaf is warmer and greener than the light that went in, premultiplied by 0.9 / pi. */
+const WRAP_INV_PI = 0.55 / Math.PI
+const THROUGH_TINT_INV_PI = vec3(1.12 * 0.9 / Math.PI, 1.0 * 0.9 / Math.PI, 0.5 * 0.9 / Math.PI)
 
 /**
  * The standard lighting, plus what a thin leaf does with a direct light (the sun, a moon, a
@@ -340,8 +346,8 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
           const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
           const through = behind.mul(behind).mul(behind)
-          out.assign(lightColor.mul(diffuseColor.rgb).mul(1 / Math.PI).mul(w)
-            .mul(vec3(wrap.mul(0.55)).add(THROUGH_TINT.mul(through).mul(0.9))))
+          out.assign(lightColor.mul(diffuseColor.rgb).mul(w)
+            .mul(vec3(wrap.mul(WRAP_INV_PI)).add(THROUGH_TINT_INV_PI.mul(through))))
         })
       })
       return out
