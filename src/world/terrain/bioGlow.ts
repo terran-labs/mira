@@ -62,10 +62,13 @@ const hash3 = (p: N): N => fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758
 /** The moving value at the default, the resting one with `water.bioPulse` at 0. */
 const still = (moving: N, rest: number): N => mix(float(rest), moving, min(bioPulseNode, float(1.5)))
 /** A slow swell 0..1 that rises a little faster than it falls. */
-const breathe = (phase: N): N => unit(sin(phase.add(sin(phase).mul(0.55))))
+const breathe = (phase: N): N => {
+  const p = phase.toVar()
+  return unit(sin(p.add(sin(p).mul(0.55))))
+}
 /** A front at `s` moving up `x`: brightest at the front, with a tail fading behind it. */
 const front = (x: N, s: N, tail: number): N => {
-  const fade = smoothstep(s.sub(tail), s, x)
+  const fade = smoothstep(s.sub(tail), s, x).toVar()
   return fall(s, s.add(0.05), x).mul(fade).mul(fade)
 }
 /** Stirred light is bluer and paler than the organism's own. */
@@ -82,8 +85,8 @@ const REST = 0.3
  * swell, so light arrives at the root first and the tips after.
  */
 export function bioSwell(seed: N, lag: N | number = 0): N {
-  const a = hash1(seed), b = hash1(seed.add(0.371))
-  const t = time.sub(lag)
+  const a = hash1(seed).toVar(), b = hash1(seed.add(0.371)).toVar()
+  const t = time.sub(lag).toVar()
   const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
   const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
   return still(smoothstep(0.2, 0.92, fast.mul(0.6).add(slow.mul(0.4))), 0.35)
@@ -215,13 +218,13 @@ function wakeSum(pos: N, reach: number, rings: boolean): N {
     const sum = float(0).toVar()
     for (const u of wakeNodes) {
       If(u.w.greaterThan(0.001), () => {
-        const dy = pos.y.sub(u.y).mul(0.7)
+        const dy = pos.y.sub(u.y).mul(0.7).toVar()
         const dy2 = dy.mul(dy).toVar()
         // Reject vertically out-of-reach wake points before both torus-wrap floor() chains.
         If(dy2.lessThan(r2), () => {
-          const rx = pos.x.sub(u.x), rz = pos.z.sub(u.z)
-          const dx = rx.sub(floor(rx.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
-          const dz = rz.sub(floor(rz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode))
+          const rx = pos.x.sub(u.x).toVar(), rz = pos.z.sub(u.z).toVar()
+          const dx = rx.sub(floor(rx.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
+          const dz = rz.sub(floor(rz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
           const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy2).toVar()
           If(d2.lessThan(r2), () => {
             const near = u.w.mul(fall(r2 * 0.05, r2, d2))
@@ -355,9 +358,9 @@ export function polypGlow(o: PolypInputs): N {
       If(dots.greaterThan(0.001), () => {
         // One polyp to a cell, off centre by its own hash, so the lattice does not show.
         const cell = floor(o.cells)
-        const h = hash3(cell), h2 = fract(h.mul(61.7)), h3 = fract(h.mul(113.3))
-        const dp = fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6))
-        const d2 = dp.dot(dp)
+        const h = hash3(cell).toVar(), h2 = fract(h.mul(61.7)).toVar(), h3 = fract(h.mul(113.3))
+        const dp = fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)).toVar()
+        const d2 = dp.dot(dp).toVar()
         // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
         If(d2.lessThan(0.0576), () => {
           // Three cells in ten are bare, and none sits on the lattice.
@@ -374,25 +377,25 @@ export function polypGlow(o: PolypInputs): N {
         // Evaluate world drift/swell mood (2 sin() calls) only when tissue or a polyp dot uses it.
         If(polyp.greaterThan(0.001).or(dots.lessThan(0.999)), () => {
           const drift = sin(o.world.z.mul(0.021).add(time.mul(0.07))).mul(1.6)
-          const swell = unit(sin(o.world.x.mul(0.047).add(o.world.z.mul(0.036)).sub(time.mul(0.19)).add(drift)))
+          const swell = unit(sin(o.world.x.mul(0.047).add(o.world.z.mul(0.036)).sub(time.mul(0.19)).add(drift))).toVar()
           const mood = still(swell.mul(swell), 0.4).toVar()
           const polypLight = float(0).toVar()
           If(polyp.greaterThan(0.001), () => {
-            const open = unit(sin(time.mul(cellH2.mul(0.5).add(0.35)).add(cellH.add(o.colony).mul(TAU))))
+            const open = unit(sin(time.mul(cellH2.mul(0.5).add(0.35)).add(cellH.add(o.colony).mul(TAU)))).toVar()
             polypLight.assign(polyp.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
           })
           const tissue = mood.mul(0.14).add(0.08)
           body.assign(mix(tissue, polypLight, dots))
         })
         // 11 to 18 seconds between a colony's ripples, most of that time quiet.
-        const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5)
+        const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5).toVar()
         const ripple = still(front(o.along, s, 0.5), 0)
         // Through polyps a ripple is a run of sparks, never a lit band across the colony.
         const carried = ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), dots)).toVar()
         // Skip bioSwell (4 sin() calls + swellTint) on ~77% of polyp pixels where body == 0 and no ripple passes.
         If(body.add(carried).greaterThan(0.001), () => {
           // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
-          const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5)))
+          const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5))).toVar()
           const level = swellLevel(rise)
           own.assign(swellTint(o.color, rise).mul(mask).mul(body.mul(level).add(carried)))
         })
@@ -447,11 +450,11 @@ export function mineralGlow(o: MineralInputs): N {
     const m = o.mask.toVar()
     If(m.greaterThan(0.001), () => {
       // Share hash1(o.organ) across primary and lagged crystal swells.
-      const a = hash1(o.organ), b = hash1(o.organ.add(0.371))
-      const fa = a.mul(0.09).add(0.09), pa = a.mul(TAU * 7)
-      const fb = b.mul(0.04).add(0.04), pb = b.mul(TAU * 11)
-      const t0 = time.sub(o.along.mul(3))
-      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
+      const a = hash1(o.organ).toVar(), b = hash1(o.organ.add(0.371)).toVar()
+      const fa = a.mul(0.09).add(0.09).toVar(), pa = a.mul(TAU * 7).toVar()
+      const fb = b.mul(0.04).add(0.04).toVar(), pb = b.mul(TAU * 11).toVar()
+      const t0 = time.sub(o.along.mul(3)).toVar()
+      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35).toVar()
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
         // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet.
@@ -459,21 +462,21 @@ export function mineralGlow(o: MineralInputs): N {
         const seam = fall(0.0, 0.13, abs(mx_noise_float(near.mul(vec3(1.7, 0.42, 1.7)))))
         const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
         const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt))).toVar()
-        const into = o.facing.clamp(0, 1)
+        const into = o.facing.clamp(0, 1).toVar()
         const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
-        const charge = swellLevel(rise)
+        const charge = swellLevel(rise).toVar()
         const deepTerm = float(0).toVar()
         // Skip both lagged crystal swell sin() calls on the ~75% of crystal pixels outside the deep fracture sheet.
         If(deep.greaterThan(0.001), () => {
-          const t1 = t0.sub(1.1)
+          const t1 = t0.sub(1.1).toVar()
           const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
           deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
         })
         glowLevel.assign(seam.mul(0.75).mul(charge).add(deepTerm).add(core.mul(0.2).mul(charge)).add(0.03))
       }).Else(() => {
         const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
-        const heat = unit(mx_noise_float(heatAt))
-        const hot = still(heat.mul(heat), 0.3)
+        const heat = unit(mx_noise_float(heatAt)).toVar()
+        const hot = still(heat.mul(heat), 0.3).toVar()
         const throat = smoothstep(0.8, 0.95, m).toVar()
         const crust = float(0).toVar()
         // Skip chimney surface crack 3D noise on solid-hot throat pixels (m >= 0.95, throat == 1).
@@ -628,13 +631,13 @@ export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N 
       const ridge = float(0).toVar()
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
-        const f = fract(o.around.mul(CRYSTAL.sides))
+        const f = fract(o.around.mul(CRYSTAL.sides)).toVar()
         const edge = fall(0.02, 0.13, min(f, float(1).sub(f)))
-        const a = o.along.mul(3)
+        const a = o.along.mul(3).toVar()
         const crease = fall(0.01, 0.05, abs(a.sub(floor(a.add(0.5)))))
         ridge.assign(max(edge, crease.mul(0.7)).mul(near))
       })
-      const g = float(1).sub(o.facing.clamp(0, 1))
+      const g = float(1).sub(o.facing.clamp(0, 1)).toVar()
       const clear = float(1).sub(g.mul(g)).mul(float(1).sub(ridge)).mul(foot)
       out.assign(float(1).sub(crystalClarityNode.mul(clear)))
     })
@@ -642,53 +645,41 @@ export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N 
   })()
 }
 
-/**
- * The light of a translucent crystal: `mineralGlow`'s crystal, with its light moving. The same
- * two sheets of fractures, the same charge that fills each spire from foot to tip on its own
- * periods and the same colours, but the sheets are read along the line of sight as it bends
- * into the stone (`crystalInteriorPoint`) and they climb: the near sheet slowly and leaning,
- * the deep one faster. They slide against each other and against the facets as they rise and
- * as the eye moves, and broad slow waves a metre in brighten the veins they pass. A face
- * turned away from the eye carries a thin rim of the stone's own light.
- *
- * It costs what `mineralGlow` costs (two noises) and a few sines, and the deep sheet is read
- * inside `near` only: a crystal further off than `CRYSTAL.lightFar` pays for one noise.
- */
 export function crystalGlow(o: CrystalInputs): N {
   return Fn(() => {
     const out = vec3(0).toVar()
     const m = o.mask.toVar()
     If(m.greaterThan(0.001).and(crystalLightNode.greaterThan(0.001)), () => {
-      const ray = refract(o.sight, o.normal, float(CRYSTAL.eta))
-      const climbed = time.mul(crystalRiseNode)
-      const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1]))
+      const ray = refract(o.sight, o.normal, float(CRYSTAL.eta)).toVar()
+      const climbed = time.mul(crystalRiseNode).toVar()
+      const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1])).toVar()
       // Thin sheets where the noise crosses zero, a third of a metre in.
       const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))))
       // The spire's own charge, as `mineralGlow` works it out.
-      const a = hash1(o.organ), b = hash1(o.organ.add(0.371))
-      const fa = a.mul(0.09).add(0.09), pa = a.mul(TAU * 7)
-      const fb = b.mul(0.04).add(0.04), pb = b.mul(TAU * 11)
-      const t0 = time.sub(o.along.mul(3))
-      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
-      const charge = swellLevel(rise)
+      const a = hash1(o.organ).toVar(), b = hash1(o.organ.add(0.371)).toVar()
+      const fa = a.mul(0.09).add(0.09).toVar(), pa = a.mul(TAU * 7).toVar()
+      const fb = b.mul(0.04).add(0.04).toVar(), pb = b.mul(TAU * 11).toVar()
+      const t0 = time.sub(o.along.mul(3)).toVar()
+      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35).toVar()
+      const charge = swellLevel(rise).toVar()
       // The deeper sheet and the waves behind the veins: near the eye only.
       const deepLight = float(0).toVar()
       const surge = float(0.5).toVar()
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
-        const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth))
+        const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth)).toVar()
         const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1))))).toVar()
         If(deep.greaterThan(0.001), () => {
-          const t1 = t0.sub(1.1)
+          const t1 = t0.sub(1.1).toVar()
           const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
           deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
         })
-        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(o.organ.mul(TAU))))
+        const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(o.organ.mul(TAU)))).toVar()
         surge.assign(mix(float(0.5), wave.mul(wave), near))
       })
-      const into = o.facing.clamp(0, 1)
+      const into = o.facing.clamp(0, 1).toVar()
       const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
-      const g = float(1).sub(into)
+      const g = float(1).sub(into).toVar()
       const level = seam.mul(0.75).mul(charge).mul(surge.mul(0.9).add(0.55)).add(deepLight).add(core.mul(0.2).mul(charge)).add(g.mul(g).mul(0.1).mul(charge)).add(0.03)
       const bloom = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRYSTAL.dayLift))
       out.assign(swellTint(o.color, rise).mul(m).mul(level).mul(crystalLightNode).mul(bloom))
@@ -749,12 +740,12 @@ export function veinGlow(o: VeinInputs): N {
       If(lineBand, () => {
         line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * ribs)))))
       })
-      const point = o.across.sub(1.6).mul(2.5).clamp(0, 1)
+      const point = o.across.sub(1.6).mul(2.5).clamp(0, 1).toVar()
       const own = vec3(0).toVar()
       const mask = o.mask.toVar()
       If(mask.greaterThan(0.001).and(line.greaterThan(0.001).or(drop.greaterThan(0.001))), () => {
         // The plant's own numbers: one for its tempo, one for its swell.
-        const own2 = hash1(o.plant.mul(0.159).add(0.53))
+        const own2 = hash1(o.plant.mul(0.159).add(0.53)).toVar()
         const calm = still(breathe(time.mul(own2.mul(0.3).add(0.22)).add(o.plant).add(o.phase)), 0.5).toVar()
         // The swell climbs the plant over three seconds, stalk after stalk.
         const rise = bioSwell(own2, o.u.mul(3).add(o.phase.mul(0.45))).toVar()
@@ -762,7 +753,7 @@ export function veinGlow(o: VeinInputs): N {
         const computeSap = (): N => {
           const own1 = hash1(o.plant.mul(0.159))
           // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
-          const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
+          const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5).toVar()
           return still(front(o.u, s, 0.25), 0)
         }
         const sharedSap = chorus > 0 ? computeSap().toVar() : null
@@ -774,7 +765,7 @@ export function veinGlow(o: VeinInputs): N {
         })
         const dropLight = float(0).toVar()
         If(drop.greaterThan(0.001), () => {
-          const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3))))
+          const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3)))).toVar()
           const baseDrop = calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level)
           const withChorus = sharedSap ? baseDrop.add(sharedSap.mul(0.9 * chorus)) : baseDrop
           dropLight.assign(mask.mul(withChorus).mul(point.mul(point).mul(0.7).add(0.3)))
@@ -846,18 +837,19 @@ export function shoalGlow(o: ShoalInputs): N {
       })
       // The call: about one fish in seven is signalling at a time, and its pulse takes a second
       // and a half to run its length. Skip call trig during daylight when nightVisNode == 0.
-      const own = hash1(o.turn.mul(0.159))
+      const own = hash1(o.turn.mul(0.159)).toVar()
       const ownLight = vec3(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
-        const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn)
+        const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn).toVar()
         const calling = smoothstep(0.82, 0.96, unit(sin(clock))).toVar()
         // ~85% of fish are not signalling at a given moment; skip front() pulse math when quiet.
         const runPulse = float(0).toVar()
         If(calling.greaterThan(0.001), () => {
-          const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
+          const runS = fract(clock.mul(0.75)).mul(1.5).sub(0.2).toVar()
+          const run = front(o.tailward, runS, 0.3)
           runPulse.assign(calling.mul(run.mul(1.5).add(0.25)))
         })
-        const signal = still(runPulse, 0.1)
+        const signal = still(runPulse, 0.1).toVar()
         // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
         const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
         const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
@@ -909,8 +901,8 @@ export function conduitGlow(o: ConduitInputs): N {
     If(m.greaterThan(0.001), () => {
       // Height plus distance from the axis: a mast is cut level, a spoke or rib across its run, and
       // an inlay circling the axis is left whole. Parallel cuts on the diagonal read as stripes.
-      const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT)
-      const seg = floor(q), f = fract(q)
+      const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT).toVar()
+      const seg = floor(q).toVar(), f = fract(q).toVar()
       // Since 0.03 < 0.5, smoothstep(0.012, 0.03, f) * (1 - smoothstep(0.97, 0.988, f)) === smoothstep(0.012, 0.03, min(f, 1 - f)).
       const joint = smoothstep(0.012, 0.03, min(f, float(1).sub(f))).toVar()
       If(joint.greaterThan(0.001), () => {
