@@ -201,6 +201,18 @@ export const scenerySpringPhysics = defineParam<number>({
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+export const floraBend = defineParam<number>({
+  id: 'world.floraBend', label: 'Plant bend limit (radians)', group: 'World', scope: 'world',
+  default: 1.2, min: 0.1, max: 1.45, step: 0.05,
+})
+export const floraLaunch = defineParam<number>({
+  id: 'world.floraLaunch', label: 'Plant rebound lift', group: 'World', scope: 'world',
+  default: 0.45, min: 0, max: 1, step: 0.05,
+})
+export const floraFlip = defineParam<number>({
+  id: 'world.floraFlip', label: 'Plant rebound leverage', group: 'World', scope: 'world',
+  default: 0.8, min: 0, max: 1, step: 0.05,
+})
 export const sceneryStemStrength = defineParam<number>({
   id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,

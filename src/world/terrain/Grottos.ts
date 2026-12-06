@@ -1,3 +1,4 @@
+import { SpringFlora, mushroomShapes } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
@@ -272,6 +273,8 @@ export class Grottos implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private stands: Stand[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private springs?: SpringFlora
+  private readonly springTilt = new Map<GrottoPlant, THREE.Quaternion>()
   private contacts?: SceneryOccupancy<Footprint & { plant: GrottoPlant }>
   private readonly lean = new Map<GrottoPlant, Lean>()
   private readonly slots = new Map<GrottoPlant, { mesh: THREE.InstancedMesh; slot: number; stand: Stand }>()
@@ -445,6 +448,9 @@ export class Grottos implements System {
   }
 
   private clear(): void {
+    this.springs?.dispose()
+    this.springs = undefined
+    this.springTilt.clear()
     this.contacts = undefined
     this.lean.clear()
     this.slots.clear()
@@ -476,6 +482,7 @@ export class Grottos implements System {
     )
     this.footprints = new SceneryOccupancy(data.size)
     if (scenerySpringPhysics.value > 0) this.contacts = new SceneryOccupancy(data.size)
+    if (this.contacts) this.springs = new SpringFlora(this.world, data.size)
     this.sites.forEach((site, index) => {
       const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
       const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
@@ -488,7 +495,22 @@ export class Grottos implements System {
       for (const plant of site.plants) {
         const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
         this.footprints!.register(footprint)
-        this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * kind.tall * GROTTO_HEIGHT, plant })
+        if (this.springs && plant.scale <= 2) {
+          const height = GROTTO_HEIGHT * plant.scale * kind.tall
+          const cap = GROTTO_BUILD[style].cap * plant.scale * kind.girth
+          const stem = GROTTO_BUILD[style].stem * plant.scale * kind.girth
+          this.springs.register({ ...plant, radius: height + cap, visible: () => this.slots.has(plant),
+            shapes: () => mushroomShapes(height, stem, cap),
+            draw: tilt => {
+              const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
+              this.springTilt.set(plant, q.copy(tilt))
+              const slot = this.slots.get(plant)
+              if (!slot) return
+              this.matrix(plant, slot.stand)
+              slot.mesh.setMatrixAt(slot.slot, this.m)
+              slot.mesh.instanceMatrix.needsUpdate = true
+            } })
+        } else this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * kind.tall * GROTTO_HEIGHT, plant })
       }
       // A mesh for every shape at every level of detail, each with room for all its shape's
       // mushrooms. All are made here, with the one material and the same vertex layout, so a
@@ -570,6 +592,7 @@ export class Grottos implements System {
   }
 
   interact(body: RAPIER.RigidBody, dt: number): void {
+    this.springs?.step(body, dt)
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
     if (!this.contacts && this.lean.size === 0) return
@@ -603,6 +626,8 @@ export class Grottos implements System {
   private matrix(pl: GrottoPlant, s: Stand): void {
     const lean = this.lean.get(pl)
     this.q.setFromAxisAngle(this.up, pl.yaw)
+    const spring = this.springTilt.get(pl)
+    if (spring) this.q.premultiply(spring)
     if (lean) this.q.premultiply(this.tilt.setFromEuler(this.angle.set(lean.z, 0, -lean.x)))
     this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.set(pl.scale * s.girth, pl.scale * s.tall, pl.scale * s.girth))
   }
