@@ -739,30 +739,50 @@ try {
   const markerShown = await b.evaluate(() => window.miraNet.hill.visible)
   check('mode switch reaches B with the host\'s zone', zone && markerShown, { zone, markerShown })
   if (zone) {
-    /** Park a page's vehicle on the zone's mid line at an angle, on the ground. */
-    const park = (page, angle) => page.evaluate(({ zone, angle }) => {
-      const r = (zone.inner + zone.outer) / 2
-      const x = zone.x + Math.cos(angle) * r
-      const z = zone.z + Math.sin(angle) * r
+    /** Park a page's vehicle at a chosen world (x, z) inside the zone, at resting wheel height. */
+    const park = (page, spot) => page.evaluate(({ x, z }) => {
       const THREE_V = window.mira.player.object.position.clone()
-      THREE_V.set(x, window.mira.terrain.heightAt(x, z) + 1.2, z)
+      THREE_V.set(x, window.mira.terrain.heightAt(x, z) + 0.72, z)
       window.mira.player.teleport(THREE_V, 0)
       const p = window.mira.player.body.translation()
       return { p: [p.x, p.y, p.z], lava: window.mira.terrain.liquidHeightAt?.(x, z) }
-    }, { zone, angle })
+    }, spot)
     const score = (id) => a.evaluate((id) => window.miraNet.game.scores[id] ?? 0, id)
-    // Keep at least ~6.7 m chord separation between A and B even on compact massif landing zones (r = 7 m),
-    // while keeping the original 0.15 rad spacing on wide crater rims (r >= 50 m).
-    const parkSep = Math.max(0.15, Math.min(Math.PI, 7 / Math.max(1, (zone.inner + zone.outer) / 2)))
-    const baseAngle = await a.evaluate(({ zone, sep }) => {
-      const r = (zone.inner + zone.outer) / 2
+    // Pick two dry, flat spots >= 7 m apart inside the zone. On compact disc zones (inner <= 1,
+    // such as a massif summit road landing with outer = 14 m), pair points across the centre of
+    // the flat landing (r <= 3.8 m) rather than half-way to the outer cliff edge; on wide crater
+    // rings (inner > 1), scan the mid-ring and always fall back to the lowest-slope dry pair.
+    const [spotA, spotB] = await a.evaluate((zone) => {
       const { terrain } = window.mira
-      const isDry = (ang, rad) => {
-        const x = zone.x + Math.cos(ang) * rad, z = zone.z + Math.sin(ang) * rad
+      const isDryXY = (x, z) => {
         const y = terrain.heightAt(x, z)
         const liq = terrain.liquidHeightAt?.(x, z) ?? -Infinity
         return Number.isFinite(y) && !(liq > y - 1) && y >= zone.yMin + 1 && y <= zone.yMax - 2
       }
+      const localSlope = (x, z) => Math.max(
+        Math.abs(terrain.heightAt(x + 2, z) - terrain.heightAt(x - 2, z)),
+        Math.abs(terrain.heightAt(x, z + 2) - terrain.heightAt(x, z - 2)),
+      )
+      if (zone.inner <= 1) {
+        const r = Math.min(3.8, Math.max(2.5, zone.outer * 0.3))
+        let best = null, bestSlope = Infinity
+        for (let k = 0; k < 32; k++) {
+          const ang = (k * Math.PI) / 32
+          const dx = Math.cos(ang) * r, dz = Math.sin(ang) * r
+          const ax = zone.x + dx, az = zone.z + dz
+          const bx = zone.x - dx, bz = zone.z - dz
+          if (!isDryXY(ax, az) || !isDryXY(bx, bz)) continue
+          const slope = Math.max(localSlope(ax, az), localSlope(bx, bz))
+          if (slope < bestSlope) {
+            bestSlope = slope
+            best = [{ x: ax, z: az }, { x: bx, z: bz }]
+          }
+        }
+        return best ?? [{ x: zone.x + r, z: zone.z }, { x: zone.x - r, z: zone.z }]
+      }
+      const r = (zone.inner + zone.outer) / 2
+      const sep = Math.max(0.15, Math.min(Math.PI, 7 / Math.max(1, r)))
+      const isDry = (ang, rad) => isDryXY(zone.x + Math.cos(ang) * rad, zone.z + Math.sin(ang) * rad)
       const isFlat = (ang) => {
         const hIn = terrain.heightAt(zone.x + Math.cos(ang) * (r - 5), zone.z + Math.sin(ang) * (r - 5))
         const hOut = terrain.heightAt(zone.x + Math.cos(ang) * (r + 5), zone.z + Math.sin(ang) * (r + 5))
@@ -784,14 +804,24 @@ try {
           if (slope < bestSlope) { bestSlope = slope; bestAng = ang }
         }
       }
-      if (bestAng !== null) return bestAng
-      for (let k = 0; k < 64; k++) {
-        const ang = (k * Math.PI * 2) / 64
-        if (isDry(ang, r) && isDry(ang + sep, r)) return ang
+      if (bestAng === null) {
+        for (let k = 0; k < 64; k++) {
+          const ang = (k * Math.PI * 2) / 64
+          if (!isDry(ang, r) || !isDry(ang + sep, r)) continue
+          const slope = Math.max(
+            localSlope(zone.x + Math.cos(ang) * r, zone.z + Math.sin(ang) * r),
+            localSlope(zone.x + Math.cos(ang + sep) * r, zone.z + Math.sin(ang + sep) * r),
+          )
+          if (slope < bestSlope) { bestSlope = slope; bestAng = ang }
+        }
       }
-      return 0.3
-    }, { zone, sep: parkSep })
-    const parkedA = await park(a, baseAngle)
+      const ang = bestAng ?? 0.3
+      return [
+        { x: zone.x + Math.cos(ang) * r, z: zone.z + Math.sin(ang) * r },
+        { x: zone.x + Math.cos(ang + sep) * r, z: zone.z + Math.sin(ang + sep) * r },
+      ]
+    }, zone)
+    const parkedA = await park(a, spotA)
     await b.evaluate(() => { const s = window.mira.terrain.spawnPoint(1); window.mira.player.teleport(s.position, 0) })
     // Wait for the server's result, rather than starting a four-second timer while a
     // loaded browser may still be delivering the teleport. Keep the scoring threshold.
@@ -805,8 +835,8 @@ try {
     await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
 
     // Re-seat A right before B joins so A has not drifted off a sloped crater rim during the solo scoring wait.
-    await park(a, baseAngle)
-    await park(b, baseAngle + parkSep)
+    await park(a, spotA)
+    await park(b, spotB)
     // Both pages must have seen the contest before the baseline is taken. The room sends any
     // point it scored before the hill became contested ahead of the 'contest' update, so a page
     // that shows "contested" has every earlier point. Waiting on B alone and reading the score on
