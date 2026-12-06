@@ -821,9 +821,20 @@ try {
     check('match display: contested, few updates, seeded bot name', cont.last?.contested === true && cont.last.holderName === null && cont.updates < 40 && cont.botName.startsWith('bot-4242:65280'), cont)
     await b.screenshot({ path: '/tmp/syn3h-koth.png' })
 
-    // Into the lava lake, if this terrain has one under the zone's centre.
-    const lavaAt = await b.evaluate((zone) => window.mira.terrain.liquidHeightAt?.(zone.x, zone.z) ?? -Infinity, zone)
-    if (Number.isFinite(lavaAt)) {
+    // Into the lava lake, if this terrain has one at the summit caldera (or under the zone's centre).
+    const lavaSpot = await b.evaluate((zone) => {
+      const t = window.mira.terrain
+      const s = t.summit?.()
+      const candidates = s?.lake ? [{ x: s.x, z: s.z }, { x: zone.x, z: zone.z }] : [{ x: zone.x, z: zone.z }]
+      for (const c of candidates) {
+        if (t.liquidKindAt && t.liquidKindAt(c.x, c.z) !== 'lava') continue
+        const y = t.liquidHeightAt?.(c.x, c.z) ?? -Infinity
+        const ground = t.heightAt(c.x, c.z)
+        if (Number.isFinite(y) && y > ground + 0.5) return { x: c.x, z: c.z, lavaAt: y, ground }
+      }
+      return null
+    }, zone)
+    if (lavaSpot) {
       const prevGeyser = await a.evaluate(() => window.mira.params.get('world.geyserInterval')?.value ?? null)
       try {
         if (prevGeyser !== null && prevGeyser !== 0) {
@@ -831,11 +842,11 @@ try {
           await b.waitForFunction(() => window.mira.params.get('world.geyserInterval')?.value === 0, null, { timeout: 5000 }).catch(() => {})
         }
         const stuckBase = await b.evaluate(() => window.miraNet.stats.stuck)
-        await b.evaluate(({ zone, lavaAt }) => {
+        await b.evaluate(({ x, z, lavaAt, ground }) => {
           const v = window.mira.player.object.position.clone()
-          v.set(zone.x, lavaAt - 0.5, zone.z)
+          v.set(x, Math.max(ground + 0.6, lavaAt - 0.5), z)
           window.mira.player.teleport(v, 0)
-        }, { zone, lavaAt })
+        }, lavaSpot)
         const sunk = await settle(async () => ({
           outB: await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB),
           // B's own line, from its own physics (the room's echo is for everyone else).
