@@ -386,7 +386,7 @@ export abstract class Vehicle implements System {
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt, kinematic)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt,this.stepPos,this.stepRot,kinematic)}
-    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic)
+    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic,this.stepRot,this.bodyMass())
     if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, this.stepPos)
     else if (this.sanctuaryPainted) {
       this.setColors(this.colors.body, this.colors.accent)

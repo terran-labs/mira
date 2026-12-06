@@ -250,7 +250,7 @@ function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number,kn
  return softenedLin
 }
 /** Runs after each vehicle controller, so wheel, wing and jet forces cannot skim through lava. */
-export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false,knownPos?:{x:number;y:number;z:number}|null,knownKinematic?:boolean):void {
+export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false,knownPos?:{x:number;y:number;z:number}|null,knownKinematic?:boolean,knownRot?:{x:number;y:number;z:number;w:number}|null,knownMass?:number):void {
  const p=knownPos??body.translation()
  const type=liquidKind(terrain,p.x,p.z)
  state.stuck=false;state.skipping=0
@@ -273,9 +273,9 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  state.wingLiftAvailable=buggy&&liquidWingBuoyancy.value>0&&immersion>0
  state.wasImmersed=immersion>0
  if(type==='water'&&immersion>0){state.heat=0;state.heatHeight=-100}
- let cachedRot: { x: number; y: number; z: number; w: number } | undefined
+ let cachedRot: { x: number; y: number; z: number; w: number } | undefined = knownRot ?? undefined
  if(lava&&immersion>0){
-  cachedRot=body.rotation()
+  if(!cachedRot)cachedRot=body.rotation()
   const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
   const wasCold=state.heat===0
   state.heat=1
@@ -298,7 +298,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   const grip=wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2)
   const v=softenController(body,state,grip,v0)!
-  const mass=body.mass()
+  const mass=knownMass??body.mass()
   liquidKnown.pos=p;liquidKnown.rot=cachedRot;liquidKnown.lin=v;liquidKnown.mass=mass;liquidKnown.kinematic=false
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
   const patch=lava?null:planingPatch(body)
@@ -357,7 +357,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   if(!Number.isFinite(surface)||p.y>surface+4)return
   const isKin = knownKinematic ?? body.isKinematic()
   if(isKin)return
-  liquidKnown.pos=p;liquidKnown.rot=cachedRot??body.rotation();liquidKnown.lin=body.linvel();liquidKnown.mass=body.mass();liquidKnown.kinematic=false
+  liquidKnown.pos=p;liquidKnown.rot=cachedRot??body.rotation();liquidKnown.lin=body.linvel();liquidKnown.mass=knownMass??body.mass();liquidKnown.kinematic=false
   // Skipping and planing: the shared planing contact, first, so the bulk drag and heave give way
   // to it by its share. No reserve buoyancy, no planing (the tank).
   state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind),undefined,undefined,undefined,kind==='jet'?waterJetSkipPitch.value:0,undefined,liquidKnown)
@@ -365,18 +365,18 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   return
  }
  if(!immersion||type==='water')return
- const v=body.linvel(),w=body.angvel(),r=body.rotation()
+ const v=body.linvel(),w=body.angvel(),r=cachedRot??body.rotation()
  const rx=r.x,ry=r.y,rz=r.z,rw=r.w
  const fraction=Math.min(1,immersion*2)
  state.stuck=state.lavaDepth>=lavaSinkDepth.value*.65&&(v.x*v.x+v.z*v.z<2.25)
- if(body.isKinematic())return
+ if(knownKinematic ?? body.isKinematic())return
  // Replace native drive forces only while immersed. Gravity still belongs to Rapier. The
  // vehicle's own upward lift (a jet's hover thrust, a hovercraft's fans) is kept as a climb
  // through the lava's drag: a vehicle that can climb out under its own power must be able to
  // (the owner's rule of 18 November 2026, AGENTS.md). Its wheels and thrust along the ground
  // stay replaced by the crawl below, so driving through lava feels the same.
  // The lava already carries the weight (the support below), so only lift beyond it climbs.
- const mass=body.mass()
+ const mass=knownMass??body.mass()
  const ownLift=Math.max(0,body.userForce().y+world.gravity.y*mass)
  body.resetForces(true);body.resetTorques(true)
  const drag=(lava?lavaViscosity.value:1.2)*fraction*(1+Math.min(2,state.lavaDepth))
