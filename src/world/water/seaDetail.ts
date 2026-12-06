@@ -350,12 +350,10 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
   return patchAtWind(along, across)
 }
 
-function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>) {
+function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>, along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
   const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6))
   const wx = mx_noise_float(q)
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
-  const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y))
-  const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
   const d = float(0).toVar()
   const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
   const addChop = (i: number) => {
@@ -440,15 +438,20 @@ export function mxPerlin3D(px: number, py: number, pz: number): number {
 }
 
 /** CPU twin of `patchAt` at world `(vx, vz)` for a given `SeaDetailSnapshot`. */
-export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = seaDetailSnapshot()): number {
+function cpuPatchAtWind(along: number, across: number, snap: SeaDetailSnapshot): number {
   if (snap.patchDepth <= 0) return 1
-  const along = vx * snap.windCos + vz * snap.windSin
-  const across = vz * snap.windCos - vx * snap.windSin
   const n = mxPerlin3D(along * PATCH_ALONG_FREQ + snap.seedOx, across * PATCH_ACROSS_FREQ + snap.seedOz, snap.noiseT * PATCH_RATE)
   const gA = Math.sin((along * BAND_A_COS + across * BAND_A_SIN) * BAND_A_K + snap.gustPhaseA)
   const gB = Math.sin((along * BAND_B_COS + across * BAND_B_SIN) * BAND_B_K + snap.gustPhaseB)
   const raw = n * 0.65 + gA * 0.22 + gB * 0.13
   return 1 + (smooth01(-0.45, 0.35, raw) - 1) * snap.patchDepth
+}
+
+export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = seaDetailSnapshot()): number {
+  if (snap.patchDepth <= 0) return 1
+  const along = vx * snap.windCos + vz * snap.windSin
+  const across = vz * snap.windCos - vx * snap.windSin
+  return cpuPatchAtWind(along, across, snap)
 }
 
 /** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
@@ -460,16 +463,16 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
   const s = snap ?? currentSeaDetailSnapshot(t)
   const strength = Math.min(1, Math.max(0, s.chopStrength * waterWaveVisual.value))
   if (strength <= 0) return 0
-  const near = 1 - smooth01(20, 80, Math.sqrt(d2))
+  const near = d2 <= 400 ? 1 : 1 - smooth01(20, 80, Math.sqrt(d2))
   if (near <= 0) return 0
-  const patchHere = cpuPatchAt(vx, vz, s)
+  const along = vx * s.windCos + vz * s.windSin
+  const across = vz * s.windCos - vx * s.windSin
+  const patchHere = cpuPatchAtWind(along, across, s)
   const qx = vx * 0.3 + s.seedOx
   const qz = vz * 0.3 + s.seedOz
   const qt = s.noiseT * 0.6
   const wx = mxPerlin3D(qx, qz, qt)
   const wz = mxPerlin3D(qx + 17.3, qz + 5.1, qt)
-  const along = vx * s.windCos + vz * s.windSin
-  const across = vz * s.windCos - vx * s.windSin
   let d = 0
   const c3 = 3 * cell, c5 = 5 * cell
   for (let j = 0; j < CHOP_DETAIL_INDICES.length; j++) {
@@ -497,8 +500,14 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
     const delta = w.sub(cameraPosition.xz)
     const d2 = delta.dot(delta)
     If(d2.lessThan(6400), () => {
-      const near = float(1).sub(smoothstep(20, 80, d2.sqrt()))
-      out.assign(detailSum(w, cell, patchHere ?? patchAt(w), strength).mul(near))
+      const near = float(1).toVar()
+      // Skip sqrt + smoothstep on all inner Ring 0/1 sea vertices within 20 m of the camera.
+      If(d2.greaterThan(400), () => {
+        near.assign(float(1).sub(smoothstep(20, 80, d2.sqrt())))
+      })
+      const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y))
+      const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
+      out.assign(detailSum(w, cell, patchHere ?? patchAtWind(along, across), strength, along, across).mul(near))
     })
   })
   return out

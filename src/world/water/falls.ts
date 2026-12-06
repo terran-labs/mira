@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec3 } from 'three/tsl'
+import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -325,22 +325,25 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // Falling water: white ropes running down the sheet between clearer strands, at a scale that
   // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
-  const p = uv(), travel = p.y.sub(time.mul(1.2))
+  const p = uv()
   const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)); return r.mul(r).mul(r) }
-  // Distance-guard the fine 17/m rope octave past 80..150 m; evaluate fade in the vertex stage.
-  const fineFade = float(1).sub(smoothstep(80, 150, positionView.length())).toVarying('vFallFineFade')
+  // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
+  const vFall = vec2(p.y.sub(time.mul(1.2)), float(1).sub(smoothstep(80, 150, positionView.length()))).toVarying('vFall')
+  const travel = vFall.x
   const ropes = Fn(() => {
     const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2))))
     const coarse = baseCoarse.toVar()
-    const w = fineFade.toVar()
-    If(w.greaterThan(0.001), () => {
+    const w = vFall.y.toVar()
+    // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
+    If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
       coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
     })
     return coarse
   })()
   const foam = smoothstep(.3, .75, ropes)
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
-  const edge = smoothstep(0, .2, p.x).mul(float(1).sub(smoothstep(.8, 1, p.x)))
+  // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
+  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x)))
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
 }

@@ -108,8 +108,9 @@ export class Ripples {
     return lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
   }
   private sampleCoord(p:any,lighting=false):any {
-    const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
-    return this.sampleHeight(p,lighting).mul(edge).mul(this.active)
+    // Since 0.06 < 0.5, smoothstep(0, 0.06, p) * smoothstep(0, 0.06, 1 - p) === smoothstep(0, 0.06, min(p, 1 - p)).
+    const e2=smoothstep(vec2(0),vec2(.06),p.min(float(1).sub(p)))
+    return this.sampleHeight(p,lighting).mul(e2.x.mul(e2.y)).mul(this.active)
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
@@ -151,11 +152,17 @@ export class Ripples {
         const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
         If(inWindow,()=>{
           const inv=this.invCells
-          const edge=smoothstep(0,.06,coord.x).mul(smoothstep(0,.06,coord.y)).mul(smoothstep(0,.06,float(1).sub(coord.x))).mul(smoothstep(0,.06,float(1).sub(coord.y)))
-          const scale=this.slopeScale.mul(edge)
-          const dx=this.sampleHeight(coord.add(vec2(inv,0)),true).sub(this.sampleHeight(coord.sub(vec2(inv,0)),true)).mul(scale)
-          const dz=this.sampleHeight(coord.add(vec2(0,inv)),true).sub(this.sampleHeight(coord.sub(vec2(0,inv)),true)).mul(scale)
-          s.assign(vec2(dx,dz))
+          const e2=smoothstep(vec2(0),vec2(.06),coord.min(float(1).sub(coord)))
+          const scale=this.slopeScale.mul(e2.x.mul(e2.y))
+          // Difference total (r) and calm (b) channels together, then apply wakeSheen once to the vec2 gradient.
+          const sR=this.source.sample(coord.add(vec2(inv,0))).level(float(0)).rb
+          const sL=this.source.sample(coord.sub(vec2(inv,0))).level(float(0)).rb
+          const sU=this.source.sample(coord.add(vec2(0,inv))).level(float(0)).rb
+          const sD=this.source.sample(coord.sub(vec2(0,inv))).level(float(0)).rb
+          const dX=sR.sub(sL), dZ=sU.sub(sD)
+          const gradR=vec2(dX.x,dZ.x), gradB=vec2(dX.y,dZ.y)
+          const grad=this.wakeSheen.equal(1).select(gradR,gradB.add(gradR.sub(gradB).mul(this.wakeSheen)))
+          s.assign(grad.mul(scale))
         })
       })
       return s
@@ -176,10 +183,22 @@ export class Ripples {
     const material=new T.MeshBasicNodeMaterial()
     material.fragmentNode=Fn(()=>{
       const p=uv().add(this.shift), d=1/this.cells
-      const sample=(offset:any)=>this.source.sample(p.add(offset)).rb
-      const state=this.source.sample(p), h=state.rb, previous=state.ga
-      const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
-      const coefficient=this.coeff
+      const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
+      const baseCur=vec2(0).toVar(), basePrior=vec2(0).toVar()
+      // Guard texture fetches behind inside/stepWave so border-shifted and injection-only passes skip 4-5 reads.
+      If(inside,()=>{
+        const state=this.source.sample(p).level(float(0)), h=state.rb, previous=state.ga
+        If(this.stepWave.greaterThan(0),()=>{
+          const sample=(offset:any)=>this.source.sample(p.add(offset)).level(float(0)).rb
+          const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
+          // Bounded whatever is poured in, so the field can never run away.
+          baseCur.assign(h.mul(2).sub(previous).mul(this.keep).add(lap.mul(this.coeff)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX))
+          basePrior.assign(h)
+        }).Else(()=>{
+          baseCur.assign(h)
+          basePrior.assign(previous)
+        })
+      })
       const impulse=vec2(0).toVar()
       const world=uv().mul(this.extent).add(this.origin)
       If(this.eventCount.greaterThan(0),()=>{
@@ -202,12 +221,10 @@ export class Ripples {
         }
         impulse.assign(sum)
       })
-      const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
-      // Bounded whatever is poured in, so the field can never run away.
-      const next=h.mul(2).sub(previous).mul(this.keep).add(lap.mul(coefficient)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX)
-      const edge=smoothstep(0,.03,uv().x).mul(smoothstep(0,.03,uv().y)).mul(smoothstep(0,.03,float(1).sub(uv().x))).mul(smoothstep(0,.03,float(1).sub(uv().y)))
-      const current=inside.select(this.stepWave.greaterThan(0).select(next,h),vec2(0)).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
-      const prior=inside.select(this.stepWave.greaterThan(0).select(h,previous),vec2(0)).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
+      const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv())))
+      const edge=e2.x.mul(e2.y)
+      const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
+      const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
       return vec4(current.x,prior.x,current.y,prior.y)
     })()
     this.quad=new T.QuadMesh(material)
