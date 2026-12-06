@@ -67,6 +67,7 @@ export class HoverBody {
   private readonly torpedo?: Torpedo
   private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
   private fold = 0
+  private trim = 0
   private readonly aqua = new T.Color(TORPEDO_AQUA)
   private readonly blueGlass = new T.Color(0x35c8ff)
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
@@ -164,6 +165,7 @@ export class HoverBody {
       const edge = luminous(), drive = luminous()
       this.sources.push(edge, drive)
       this.torpedo = new Torpedo(this.object, { paint: this.paint, chrome, edge, drive }, level === 1)
+      this.torpedo.pose(0, 0)
     }
     this.object.traverse(o => { if (o instanceof T.Mesh && o.material === this.glow) this.glowMeshes.push(o) })
     if (!game) this.detach = applyShowroom(this.object, noDecoration)
@@ -265,6 +267,7 @@ export class HoverBody {
   setSubPose(fold: number, trim: number): void {
     if (!this.torpedo || (fold === 0 && this.fold === 0)) return
     this.fold = fold
+    this.trim = trim
     const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
     const retract = stage(fold, .05, .35) * .14
     for (const [name, group] of this.moving) {
@@ -278,8 +281,15 @@ export class HoverBody {
   spinSub(dt: number, throttle: number): void { this.torpedo?.spin(dt, throttle) }
 
   drawCoveredSub(draw: () => void): void {
-    if (this.torpedo) this.torpedo.drawCovered(draw)
-    else draw()
+    if (!this.torpedo) { draw(); return }
+    const { fold, trim } = this
+    // Submit the real deployed meshes, with their parent transforms and material state.
+    try {
+      this.setSubPose(1, 0)
+      draw()
+    } finally {
+      this.setSubPose(fold, trim)
+    }
   }
   setVector(yaw: number): void { this.thruster.rotation.y = yaw }
   setThrottle(amount: number, running = true): void {

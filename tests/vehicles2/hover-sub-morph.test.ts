@@ -126,4 +126,19 @@ describe('Lowwing submarine model', () => {
     })).toThrow('covered draw failed')
     expect(visibleFittings(model)).toHaveLength(0)
   })
+
+  it('warms the real deployed transforms and restores an in-progress morph', () => {
+    const model = lowwing(true), duration = hoverSubMorphTime.value
+    const sample = (model: GameHover) => {
+      model.object.updateMatrixWorld(true)
+      return visibleFittings(model).map(part => part.matrixWorld.toArray())
+    }
+    model.setSubMode(true, .6, duration * .6)
+    const intermediate = sample(model)
+    const reference = lowwing(true)
+    reference.setSubMode(true, 0, duration)
+    const deployed = sample(reference)
+    model.drawCoveredSub(() => expect(sample(model)).toEqual(deployed))
+    expect(sample(model)).toEqual(intermediate)
+  })
 })

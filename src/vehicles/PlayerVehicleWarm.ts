@@ -3,6 +3,7 @@ import type { CoveredWarm, Game } from '../core/Game'
 import { Jet } from './Jet'
 import { Hovercraft } from './Hovercraft'
 import { MiraBuggy } from './MiraBuggy'
+import { drawCoveredShowroom } from './skins/showroom'
 import type { Vehicle } from './Vehicle'
 
 /** Draw the actual cached local model at full size in the covered camera's view. */
@@ -11,7 +12,9 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   const draw = () => warm.draw(vehicle.kind, vehicle.object)
   const bodyDraw = () => {
     if (vehicle instanceof Jet) vehicle.drawCoveredGear(parked, draw)
-    else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
+    else if (vehicle instanceof Hovercraft) {
+      vehicle.drawCoveredSub(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
+    }
     else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, draw))
     else draw()
   }

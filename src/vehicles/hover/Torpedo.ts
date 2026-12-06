@@ -170,15 +170,4 @@ export class Torpedo {
     const step = dt * turn * (.25 + .75 * clamp01(throttle)) * this.wet
     for (const { mesh, rate } of this.spinners) mesh.rotation.z = (mesh.rotation.z + step * rate) % turn
   }
-
-  drawCovered(draw: () => void): void {
-    const parts = [this.lower, this.upper, ...this.rings, ...this.planes]
-    const visible = parts.map(part => part.visible)
-    try {
-      parts.forEach(part => { part.visible = true })
-      draw()
-    } finally {
-      parts.forEach((part, i) => { part.visible = visible[i] })
-    }
-  }
 }

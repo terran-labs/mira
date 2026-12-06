@@ -9,6 +9,7 @@ import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKi
 import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
+import { Hovercraft } from './Hovercraft'
 import { MiraBuggy } from './MiraBuggy'
 import { seabedFloor } from './effects/Materialize'
 
@@ -114,7 +115,11 @@ export function createVehicleSwapper(
   async function warmVehicles(warm: CoveredWarm): Promise<void> {
     warmStats.pending = true
     try {
-      for (const kind of kinds) {
+      // Warm the active morph before the parked fleet can spend the entry budget.
+      const order = canonicalVehicleKind(slot.current.kind) === 'hovercraft' && kinds.includes('hovercraft')
+        ? ['hovercraft' as const, ...kinds.filter(kind => kind !== 'hovercraft')]
+        : kinds
+      for (const kind of order) {
         if (disposed) return
         const key = canonicalVehicleKind(kind)
         warmStats.current = kind
@@ -227,13 +232,14 @@ export function createVehicleSwapper(
       // must also have a pipeline for Minimal's direct-to-canvas target.
       const player = slot.current
       if (player instanceof MiraBuggy) player.drawCoveredMotorSparks(draw)
+      else if (player instanceof Hovercraft) player.drawCoveredSub(draw)
       else draw()
     },
     drawCoveredLowFleet(draw) {
       // Nest the synchronous attachment brackets so all parked models share one render.
       let submit = draw
       for (const vehicle of cache.values()) {
-        if (vehicle === slot.current) continue
+        if (vehicle === slot.current && !(vehicle instanceof Hovercraft)) continue
         const next = submit
         submit = () => drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: next })
       }

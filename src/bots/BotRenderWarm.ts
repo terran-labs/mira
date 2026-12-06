@@ -257,9 +257,10 @@ export class BotRenderWarm {
       }
       const draw = () => warm.draw(vehicle.kind, vehicle.object)
       if (look.distance === near.distance) {
-        drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
+        const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
+        if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
+        else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
           if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
-          else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
           else draw()
         })
       } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
