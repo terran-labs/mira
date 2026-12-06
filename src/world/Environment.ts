@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, context, dot, float, max, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothNode, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothNode, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -38,7 +38,7 @@ import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import type { CloudSky } from '../fx/post/cloudLook'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
-import { type TerrainShade, createTerrainShade } from './weather/terrainShade'
+import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -140,6 +140,8 @@ const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 
 /** A sleeping cascade keeps its shader and bindings but samples and draws no shadows. */
 class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
+  /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
+  land = false
 
   override setup(builder: THREE.NodeBuilder) {
     const initializing = this.camera === null
@@ -164,6 +166,8 @@ class QualitySunShadow extends CSMShadowNode {
       const value = vec4(1).toVar()
       // Far round the planet a place is lit from another angle than the map was drawn along (sky/terminatorNodes.ts).
       If(this.enabled, () => { value.assign(mix(vec4(1), sampled, shadowTrust(positionWorld))) })
+      // The lesser of the two, not their product: a shadow inside a shadow is not darker.
+      if (this.land) value.assign(min(value, vec4(landSunlightHere)))
       return value
     })()
   }
@@ -275,7 +279,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     }
     setMap(light.shadow)
     csmAspect = 0
-    if (csm && cascades === cascadeCount) {
+    // The land's shadow is part of the shadow graph: a change of it builds the node anew.
+    const land = Number(landShadow.value) > 0
+    if (csm && cascades === cascadeCount && csm.land === land) {
       csm.enabled.value = enabled
       for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
       return
@@ -304,13 +310,38 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       },
     })
     csm.enabled.value = enabled
+    csm.land = land
     csm.fade = !flashSwitches.shadowFade0
     ;(light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm
   }
   buildLight(P.shadowQuality.value)
 
-  const hemi = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
+  // The sky's light. With land shadows on, a mountain's shadow takes a share of it as well as
+  // the sun (weather/terrainShade.ts landSkylightHere, issue 357): the light's colour becomes a
+  // node, so the light is made anew when the setting changes, as the sun's shadow node is.
+  // Three's own light with sky.orbitalTerminator off; with it on each place has its own share (issue 358).
+  const hemiSky = uniform(new THREE.Color()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
+    (self.value as THREE.Color).copy(hemi.color).multiplyScalar(hemi.intensity)
+  })
+  const makeHemi = () => {
+    const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
+    if (Number(landShadow.value) > 0) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
+    return made
+  }
+  let hemi = makeHemi()
+  let hemiLand = Number(landShadow.value) > 0
   scene.add(hemi)
+  const rebuildHemi = () => {
+    const land = Number(landShadow.value) > 0
+    if (land === hemiLand) return
+    hemiLand = land
+    const made = makeHemi()
+    made.color.copy(hemi.color); made.groundColor.copy(hemi.groundColor); made.intensity = hemi.intensity
+    scene.remove(hemi)
+    hemi.dispose()
+    scene.add(made)
+    hemi = made
+  }
   const skyGround = new THREE.Color()
   let reflectionSet = lightSkyReflection.value
 
@@ -391,7 +422,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
   const banks = createFogBanks(_terrain)
-  // Swept only when something asks (the volumetric fog), so it costs nothing where that is off.
+  // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
@@ -457,6 +488,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const unlisten = params.onChange((id, value) => {
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
+    else if (id === landShadow.def.id) { if (csm?.land !== Number(value) > 0) buildLight(P.shadowQuality.value); rebuildHemi() }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
       if (name) {
@@ -1021,6 +1053,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         sh.normalBias = cascadeNormalBias(texel, 0)
       }
     }
+    // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
+    terrainShade.cast(lightDirection)
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize

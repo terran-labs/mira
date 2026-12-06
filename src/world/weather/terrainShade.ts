@@ -17,11 +17,30 @@
  * Generated on the CPU from the terrain (256 x 256 cells over the wrapping tile), swept again
  * when the light has moved a third of a degree, and uploaded as one small texture. Nothing is
  * shipped as an image, and nothing is computed unless something asks (refresh).
+ *
+ * The land shadow (issue 357) is the same field read by surfaces: a volcano or a ridge throws
+ * its shadow across the ground, the sea and whatever stands on them, out to where the planet
+ * curves away. Beside the shadow's top the texture holds the ground, how far the shadow stands
+ * clear of it, and the share of the cells round about that are in shadow, both smoothed over a
+ * few cells (blurShade). The ground is shaded where more than half of that neighbourhood is:
+ * so lit ground never shades itself whatever the cells miss of it, a shadow's edge is a soft
+ * curve where the cells alone would draw steps, and the sunward side of a crest stays lit. What
+ * stands taller than the shadow's clearance has its top in the sun. One texture read. `landSunlightHere` is the lookup; the sun's shadow node takes the lesser of it and the
+ * cascades (Environment.ts), so a monolith's shadow inside a mountain's is not darkened twice.
+ *
+ * Under a low sun most of a world's light is the sky's, and the brightest of that sky is the
+ * glow round the sun, which the mountain hides as well. So the shadow also takes a share of
+ * the sky's light (light.landShadowSky, `landSkylightHere` on the hemisphere light): without
+ * it a volcano's shadow at sunset does not show at all.
+ * light.landShadow is the preview switch (0 in production, 1 in beta) and PRESET_TABLE keeps it
+ * off at Minimal and Low.
  */
 import * as THREE from 'three/webgpu'
-import { texture, uniform } from 'three/tsl'
+import { float, max, positionWorld, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
+import { shaftLook } from './shaftLooks'
 
 type N = any // TSL node
 
@@ -30,6 +49,89 @@ export const SHADE_CELLS = 256
 const RESWEEP_COS = Math.cos((0.33 * Math.PI) / 180)
 /** Least time between sweeps, so a fast day clock cannot sweep every frame. */
 const RESWEEP_MS = 200
+
+const light = { group: 'Light', scope: 'client' } as const
+/** The preview switch. Part of the sun's shadow graph, so it is applied behind the settings veil. */
+export const landShadow = defineParam({ ...light, id: 'light.landShadow', label: 'Land shadows: mountains and volcanoes shade the world (preview)', default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const landShadowStrength = defineParam({ ...light, id: 'light.landShadowStrength', label: 'Land shadow strength', default: 0.86, min: 0, max: 1, step: 0.01 })
+/** Metres along the ground over which a land shadow's edge goes from sunlight to shade. */
+export const landShadowSoftness = defineParam({ ...light, id: 'light.landShadowSoftness', label: 'Land shadow edge softness (m)', default: 36, min: 4, max: 80, step: 1 })
+/** Share of the sky's light a full land shadow takes: the mountain hides the bright sky round a low sun too. */
+export const landShadowSky = defineParam({ ...light, id: 'light.landShadowSky', label: 'Land shadow: share of sky light taken', default: 0.48, min: 0, max: 0.85, step: 0.01 })
+/** The sea in a land shadow keeps this share of its body colour: its sunlit scattering is gone, the sky's reflection is not. */
+export const LAND_SHADE_SEA = 0.5
+/** The least height a shadow's top fades over, metres: under it the cells show as steps along an edge. */
+export const LAND_SOFT_LEAST = 5
+/** The most a land shadow takes of the sun, whatever the sliders and the look say: shade is never black. */
+export const LAND_SHADOW_MOST = 0.97
+
+/**
+ * How much of the sun a land shadow takes, 0 to LAND_SHADOW_MOST. `lightY` is the sine of the
+ * light's height: the shadow fades out as the light sets, when the whole world is in the
+ * planet's own shadow. Anything not finite reads as no shadow.
+ */
+export function landShadowAmount(on: number, strength: number, lightY: number, lookScale = 1): number {
+  if (!(on > 0) || !(lightY > 0)) return 0
+  const up = Math.min(1, lightY / 0.03)
+  const amount = strength * lookScale * up * up * (3 - 2 * up)
+  return Number.isFinite(amount) ? Math.min(LAND_SHADOW_MOST, Math.max(0, amount)) : 0
+}
+
+/** The height over which a shadow's top fades, for an edge `metres` wide along the ground under a light at `lightY`. */
+export function landShadowSoftHeight(metres: number, lightY: number): number {
+  const y = Math.min(1, Math.max(0, Number.isFinite(lightY) ? lightY : 0))
+  const pitch = y / Math.sqrt(Math.max(1e-6, 1 - y * y))
+  const soft = metres * pitch
+  return Number.isFinite(soft) ? Math.min(14, Math.max(LAND_SOFT_LEAST, soft)) : LAND_SOFT_LEAST
+}
+
+/** Shares of a cell's neighbourhood in shadow between which the ground under it goes from sunlight to shade. */
+export const LAND_EDGE_FROM = 0.35, LAND_EDGE_TO = 0.7
+const ramp = (from: number, to: number, x: number) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t) }
+/**
+ * Share of sunlight at a point `height` high over coarse ground `ground`, where `covered` of the
+ * cells round about are in shadow and the shadow stands `clearance` over the ground.
+ */
+export function landSunlightAt(covered: number, clearance: number, ground: number, height: number, soft: number, amount: number): number {
+  const under = ramp(0, Math.max(1e-3, soft), clearance + soft - Math.max(height - ground, 0))
+  return 1 - amount * ramp(LAND_EDGE_FROM, LAND_EDGE_TO, covered) * under
+}
+
+// What surfaces read. One world is drawn at a time: its shade publishes itself here, so the
+// sea, the sun's shadow node and anything else can ask without being handed an Environment.
+const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
+blank.name = 'Terrain shade stand-in'
+blank.needsUpdate = true
+const published = { amount: 0, sky: 0, soft: 4, invSize: 1 / 2048 }
+const landMap = texture(blank) as N
+const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
+const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
+const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
+const landInvSize = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => published.invSize) as N
+
+/** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
+export const landShadowNow: N = landAmount
+/**
+ * Share of the sun reaching a point of the flat world (positionWorld; curve.ts bends only what
+ * is projected): 1 in sunlight, 1 - strength deep in a land shadow. One texture read.
+ */
+export function landSunlight(world: N): N {
+  return float(1).sub(landAmount.mul(landShadeOf(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0)), world.y)))
+}
+/** 0 in sunlight to 1 in shade, from the texture's cell and a height (landSunlightAt, in the shader). */
+function landShadeOf(cell: N, height: N): N {
+  const under = smoothstep(float(0), landSoft, cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)))
+  return smoothstep(float(LAND_EDGE_FROM), float(LAND_EDGE_TO), cell.a).mul(under)
+}
+
+// The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
+// both read it, and a shader that uses both reads the texture once.
+const landCellHere = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
+const landShadeHere = landShadeOf(landCellHere, positionWorld.y)
+/** Share of the sun reaching the surface being drawn, for the sun's shadow node. */
+export const landSunlightHere: N = float(1).sub(landAmount.mul(landShadeHere))
+/** Share of the sky's light reaching the surface being drawn, for the hemisphere light. */
+export const landSkylightHere: N = float(1).sub(landSky.mul(landShadeHere))
 
 /** Ground heights at cell centres over a wrapping tile `size` metres across, centred on the origin. */
 export function sampleShadeGround(ground: { size: number; heightAt(x: number, z: number): number }, cells = SHADE_CELLS, out = new Float32Array(cells * cells)): Float32Array {
@@ -153,12 +255,42 @@ export function sweepTerrainShade(
   return out
 }
 
+/** A cell is in shadow when the shadow stands this far clear of its ground, metres. */
+export const LAND_SHADED_OVER = 0.5
+/**
+ * For surfaces, over every cell and smoothed with a 1-2-1 pass each way, twice, round the
+ * wrapping tile: how far the shadow stands clear of the ground (shade - ground, never
+ * negative), or with `share` the share of cells in shadow, 0 to 1. The cells are metres across:
+ * unsmoothed, the edge of a shadow follows them in steps.
+ */
+export function blurShade(shade: Float32Array, ground: Float32Array, cells: number, share = false, out = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)): Float32Array {
+  for (let i = 0; i < out.length; i++) {
+    const clear = Math.max(0, shade[i] - ground[i])
+    out[i] = share ? (clear > LAND_SHADED_OVER ? 1 : 0) : clear
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      const row = j * cells
+      scratch[row + i] = (out[row + (i + cells - 1) % cells] + 2 * out[row + i] + out[row + (i + 1) % cells]) * 0.25
+    }
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      out[j * cells + i] = (scratch[((j + cells - 1) % cells) * cells + i] + 2 * scratch[j * cells + i] + scratch[((j + 1) % cells) * cells + i]) * 0.25
+    }
+  }
+  return out
+}
+
 export interface TerrainShade {
   /** The shadow height texture and 1 / the world's size, for a shader: uv = xz * invSize + 0.5. */
   readonly map: N
   readonly invSize: N
   /** Bring the shade up to date for this light. Cheap when nothing has moved. */
   refresh(light: THREE.Vector3Like): void
+  /**
+   * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
+   * keep the shade current while it does. With the switch off nothing is swept.
+   */
+  cast(light: THREE.Vector3Like): void
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   dispose(): void
@@ -166,7 +298,10 @@ export interface TerrainShade {
 
 export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>): TerrainShade {
   const cells = SHADE_CELLS
-  const tex = new THREE.DataTexture(new Uint16Array(cells * cells), cells, cells, THREE.RedFormat, THREE.HalfFloatType)
+  // Red: the shadow's top, for the air. The rest for surfaces (landSunlight). Green: the ground
+  // it was swept over. Blue: how far the shadow stands clear of it. Alpha: the share of cells
+  // round about in shadow. Both smoothed.
+  const tex = new THREE.DataTexture(new Uint16Array(cells * cells * 4), cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
   tex.name = 'Terrain shade height'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -174,11 +309,13 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   tex.needsUpdate = true
   const invSize = uniform(1 / 2048) as N
   const ground = new Float32Array(cells * cells), shade = new Float32Array(cells * cells), travel = new Float32Array(cells * cells)
+  const clear = new Float32Array(cells * cells), covered = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)
   const swept = new THREE.Vector3()
   let sweptCurve = -1
   let groundStale = true, sweptAt = -Infinity, sweeps = 0
   const unsubscribe = terrain.onRegenerate?.(() => { groundStale = true }) ?? (() => {})
   const dir = new THREE.Vector3()
+  landMap.value = tex
 
   return {
     map: texture(tex) as N,
@@ -198,10 +335,31 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
       sweepTerrainShade(ground, cells, terrain.size, dir, curve, shade, travel)
       const data = tex.image.data as Uint16Array
-      for (let i = 0; i < shade.length; i++) data[i] = THREE.DataUtils.toHalfFloat(shade[i])
+      blurShade(shade, ground, cells, false, clear, scratch)
+      blurShade(shade, ground, cells, true, covered, scratch)
+      for (let i = 0; i < shade.length; i++) {
+        data[i * 4] = THREE.DataUtils.toHalfFloat(shade[i])
+        data[i * 4 + 1] = THREE.DataUtils.toHalfFloat(ground[i])
+        data[i * 4 + 2] = THREE.DataUtils.toHalfFloat(clear[i])
+        data[i * 4 + 3] = THREE.DataUtils.toHalfFloat(covered[i])
+      }
       tex.needsUpdate = true
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
     },
-    dispose() { unsubscribe(); tex.dispose() },
+    cast(light) {
+      const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
+      published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) : 0
+      // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
+      published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
+      if (!(published.amount > 0)) return
+      published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
+      published.invSize = 1 / terrain.size
+      this.refresh(light)
+    },
+    dispose() {
+      unsubscribe()
+      if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0 }
+      tex.dispose()
+    },
   }
 }

@@ -145,34 +145,51 @@ export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNe
 export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 60, min: 10, max: 150, step: 1 })
 
 /**
- * Volumetric fog (issue 328; src/fx/post/volumetricFog.ts): the air along each sight line, lit
- * where the sun reaches it and dark in the shadow of ridges, arches and monoliths. It shades the
- * haze and fog banks the scene already draws and adds a thin sunlit mist of its own. A
- * sub-resolution march, filtered and brought to full resolution depth-aware. Ships off in production (default 0), on in beta (betaDefault 1), and
- * only where a level gives it steps: Cinematic and Ultra (PRESET_TABLE). 0 removes it from the
- * pipeline. Steps and scale are part of the graph; the rest are uniforms, free to drag.
+ * Volumetric fog (issues 328 and 357; src/fx/post/volumetricFog.ts): the air along each sight
+ * line, lit where the sun reaches it and dark in the shadow of ridges, volcanoes, arches and
+ * monoliths, so the light between them shows as beams. It shades the haze and fog banks the
+ * scene already draws and adds a sunlit mist of its own. A sub-resolution march, filtered and
+ * brought to full resolution depth-aware. Ships off in production (default 0), on in beta
+ * (betaDefault 1), and only where a level gives it steps: Cinematic and Ultra (PRESET_TABLE).
+ * 0 removes it from the pipeline. Steps and scale are part of the graph; the rest are uniforms,
+ * free to drag.
  */
 export const postVolumetricFog = defineParam({ id: 'post.volumetricFog', label: 'Volumetric fog and sun shafts (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05, deferred: true })
+/**
+ * Which sun shaft look (issue 357; src/world/weather/shaftLooks.ts): 1 crisp alpine rays,
+ * 2 golden hour beams, 3 volcano and monument shafts, 0 the sliders below alone. A look scales
+ * the sliders through uniforms, so changing it builds nothing.
+ */
+export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook', label: 'Sun shaft look: 1 crisp, 2 golden, 3 dramatic, 0 sliders only', group: g, scope: c, default: 1, min: 0, max: 3, step: 1 })
 /** Steps each sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
-/** The pass's own thin mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
-export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.0002, min: 0, max: 0.004, step: 0.00005 })
+/** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
+export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
 /** Metres above the sea over which the fog thins to a third: low pools it in valleys. */
 export const postVolumetricFogHeight = defineParam({ id: 'post.volumetricFogHeight', label: 'Volumetric fog height falloff (m)', group: g, scope: c, default: 200, min: 10, max: 600, step: 5 })
-export const postVolumetricFogDistance = defineParam({ id: 'post.volumetricFogDistance', label: 'Volumetric fog reach (m)', group: g, scope: c, default: 600, min: 100, max: 1000, step: 10 })
-/** Henyey-Greenstein g: 0 scatters evenly, toward 1 the shafts brighten looking toward the sun. */
-export const postVolumetricFogAnisotropy = defineParam({ id: 'post.volumetricFogAnisotropy', label: 'Volumetric fog forward scattering (g)', group: g, scope: c, default: 0.5, min: 0, max: 0.9, step: 0.01 })
-export const postVolumetricFogShafts = defineParam({ id: 'post.volumetricFogShafts', label: 'Volumetric fog glow of sunlit air', group: g, scope: c, default: 2, min: 0, max: 40, step: 0.1 })
+export const postVolumetricFogDistance = defineParam({ id: 'post.volumetricFogDistance', label: 'Volumetric fog reach (m)', group: g, scope: c, default: 900, min: 100, max: 1000, step: 10 })
+/** Henyey-Greenstein g: 0 scatters evenly, toward 1 the beams gather round the sun and the rest of the sky stays clear. */
+export const postVolumetricFogAnisotropy = defineParam({ id: 'post.volumetricFogAnisotropy', label: 'Volumetric fog forward scattering (g)', group: g, scope: c, default: 0.62, min: 0, max: 0.9, step: 0.01 })
+/**
+ * How brightly sunlit air glows. The air scatters this many times the light its own thin mist
+ * would: the beams are bright without the mist being thick enough to wash out what is behind.
+ */
+export const postVolumetricFogShafts = defineParam({ id: 'post.volumetricFogShafts', label: 'Volumetric fog glow of sunlit air', group: g, scope: c, default: 9, min: 0, max: 40, step: 0.1 })
 /**
  * How dark haze in shadow is drawn. The scene's haze and fog banks and the sky's glow are drawn
  * as if nothing shaded the air, so where a ridge or a monolith shades them the pass takes the
  * sun's light back out: this share of the shadowed haze's light, toward the sun. This is what
- * draws a shaft. 0 leaves only the glow of sunlit mist.
+ * draws a trough between beams. 0 leaves only the glow of sunlit mist.
  */
-export const postVolumetricFogShade = defineParam({ id: 'post.volumetricFogShade', label: 'Volumetric fog shadow shaft depth', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postVolumetricFogShade = defineParam({ id: 'post.volumetricFogShade', label: 'Volumetric fog shadow shaft depth', group: g, scope: c, default: 1.2, min: 0, max: 2, step: 0.05 })
 /** The sky's light in the fog, as a share of the horizon's colour: the mist seen in shadow. */
 export const postVolumetricFogAmbient = defineParam({ id: 'post.volumetricFogAmbient', label: 'Volumetric fog sky fill', group: g, scope: c, default: 0.15, min: 0, max: 1, step: 0.01 })
+/**
+ * How the march's steps gather toward the camera: 1 spaces them evenly, 2 puts half of them in
+ * the nearest quarter of the reach. Near steps are what find a monolith's or an arch's shadow.
+ */
+export const postVolumetricFogNear = defineParam({ id: 'post.volumetricFogNear', label: 'Volumetric fog steps gathered near (1 even)', group: g, scope: c, default: 1.7, min: 1, max: 3, step: 0.05 })
 
 export const postLook = defineParam({ id: 'post.look', label: 'Planet colour look', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })

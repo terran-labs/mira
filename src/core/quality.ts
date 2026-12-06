@@ -193,6 +193,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
+  // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
+  // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
+  // Minimal and Low, which draw no sun shadows at all. Shipped default is 0; betaDefault is 1.
+  'light.landShadow': [0, 0, D, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
