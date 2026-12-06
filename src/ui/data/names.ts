@@ -96,10 +96,16 @@ export const BLOCKED: readonly string[] = [
   'aubr',
 ]
 
+const NON_ALPHA_RE = /[^a-z]/g
+const BLOCKED_RE = new RegExp(Array.from(new Set(BLOCKED)).join('|'))
+const VOWEL_START_RE = /^[aeiou]/
+const TRIPLE_CHAR_RE = /(.)\1\1+/g
+const NON_VOWEL_RE = /[^aeiou]/
+
 /** True when a generated or typed name contains a blocked word. */
 export function isBlockedName(name: string): boolean {
-  const flat = name.toLowerCase().replace(/[^a-z]/g, '')
-  return BLOCKED.some(word => flat.includes(word))
+  const flat = name.toLowerCase().replace(NON_ALPHA_RE, '')
+  return BLOCKED_RE.test(flat)
 }
 
 /**
@@ -160,7 +166,7 @@ function givenName(next: () => number, pick: Pick): string {
   } else if (shape < 45) {
     // Head, a linking vowel and a tail: "Molibert", "Zibawick".
     const tail = pick(tails)
-    name = pick(heads) + pick(vowels) + (/^[aeiou]/.test(tail) ? pick(innerOnsets) : '') + tail
+    name = pick(heads) + pick(vowels) + (VOWEL_START_RE.test(tail) ? pick(innerOnsets) : '') + tail
   } else if (shape < 88) {
     // Two or three spoken syllables, the last with a coda: "Tobelin", "Shu", "Ravoska".
     const count = next() % 10 < 7 ? 2 : next() % 3 === 0 ? 1 : 3
@@ -175,8 +181,8 @@ function givenName(next: () => number, pick: Pick): string {
   }
   // Three identical letters in a row are unreadable ("Shooo"); squeeze them to two. A name
   // made only of vowels after its first letter ("Aeo") has nothing to hold on to.
-  name = name.replace(/(.)\1\1+/g, '$1$1')
-  if (!/[^aeiou]/.test(name.slice(1))) name += 'n'
+  name = name.replace(TRIPLE_CHAR_RE, '$1$1')
+  if (!NON_VOWEL_RE.test(name.slice(1))) name += 'n'
   return name[0].toUpperCase() + name.slice(1)
 }
 
