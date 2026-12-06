@@ -117,10 +117,15 @@ export class ResumeSession implements System {
   private settled = false
   private elapsed = 0
   private world: Record<string, ParamValue>
+  private readonly roomName: string
+  private readonly cameraModeParam = params.get('camera.mode')
+  private readonly fixedEntrySeed: number | null | undefined
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
   constructor(private readonly options: ResumeOptions) {
     this.world = { ...(options.saved?.world ?? {}) }
+    this.roomName = canonicalRoom(options.room)
+    this.fixedEntrySeed = options.entrySearch !== undefined ? linkSeed(new URLSearchParams(options.entrySearch)) : undefined
     this.unsubscribe = params.onChange((id, value, source) => {
       if (source !== 'remote' && (!options.network || options.network.isHost) && params.get(id)?.def.scope === 'world') this.world[id] = value
     })
@@ -128,7 +133,7 @@ export class ResumeSession implements System {
     document.addEventListener('visibilitychange', this.onHide)
   }
   private currentRoom(): string {
-    return canonicalRoom(this.options.room)
+    return this.roomName
   }
   update(dt: number): void {
     const o = this.options
@@ -171,14 +176,16 @@ export class ResumeSession implements System {
   save(): void {
     if (!this.settled) return
     const o = this.options, state = o.player.getState()
-    const entry = new URLSearchParams(o.entrySearch ?? (typeof location !== 'undefined' ? new URL(location.href).search : ''))
+    const entrySeed = this.fixedEntrySeed !== undefined
+      ? this.fixedEntrySeed
+      : linkSeed(new URLSearchParams(typeof location !== 'undefined' ? location.search : ''))
     const saved: ResumeSnapshot = {
-      version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
-      entrySeed: linkSeed(entry),
-      wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: { ...this.world },
-      kind: o.player.kind, colors: { ...o.player.colors }, p: state.p, q: state.q, v: state.v, w: state.w,
+      version: 1, savedAt: Date.now(), room: this.roomName, seed: worldSeed.value,
+      entrySeed,
+      wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
+      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special,
-      cameraMode: Number(params.get('camera.mode')?.value ?? 0), timeOfDay: currentHour(),
+      cameraMode: Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
   }
