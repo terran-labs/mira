@@ -86,6 +86,19 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - As the sun sets, cloud turns gold, then peach, coral and rose, then violet, and stays lit after the ground has lost the sun. The low deck loses the sun first and the cirrus keeps it longest. A planet's own twilight colour bends the palette toward that world. By night the moon lights the layers, with a trace of an aurora's colour when one is out.
 - The thin mid and cirrus layers are seen whole from the ground and again from above. They thin to nothing as the camera climbs into them: never a sheet snapping past the lens.
 
+**The air carries the sun's light (owner decision, 5 December 2026, `#328`; beta preview `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the preview on (`src/fx/post/volumetricFog.ts`):
+
+- Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.
+- It adds almost no fog of its own. An open sunlit view looks as it did: the sky keeps its colour and far ridges their contrast. A milky veil over the frame is a fault (builder's review of the first frames, 5 December 2026).
+- The land shades the air as well as what stands on it. Terrain does not cast into the sun's shadow maps, so the land's shadow comes from the terrain itself (`src/world/weather/terrainShade.ts`); monoliths, arches and vehicles come from the shadow maps.
+- The shafts are deepest where the haze is: valley mist at dawn takes a ridge's shadow strongly, thin high air barely. The pass's own thin mist is densest at the sea and thins with height.
+- The effect is strongest looking toward a low sun and faint with the sun behind the camera.
+- No pattern from the renderer shows in it: no bands, checkers or grain.
+- A vehicle, a tree, a monolith's edge and the horizon keep a crisp edge against it: no halo and no blocks along a silhouette.
+- By night the moon lights it faintly. A world with no air has none.
+- With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.
+- Without sun shadows (`?shadows=0`, or a device they are held off on) the sun's share is left out and only the sky-lit mist remains: never unshadowed light through a mountain.
+
 **The aurora is light in the planet's upper air (owner, 5 December 2026, #345; beta preview `sky.ionosphereAurora`).** "Now that you've made the clouds and the atmosphere aware of planetary altitudes, do the same for the auroras as well. Flying through an ionosphere sounds like a breathtaking experience." With the preview and the planetary atmosphere on:
 
 - The aurora stands in a shell round the planet above the cloud layer (`sky.ionosphereBase` to `sky.ionosphereTop`, 450 m to 830 m; `src/world/sky/ionosphere.ts`). Its curtains are fixed to the ground under them, so flying across or up through them moves through them.

@@ -64,6 +64,7 @@ import { CurvedVelocity } from './CurvedVelocity'
 import { getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { filterCloudVolume } from './cloudStrata'
+import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
@@ -71,6 +72,8 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
+import type { TerrainShade } from '../../world/weather/terrainShade'
+import type { FogBanksInput } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
@@ -156,6 +159,10 @@ export interface SunSource {
   /** Linear colour times intensity of the direct light, and the horizon sky colour. */
   readonly sunColor?: THREE.Color
   readonly horizonColor?: THREE.Color
+  /** The land's own shadow over the world, for the volumetric fog's shafts past ridges. */
+  readonly terrainShade?: TerrainShade
+  /** The world's fog banks, whose mist the volumetric fog shades. */
+  readonly fogBanks?: { readonly input: FogBanksInput }
 }
 
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
@@ -189,6 +196,9 @@ interface GraphSpec {
   /** post.cloudLook and its shadow samples: 0 is the one layer as shipped. */
   cloudLook: number
   cloudLightTaps: number
+  /** Volumetric fog march steps (0 is off) and its resolution scale. */
+  fogSteps: number
+  fogScale: number
   temporalOn: boolean
   aaMode: number
   taauScale: number
@@ -326,6 +336,8 @@ export class PostChain {
     motionAmount: uniform(0),
     /** Murk focus strength this frame: post.underwaterFocus, faded, times how far the lens is in water. */
     focus: uniform(0),
+    /** Volumetric fog shown this frame: the post fade times how far the lens is out of any liquid. */
+    fog: uniform(0),
     focusSplit: uniform(0),
     focusNear: uniform(6),
     focusFar: uniform(20),
@@ -497,6 +509,7 @@ export class PostChain {
       || P.postBloom.value > 0 || (levelEffects && P.postShafts.value > 0) || P.postFlare.value > 0
       || P.postAO.value > 0 || P.postContact.value > 0 || P.postMotionBlur.value > 0
       || P.postGI.value > 0 || P.postClouds.value > 0 || P.postUnderwaterFocus.value > 0
+      || (P.postVolumetricFog.value > 0 && P.postVolumetricFogSteps.value > 0)
     ))
     const fade = tier === 'base' || tier === 'off' ? 0 : 1 - shed
     // Sun rays, lens flare and their passes are light through air. With the camera in water or
@@ -607,6 +620,8 @@ export class PostChain {
     const inWater = this.lensInLava ? 0 : cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.focus.value = focusAmount
+    // Volumetric fog is light through air: gone with the lens in water or lava, as the sun rays are.
+    u.fog.value = spec.fogSteps > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
     u.focusSplit.value = cover === 'split' ? 1 : 0
     u.focusNear.value = P.postUnderwaterFocusNear.value
     u.focusFar.value = Math.max(P.postUnderwaterFocusFar.value, P.postUnderwaterFocusNear.value + 1)
@@ -693,6 +708,8 @@ export class PostChain {
     const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(value(P.postCloudSteps)) / 4) * 4)) : 24
     const cloudLook = cloudsOn && value(P.postCloudLook) > 0 ? 1 : 0
     const cloudLightTaps = cloudLook && value(P.postCloudLightTaps) < 2.5 ? 2 : 3
+    // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
+    const fog = effects ? volumetricFogSpec(Number(value(P.postVolumetricFog)), Number(value(P.postVolumetricFogSteps)), Number(value(P.postVolumetricFogScale))) : { steps: 0, scale: 0.3 }
     const light = effects && value(P.postContact) > 0 ? findSun(scene) : null
     const glassOnly = !value(P.postOn) && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(value(P.postToneMap))] ?? renderer.toneMapping
@@ -710,8 +727,8 @@ export class PostChain {
     const historyKey = temporalOn
       ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}|${preset?.value('camera.mode') ?? params.get('camera.mode')?.value}`
       : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1031,7 +1048,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1293,6 +1310,25 @@ export class PostChain {
     if (inlineCloud) {
       const cloud = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, inlineCloud.visibility)
       hdr = hdr.mul(float(1).sub(cloud.a)).add(cloud.rgb)
+    }
+    if (fogSteps > 0) {
+      // Volumetric fog lies in front of the clouds, so it goes over them. The march is filtered
+      // twice at its own resolution with the cloud volume's filter (both are premultiplied rgba,
+      // and its nine start offsets cancel), then brought to full resolution depth-aware.
+      const reversedDepth = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
+      const marched: N = volumetricFog(depth, u, this.sun as SunSource, {
+        light: () => findSun(scene), shadowsEnabled: () => renderer.shadowMap.enabled, reversedDepth, amount: u.fog,
+      }, { steps: fogSteps, scale: fogScale })
+      const averaged: N = filterCloudVolume(marched, depth, u.projInv, fogScale)
+      const volume: N = filterCloudVolume(averaged, depth, u.projInv, fogScale, 'cross')
+      averaged.renderTarget!.texture.name = 'Fog radiance and opacity, filtered'
+      volume.renderTarget!.texture.name = 'Fog radiance and opacity, smoothed'
+      disposables.push(marched, averaged, volume)
+      // At a surface the fog stops per pixel at the waterline, as the clouds do.
+      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
+      const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
+      const mist = sampleCompositeFog(volume, depth, u.projInv, visibility)
+      hdr = hdr.mul(float(1).sub(mist.a)).add(mist.rgb)
     }
 
     if (focusOn) {

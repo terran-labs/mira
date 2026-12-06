@@ -35,6 +35,7 @@ import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import type { CloudSky } from '../fx/post/cloudLook'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
+import { type TerrainShade, createTerrainShade } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -96,6 +97,8 @@ export interface Environment extends System {
   readonly hour: number
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
+  /** How high the land's shadow stands over the world (src/world/weather/terrainShade.ts), for lit air. */
+  readonly terrainShade: TerrainShade
 }
 
 type N = any // TSL node
@@ -371,6 +374,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
   const banks = createFogBanks(_terrain)
+  // Swept only when something asks (the volumetric fog), so it costs nothing where that is off.
+  const terrainShade = createTerrainShade(_terrain)
   const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
@@ -806,6 +811,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
   return {
     fogBanks: banks,
+    terrainShade,
     sunDirection,
     sunColor,
     lightDirection,
@@ -819,6 +825,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     dispose() {
       unlisten()
       unbindDay()
+      terrainShade.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
       sky.orbitMap.dispose()

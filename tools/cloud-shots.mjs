@@ -4,6 +4,14 @@
  *
  *   tools/heavy.sh node tools/cloud-shots.mjs /tmp/out [shots] [--desktop|--phone] [--webgl|--webgpu]
  *       [--level=3] [--tag=name] [--params='{"post.cloudLook":0}'] [--dist=<built checkout>]
+ *       [--custom='{"name":{"planet":"alpine","hour":17.6,"height":0,"pitch":4,"yaw":20}}']
+ *
+ *       [--toggle='{"id":"post.volumetricFog","values":[0,1],"tags":["off","on"]}']
+ *
+ * `--custom` adds shots to the list below for one run (the volumetric fog's low-sun frames, #328).
+ * `--toggle` takes each pose once per value of one setting, from the same camera in the same
+ * page, so a before and after differ in that setting alone. Changing it rebuilds the post
+ * chain, so the builds counted for those frames are the rebuild's, not late ones.
  *
  * `shots` is a comma list of names from SHOTS below (default all). Each is taken at 1440x900
  * and 390x844 on WebGPU and WebGL 2 unless a flag narrows it. The page is opened on
@@ -23,6 +31,7 @@ const dist = flag('dist')
 const level = Number(flag('level') ?? 3)
 const tag = flag('tag') ?? ''
 const extraParams = JSON.parse(flag('params') ?? '{}')
+const toggle = JSON.parse(flag('toggle') ?? 'null')
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('cloud-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -55,6 +64,7 @@ const SHOTS = {
   'volcanic-overhead': { planet: 'volcanic', hour: 15, height: 0, pitch: 68, yaw: 40 },
   'moon-day': { planet: 'moon', hour: 13, height: 0, pitch: 34, yaw: 60 },
 }
+Object.assign(SHOTS, JSON.parse(flag('custom') ?? '{}'))
 const names = list === 'all' ? Object.keys(SHOTS) : list.split(',')
 for (const n of names) if (!SHOTS[n]) { console.log(`unknown shot ${n}; known: ${Object.keys(SHOTS).join(', ')}`); process.exit(1) }
 await mkdir(out, { recursive: true })
@@ -91,7 +101,10 @@ const helpers = () => {
     const device = s.game.renderer.backend?.device, gl = device ? null : s.game.renderer.backend?.gl
     if (window.gpuBuilt) return
     window.gpuBuilt = { modules: 0, pipelines: 0, counted: !!(device || gl) }
-    const wrap = (target, fn, key) => { const original = target[fn].bind(target); target[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) } }
+    // What was built, for tracing a late build to its pass: the label and a few marks of its code.
+    window.gpuBuilt.names = []
+    const describe = d => `${d?.label ?? ''}${typeof d?.code === 'string' ? ` ${d.code.length}b${d.code.includes('textureSampleCompare') ? ' compare' : ''}` : ''}`
+    const wrap = (target, fn, key) => { const original = target[fn].bind(target); target[fn] = (...args) => { window.gpuBuilt[key]++; if (window.gpuBuilt.names.length < 40) window.gpuBuilt.names.push(`${fn}: ${describe(args[0])}`); return original(...args) } }
     if (gl) { wrap(gl, 'createShader', 'modules'); wrap(gl, 'createProgram', 'pipelines') }
     else if (device) { wrap(device, 'createShaderModule', 'modules'); wrap(device, 'createRenderPipeline', 'pipelines'); wrap(device, 'createRenderPipelineAsync', 'pipelines') }
   }
@@ -155,23 +168,34 @@ try {
         const shot = SHOTS[name]
         await page.evaluate(shot => window.mira.params.set('sun.timeOfDay', shot.hour), shot)
         await ticks(page, 5)
-        const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        const before = await page.evaluate(() => ({ ...window.gpuBuilt, names: window.gpuBuilt.names.length }))
         await page.evaluate(shot => window.pose(shot), shot)
         // The camera eases to its pose and the exposure settles.
         await ticks(page, 210)
-        const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        const after = await page.evaluate(() => ({ ...window.gpuBuilt, names: [...window.gpuBuilt.names] }))
         const info = await page.evaluate(() => {
           const { game, params } = window.mira
           return {
             y: +game.camera.position.y.toFixed(1), level: game.quality.governor.level, sunY: +window.sunBearing()[2].toFixed(3),
             scale: params.get('post.cloudScale')?.value, steps: params.get('post.cloudSteps')?.value, look: params.get('post.cloudLook')?.value ?? null,
+            fog: params.get('post.volumetricFog')?.value ?? null, fogSteps: params.get('post.volumetricFogSteps')?.value ?? null,
           }
         })
-        const file = `${name}-${size}-${actual}${tag ? '-' + tag : ''}.png`
-        await page.screenshot({ path: `${out}/${file}` })
-        const row = { file, backend: actual, size, ...info, newModules: after.modules - before.modules, newPipelines: after.pipelines - before.pipelines, counted: after.counted, errors: errors.splice(0) }
-        report.push(row)
-        console.log(JSON.stringify(row))
+        const takes = toggle ? toggle.values.map((value, i) => ({ value, tag: toggle.tags?.[i] ?? String(value) })) : [{ tag }]
+        for (const take of takes) {
+          if (toggle) {
+            await page.evaluate(({ id, value }) => window.mira.params.set(id, value), { id: toggle.id, value: take.value })
+            // A setting that rebuilds the chain is applied behind the settings veil: wait it out.
+            await ticks(page, 10)
+            await page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
+            await ticks(page, 60)
+          }
+          const file = `${name}-${size}-${actual}${take.tag ? '-' + take.tag : ''}.png`
+          await page.screenshot({ path: `${out}/${file}` })
+          const row = { file, backend: actual, size, ...info, newModules: after.modules - before.modules, newPipelines: after.pipelines - before.pipelines, counted: after.counted, built: after.names.slice(before.names), errors: errors.splice(0) }
+          report.push(row)
+          console.log(JSON.stringify(row))
+        }
       }
       await page.close()
     }

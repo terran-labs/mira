@@ -108,6 +108,9 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocus` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocusScale` | 0.25 | 0.25 | 0.25 | 0.25 | 0.5 | 0.5 |
+| `post.volumetricFog` | 0 | 0 | 0 | 0 | default | default |
+| `post.volumetricFogSteps` | 0 | 0 | 0 | 0 | 12 | 16 |
+| `post.volumetricFogScale` | 0.25 | 0.25 | 0.25 | 0.25 | 0.3 | 0.35 |
 | `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
 | `sky.ionoLayers` | 0 | 0 | 4 | 6 | 8 | 8 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
@@ -120,6 +123,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 The ionosphere aurora (`sky.ionoLayers`, beta preview `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
 Underwater focus uses the channel default from High upward. The beta enables it and production keeps it opt-in. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
+
+Volumetric fog (`post.volumetricFogSteps`, beta preview `post.volumetricFog`, issue #328, 5 December 2026) runs at Cinematic and Ultra only; below them the level gives it no steps and the post graph is the one without it. Where it runs it is three passes at 0.3 of the frame's resolution (0.35 at Ultra): the march, 12 steps a pixel (16 at Ultra), and two 3x3 filters, plus a four-sample depth-aware read in the final pass. A step reads the terrain shade once, the fog bank map once where a bank lies in shadow, and one sun shadow cascade. It draws no shadow map of its own. The terrain shade (`src/world/weather/terrainShade.ts`) is a 256 by 256 half-float texture swept on the main thread when the light has moved a third of a degree, at most five times a second, and only while the fog draws. Its frame cost has not been measured on an idle machine or on the reference phone: the one desktop run (`tools/quality-frame-cost.mjs`, M2 Max, Chrome 158, 1280 by 720, 5 December 2026) was taken at a machine load of 7.6 to 26, where the GPU time of Cinematic and Ultra moved by -1.8 to +1.0 ms with the fog on, no more than levels that never draw it moved between the two runs.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
