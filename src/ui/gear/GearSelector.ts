@@ -81,11 +81,17 @@ const NAME_SLIDE_MS = 180
 const HELD_GAP = 15
 const NAME_SLIDE_EASE = 'cubic-bezier(.16,1,.3,1)'
 
+const SLOT_POSES: readonly { scale: number; opacity: number }[] = [
+  { scale: 1, opacity: 1 },
+  { scale: 0.76, opacity: 0.66 },
+  { scale: 0.64, opacity: 0.32 },
+  { scale: 0.6, opacity: 0 },
+]
+
 /** How a slot looks by its distance from the centre. Its position is CSS: offset times pitch. */
 export function slotPose(offset: number): { scale: number; opacity: number } {
   const a = Math.abs(offset)
-  if (a >= 3) return { scale: 0.6, opacity: 0 }
-  return { scale: [1, 0.76, 0.64][a], opacity: [1, 0.66, 0.32][a] }
+  return SLOT_POSES[a >= 3 ? 3 : a]
 }
 
 /**
@@ -163,7 +169,7 @@ export function hintSignature(hints: readonly Hint[]): string {
 
 // ---------------------------------------------------------------------------------------
 
-interface Item { id: string; button: HTMLButtonElement; label: HTMLElement; offset: number }
+interface Item { id: string; button: HTMLButtonElement; label: HTMLElement; text: HTMLElement; offset: number }
 
 interface ActionButton { id: string; button: HTMLButtonElement; action: GearAction; held: GearAction | null; pointers: Set<number> }
 
@@ -217,6 +223,7 @@ export class GearSelector {
   private wheelAt = 0
   /** Refits the names whenever the drum changes size (mode, viewport, shown). */
   private readoutWatched: HTMLElement | null = null
+  private minimapEl: HTMLElement | null = null
   private readonly fitter = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.fit())
 
   constructor(parent: HTMLElement, private readonly source: () => GearSource | undefined, options: GearSelectorOptions = {}) {
@@ -379,7 +386,7 @@ export class GearSelector {
       label.append(number, text)
       button.append(label)
       button.setAttribute('aria-label', text.textContent)
-      return { id, button, label, offset: 99 }
+      return { id, button, label, text, offset: 99 }
     })
     this.drum.replaceChildren(...this.items.map(i => i.button))
     // The number range, its numbers drawn as key glyphs like every other key in the column.
@@ -424,16 +431,17 @@ export class GearSelector {
     const el = this.element
     const item = this.items[this.ids.indexOf(this.current)]
     if ((!this.touch && !this.focused) || this.heldEl.hidden || !item) { el.style.removeProperty('--gs-held-shift'); this.releaseEl.classList.remove('is-short'); return }
-    const text = item.label.querySelector<HTMLElement>('.gs-text')
-    if (!text) return
+    const text = item.text
     // The name as drawn, in the selector's frame. Its size settles after a change of gear or of
     // form (the row's scale transition): placeHeld runs again when it ends (the drum listens).
-    const nameRight = text.getBoundingClientRect().right - el.getBoundingClientRect().left
+    const elLeft = el.getBoundingClientRect().left
+    const nameRight = text.getBoundingClientRect().right - elLeft
     // The line's own left edge in the selector, untransformed (inside the detail's padding).
-    const shift = Math.round(nameRight + HELD_GAP - this.detail.offsetLeft - this.heldEl.offsetLeft)
+    const baseOffset = this.detail.offsetLeft + this.heldEl.offsetLeft
+    const shift = Math.round(nameRight + HELD_GAP - baseOffset)
     el.style.setProperty('--gs-held-shift', `${shift}px`)
     this.releaseEl.classList.remove('is-short')
-    const right = el.getBoundingClientRect().left + this.detail.offsetLeft + this.heldEl.offsetLeft + shift + this.heldEl.offsetWidth
+    const right = elLeft + baseOffset + shift + this.heldEl.offsetWidth
     this.releaseEl.classList.toggle('is-short', right > innerWidth / 3)
   }
 
@@ -450,7 +458,7 @@ export class GearSelector {
     const detail = this.detail
     detail.style.removeProperty('--gs-detail-max'); detail.style.removeProperty('--gs-detail-drop')
     if (this.element.hidden || !detail.offsetWidth) return
-    const readout = document.querySelector<HTMLElement>('.focus-hud .fh-left')
+    const readout = this.readoutWatched?.isConnected ? this.readoutWatched : document.querySelector<HTMLElement>('.focus-hud .fh-left')
     // Watched too: it appears after the drum, and widens when its number gains a digit.
     if (readout && readout !== this.readoutWatched) { this.fitter?.observe(readout); this.readoutWatched = readout }
     if (!readout || !readout.offsetWidth) return
@@ -552,17 +560,18 @@ export class GearSelector {
    */
   private slideNames(first: boolean, change: () => void): void {
     const still = first || matchMedia('(prefers-reduced-motion: reduce)').matches
-    const texts = this.items.map(item => item.label.querySelector<HTMLElement>('.gs-text')).filter((t): t is HTMLElement => !!t)
-    const drawn = still ? [] : texts.map(t => t.offsetLeft + new DOMMatrixReadOnly(getComputedStyle(t).transform).m41)
-    for (const t of texts) for (const a of t.getAnimations()) a.cancel()
+    const items = this.items
+    const drawn = still ? null : items.map(item => item.text.offsetLeft + new DOMMatrixReadOnly(getComputedStyle(item.text).transform).m41)
+    for (let i = 0; i < items.length; i++) for (const a of items[i].text.getAnimations()) a.cancel()
     change()
     if (still) return
     const slides: Animation[] = []
-    texts.forEach((t, i) => {
-      const dx = drawn[i] - t.offsetLeft
-      if (Math.abs(dx) < 0.25) return
+    for (let i = 0; i < items.length; i++) {
+      const t = items[i].text
+      const dx = drawn![i] - t.offsetLeft
+      if (Math.abs(dx) < 0.25) continue
       slides.push(t.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: NAME_SLIDE_MS, easing: NAME_SLIDE_EASE }))
-    })
+    }
     // What the gear holds follows the name to where it comes to rest (placeHeld).
     if (slides.length) Promise.all(slides.map(a => a.finished)).then(() => this.placeHeld(), () => {})
   }
@@ -658,12 +667,20 @@ export class GearSelector {
   private placeActions(): void {
     const actions = this.actionsElement
     actions.classList.remove('is-above')
-    const box = document.querySelector('.shell-minimap')?.getBoundingClientRect()
-    if (actions.hidden || !box?.width) return
+    if (actions.hidden) return
+    if (!this.minimapEl?.isConnected) this.minimapEl = document.querySelector<HTMLElement>('.shell-minimap')
+    const box = this.minimapEl?.getBoundingClientRect()
+    if (!box?.width) return
     // The map's drawn ring: its box keeps an 11.5% clear margin each side (exploration.css --map-ring).
-    const i = box.width * .115, map = { left: box.left + i, right: box.right - i, top: box.top + i, bottom: box.bottom - i }
-    const near = (r: DOMRect) => r.left < map.right + 2 && r.right > map.left - 2 && r.top < map.bottom + 2 && r.bottom > map.top - 2
-    actions.classList.toggle('is-above', [...actions.children].some(b => near(b.getBoundingClientRect())))
+    const pad = box.width * .115
+    const mapLeft = box.left + pad - 2, mapRight = box.right - pad + 2, mapTop = box.top + pad - 2, mapBottom = box.bottom - pad + 2
+    let overlaps = false
+    const children = actions.children
+    for (let k = 0; k < children.length; k++) {
+      const r = children[k].getBoundingClientRect()
+      if (r.left < mapRight && r.right > mapLeft && r.top < mapBottom && r.bottom > mapTop) { overlaps = true; break }
+    }
+    actions.classList.toggle('is-above', overlaps)
   }
 
   private actionButton(action: GearAction): ActionButton {
