@@ -211,6 +211,14 @@ export class Lasers implements System {
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })
   private readonly tmp = new THREE.Vector3()
   private readonly look = new THREE.Vector3()
+  private readonly wideSide = new THREE.Vector3()
+  private readonly wideUp = new THREE.Vector3()
+  private readonly wideOrigin = new THREE.Vector3()
+  private readonly wideAxisX = new THREE.Vector3(1, 0, 0)
+  private readonly wideAxisY = new THREE.Vector3(0, 1, 0)
+  private readonly stepFrom: V3 = [0, 0, 0]
+  private readonly stepTo: V3 = [0, 0, 0]
+  private readonly stepTarget: V3 = [0, 0, 0]
   /** Shots fired here, counted for ids. */
   private nextShotId = 1
   private readonly unwarm: () => void
@@ -506,8 +514,9 @@ export class Lasers implements System {
     const dist = p.vel.length() * dt
     if (dist < 1e-6) return
     const dir = this.tmp.copy(p.vel).normalize()
-    this.ray.origin = { x: p.pos.x, y: p.pos.y, z: p.pos.z }
-    this.ray.dir = { x: dir.x, y: dir.y, z: dir.z }
+    const ro = this.ray.origin, rd = this.ray.dir
+    ro.x = p.pos.x; ro.y = p.pos.y; ro.z = p.pos.z
+    rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
 
     const shooterBody = this.hooks.bodyOf(p.shooter)
     const hit = this.game.world.castRayAndGetNormal(
@@ -531,7 +540,9 @@ export class Lasers implements System {
     const level = this.liquidLevel()
     if (level) {
       const reachAll = hit ? hit.timeOfImpact : dist
-      const t = submergedAt([p.pos.x, p.pos.y, p.pos.z], [p.pos.x + dir.x * reachAll, p.pos.y + dir.y * reachAll, p.pos.z + dir.z * reachAll], level)
+      this.stepFrom[0] = p.pos.x; this.stepFrom[1] = p.pos.y; this.stepFrom[2] = p.pos.z
+      this.stepTo[0] = p.pos.x + dir.x * reachAll; this.stepTo[1] = p.pos.y + dir.y * reachAll; this.stepTo[2] = p.pos.z + dir.z * reachAll
+      const t = submergedAt(this.stepFrom, this.stepTo, level)
       if (t !== null && p.red) crossAt = t * reachAll
       if (!p.red && t !== null && t > 0) {
         const entry = p.pos.clone().addScaledVector(dir, t * reachAll)
@@ -564,13 +575,15 @@ export class Lasers implements System {
     // this step's flight (up to whatever it hits) sets it off. The shooter's own never does.
     if (p.red && crossAt > 0 && this.hooks.judged && fuseArmed(p.age, thunderFuseArm.value)) {
       const reach = Math.min(hit ? hit.timeOfImpact : dist, crossAt)
-      const from: V3 = [p.pos.x, p.pos.y, p.pos.z], to: V3 = [p.pos.x + dir.x * reach, p.pos.y + dir.y * reach, p.pos.z + dir.z * reach]
+      this.stepFrom[0] = p.pos.x; this.stepFrom[1] = p.pos.y; this.stepFrom[2] = p.pos.z
+      this.stepTo[0] = p.pos.x + dir.x * reach; this.stepTo[1] = p.pos.y + dir.y * reach; this.stepTo[2] = p.pos.z + dir.z * reach
       const rule = { ground: thunderFuseGround.value, air: thunderFuseAir.value, airHeight: thunderFuseAirHeight.value }
       for (const v of this.hooks.judged()) {
         if (v.id === p.shooter) continue
         // A vehicle under water or lava is out of the fuse's reach (thunderRules.ts fuseSenses).
-        if (level && !fuseSenses([v.x, v.y, v.z], level(v.x, v.z))) continue
-        const near = nearestOnSegment(from, to, [v.x, v.y, v.z])
+        this.stepTarget[0] = v.x; this.stepTarget[1] = v.y; this.stepTarget[2] = v.z
+        if (level && !fuseSenses(this.stepTarget, level(v.x, v.z))) continue
+        const near = nearestOnSegment(this.stepFrom, this.stepTo, this.stepTarget)
         if (near.distance <= fuseRadius(v.clearance, rule)) {
           this.detonate(p, new THREE.Vector3(...near.point), dir.clone().negate(), 'fuse', v.id)
           return
@@ -721,13 +734,15 @@ export class Lasers implements System {
   private wideCatch(p: Projectile, dir: THREE.Vector3, reach: number, shooterBody?: RAPIER.RigidBody): { victim: number; point: THREE.Vector3 } | null {
     const r = bigRedRadius.value
     if (!(r > 0) || !(reach > 0)) return null
-    const side = new THREE.Vector3().crossVectors(dir, Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize()
-    const up = new THREE.Vector3().crossVectors(side, dir).normalize()
+    const side = this.wideSide.crossVectors(dir, Math.abs(dir.y) > 0.9 ? this.wideAxisX : this.wideAxisY).normalize()
+    const up = this.wideUp.crossVectors(side, dir).normalize()
+    const o = this.wideOrigin
+    const ro = this.ray.origin, rd = this.ray.dir
+    rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
     let best: { victim: number; point: THREE.Vector3; toi: number } | null = null
     for (const [a, b] of RED_RING) {
-      const o = p.pos.clone().addScaledVector(side, a * r).addScaledVector(up, b * r)
-      this.ray.origin = { x: o.x, y: o.y, z: o.z }
-      this.ray.dir = { x: dir.x, y: dir.y, z: dir.z }
+      o.copy(p.pos).addScaledVector(side, a * r).addScaledVector(up, b * r)
+      ro.x = o.x; ro.y = o.y; ro.z = o.z
       const hit = this.game.world.castRay(
         this.ray, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
         undefined, shooterBody,
@@ -740,7 +755,12 @@ export class Lasers implements System {
       )
       if (!hit || (best && hit.timeOfImpact >= best.toi)) continue
       const victim = this.hooks.judgedId(hit.collider.parent()!.handle)!
-      best = { victim, toi: hit.timeOfImpact, point: o.addScaledVector(dir, hit.timeOfImpact) }
+      if (best) {
+        best.victim = victim; best.toi = hit.timeOfImpact
+        best.point.copy(o).addScaledVector(dir, hit.timeOfImpact)
+      } else {
+        best = { victim, toi: hit.timeOfImpact, point: o.clone().addScaledVector(dir, hit.timeOfImpact) }
+      }
     }
     return best
   }

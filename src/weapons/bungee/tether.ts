@@ -167,6 +167,8 @@ export class TetherLook {
   private readonly markerUsed = new Array<boolean>(MARKERS).fill(false)
   private readonly markerShown = new Array<boolean>(MARKERS).fill(false)
   private cordTop = 0
+  private wasCordLive = false
+  private wasSparkLive = false
   private level = -1
   /** Ribbon segments drawn per cord at this graphics level. */
   segments = TETHER_SEGMENTS
@@ -535,22 +537,28 @@ export class TetherLook {
   /** After writing: upload what is in use. Cheap to call more than once a frame. */
   flush(): void {
     const top = this.cordTop
-    const g = this.cord.geometry
-    g.setDrawRange(0, top * this.segments * 6)
-    this.cord.visible = top > 0
-    for (const [name, size] of [['position', 3], ['gtAlong', 4], ['gtColor', 4], ['gtFade', 1]] as const) {
-      const a = g.getAttribute(name) as THREE.BufferAttribute
-      a.clearUpdateRanges()
-      if (top > 0) { a.addUpdateRange(0, top * CORD_VERTS * size); a.needsUpdate = true }
+    if (top > 0 || this.wasCordLive) {
+      this.wasCordLive = top > 0
+      const g = this.cord.geometry
+      g.setDrawRange(0, top * this.segments * 6)
+      this.cord.visible = top > 0
+      for (const [name, size] of [['position', 3], ['gtAlong', 4], ['gtColor', 4], ['gtFade', 1]] as const) {
+        const a = g.getAttribute(name) as THREE.BufferAttribute
+        a.clearUpdateRanges()
+        if (top > 0) { a.addUpdateRange(0, top * CORD_VERTS * size); a.needsUpdate = true }
+      }
     }
     const markers = this.markerShown.some(Boolean)
     const sparks = top > 0 || markers ? MARKERS + top * PER_CORD : 0
-    this.sparks.geometry.instanceCount = sparks
-    this.sparks.visible = sparks > 0
-    for (const name of ['gsCentre', 'gsAxisU', 'gsAxisV', 'gsColor']) {
-      const a = this.sparks.geometry.getAttribute(name) as THREE.InstancedBufferAttribute
-      a.clearUpdateRanges()
-      if (sparks > 0) { a.addUpdateRange(0, sparks * 4); a.needsUpdate = true }
+    if (sparks > 0 || this.wasSparkLive) {
+      this.wasSparkLive = sparks > 0
+      this.sparks.geometry.instanceCount = sparks
+      this.sparks.visible = sparks > 0
+      for (const name of ['gsCentre', 'gsAxisU', 'gsAxisV', 'gsColor']) {
+        const a = this.sparks.geometry.getAttribute(name) as THREE.InstancedBufferAttribute
+        a.clearUpdateRanges()
+        if (sparks > 0) { a.addUpdateRange(0, sparks * 4); a.needsUpdate = true }
+      }
     }
   }
 
