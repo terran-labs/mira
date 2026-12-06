@@ -701,34 +701,55 @@ export function lupin(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** How much of its layer's colour a stone takes: warm sandstone on the desert worlds, cool grey on Alpine. */
+const STONE_TINT = 0.6
+
 /**
  * A stone half sunk in the ground: an uneven lump whose lower half takes the ground's
  * colour, so it reads as bedded in the soil rather than set down on it.
  */
 export function stone(): THREE.BufferGeometry {
   const b = new Builder(0.14)
-  const top = C(0x8e8c86), side = C(0x6e6c67), low = C(0x46443f)
-  // Two irregular rings and a low cap: a rounded, weathered lump rather than a pyramid.
-  const N = 7
-  const lowRing: number[][] = [], highRing: number[][] = []
-  for (let k = 0; k < N; k++) {
-    const a = (k / N) * Math.PI * 2
-    const r = 0.26 + 0.1 * r01(k, 7)
-    lowRing.push([Math.cos(a) * r, 0.05 + 0.04 * r01(k, 3), Math.sin(a) * r * 0.8])
-    const r2 = r * (0.62 + 0.12 * r01(k, 5))
-    highRing.push([Math.cos(a + 0.2) * r2, 0.16 + 0.05 * r01(k, 11), Math.sin(a + 0.2) * r2 * 0.8])
+  // Ground cover has no normals of its own: it is lit with the ground's. A stone's roundness
+  // is therefore its outline and the shade painted on it, so both must turn gently. A dome
+  // of fourteen sides: a buried skirt, two rings up a quarter circle, and a crown. The sides
+  // are spent on the outline, which is what shows from a driver's height. No face turns more
+  // than 45 degrees from its neighbour (tests/world/stone-shape.test.ts).
+  const N = 14, R = 0.3, H = 0.22, SKIRT = -0.06
+  /** How far up the dome each ring sits, in degrees from the ground to the crown. */
+  const RISE = [30, 64]
+  // Paler toward the sky, darker toward the soil: the shade a rounded stone has under an open sky.
+  const shades = [C(0x46443f), C(0x716f69), C(0x8c8a84)], crownCol = C(0x97958e)
+  // The crown sits off centre and the top tilts, so the lump is not a turned shape.
+  const crown = [0.03, H * 1.02, -0.02]
+  /** The outline seen from above: a few slow swells, never a corner. */
+  const swell = (a: number) => 0.11 * Math.cos(a + 0.6) + 0.05 * Math.cos(2 * a + 1.9) + 0.02 * Math.cos(3 * a + 4.1)
+  const ring = (t: number, r: number, y: number): number[][] => {
+    const pts: number[][] = []
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * Math.PI * 2
+      const out = R * r * (1 + swell(a) * (1 - 0.5 * t))
+      const tilt = y > 0 ? 1 + 0.14 * t * Math.cos(a + 2.3) : 1
+      pts.push([Math.cos(a) * out + crown[0] * t, y * tilt, Math.sin(a) * out * 0.86 + crown[2] * t])
+    }
+    return pts
   }
-  const cap = [0.02, 0.22, -0.01]
-  for (let k = 0; k < N; k++) {
-    const p = lowRing[k], q = lowRing[(k + 1) % N], P = highRing[k], Q = highRing[(k + 1) % N]
-    b.tri(cap, P, Q, [top, top, top], [0, 0, 0])
-    b.tri(p, Q, P, [side, top, top], [0, 0, 0])
-    b.tri(p, q, Q, [side, side, top], [0, 0, 0])
-    // The skirt, down into the ground.
-    const ps = [p[0] * 1.15, -0.06, p[2] * 1.15], qs = [q[0] * 1.15, -0.06, q[2] * 1.15]
-    b.tri(p, ps, q, [side, low, side], [0, 0, 0])
-    b.tri(q, ps, qs, [side, low, low], [0, 0, 0])
+  // The skirt flares a little, so the stone meets the soil at a slope and not a wall.
+  const rings = [ring(0, 1.08, SKIRT), ...RISE.map((deg) => {
+    const p = deg * Math.PI / 180
+    return ring(Math.sin(p), Math.cos(p), H * Math.sin(p))
+  })]
+  const still = [0, 0, 0]
+  for (let i = 0; i + 1 < rings.length; i++) {
+    const lo = shades[i], hi = shades[i + 1]
+    for (let k = 0; k < N; k++) {
+      const p = rings[i][k], q = rings[i][(k + 1) % N], P = rings[i + 1][k], Q = rings[i + 1][(k + 1) % N]
+      b.tri(p, q, Q, [lo, lo, hi], still, STONE_TINT)
+      b.tri(p, Q, P, [lo, hi, hi], still, STONE_TINT)
+    }
   }
+  const last = rings[rings.length - 1], lastCol = shades[shades.length - 1]
+  for (let k = 0; k < N; k++) b.tri(crown, last[k], last[(k + 1) % N], [crownCol, lastCol, lastCol], still, STONE_TINT)
   return b.build()
 }
 
