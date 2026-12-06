@@ -33,17 +33,34 @@ function mapped(labels: Readonly<Record<string, string>>, key: unknown): string 
   return typeof key === 'string' && Object.hasOwn(labels, key) ? labels[key] : undefined
 }
 
+// Check browser-specific tokens before the engines they also advertise.
+const BROWSER_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  ['Edge', /\b(?:Edg|EdgA|EdgiOS|Edge)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+  ['Opera', /\b(?:OPR|OPiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+  ['Samsung Internet', /\bSamsungBrowser\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+  ['Firefox', /\b(?:Firefox|FxiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+  ['Chrome', /\b(?:HeadlessChrome|Chrome|CriOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+  ['Safari', /\bVersion\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=[^\n]*\bSafari\/)/],
+]
+const APPLE_MOBILE_RE = /\b(iPad|iPhone|iPod)\b/
+const APPLE_OS_RE = /\bOS (\d{1,3}(?:_\d{1,3}){0,3})(?=\s|[;)]|$)/
+const ANDROID_RE = /\bAndroid\b/
+const ANDROID_VER_RE = /\bAndroid (\d{1,3}(?:\.\d{1,3}){0,3})(?=\s|[;)]|$)/
+const MOBILE_RE = /\bMobile\b/
+const MAC_RE = /\bMacintosh\b/
+const MAC_VER_RE = /\bMac OS X (\d{1,3}(?:[_.]\d{1,3}){0,3})(?=\s|[;)]|$)/
+const WIN_NT_RE = /\bWindows NT (\d{1,2}\.\d{1,2})(?=\s|[;)]|$)/
+const CHROME_OS_RE = /\bCrOS [a-z0-9_]+ (\d{1,6}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/i
+const LINUX_RE = /\bLinux\b/
+const BUILD_VERSION_RE = /^v?\d{1,4}\.\d{1,4}\.\d{1,6}$/
+const BUILD_FREEZE_RE = /^\d{8}-\d{6}-[0-9a-f]{7,64}$/
+const BUILD_COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const BACKEND_LABELS = { webgpu: 'WebGPU', webgl: 'WebGL 2', initializing: 'Initializing' } as const
+const EASING_LABELS = { base: 'None', post: 'Post effects', resolution: 'Resolution' } as const
+
 function browserLabel(ua: string): string {
-  // Check browser-specific tokens before the engines they also advertise.
-  const browsers: readonly (readonly [string, RegExp])[] = [
-    ['Edge', /\b(?:Edg|EdgA|EdgiOS|Edge)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Opera', /\b(?:OPR|OPiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Samsung Internet', /\bSamsungBrowser\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Firefox', /\b(?:Firefox|FxiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Chrome', /\b(?:HeadlessChrome|Chrome|CriOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Safari', /\bVersion\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=[^\n]*\bSafari\/)/],
-  ]
-  for (const [name, pattern] of browsers) {
+  for (let i = 0; i < BROWSER_PATTERNS.length; i++) {
+    const [name, pattern] = BROWSER_PATTERNS[i]
     const version = pattern.exec(ua)?.[1]
     if (version) return `${name} ${version}`
   }
@@ -51,27 +68,27 @@ function browserLabel(ua: string): string {
 }
 
 function platformLabels(ua: string, touch: number | undefined): [os: string, device: string] {
-  const appleMobile = /\b(iPad|iPhone|iPod)\b/.exec(ua)?.[1]
+  const appleMobile = APPLE_MOBILE_RE.exec(ua)?.[1]
   if (appleMobile) {
-    const version = /\bOS (\d{1,3}(?:_\d{1,3}){0,3})(?=\s|[;)]|$)/.exec(ua)?.[1].replaceAll('_', '.')
+    const version = APPLE_OS_RE.exec(ua)?.[1].replaceAll('_', '.')
     const tablet = appleMobile === 'iPad'
     return [`${tablet ? 'iPadOS' : 'iOS'}${version ? ' ' + version : ''}`, tablet ? 'Tablet' : 'Phone']
   }
-  if (/\bAndroid\b/.test(ua)) {
-    const version = /\bAndroid (\d{1,3}(?:\.\d{1,3}){0,3})(?=\s|[;)]|$)/.exec(ua)?.[1]
-    return [version ? 'Android ' + version : 'Android', /\bMobile\b/.test(ua) ? 'Phone' : 'Tablet']
+  if (ANDROID_RE.test(ua)) {
+    const version = ANDROID_VER_RE.exec(ua)?.[1]
+    return [version ? 'Android ' + version : 'Android', MOBILE_RE.test(ua) ? 'Phone' : 'Tablet']
   }
-  if (/\bMacintosh\b/.test(ua)) {
+  if (MAC_RE.test(ua)) {
     // Safari on iPad can use a desktop UA which gives no iPadOS version.
     if ((touch ?? 0) > 1) return ['iPadOS (inferred)', 'Tablet']
-    const version = /\bMac OS X (\d{1,3}(?:[_.]\d{1,3}){0,3})(?=\s|[;)]|$)/.exec(ua)?.[1].replaceAll('_', '.')
+    const version = MAC_VER_RE.exec(ua)?.[1].replaceAll('_', '.')
     return [version ? 'macOS ' + version : 'macOS', 'Desktop']
   }
-  const nt = /\bWindows NT (\d{1,2}\.\d{1,2})(?=\s|[;)]|$)/.exec(ua)?.[1]
+  const nt = WIN_NT_RE.exec(ua)?.[1]
   if (nt) return [`Windows (NT ${nt})`, 'Desktop']
-  const chromeOS = /\bCrOS [a-z0-9_]+ (\d{1,6}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/i.exec(ua)?.[1]
+  const chromeOS = CHROME_OS_RE.exec(ua)?.[1]
   if (chromeOS) return ['ChromeOS ' + chromeOS, 'Desktop']
-  if (/\bLinux\b/.test(ua)) return ['Linux', 'Desktop']
+  if (LINUX_RE.test(ua)) return ['Linux', 'Desktop']
   return [unavailable, unavailable]
 }
 
@@ -89,7 +106,7 @@ function safeAdapter(environment: PerformanceSnapshot['environment'] | undefined
   const candidate = environment?.adapterVendor ?? environment?.adapter?.trim().split(/\s+/, 1)[0]
   const vendor = mapped(gpuVendors, candidate?.trim().toLowerCase())
   const architecture = mapped(gpuArchitectures, environment?.adapterArchitecture?.trim().toLowerCase())
-  return [vendor, architecture].filter(Boolean).join(' / ') || unavailable
+  return vendor && architecture ? `${vendor} / ${architecture}` : vendor || architecture || unavailable
 }
 
 function rendererReason(environment: PerformanceSnapshot['environment'] | undefined): string {
@@ -116,8 +133,13 @@ function amount(value: number | undefined | null, minimum: number, maximum: numb
 /** A read-only summary of the active values for parameters previewed on beta. */
 export function betaPreviewSummary(): string | undefined {
   if (channel() !== 'beta') return undefined
-  const previews = params.all().filter(({ def }) => def.betaDefault !== undefined)
-  return previews.map(({ def, value }) => `${def.label} = ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`).join(' · ') || 'None'
+  let out = ''
+  for (const { def, value } of params.all()) {
+    if (def.betaDefault === undefined) continue
+    if (out) out += ' · '
+    out += `${def.label} = ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`
+  }
+  return out || 'None'
 }
 
 /** Read-only diagnostics suitable for copying. Reads only local browser and shipped build data. */
@@ -139,10 +161,10 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
   const buildLabel = typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__.trim() : ''
   const buildFreeze = typeof __MIRA_FREEZE_ID__ === 'string' ? __MIRA_FREEZE_ID__.trim() : ''
   const buildCommit = typeof __MIRA_COMMIT__ === 'string' ? __MIRA_COMMIT__.trim() : ''
-  const version = /^v?\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(buildLabel) ? buildLabel : unavailable
-  const freezeId = /^\d{8}-\d{6}-[0-9a-f]{7,64}$/.test(buildFreeze) ? buildFreeze : unavailable
-  const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(buildCommit) ? buildCommit : unavailable
-  const backend = mapped({ webgpu: 'WebGPU', webgl: 'WebGL 2', initializing: 'Initializing' }, environment?.backend) ?? unavailable
+  const version = BUILD_VERSION_RE.test(buildLabel) ? buildLabel : unavailable
+  const freezeId = BUILD_FREEZE_RE.test(buildFreeze) ? buildFreeze : unavailable
+  const commit = BUILD_COMMIT_RE.test(buildCommit) ? buildCommit : unavailable
+  const backend = mapped(BACKEND_LABELS, environment?.backend) ?? unavailable
   const memory = amount(environment?.memoryGB ?? nav?.deviceMemory, 0.1, 1024, 2)
   const lines = [
     `Version: ${version}${channel() === 'beta' ? ' (beta)' : ''}`, `Freeze build ID: ${freezeId}`, `Source commit: ${commit}`,
@@ -160,7 +182,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
   if (snapshot) {
     const quality = snapshot.quality
     const level = LEVELS[quality.level]?.name ?? unavailable
-    const easing = mapped({ base: 'None', post: 'Post effects', resolution: 'Resolution' }, quality.kind) ?? unavailable
+    const easing = mapped(EASING_LABELS, quality.kind) ?? unavailable
     const reason = mapped(qualityReasons, snapshot.qualityReason) ?? unavailable
     lines.push(`Graphics quality: ${level} (level ${quality.level}); auto ${quality.auto ? 'on' : 'off'}; level ${snapshot.levelPinned ? 'pinned' : 'unpinned'}`)
     lines.push(`Quality easing: ${easing}; rung ${quality.rung + 1} of ${quality.rungs}; target ${quality.targetFps} FPS`)
