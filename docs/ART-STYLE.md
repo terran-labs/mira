@@ -14,6 +14,8 @@ Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world.
 
 Summit lakes need gently sloping shores a buggy can climb and shallow outlets through the rim. Shape mountain crests as broad ridges that read smoothly at the resolution of the heightfield. Keep each planet's silhouette distinct. Owner direction, 4 December 2026, issue #280.
 
+The round planet keeps its spherical terrain from the ground to orbit. Vehicles, the Zorb and discrete props keep their dimensions as altitude changes. The chase camera keeps its visual distance wherever terrain clearance permits. Owner direction, 5 December 2026, issue #312.
+
 ## 2. Sci-Fi Monoliths, Structures, and Ramps
 
 - A monument rewards someone who lingers inside it. Its answer can lift the vehicle, shift its colours, reveal an X-ray view or call down lightning and thunder. Leave the player free to drive out (owner direction, 5 December 2026, #339).

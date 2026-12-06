@@ -35,6 +35,7 @@ import { cordGlow, cordPull, cordSag, predict, reducedMass, type CordTuning } fr
 import { drapeCord, type CordSurface } from './drape'
 import { PHASE_WRAP, SLACK_RGB, TAUT_RGB, TETHER_SEGMENTS, TetherLook, paintGlow, reducedMotion, tetherColor } from './tether'
 import { HeldFire } from '../heldFire'
+import { curveAttachment } from '../../world/curve'
 
 type Vec3 = [number, number, number]
 
@@ -917,14 +918,14 @@ export class Bungee implements System {
     if (!owner || c.slot < 0) { look.hideCord(c.slot); return }
     // Drawn between the rendered (interpolated) vehicles, not the physics bodies, so the cord
     // stays on the roof at any frame rate.
-    const a = this.hitch(owner, this.drawA)
+    const a = curveAttachment(owner.object.position, this.hitch(owner, this.drawA))
     const b = this.drawB
     const size = this.hooks.wrapSize()
     if (c.hook) b.copy(c.hook.pos)
     else if (c.to !== null) {
       const other = this.hooks.vehicleOf(c.to)
       if (!other) { look.hideCord(c.slot); return }
-      this.hitch(other, b)
+      curveAttachment(other.object.position, this.hitch(other, b))
       if (size > 0) { b.x = a.x + wrapDelta(a.x, b.x, size); b.z = a.z + wrapDelta(a.z, b.z, size) }
     } else if (c.at) {
       b.copy(c.at)

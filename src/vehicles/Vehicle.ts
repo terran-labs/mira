@@ -263,6 +263,7 @@ export abstract class Vehicle implements System {
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
+    this.object.userData.rigidCurveRoot = true
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.

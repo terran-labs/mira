@@ -23,7 +23,7 @@ export const thunderMoteTurns = defineParam({ id: 'thunder.chargeTurns', label: 
 
 export class ChargeMotes {
   private readonly geometry = new THREE.SphereGeometry(0.08, 6, 4)
-  private readonly mesh: THREE.InstancedMesh
+  readonly mesh: THREE.InstancedMesh
   private readonly transform = new THREE.Object3D()
   private readonly unwarm: () => void
   private warming = 0

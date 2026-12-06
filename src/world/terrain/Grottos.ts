@@ -398,7 +398,7 @@ export class Grottos implements System {
       return res
     })()
 
-    applyCurve(this.material)
+    applyCurve(this.material, 'instance')
     scene.add(this.group)
     this.rebuild()
   }

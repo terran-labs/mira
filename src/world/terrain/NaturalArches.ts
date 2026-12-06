@@ -261,6 +261,7 @@ export class NaturalArches implements System {
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = 'natural-arch'
+      mesh.userData.rigidCurveRoot = true
       mesh.rotation.y = a.yaw
       mesh.position.set(a.x, a.y, a.z)
       this.group.add(mesh)

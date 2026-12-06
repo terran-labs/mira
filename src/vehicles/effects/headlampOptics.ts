@@ -35,7 +35,7 @@ import {
 } from 'three/tsl'
 import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
-import { applyCurve } from '../../world/curve'
+import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { hotExposureNode } from '../skins/hotExposure'
 import type { LampPose } from './lamps'
@@ -186,6 +186,7 @@ function assemble(pieces: readonly ReturnType<typeof revolve>[]): T.BufferGeomet
   g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
   // 0 on the chrome (bezel, pod), 1 on the lens. The two meet at separate vertices: a crisp edge.
   g.setAttribute('lampPart', new T.Float32BufferAttribute(part, 1))
+  addCurvePivots(g, MAX_HEADLAMPS)
   g.setIndex(index)
   g.setAttribute('lampQuat', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
@@ -283,7 +284,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   m.metalnessNode = float(1)
   m.roughnessNode = mix(float(.16), mix(float(.35), float(.07), inBowl.add(inCore).min(1)), lens)
   m.emissiveNode = vHotLight.mul(lensShade.w)
-  applyCurve(m)
+  applyCurve(m, 'vehicle')
   return m
 }
 
@@ -326,7 +327,7 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
     })
     return out
   })()
-  applyCurve(m)
+  applyCurve(m, 'vehicle')
   return m
 }
 
@@ -381,6 +382,7 @@ export class HeadlampBatch {
     this.pods = new T.InstancedMesh(headlampPodGeometry(), material, MAX_HEADLAMPS)
     this.pods.name = 'headlamp-pods'
     const quad = new T.PlaneGeometry(2, 2)
+    addCurvePivots(quad, MAX_HEADLAMPS)
     quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
     quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
     this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near'), MAX_HEADLAMPS)
@@ -434,6 +436,7 @@ export class HeadlampBatch {
         const i = this.lamp++
         world.multiplyMatrices(vehicle, mount.local)
         this.housing.setMatrixAt(i, world)
+        writeCurvePivot(this.housing.geometry, i, vehicle)
         lampQuat.multiplyQuaternions(worldQuat, mount.quat)
         aimLocal.copy(axis).applyQuaternion(inverse.copy(mount.quat).invert())
         const g = this.housing.geometry
@@ -444,6 +447,7 @@ export class HeadlampBatch {
         if (mount.pod && this.pod < this.pods.count) {
           const k = this.pod++, pg = this.pods.geometry
           this.pods.setMatrixAt(k, world)
+          writeCurvePivot(this.pods.geometry, k, vehicle)
           ;(pg.getAttribute('lampQuat') as T.InstancedBufferAttribute).setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
           ;(pg.getAttribute('lampAim') as T.InstancedBufferAttribute).setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
           ;(pg.getAttribute('lampLight') as T.InstancedBufferAttribute).setXYZW(k, 0, 0, 0, 0)
@@ -458,6 +462,7 @@ export class HeadlampBatch {
         glareAt.copy(at).addScaledVector(toEye, Math.min(.3 * size, distance * .5) / distance)
         world.compose(glareAt, this.eyeQuat, scale.set(radius, radius, 1))
         this.glare.setMatrixAt(i, world)
+        writeCurvePivot(this.glare.geometry, i, vehicle)
         const e = seen * glareGain * natural / radius
         const g = this.glare.geometry
         ;(g.getAttribute('glareLight') as T.InstancedBufferAttribute).setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)

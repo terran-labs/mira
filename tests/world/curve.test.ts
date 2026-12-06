@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { Matrix4, Vector3 } from 'three/webgpu'
+import { placeCurvedCamera } from '../../src/core/ChaseCamera'
+import { curveOffsetAt, rigidCurveMatrix } from '../../src/world/curve'
+import { rigidCurve } from '../../shared/previewParams'
 import { curveDrop, curveFactor, curveOffset, curveParam, curveRadius, planetRadius, updateCurve } from '../../src/world/curve'
 
 const SIZE = 2048
@@ -22,6 +25,42 @@ describe('planet radius', () => {
     // spawn pads. The exact value is the owner's to tune (tools/terrainlab/pad-view.ts).
     expect(curveParam.def.default).toBeGreaterThan(0)
     expect(curveParam.def.default).toBeLessThan(1)
+  })
+})
+
+describe('rigid bodies on the round planet', () => {
+  it.each([0, 400, 1200])('preserves all three dimensions and the chase distance at %i m', height => {
+    const center = new Vector3(130, height, -260)
+    const arm = new Vector3(7, 4, -10)
+    const eye = center.clone().add(arm)
+    placeCurvedCamera(center, eye, R)
+    const bend = new Vector3(eye.x, eye.z, 1 / R)
+    const matrix = rigidCurveMatrix(bend, center, new Matrix4())
+    const drawn = center.clone().applyMatrix4(matrix)
+    const offset = new Vector3()
+    curveOffsetAt(bend, center.x, height, center.z, offset)
+    expect(drawn.distanceTo(center.clone().add(offset))).toBeLessThan(1e-8)
+    expect(drawn.distanceTo(eye)).toBeCloseTo(arm.length(), 8)
+    for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]) {
+      expect(center.clone().add(axis).applyMatrix4(matrix).distanceTo(drawn)).toBeCloseTo(1, 8)
+    }
+    // The wheel directly below the center meets the same spherical ground point.
+    curveOffsetAt(bend, center.x, height - 1, center.z, offset)
+    const wheel = center.clone().add(new Vector3(0, -1, 0))
+    expect(wheel.clone().applyMatrix4(matrix).distanceTo(wheel.add(offset))).toBeLessThan(1e-8)
+  })
+  it('keeps both axles within a centimetre of sea-level ground in a chase view', () => {
+    const bend = new Vector3(4, 10, 1 / R)
+    const matrix = rigidCurveMatrix(bend, new Vector3(0, 1, 0), new Matrix4())
+    for (const x of [-1, 1]) for (const z of [-2, 2]) {
+      const wheel = new Vector3(x, 0, z), ground = new Vector3()
+      curveOffsetAt(bend, x, 0, z, ground)
+      expect(wheel.clone().applyMatrix4(matrix).distanceTo(ground.add(wheel))).toBeLessThan(0.01)
+    }
+  })
+  it('previews rigid drawing in beta', () => {
+    expect(rigidCurve.def.default).toBe(0)
+    expect(rigidCurve.def.betaDefault).toBe(1)
   })
 })
 

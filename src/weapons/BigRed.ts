@@ -10,6 +10,7 @@ import type { RAPIER } from '../core/physics'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from './aim'
 import { muzzleLocal } from './cockpit'
+import { setCurveOwner } from '../world/curve'
 import { bigRedAllowed, bigRedCharge, bigRedCooldown } from './bigRedParams'
 import { sharedLook, warmGear } from './warm'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -196,6 +197,10 @@ export class BigRed implements System {
     if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
+    if (o) {
+      setCurveOwner(this.glow, o)
+      setCurveOwner(this.motes.mesh, o)
+    }
     const charging = this.charge >= 0 && Boolean(o)
     if (charging && o) this.takeAim(body, o)
     // The plasma look draws the funnel along the aim and nothing else; without it, the flecks
