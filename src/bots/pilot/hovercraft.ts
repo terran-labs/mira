@@ -17,6 +17,7 @@
  * stuckFor so the mind can choose another route.
  */
 import * as THREE from 'three/webgpu'
+import { params } from '../../../shared/params'
 import type { InputState } from '../../core/Input'
 import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
@@ -43,6 +44,12 @@ export const hovercraftPilotTuning = {
   backOffTime: 2.5,
   /** Extra seconds a retry gets to turn back toward the goal before it counts as stuck. */
   retryGrace: 3,
+  /** Cruise below the surface with room to turn above the bed. */
+  subDepth: 3,
+  subEntryDepth: 8,
+  subEntryDistance: 35,
+  subExitDistance: 14,
+  subCooldown: 4,
 }
 
 const clamp = THREE.MathUtils.clamp
@@ -55,9 +62,19 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   const q = new THREE.Quaternion(), forward = new THREE.Vector3(), up = new THREE.Vector3(), normal = new THREE.Vector3()
   let best = Infinity, goalX = NaN, goalZ = NaN
   let holding = false
+  let wasSub = vehicle.wingsOpen, subCooldown = 0
   // Back off state. `tryBest` and `tryTime` measure the current attempt only, so a retry that
   // starts further away than the best ever distance still gets a fair try.
   let backOff = 0, backOffX = 0, backOffZ = 0, tryBest = Infinity, tryTime = 0
+
+  function waterSurface(x: number, z: number): number {
+    if (terrain.liquidKindAt?.(x, z) !== 'water') return -Infinity
+    return terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z) ?? -Infinity
+  }
+
+  function waterDepth(x: number, z: number): number {
+    return waterSurface(x, z) - terrain.heightAt(x, z)
+  }
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
     const tune = hovercraftPilotTuning
@@ -69,6 +86,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const invFLen = 1 / fLen
     const fx = forward.x * invFLen, fz = forward.z * invFLen
     const vx = v.x, vz = v.z, speedNow = Math.sqrt(vx * vx + vz * vz)
+    let subLatch = vehicle.input.special
     input.special = false; input.fire = false; input.z = 0; input.w = 0
     input.x = 0; input.y = 0; input.brakes = false
 
@@ -96,6 +114,37 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     // Closing on the goal at walking pace or better is progress even between whole metres.
     // So is swinging round to face it: there is no reverse, so a big turn comes first.
     const facingErr = headingError(fx, fz, ux, uz)
+    let surfacing = false
+    // Daydream shares this pilot, but the player's Space latch belongs to the player.
+    if (vehicle.botDriven && !vehicle.isLocal && params.get('hover.subMode')?.value) {
+      const sub = vehicle.wingsOpen
+      subCooldown = sub === wasSub ? Math.max(0, subCooldown - dt) : tune.subCooldown
+      wasSub = sub
+      const surface = waterSurface(p.x, p.z)
+      const depth = surface - p.y
+      const bottomClearance = surface - terrain.heightAt(p.x, p.z)
+      const throughWater = stop === undefined && !status.flipped && backOff <= 0 && goal.speed > 0
+      const clearRoute = (minDepth: number) =>
+        bottomClearance >= minDepth &&
+        waterDepth(p.x + dx * .5, p.z + dz * .5) >= minDepth &&
+        waterDepth(goal.x, goal.z) >= minDepth
+
+      if (sub) {
+        surfacing = !throughWater || dist < tune.subExitDistance || !clearRoute(tune.subDepth * 2)
+        const targetDepth = surfacing ? 0 : tune.subDepth
+        input.z = Number.isFinite(depth) ? clamp((depth - targetDepth) * .7 - v.y * .4, -1, 1) : 1
+        if (surfacing && depth <= .75 && subCooldown === 0) {
+          subLatch = !subLatch
+          subCooldown = tune.subCooldown
+        }
+      } else if (subCooldown === 0 && throughWater && dist >= tune.subEntryDistance &&
+        Math.abs(facingErr) < tune.fullSteerAngle && clearRoute(tune.subEntryDepth) &&
+        'canEnterSub' in vehicle && vehicle.canEnterSub) {
+        subLatch = !subLatch
+        subCooldown = tune.subCooldown
+      }
+      input.special = subLatch
+    }
     const closing = vx * ux + vz * uz > .5 || (Math.abs(facingErr) > .6 && -Math.sign(facingErr) * body.angvel().y > .3)
     if (holding || closing || dist < best - 1 || dist < 4) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
@@ -130,7 +179,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       wantX = backOffX * 8; wantZ = backOffZ * 8
     } else {
       // Speed: the goal's, capped for the stop and for the turn still to make.
-      let speed = Math.max(0, goal.speed)
+      let speed = Math.max(0, surfacing ? Math.min(3, goal.speed) : goal.speed)
       if (stop !== undefined) {
         const stopDist = Math.max(0, dist - stop * .3)
         const brakeDecel = Math.max(1, hoverBrakeForce.value * scale * invMass * .7)
