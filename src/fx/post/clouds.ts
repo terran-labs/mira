@@ -103,8 +103,9 @@ export function cloudVolume(
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
   const tileSize = live(() => Math.max(1, source.clouds.worldSize))
-  const cells = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale / 0.024)))
-  const invCells = live(() => 1 / Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale / 0.024)))
+  const INV_CLOUD_CELL = 1 / 0.024
+  const cells = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)))
+  const invCells = live(() => 1 / Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)))
   const frequency: N = cells.div(tileSize)
   const speed = live(() => source.clouds.speed)
   const invR = live(curveFactor)
@@ -152,15 +153,16 @@ export function cloudVolume(
 
   const sampleDensity = Fn(([point, coarse]: N[]) => {
     const radial = point.sub(centre)
-    const distance = float(0).toVar()
+    const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
     const altitude = float(point.y).toVar()
     If(invR.greaterThan(0), () => {
       const rXZ2 = radial.x.mul(radial.x).add(radial.z.mul(radial.z))
       xz2.assign(rXZ2)
-      const dist = sqrt(rXZ2.add(radial.y.mul(radial.y))).max(1e-4)
-      distance.assign(dist)
-      altitude.assign(dist.sub(radius))
+      const d2 = rXZ2.add(radial.y.mul(radial.y)).max(1e-8)
+      const invD = inverseSqrt(d2)
+      invDist.assign(invD)
+      altitude.assign(d2.mul(invD).sub(radius))
     })
     const h = altitude.sub(base).mul(invThickness)
     const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
@@ -169,7 +171,7 @@ export function cloudVolume(
       // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
-        const angle = acos(clamp(radial.y.div(distance), -1, 1))
+        const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
         horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
       })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
@@ -212,9 +214,11 @@ export function cloudVolume(
     If(cover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
-      const viewLen = view.length()
+      const viewLenSq = dot(view, view).max(1e-10)
+      const invViewLen = inverseSqrt(viewLenSq)
+      const viewLen = viewLenSq.mul(invViewLen)
       // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
-      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen.max(1e-5))), 0)).xyz
+      const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz
       const origin = camera.camPos
       const stop = min(viewLen, 10000)
       const start = float(0).toVar(), end = float(0).toVar()
