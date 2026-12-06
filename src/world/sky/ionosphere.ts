@@ -358,10 +358,8 @@ export function createIonoState(): IonoState {
   }
 }
 
-const turned = (x: number, z: number, angle: number, scale: number, out: [number, number]): void => {
-  const c = Math.cos(angle), s = Math.sin(angle)
-  out[0] = (x * c - z * s) * scale; out[1] = (x * s + z * c) * scale
-}
+const COS_FIRST = Math.cos(IONO_FIRST_TURN), SIN_FIRST = Math.sin(IONO_FIRST_TURN)
+const COS_SECOND = Math.cos(IONO_SECOND_TURN), SIN_SECOND = Math.sin(IONO_SECOND_TURN)
 
 /**
  * Bring `state` up to date for a style. `gate` is the aurora's light now (Environment's
@@ -373,18 +371,23 @@ export function updateIonoState(
   state: IonoState, style: number, gate: number, height: number, layers: number,
   radius: number, base: number, top: number, poleX: number, poleZ: number, seed: number, cameraX: number, cameraZ: number, altitude = 0,
 ): IonoState {
-  const look = ionoStyle(style), shell = ionoShell(base, top)
-  state.radius = radius; state.base = shell.base; state.top = shell.top
+  const look = ionoStyle(style)
+  const b = Math.max(1, Number.isFinite(base) ? base : 450)
+  state.radius = radius; state.base = b; state.top = Math.max(b + 10, Number.isFinite(top) ? top : 830)
   // Sheets run across the pole's bearing, as arcs do: the fold value climbs toward the pole.
-  turned(poleX, poleZ, IONO_FIRST_TURN, 1 / look.spacing, state.fold1)
-  turned(poleX, poleZ, IONO_SECOND_TURN, 1 / (look.spacing * IONO_SECOND_SPACING), state.fold2)
+  const invSpacing1 = 1 / look.spacing
+  state.fold1[0] = (poleX * COS_FIRST - poleZ * SIN_FIRST) * invSpacing1
+  state.fold1[1] = (poleX * SIN_FIRST + poleZ * COS_FIRST) * invSpacing1
+  const invSpacing2 = 1 / (look.spacing * IONO_SECOND_SPACING)
+  state.fold2[0] = (poleX * COS_SECOND - poleZ * SIN_SECOND) * invSpacing2
+  state.fold2[1] = (poleX * SIN_SECOND + poleZ * COS_SECOND) * invSpacing2
   state.width = look.width; state.width2 = look.width2; state.second = look.second
   state.rays = look.rays; state.diffuse = look.diffuse
   state.fadeInverse = 1 / (look.fade * Math.max(0.25, height))
   state.pole = look.pole; state.warp = look.warp
   state.poleHeading[0] = poleX; state.poleHeading[1] = poleZ
   state.origin[0] = cameraX + seed * 3700; state.origin[1] = cameraZ - seed * 2300
-  state.gain = Math.max(0, gate) * look.gain / (1 + IONO_INSIDE_DIM * ionoInside(altitude, state))
+  state.gain = gate <= 0 ? 0 : Math.max(0, gate) * look.gain / (1 + IONO_INSIDE_DIM * ionoInside(altitude, state))
   state.layers = ionoLayers(layers, altitude, state.top)
   return state
 }
@@ -580,7 +583,9 @@ export function ionoTone(light: IonoLight): IonoLight {
 
 /** How deep in the aurora's light the camera is, 0 outside the shell to 1 at its brightest height. */
 export function ionoInside(altitude: number, s: IonoState): number {
+  const x = (altitude - s.base) / (s.top - s.base)
+  if (!(x > 0) || !(x < 1)) return 0
   const fade = 1 / s.fadeInverse
   const peak = ionoProfile(IONO_HEM, fade)
-  return peak > 0 ? Math.min(1, ionoProfile((altitude - s.base) / (s.top - s.base), fade) / peak) : 0
+  return peak > 0 ? Math.min(1, ionoProfile(x, fade) / peak) : 0
 }
