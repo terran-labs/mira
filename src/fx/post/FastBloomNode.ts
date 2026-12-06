@@ -12,6 +12,7 @@
  * -25% total render passes on High) while eliminating firefly shimmer on lava and lights.
  */
 import {
+  ClampToEdgeWrapping,
   HalfFloatType,
   LinearFilter,
   Node,
@@ -78,7 +79,12 @@ export class FastBloomNode extends Node {
   private readonly _downInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upWeight = uniform(0.675)
+  private readonly _finalWeights = uniform(new Vector2(0.325, 0.675))
   private readonly _threshHi = uniform(0.81)
+  private _lastRad = Number.NaN
+  private _lastStr = Number.NaN
+  private _lastThresh = Number.NaN
+  private _lastSmooth = Number.NaN
   private readonly _textureOutput: N
 
   constructor(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8) {
@@ -93,6 +99,8 @@ export class FastBloomNode extends Node {
       type: HalfFloatType,
       minFilter: LinearFilter,
       magFilter: LinearFilter,
+      wrapS: ClampToEdgeWrapping,
+      wrapT: ClampToEdgeWrapping,
       generateMipmaps: false,
     }
     for (let i = 0; i < MIPS; i++) {
@@ -166,8 +174,21 @@ export class FastBloomNode extends Node {
     }
     this._wasActive = true
     const rad = Number(this.radius?.value ?? 0.5)
-    this._upWeight.value = Math.min(0.85, Math.max(0.35, rad * 0.45 + 0.45))
-    this._threshHi.value = Number(this.threshold?.value ?? 0.8) + Number(this.smoothWidth.value ?? 0.01)
+    const str = Number(this.strength?.value ?? 1)
+    if (rad !== this._lastRad || str !== this._lastStr) {
+      this._lastRad = rad
+      this._lastStr = str
+      const w = Math.min(0.85, Math.max(0.35, rad * 0.45 + 0.45))
+      this._upWeight.value = w
+      this._finalWeights.value.set((1 - w) * str, w * str)
+    }
+    const thresh = Number(this.threshold?.value ?? 0.8)
+    const smooth = Number(this.smoothWidth.value ?? 0.01)
+    if (thresh !== this._lastThresh || smooth !== this._lastSmooth) {
+      this._lastThresh = thresh
+      this._lastSmooth = smooth
+      this._threshHi.value = thresh + smooth
+    }
 
     // 1. Bright-pass extraction at base bloom resolution.
     renderer.setRenderTarget(this._downTargets[0])
@@ -200,8 +221,9 @@ export class FastBloomNode extends Node {
     const sharedContext = builder?.getSharedContext ? context(builder.getSharedContext()) : null
 
     // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
+    // Clamp negative HDR noise once here so all 6 downstream convex Dual-Kawase passes stay non-negative without per-pass max().
     const brightFn = Fn(() => {
-      const c = this.inputNode.rgb.toVar()
+      const c = max(this.inputNode.rgb, vec3(0)).toVar()
       const v = luminance(c)
       const alpha = smoothstep(this.threshold, this._threshHi, v)
       return vec4(c.mul(alpha), 1)
@@ -217,19 +239,19 @@ export class FastBloomNode extends Node {
     const mats: NodeMaterial[] = []
 
     // Passes 2..4: 5-tap Dual-Kawase downsample (center 0.5 + 4 diagonal half-texels 0.125).
+    // Hoist the linear UV offsets to vertex varyings so fragments skip 4 scalar add/sub ops per pixel.
     for (let i = 0; i < downCount; i++) {
       const src = texture(this._downTargets[i].texture)
       const inv = this._downInvSizes[i] as N
+      const vUv = uv().toVarying(`vBloomDC${i}`)
+      const vBounds = vec4(uv().sub(inv), uv().add(inv)).toVarying(`vBloomDB${i}`)
       const downFn = Fn(() => {
-        const p = uv().toVar()
-        const px0 = p.x.sub(inv.x).toVar(), px1 = p.x.add(inv.x).toVar()
-        const py0 = p.y.sub(inv.y).toVar(), py1 = p.y.add(inv.y).toVar()
-        const c = src.sample(p).level(float(0)).rgb.mul(0.5)
-        const d0 = src.sample(vec2(px0, py0)).level(float(0)).rgb
-        const d1 = src.sample(vec2(px1, py0)).level(float(0)).rgb
-        const d2 = src.sample(vec2(px0, py1)).level(float(0)).rgb
-        const d3 = src.sample(vec2(px1, py1)).level(float(0)).rgb
-        return vec4(max(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), vec3(0)), 1)
+        const c = src.sample(vUv).level(float(0)).rgb.mul(0.5)
+        const d0 = src.sample(vBounds.xy).level(float(0)).rgb
+        const d1 = src.sample(vec2(vBounds.z, vBounds.y)).level(float(0)).rgb
+        const d2 = src.sample(vec2(vBounds.x, vBounds.w)).level(float(0)).rgb
+        const d3 = src.sample(vBounds.zw).level(float(0)).rgb
+        return vec4(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), 1)
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
@@ -243,36 +265,33 @@ export class FastBloomNode extends Node {
     // On the final mip (i === 0), baseTex is the raw bright-pass (d0), so we sample it with
     // a 4-tap half-texel tent to soften single-pixel specular highlights cleanly.
     const upWeight = this._upWeight as N
+    const finalWeights = this._finalWeights as N
     const baseHalfInv = this._baseHalfInvSize as N
     for (let i = 0; i < downCount; i++) {
       const baseTex = texture(this._downTargets[i].texture)
       const lowerTex = texture(i === downCount - 1 ? this._downTargets[MIPS - 1].texture : this._upTargets[i + 1].texture)
       const o = this._upInvSizes[i] as N
       const isFinal = i === 0
+      const vLower = vec4(uv().sub(o), uv().add(o)).toVarying(`vBloomUL${i}`)
+      const vBase = isFinal
+        ? vec4(uv().sub(baseHalfInv), uv().add(baseHalfInv)).toVarying('vBloomUB0')
+        : uv().toVarying(`vBloomUB${i}`)
       const upFn = Fn(() => {
-        const p = uv().toVar()
-        const px0 = p.x.sub(o.x).toVar(), px1 = p.x.add(o.x).toVar()
-        const py0 = p.y.sub(o.y).toVar(), py1 = p.y.add(o.y).toVar()
-        const s0 = lowerTex.sample(vec2(px0, py0)).level(float(0)).rgb
-        const s1 = lowerTex.sample(vec2(px1, py0)).level(float(0)).rgb
-        const s2 = lowerTex.sample(vec2(px0, py1)).level(float(0)).rgb
-        const s3 = lowerTex.sample(vec2(px1, py1)).level(float(0)).rgb
+        const s0 = lowerTex.sample(vLower.xy).level(float(0)).rgb
+        const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
+        const s2 = lowerTex.sample(vec2(vLower.x, vLower.w)).level(float(0)).rgb
+        const s3 = lowerTex.sample(vLower.zw).level(float(0)).rgb
         const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
-        let baseSample: N
         if (isFinal) {
-          const bx0 = p.x.sub(baseHalfInv.x).toVar(), bx1 = p.x.add(baseHalfInv.x).toVar()
-          const by0 = p.y.sub(baseHalfInv.y).toVar(), by1 = p.y.add(baseHalfInv.y).toVar()
-          const b0 = baseTex.sample(vec2(bx0, by0)).level(float(0)).rgb
-          const b1 = baseTex.sample(vec2(bx1, by0)).level(float(0)).rgb
-          const b2 = baseTex.sample(vec2(bx0, by1)).level(float(0)).rgb
-          const b3 = baseTex.sample(vec2(bx1, by1)).level(float(0)).rgb
-          baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
-        } else {
-          baseSample = baseTex.sample(p).level(float(0)).rgb
+          const b0 = baseTex.sample(vBase.xy).level(float(0)).rgb
+          const b1 = baseTex.sample(vec2(vBase.z, vBase.y)).level(float(0)).rgb
+          const b2 = baseTex.sample(vec2(vBase.x, vBase.w)).level(float(0)).rgb
+          const b3 = baseTex.sample(vBase.zw).level(float(0)).rgb
+          const baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
+          return vec4(baseSample.mul(finalWeights.x).add(upsampled.mul(finalWeights.y)), 1)
         }
-        const combined = mix(baseSample, upsampled, upWeight)
-        const outRgb = isFinal ? combined.mul(this.strength) : combined
-        return vec4(max(outRgb, vec3(0)), 1)
+        const baseSample = baseTex.sample(vBase).level(float(0)).rgb
+        return vec4(mix(baseSample, upsampled, upWeight), 1)
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
