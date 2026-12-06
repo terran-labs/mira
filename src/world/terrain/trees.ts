@@ -1,3 +1,5 @@
+import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
 /**
  * Draws the flora the generator planted (`data.trees`) as instanced low polygon plants.
  *
@@ -238,6 +240,7 @@ export class Trees implements System {
   private readonly glow = new THREE.MeshStandardNodeMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0, emissive: new THREE.Color(0x19d6c6), emissiveIntensity: 1.6,
   })
+  private springs?: SpringFlora
   private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
@@ -294,6 +297,7 @@ export class Trees implements System {
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
+    if (scenerySpringPhysics.value) this.springs = new SpringFlora(this.world, data.size)
     const trees = data.trees
     this.count = trees.length / TREE_STRIDE
     if (!this.count) return
@@ -310,7 +314,7 @@ export class Trees implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
       const pIdx = pz * PATCHES + px
       buckets[pIdx * SPECIES_COUNT + sp].push(i)
-      if (stems[sp]) stemLists[pIdx].push(i)
+      if (stems[sp] && !(this.springs && sp === SPECIES.cactus && trees[i * TREE_STRIDE + 3] < 1)) stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     const m = new THREE.Matrix4()
@@ -334,6 +338,14 @@ export class Trees implements System {
         const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(k, m)
+        if (this.springs && (species === SPECIES.bush || (species === SPECIES.cactus && s < 1))) {
+          const isBush = species === SPECIES.bush
+          const height = (isBush ? 1.5 : 5.4) * s
+          const radius = (isBush ? 1.1 : 0.42) * girth
+          this.springs.register({ x, y: p.y, z, yaw: ((h & 255) / 255) * Math.PI * 2, radius: height + radius,
+            visible: () => true, draw: instanceTilt(mesh, k, m),
+            shapes: () => shrubShapes(height, radius) })
+        }
         const v = 0.78 + 0.4 * (((h >>> 16) & 255) / 255)
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) / 255)), v * 0.92))
         box.expandByPoint(p.set(x, y, z))
@@ -365,7 +377,10 @@ export class Trees implements System {
     markStaticCurveTree(this.group)
   }
 
+  interact(body: RAPIER.RigidBody, dt: number): void { this.springs?.step(body, dt) }
+
   syncColliders(px: number, pz: number): void {
+    if (!!this.springs !== !!scenerySpringPhysics.value) this.rebuild()
     const dpx = px - this.lastX, dpz = pz - this.lastZ
     if (dpx * dpx + dpz * dpz < 144) return
     this.lastX = px
@@ -505,6 +520,8 @@ export class Trees implements System {
   }
 
   private clear(): void {
+    this.springs?.dispose()
+    this.springs = undefined
     for (const p of this.patches) {
       this.group.remove(p)
       p.dispose()
