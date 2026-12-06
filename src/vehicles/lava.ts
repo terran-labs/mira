@@ -275,10 +275,12 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(type==='water'&&immersion>0){state.heat=0;state.heatHeight=-100}
  let cachedRot: { x: number; y: number; z: number; w: number } | undefined
  if(lava&&immersion>0){
-  cachedRot=body.rotation();liquidQ.set(cachedRot.x,cachedRot.y,cachedRot.z,cachedRot.w)
+  cachedRot=body.rotation()
+  const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
   const wasCold=state.heat===0
   state.heat=1
-  wetNormal.set(0,1,0).applyQuaternion(inverseQ.copy(liquidQ).invert())
+  // Inverse rotation of world up (0, 1, 0) is row 1 of the rotation matrix.
+  wetNormal.set(2*(rx*ry+rw*rz),1-2*(rx*rx+rz*rz),2*(ry*rz-rw*rx))
   // Keep the deepest wetted band while hot. A new cold entry starts a fresh band.
   if(state.heatHeight===-100||surface-p.y>state.heatHeight||wasCold){state.heatNormal.copy(wetNormal);state.heatHeight=surface-p.y}
  }
@@ -291,7 +293,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   state.stuck=lava&&state.lavaDepth>=.3&&(v0.x*v0.x+v0.z*v0.z<2.25)
   const isKin = knownKinematic ?? body.isKinematic()
   if(isKin)return
-  if(!cachedRot){cachedRot=body.rotation();liquidQ.set(cachedRot.x,cachedRot.y,cachedRot.z,cachedRot.w)}
+  if(!cachedRot){cachedRot=body.rotation()}
   // Forces only. Tyres on the bed bite less as the liquid carries the weight; with the wings
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   const grip=wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2)
@@ -322,8 +324,9 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
-    forward.set(0,0,-1).applyQuaternion(liquidQ)
-    const fl=Math.sqrt(forward.x*forward.x+forward.z*forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
+    const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
+    const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
+    const fl=Math.sqrt(fx*fx+fz*fz),fhx=fl>1e-4?fx/fl:0,fhz=fl>1e-4?fz/fl:-1
     const fv=v0.x*fhx+v0.z*fhz
     const hold=flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top)
     if(hold>0){const pull=mass*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
@@ -362,7 +365,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   return
  }
  if(!immersion||type==='water')return
- const v=body.linvel(),w=body.angvel(),r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
+ const v=body.linvel(),w=body.angvel(),r=body.rotation()
+ const rx=r.x,ry=r.y,rz=r.z,rw=r.w
  const fraction=Math.min(1,immersion*2)
  state.stuck=state.lavaDepth>=lavaSinkDepth.value*.65&&(v.x*v.x+v.z*v.z<2.25)
  if(body.isKinematic())return
@@ -381,18 +385,21 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const target=Math.max(surface-(lava?lavaSinkDepth.value:0),Math.min(surface+.3,terrain.heightAt(p.x,p.z)+.7))
  // The vehicle's own lift climbs at its terminal speed through the lava's drag.
  const verticalTarget=THREE.MathUtils.clamp((target-p.y)*2,-1.5,2)+ownLift/mass/Math.max(1,drag)
- forward.set(0,0,-1).applyQuaternion(liquidQ);forward.y=0
- if(forward.lengthSq()<.01)forward.set(0,0,-1);else forward.normalize()
+ const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
+ const fLenSq=fx*fx+fz*fz
+ let fwdX=0,fwdZ=-1
+ if(fLenSq>=.01){const invF=1/Math.sqrt(fLenSq);fwdX=fx*invF;fwdZ=fz*invF}
  const throttle=THREE.MathUtils.clamp(kind==='jet'?input.z:input.y,-1,1)
  const acceleration=(lava?lavaCrawlPower.value:4)*throttle
- scratchVec.x=v.x*decay+forward.x*acceleration*dt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+forward.z*acceleration*dt
+ scratchVec.x=v.x*decay+fwdX*acceleration*dt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+fwdZ*acceleration*dt
  body.setLinvel(scratchVec,true)
  scratchVec.x=0;scratchVec.y=-world.gravity.y*mass;scratchVec.z=0
  body.addForce(scratchVec,true)
  // A damped leveller and slow yaw permit deliberate crawling out even after a tumble.
- upAxis.set(0,1,0).applyQuaternion(liquidQ);angular.copy(upAxis).cross(globalUp)
+ // upAxis = q * (0,1,0); angular = upAxis x (0,1,0) = (-upAxis.z, 0, upAxis.x).
+ const upX=2*(rx*ry-rw*rz),upZ=2*(ry*rz+rw*rx)
  const turn=-input.x*(lava?.35:.7)*Math.max(.25,Math.abs(throttle))
  const angularBlend=1-Math.exp(-Math.max(2,drag)*dt)
- scratchVec.x=THREE.MathUtils.lerp(w.x,angular.x,angularBlend);scratchVec.y=THREE.MathUtils.lerp(w.y,turn,angularBlend);scratchVec.z=THREE.MathUtils.lerp(w.z,angular.z,angularBlend)
+ scratchVec.x=THREE.MathUtils.lerp(w.x,-upZ,angularBlend);scratchVec.y=THREE.MathUtils.lerp(w.y,turn,angularBlend);scratchVec.z=THREE.MathUtils.lerp(w.z,upX,angularBlend)
  body.setAngvel(scratchVec,true)
 }

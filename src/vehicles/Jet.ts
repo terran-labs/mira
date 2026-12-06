@@ -138,8 +138,11 @@ const RIGHTING_SCRATCH = new THREE.Vector3()
  * (|cross| * deg) without changing large-angle manoeuvring above that threshold.
  */
 export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
-  const deg = Math.max(HOVER_RIGHTING_MIN_DEG, up.angleTo(WORLD_UP) * 180 / Math.PI)
-  return out.crossVectors(up, WORLD_UP).multiplyScalar(deg * HOVER_RIGHTING_PER_MASS * mass)
+  const lenSq = up.x * up.x + up.y * up.y + up.z * up.z
+  const rad = lenSq > 0 ? Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1)) : Math.PI * 0.5
+  const scale = Math.max(HOVER_RIGHTING_MIN_DEG, rad * (180 / Math.PI)) * HOVER_RIGHTING_PER_MASS * mass
+  // up x (0, 1, 0) = (-up.z, 0, up.x)
+  return out.set(-up.z * scale, 0, up.x * scale)
 }
 
 export function nextJetCatch(remaining: number, wasFlying: boolean, carrying: boolean, dt: number): number {
@@ -281,7 +284,7 @@ export class Jet extends Vehicle {
     if (t.hover || t.zorbed) { t.speed = 0; t.submerged = false }
     else {
       const p = this.body.translation(), v = this.body.linvel()
-      t.speed = Math.hypot(v.x, v.y, v.z)
+      t.speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
       t.submerged = !!this.terrain.liquidKindAt?.(p.x, p.z) && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y
     }
     t.stowed = tailFoldWanted(t)
@@ -613,12 +616,28 @@ export class Jet extends Vehicle {
    * it wants, as it already does for the hover mode's self-righting.
    */
   stabilityTorque(out=this.torqueOut):THREE.Vector3 {
-    const q=this.qBuf.copy(this.body.rotation()),inv=this.invQ.copy(q).invert()
-    const local=this.vBuf5.copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
+    const r=this.body.rotation(),q=this.qBuf.set(r.x,r.y,r.z,r.w)
+    const rx=r.x,ry=r.y,rz=r.z,rw=r.w
+    const xx=rx*rx,yy=ry*ry,zz=rz*rz,xy=rx*ry,xz=rx*rz,yz=ry*rz,wx=rw*rx,wy=rw*ry,wz=rw*rz
+    const r00=1-2*(yy+zz),r01=2*(xy-wz),r02=2*(xz+wy)
+    const r10=2*(xy+wz),r11=1-2*(xx+zz),r12=2*(yz-wx)
+    const r20=2*(xz-wy),r21=2*(yz+wx),r22=1-2*(xx+yy)
+    const lv=this.body.linvel()
+    const local=this.vBuf5.set(
+      r00*lv.x+r10*lv.y+r20*lv.z,
+      r01*lv.x+r11*lv.y+r21*lv.z,
+      r02*lv.x+r12*lv.y+r22*lv.z,
+    )
+    const speed=local.length()
     const air=Math.max(0,atmosphereValue())
     const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
-    const w=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
+    const av=this.body.angvel()
+    const w=this.vBuf6.set(
+      r00*av.x+r10*av.y+r20*av.z,
+      r01*av.x+r11*av.y+r21*av.z,
+      r02*av.x+r12*av.y+r22*av.z,
+    )
     return this.computeStabilityTorque(local,speed,effStall,airAuthority,w,q,this.cachedMass,out)
   }
 
@@ -661,7 +680,7 @@ export class Jet extends Vehicle {
     // zorb ball the stick drives the ball and the parts rest.
     const i=this.input,still=this.zorbed||this.object.userData.materializing===true
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
-    this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
+    if(!this.controls.equals(this.controlTarget))this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
     const hoverOpen=this.hoverMode&&!this.zorbed
     const posNow=hoverOpen?this.body.translation():null
     const groundY=posNow?this.terrain.heightAt(posNow.x,posNow.z):0

@@ -1520,8 +1520,10 @@ export class MiraBuggy extends Vehicle {
     const d = this.driveIn
     if (i === 0) {
       // Body speed along the nose (Unity sign, forward positive), once per frame.
+      // -(q^-1 * v).z = -dot(v, q * (0,0,1))
       const v = this.body.linvel(), r = this.body.rotation()
-      d.forwardSpeed = -this.vDrive.set(v.x, v.y, v.z).applyQuaternion(this.qDrive.set(-r.x, -r.y, -r.z, r.w)).z
+      const rx = r.x, ry = r.y, rz = r.z, rw = r.w
+      d.forwardSpeed = -(v.x * 2 * (rx * rz + rw * ry) + v.y * 2 * (ry * rz - rw * rx) + v.z * (1 - 2 * (rx * rx + ry * ry)))
       d.throttle = this.inputSmoothed.y
       d.motorSpeed = this.motorSpeed
       d.topSpeed = buggySpeed.value * 10
@@ -1558,6 +1560,16 @@ export class MiraBuggy extends Vehicle {
     const skin = this.skin
     const setDrive = skin?.setDrive
     const fallbackVisible = this.fallback.visible
+    const sparkLoadThreshold = setDrive ? motorSparkLoad.value : 0
+    const buggyTopSpeed = setDrive ? buggySpeed.value : 0
+    if (setDrive) {
+      const l = this.loadIn
+      l.throttle = this.input.y
+      l.topSpeed = buggyTopSpeed
+      l.brakes = this.brakes
+      l.wingsOpen = this.areWingsOpen
+      l.afloat = this.inLiquid
+    }
     for (let i = 0; i < 4; i++) {
       const d = this.hitDistance[i]
       this.wheelPos.set(
@@ -1572,9 +1584,9 @@ export class MiraBuggy extends Vehicle {
         // Sparks only at the motor's hardest work, from the same body speed and throttle, the
         // threshold a share of the effort at buggy.speed (motorLoad), eased so they build and die.
         const l = this.loadIn, di = this.driveIn
-        l.throttle = this.input.y; l.forwardSpeed = di.forwardSpeed; l.topSpeed = buggySpeed.value
-        l.brakes = di.brakes; l.wingsOpen = di.wingsOpen; l.grounded = di.grounded; l.afloat = this.inLiquid
-        this.motorSparks[i] = smoothSparks(this.motorSparks[i], sparkLevel(motorLoad(l), motorSparkLoad.value), dt)
+        if (i === 0) l.forwardSpeed = di.forwardSpeed
+        l.grounded = di.grounded
+        this.motorSparks[i] = smoothSparks(this.motorSparks[i], sparkLevel(motorLoad(l), sparkLoadThreshold), dt)
         skin.setDrive!(i, this.motorEffort[i], drive.regen, this.motorSparks[i])
       }
       if (fallbackVisible) {

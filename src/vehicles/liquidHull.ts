@@ -188,10 +188,13 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   if (known?.kinematic ?? body.isKinematic()) return 0
   if (s.liquid !== liquid) { s.wet.fill(0); s.liquid = liquid }
   const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
-  q.set(r.x, r.y, r.z, r.w)
-  fwd.set(0, 0, -1).applyQuaternion(q)
-  up.set(0, 1, 0).applyQuaternion(q)
-  side.set(1, 0, 0).applyQuaternion(q)
+  const rx = r.x, ry = r.y, rz = r.z, rw = r.w
+  const xx = rx * rx, yy = ry * ry, zz = rz * rz
+  const xy = rx * ry, xz = rx * rz, yz = ry * rz
+  const wx = rw * rx, wy = rw * ry, wz = rw * rz
+  side.set(1 - 2 * (yy + zz), 2 * (xy + wz), 2 * (xz - wy))
+  up.set(2 * (xy - wz), 1 - 2 * (xx + zz), 2 * (yz + wx))
+  fwd.set(-2 * (xz + wy), -2 * (yz - wx), -(1 - 2 * (xx + yy)))
   const c = body.localCom(); com.set(c.x, 0, c.z)
   const m = known?.mass ?? body.mass(), g = -world.gravity.y, share = m * 0.25
   const lin = known?.lin ?? body.linvel()
@@ -230,7 +233,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const moving = THREE.MathUtils.smoothstep(Math.sqrt(lin.x * lin.x + lin.z * lin.z), 0.4 * ls, ls)
     const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
-    s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
+    const wantLift = Math.max(Math.sqrt(effort), moving) * atSurface
+    if (s.lift !== wantLift) s.lift += (wantLift - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
   }
@@ -437,10 +441,13 @@ const wingPoint = new THREE.Vector3(), normal = new THREE.Vector3(), cp = new TH
 export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: WingProfile, s: HullState, input: { x: number; y: number }, dt: number, known?: HullKnown): number {
   if (known?.kinematic ?? body.isKinematic()) return 0
   const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
-  q.set(r.x, r.y, r.z, r.w)
-  normal.set(0, 1, 0).applyQuaternion(q)
-  fwd.set(0, 0, -1).applyQuaternion(q)
-  side.set(1, 0, 0).applyQuaternion(q)
+  const rx = r.x, ry = r.y, rz = r.z, rw = r.w
+  const xx = rx * rx, yy = ry * ry, zz = rz * rz
+  const xy = rx * ry, xz = rx * rz, yz = ry * rz
+  const wx = rw * rx, wy = rw * ry, wz = rw * rz
+  side.set(1 - 2 * (yy + zz), 2 * (xy + wz), 2 * (xz - wy))
+  normal.set(2 * (xy - wz), 1 - 2 * (xx + zz), 2 * (yz + wx))
+  fwd.set(-2 * (xz + wy), -2 * (yz - wx), -(1 - 2 * (xx + yy)))
   const m = known?.mass ?? body.mass(), g = -world.gravity.y, halfM = m * 0.5, invDt = 1 / dt
   const wingBaseX = pos.x + normal.x * WING.up - fwd.x * WING.back
   const wingBaseY = pos.y + normal.y * WING.up - fwd.y * WING.back
@@ -498,8 +505,12 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
   }
   if (wet > 0) {
     // The flaps also bite when barely moving: a little direct authority, so a slow rise can be steered.
-    torque.set(-input.y, 0, -input.x).applyQuaternion(q).multiplyScalar(m * WING.control * wet * p.authority)
-    torqueScratch.x = torque.x; torqueScratch.y = torque.y; torqueScratch.z = torque.z
+    const scale = m * WING.control * wet * p.authority
+    const lx = -input.y, lz = -input.x
+    // Rotate (lx, 0, lz) by q using basis columns (side, normal, -fwd).
+    torqueScratch.x = (side.x * lx - fwd.x * lz) * scale
+    torqueScratch.y = (side.y * lx - fwd.y * lz) * scale
+    torqueScratch.z = (side.z * lx - fwd.z * lz) * scale
     body.addTorque(torqueScratch, true)
   }
   return wet
