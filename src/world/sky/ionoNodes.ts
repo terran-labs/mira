@@ -95,13 +95,14 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const scale = TAU / IONO_WARP_WAVELENGTH[index]
       const p0x = place.x.mul(scale), p0y = place.y.mul(scale)
       const pRx = hDir.x.mul(scale), pRy = hDir.y.mul(scale)
+      const phR = pRx.mul(def.k[0]).add(pRy.mul(def.k[1])).toVar() as N
+      const inR = pRx.mul(def.bendK[0]).add(pRy.mul(def.bendK[1])).toVar() as N
       return {
         in0: p0x.mul(def.bendK[0]).add(p0y.mul(def.bendK[1])).add(clock.mul(def.bendDrift)).toVar() as N,
-        inR: pRx.mul(def.bendK[0]).add(pRy.mul(def.bendK[1])).toVar() as N,
+        inR,
         ph0: p0x.mul(def.k[0]).add(p0y.mul(def.k[1])).add(clock.mul(def.drift)).toVar() as N,
-        phR: pRx.mul(def.k[0]).add(pRy.mul(def.k[1])).toVar() as N,
-        kDir: pRx.mul(def.k[0]).add(pRy.mul(def.k[1])).toVar() as N,
-        bDir: pRx.mul(def.bendK[0]).add(pRy.mul(def.bendK[1])).mul(def.bend).toVar() as N,
+        phR,
+        bDir: inR.mul(def.bend).toVar() as N,
         bend: def.bend,
       }
     })
@@ -111,7 +112,11 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const wr = waveRays[index]
       const inner = wr.in0.add(wr.inR.mul(rho)).toVar() as N
       const phase = wr.ph0.add(wr.phR.mul(rho)).add(sin(inner).mul(wr.bend)).toVar() as N
-      const slopeVal: N = cos(phase).mul(cos(inner).mul(wr.bDir).add(wr.kDir))
+      const slopeVal = float(0.0).toVar() as N
+      // Directional slope is multiplied by warp; skip 2 cos() evaluations when warp is off.
+      If(warp.greaterThan(1e-4), () => {
+        slopeVal.assign(cos(phase).mul(cos(inner).mul(wr.bDir).add(wr.phR)))
+      })
       return vec2(sin(phase), slopeVal).toVar() as N
     }
     /** ionosphere.ionoLevel. */
@@ -311,14 +316,21 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         const slope = foldRate
           .add(vec2(waveA.y.mul(IONO_WARP[0]).add(waveC.y.mul(IONO_WARP[1])), waveB.y.mul(IONO_WARP[0]).sub(waveC.y.mul(IONO_WARP[1]))).mul(warp))
           .mul(pace).toVar() as N
-        // Along each sheet: the other axis of the same ground, so the rays stand still on it.
-        const along = alongOrigin.add(alongRate.mul(rho))
-          .add(vec2(waveB.x.mul(3.0), waveA.x.mul(3.0))).toVar() as N
+        // Along each sheet: the other axis of the same ground, so the rays stand still on it (only read when rays > 0).
+        const along = vec2(0.0).toVar() as N
+        If(rays.greaterThan(0.001), () => {
+          along.assign(alongOrigin.add(alongRate.mul(rho)).add(vec2(waveB.x.mul(3.0), waveA.x.mul(3.0))))
+        })
         const profile = smoothstep(0.0, IONO_HEM, x).mul(exp(max(x, 0.0).mul(fade).negate())).mul(float(1.0).sub(smoothstep(IONO_TOP_FADE, 1.0, x)))
-        const side = smoothstep(-0.55, 0.75, toward.mul(rho).div(rho.add(IONO_POLE_REACH))).mul(0.88).add(0.12)
+        // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and smoothstep.
+        const sideFactor = float(1.0).toVar() as N
+        If(poleSide.greaterThan(0.001), () => {
+          const side = smoothstep(-0.55, 0.75, toward.mul(rho).div(rho.add(IONO_POLE_REACH))).mul(0.88).add(0.12)
+          sideFactor.assign(mix(1.0, side, poleSide))
+        })
         // The light swells and sinks along a sheet, slowly.
         const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
-        const lit = profile.mul(mix(1.0, side, poleSide)).mul(swell).toVar() as N
+        const lit = profile.mul(sideFactor).mul(swell).toVar() as N
         const upper = smoothstep(IONO_HIGH_FROM, IONO_HIGH_TO, x).toVar() as N
         const weight = vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)).toVar() as N
 
@@ -345,7 +357,8 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
             const h01 = v2.mul(3.0).sub(v3.mul(2.0)).toVar() as N
             const fTo = fPrev.mul(float(1.0).sub(h01)).add(mPrevDt.mul(v3.sub(v2.mul(2.0)).add(v))).add(f.mul(h01)).add(slopeDt.mul(v3.sub(v2))).toVar() as N
             const sTo = fDiffSlope.mul(v2.sub(v)).add(slope0.mul(v2.mul(3.0).sub(v.mul(4.0)).add(1.0))).add(slope1.mul(v2.mul(3.0).sub(v.mul(2.0)))).toVar() as N
-            const aTo = mix(aPrev, along, v).toVar() as N
+            const aTo = vec2(0.0).toVar() as N
+            If(rays.greaterThan(0.001), () => { aTo.assign(mix(aPrev, along, v)) })
             const wTo = wPrev.add(wDiff.mul(q.mul(v).add(float(1.0).sub(q).mul(v2)))).toVar() as N
             const tTo = tPrev.add(dt.mul(v)).toVar() as N
             light.addAssign(stretch(fFrom, fTo, sFrom, sTo, aFrom, aTo, wFrom, wTo, tFrom, tTo))

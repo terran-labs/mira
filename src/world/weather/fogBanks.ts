@@ -39,10 +39,14 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const atCamera = uniform(new THREE.Vector3(0, 0, 0)) as N
   const glow = uniform(1) as N
   let map: FogMap | null = null
+  let lastCamX = NaN
+  let lastCamZ = NaN
+  let lastHadSample = false
   const sample = { coast: 0, valley: 0, top: 0 }
   const hourWeights = { coast: 0, valley: 0 }
 
   const build = () => {
+    lastCamX = NaN; lastCamZ = NaN; lastHadSample = false
     const ground = {
       size: terrain.size,
       heightAt: (x: number, z: number) => terrain.heightAt(x, z),
@@ -77,10 +81,16 @@ export function createFogBanks(terrain: Terrain): FogBanks {
       invHeight.value = 1 / Math.max(hVal, 1e-4)
       detail.value = map ? fogBankDetail.value : 0
       if (map && wCoast + wValley > 0.0001) {
-        sampleFogMap(map, camera.x, camera.z, sample)
-        // The map at the camera's ground position; the shader weights and profiles it.
-        ;(atCamera.value as THREE.Vector3).set(sample.coast, sample.valley, sample.top)
-      } else (atCamera.value as THREE.Vector3).set(0, 0, 0)
+        if (!lastHadSample || camera.x !== lastCamX || camera.z !== lastCamZ) {
+          lastCamX = camera.x; lastCamZ = camera.z; lastHadSample = true
+          sampleFogMap(map, camera.x, camera.z, sample)
+          // The map at the camera's ground position; the shader weights and profiles it.
+          ;(atCamera.value as THREE.Vector3).set(sample.coast, sample.valley, sample.top)
+        }
+      } else if (lastHadSample) {
+        lastHadSample = false
+        ;(atCamera.value as THREE.Vector3).set(0, 0, 0)
+      }
     },
     dispose() { unsubscribe(); tex.dispose(); if (active === banks) active = null },
   }

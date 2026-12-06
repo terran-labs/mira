@@ -11,18 +11,20 @@ export function recover(lean: Lean, dt: number, stiffness: number, damping: numb
   lean.vz = (lean.vz - stiffness * lean.z * dt) * decay
   lean.x += lean.vx * dt
   lean.z += lean.vz * dt
-  const length = Math.hypot(lean.x, lean.z)
-  if (length > limit) { lean.x *= limit / length; lean.z *= limit / length }
-  if (length + Math.hypot(lean.vx, lean.vz) > 0.0002) return true
+  const lenSq = lean.x * lean.x + lean.z * lean.z
+  const length = Math.sqrt(lenSq)
+  if (length > limit) { const inv = limit / length; lean.x *= inv; lean.z *= inv; return true }
+  if (length > 0.0002 || length + Math.sqrt(lean.vx * lean.vx + lean.vz * lean.vz) > 0.0002) return true
   lean.x = lean.z = lean.vx = lean.vz = 0
   return false
 }
 
 export function contact(part: SceneryPart, scale: number, dx: number, dz: number, reach: number,
   vx: number, vz: number, dt: number) {
-  const distance = Math.hypot(dx, dz)
-  if (!(distance < reach && scale > 0 && dt > 0) || !Number.isFinite(vx + vz + scale + reach + dt)) return
-  const speed = Math.hypot(vx, vz)
+  const distSq = dx * dx + dz * dz
+  if (!(reach > 0 && distSq < reach * reach && scale > 0 && dt > 0) || !Number.isFinite(vx + vz + scale + reach + dt)) return
+  const distance = Math.sqrt(distSq)
+  const speed = Math.sqrt(vx * vx + vz * vz)
   const nx = distance > 0.0001 ? dx / distance : speed ? -vx / speed : 1
   const nz = distance > 0.0001 ? dz / distance : speed ? -vz / speed : 0
   const depth = reach - distance

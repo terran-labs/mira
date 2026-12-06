@@ -110,6 +110,7 @@ export class Caverns implements System {
       if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
     this.entries.length = 0
+    this.placedInvR = NaN
   }
 
   rebuild(): void {
@@ -158,6 +159,14 @@ export class Caverns implements System {
 
   private lastSyncX = NaN
   private lastSyncZ = NaN
+  private placedCamX = NaN
+  private placedCamZ = NaN
+  private placedHsX = NaN
+  private placedHsZ = NaN
+  private placedInvR = NaN
+  private placedEyeMargin = NaN
+  private placedSeaAngle = NaN
+  private placedDrawDist = NaN
   /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     if (!this.entries.length) return
@@ -182,6 +191,16 @@ export class Caverns implements System {
     const size = this.sampler.data.size
     const hs = horizonState()
     const hsInvR = hs.invR
+    if (
+      cam.x === this.placedCamX && cam.z === this.placedCamZ &&
+      hs.x === this.placedHsX && hs.z === this.placedHsZ &&
+      hsInvR === this.placedInvR && hs.eyeAngleMargin === this.placedEyeMargin &&
+      hs.seaHorizonAngle === this.placedSeaAngle && this.drawDistance === this.placedDrawDist
+    ) return
+    this.placedCamX = cam.x; this.placedCamZ = cam.z
+    this.placedHsX = hs.x; this.placedHsZ = hs.z
+    this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
+    this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
     for (let ei = 0; ei < this.entries.length; ei++) {
       const entry = this.entries[ei]
       const c = entry.placement

@@ -63,6 +63,20 @@ let geyserCacheClock = Number.NaN
 let geyserCacheInterval = Number.NaN
 let geyserCacheStrength = Number.NaN
 let geyserCacheResult: MagmaGeyserState | null = null
+let bucketCacheData: TerrainData | null = null
+let bucketCacheIdx = Number.NaN
+let bucketCacheInterval = Number.NaN
+let bucketCacheStrength = Number.NaN
+let bucketDuration = 0
+let bucketEruptStart = 0
+let bucketX = 0
+let bucketY = 0
+let bucketZ = 0
+let bucketRadius = 0
+let bucketHeight = 0
+let bucketLakeRadius = 0
+let bucketLakeSurface = 0
+let bucketLakeFloor = 0
 const geyserCacheObj: MagmaGeyserState = {
   x: 0, y: 0, z: 0, radius: 0, height: 0, lakeRadius: 0, lakeSurface: 0, lakeFloor: 0,
   intensity: 0, telegraph: 0, elapsed: 0, duration: 0,
@@ -98,13 +112,41 @@ export function sampleMagmaGeyser(
   }
   const bucket = Math.floor(clockSec / intervalSec)
   const localT = clockSec - bucket * intervalSec
-  const h0 = hash2(data.seed, bucket, 701)
-  const h1 = hash2(data.seed, bucket, 703)
-  const h2 = hash2(data.seed, bucket, 707)
+  if (
+    data !== bucketCacheData || bucket !== bucketCacheIdx
+    || intervalSec !== bucketCacheInterval || strength !== bucketCacheStrength
+  ) {
+    const h0 = hash2(data.seed, bucket, 701)
+    const h1 = hash2(data.seed, bucket, 703)
+    const h2 = hash2(data.seed, bucket, 707)
 
-  const duration = Math.min(intervalSec * 0.55, 3.2 + unit(h0) * 2.2)
-  const slack = Math.max(0.2, intervalSec - duration - TELEGRAPH_SEC)
-  const eruptStart = TELEGRAPH_SEC + unit(h0 >>> 16) * Math.min(slack, intervalSec * 0.45)
+    bucketDuration = Math.min(intervalSec * 0.55, 3.2 + unit(h0) * 2.2)
+    const slack = Math.max(0.2, intervalSec - bucketDuration - TELEGRAPH_SEC)
+    bucketEruptStart = TELEGRAPH_SEC + unit(h0 >>> 16) * Math.min(slack, intervalSec * 0.45)
+
+    // Deterministic angle without Math.sin/Math.cos via normalized 2D hash pair.
+    let dx = unit(h1) * 2 - 1
+    let dz = unit(h1 >>> 12) * 2 - 1
+    const len = Math.sqrt(dx * dx + dz * dz)
+    if (len > 1e-4) { dx /= len; dz /= len } else { dx = 1; dz = 0 }
+
+    const offset = lake.radius * (0.05 + 0.42 * unit(h2))
+    bucketX = lake.x + dx * offset
+    bucketY = lake.surface
+    bucketZ = lake.z + dz * offset
+    bucketRadius = 12 + 12 * unit(h2 >>> 10)
+    bucketHeight = (45 + 35 * unit(h2 >>> 20)) * strength
+    bucketLakeRadius = lake.radius
+    bucketLakeSurface = lake.surface
+    bucketLakeFloor = lake.floor
+    bucketCacheData = data
+    bucketCacheIdx = bucket
+    bucketCacheInterval = intervalSec
+    bucketCacheStrength = strength
+  }
+
+  const duration = bucketDuration
+  const eruptStart = bucketEruptStart
 
   // Also check next bucket's telegraph window if eruptStart wraps close to the boundary.
   let telegraph = 0
@@ -121,26 +163,16 @@ export function sampleMagmaGeyser(
     intensity = attack * decay
   }
 
-  // Deterministic angle without Math.sin/Math.cos via normalized 2D hash pair.
-  let dx = unit(h1) * 2 - 1
-  let dz = unit(h1 >>> 12) * 2 - 1
-  const len = Math.hypot(dx, dz)
-  if (len > 1e-4) { dx /= len; dz /= len } else { dx = 1; dz = 0 }
-
-  const offset = lake.radius * (0.05 + 0.42 * unit(h2))
-  const radius = 12 + 12 * unit(h2 >>> 10)
-  const height = (45 + 35 * unit(h2 >>> 20)) * strength
-
   geyserCacheData = data; geyserCacheClock = clockSec
   geyserCacheInterval = intervalSec; geyserCacheStrength = strength
-  geyserCacheObj.x = lake.x + dx * offset
-  geyserCacheObj.y = lake.surface
-  geyserCacheObj.z = lake.z + dz * offset
-  geyserCacheObj.radius = radius
-  geyserCacheObj.height = height
-  geyserCacheObj.lakeRadius = lake.radius
-  geyserCacheObj.lakeSurface = lake.surface
-  geyserCacheObj.lakeFloor = lake.floor
+  geyserCacheObj.x = bucketX
+  geyserCacheObj.y = bucketY
+  geyserCacheObj.z = bucketZ
+  geyserCacheObj.radius = bucketRadius
+  geyserCacheObj.height = bucketHeight
+  geyserCacheObj.lakeRadius = bucketLakeRadius
+  geyserCacheObj.lakeSurface = bucketLakeSurface
+  geyserCacheObj.lakeFloor = bucketLakeFloor
   geyserCacheObj.intensity = intensity
   geyserCacheObj.telegraph = telegraph
   geyserCacheObj.elapsed = elapsed
