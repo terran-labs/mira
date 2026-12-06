@@ -563,6 +563,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   let lastFDir = NaN, lastFCos = 1, lastFSin = 0
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
+  let lastWear: ReturnType<typeof p.surfaceLook> | null = null
   const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
     dim.value = exposureDim
     crustDim.value = crustExposureDim
@@ -581,7 +582,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     macroContrast.value = Number.isFinite(p.farContrast.value) ? Math.max(0, p.farContrast.value) : 1
     detail.value = Math.round(qualityLevel.value) >= 2 ? 1 : 0
     const wear = p.surfaceLook()
-    for (const k of lookKeys) look[k].value = wear[k]
+    if (wear !== lastWear) {
+      lastWear = wear
+      for (const k of lookKeys) look[k].value = wear[k]
+    }
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
     invStretch.value = 1 / Math.max(1, wear.stretch)
@@ -743,8 +747,11 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
           sideCore.assign(exp(column.mul(column).mul(-1.6)))
         })
         const sideFoot = sideCore.mul(edgeFade).mul(foot).toVar()
-        If(sideFoot.greaterThan(0.001), () => {
-          const env = sideFoot.mul(topBase.pow(1.4)).toVar()
+        // Since topBase <= 1, topBase^1.4 <= topBase; pre-check skips pow(1.4) on faint edges and lower quad (topBase == 1).
+        If(sideFoot.mul(topBase).greaterThan(0.001), () => {
+          const top = float(1).toVar()
+          If(topBase.lessThan(0.999), () => { top.assign(topBase.pow(1.4)) })
+          const env = sideFoot.mul(top).toVar()
           If(env.greaterThan(0.001), () => {
             // Strands: noise three times longer than wide, climbing, bent by the same fold.
             const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
@@ -766,8 +773,11 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
       If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(L.haze.greaterThan(0.001)), () => {
-        const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
-        out.z.assign(exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
+        const baseHaze = exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(L.haze).mul(float(1).sub(loose)).toVar()
+        If(baseHaze.greaterThan(0.001), () => {
+          const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
+          out.z.assign(baseHaze.mul(waver))
+        })
       })
     })
     return out
