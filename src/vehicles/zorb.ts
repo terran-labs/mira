@@ -531,6 +531,13 @@ export class ZorbBall {
    * the collider to match `on`. `terrain` gives the fast morph the liquid a ball floats on.
    */
   sync(on: boolean, dt: number, terrain?: ZorbLiquidTerrain): void {
+    // Fast idle exit for non-zorbed vehicles (99% of steps): skips param read, settle, and releaseDescent.
+    if (!on && !this.collider && this.settling === 0 && this.carriedDescent === 0) {
+      this.on = false
+      this.morphDir = 0
+      this.carried = false
+      return
+    }
     this.on = on
     const fast = zorbMorph.value > 0
     this.settle()
@@ -627,7 +634,10 @@ export class ZorbBall {
     // of ever smaller ones ends after a handful instead of running on for half a minute.
     this.restitution = zorbBounce.value
     const v = this.body.linvel()
-    const ease = THREE.MathUtils.smoothstep(Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z), BOUNCE_DEAD, BOUNCE_FULL)
+    const speedSq = v.x * v.x + v.y * v.y + v.z * v.z
+    const ease = speedSq <= BOUNCE_DEAD * BOUNCE_DEAD ? 0
+      : speedSq >= BOUNCE_FULL * BOUNCE_FULL ? 1
+      : THREE.MathUtils.smoothstep(Math.sqrt(speedSq), BOUNCE_DEAD, BOUNCE_FULL)
     // `raw` holds the last step's input as given, before `hold` masks brake from the controller.
     this.damp += ((this.raw.brakes ? 1 : 0) - this.damp) * Math.min(1, dt / BRAKE_EASE)
     const full = zorbRestitution(this.restitution)
@@ -654,7 +664,7 @@ export class ZorbBall {
    * clears `zorb`.
    */
   hold(input: InputState, owner: InputState | null, dt: number): void {
-    this.hopCooldown = Math.max(0, this.hopCooldown - dt)
+    if (this.hopCooldown > 0) this.hopCooldown = Math.max(0, this.hopCooldown - dt)
     if (!this.collider) { this.armed = false; this.hopPending = false; return }
     if (!this.on && this.armed && owner) {
       // Space inside the ball closes it and opens the wings (Input.pressSpecial): keep them.
@@ -774,20 +784,20 @@ export class ZorbBall {
   }
 
   /** Cap angular speed after a physics step so steep slopes and impacts cannot spin past zorb.maxSpin. */
-  capSpin(): void {
-    if (!this.on || !this.collider || this.body.isKinematic()) return
+  capSpin(kinematic?: boolean): void {
+    if (!this.on || !this.collider || (kinematic ?? this.body.isKinematic())) return
     this.clampAngvel(this.body.angvel(), false)
   }
 
   /** Apply pure-marble angular damping and spin ceiling while zorbed so all vehicles roll consistently. */
-  dampMotion(dt: number): void {
+  dampMotion(dt: number, kinematic?: boolean): void {
     if (!this.collider) return
     const grip = this.on && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
       ? zorbAnchor.value * 0.1 * this.damp : 0
     const friction = Math.max(ZORB_FRICTION, grip)
     const f32 = Math.fround(friction)
     if (this.appliedFriction !== f32) { this.appliedFriction = f32; this.collider.setFriction(friction) }
-    if (!this.on || this.body.isKinematic()) return
+    if (!this.on || (kinematic ?? this.body.isKinematic())) return
     let brakeAcceleration = 0
     if (grip > 0 && dt > 0) {
       const normal = tmpN.copy(this.contactDir).negate().normalize()
@@ -805,9 +815,11 @@ export class ZorbBall {
     }
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
+    const wSq = w.x * w.x + w.y * w.y + w.z * w.z
+    if (wSq === 0) return
     let brakeDrag = 0
     if (brakeAcceleration > 0) {
-      const rimSpeed = this.radius * Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
+      const rimSpeed = this.radius * Math.sqrt(wSq)
       if (rimSpeed > 0) brakeDrag = brakeAcceleration * dt / rimSpeed
     }
     const drag = Math.max(0, 1 - zorbSpinDrag.value * dt - brakeDrag)
@@ -823,8 +835,8 @@ export class ZorbBall {
     }
   }
 
-  drive(input: { x: number; y: number }, view: THREE.Quaternion, dt: number): void {
-    if (!this.on || !this.collider || this.body.isKinematic() || (!input.x && !input.y)) return
+  drive(input: { x: number; y: number }, view: THREE.Quaternion, dt: number, kinematic?: boolean): void {
+    if (!this.on || !this.collider || (!input.x && !input.y) || (kinematic ?? this.body.isKinematic())) return
     const speed = zorbSpeed.value
     const side = input.x * Math.max(0, speed + zorbAgility.value)
     tmpV.set(side, 0, -input.y * speed).applyQuaternion(view)
@@ -850,11 +862,18 @@ export class ZorbBall {
    * is shielded, so it neither heats nor counts as stuck. Kinematic copies only reset state.
    * Runs after the controller on every zorbed step, so it also gives a pending hop its lift.
    */
-  float(terrain: ZorbLiquidTerrain, state: LiquidState, dt: number): void {
+  float(
+    terrain: ZorbLiquidTerrain,
+    state: LiquidState,
+    dt: number,
+    knownPos?: { x: number; y: number; z: number },
+    knownRot?: { x: number; y: number; z: number; w: number },
+    kinematic?: boolean,
+  ): void {
     this.applyHop()
     state.lavaDepth = 0
     state.stuck = false
-    state.heat = Math.max(0, state.heat - dt / lavaCoolingTime.value)
+    if (state.heat > 0) state.heat = Math.max(0, state.heat - dt / lavaCoolingTime.value)
     state.wingLiftAvailable = false
     state.wingLiftSurface = -Infinity
     state.wingLiftSpeed = 0
@@ -863,11 +882,11 @@ export class ZorbBall {
     state.wasImmersed = false
     this.skimming = 0
     if (!this.collider) { this.onLiquid = false; return }
-    const p = this.centre(tmpC)
+    const p = this.centre(tmpC, knownPos, knownRot)
     const surface = terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
     const r = Math.max(MIN_RADIUS, this.radius)
     this.onLiquid = surface - (p.y - r) > -HOP_LIQUID_REACH
-    if (this.body.isKinematic()) return
+    if (kinematic ?? this.body.isKinematic()) return
     const kind = Number.isFinite(surface) ? liquidKind(terrain as Terrain, p.x, p.z) : null
     if (!kind) return
     // Skipping lift first; the bulk drag and heave damping below give way to it by its share.
@@ -949,9 +968,23 @@ export class ZorbBall {
   }
 
   /** World position of the ball centre from the body's pose. */
-  centre(out: THREE.Vector3): THREE.Vector3 {
-    const r = this.body.rotation()
-    return out.copy(this.offset).applyQuaternion(tmpQ.set(r.x, r.y, r.z, r.w)).add(this.body.translation())
+  centre(
+    out: THREE.Vector3,
+    knownPos?: { x: number; y: number; z: number },
+    knownRot?: { x: number; y: number; z: number; w: number },
+  ): THREE.Vector3 {
+    const r = knownRot ?? this.body.rotation()
+    const t = knownPos ?? this.body.translation()
+    const ox = this.offset.x, oy = this.offset.y, oz = this.offset.z
+    const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    const tx = 2 * (qy * oz - qz * oy)
+    const ty = 2 * (qz * ox - qx * oz)
+    const tz = 2 * (qx * oy - qy * ox)
+    return out.set(
+      t.x + ox + qw * tx + (qy * tz - qz * ty),
+      t.y + oy + qw * ty + (qz * tx - qx * tz),
+      t.z + oz + qw * tz + (qx * ty - qy * tx),
+    )
   }
 
   /** Read and clear the strength of a hop's pulse not yet shown. */
@@ -1421,7 +1454,12 @@ export class ZorbShield implements ShieldData {
     // A hop's pulse: the same flare as an impact, set by `zorb.pulseBrightness`, and a swell.
     // Both ease back on the shield's own rates, so it needs no new uniform or material.
     if (on && pulse > 0) { this.alpha = Math.max(this.alpha, ZORB_REST_ALPHA + zorbPulseBrightness.value * pulse); this.swell = PULSE_SWELL * pulse }
-    this.swell *= Math.exp(-PULSE_EASE * dt)
+    if (this.swell > 1e-6) {
+      this.swell *= Math.exp(-PULSE_EASE * dt)
+      if (this.swell < 1e-6) this.swell = 0
+    } else {
+      this.swell = 0
+    }
     // The fast morph (zorb.morph 1 to 3). The ball's radius moves once a physics step; the
     // drawn one follows the same curve on the frame's own clock, held within a step of it, so
     // the shell's base stays on the ground under a car whose pose is interpolated.
@@ -1442,7 +1480,14 @@ export class ZorbShield implements ShieldData {
       // Whole or gone: the light the morph left fades, and the plasma shield carries on alone.
       this.morphDir = 0
       this.fold = on && ball.active ? 1 : 0
-      this.light = fast && ball.active ? this.light * Math.exp(-dt / MORPH_AFTERGLOW) : 0
+      if (fast && ball.active) {
+        if (this.light > 1e-6) {
+          this.light *= Math.exp(-dt / MORPH_AFTERGLOW)
+          if (this.light < 1e-6) this.light = 0
+        }
+      } else {
+        this.light = 0
+      }
     }
     // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
     // under its afterglow; closing fast, it clears in a fraction of the morph's time.
@@ -1458,22 +1503,32 @@ export class ZorbShield implements ShieldData {
     else this.mesh.scale.setScalar(Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt)))
     setCurveOwner(this.mesh, vehicle)
     this.mesh.position.copy(ball.offset).applyQuaternion(vehicle.quaternion).add(vehicle.position)
-    this.mesh.quaternion.copy(tmpQ.identity())
-    this.contact = THREE.MathUtils.lerp(this.contact, ball.active ? ball.contact : 0, Math.min(1, dt * 8))
-    this.contactDir.lerp(ball.contactDir, Math.min(1, dt * 8)).normalize()
+    this.mesh.quaternion.set(0, 0, 0, 1)
+    const contactTarget = ball.active ? ball.contact : 0
+    if (this.contact !== contactTarget) {
+      this.contact = THREE.MathUtils.lerp(this.contact, contactTarget, Math.min(1, dt * 8))
+      if (contactTarget === 0 && this.contact < 1e-5) this.contact = 0
+    }
+    if ((this.contact > 0 || contactTarget > 0) &&
+      (this.contactDir.x !== ball.contactDir.x || this.contactDir.y !== ball.contactDir.y || this.contactDir.z !== ball.contactDir.z)) {
+      this.contactDir.lerp(ball.contactDir, Math.min(1, dt * 8)).normalize()
+    }
     if (accent !== this.lastAccent) {
       this.lastAccent = accent
       this.tint.set(accent)
     }
-    this.mesh.material = cheap ? this.materials.cheap : this.materials.full
-    this.beyond.material = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
+    const wantMat = cheap ? this.materials.cheap : this.materials.full
+    if (this.mesh.material !== wantMat) this.mesh.material = wantMat
+    const wantBeyond = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
+    if (this.beyond.material !== wantBeyond) this.beyond.material = wantBeyond
     // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.
-    this.morph.visible = fast && this.light > 0.01
-    this.morph.quaternion.copy(vehicle.quaternion)
+    const morphVisible = fast && this.light > 0.01
+    this.morph.visible = morphVisible
+    if (morphVisible) this.morph.quaternion.copy(vehicle.quaternion)
     this.morphStyle = style
     this.morphDetail = zorbMorphDetail.value
     this.morphLight = this.light * zorbMorphGlow.value
-    return ball.active || this.alpha > 0.004 || this.morph.visible
+    return ball.active || this.alpha > 0.004 || morphVisible
   }
 
   dispose(): void {

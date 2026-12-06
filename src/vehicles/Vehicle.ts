@@ -76,6 +76,7 @@ const GUARD_MAX_STEP = 25
 /** Ground the collider still covers past the tile edge, a little inside its 128 m margin. */
 const GUARD_EDGE = 120
 const UP_AXIS = new THREE.Vector3(0, 1, 0)
+const ZERO_VEC = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 
@@ -103,6 +104,7 @@ export const vehicleDetail = { holdNear: false }
 export abstract class Vehicle implements System {
   readonly object = new THREE.Group()
   private readonly visualDetails=new Set<VehicleDetail>()
+  private readonly visualDetailList: VehicleDetail[] = []
   private remoteShadowOff = false
   private shadowChildCount = -1
   private readonly authoredShadow = new WeakMap<THREE.Mesh, boolean>()
@@ -279,7 +281,15 @@ export abstract class Vehicle implements System {
     this.object.position.copy(position)
     this.object.quaternion.copy(q)
     this.zorb = new ZorbBall(game.world, this.body, () => (this as { camOffset?: number }).camOffset ?? ZORB_DEFAULT_CAM_OFFSET)
-    this.object.userData.registerVehicleDetail=(fn:VehicleDetail)=>{this.visualDetails.add(fn);return()=>this.visualDetails.delete(fn)}
+    this.object.userData.registerVehicleDetail=(fn:VehicleDetail)=>{
+      if(!this.visualDetails.has(fn)){this.visualDetails.add(fn);this.visualDetailList.push(fn)}
+      return()=>{
+        if(this.visualDetails.delete(fn)){
+          const idx=this.visualDetailList.indexOf(fn)
+          if(idx>=0)this.visualDetailList.splice(idx,1)
+        }
+      }
+    }
     game.scene.add(this.object)
   }
 
@@ -372,9 +382,9 @@ export abstract class Vehicle implements System {
     this.stepPreReady = true
     this.stepKinematic = kinematic
     try {this.applyForces(dt)} finally {this.stepPreReady = false; this.zorb.release(this.input);this.input.y=escapeThrottle}
-    if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
+    if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt, kinematic)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
-    if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
+    if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt,this.stepPos,this.stepRot,kinematic)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic)
     if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, this.stepPos)
     else if (this.sanctuaryPainted) {
@@ -406,7 +416,7 @@ export abstract class Vehicle implements System {
         }
       }
     }
-    if (this.zorbed) this.zorb.dampMotion(dt)
+    if (this.zorbed) this.zorb.dampMotion(dt, kinematic)
   }
 
   private readonly worldForce = { x: 0, y: 0, z: 0 }
@@ -440,7 +450,9 @@ export abstract class Vehicle implements System {
       const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
-      b.setLinvel({ x: v.x / len, y: v.y / len, z: v.z / len }, true)
+      const fv = this.forceScratch
+      fv.x = v.x / len; fv.y = v.y / len; fv.z = v.z / len
+      b.setLinvel(fv, true)
       reportRescue('fell')
       return null
     }
@@ -454,14 +466,22 @@ export abstract class Vehicle implements System {
           this.safetyRay, 1e4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
           groups(GROUP_ALL, GROUP_TERRAIN), undefined, b,
         )
-        if (!below) { t = { x: t.x, y: ground + 3, z: t.z }; b.setTranslation(t, true); reportRescue('underground') }
+        if (!below) {
+          const fv = this.forceScratch
+          fv.x = t.x; fv.y = ground + 3; fv.z = t.z
+          b.setTranslation(fv, true)
+          t = fv
+          reportRescue('underground')
+        }
       }
     }
     let v = b.linvel()
     let speedSq = v.x * v.x + v.y * v.y + v.z * v.z
     if (speedSq > 500 * 500) {
-      v = { x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }
-      b.setLinvel(v, true)
+      const sv = this.safetyOut.v
+      sv.x = v.x * 0.5; sv.y = v.y * 0.5; sv.z = v.z * 0.5
+      b.setLinvel(sv, true)
+      v = sv
       speedSq *= 0.25
     }
     const r = b.rotation()
@@ -470,7 +490,10 @@ export abstract class Vehicle implements System {
     if (this.zorbed) this.stuckSteps = 0
     else if (this.uprightRescue(t, upY, speedSq, ground)) return null
     const out = this.safetyOut
-    out.t = t; out.r = r; out.v = v; out.speedSq = speedSq; out.upY = upY
+    out.t.x = t.x; out.t.y = t.y; out.t.z = t.z
+    out.r.x = r.x; out.r.y = r.y; out.r.z = r.z; out.r.w = r.w
+    if (v !== out.v) { out.v.x = v.x; out.v.y = v.y; out.v.z = v.z }
+    out.speedSq = speedSq; out.upY = upY
     return out
   }
 
@@ -599,7 +622,9 @@ export abstract class Vehicle implements System {
    */
   shiftBy(dx: number, dz: number): void {
     const t = this.body.translation()
-    this.body.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz }, true)
+    const fv = this.forceScratch
+    fv.x = t.x + dx; fv.y = t.y; fv.z = t.z + dz
+    this.body.setTranslation(fv, true)
     this.prevPos.x += dx; this.prevPos.z += dz
     this.currPos.x += dx; this.currPos.z += dz
     this.object.position.x += dx; this.object.position.z += dz
@@ -630,9 +655,9 @@ export abstract class Vehicle implements System {
    * centre met the surface, lifted just clear, and loses only the part of its velocity
    * that points into the ground, so it carries on along the surface.
    */
-  private guardGround(to: { x: number; y: number; z: number }): boolean {
+  private guardGround(to: { x: number; y: number; z: number }, kinematic: boolean): boolean {
     const b = this.body
-    if (!Vehicle.groundGuard || b.isKinematic()) return false
+    if (!Vehicle.groundGuard || kinematic) return false
     const from = this.currPos, terrain = this.terrain
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
@@ -664,17 +689,23 @@ export abstract class Vehicle implements System {
       else lo = mid
     }
     const x = from.x + dx * lo, z = from.z + dz * lo
-    b.setTranslation({ x, y: terrain.heightAt(x, z) + GUARD_LIFT, z }, true)
+    const fv = this.forceScratch
+    fv.x = x; fv.y = terrain.heightAt(x, z) + GUARD_LIFT; fv.z = z
+    b.setTranslation(fv, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z
-    if (into < 0) b.setLinvel({ x: v.x - into * n.x, y: v.y - into * n.y, z: v.z - into * n.z }, true)
+    if (into < 0) {
+      fv.x = v.x - into * n.x; fv.y = v.y - into * n.y; fv.z = v.z - into * n.z
+      b.setLinvel(fv, true)
+    }
     this.groundGuardHits++
     return true
   }
 
   postPhysics(dt: number): void {
     const rawT = this.body.translation()
-    const moved = this.guardGround(rawT)
+    const kinematic = this.body.isKinematic()
+    const moved = this.guardGround(rawT, kinematic)
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
     const t = moved ? this.body.translation() : rawT
@@ -682,9 +713,9 @@ export abstract class Vehicle implements System {
     this.currPos.set(t.x, t.y, t.z)
     this.currQuat.set(r.x, r.y, r.z, r.w)
     if (this.zorb.active) {
-      const v = this.body.isKinematic() ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.body.linvel())
-      this.zorb.observe(v, this.zorb.centre(this.zorbCentre), this.game.world.gravity, dt, this.terrain)
-      this.zorb.capSpin()
+      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.body.linvel())
+      this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
+      this.zorb.capSpin(kinematic)
     }
   }
   private readonly zorbVelocity = new THREE.Vector3()
@@ -762,7 +793,12 @@ export abstract class Vehicle implements System {
     if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
     else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
     const distance=vehicleDetail.holdNear?0:this.game.camera?.position.distanceTo(this.object.position)??0
-    for(const detail of this.visualDetails)detail(distance,!this.isLocal,graphicsLevel.value)
+    const details = this.visualDetailList
+    if (details.length > 0) {
+      const remote = !this.isLocal
+      const level = graphicsLevel.value
+      for (let i = 0; i < details.length; i++) details[i]!(distance, remote, level)
+    }
     this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
     this.updateZorbShield(dt,distance)
   }
@@ -823,7 +859,7 @@ export abstract class Vehicle implements System {
    * ground's height. The ALT readout measures this against sea level. Allocates nothing.
    */
   contactHeight(): number {
-    if (this.zorb.active) return this.zorb.centre(this.zorbCentre).y - this.zorb.radius
+    if (this.zorb.active) return this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat).y - this.zorb.radius
     return this.currPos.y - this.restHeight()
   }
 
@@ -858,8 +894,8 @@ export abstract class Vehicle implements System {
     tmpQuat.setFromAxisAngle(UP_AXIS, heading)
     this.body.setTranslation(position, true)
     this.body.setRotation(tmpQuat, true)
-    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+    this.body.setLinvel(ZERO_VEC, true)
+    this.body.setAngvel(ZERO_VEC, true)
     this.currPos.copy(position)
     this.prevPos.copy(position)
     this.currQuat.copy(tmpQuat)
@@ -904,6 +940,7 @@ export abstract class Vehicle implements System {
     this.zorbShield = null
     this.zorb.remove()
     this.visualDetails.clear()
+    this.visualDetailList.length = 0
     this.game.scene.remove(this.object)
     if (!this.detached) this.game.world.removeRigidBody(this.body)
     this.detached = true
