@@ -371,17 +371,17 @@ export function roleOf(material: T.Material, meshName = ''): SurfaceRole {
  */
 export const hexCell = Fn(([p]: [N]) => {
   const r = vec2(1, 1.7320508), invR = vec2(1, 1 / 1.7320508)
-  const scaled: N = p.mul(invR)
-  const a: N = fract(scaled).sub(.5).mul(r)
-  const b: N = fract(scaled.add(.5)).sub(.5).mul(r)
-  const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b)
-  const q: N = abs(g)
+  const scaled: N = p.mul(invR).toVar()
+  const a: N = fract(scaled).sub(.5).mul(r).toVar()
+  const b: N = fract(scaled.add(.5)).sub(.5).mul(r).toVar()
+  const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b).toVar()
+  const q: N = abs(g).toVar()
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
 })
 
 /** Height of one scale, 0 in the groove to about 1 on its raised lip. */
 const scale = (p: N, lean: number): N => {
-  const c = hexCell(p)
+  const c = hexCell(p).toVar()
   return smoothstep(0, .13, c.x).mul(float(1).add(c.y.mul(lean * 2)))
 }
 
@@ -394,22 +394,22 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
   const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
   const footprint = posFootprint.mul(invSpan)
   // Full relief down to about three pixels per scale, gone at about one and a half.
-  const fade = smoothstep(.7, .3, footprint)
+  const fade = smoothstep(.7, .3, footprint).toVar()
   const h = Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
-      const p = positionLocal.mul(invSpan)
+      const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+      const p = positionLocal.mul(invSpan).toVar()
       If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
       If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
       If(w.z.greaterThan(0.001), () => { out.addAssign(scale(p.xy, lean).mul(w.z)) })
     })
     return out
-  })()
+  })().toVar()
   // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
-  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, smoothstep(0, .45, h), fade), fade }
+  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, smoothstep(0, .45, h), fade).toVar(), fade }
 }
 
 /**
@@ -419,20 +419,20 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)), invRSafe = inverseSqrt(r2.max(0.0025)), radius = r2.mul(invRSafe)
+  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar(), radius = r2.mul(invRSafe)
   const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
-  const fade = smoothstep(.6, .15, footprint)
+  const fade = smoothstep(.6, .15, footprint).toVar()
   return Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const angle = atan(p.y, p.z)
+      const angle = atan(p.y, p.z).toVar()
       const sidewall = smoothstep(.5, .85, abs(normalGeometry.x)).toVar()
       const tread = float(0).toVar()
       const ribs = float(0).toVar()
       // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
       If(sidewall.lessThan(0.999), () => {
-        const ax = abs(p.x).mul(invRSafe)
+        const ax = abs(p.x).mul(invRSafe).toVar()
         const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
         tread.assign(smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax)))
       })
@@ -442,7 +442,7 @@ function tyreHeight(activeMask: N | null): N {
       out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
     })
     return out
-  })()
+  })().toVar()
 }
 
 /**
@@ -469,11 +469,11 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const across = uv().x, along = uv().y.sub(scroll)
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
   const sweep = width * Math.tan(chevron * Math.PI / 180)
-  const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch)
+  const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
   const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
-  const fade = smoothstep(.35, .15, fwidth(phase))
+  const fade = smoothstep(.35, .15, fwidth(phase)).toVar()
   // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
   const raised = Fn(() => {
     const out = float(0).toVar()
@@ -484,7 +484,7 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
       )
     })
     return out
-  })()
+  })().toVar()
   return { height: raised.mul(depth).mul(fade), raised, fade }
 }
 /** A scroll value wrapped to one lug pitch, which is exact for the pattern and keeps float precision. */
@@ -500,12 +500,12 @@ export function wrapTrackScroll(metres: number): number {
  */
 const bumpNormal = Fn(([height, base]: [N, N]) => {
   // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
-  const dhx = dFdx(height), dhy = dFdy(height)
-  const sx = dFdx(positionView), sy = dFdy(positionView)
-  const out = base.toVar()
+  const dhx = dFdx(height).toVar(), dhy = dFdy(height).toVar()
+  const sx = dFdx(positionView).toVar(), sy = dFdy(positionView).toVar()
+  const out = vec3(base).toVar()
   If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
-    const r1 = cross(sy, base), r2 = cross(base, sx)
-    const det = dot(sx, r1).mul(faceDirection)
+    const r1 = cross(sy, base).toVar(), r2 = cross(base, sx)
+    const det = dot(sx, r1).mul(faceDirection).toVar()
     const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
     out.assign(normalize(abs(det).mul(base).sub(gradient)))
   })
@@ -554,7 +554,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const hasScale = roles.some(r => LOOK[r].cell > 0)
-  const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)) : null
+  const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
@@ -632,7 +632,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   } else {
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
-  const bumped: N = heights.size ? bumpNormal(height, normalView) : normalView
+  if (heights.size) height = height.toVar()
+  if (scales.size) lit = lit.toVar()
+  const bumped: N = heights.size ? bumpNormal(height, normalView).toVar() : normalView
   let normal: N = bumped
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
@@ -640,7 +642,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     const near = smoothstep(.9, .25, posFootprint!.mul(400))
     const flakeWeight = paintControls().flakes.mul(flake).mul(near)
     normal = Fn(([base, w]: [N, N]) => {
-      const out = base.toVar()
+      const out = vec3(base).toVar()
       If(w.greaterThan(0.001), () => {
         const cell = floor(positionLocal.mul(400))
         out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
@@ -651,9 +653,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
     color = Fn(([baseColor, f]: [N, N]) => {
-      const out = baseColor.toVar()
+      const out = vec3(baseColor).toVar()
       If(f.greaterThan(0.001), () => {
-        const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0)
+        const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
         const grazing = gBase.mul(gBase).mul(gBase.sqrt())
         out.assign(mix(baseColor, baseColor.zxy.mul(.35).add(baseColor.mul(.45)), grazing.mul(.6).mul(f)))
       })
@@ -684,7 +686,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     material.clearcoatRoughnessNode = coatRoughness
     if (heights.size) {
       material.clearcoatNormalNode = Fn(([base, bump, c]: [N, N, N]) => {
-        const out = base.toVar()
+        const out = vec3(base).toVar()
         If(c.greaterThan(0.001), () => { out.assign(normalize(mix(base, bump, .2) as N)) })
         return out
       })(normalView, bumped, coat)
@@ -763,38 +765,38 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
       const out = float(0).toVar()
       If(isOutside, () => {
         const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-        const rBase = float(1).sub(facing)
+        const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         out.assign(rim.mul(1.1).add(.07))
       })
       return out
-    })()
+    })().toVar()
   } else {
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
     const footprint = length(fwidth(positionLocal)).mul(invCanopyCell)
-    const latticeFade = smoothstep(.7, .3, footprint)
+    const latticeFade = smoothstep(.7, .3, footprint).toVar()
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
       const out = float(0).toVar()
       If(isOutside, () => {
         const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-        const rBase = float(1).sub(facing)
+        const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
         If(latticeFade.greaterThan(0.001), () => {
-          const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z)))
-          const p = positionLocal.mul(invCanopyCell)
+          const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+          const p = positionLocal.mul(invCanopyCell).toVar()
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade)
+          const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade).toVar()
           // Only evaluate the travelling sine band on hex lattice edges (~14% of canopy pixels).
           If(lattice.greaterThan(0.001), () => {
-            const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5)
-            const b2 = b1.mul(b1)
+            const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
+            const b2 = b1.mul(b1).toVar()
             const band = b2.mul(b2).mul(b2)
             latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
           })
@@ -802,7 +804,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         out.assign(rim.mul(1.1).add(latticeBand).add(.06))
       })
       return out
-    })()
+    })().toVar()
   }
   material.blending = T.CustomBlending
   material.blendSrc = T.OneFactor; material.blendDst = T.OneMinusSrcAlphaFactor
