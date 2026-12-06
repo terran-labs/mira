@@ -79,6 +79,9 @@ export const MANTA_CAPACITY = 12
 /** Metres from the camera past which nothing is drawn, and where the fade to it begins. */
 export const FAUNA_REACH = 85
 const FAUNA_FADE = 62
+const FAUNA_REACH_SQ = FAUNA_REACH * FAUNA_REACH
+const FAUNA_FADE_SQ = FAUNA_FADE * FAUNA_FADE
+const INV_FAUNA_BAND = 1 / (FAUNA_REACH - FAUNA_FADE)
 /** Target edge of a layout cell, metres. The real edge divides the tile exactly. */
 const CELL = 44
 /** Water needed over the bed for a jelly and for a manta's whole circuit, metres. */
@@ -88,10 +91,14 @@ export const MANTA_MIN_DEPTH = 13
 const SURFACE_CLEAR = 3
 /** A wake reaches this far from the line a vehicle has just travelled, and a beam this far ahead. */
 const WAKE_REACH = 12
+const WAKE_REACH_SQ = WAKE_REACH * WAKE_REACH
+const INV_WAKE_REACH = 1 / WAKE_REACH
 const WAKE_SECONDS = 1.2
 const BEAM_REACH = 55
+const INV_BEAM_REACH = 1 / BEAM_REACH
 /** Cosines of the beam's outer and inner half angles (32 and 12 degrees). */
 const BEAM_OUTER = Math.cos(32 * Math.PI / 180), BEAM_INNER = Math.cos(12 * Math.PI / 180)
+const INV_BEAM_RANGE = 1 / (BEAM_INNER - BEAM_OUTER)
 /** Metres round the camera kept clear of creatures, as round a small hull. */
 export const LENS_CLEAR = 2
 /**
@@ -103,10 +110,12 @@ export const JELLY_BODY = { drop: 1.3, radius: 2.2 }
 const AVOID_MARGIN = 3
 /** Metres of open water between a hull and a creature at which the hull's presence starts to wake it. */
 const PRESENCE_REACH = 4
+const INV_PRESENCE_REACH = 1 / PRESENCE_REACH
 /** How brightly a hull resting at the edge of that reach wakes a creature; a brush against it is 1. */
 const PRESENCE_GLOW = 0.3
 /** Metres a flash carries. */
 const FLASH_REACH = 14
+const INV_FLASH_REACH = 1 / FLASH_REACH
 
 const FAUNA_QUALITY = [0, 0.5, 0.75, 1, 1, 1] as const
 const HUES: readonly (readonly [number, number, number])[] = [
@@ -563,9 +572,9 @@ export class AbyssalField {
   private fade(x: number, y: number, z: number, eye: { x: number; y: number; z: number }): number {
     const dx = x - eye.x, dy = y - eye.y, dz = z - eye.z
     const d2 = dx * dx + dy * dy + dz * dz
-    if (d2 >= FAUNA_REACH * FAUNA_REACH) return 0
-    if (d2 <= FAUNA_FADE * FAUNA_FADE) return 1
-    return (FAUNA_REACH - Math.sqrt(d2)) * (1 / (FAUNA_REACH - FAUNA_FADE))
+    if (d2 >= FAUNA_REACH_SQ) return 0
+    if (d2 <= FAUNA_FADE_SQ) return 1
+    return (FAUNA_REACH - Math.sqrt(d2)) * INV_FAUNA_BAND
   }
 
   /**
@@ -597,17 +606,17 @@ export class AbyssalField {
           const along = invW2 > 0 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) * invW2)) : 0
           const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
           const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
-          if (wd2 < WAKE_REACH * WAKE_REACH) wake = sWakeGain[i] * (1 - Math.sqrt(wd2) * (1 / WAKE_REACH))
+          if (wd2 < WAKE_REACH_SQ) wake = sWakeGain[i] * (1 - Math.sqrt(wd2) * INV_WAKE_REACH)
         }
         let beam = 0
         if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
           const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
-          const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * (1 / (BEAM_INNER - BEAM_OUTER))))
-          beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * (1 / BEAM_REACH))
+          const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * INV_BEAM_RANGE))
+          beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * INV_BEAM_REACH)
         }
-        const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * (1 / PRESENCE_REACH)))
+        const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * INV_PRESENCE_REACH))
         const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
-        const flash = s.flash ? s.flash * Math.max(0, 1 - d * (1 / FLASH_REACH)) : 0
+        const flash = s.flash ? s.flash * Math.max(0, 1 - d * INV_FLASH_REACH) : 0
         const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
         if (fVal > flare) flare = fVal
         const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
@@ -670,11 +679,15 @@ const newShape = (): Shape => ({ position: [], normal: [], part: [], index: [] }
  */
 export function jellyShape(): Shape {
   const s = newShape(), RINGS = 8, SEGMENTS = 16, SPAN = 100 * Math.PI / 180
-  for (let i = 0; i <= RINGS; i++) for (let j = 0; j <= SEGMENTS; j++) {
-    const a = i / RINGS * SPAN, th = j / SEGMENTS * Math.PI * 2
-    s.position.push(Math.sin(a) * Math.cos(th), Math.cos(a) * 0.85, Math.sin(a) * Math.sin(th))
-    s.normal.push(Math.sin(a) * Math.cos(th), Math.cos(a), Math.sin(a) * Math.sin(th))
-    s.part.push(i / RINGS, j / SEGMENTS, 0, 0)
+  const invR = 1 / RINGS, invS = 1 / SEGMENTS, twoPi = Math.PI * 2
+  for (let i = 0; i <= RINGS; i++) {
+    const u = i * invR, a = u * SPAN, sinA = Math.sin(a), cosA = Math.cos(a), yPos = cosA * 0.85
+    for (let j = 0; j <= SEGMENTS; j++) {
+      const v = j * invS, th = v * twoPi, px = sinA * Math.cos(th), pz = sinA * Math.sin(th)
+      s.position.push(px, yPos, pz)
+      s.normal.push(px, cosA, pz)
+      s.part.push(u, v, 0, 0)
+    }
   }
   for (let i = 0; i < RINGS; i++) for (let j = 0; j < SEGMENTS; j++) {
     const a = i * (SEGMENTS + 1) + j, b = a + SEGMENTS + 1
@@ -710,11 +723,17 @@ const trailing = (a: number) => 0.5 - 0.3 * a - 0.05 * Math.sin(a * Math.PI)
 export function mantaShape(): Shape {
   const s = newShape(), SPANS = [0, 0.08, 0.14, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92, 1], ROWS = 5
   const columns = [...SPANS.slice(1).reverse().map(a => -a), ...SPANS]
-  for (const xn of columns) for (let r = 0; r <= ROWS; r++) {
-    const a = Math.abs(xn), c = r / ROWS, z = leading(a) + (trailing(a) - leading(a)) * c
-    s.position.push(xn, 0.13 * (1 - a) ** 1.5 * Math.sin(Math.PI * c) ** 0.8, z)
-    s.normal.push(0, 1, 0)
-    s.part.push(a, c, 0, Math.min(1, Math.min(c, 1 - c) * 2, (1 - a) * 3))
+  const invRows = 1 / ROWS
+  for (let ci = 0; ci < columns.length; ci++) {
+    const xn = columns[ci], a = Math.abs(xn)
+    const lead = leading(a), spanZ = trailing(a) - lead
+    const hBase = 0.13 * (1 - a) ** 1.5, edgeA = (1 - a) * 3
+    for (let r = 0; r <= ROWS; r++) {
+      const c = r * invRows, z = lead + spanZ * c
+      s.position.push(xn, hBase * Math.sin(Math.PI * c) ** 0.8, z)
+      s.normal.push(0, 1, 0)
+      s.part.push(a, c, 0, Math.min(1, Math.min(c, 1 - c) * 2, edgeA))
+    }
   }
   for (let i = 0; i < columns.length - 1; i++) for (let r = 0; r < ROWS; r++) {
     const a = i * (ROWS + 1) + r, b = a + ROWS + 1
@@ -892,7 +911,8 @@ export class AbyssalFauna {
           const margin = smoothstep(float(0.8), float(1), along).toVar()
           const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
           // The whole dome holds a little light, like a lantern's paper.
-          const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
+          const p95 = pulse.mul(0.95).toVar()
+          const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
             .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
           const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
           out.assign(vec4(bellGlow, bellAlpha))
@@ -970,13 +990,15 @@ export class AbyssalFauna {
       const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar(), run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
       // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/smoothsteps.
       const shine = Fn(() => {
-        const out = hue.mul(edge.mul(run.mul(0.45).add(0.22))).mul(vMantaWave.x).toVar()
+        const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
+        const washOut = vec3(0, 0, 0).toVar()
         If(isTail.lessThan(0.5), () => {
           const ray = float(1).sub(smoothstep(float(0.02), float(0.09), chord.mul(5).fract().sub(0.5).abs())).mul(smoothstep(float(0.1), float(0.35), span))
           const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
-          out.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w)))
+          em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
+          washOut.assign(wash.mul(vMantaWave.w))
         })
-        return out
+        return em.mul(vMantaWave.x).add(washOut)
       })().toVar()
       m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)
