@@ -369,6 +369,9 @@ export class AbyssalField {
       this.stimFy = new Float32Array(cap)
       this.stimFz = new Float32Array(cap)
     }
+    let stimMinX = Infinity, stimMaxX = -Infinity
+    let stimMinY = Infinity, stimMaxY = -Infinity
+    let stimMinZ = Infinity, stimMaxZ = -Infinity
     for (let k = 0; k < nStim; k++) {
       const s = stimuli[k]
       const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
@@ -381,91 +384,118 @@ export class AbyssalField {
       this.stimW2[k] = w2
       this.stimInvW2[k] = w2 > 1e-6 ? 1 / w2 : 0
       this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
-      this.stimBaseReach[k] = Math.max(
+      // Tighten reach for stationary or presence-0 stimuli (e.g. camera lens: 6 m instead of 14.5 m).
+      const hasPresence = (s.presence ?? 1) > 0
+      const baseReach = Math.max(
         s.beam > 0 ? BEAM_REACH : 0,
-        sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : WAKE_REACH,
-        s.radius + Math.max(PRESENCE_REACH, AVOID_MARGIN + sp * 0.35),
+        sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : 0,
+        s.radius + Math.max(hasPresence ? PRESENCE_REACH : 0, AVOID_MARGIN + sp * 0.35),
         s.flash ? FLASH_REACH : 0,
       )
+      this.stimBaseReach[k] = baseReach
+      // Pad stimulus AABB by max creature body radius + drop (~5 m) for fast per-creature reject.
+      const pad = baseReach + 6
+      if (s.x - pad < stimMinX) stimMinX = s.x - pad
+      if (s.x + pad > stimMaxX) stimMaxX = s.x + pad
+      if (s.y - pad < stimMinY) stimMinY = s.y - pad
+      if (s.y + pad > stimMaxY) stimMaxY = s.y + pad
+      if (s.z - pad < stimMinZ) stimMinZ = s.z - pad
+      if (s.z + pad > stimMaxZ) stimMaxZ = s.z + pad
     }
     const invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell), i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell), j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
     const t011 = t * 0.11, t047 = t * 0.047, t093 = t * 0.093, t052 = t * 0.052, t09 = t * 0.09, t13 = t * 0.13
     const hasStim = nStim > 0
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const ci = mod(i, perSide), cj = mod(j, perSide), c = this.cellAt(ci, cj)
-      // The image of this cell the eye is in: whole tiles away from its canonical place.
-      const sx = (i - ci) * cell, sz = (j - cj) * cell
-      const offX = sx - eye.x, offZ = sz - eye.z
-      const jellies = c.jellies
-      for (let ji = 0; ji < jellies.length; ji++) {
-        const it = jellies[ji]
-        if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
-        const jReach = FAUNA_REACH + 5.0 + it.sway
-        const jdy = it.y - eye.y
-        if (Math.abs(jdy) >= jReach) { it.flare = 0; continue }
-        const jdx = it.x + offX, jdz = it.z + offZ
-        if (jdx * jdx + jdy * jdy + jdz * jdz >= jReach * jReach) { it.flare = 0; continue }
-        const p = it.phase * 40
-        const x = it.x + sx + Math.sin(t011 + p) * 2 + Math.sin(t047 + p * 1.7) * 1.5
-        const z = it.z + sz + Math.cos(t093 + p * 1.3) * 2 + Math.sin(t052 + p * 0.6) * 1.5
-        const y = it.y + Math.sin(t09 + p * 2.1) * it.sway
-        const fade = this.fade(x, y, z, eye)
-        if (!(fade > 0)) { it.flare = 0; continue }
-        let ax = x, ay = y, az = z
-        if (hasStim || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-          const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
-          ax = at.x; ay = at.y; az = at.z
-        }
-        const o = this.jellyCount++ * 4, h = HUES[it.hue]
-        this.jellyAt[o] = ax; this.jellyAt[o + 1] = ay; this.jellyAt[o + 2] = az; this.jellyAt[o + 3] = it.scale
-        this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
-        this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
-      }
-      const mantas = c.mantas
-      for (let mi = 0; mi < mantas.length; mi++) {
-        const it = mantas[mi]
-        if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
-        if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
-        const mdx = it.cx + offX, mdz = it.cz + offZ
-        const mReach = FAUNA_REACH + (it.a > it.b ? it.a : it.b)
-        if (mdx * mdx + mdz * mdz >= mReach * mReach) { it.flare = 0; continue }
-        const th = it.phase * Math.PI * 2 + t * it.rate, ct = it.ct, st = it.st
-        const cosTh = Math.cos(th), sinTh = Math.sin(th)
-        const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
-        const rxLocal = ex * ct - ez * st, rzLocal = ex * st + ez * ct
-        const x = it.cx + sx + rxLocal, z = it.cz + sz + rzLocal
-        const y = it.y + Math.sin(t13 + it.phase * 40) * it.heave
-        const fade = this.fade(x, y, z, eye)
-        if (!(fade > 0)) { it.flare = 0; continue }
-        // Forward is the model's -z: heading turns it to the direction of travel.
-        const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
-        let ax = x, ay = y, az = z
-        if (hasStim || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-          const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
-          ax = at.x; ay = at.y; az = at.z
-        }
-        // Lean into the circuit's turn, and away from whatever it is drifting round.
-        let bank: number
-        const vLenSq = vx * vx + vz * vz
-        if (it.ox === 0 && it.oz === 0) {
-          const inwardRaw = vLenSq > 1e-12 ? rxLocal * vz - rzLocal * vx : -rxLocal
-          bank = -Math.sign(inwardRaw) * 0.2
-        } else {
-          let rx = 1, rz = 0
-          if (vLenSq > 1e-12) {
-            const invV = 1 / Math.sqrt(vLenSq)
-            rx = -vz * invV
-            rz = vx * invV
+    // Reject corner grid cells whose closest point to eye exceeds FAUNA_REACH + max manta orbit radius (24 m).
+    const cellCullR2 = (FAUNA_REACH + 24) * (FAUNA_REACH + 24)
+    for (let j = j0; j <= j1; j++) {
+      const cellMinZ = -half + j * cell, cellMaxZ = cellMinZ + cell
+      const dzCell = eye.z < cellMinZ ? cellMinZ - eye.z : eye.z > cellMaxZ ? eye.z - cellMaxZ : 0
+      const dzCell2 = dzCell * dzCell
+      if (dzCell2 >= cellCullR2) continue
+      const cj = mod(j, perSide)
+      const sz = (j - cj) * cell
+      const offZ = sz - eye.z
+      for (let i = i0; i <= i1; i++) {
+        const cellMinX = -half + i * cell, cellMaxX = cellMinX + cell
+        const dxCell = eye.x < cellMinX ? cellMinX - eye.x : eye.x > cellMaxX ? eye.x - cellMaxX : 0
+        if (dxCell * dxCell + dzCell2 >= cellCullR2) continue
+        const ci = mod(i, perSide), c = this.cellAt(ci, cj)
+        // The image of this cell the eye is in: whole tiles away from its canonical place.
+        const sx = (i - ci) * cell
+        const offX = sx - eye.x
+        const jellies = c.jellies
+        for (let ji = 0; ji < jellies.length; ji++) {
+          const it = jellies[ji]
+          if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
+          const jReach = FAUNA_REACH + 5.0 + it.sway
+          const jdy = it.y - eye.y
+          if (Math.abs(jdy) >= jReach) { it.flare = 0; continue }
+          const jdx = it.x + offX, jdz = it.z + offZ
+          if (jdx * jdx + jdy * jdy + jdz * jdz >= jReach * jReach) { it.flare = 0; continue }
+          const p = it.phase * 40
+          const x = it.x + sx + Math.sin(t011 + p) * 2 + Math.sin(t047 + p * 1.7) * 1.5
+          const z = it.z + sz + Math.cos(t093 + p * 1.3) * 2 + Math.sin(t052 + p * 0.6) * 1.5
+          const y = it.y + Math.sin(t09 + p * 2.1) * it.sway
+          const fade = this.fade(x, y, z, eye)
+          if (!(fade > 0)) { it.flare = 0; continue }
+          let ax = x, ay = y, az = z
+          const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
+          if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
+            const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
+            ax = at.x; ay = at.y; az = at.z
           }
-          const inward = -rxLocal * rx - rzLocal * rz, aside = it.ox * rx + it.oz * rz
-          bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
+          const o = this.jellyCount++ * 4, h = HUES[it.hue]
+          this.jellyAt[o] = ax; this.jellyAt[o + 1] = ay; this.jellyAt[o + 2] = az; this.jellyAt[o + 3] = it.scale
+          this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
+          this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
         }
-        const o = this.mantaCount++ * 4, h = HUES[it.hue]
-        this.mantaAt[o] = ax; this.mantaAt[o + 1] = ay; this.mantaAt[o + 2] = az; this.mantaAt[o + 3] = it.scale
-        this.mantaPose[o] = heading; this.mantaPose[o + 1] = bank; this.mantaPose[o + 2] = it.phase; this.mantaPose[o + 3] = it.flare
-        this.mantaTint[o] = h[0]; this.mantaTint[o + 1] = h[1]; this.mantaTint[o + 2] = h[2]; this.mantaTint[o + 3] = fade
+        const mantas = c.mantas
+        for (let mi = 0; mi < mantas.length; mi++) {
+          const it = mantas[mi]
+          if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
+          if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
+          const mdx = it.cx + offX, mdz = it.cz + offZ
+          const mReach = FAUNA_REACH + (it.a > it.b ? it.a : it.b)
+          if (mdx * mdx + mdz * mdz >= mReach * mReach) { it.flare = 0; continue }
+          const th = it.phase * Math.PI * 2 + t * it.rate, ct = it.ct, st = it.st
+          const cosTh = Math.cos(th), sinTh = Math.sin(th)
+          const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
+          const rxLocal = ex * ct - ez * st, rzLocal = ex * st + ez * ct
+          const x = it.cx + sx + rxLocal, z = it.cz + sz + rzLocal
+          const y = it.y + Math.sin(t13 + it.phase * 40) * it.heave
+          const fade = this.fade(x, y, z, eye)
+          if (!(fade > 0)) { it.flare = 0; continue }
+          // Forward is the model's -z: heading turns it to the direction of travel.
+          const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
+          let ax = x, ay = y, az = z
+          const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
+          if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
+            const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
+            ax = at.x; ay = at.y; az = at.z
+          }
+          // Lean into the circuit's turn, and away from whatever it is drifting round.
+          let bank: number
+          const vLenSq = vx * vx + vz * vz
+          if (it.ox === 0 && it.oz === 0) {
+            const inwardRaw = vLenSq > 1e-12 ? rxLocal * vz - rzLocal * vx : -rxLocal
+            bank = -Math.sign(inwardRaw) * 0.2
+          } else {
+            let rx = 1, rz = 0
+            if (vLenSq > 1e-12) {
+              const invV = 1 / Math.sqrt(vLenSq)
+              rx = -vz * invV
+              rz = vx * invV
+            }
+            const inward = -rxLocal * rx - rzLocal * rz, aside = it.ox * rx + it.oz * rz
+            bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
+          }
+          const o = this.mantaCount++ * 4, h = HUES[it.hue]
+          this.mantaAt[o] = ax; this.mantaAt[o + 1] = ay; this.mantaAt[o + 2] = az; this.mantaAt[o + 3] = it.scale
+          this.mantaPose[o] = heading; this.mantaPose[o + 1] = bank; this.mantaPose[o + 2] = it.phase; this.mantaPose[o + 3] = it.flare
+          this.mantaTint[o] = h[0]; this.mantaTint[o + 1] = h[1]; this.mantaTint[o + 2] = h[2]; this.mantaTint[o + 3] = fade
+        }
       }
     }
   }

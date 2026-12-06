@@ -451,40 +451,32 @@ export function cloudVolumeStrata(
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
-  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, stop, relSq, b, hazeColour, hazeMix, nightBlend]: N[]) => {
+  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, t, seen, relSq, b, hazeColour, hazeMix, nightBlend]: N[]) => {
     const out = vec4(0).toVar()
-    // From under it a thin layer is seen whole from the ground and thins as the camera climbs
-    // into it; it is seen again from above once the camera is clear of it.
-    const seen = select(origin.y.lessThan(altitude), float(1).sub(smoothstep(altitude.mul(0.35), altitude.mul(0.65), origin.y)), smoothstep(altitude.add(12), altitude.add(80), origin.y))
-    If(amount.mul(seen).greaterThan(0.001), () => {
-      const t = shellHitFrom(direction, altitude, relSq, b)
-      If(t.greaterThan(0).and(t.lessThan(stop)), () => {
-        const point = origin.add(direction.mul(t))
-        const g = tilePlace(point).add(drift.mul(invCells.mul(driftSpeed)))
-        const tau = field(g).mul(amount)
-        If(tau.greaterThan(0.002), () => {
-          // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
-          // layer is edge on: it thins out there rather than ending in a hard arc.
-          // Algebraic identity on the shell sphere (|point - centre| = radius + altitude):
-          // dot(direction, (point - centre) / |point - centre|) = (b + t) / (radius + altitude).
-          const across = select(invR.greaterThan(0), abs(b.add(t)).div(radius.add(altitude)), abs(direction.y))
-          // Seen from above, a thin layer shows over the planet and fades out beyond its
-          // edge: a veil against black space reads as a grey smudge.
-          const overPlanet = select(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), smoothstep(0, 0.06, planetShareFrom(direction, relSq, b)), float(1))
-          const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(smoothstep(0.04, 0.22, across)).mul(overPlanet).min(THIN_LAYER_CAP)
-          const direct = vec3(0).toVar()
-          If(max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001), () => {
-            const cos = dot(direction, lightDir)
-            // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
-            const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
-            direct.assign(sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend)))
-          })
-          const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
-          // The horizon's haze lies under the layer: none of it is in the way from above.
-          const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
-          out.assign(vec4(colour.mul(alpha), alpha))
-        })
+    const point = origin.add(direction.mul(t))
+    const g = tilePlace(point).add(drift.mul(invCells.mul(driftSpeed)))
+    const tau = field(g).mul(amount)
+    If(tau.greaterThan(0.002), () => {
+      // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
+      // layer is edge on: it thins out there rather than ending in a hard arc.
+      // Algebraic identity on the shell sphere (|point - centre| = radius + altitude):
+      // dot(direction, (point - centre) / |point - centre|) = (b + t) / (radius + altitude).
+      const across = select(invR.greaterThan(0), abs(b.add(t)).div(radius.add(altitude)), abs(direction.y))
+      // Seen from above, a thin layer shows over the planet and fades out beyond its
+      // edge: a veil against black space reads as a grey smudge.
+      const overPlanet = select(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), smoothstep(0, 0.06, planetShareFrom(direction, relSq, b)), float(1))
+      const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(smoothstep(0.04, 0.22, across)).mul(overPlanet).min(THIN_LAYER_CAP)
+      const direct = vec3(0).toVar()
+      If(max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001), () => {
+        const cos = dot(direction, lightDir)
+        // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
+        const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
+        direct.assign(sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend)))
       })
+      const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
+      // The horizon's haze lies under the layer: none of it is in the way from above.
+      const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
+      out.assign(vec4(colour.mul(alpha), alpha))
     })
     return out
   })
@@ -566,120 +558,138 @@ export function cloudVolumeStrata(
         })
       })
 
-      // The horizon's haze, which every layer fades into as the sky does.
-      const air = source.clouds.haze
-      const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-      const hasHaze = band.greaterThan(0.001)
-      const hazeColour = vec3(horizon).toVar()
-      const column = float(0).toVar()
-      const farHaze = float(0).toVar()
-      if (air) {
-        If(hasHaze.and(air.strength.greaterThan(0)), () => {
-          const col = skyHazeDepth(direction, air).mul(air.strength)
-          hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
-          column.assign(col)
-          farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
-        })
-      }
-      const nightBlend = night.min(1.5)
+      // Check thin-shell intersections up front so foreground terrain/sea/vehicle pixels that
+      // never reach any cloud layer skip skyHazeDepth, hazeDirectionalColour, and hazeTinted.
+      const midSeen = select(origin.y.lessThan(midAltitude), float(1).sub(smoothstep(midAltitude.mul(0.35), midAltitude.mul(0.65), origin.y)), smoothstep(midAltitude.add(12), midAltitude.add(80), origin.y))
+      const cirrusSeen = select(origin.y.lessThan(cirrusAltitude), float(1).sub(smoothstep(cirrusAltitude.mul(0.35), cirrusAltitude.mul(0.65), origin.y)), smoothstep(cirrusAltitude.add(12), cirrusAltitude.add(80), origin.y))
+      const tMid = float(-1).toVar()
+      If(midAmount.mul(midSeen).greaterThan(0.001), () => {
+        tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
+      })
+      const tCirrus = float(-1).toVar()
+      If(cirrusAmount.mul(cirrusSeen).greaterThan(0.001), () => {
+        tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
+      })
+      const deckHits = end.greaterThan(start)
+      const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop))
+      const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop))
 
-      // Layers between the eye and the deck, nearest first: from above the cirrus, both shells.
-      const transmission = float(1).toVar(), radiance = vec3(0).toVar()
-      const behind = (layer: N) => {
-        radiance.addAssign(layer.rgb.mul(transmission))
-        transmission.mulAssign(float(1).sub(layer.a))
-      }
-      If(origin.y.greaterThan(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
-      If(origin.y.greaterThan(midAltitude), () => { behind(midLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
-
-      If(end.greaterThan(start), () => {
-        const step = end.sub(start).sub(gap).mul(1 / marchSteps)
-        const jitter = marchOffset()
-        const cos = dot(direction, lowDir)
-        // Light scattered once keeps its direction: the forward lobe and the silver lining
-        // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
-        // has lost its direction and comes out of deep cloud too: the backward lobe and the
-        // even floor take the deep share and the powder term.
-        const nightDirect = mix(float(1), float(2.5), nightBlend)
-        const forward = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004)).mul(nightDirect)
-        const diffuse = hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05).mul(nightDirect)
-        // Toward the sun the powder term would dull the silver lining: take it looking away.
-        const powderShare = powder.mul(float(1).sub(smoothstep(-0.3, 0.7, cos)))
-        // A low sun's light crosses the deck at a slant: the shadow samples reach further.
-        const lightStep = thickness.mul(0.25).div(abs(lowDir.y).max(0.35))
-        const lightVec = lowDir.mul(lightStep)
-        const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at), share] as const)
-        const lightK = lightStep.mul(SUN_EXTINCTION)
-        const negStepK = step.mul(-EXTINCTION)
-        const ambientBoost = fill.mul(mix(float(1), float(9), nightBlend))
-        const zenithTerm = zenith.mul(0.18).mul(ambientBoost)
-        const horizonTerm = horizon.mul(0.1).mul(ambientBoost)
-        const underTerm = under.mul(0.14).mul(ambientBoost)
-        const lowSunForward = lowSun.mul(forward)
-        const lowSunDiffuse = lowSun.mul(diffuse)
-        const hasPowder = powderShare.greaterThan(0.001)
-        const invEnd = float(1).div(end.max(1))
-        // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
-        const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2)
-        // The horizon's haze lies under the deck: none of it is in the way from above.
-        const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
-        const deckHazeWeight = band.mul(underDeck)
-        const hasDeckHaze = deckHazeWeight.greaterThan(0.001)
-        const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001)
-        const along = start.add(jitter.mul(step)).toVar()
-        Loop(marchSteps, () => {
-          If(transmission.lessThan(0.01), () => { Break() })
-          const distance = along.add(select(along.greaterThan(gapStart), gap, float(0)))
-          const point = origin.add(direction.mul(distance))
-          const sample = sampleDensity(point, float(0), stepBlur)
-          const rho = sample.x
-          If(rho.greaterThan(0.001), () => {
-            const h = sample.y
-            // Tops open to the zenith, bases to the horizon's glow and the ground.
-            const lower = float(1).sub(h)
-            const ambient = zenithTerm.mul(h.mul(0.7).add(0.3)).add(horizonTerm).add(underTerm.mul(lower.mul(lower)))
-            const directLight = vec3(0).toVar()
-            // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
-            If(hasLowSun, () => {
-              let depthToSun: N = null
-              for (const [tapVec, share] of lightTapVecs) {
-                const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
-                depthToSun = depthToSun ? depthToSun.add(tap) : tap
-              }
-              const tau = depthToSun.mul(lightK)
-              const expNegTau = exp(tau.negate())
-              // DEEP_REACH = 0.25 -> exp(-0.25 * tau) === sqrt(sqrt(exp(-tau))) (saves 1 exp per lit step).
-              const deepExp = DEEP_REACH === 0.25 ? sqrt(sqrt(expNegTau)) : exp(tau.mul(-DEEP_REACH))
-              const beer = max(expNegTau, deepExp.mul(DEEP_SHARE))
-              const energy = beer.toVar()
-              If(hasPowder, () => {
-                const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
-                energy.assign(beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare))))
-              })
-              directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
-            })
-            const illumination = ambient.add(directLight).mul(albedo)
-            const alpha = float(1).sub(exp(rho.mul(negStepK)))
-            const shaded = illumination.toVar()
-            if (air) {
-              If(hasDeckHaze, () => {
-                const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(deckHazeWeight)
-                shaded.assign(mix(illumination, hazeColour, haze))
-              })
-            }
-            radiance.addAssign(shaded.mul(alpha).mul(transmission))
-            transmission.mulAssign(float(1).sub(alpha))
+      If(deckHits.or(midHits).or(cirrusHits), () => {
+        // The horizon's haze, which every layer fades into as the sky does.
+        const air = source.clouds.haze
+        const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+        const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
+        const hazeColour = vec3(horizon).toVar()
+        const column = float(0).toVar()
+        const farHaze = float(0).toVar()
+        if (air) {
+          If(hasHaze, () => {
+            const col = skyHazeDepth(direction, air).mul(air.strength)
+            hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
+            column.assign(col)
+            farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
           })
-          along.addAssign(step)
-        })
-      })
+        }
+        const nightBlend = night.min(1.5)
 
-      // Layers beyond the deck, where any light still gets through it.
-      If(transmission.greaterThan(0.02), () => {
-        If(origin.y.lessThanEqual(midAltitude), () => { behind(midLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
-        If(origin.y.lessThanEqual(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
+        // Layers between the eye and the deck, nearest first: from above the cirrus, both shells.
+        const transmission = float(1).toVar(), radiance = vec3(0).toVar()
+        const behind = (layer: N) => {
+          radiance.addAssign(layer.rgb.mul(transmission))
+          transmission.mulAssign(float(1).sub(layer.a))
+        }
+        If(cirrusHits.and(origin.y.greaterThan(cirrusAltitude)), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze, nightBlend)) })
+        If(midHits.and(origin.y.greaterThan(midAltitude)), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze, nightBlend)) })
+
+        If(deckHits, () => {
+          const step = end.sub(start).sub(gap).mul(1 / marchSteps)
+          const jitter = marchOffset()
+          const cos = dot(direction, lowDir)
+          // Light scattered once keeps its direction: the forward lobe and the silver lining
+          // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
+          // has lost its direction and comes out of deep cloud too: the backward lobe and the
+          // even floor take the deep share and the powder term.
+          const nightDirect = mix(float(1), float(2.5), nightBlend)
+          const forward = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004)).mul(nightDirect)
+          const diffuse = hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05).mul(nightDirect)
+          // Toward the sun the powder term would dull the silver lining: take it looking away.
+          const powderShare = powder.mul(float(1).sub(smoothstep(-0.3, 0.7, cos)))
+          // A low sun's light crosses the deck at a slant: the shadow samples reach further.
+          const lightStep = thickness.mul(0.25).div(abs(lowDir.y).max(0.35))
+          const lightVec = lowDir.mul(lightStep)
+          const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at), share] as const)
+          const lightK = lightStep.mul(SUN_EXTINCTION)
+          const negStepK = step.mul(-EXTINCTION)
+          const ambientBoost = fill.mul(mix(float(1), float(9), nightBlend))
+          const zenithTerm = zenith.mul(0.18).mul(ambientBoost)
+          const horizonTerm = horizon.mul(0.1).mul(ambientBoost)
+          const underTerm = under.mul(0.14).mul(ambientBoost)
+          const lowSunForward = lowSun.mul(forward)
+          const lowSunDiffuse = lowSun.mul(diffuse)
+          const hasPowder = powderShare.greaterThan(0.001)
+          const invEnd = float(1).div(end.max(1))
+          // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
+          const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2)
+          // The horizon's haze lies under the deck: none of it is in the way from above.
+          const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
+          const deckHazeWeight = band.mul(underDeck)
+          const hasDeckHaze = air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)
+          const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001)
+          const along = start.add(jitter.mul(step)).toVar()
+          Loop(marchSteps, () => {
+            If(transmission.lessThan(0.01), () => { Break() })
+            const distance = along.add(select(along.greaterThan(gapStart), gap, float(0)))
+            const point = origin.add(direction.mul(distance))
+            const sample = sampleDensity(point, float(0), stepBlur)
+            const rho = sample.x
+            If(rho.greaterThan(0.001), () => {
+              const h = sample.y
+              // Tops open to the zenith, bases to the horizon's glow and the ground.
+              const lower = float(1).sub(h)
+              const ambient = zenithTerm.mul(h.mul(0.7).add(0.3)).add(horizonTerm).add(underTerm.mul(lower.mul(lower)))
+              const directLight = vec3(0).toVar()
+              // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
+              If(hasLowSun, () => {
+                let depthToSun: N = null
+                for (const [tapVec, share] of lightTapVecs) {
+                  const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
+                  depthToSun = depthToSun ? depthToSun.add(tap) : tap
+                }
+                const tau = depthToSun.mul(lightK)
+                const expNegTau = exp(tau.negate())
+                // DEEP_REACH = 0.25 -> exp(-0.25 * tau) === sqrt(sqrt(exp(-tau))) (saves 1 exp per lit step).
+                const deepExp = DEEP_REACH === 0.25 ? sqrt(sqrt(expNegTau)) : exp(tau.mul(-DEEP_REACH))
+                const beer = max(expNegTau, deepExp.mul(DEEP_SHARE))
+                const energy = beer.toVar()
+                If(hasPowder, () => {
+                  const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
+                  energy.assign(beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare))))
+                })
+                directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
+              })
+              const illumination = ambient.add(directLight).mul(albedo)
+              const alpha = float(1).sub(exp(rho.mul(negStepK)))
+              const shaded = illumination.toVar()
+              if (air) {
+                If(hasDeckHaze, () => {
+                  const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(deckHazeWeight)
+                  shaded.assign(mix(illumination, hazeColour, haze))
+                })
+              }
+              radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              transmission.mulAssign(float(1).sub(alpha))
+            })
+            along.addAssign(step)
+          })
+        })
+
+        // Layers beyond the deck, where any light still gets through it.
+        If(transmission.greaterThan(0.02), () => {
+          If(midHits.and(origin.y.lessThanEqual(midAltitude)), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze, nightBlend)) })
+          If(cirrusHits.and(origin.y.lessThanEqual(cirrusAltitude)), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze, nightBlend)) })
+        })
+        out.assign(vec4(radiance, float(1).sub(transmission)))
       })
-      out.assign(vec4(radiance, float(1).sub(transmission)))
     })
     return out
   })

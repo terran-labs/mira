@@ -166,10 +166,9 @@ export function cloudVolume(
       invDist.assign(invD)
       altitude.assign(d2.mul(invD).sub(radius))
     })
-    const h = altitude.sub(base).mul(invThickness)
-    const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
+    const h = altitude.sub(base).mul(invThickness).toVar()
     const result = float(0).toVar()
-    If(layer.greaterThan(0), () => {
+    If(h.greaterThan(0).and(h.lessThan(1)), () => {
       // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
@@ -179,9 +178,13 @@ export function cloudVolume(
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
       const oct1 = noise(p, cells, invCells).mul(0.5)
       If(coarse.greaterThan(0.5), () => {
-        // Light-march shadow taps only need low-frequency base density (3x fewer hashes).
+        // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
+        // defer vertical envelope smoothsteps until the coarse field clears the threshold.
         const approx = oct1.add(0.25)
-        result.assign(smoothstep(threshold, threshold.add(0.08), approx).mul(layer).mul(density))
+        If(approx.greaterThan(threshold), () => {
+          const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
+          result.assign(smoothstep(threshold, threshold.add(0.08), approx).mul(layer).mul(density))
+        })
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
         If(oct1.add(0.5).greaterThan(threshold), () => {
@@ -189,9 +192,12 @@ export function cloudVolume(
           // Exact early-out: octave 3 contributes at most 0.2.
           If(oct12.add(0.2).greaterThan(threshold), () => {
             const field = oct12.add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4), invCells.mul(0.25)).mul(0.2))
-            // Sparse coverage must survive integration along a long, grazing ray: a low
-            // threshold can fill most of the sky even when each individual sample is sparse.
-            result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
+            If(field.greaterThan(threshold), () => {
+              const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
+              // Sparse coverage must survive integration along a long, grazing ray: a low
+              // threshold can fill most of the sky even when each individual sample is sparse.
+              result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
+            })
           })
         })
       })
@@ -260,12 +266,12 @@ export function cloudVolume(
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
         const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-        const hasHaze = band.greaterThan(0.001)
-        // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome.
+        const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
+        // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome and airless worlds.
         const hazeColour = vec3(ambient).toVar()
         const column = float(0).toVar()
         if (air) {
-          If(hasHaze.and(air.strength.greaterThan(0)), () => {
+          If(hasHaze, () => {
             hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
             column.assign(skyHazeDepth(direction, air).mul(air.strength))
           })
