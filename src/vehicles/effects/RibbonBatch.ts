@@ -311,13 +311,11 @@ export class RibbonBatch {
    * uploads the buffer once.
    */
   shift(dx:number,dz:number){
-    if(this.count===0)return
     const a=this.position.array as Float32Array
-    const len=this.count*12
-    for(let i=0;i<len;i+=3){a[i]+=dx;a[i+2]+=dz}
-    // One range over the active quads. Emits later this frame add their own small ranges, which
+    for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}
+    // One range over the whole buffer. Emits later this frame add their own small ranges, which
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
-    this.position.clearUpdateRanges();this.position.addUpdateRange(0,len);this.position.needsUpdate=true
+    this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
   }
   clear(){
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
