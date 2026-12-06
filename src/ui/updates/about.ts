@@ -139,7 +139,9 @@ function dayEntry(day: DayEntry): HTMLLIElement {
   heading.append(button)
   const fold = disclosure(button, day.expanded, inner => {
     const list = document.createElement('ol'); list.className = 'update-releases'
-    for (const r of day.releases) list.append(releaseRow(r))
+    const frag = document.createDocumentFragment()
+    for (let i = 0; i < day.releases.length; i++) frag.append(releaseRow(day.releases[i]))
+    list.append(frag)
     inner.append(text('h4', 'Releases'), list)
   })
   item.append(heading, fold)
@@ -194,7 +196,10 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
 function dayList(recent: Release[], olderFile: string | null, running: string | null): HTMLOListElement {
   const list = document.createElement('ol'); list.className = 'updates-days'
   const pager = new DayPager(recent, olderFile, running)
-  for (const day of pager.days()) list.append(dayEntry(day))
+  const initialDays = pager.days()
+  const frag = document.createDocumentFragment()
+  for (let i = 0; i < initialDays.length; i++) frag.append(dayEntry(initialDays[i]))
+  list.append(frag)
   const more = document.createElement('li'); more.className = 'updates-more'
   const end = () => {
     more.classList.add('is-end')
@@ -231,9 +236,12 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
  * close and arrive: --rail-solid is the last day's foot, from the top of the list.
  */
 function railFollows(list: HTMLOListElement): void {
+  let lastRail = ''
   const measure = () => {
     const days = list.querySelectorAll<HTMLElement>(':scope > .update-day'), last = days[days.length - 1]
-    if (last) list.style.setProperty('--rail-solid', `${Math.round(last.offsetTop + last.offsetHeight)}px`)
+    if (!last) return
+    const next = `${Math.round(last.offsetTop + last.offsetHeight)}px`
+    if (next !== lastRail) { lastRail = next; list.style.setProperty('--rail-solid', next) }
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(list)
   new MutationObserver(measure).observe(list, { childList: true })
