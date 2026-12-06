@@ -45,6 +45,8 @@ export class GameJet {
   private readonly mediumModels: [NextJet | undefined, NextJet | undefined] = [undefined, undefined]
   private farModel?: ReturnType<typeof buildJetSilhouette>
   private level: Level = 0
+  private lastShownLevel = -1
+  private lastShownPose = -1
   private gear = 0
   private throttle = 0
   /**
@@ -147,9 +149,12 @@ export class GameJet {
     this.gear = gear; this.throttle = throttle; this.fold = this.foldable ? tailFold : 0
     this.stowFarRing = !!wash?.submerged && this.fold >= .5
     if (hover) {
-      this.controls.set(0, 0, 0)
-      for (let i = 0; i < 3; i++) { this.steering[i].x = 0; this.steering[i].v = 0 }
-      this.steered.set(0, 0, 0)
+      if (this.controls.x !== 0 || this.controls.y !== 0 || this.controls.z !== 0) this.controls.set(0, 0, 0)
+      const s0 = this.steering[0], s1 = this.steering[1], s2 = this.steering[2]
+      if (s0.x !== 0 || s0.v !== 0) { s0.x = 0; s0.v = 0 }
+      if (s1.x !== 0 || s1.v !== 0) { s1.x = 0; s1.v = 0 }
+      if (s2.x !== 0 || s2.v !== 0) { s2.x = 0; s2.v = 0 }
+      if (this.steered.x !== 0 || this.steered.y !== 0 || this.steered.z !== 0) this.steered.set(0, 0, 0)
     } else {
       if (controls) this.controls.copy(controls)
       const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
@@ -222,16 +227,29 @@ export class GameJet {
   /** Build the level on screen if needed, bring it up to date and hide the others. */
   private show(): void {
     const pose = this.gear >= .5 ? 1 : 0
-    if (this.level === 0) this.poseNear(this.near)
-    else if (this.level === 1) { const jet = this.medium(pose); jet.setThrottle(this.throttle); this.articulate(jet) }
-    else this.far.geometry = jetSilhouetteGeometry(this.stowFarRing)
-    if (this.nearModel) this.nearModel.object.visible = this.level === 0
-    const meds = this.mediumModels
-    for (let i = 0; i < meds.length; i++) {
-      const j = meds[i]
-      if (j) j.object.visible = this.level === 1 && i === pose
+    const level = this.level
+    const hadNear = !!this.nearModel
+    const hadMed = !!this.mediumModels[pose]
+    const hadFar = !!this.farModel
+    if (level === 0) this.poseNear(this.near)
+    else if (level === 1) { const jet = this.medium(pose); jet.setThrottle(this.throttle); this.articulate(jet) }
+    else {
+      const far = this.far
+      const nextGeo = jetSilhouetteGeometry(this.stowFarRing)
+      if (far.geometry !== nextGeo) far.geometry = nextGeo
     }
-    if (this.farModel) this.farModel.visible = this.level === 2
+    const created = (level === 0 && !hadNear) || (level === 1 && !hadMed) || (level === 2 && !hadFar)
+    if (created || level !== this.lastShownLevel || pose !== this.lastShownPose) {
+      this.lastShownLevel = level
+      this.lastShownPose = pose
+      if (this.nearModel) this.nearModel.object.visible = level === 0
+      const meds = this.mediumModels
+      for (let i = 0; i < meds.length; i++) {
+        const j = meds[i]
+        if (j) j.object.visible = level === 1 && i === pose
+      }
+      if (this.farModel) this.farModel.visible = level === 2
+    }
   }
 
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
