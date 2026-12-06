@@ -243,8 +243,11 @@ export class FastBloomNode extends Node {
     for (let i = 0; i < downCount; i++) {
       const src = texture(this._downTargets[i].texture)
       const inv = this._downInvSizes[i] as N
-      const vUv = uv().toVarying(`vBloomDC${i}`)
-      const vBounds = vec4(uv().sub(inv), uv().add(inv)).toVarying(`vBloomDB${i}`)
+      const p0: N = uv()
+      const pLo: N = p0.sub(inv)
+      const pHi: N = p0.add(inv)
+      const vUv: N = p0.toVarying(`vBloomDC${i}`)
+      const vBounds: N = vec4(pLo.x, pLo.y, pHi.x, pHi.y).toVarying(`vBloomDB${i}`)
       const downFn = Fn(() => {
         const c = src.sample(vUv).level(float(0)).rgb.mul(0.5)
         const d0 = src.sample(vBounds.xy).level(float(0)).rgb
@@ -272,10 +275,15 @@ export class FastBloomNode extends Node {
       const lowerTex = texture(i === downCount - 1 ? this._downTargets[MIPS - 1].texture : this._upTargets[i + 1].texture)
       const o = this._upInvSizes[i] as N
       const isFinal = i === 0
-      const vLower = vec4(uv().sub(o), uv().add(o)).toVarying(`vBloomUL${i}`)
-      const vBase = isFinal
-        ? vec4(uv().sub(baseHalfInv), uv().add(baseHalfInv)).toVarying('vBloomUB0')
-        : uv().toVarying(`vBloomUB${i}`)
+      const p0: N = uv()
+      const lLo: N = p0.sub(o)
+      const lHi: N = p0.add(o)
+      const vLower: N = vec4(lLo.x, lLo.y, lHi.x, lHi.y).toVarying(`vBloomUL${i}`)
+      const bLo: N = isFinal ? p0.sub(baseHalfInv) : null
+      const bHi: N = isFinal ? p0.add(baseHalfInv) : null
+      const vBase: N = isFinal
+        ? vec4(bLo.x, bLo.y, bHi.x, bHi.y).toVarying('vBloomUB0')
+        : p0.toVarying(`vBloomUB${i}`)
       const upFn = Fn(() => {
         const s0 = lowerTex.sample(vLower.xy).level(float(0)).rgb
         const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
