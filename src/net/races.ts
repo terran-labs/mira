@@ -12,13 +12,20 @@ export interface RaceBots {
   applyRace?(snapshot: RaceState | null): void
 }
 
+const EMPTY_CANDIDATES: readonly BotRaceCandidate[] = []
+
 /** Network lifecycle only. The bot director decides races; the UI only presents snapshots. */
 export class RaceBridge {
   snapshot: RaceState | null = null
   private presentation: RacePresentation | null = null
   private installed: RaceBots | null = null
-  private readyKey = ''
-  private roleKey = ''
+  private readyConnected = false
+  private readyId = -1
+  private readyDriving = false
+  private hasRole = false
+  private roleId = -1
+  private roleHost = false
+  private roleConnected = false
   private readonly hooks: BotRaceHooks
 
   constructor(private readonly ctx: {
@@ -29,7 +36,7 @@ export class RaceBridge {
     candidates(): readonly BotRaceCandidate[]
     send(message: ClientMessage): void
   }) {
-    this.hooks = { now: ctx.now, candidates: () => this.driving ? ctx.candidates() : [], publish: race => {
+    this.hooks = { now: ctx.now, candidates: () => this.driving ? ctx.candidates() : EMPTY_CANDIDATES, publish: race => {
       const role = ctx.role()
       if (role.connected && role.host) ctx.send({ type: 'race', race })
     } }
@@ -40,10 +47,12 @@ export class RaceBridge {
 
   update(): void {
     const role = this.ctx.role()
-    const ready = role.connected ? `${role.id}:${this.driving}` : ''
-    if (ready !== this.readyKey) {
-      this.readyKey = ready
-      if (role.connected) this.ctx.send({ type: 'race-ready', driving: this.driving })
+    const driving = this.driving
+    if (role.connected !== this.readyConnected || (role.connected && (role.id !== this.readyId || driving !== this.readyDriving))) {
+      this.readyConnected = role.connected
+      this.readyId = role.connected ? role.id : -1
+      this.readyDriving = role.connected ? driving : false
+      if (role.connected) this.ctx.send({ type: 'race-ready', driving })
     }
     const bots = role.connected && role.host && this.ctx.synced() && this.presentation ? this.ctx.bots() : null
     if (bots !== this.installed) {
@@ -52,8 +61,13 @@ export class RaceBridge {
       bots?.setRaces?.(this.hooks)
       bots?.applyRace?.(this.snapshot)
     }
-    const key = `${role.id}:${role.host}:${role.connected}`
-    if (key !== this.roleKey) { this.roleKey = key; this.present() }
+    if (!this.hasRole || role.id !== this.roleId || role.host !== this.roleHost || role.connected !== this.roleConnected) {
+      this.hasRole = true
+      this.roleId = role.id
+      this.roleHost = role.host
+      this.roleConnected = role.connected
+      this.present()
+    }
   }
 
   receive(snapshot: RaceState | null): void {
@@ -79,7 +93,8 @@ export class RaceBridge {
   }
 
   disconnect(): void {
-    this.readyKey = ''; this.roleKey = ''
+    this.readyConnected = false; this.readyId = -1; this.readyDriving = false
+    this.hasRole = false; this.roleId = -1; this.roleHost = false; this.roleConnected = false
     this.installed?.setRaces?.(null); this.installed = null
     this.snapshot = null
     this.present()
