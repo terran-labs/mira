@@ -109,14 +109,14 @@ export class Ripples {
   }
   private sampleCoord(p:any,lighting=false):any {
     // Since 0.06 < 0.5, smoothstep(0, 0.06, p) * smoothstep(0, 0.06, 1 - p) === smoothstep(0, 0.06, min(p, 1 - p)).
-    const e2=smoothstep(vec2(0),vec2(.06),p.min(float(1).sub(p)))
+    const e2=smoothstep(vec2(0),vec2(.06),p.min(float(1).sub(p))).toVar()
     return this.sampleHeight(p,lighting).mul(e2.x.mul(e2.y)).mul(this.active)
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
-    const delta=worldXZ.sub(this.origin).sub(this.halfExtent)
+    const delta=worldXZ.sub(this.origin).sub(this.halfExtent).toVar()
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-    const p=local.mul(this.invExtent).add(.5)
+    const p=local.mul(this.invExtent).add(.5).toVar()
     return this.sampleCoord(p,lighting)
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
@@ -126,9 +126,9 @@ export class Ripples {
       const out=float(0).toVar()
       // Uniform guard skips tile wrap, 4 smoothsteps, and texture fetch on every sea vertex when asleep.
       If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
-        const delta=xz.sub(this.origin).sub(this.halfExtent)
+        const delta=xz.sub(this.origin).sub(this.halfExtent).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-        const p=local.mul(this.invExtent).add(.5)
+        const p=local.mul(this.invExtent).add(.5).toVar()
         const inWindow=p.x.greaterThan(0).and(p.x.lessThan(1)).and(p.y.greaterThan(0)).and(p.y.lessThan(1))
         If(inWindow,()=>{
           out.assign(this.sampleCoord(p,false).mul(this.lift))
@@ -136,7 +136,7 @@ export class Ripples {
       })
       return out
     })
-    return compute(worldXZ)
+    return compute(worldXZ).toVar()
   }
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   /** Surface slope (dx, dz) directly, sharing one 4-smoothstep window edge instead of 4x4 + normalize + div. */
@@ -146,20 +146,20 @@ export class Ripples {
       const s=vec2(0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
-        const delta=xz.sub(this.origin).sub(this.halfExtent)
+        const delta=xz.sub(this.origin).sub(this.halfExtent).toVar()
         const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-        const coord=local.mul(this.invExtent).add(.5)
+        const coord=local.mul(this.invExtent).add(.5).toVar()
         const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
         If(inWindow,()=>{
           const inv=this.invCells
-          const e2=smoothstep(vec2(0),vec2(.06),coord.min(float(1).sub(coord)))
+          const e2=smoothstep(vec2(0),vec2(.06),coord.min(float(1).sub(coord))).toVar()
           const scale=this.slopeScale.mul(e2.x.mul(e2.y))
           // Difference total (r) and calm (b) channels together, then apply wakeSheen once to the vec2 gradient.
           const sR=this.source.sample(coord.add(vec2(inv,0))).level(float(0)).rb
           const sL=this.source.sample(coord.sub(vec2(inv,0))).level(float(0)).rb
           const sU=this.source.sample(coord.add(vec2(0,inv))).level(float(0)).rb
           const sD=this.source.sample(coord.sub(vec2(0,inv))).level(float(0)).rb
-          const dX=sR.sub(sL), dZ=sU.sub(sD)
+          const dX=sR.sub(sL).toVar(), dZ=sU.sub(sD).toVar()
           const gradR=vec2(dX.x,dZ.x), gradB=vec2(dX.y,dZ.y)
           const grad=this.wakeSheen.equal(1).select(gradR,gradB.add(gradR.sub(gradB).mul(this.wakeSheen)))
           s.assign(grad.mul(scale))
@@ -167,7 +167,7 @@ export class Ripples {
       })
       return s
     })
-    return compute(worldXZ)
+    return compute(worldXZ).toVar()
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleNormal(worldXZ:any):any {
@@ -182,12 +182,12 @@ export class Ripples {
     this.source.value=this.targets[0].texture;this.index=0
     const material=new T.MeshBasicNodeMaterial()
     material.fragmentNode=Fn(()=>{
-      const p=uv().add(this.shift), d=1/this.cells
+      const p=uv().add(this.shift).toVar(), d=1/this.cells
       const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
       const baseCur=vec2(0).toVar(), basePrior=vec2(0).toVar()
       // Guard texture fetches behind inside/stepWave so border-shifted and injection-only passes skip 4-5 reads.
       If(inside,()=>{
-        const state=this.source.sample(p).level(float(0)), h=state.rb, previous=state.ga
+        const state=this.source.sample(p).level(float(0)).toVar(), h=state.rb, previous=state.ga
         If(this.stepWave.greaterThan(0),()=>{
           const sample=(offset:any)=>this.source.sample(p.add(offset)).level(float(0)).rb
           const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
@@ -200,7 +200,7 @@ export class Ripples {
         })
       })
       const impulse=vec2(0).toVar()
-      const world=uv().mul(this.extent).add(this.origin)
+      const world=uv().mul(this.extent).add(this.origin).toVar()
       If(this.eventCount.greaterThan(0),()=>{
         const sum=vec2(0).toVar()
         // Negative packed radius marks ordinary bow/stern forcing. Both fields share
@@ -221,7 +221,7 @@ export class Ripples {
         }
         impulse.assign(sum)
       })
-      const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv())))
+      const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv()))).toVar()
       const edge=e2.x.mul(e2.y)
       const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
       const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
