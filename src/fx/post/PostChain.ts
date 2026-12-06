@@ -1,5 +1,5 @@
 import { glassStyle } from '../../ui/inspector/params'
-import { monumentPhenomena } from '../../../shared/previewParams'
+import { hoverSubMode, monumentPhenomena } from '../../../shared/previewParams'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { channel } from '../../core/channel'
@@ -708,8 +708,9 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
+    const cameraHistory = hoverSubMode.value ? '' : preset?.value('camera.mode') ?? params.get('camera.mode')?.value
     const historyKey = temporalOn
-      ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}`
+      ? `${preset?.value('world.curve') ?? params.get('world.curve')?.value}|${preset?.value('world.seed') ?? params.get('world.seed')?.value}|${preset?.value('terrain.kind') ?? params.get('terrain.kind')?.value}|${preset?.value('terrain.planetSize') ?? params.get('terrain.planetSize')?.value}|${cameraHistory}`
       : ''
     const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
@@ -959,11 +960,16 @@ export class PostChain {
     // Changing seats invalidates the previous image even at rest. The resolve shader
     // and its render targets can be reused for the new view.
     const cameraMode = params.get('camera.mode')?.value
-    const jumped = !this.hasPrev || cameraMode !== this.prevCameraMode || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
+    const seatChanged = Boolean(hoverSubMode.value) && cameraMode !== this.prevCameraMode
+    const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
-    if (jumped && this.built?.temporalNode) { this.built.temporalNode.resetHistory(); this.historyResets++ }
+    if (jumped && this.built?.temporalNode) {
+      if (hoverSubMode.value) this.built.temporalNode.resetHistory()
+      else this.built.temporalNode.setSize(1, 1)
+      this.historyResets++
+    }
     this.prevOrientation.copy(camera.quaternion)
     if (jumped) { this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix) }
     ;(u.prevView.value as THREE.Matrix4).copy(this.prevView)
