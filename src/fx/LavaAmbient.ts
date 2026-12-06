@@ -155,9 +155,8 @@ export class LavaAmbient implements System {
       const home = fract(gathered.sub(camXZ.mul(invFlameBox))).sub(0.5).mul(flameBox).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
       const inBox = float(1).sub(smoothstep(float(flameBox * 0.38), float(flameBox * 0.5), offCentre.x.max(offCentre.y))).toVar()
-      const grow = smoothstep(0, 0.2, age).toVar(), die = float(1).sub(smoothstep(0.68, 1, age)).toVar()
-      // Guard bed texture fetch, patch noise, swell sines, breathe, and lean so dry-land and
-      // box-culled flame instances skip up to 15 trig ops and collapse to zero cleanly.
+      // Guard bed texture fetch, patch noise, swell sines, age smoothsteps, breathe, and lean so dry-land and
+      // box-culled flame instances skip up to 17 ops and collapse to zero cleanly.
       const flameGeom = Fn(() => {
         const outPos = vec3(home.x, this.level, home.y).toVar()
         const outW = float(0).toVar()
@@ -176,6 +175,7 @@ export class LavaAmbient implements System {
             })
             const where = inBox.mul(openWeight.max(shore.mul(0.85))).mul(fireCap).toVar()
             If(where.greaterThan(0.02), () => {
+              const grow = smoothstep(0, 0.2, age).toVar(), die = float(1).sub(smoothstep(0.68, 1, age)).toVar()
               const basePos = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(swellLift(home)), home.y).toVar()
               const scale = this.fire.max(0.5).min(1.5).toVar()
               const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1))).toVar()
@@ -226,7 +226,6 @@ export class LavaAmbient implements System {
       const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
       const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y))).toVar()
-      const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
       // Guard bed fetch, patch noise, ember curl/pow, and swell sines behind live-box & depth tests,
       // and branch ember vs spark trajectories so sparks skip curl noise + pow(1.6).
       // Returns vec4(worldPos, where) so size and glow skip dead instances with one shared Fn evaluation.
@@ -279,6 +278,7 @@ export class LavaAmbient implements System {
         const out = vec4(0, 0, 0, 0).toVar()
         const w = emberVert.w.toVar()
         If(w.greaterThan(0.02), () => {
+          const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
           const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
           const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
           out.assign(vec4(glowCol, fade.mul(w)))
@@ -309,8 +309,7 @@ export class LavaAmbient implements System {
       const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
       const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y))).toVar()
-      const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
-      // Only shoreline instances (shore > 0.02, ~10% of the box) draw smoke; guard bed fetch and swell sines.
+      // Only shoreline instances (shore > 0.02, ~10% of the box) draw smoke; guard bed fetch, fade, and swell sines.
       const smokeVert = Fn(() => {
         const outPos = vec3(home.x, this.level, home.y).toVar()
         const outAlpha = float(0).toVar()
@@ -320,6 +319,7 @@ export class LavaAmbient implements System {
           If(depth.greaterThan(-0.12).and(depth.lessThan(0.95)), () => {
             const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth))).toVar()
             If(shore.greaterThan(0.02), () => {
+              const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
               const drift = this.wind.mul(age).mul(life).mul(0.6).toVar()
               outPos.assign(vec3(home.x.add(drift.x), this.level.add(0.04).add(swellLift(home)).add(age.mul(3.5)), home.y.add(drift.y)))
               outAlpha.assign(fade.mul(shore).mul(inBox).mul(emberCap).mul(0.26).mul(L.smoke))
