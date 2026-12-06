@@ -46,6 +46,8 @@ const SKIRT_DEPTH = 15
 
 /** Cell normal-Y threshold below which a cliff (> ~42 deg) may adapt its diagonal split. */
 const CLIFF_FLIP_NY = 0.74
+/** Squared horizontal gradient equivalent of `1 / sqrt(gx^2 + 1 + gz^2) < CLIFF_FLIP_NY`. */
+const CLIFF_FLIP_GRAD_SQ = 1 / (CLIFF_FLIP_NY * CLIFF_FLIP_NY) - 1
 /** Minimum metre advantage needed to flip a cliff diagonal, keeping planar cells Rapier-exact. */
 const CLIFF_FLIP_HYST = 0.15
 /** Minimum distance from any road centreline before diagonal adaptation is permitted. */
@@ -240,20 +242,21 @@ function fillChunk(
       const b = a + 1
       const cIdx = a + v
       const e = cIdx + 1
-      const h00 = P[a * 3 + 1]
-      const h10 = P[b * 3 + 1]
-      const h01 = P[cIdx * 3 + 1]
-      const h11 = P[e * 3 + 1]
-      const gx = (h10 - h00 + (h11 - h01)) * inv2c
-      const gz = (h01 - h00 + (h11 - h10)) * inv2c
-      const cellNy = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
       const clearOfRoad = RD[a] > CLIFF_ROAD_CLEAR
         && RD[b] > CLIFF_ROAD_CLEAR
         && RD[cIdx] > CLIFF_ROAD_CLEAR
         && RD[e] > CLIFF_ROAD_CLEAR
-      const flip = cellNy < CLIFF_FLIP_NY
-        && clearOfRoad
-        && Math.abs(h00 - h11) + CLIFF_FLIP_HYST < Math.abs(h10 - h01)
+      let flip = false
+      if (clearOfRoad) {
+        const h00 = P[a * 3 + 1]
+        const h10 = P[b * 3 + 1]
+        const h01 = P[cIdx * 3 + 1]
+        const h11 = P[e * 3 + 1]
+        const gx = (h10 - h00 + (h11 - h01)) * inv2c
+        const gz = (h01 - h00 + (h11 - h10)) * inv2c
+        flip = gx * gx + gz * gz > CLIFF_FLIP_GRAD_SQ
+          && Math.abs(h00 - h11) + CLIFF_FLIP_HYST < Math.abs(h10 - h01)
+      }
       if (flip) {
         flipped[cellIdx] = 1
         idxArr[pIdx++] = a
@@ -459,7 +462,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   markStaticCurveTree(group)
 
   const size = data.size
+  const halfSize = size * 0.5
   const invSize = 1 / size
+  const invCell = 1 / data.cell
+  const invCells = 1 / cells
   const wrapShift = new THREE.Vector3()
   /** Move a chunk to the image nearest (x, z). */
   const place = (ch: Chunk, x: number, z: number) => {
@@ -478,33 +484,40 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   return {
     group,
     heightAt(x, z) {
-      const gx = (wrapCoord(x, size) + size / 2) / data.cell
-      const gz = (wrapCoord(z, size) + size / 2) / data.cell
-      const cx = Math.min(perSide - 1, Math.floor(gx / cells))
-      const cz = Math.min(perSide - 1, Math.floor(gz / cells))
+      const gx = (wrapCoord(x, size) + halfSize) * invCell
+      const gz = (wrapCoord(z, size) + halfSize) * invCell
+      const cx = Math.min(perSide - 1, Math.floor(gx * invCells))
+      const cz = Math.min(perSide - 1, Math.floor(gz * invCells))
       const ch = chunks[cz * perSide + cx]
       const stride = Math.min(STRIDES[ch.level], cells)
+      const invStride = 1 / stride
       const lx = gx - ch.x0, lz = gz - ch.z0
-      const ix = Math.min(cells - stride, Math.floor(lx / stride) * stride)
-      const iz = Math.min(cells - stride, Math.floor(lz / stride) * stride)
-      const fx = (lx - ix) / stride, fz = (lz - iz) / stride
+      const ix = Math.min(cells - stride, Math.floor(lx * invStride) * stride)
+      const iz = Math.min(cells - stride, Math.floor(lz * invStride) * stride)
+      const fx = (lx - ix) * invStride, fz = (lz - iz) * invStride
       if (stride === 1 && ch.detail) {
         const start = ch.detail.offsets[iz * cells + ix]
         if (start >= 0) {
-          const sx = Math.min(1, Math.floor(fx*2)), sz = Math.min(1, Math.floor(fz*2))
-          const u = fx*2-sx, v = fz*2-sz
+          const sx = Math.min(1, Math.floor(fx * 2)), sz = Math.min(1, Math.floor(fz * 2))
+          const u = fx * 2 - sx, v = fz * 2 - sz
           const geometry = ch.detail.geometry
-          const p = geometry.getAttribute('position')
-          const first = start + (2*sz+sx)*6
-          const y = (i: number) => p.getY(geometry.index!.getX(first+i))
-          return u+v <= 1 ? y(0)*(1-u-v) + y(1)*v + y(2)*u
-            : y(5)*(u+v-1) + y(4)*(1-u) + y(3)*(1-v)
+          const posArr = geometry.getAttribute('position').array as Float32Array
+          const idxArr = geometry.index!.array
+          const first = start + (2 * sz + sx) * 6
+          if (u + v <= 1) {
+            return posArr[idxArr[first] * 3 + 1] * (1 - u - v)
+              + posArr[idxArr[first + 1] * 3 + 1] * v
+              + posArr[idxArr[first + 2] * 3 + 1] * u
+          }
+          return posArr[idxArr[first + 5] * 3 + 1] * (u + v - 1)
+            + posArr[idxArr[first + 4] * 3 + 1] * (1 - u)
+            + posArr[idxArr[first + 3] * 3 + 1] * (1 - v)
         }
       }
-      const positions = ch.base.getAttribute('position')
+      const posArr = ch.base.getAttribute('position').array as Float32Array
       const row = cells + 1, i = iz * row + ix
-      const h00 = positions.getY(i), h10 = positions.getY(i + stride)
-      const h01 = positions.getY(i + stride * row), h11 = positions.getY(i + stride * (row + 1))
+      const h00 = posArr[i * 3 + 1], h10 = posArr[(i + stride) * 3 + 1]
+      const h01 = posArr[(i + stride * row) * 3 + 1], h11 = posArr[(i + stride * (row + 1)) * 3 + 1]
       if (stride === 1 && !ch.detail && ch.flipped[iz * cells + ix] === 1) {
         return fz >= fx
           ? h00 + (h11 - h01) * fx + (h01 - h00) * fz

@@ -4,7 +4,7 @@ import { clipmapSpacing, microDisplacement, microDisplacementScale } from '../..
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
-import { MORPH_START, RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from './clipmapGrid'
+import { MORPH_START, RING_RADIUS as R, ringHole, ringIndices, ringVertexInto, snapRing } from './clipmapGrid'
 import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
@@ -64,70 +64,99 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     yield
   }
   // Ground effects and cords query the drawn triangle, including the moving transition strip.
-  const vertex = (ring: T.Mesh, ix: number, iz: number) => {
+  const vA = { x: 0, y: 0, z: 0 }, vB = { x: 0, y: 0, z: 0 }, vC = { x: 0, y: 0, z: 0 }, vD = { x: 0, y: 0, z: 0 }
+  const vertexInto = (ring: T.Mesh, ix: number, iz: number, out: { x: number; y: number; z: number }) => {
     const s = ring.scale.x
     const eye = field.eye.value
-    const { x, z } = ringVertex(ix, iz, s, ring.position.x, ring.position.z, eye.x, eye.y, data.size / 2)
-    let y = sampler.heightAt(x, z)
+    const halfTile = data.size * 0.5
+    ringVertexInto(ix, iz, s, ring.position.x, ring.position.z, eye.x, eye.y, halfTile, out)
+    let y = sampler.heightAt(out.x, out.z)
     if (s < data.cell) {
-      const gx = (x+data.size/2)/data.cell, gz = (z+data.size/2)/data.cell
-      const n = data.resolution-1
-      const pixel = (i: number, j: number, flag: number) => Math.floor(field.atlas.image.data![4*((j%n+n)%n*n+(i%n+n)%n)+3] / flag) % 2
-      const i = Math.floor(gx), j = Math.floor(gz), u = gx-i, v = gz-j
-      const mask = (flag: number) => u+v <= 1 ? pixel(i,j,flag)*(1-u-v)+pixel(i+1,j,flag)*u+pixel(i,j+1,flag)*v :
-        pixel(i+1,j+1,flag)*(u+v-1)+pixel(i,j+1,flag)*(1-u)+pixel(i+1,j,flag)*(1-v)
+      const invCell = 1 / data.cell
+      const gx = (out.x + halfTile) * invCell, gz = (out.z + halfTile) * invCell
+      const n = data.resolution - 1
+      const atlas = field.atlas.image.data!
+      const i = Math.floor(gx), j = Math.floor(gz), u = gx - i, v = gz - j
+      const i0 = ((i % n) + n) % n, i1 = i0 + 1 < n ? i0 + 1 : 0
+      const j0 = ((j % n) + n) % n, j1 = j0 + 1 < n ? j0 + 1 : 0
+      const row0 = j0 * n, row1 = j1 * n
+      const w00 = atlas[4 * (row0 + i0) + 3]
+      const w10 = atlas[4 * (row0 + i1) + 3]
+      const w01 = atlas[4 * (row1 + i0) + 3]
+      const w11 = atlas[4 * (row1 + i1) + 3]
+      const lowTri = u + v <= 1
+      const mask = (flag: number) => lowTri
+        ? (Math.floor(w00 / flag) % 2) * (1 - u - v) + (Math.floor(w10 / flag) % 2) * u + (Math.floor(w01 / flag) % 2) * v
+        : (Math.floor(w11 / flag) % 2) * (u + v - 1) + (Math.floor(w01 / flag) % 2) * (1 - u) + (Math.floor(w10 / flag) % 2) * (1 - v)
       const base = y
-      if (mask(SMOOTH_FLAG) > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data,gx,gz)-y))
+      if (mask(SMOOTH_FLAG) > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
       if (s === field.finest.value && field.microGain.value > 0) {
-        const distance = Math.max(Math.abs(x-eye.x), Math.abs(z-eye.y))/s
+        const distance = Math.max(Math.abs(out.x - eye.x), Math.abs(out.z - eye.y)) / s
         const range = 1 - T.MathUtils.smoothstep(distance, MICRO_FADE_START, MORPH_START)
-        const shore = T.MathUtils.smoothstep(base-field.sea.value, 1, 4)
-        const k = field.profile.value
-        const bend = Math.sin(x*k.z+z*k.w)
-        const phase = x*k.x+z*k.y+1.5*bend
-        const { x: second, y: cross } = field.harmonics.value
-        const wave = (1-second-cross)*Math.sin(phase) + second*Math.sin(2*phase) + cross*bend
-        y += MICRO_HEIGHT * field.microGain.value * mask(MICRO_FLAG) * range * shore * wave
+        const shore = T.MathUtils.smoothstep(base - field.sea.value, 1, 4)
+        const gain = MICRO_HEIGHT * field.microGain.value * range * shore
+        if (gain > 1e-6) {
+          const m = mask(MICRO_FLAG)
+          if (m > 0) {
+            const k = field.profile.value
+            const bend = Math.sin(out.x * k.z + out.z * k.w)
+            const phase = out.x * k.x + out.z * k.y + 1.5 * bend
+            const { x: second, y: cross } = field.harmonics.value
+            const wave = (1 - second - cross) * Math.sin(phase) + second * Math.sin(2 * phase) + cross * bend
+            y += gain * m * wave
+          }
+        }
       }
     }
-    return {x,y,z}
+    out.y = y
+  }
+  const triHeight = (
+    p: { x: number; y: number; z: number }, q: { x: number; y: number; z: number }, r: { x: number; y: number; z: number },
+    x: number, z: number,
+  ): number => {
+    const det = (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x)
+    if (det <= 0) return Number.NaN
+    const invDet = 1 / det
+    const u = ((x - p.x) * (r.z - p.z) - (z - p.z) * (r.x - p.x)) * invDet
+    const v = ((q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x)) * invDet
+    return u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9 ? p.y + (q.y - p.y) * u + (r.y - p.y) * v : Number.NaN
   }
   return {
     group, updateLod, updateSteps,
     update(next) { for (const _ of updateSteps(next)) { /* synchronous rebuild */ } },
     setLodDistances() { /* spacing follows the graphics preset directly */ },
     heightAt(rawX, rawZ) {
-      const x = nearestImage(rawX, field.eye.value.x, data.size)
-      const z = nearestImage(rawZ, field.eye.value.y, data.size)
+      const eyeX = field.eye.value.x, eyeZ = field.eye.value.y
+      const x = nearestImage(rawX, eyeX, data.size)
+      const z = nearestImage(rawZ, eyeZ, data.size)
       const finest = rings[0].scale.x
-      const distance = Math.max(Math.abs(x-field.eye.value.x), Math.abs(z-field.eye.value.y))
-      if (finest === data.cell && distance < (MORPH_START-1)*finest) return sampler.heightAt(x,z)
+      const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
+      if (finest === data.cell && distance < (MORPH_START - 1) * finest) return sampler.heightAt(x, z)
       for (let level = 0; level < rings.length; level++) {
         const ring = rings[level]
         if (!ring.visible) continue
-        const s = ring.scale.x, ix = Math.floor((x-ring.position.x)/s), iz = Math.floor((z-ring.position.z)/s)
-        const hx = ringHole(field.eye.value.x,s), hz = ringHole(field.eye.value.y,s)
+        const s = ring.scale.x, invS = 1 / s
+        const ix = Math.floor((x - ring.position.x) * invS), iz = Math.floor((z - ring.position.z) * invS)
+        const hx = ringHole(eyeX, s), hz = ringHole(eyeZ, s)
         // Away from the morph strip the first cell contains the point. A moving
         // vertex can shift its triangle by at most one cell along either axis.
-        for (const jOffset of CELL_OFFSETS) {
-          const j = iz + jOffset
+        for (let jo = 0; jo < 3; jo++) {
+          const j = iz + CELL_OFFSETS[jo]
           if (j < -R || j >= R) continue
-          for (const iOffset of CELL_OFFSETS) {
-            const i = ix + iOffset
+          for (let io = 0; io < 3; io++) {
+            const i = ix + CELL_OFFSETS[io]
             if (i < -R || i >= R) continue
-            if (level && i >= hx-R/2 && i < hx+R/2 && j >= hz-R/2 && j < hz+R/2) continue
-            const a=vertex(ring,i,j), b=vertex(ring,i+1,j), c=vertex(ring,i,j+1), d=vertex(ring,i+1,j+1)
-            for (const [p,q,r] of [[a,b,c],[d,c,b]]) {
-              const det=(q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x)
-              if (det <= 0) continue
-              const u=((x-p.x)*(r.z-p.z)-(z-p.z)*(r.x-p.x))/det
-              const v=((q.x-p.x)*(z-p.z)-(q.z-p.z)*(x-p.x))/det
-              if (u >= -1e-9 && v >= -1e-9 && u+v <= 1+1e-9) return p.y+(q.y-p.y)*u+(r.y-p.y)*v
-            }
+            if (level && i >= hx - R / 2 && i < hx + R / 2 && j >= hz - R / 2 && j < hz + R / 2) continue
+            vertexInto(ring, i, j, vA); vertexInto(ring, i + 1, j, vB)
+            vertexInto(ring, i, j + 1, vC); vertexInto(ring, i + 1, j + 1, vD)
+            const h1 = triHeight(vA, vB, vC, x, z)
+            if (h1 === h1) return h1
+            const h2 = triHeight(vD, vC, vB, x, z)
+            if (h2 === h2) return h2
           }
         }
       }
-      return sampler.heightAt(x,z)
+      return sampler.heightAt(x, z)
     },
     stats() {
       const levels = rings.filter(r => r.visible).map(() => 1)

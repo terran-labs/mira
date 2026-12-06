@@ -4,17 +4,23 @@ export const RING_RADIUS = 32
 export const MORPH_START = RING_RADIUS - 9
 export const MORPH_END = RING_RADIUS - 3
 
-/** Unbent world position of a morphed vertex. Keep in step with ClipmapField.nodes(). */
-export function ringVertex(ix: number, iz: number, spacing: number, ox: number, oz: number,
-  eyeX: number, eyeZ: number, halfTile: number) {
+/** Unbent world position of a morphed vertex into `out` (zero allocation). Keep in step with ClipmapField.nodes(). */
+export function ringVertexInto(ix: number, iz: number, spacing: number, ox: number, oz: number,
+  eyeX: number, eyeZ: number, halfTile: number, out: { x: number; z: number }): void {
   const wx = ox + ix * spacing, wz = oz + iz * spacing
   const distance = Math.max(Math.abs(wx - eyeX), Math.abs(wz - eyeZ)) / spacing
   const t = Math.max(0, Math.min(1, (distance - MORPH_START) / (MORPH_END - MORPH_START)))
   const morph = t * t * (3 - 2 * t)
-  return {
-    x: Math.max(eyeX - halfTile, Math.min(eyeX + halfTile, wx - (ix & 1) * (1 - 2 * (iz & 1)) * spacing * morph)),
-    z: Math.max(eyeZ - halfTile, Math.min(eyeZ + halfTile, wz - (iz & 1) * spacing * morph)),
-  }
+  out.x = Math.max(eyeX - halfTile, Math.min(eyeX + halfTile, wx - (ix & 1) * (1 - 2 * (iz & 1)) * spacing * morph))
+  out.z = Math.max(eyeZ - halfTile, Math.min(eyeZ + halfTile, wz - (iz & 1) * spacing * morph))
+}
+
+/** Unbent world position of a morphed vertex. Keep in step with ClipmapField.nodes(). */
+export function ringVertex(ix: number, iz: number, spacing: number, ox: number, oz: number,
+  eyeX: number, eyeZ: number, halfTile: number) {
+  const out = { x: 0, z: 0 }
+  ringVertexInto(ix, iz, spacing, ox, oz, eyeX, eyeZ, halfTile, out)
+  return out
 }
 
 export function snapRing(camera: number, spacing: number): number {

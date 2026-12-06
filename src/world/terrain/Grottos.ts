@@ -43,7 +43,7 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  step, time, uniform, vec2, vec3,
+  step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
@@ -377,17 +377,15 @@ export class Grottos implements System {
     const out = zone.sub(1).clamp(0, 1)
     const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    // Breath clock is constant per mushroom instance; hoist fract + sin to vertex varying.
-    const vGrottoBreath = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86).toVarying('vGrottoBreath')
+    // Pack per-species ember colour * nightScale and per-instance breath clock into one vec4 varying.
+    const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
-    // Hoist per-species ember colour * nightScale to vertex varying; guard emissive behind nightScale > 0.001.
     const nightScaleV = nightVisNode.mul(grottoGlowU)
     const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-    const vGrottoEmber = emberColV.mul(nightScaleV).toVarying('vGrottoEmber')
+    const vGrottoEmber = vec4(emberColV.mul(nightScaleV), grottoBreathV).toVarying('vGrottoEmber')
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
-      const nightScale = nightVisNode.mul(grottoGlowU).toVar()
-      If(nightScale.greaterThan(0.001), () => {
+      If(nightScaleV.greaterThan(0.001), () => {
         const gillLight = float(0).toVar()
         const u = underside.toVar()
         If(u.greaterThan(0.001), () => {
@@ -398,13 +396,13 @@ export class Grottos implements System {
           const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
           const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
           const pool = float(1).sub(out).pow(1.7)
-          gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoBreath))
+          gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoEmber.w))
         })
         // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
         const rimLight = onRim.mul(0.003)
         const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
         const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-        res.assign(vGrottoEmber.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
+        res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
       return res
     })()

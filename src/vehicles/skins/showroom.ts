@@ -370,10 +370,10 @@ export function roleOf(material: T.Material, meshName = ''): SurfaceRole {
  * the cell centre: (edge distance 0 to 0.5, offset y). Pointy-top cells on a (1, sqrt 3) lattice.
  */
 export const hexCell = Fn(([p]: [N]) => {
-  const r = vec2(1, 1.7320508), invR = vec2(1, 1 / 1.7320508), h = r.mul(.5)
-  const a: N = p.sub(floor(p.mul(invR)).mul(r)).sub(h)
-  const ph: N = p.sub(h)
-  const b: N = ph.sub(floor(ph.mul(invR)).mul(r)).sub(h)
+  const r = vec2(1, 1.7320508), invR = vec2(1, 1 / 1.7320508)
+  const scaled: N = p.mul(invR)
+  const a: N = fract(scaled).sub(.5).mul(r)
+  const b: N = fract(scaled.add(.5)).sub(.5).mul(r)
   const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b)
   const q: N = abs(g)
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
@@ -830,8 +830,8 @@ function buildGlass(source: Standard): T.Material {
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
   // The 2011 canopy reads as pale lavender over the tint, so lift the tint toward white.
-  material.colorNode = mix(perObject(source.color, paint => paint.sources[0]?.color), vec3(.85, .7, 1), .35)
-  material.emissiveNode = perObject(source.emissive, paint => paint.sources[0]?.emissive).mul(source.emissiveIntensity)
+  material.colorNode = varying(mix(perObject(source.color, paint => paint.sources[0]?.color), vec3(.85, .7, 1), .35), 'vGlassColor')
+  material.emissiveNode = varying(perObject(source.emissive, paint => paint.sources[0]?.emissive).mul(source.emissiveIntensity), 'vGlassEmit')
   material.opacityNode = fresnel
   material.roughnessNode = float(.04)
   material.metalnessNode = float(.6)
