@@ -142,8 +142,15 @@ export class ParticleBatch {
       })().toVar()
       const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0))).toVar()
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
-      // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication.
-      const vertTint = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
+      // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication,
+      // and dead particle slots skip lighting ALU in the vertex shader.
+      const vertTint = Fn(() => {
+        const c = vec3(0, 0, 0).toVar()
+        If(aliveBool, () => {
+          c.assign(attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode()))
+        })
+        return c
+      })()
       const vertAlpha = Fn(() => {
         const a = float(0).toVar()
         If(aliveBool, () => {
