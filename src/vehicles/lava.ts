@@ -245,7 +245,7 @@ function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number,kn
  body.resetForces(true);body.resetTorques(true)
  scratchVec.x=F.x*grip;scratchVec.y=F.y*grip;scratchVec.z=F.z*grip;body.addForce(scratchVec,true)
  scratchVec.x=T.x*grip;scratchVec.y=T.y*grip;scratchVec.z=T.z*grip;body.addTorque(scratchVec,true)
- softenedLin.x=a.x+(v.x-a.x)*grip;softenedLin.y=a.y+(v.y-a.y)*grip;softenedLin.z=a.z+(v.z-a.z)*grip;body.setLinvel(softenedLin,true)
+ softenedLin.x=Math.fround(a.x+(v.x-a.x)*grip);softenedLin.y=Math.fround(a.y+(v.y-a.y)*grip);softenedLin.z=Math.fround(a.z+(v.z-a.z)*grip);body.setLinvel(softenedLin,true)
  scratchVec.x=b.x+(w.x-b.x)*grip;scratchVec.y=b.y+(w.y-b.y)*grip;scratchVec.z=b.z+(w.z-b.z)*grip;body.setAngvel(scratchVec,true)
  return softenedLin
 }

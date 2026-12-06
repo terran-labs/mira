@@ -231,7 +231,6 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
     s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
-    if (atSurface === 0 && s.lift < 1e-4) s.lift = 0
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
   }
