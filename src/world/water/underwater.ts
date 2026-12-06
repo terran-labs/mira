@@ -209,7 +209,7 @@ export class Underwater {
                   const fine = vec2(q.x.mul(.8).sub(q.y.mul(.6)), q.x.mul(.6).add(q.y.mul(.8)))
                   // The crossed wave slopes bend red and blue to opposite sides of a focus.
                   const shift = wave.yx.mul(.009).toVar()
-                  const fineShift = vec2(shift.x.mul(.8).sub(shift.y.mul(.6)), shift.x.mul(.6).add(shift.y.mul(.8)))
+                  const fineShift = vec2(shift.x.mul(.8).sub(shift.y.mul(.6)), shift.x.mul(.6).add(shift.y.mul(.8))).toVar()
                   const web = sunWeb(q.add(time.mul(.07)), shift).mul(.83)
                     .add(sunWeb(fine.mul(1.54).sub(time.mul(.095)), fineShift).mul(.32))
                   caustic.assign(web.mul(nearGain).mul(upFace).mul(1.9))

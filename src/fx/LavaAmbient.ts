@@ -148,7 +148,8 @@ export class LavaAmbient implements System {
     {
       const flameBox = BOX * 0.9, invFlameBox = 1 / flameBox
       const { age, own } = lifeCycle(float(2.4).add(seed.z.mul(2.2)))
-      const cellOf = floor(own.mul(FIRES)).toVar(), within = fract(own.mul(FIRES))
+      const ownF = own.mul(FIRES).toVar()
+      const cellOf = floor(ownF).toVar(), within = fract(ownF)
       const fireAt = fract(sin(vec2(cellOf.dot(vec2(127.1, 311.7)), cellOf.dot(vec2(269.5, 183.3)))).mul(43758.5453)).mul(0.7).add(0.15)
       const gathered = cellOf.add(fireAt).mul(1 / FIRES).add(within.sub(0.5).mul(select(isLine, float((FIRE_SPREAD * 1.6) * invFlameBox), float(FIRE_SPREAD * invFlameBox))))
       const home = fract(gathered.sub(camXZ.mul(invFlameBox))).sub(0.5).mul(flameBox).add(camXZ).toVar()
@@ -275,7 +276,7 @@ export class LavaAmbient implements System {
         })
         return out
       })().toVarying('vLavaGlow')
-      const gp = uv().mul(2).sub(1)
+      const gp = uv().mul(2).sub(1).toVar()
       const glowShape = Fn(() => {
         const out = float(0).toVar()
         const r2 = gp.dot(gp).toVar()
