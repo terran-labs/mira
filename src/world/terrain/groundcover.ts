@@ -1356,7 +1356,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       })
     })
     return out
-  })()
+  })().toVar()
   const size = sizeDist.x
   const dist = sizeDist.y
   const tipness = sway.min(1)
@@ -1504,7 +1504,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
       }).Else(() => {
         const mine = plantColour()
-        const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+        const dReach = drawnReach.toVar()
+        const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
         const showMine = own.mul(float(1).sub(far.mul(0.55)))
         const contact = smoothstep(0, 0.22, local.y.mul(sz)).mul(0.45).add(0.55)
         out.assign(vec4(mix(soilCol, mine, showMine).mul(contact), 1))
@@ -1526,7 +1527,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec4(0, 0, 0, 0).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
-      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+      const dReach = drawnReach.toVar()
+      const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
       // How dense the growth round the foot is: one blurred read of the coverage map the
       // terrain shades itself with, faded with distance exactly as the terrain's shade is.
       const dense = float(0).toVar()
@@ -1550,7 +1552,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       out.assign(rootMixNode(vPack.x).mul(vPack.z))
     })
     return out
-  })()
+  })().toVar()
   material.colorNode = Fn(() => {
     const out = vSoil.xyz.toVar()
     If(blendU.x.greaterThan(0.5), () => {
@@ -1574,7 +1576,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec3(0, 0, 0).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
-      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+      const dReach = drawnReach.toVar()
+      const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
       const g = glow.mul(float(1).sub(far)).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
@@ -1673,7 +1676,8 @@ export class GroundCover implements System {
       // growth, not each tuft, so it reads as a damp, shaded meadow floor, not as spots.
       // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
       return Fn(() => {
-        const out = vec3(col).toVar()
+        const baseCol = vec3(col).toVar()
+        const out = vec3(baseCol).toVar()
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
         // squared-distance pre-check skips sqrt() + smoothstep() on ~80% of terrain pixels past ~62 m.
         If(shadeStrength.greaterThan(0.001), () => {
@@ -1692,7 +1696,7 @@ export class GroundCover implements System {
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(mix(col, col.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+            out.assign(mix(baseCol, baseCol.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
           })
         })
         // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.

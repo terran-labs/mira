@@ -158,7 +158,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       })
     })
     return out
-  })()
+  })().toVar()
   const centre = flyState.xyz
   const flyLook = Fn(() => {
     const out = vec2(0, 0).toVar()
@@ -201,7 +201,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       })
     })
     return out
-  })()
+  })().toVar()
   const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
   material.positionNode = centre
   // The quad is five cores wide: the core, and a faint halo round it.
@@ -222,7 +222,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       out.assign(vec2(body, body.add(halo)))
     })
     return out
-  })()
+  })().toVar()
   material.colorNode = mix(lit.xyz, vec3(flyGain, flyGain, flyGain), shape.x.mul(0.35))
   material.opacityNode = shape.y.mul(lit.w)
   material.name = 'fireflies'
