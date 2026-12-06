@@ -217,11 +217,15 @@ export class ImpactFx {
     const side = this.right.copy(Math.abs(dir.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.up.set(1, 0, 0)).cross(dir).normalize()
     const up = this.up.crossVectors(dir, side)
     const count = this.level <= 0 ? 3 : thunder ? 9 : 6
+    const sizeFactor = Math.max(1, size / 0.9)
+    const baseSpeed = (thunder ? 34 : 26) * sizeFactor
+    const baseWidth = (thunder ? 0.05 : 0.035) * sizeFactor
+    const twoPi = Math.PI * 2
     for (let i = 0; i < count; i++) {
-      const a = this.noise() * Math.PI * 2, spread = 0.12 + this.noise() * 0.22
+      const a = this.noise() * twoPi, spread = 0.12 + this.noise() * 0.22
       const v = this.v.copy(dir).addScaledVector(side, Math.cos(a) * spread).addScaledVector(up, Math.sin(a) * spread).normalize()
-        .multiplyScalar((thunder ? 34 : 26) * (0.6 + this.noise() * 0.6) * Math.max(1, size / 0.9))
-      s.life = 0.1 + this.noise() * 0.08; s.width = (thunder ? 0.05 : 0.035) * Math.max(1, size / 0.9)
+        .multiplyScalar(baseSpeed * (0.6 + this.noise() * 0.6))
+      s.life = 0.1 + this.noise() * 0.08; s.width = baseWidth
       this.sparks.emit(lifted, v, s, this.color.copy(color))
     }
   }

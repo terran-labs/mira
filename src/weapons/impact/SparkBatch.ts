@@ -135,7 +135,14 @@ export class SparkBatch {
     const u: N = t.div(life).clamp(0, 1).toVar()
     const tint: N = attribute('sparkTint', 'vec3')
     const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
-    const vertColor: N = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
+    // Skip hotExposure / colour ramp evaluation on expired ring-buffer spark slots.
+    const vertColor: N = Fn(() => {
+      const c = vec3(0, 0, 0).toVar()
+      If(aliveBool, () => {
+        c.assign(solid ? tint : colour.mul(hotExposureNode()).mul(this.glow))
+      })
+      return c
+    })()
     const remU: N = float(1).sub(u).max(0).toVar()
     const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
     const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
@@ -334,7 +341,13 @@ export class SparkBatch {
   flush(): void {
     if (this.lo < 0) return
     const whole = this.wrapped, lo = this.lo, n = this.hi - this.lo + 1
-    for (const [a, size] of this.attributes) { a.clearUpdateRanges(); a.addUpdateRange(whole ? 0 : lo * size, whole ? this.capacity * size : n * size); a.needsUpdate = true }
+    const attrs = this.attributes
+    for (let i = 0; i < attrs.length; i++) {
+      const a = attrs[i][0], size = attrs[i][1]
+      a.clearUpdateRanges()
+      a.addUpdateRange(whole ? 0 : lo * size, whole ? this.capacity * size : n * size)
+      a.needsUpdate = true
+    }
     this.lo = this.hi = -1; this.wrapped = false
   }
 
