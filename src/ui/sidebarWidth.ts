@@ -141,26 +141,36 @@ export function mountSidebarResize({ shell, rail, signal }: SidebarResizeOptions
   strip.append(bar)
   rail.append(strip)
 
+  const onLeftRect = (r: DOMRect) => r.width > 0 && r.left + r.width / 2 < innerWidth / 2
   /** The column is on the right unless it sits on the left half (a left-handed tablet). */
-  const onLeft = () => { const r = rail.getBoundingClientRect(); return r.width > 0 && r.left + r.width / 2 < innerWidth / 2 }
+  const onLeft = () => onLeftRect(rail.getBoundingClientRect())
   /** How wide the column may grow, from its outer edge to the centred HUD less the gap. */
-  const room = () => {
-    const r = rail.getBoundingClientRect(), centre = innerWidth / 2, reach = hudReach()
-    return (onLeft() ? centre - reach - r.left : r.right - (centre + reach)) - CLEAR_GAP
+  const roomFor = (r: DOMRect, left: boolean) => {
+    const centre = innerWidth / 2, reach = hudReach()
+    return (left ? centre - reach - r.left : r.right - (centre + reach)) - CLEAR_GAP
   }
+  const room = () => { const r = rail.getBoundingClientRect(); return roomFor(r, onLeftRect(r)) }
+  let lastMin = -1, lastMax = -1, lastNow = -1
   const apply = (next: number) => {
-    strip.classList.toggle('on-left', onLeft())
-    const space = room()
-    width = clampWidth(next, innerWidth, space)
+    const r = rail.getBoundingClientRect()
+    const left = onLeftRect(r)
+    strip.classList.toggle('on-left', left)
+    const space = roomFor(r, left)
+    const { min, max } = widthLimits(innerWidth, space)
+    width = Math.round(Math.min(max, Math.max(min, Number.isFinite(next) ? next : DEFAULT_WIDTH)))
     const value = `${width}px`
     if (root.style.getPropertyValue('--rail-width') !== value) {
       root.style.setProperty('--rail-width', value)
       // The glass measures its surfaces on this event in the same frame: no lag, no rebuild.
       dispatchEvent(new Event('glassgeometrychange'))
     }
-    const { min, max } = widthLimits(innerWidth, space)
-    strip.setAttribute('aria-valuemin', String(min)); strip.setAttribute('aria-valuemax', String(max))
-    strip.setAttribute('aria-valuenow', String(width)); strip.setAttribute('aria-valuetext', `${width} pixels`)
+    if (min !== lastMin) { lastMin = min; strip.setAttribute('aria-valuemin', String(min)) }
+    if (max !== lastMax) { lastMax = max; strip.setAttribute('aria-valuemax', String(max)) }
+    if (width !== lastNow) {
+      lastNow = width
+      strip.setAttribute('aria-valuenow', String(width))
+      strip.setAttribute('aria-valuetext', `${width} pixels`)
+    }
   }
   const commit = (next: number) => { apply(next); saved = width; saveWidth(width) }
   const reset = () => { saved = null; saveWidth(null); apply(DEFAULT_WIDTH) }
