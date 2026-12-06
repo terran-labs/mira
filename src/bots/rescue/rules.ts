@@ -109,16 +109,27 @@ export function rescueRange(stuckFor: number): number { return RESCUE_RANGE + RA
  * Who goes now: the best scores above the line, at most `max` in all (MAX_RESCUERS at most),
  * none with the setting off.
  */
+function scoreWithHelpers(c: Candidate, s: Situation, helpers: number): number {
+  return 1 - (c.withPlayer ? c.loyalty : 0) - c.distance / 150 + Math.min(GUILT_MAX, s.stuckFor / GUILT_S) - 0.6 * helpers - (s.tag ? 0.4 : 0) + (c.eager ? 0.3 : 0) + (c.floats && s.liquid ? 0.8 : 0)
+}
+
 export function chooseRescuers(candidates: readonly Candidate[], s: Situation, threshold = 0.45, max = MAX_RESCUERS): number[] {
   if (!s.enabled) return []
   const out: number[] = []
   let helpers = s.helpers
   const cap = Math.min(MAX_RESCUERS, max), range = rescueRange(s.stuckFor)
-  const ranked = candidates.filter((c) => c.able && c.distance < range).map((c) => ({ c, score: rescueScore(c, s) })).sort((a, b) => b.score - a.score)
-  for (const { c } of ranked) {
+  if (helpers >= cap) return out
+  const ranked: { c: Candidate; score: number }[] = []
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]
+    if (c.able && c.distance < range) ranked.push({ c, score: scoreWithHelpers(c, s, helpers) })
+  }
+  ranked.sort((a, b) => b.score - a.score)
+  for (let i = 0; i < ranked.length; i++) {
     if (helpers >= cap) break
+    const c = ranked[i].c
     // Re-score with the helpers already chosen: the second one has to want it more.
-    if (rescueScore(c, { ...s, helpers }) < threshold) continue
+    if (scoreWithHelpers(c, s, helpers) < threshold) continue
     out.push(c.id); helpers++
   }
   return out
@@ -133,6 +144,20 @@ export function torn(c: Candidate, s: Situation, threshold = 0.45): boolean {
  * Which way to pull a stuck vehicle out: back along the way it came for a wedge (its recent
  * track, reversed), towards dry ground for a bog, a little uphill for a flip. Unit (x, z).
  */
+const BOG_RADII = [6, 12, 20, 32] as const
+const PULL_COS = new Float64Array(12)
+const PULL_SIN = new Float64Array(12)
+for (let k = 0; k < 12; k++) {
+  const a = (k / 12) * Math.PI * 2
+  PULL_COS[k] = Math.cos(a)
+  PULL_SIN[k] = Math.sin(a)
+}
+
+function unitXZ(x: number, z: number): { x: number; z: number } {
+  const l = Math.hypot(x, z) || 1
+  return { x: x / l, z: z / l }
+}
+
 export function pullDirection(
   kind: 'bogged' | 'flipped' | 'wedged',
   at: { x: number; z: number },
@@ -141,24 +166,30 @@ export function pullDirection(
   dry: (x: number, z: number) => boolean,
   height: (x: number, z: number) => number,
 ): { x: number; z: number } {
-  const unit = (x: number, z: number) => { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l } }
   if (kind === 'bogged') {
-    for (const r of [6, 12, 20, 32]) {
-      let best: { x: number; z: number } | null = null, bestH = -Infinity
+    for (let ri = 0; ri < BOG_RADII.length; ri++) {
+      const r = BOG_RADII[ri]
+      let bestK = -1, bestH = -Infinity
       for (let k = 0; k < 12; k++) {
-        const a = (k / 12) * Math.PI * 2, x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r
-        if (dry(x, z) && height(x, z) > bestH) { bestH = height(x, z); best = { x: Math.cos(a), z: Math.sin(a) } }
+        const x = at.x + PULL_COS[k] * r, z = at.z + PULL_SIN[k] * r
+        if (dry(x, z)) {
+          const h = height(x, z)
+          if (h > bestH) { bestH = h; bestK = k }
+        }
       }
-      if (best) return best
+      if (bestK >= 0) return { x: PULL_COS[bestK], z: PULL_SIN[bestK] }
     }
   }
   if (kind === 'flipped') {
     // Uphill is where the roll-over pull has the ground's help, not its weight against it.
     const gx = height(at.x + 2, at.z) - height(at.x - 2, at.z), gz = height(at.x, at.z + 2) - height(at.x, at.z - 2)
-    if (Math.hypot(gx, gz) > 0.1) return unit(gx, gz)
+    if (gx * gx + gz * gz > 0.01) return unitXZ(gx, gz)
   }
-  if (cameFrom && Math.hypot(cameFrom.x - at.x, cameFrom.z - at.z) > 2) return unit(cameFrom.x - at.x, cameFrom.z - at.z)
-  return unit(-heading.x, -heading.z)
+  if (cameFrom) {
+    const dx = cameFrom.x - at.x, dz = cameFrom.z - at.z
+    if (dx * dx + dz * dz > 4) return unitXZ(dx, dz)
+  }
+  return unitXZ(-heading.x, -heading.z)
 }
 
 /**
