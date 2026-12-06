@@ -17,6 +17,8 @@ export function underwaterLayers(
   return out
 }
 
+const INV_U32 = 1 / 4294967296
+
 /** Event clocks use context time, so a suspended tab never accumulates a backlog. */
 export class UnderwaterAmbience {
   private bus: GainNode
@@ -37,7 +39,7 @@ export class UnderwaterAmbience {
 
   private random() {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0
-    return this.seed / 4294967296
+    return this.seed * INV_U32
   }
 
   update(depth: number, clearance: number, volume: number) {
@@ -59,7 +61,8 @@ export class UnderwaterAmbience {
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
       this.note('shrimp', 1800 + this.random() * 2400, .012, .12 * layer.shrimp)
-      this.shrimpAt = now + (.09 + this.random() ** 2 * 1.2) / Math.max(.2, layer.shrimp)
+      const rr = this.random()
+      this.shrimpAt = now + (.09 + rr * rr * 1.2) / Math.max(.2, layer.shrimp)
     }
     if (!layer.whale) this.whaleAt = Infinity
     else if (!Number.isFinite(this.whaleAt)) this.whaleAt = now + 6 + this.random() * 22

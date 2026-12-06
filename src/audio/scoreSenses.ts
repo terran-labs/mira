@@ -60,10 +60,12 @@ export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Poin
 export function senseRelief(out: number[], from: Point, velocity: Point, heightAt: (x: number, z: number) => number): number[] | undefined {
   const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
   if (!(speedSq > 1)) return undefined
-  const invSpeed = 1 / Math.sqrt(speedSq)
-  const dx = velocity.x * invSpeed, dz = velocity.z * invSpeed
+  const scale = RELIEF_STEP / Math.sqrt(speedSq)
+  const stepX = velocity.x * scale, stepZ = velocity.z * scale
+  let px = from.x, pz = from.z
   for (let i = 0; i < RELIEF_SAMPLES; i++) {
-    const height = heightAt(from.x + dx * RELIEF_STEP * (i + 1), from.z + dz * RELIEF_STEP * (i + 1))
+    px += stepX; pz += stepZ
+    const height = heightAt(px, pz)
     out[i] = Number.isFinite(height) ? height : (i ? out[i - 1] : from.y)
   }
   out.length = RELIEF_SAMPLES
