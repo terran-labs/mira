@@ -233,8 +233,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           rs.assign(q.x.abs().div(width.max(.05)))
         })
         const big = bigDrop.toVar()
-        const spDx = q.x.add(.18).toVar(), spDy = ahead.sub(.18).toVar()
-        const spDistSq = spDx.mul(spDx).add(spDy.mul(spDy)).toVar()
+        const spDistSq = lava ? float(1) : (() => {
+          const spDx = q.x.add(.18).toVar(), spDy = ahead.sub(.18).toVar()
+          return spDx.mul(spDx).add(spDy.mul(spDy)).toVar()
+        })()
         const radial = float(2).toVar()
         if (!lava) {
           If(big.greaterThan(0.001), () => {
@@ -246,7 +248,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           })
         }
         const bigVis = lava ? float(0).greaterThan(1) : big.greaterThan(0.001).and(radial.lessThan(1.12))
-        const hasDrop = lava ? rs.lessThan(1) : rs.lessThan(1).or(spDistSq.lessThan(0.2025)).or(bigVis)
+        const inBead = lava ? rs.lessThan(1) : rs.lessThan(1).or(spDistSq.lessThan(0.2025))
+        const hasDrop = lava ? inBead : inBead.or(bigVis)
         // Skip fractal noise and pow() on transparent outer corners of droplet and large splash quads.
         If(hasDrop, () => {
           const coarse = float(0.5).toVar()
@@ -268,10 +271,19 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             })
           }
           const core = float(0).toVar()
-          If(rs.lessThan(1), () => {
+          const tailFade = float(0).toVar()
+          if (lava) {
             core.assign(float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9))
-          })
-          const tailFade = float(1).sub(fall).max(1e-4).pow(1.6).toVar()
+            tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
+          } else {
+            // Skip pow(1.6) tailFade on outer large-splash wisp pixels where core and sparkle are both zero.
+            If(inBead, () => {
+              If(rs.lessThan(1), () => {
+                core.assign(float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9))
+              })
+              tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
+            })
+          }
           const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength))).toVar()
           const nearDrop = smoothstep(1.5, 4.5, vDist).toVar()
           if (lava) {
@@ -350,17 +362,20 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = select(ringRaw, disc, strip)
-  // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, and age to vertex varying.
-  const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t))
-  const vFoam = vec3(kindLenSqRaw, fadeRaw, ageRaw).toVarying('vFoam')
-  const kindLenSq = vFoam.x, fade = vFoam.y, age = vFoam.z
+  // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, age, and blanket to vertex varying.
+  const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t)).toVar()
+  const blanketRaw = float(1).sub(smoothstep(0, .22, ageRaw))
+  const vFoam = vec4(kindLenSqRaw, fadeRaw, ageRaw, blanketRaw).toVarying('vFoam')
+  const kindLenSq = vFoam.x, fade = vFoam.y, age = vFoam.z, blanket = vFoam.w
   const ring = kindLenSq.lessThan(.25)
   const collar = ring.and(B.w.greaterThan(2.5))
   const ripplet = ring.and(B.w.greaterThan(1.5)).and(collar.not())
-  const blanket = float(1).sub(smoothstep(0, .22, age))
-  const computed = Fn(() => {
-    const out = vec3(0, 1, 0.5).toVar()
+  const shaded = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
     If(fade.greaterThan(0.001), () => {
+      const alpha = float(0).toVar()
+      const lift = float(1).toVar()
+      const lace = float(0.5).toVar()
       If(ring, () => {
         // Rings: skip all 3 FBM calls on the 21.5% transparent outer quad corners (qLen >= 1),
         // and evaluate flecks/lace lazily only on pixels where the subtype's mask is non-zero.
@@ -368,9 +383,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         If(qLenSq.lessThan(1), () => {
           const qLen = qLenSq.sqrt().toVar()
           const around = mx_fractal_noise_float(vec3(q.x.mul(2.2), q.y.mul(2.2), A.x.add(A.z).mul(.13)), octaves, 2, .5).mul(.5).add(.5).toVar()
-          const lace = float(0.5).toVar()
           const opacity = float(0).toVar()
-          const lift = float(1).toVar()
           const rr = qLen.add(around.sub(.5).mul(.12)).toVar()
           If(collar, () => {
             // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
@@ -411,8 +424,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
               lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
             })
           })
-          const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, qLen))).mul(fade)
-          out.assign(vec3(ringAlpha.clamp(0, 1), lift, lace))
+          alpha.assign(opacity.mul(float(1).sub(smoothstep(.92, 1, qLen))).mul(fade).clamp(0, 1))
         })
       }).Else(() => {
         // Along the strip in metres, across it in its own proportions: patches spread as it widens.
@@ -422,29 +434,32 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
         const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs()))).toVar()
         If(profile.greaterThan(0.001), () => {
-          const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5).toVar()
+          lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
           // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
           const open = age.mul(.85).add(.08).toVar()
           const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
           const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
-          const stripAlpha = profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade)
-          out.assign(vec3(stripAlpha.clamp(0, 1), float(1), lace))
+          alpha.assign(profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade).clamp(0, 1))
         })
+      })
+      // Skip lighting mixes and age smoothsteps on all transparent corners and empty ring interiors.
+      If(alpha.greaterThan(0.001), () => {
+        if (lava) {
+          // Churned lava: bright where the crust was broken, crusting over dark as it ages.
+          const col = mix(vec3(3.2, 1.25, .2).mul(lace.mul(.4).add(.8)), vec3(.07, .035, .025), smoothstep(.15, .85, age)).add(vec3(2.5, .9, .1).mul(blanket.mul(.6)))
+          out.assign(vec4(col, alpha))
+        } else {
+          // Fresh foam is white with air; as it settles it takes the liquid's own colour.
+          const fresh = float(1).sub(smoothstep(.05, .7, age))
+          const col = mix(mix(tint, vec3(1, 1, 1), .55), vec3(.95, .98, 1), fresh).mul(light).mul(lace.mul(.15).add(.95)).mul(lift)
+          out.assign(vec4(col, alpha.mul(.95)))
+        }
       })
     })
     return out
   })().toVar()
-  const alpha = computed.x
-  const lace = computed.z
-  m.opacityNode = alpha.mul(.95)
-  // Fresh foam is white with air; as it settles it takes the liquid's own colour.
-  const fresh = float(1).sub(smoothstep(.05, .7, age))
-  m.colorNode = mix(mix(tint, vec3(1, 1, 1), .55), vec3(.95, .98, 1), fresh).mul(light).mul(lace.mul(.15).add(.95)).mul(computed.y)
-  if (lava) {
-    // Churned lava: bright where the crust was broken, crusting over dark as it ages.
-    m.colorNode = mix(vec3(3.2, 1.25, .2).mul(lace.mul(.4).add(.8)), vec3(.07, .035, .025), smoothstep(.15, .85, age)).add(vec3(2.5, .9, .1).mul(blanket.mul(.6)))
-    m.opacityNode = alpha
-  }
+  m.colorNode = shaded.xyz
+  m.opacityNode = shaded.w
   return m
 }
 
@@ -545,13 +560,15 @@ export class Spray {
     const n = sim.packDroplets(drops.a, drops.b, drops.c)
     drops.mesh.geometry.instanceCount = n
     if (n > 0) {
-      for (const a of drops.attributes) { a.clearUpdateRanges(); a.addUpdateRange(0, n * 4); a.needsUpdate = true }
+      const attrs = drops.attributes, count = n * 4
+      for (let i = 0; i < attrs.length; i++) { const a = attrs[i]; a.clearUpdateRanges(); a.addUpdateRange(0, count); a.needsUpdate = true }
     }
     const [A, B, S, L] = foam.arrays
     const m = sim.packSurface(A, B, S, L)
     foam.mesh.geometry.instanceCount = m
     if (m > 0) {
-      for (const a of foam.attributes) { a.clearUpdateRanges(); a.addUpdateRange(0, m * 4); a.needsUpdate = true }
+      const attrs = foam.attributes, count = m * 4
+      for (let i = 0; i < attrs.length; i++) { const a = attrs[i]; a.clearUpdateRanges(); a.addUpdateRange(0, count); a.needsUpdate = true }
     }
   }
   update(dt: number) {
