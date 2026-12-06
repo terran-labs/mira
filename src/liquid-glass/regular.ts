@@ -21,7 +21,8 @@ export const keycapFaceLimit = .075
 // Scale in linear light so bright saturated backdrops retain their hue.
 export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUniforms, at: N): N {
   return Fn(() => {
-    const out = vec3(rgb).toVar()
+    const rgbV = vec3(rgb).toVar()
+    const out = vec3(rgbV).toVar()
     const blend = clamp(distance.negate().sub(1), 0, 1).mul(tuning.inkResponse ?? 1).toVar()
     // Skip EOTF/OETF pow() calls and exposure lookup on perimeter pixels where blend == 0.
     If(blend.greaterThan(0.001), () => {
@@ -30,31 +31,31 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
         const delta = pair.x.sub(pair.y).toVar()
         // When scene brightness is steady (|delta| < 1e-4, ~95% of frames), adapted === linear:
         // evaluate sRGBTransferEOTF (3x pow(2.4)) once instead of twice. When adapting, defer
-        // the second sRGBTransferEOTF(rgb) until luminance actually exceeds limit.
+        // the second sRGBTransferEOTF(rgbV) until luminance actually exceeds limit.
         If(delta.abs().lessThan(1e-4), () => {
-          const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
+          const linear: N = (sRGBTransferEOTF(rgbV) as N).toVar()
           const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
           If(lum.greaterThan(limit), () => {
             const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
-            out.assign(mix(rgb, safe, blend))
+            out.assign(mix(rgbV, safe, blend))
           })
         }).Else(() => {
           const slope = pair.x.add(pair.y).mul(tuning.face.x).add(tuning.face.y)
-          const adapted: N = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
+          const adapted: N = sRGBTransferEOTF(clamp(rgbV.add(delta.mul(slope)), 0, 1))
           const lum = dot(adapted, vec3(.2126, .7152, .0722)).toVar()
           If(lum.greaterThan(limit), () => {
-            const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
+            const linear: N = (sRGBTransferEOTF(rgbV) as N).toVar()
             const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
-            out.assign(mix(rgb, safe, blend))
+            out.assign(mix(rgbV, safe, blend))
           })
         })
       } else {
-        const linear: N = (sRGBTransferEOTF(rgb) as N).toVar()
+        const linear: N = (sRGBTransferEOTF(rgbV) as N).toVar()
         const lum = dot(linear, vec3(.2126, .7152, .0722)).toVar()
         // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
         If(lum.greaterThan(limit), () => {
           const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
-          out.assign(mix(rgb, safe, blend))
+          out.assign(mix(rgbV, safe, blend))
         })
       }
     })
@@ -77,16 +78,16 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     // Phase of the 32-point native grating, unwrapped from the undistorted centre.
     const small = clamp(float(30).sub(radius).mul(1 / 6), 0, 1).toVar()
     const reach = radius.mul(mix(.767, 1.4, small)).toVar()
-    // Skip refraction pow() inside flat card interiors where depth >= reach (shift == 0).
-    const shift = float(0).toVar()
+    // Skip refraction pow() and UV offset inside flat card interiors where depth >= reach (shift == 0).
+    const invSize = (knownInvSize ?? vec2(1).div(size)).toVar()
+    const at = vec2(screen).toVar()
     If(depth.lessThan(reach), () => {
       const absNy = normal.y.abs().toVar()
       const amplitude = mix(.743, float(.832).add(absNy.mul(.044)), small)
       const power = mix(4.28, float(8.75).sub(absNy.mul(.34)), small)
-      shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
+      const shift = radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power))
+      at.assign(clamp(screen.sub(normal.mul(shift).mul(invSize)), 0, 1))
     })
-    const invSize = (knownInvSize ?? vec2(1).div(size)).toVar()
-    const at = clamp(screen.sub(normal.mul(shift).mul(invSize)), 0, 1)
     const detail = (filtered ? filtered(at, float(1.15)) : sample(at)).toVar()
     const wide = vec3(0).toVar()
     if (blurred) {
@@ -140,7 +141,7 @@ export function regularResponse(detail: N, wide: N, dark: N, panel?: N, tuning?:
   const delta = detail.sub(wide).toVar()
   const body = wide.add(delta.mul(0.275)).add(delta.abs().mul(mix(0.22, -0.22, dark))).toVar()
   const luma = dot(body, vec3(.2126, .7152, .0722)).toVar()
-  const luma2 = luma.mul(luma)
+  const luma2 = luma.mul(luma).toVar()
   const gain = mix(vec3(.988, .952, .979).add(vec3(-.076, .028, -.045).mul(luma)),
     vec3(1.317, 1.256, 1.314).add(vec3(-.427, -.351, -.429).mul(luma)), dark)
   const chroma = body.sub(luma).mul(gain)
