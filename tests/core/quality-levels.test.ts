@@ -35,7 +35,9 @@ describe('level presets', () => {
     const strengths = () => LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus'])
     try {
       applyChannelDefaults('beta')
-      expect(strengths()).toEqual([0, 0, 0, 1, 1, 1])
+      const preview = params.get('post.underwaterFocus')!.def.betaDefault
+      expect(preview).toBeGreaterThan(0)
+      expect(strengths()).toEqual([0, 0, 0, preview, preview, preview])
     } finally {
       applyChannelDefaults('production')
     }

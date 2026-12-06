@@ -136,13 +136,13 @@ export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over
  * along its sight line (ending at the surface for a sight line that leaves the water), sharp
  * within post.underwaterFocusNear and fully soft past post.underwaterFocusFar. Drawn only
  * while the camera is in water: above it the pass is not redrawn and its composite is skipped.
- * 0 removes it from the pipeline. Ships off in production (default 0); on in beta (betaDefault 1)
+ * 0 removes it from the pipeline. Ships off in production (default 0); on in beta (betaDefault 0.65)
  * at High, Cinematic and Ultra via PRESET_TABLE for owner review (issue 332).
  */
-export const postUnderwaterFocus = defineParam({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postUnderwaterFocus = defineParam<number>({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, betaDefault: 0.65, min: 0, max: 1.5, step: 0.05, deferred: true })
 export const postUnderwaterFocusScale = defineParam({ id: 'post.underwaterFocusScale', label: 'Underwater focus resolution scale', group: g, scope: c, default: 0.5, min: 0.25, max: 0.5, step: 0.25, deferred: true })
-export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 6, min: 1, max: 40, step: 0.5 })
-export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 20, min: 10, max: 150, step: 1 })
+export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 14, min: 1, max: 40, step: 0.5 })
+export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 60, min: 10, max: 150, step: 1 })
 
 /**
  * Volumetric fog (issue 328; src/fx/post/volumetricFog.ts): the air along each sight line, lit
