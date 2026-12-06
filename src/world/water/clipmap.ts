@@ -103,9 +103,11 @@ const levelData = (object: THREE.Object3D | undefined | null): LevelData | undef
 export function clipmapNodes() {
   // Pack (cell, invHalf, centre.x, centre.z) into one vec4 uniform to cut 3 per-ring onObjectUpdate callbacks to 1.
   const packed = new THREE.Vector4(1, 1 / 32, 0, 0)
+  let lastObj: THREE.Object3D | null | undefined = null
+  let lastData: LevelData | undefined
   const clip = uniform(packed).onObjectUpdate(({ object }) => {
-    const d = levelData(object)
-    return packed.set(d?.cell ?? 1, d?.invHalf ?? (1 / 32), object?.position.x ?? 0, object?.position.z ?? 0)
+    if (object !== lastObj) { lastObj = object; lastData = levelData(object) }
+    return packed.set(lastData?.cell ?? 1, lastData?.invHalf ?? (1 / 32), object?.position.x ?? 0, object?.position.z ?? 0)
   })
   const cell = clip.x
   const invHalf = clip.y
@@ -209,12 +211,13 @@ export class Clipmap {
     this.lastInX = x; this.lastInZ = z; this.lastInY = y
     this.lastMinGround = minGround
     const { base, levels, cells } = this.layout
+    const halfCells = cells * 0.5
     let fx = 0
     let fz = 0
     let prevMoved = false
+    let cell = base
+    let invCell = 1 / base
     for (let l = 0; l < levels; l++) {
-      const cell = base * (1 << l)
-      const invCell = 1 / cell
       const twoCell = 2 * cell
       const invTwoCell = 0.5 * invCell
       const cx = Math.round(x * invTwoCell) * twoCell
@@ -235,17 +238,19 @@ export class Clipmap {
         if (mesh.geometry !== geometry) mesh.geometry = geometry
       }
       if (minGround && l < levels - 1) {
-        if (moved || groundChanged) mesh.visible = minGround(cx, cz, (cells / 2) * cell) <= y + 8
+        if (moved || groundChanged) mesh.visible = minGround(cx, cz, halfCells * cell) <= y + 8
       } else {
         mesh.visible = true
       }
       fx = cx
       fz = cz
       prevMoved = moved
+      cell *= 2
+      invCell *= 0.5
     }
     this.outerOut.x = fx
     this.outerOut.z = fz
-    this.outerOut.half = (cells / 2) * base * (1 << (levels - 1))
+    this.outerOut.half = halfCells * (cell * 0.5)
     return this.outerOut
   }
 
