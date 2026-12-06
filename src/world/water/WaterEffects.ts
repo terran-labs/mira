@@ -76,6 +76,15 @@ export class WaterEffects implements System {
   /** Each vehicle's tyre strikes already splashed (src/vehicles/skip.ts `WheelSkips`). */
   private readonly wheelSeen=new WeakMap<object,Uint32Array>()
   private readonly wheelAt=new Vector3()
+  private lastCamPosX=NaN
+  private lastCamPosY=NaN
+  private lastCamPosZ=NaN
+  private lastCamQx=NaN
+  private lastCamQy=NaN
+  private lastCamQz=NaN
+  private lastCamQw=NaN
+  private lastAcrossBelow:boolean|null=null
+  private syncedStaticAcross=new WeakSet<THREE.Object3D>()
   /** When each vehicle last planed on the water, by this system's clock. */
   private readonly planingAt=new WeakMap<object,number>()
   private time=0
@@ -182,10 +191,11 @@ export class WaterEffects implements System {
           }
         }
         // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged.
+        const airMargin=(v.kind==='hovercraft'||v.kind==='jet')?18:10
         const deepSubmerged=p.y<surface-8&&!v.zorbed&&v.kind!=='hovercraft'&&v.kind!=='jet'
-        if((p.y>surface+18)||deepSubmerged||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
+        if((p.y>surface+airMargin)||deepSubmerged||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
           const existingId=this.ids.get(v)
-          if(p.y>surface+18&&!existingId)continue
+          if(p.y>surface+airMargin&&!existingId)continue
           let presence=0
           if(deepSubmerged){
             const prev=this.wake.get(v)??1
@@ -280,7 +290,15 @@ export class WaterEffects implements System {
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
     const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
     this.applyLens(dt,camKind==='water'?camSurface:-Infinity)
-    game.camera.updateMatrixWorld()
+    const camQ=game.camera.quaternion
+    if(
+      camPos.x!==this.lastCamPosX||camPos.y!==this.lastCamPosY||camPos.z!==this.lastCamPosZ
+      ||camQ.x!==this.lastCamQx||camQ.y!==this.lastCamQy||camQ.z!==this.lastCamQz||camQ.w!==this.lastCamQw
+    ){
+      game.camera.updateMatrixWorld()
+      this.lastCamPosX=camPos.x;this.lastCamPosY=camPos.y;this.lastCamPosZ=camPos.z
+      this.lastCamQx=camQ.x;this.lastCamQy=camQ.y;this.lastCamQz=camQ.z;this.lastCamQw=camQ.w
+    }
     this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
@@ -493,7 +511,12 @@ export class WaterEffects implements System {
   private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
     const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size
     const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
-    across.begin(c.y<camSurface,this.waterAt,camSurface)
+    const camBelow=c.y<camSurface
+    if(camBelow!==this.lastAcrossBelow){
+      this.lastAcrossBelow=camBelow
+      this.syncedStaticAcross=new WeakSet()
+    }
+    across.begin(camBelow,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object,camX,camZ,size))this.sortVehicleAcross(this.player.object)
     const list=knownVehicles??(net?net.audibleVehicles():this.bots.vehicles)
@@ -504,18 +527,26 @@ export class WaterEffects implements System {
     }
     const sceneChildren=game.scene.children
     for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size))across.visit(o)}
+    const syncedStatic=this.syncedStaticAcross
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
-      if(mode==='above'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,1,0);else o.traverseVisible(this.placeAbove)}
-      else if(mode==='below'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,-1,0);else o.traverseVisible(this.placeBelow)}
-      else if(mode==='origin'){if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+      if(mode==='above'){
+        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
+        else o.traverseVisible(this.placeAbove)
+      }else if(mode==='below'){
+        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
+        else o.traverseVisible(this.placeBelow)
+      }else if(mode==='origin'){if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
       else if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
   }
   private near(o:THREE.Object3D,camX:number,camZ:number,size:number){
     let x=o.position.x,z=o.position.z
     if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
-    const dx=nearestImage(x,camX,size)-camX,dz=nearestImage(z,camZ,size)-camZ
+    const half=size*0.5
+    let dx=x-camX,dz=z-camZ
+    if(dx>half||dx<-half)dx=nearestImage(x,camX,size)-camX
+    if(dz>half||dz<-half)dz=nearestImage(z,camZ,size)-camZ
     return dx*dx+dz*dz<SORT_REACH*SORT_REACH
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
