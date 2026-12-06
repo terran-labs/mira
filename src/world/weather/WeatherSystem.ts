@@ -76,10 +76,12 @@ export class WeatherSystem implements System {
     const linvel = b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), v.mass ?? b.mass(), f.atmosphere, this.a)
-    const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
-    if (lift > 0 && terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
-      const cols = knownColumns !== undefined ? knownColumns : thermalColumns(terrain, f.seed)
-      if (cols && cols.length > 0 && hasThermalAt(cols, terrain.wrapSize, p)) {
+    const cols = knownColumns !== undefined
+      ? knownColumns
+      : (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 ? thermalColumns(terrain, f.seed) : null)
+    if (cols && cols.length > 0 && terrain && !v.stuck && !(v.lavaDepth > 0)) {
+      const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
+      if (lift > 0 && hasThermalAt(cols, terrain.wrapSize, p)) {
         const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
         if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
           const scale = lift * Math.min(1, clearance * 0.125) * f.atmosphere * thermals.value * thermalLift.value

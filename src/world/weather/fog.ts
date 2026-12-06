@@ -140,7 +140,7 @@ export interface FogSun {
  * exp(-ac): the camera's term, the same for every pixel, so it arrives as a uniform.
  */
 function meanExp(ac: N, ec: N, ap: N): N {
-  const d = ap.sub(ac) as N
+  const d = ap.sub(ac).toVar() as N
   return select(abs(d).lessThan(1e-3), ec.mul(float(1).sub(d.mul(0.5))), ec.sub(exp(ap.negate())).div(d))
 }
 
@@ -269,7 +269,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       out.assign(meanExp(camU.z, camU.w, above.mul(ah)))
     })
     return out
-  })() as N
+  })().toVar() as N
   const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)) as N
   const hazeTau = Fn(() => {
     const out = float(0).toVar() as N
@@ -277,8 +277,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       out.assign((density as N).mul(L).mul(meanExp(camU.x, camU.y, above.mul(invHeight))))
     })
     return out
-  })() as N
-  const tau = hazeTau.add(dist.mul(dist)) as N
+  })().toVar() as N
+  const tau = hazeTau.add(dist.mul(dist)).toVar() as N
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
 
@@ -356,12 +356,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       return out
     })
-    tauBank = bankDepth()
+    tauBank = bankDepth().toVar()
   }
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
-  const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
+  const tauA = (aerialDensity as N).mul(L).mul(aerialMean).toVar() as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
   // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels,
   // and compute a single scalar exp() when aerial scattering is inactive.
@@ -376,16 +376,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     })
     return out
-  })() as N
+  })().toVar() as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
     const tb = (tauBank as N).toVar() as N
     If(tb.greaterThan(0.0001), () => { out.assign(exp(tb.negate())) })
     return out
-  })() as N
-  const hazeFactor = vec3(1, 1, 1).sub(tHaze)
-  const bankFactor = float(1).sub(tBank)
-  const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank))
+  })().toVar() as N
+  const hazeFactor = vec3(1, 1, 1).sub(tHaze).toVar()
+  const bankFactor = float(1).sub(tBank).toVar()
+  const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank)).toVar()
 
   // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
   // using the CPU-normalized tintNormU and skipping fog colour + tint on zero-haze/airless pixels).
@@ -401,7 +401,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     })
     return out
-  })() as N
+  })().toVar() as N
   if (sun) {
     // A low sun fills the far air: a forward lobe, in the aerial layer's share of the fog only.
     const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)
@@ -423,7 +423,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       return out
     })
-    fogged = fogged.add(sunGlow(sunDir, sunColor))
+    fogged = fogged.add(sunGlow(sunDir, sunColor)).toVar()
   }
   // Fog banks are lit mist: by day brighter than the haze round them (banks.glow), so a bank
   // reads as a pale mass from outside without hiding more of what is behind it.

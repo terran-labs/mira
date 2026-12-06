@@ -100,15 +100,28 @@ const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Ma
 function seededNoise(cells: number, period: number, seed: number): Float32Array {
   const lattice = Math.max(1, Math.round(cells / period))
   let s = (Math.abs(Math.floor(seed)) * 2654435761 + 1) >>> 0
-  const rand = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296 }
-  const g = new Float32Array(lattice * lattice).map(() => rand())
+  const latLen = lattice * lattice
+  const g = new Float32Array(latLen)
+  const inv2p32 = 1 / 4294967296
+  for (let i = 0; i < latLen; i++) {
+    s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0
+    g[i] = s * inv2p32
+  }
   const out = new Float32Array(cells * cells)
-  for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) {
-    const fx = x / cells * lattice, fz = z / cells * lattice
-    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-    const at = (a: number, b: number) => g[((b % lattice) + lattice) % lattice * lattice + ((a % lattice) + lattice) % lattice]
-    const sx = tx * tx * (3 - 2 * tx), sz = tz * tz * (3 - 2 * tz)
-    out[z * cells + x] = (at(ix, iz) * (1 - sx) + at(ix + 1, iz) * sx) * (1 - sz) + (at(ix, iz + 1) * (1 - sx) + at(ix + 1, iz + 1) * sx) * sz
+  const step = lattice / cells
+  for (let z = 0; z < cells; z++) {
+    const fz = z * step
+    const iz = Math.floor(fz), tz = fz - iz, sz = tz * tz * (3 - 2 * tz), oneMinusSz = 1 - sz
+    const z0 = (iz % lattice) * lattice
+    const z1 = ((iz + 1) % lattice) * lattice
+    const row = z * cells
+    for (let x = 0; x < cells; x++) {
+      const fx = x * step
+      const ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx), oneMinusSx = 1 - sx
+      const x0 = ix % lattice
+      const x1 = (ix + 1) % lattice
+      out[row + x] = (g[z0 + x0] * oneMinusSx + g[z0 + x1] * sx) * oneMinusSz + (g[z1 + x0] * oneMinusSx + g[z1 + x1] * sx) * sz
+    }
   }
   return out
 }
@@ -190,41 +203,57 @@ export const SPAWN_CLEAR = { from: 80, to: 220 }
  * lies on one, so a player never arrives inside fog, whatever the hour.
  */
 export function buildFogMap(ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS, clearings: ReadonlyArray<{ x: number; z: number }> = []): FogMap {
-  const n = cells, cell = ground.size / n
+  const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
-  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
-    const wx = -ground.size / 2 + (x + 0.5) * cell, wz = -ground.size / 2 + (z + 0.5) * cell
-    const i = z * n + x, liquid = ground.liquidAt(wx, wz)
-    h[i] = ground.heightAt(wx, wz) - sea
-    water[i] = liquid === 'water' ? 1 : 0
-    land[i] = liquid ? 0 : 1
+  for (let z = 0; z < n; z++) {
+    const wz = -half + (z + 0.5) * cell, row = z * n
+    for (let x = 0; x < n; x++) {
+      const wx = -half + (x + 0.5) * cell
+      const i = row + x, liquid = ground.liquidAt(wx, wz)
+      h[i] = ground.heightAt(wx, wz) - sea
+      water[i] = liquid === 'water' ? 1 : 0
+      land[i] = liquid ? 0 : 1
+    }
   }
   const toWater = distanceTo(water, n), toLand = distanceTo(land, n)
   const around = blur(h, n, Math.max(1, Math.round(160 / cell)))
   const patch = seededNoise(n, 10, seed), patchFine = seededNoise(n, 4, seed + 17)
   const data = new Float32Array(n * n * 4)
-  for (let i = 0; i < n * n; i++) {
-    const px = -ground.size / 2 + ((i % n) + 0.5) * cell, pz = -ground.size / 2 + (Math.floor(i / n) + 0.5) * cell
-    let nearest = Infinity
-    for (const c of clearings) {
-      // Wrapping distance: the tile repeats.
-      const dx = Math.abs(px - c.x) % ground.size, dz = Math.abs(pz - c.z) % ground.size
-      nearest = Math.min(nearest, Math.hypot(Math.min(dx, ground.size - dx), Math.min(dz, ground.size - dz)))
+  const hasClearings = clearings.length > 0
+  const inv700 = -cell / 700, inv250 = -cell / 250
+  for (let z = 0; z < n; z++) {
+    const pz = -half + (z + 0.5) * cell, row = z * n
+    for (let x = 0; x < n; x++) {
+      const i = row + x
+      let clear = 1
+      if (hasClearings) {
+        const px = -half + (x + 0.5) * cell
+        let nearestSq = Infinity
+        for (let ci = 0; ci < clearings.length; ci++) {
+          const c = clearings[ci]
+          let dx = Math.abs(px - c.x) % size, dz = Math.abs(pz - c.z) % size
+          if (dx > half) dx = size - dx
+          if (dz > half) dz = size - dz
+          const d2 = dx * dx + dz * dz
+          if (d2 < nearestSq) nearestSq = d2
+        }
+        clear = smooth(SPAWN_CLEAR.from, SPAWN_CLEAR.to, Math.sqrt(nearestSq))
+      }
+      const broken = (0.45 + 0.75 * patch[i] * (0.7 + 0.3 * patchFine[i])) * clear
+      // Coastal: thick over water within about 700 m of land, and up to about 250 m inland.
+      const coast = water[i] ? Math.exp(toLand[i] * inv700) : land[i] ? Math.exp(toWater[i] * inv250) : 0
+      // Valleys: ground lying below its surroundings by 4 to 35 m holds fog; none over liquid.
+      const valley = land[i] ? smooth(4, 35, around[i] - h[i]) : 0
+      const o = i * 4
+      data[o] = Math.min(1, coast * broken)
+      data[o + 1] = Math.min(1, valley * broken)
+      // The valley fog's flat top: part way from the hollow's floor up to its surroundings,
+      // blurred so neighbouring cells of one hollow share it.
+      // The seeded fine noise breaks the top into an uneven, wispy surface.
+      data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * Math.max(0, around[i] - h[i]) + (patchFine[i] - 0.5) * 2 * VALLEY_TOP_ROUGHNESS)
     }
-    const clear = smooth(SPAWN_CLEAR.from, SPAWN_CLEAR.to, nearest)
-    const broken = (0.45 + 0.75 * patch[i] * (0.7 + 0.3 * patchFine[i])) * clear
-    // Coastal: thick over water within about 700 m of land, and up to about 250 m inland.
-    const coast = water[i] ? Math.exp(-toLand[i] * cell / 700) : land[i] ? Math.exp(-toWater[i] * cell / 250) : 0
-    // Valleys: ground lying below its surroundings by 4 to 35 m holds fog; none over liquid.
-    const valley = land[i] ? smooth(4, 35, around[i] - h[i]) : 0
-    data[i * 4] = Math.min(1, coast * broken)
-    data[i * 4 + 1] = Math.min(1, valley * broken)
-    // The valley fog's flat top: part way from the hollow's floor up to its surroundings,
-    // blurred so neighbouring cells of one hollow share it.
-    // The seeded fine noise breaks the top into an uneven, wispy surface.
-    data[i * 4 + 2] = Math.max(0, h[i] + VALLEY_FILL * Math.max(0, around[i] - h[i]) + (patchFine[i] - 0.5) * 2 * VALLEY_TOP_ROUGHNESS)
   }
-  return { data, cells: n, size: ground.size, sea }
+  return { data, cells: n, size, sea }
 }
 
 /**
@@ -253,11 +282,19 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
 export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0, valley: 0, top: 0 }) {
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-  const at = (a: number, b: number, c: number) => map.data[(((b % n) + n) % n * n + ((a % n) + n) % n) * 4 + c]
-  const lerp = (c: number) => (at(ix, iz, c) * (1 - tx) + at(ix + 1, iz, c) * tx) * (1 - tz) + (at(ix, iz + 1, c) * (1 - tx) + at(ix + 1, iz + 1, c) * tx) * tz
-  out.coast = lerp(0); out.valley = lerp(1); out.top = lerp(2)
+  const x0 = ((ix % n) + n) % n, x1 = x0 + 1 < n ? x0 + 1 : 0
+  const z0 = (((iz % n) + n) % n) * n, z1 = z0 + n < n * n ? z0 + n : 0
+  const i00 = (z0 + x0) * 4, i10 = (z0 + x1) * 4, i01 = (z1 + x0) * 4, i11 = (z1 + x1) * 4
+  const d = map.data
+  const w00 = (1 - tx) * (1 - tz), w10 = tx * (1 - tz), w01 = (1 - tx) * tz, w11 = tx * tz
+  out.coast = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
+  out.valley = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
+  out.top = d[i00 + 2] * w00 + d[i10 + 2] * w10 + d[i01 + 2] * w01 + d[i11 + 2] * w11
   return out
 }
+
+const INV_DAWN_2W2 = -1 / (2 * FOG_DAWN.spread * FOG_DAWN.spread)
+const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
 
 /**
  * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
@@ -268,11 +305,14 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0
  */
 export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
   const h = ((hour % 24) + 24) % 24
-  const bell = (centre: number, width: number) => { let d = Math.abs(h - centre); d = Math.min(d, 24 - d); return Math.exp(-(d * d) / (2 * width * width)) }
-  const dawn = bell(FOG_DAWN.peak, FOG_DAWN.spread)
+  let dDawn = Math.abs(h - FOG_DAWN.peak)
+  if (dDawn > 12) dDawn = 24 - dDawn
+  const dawn = Math.exp(dDawn * dDawn * INV_DAWN_2W2)
   // Night: from 21 h to 7.5 h, easing out by 10 h and in from 18.5 h.
   const night = h >= 21 || h <= 7.5 ? 1 : h < 10 ? 1 - smooth(7.5, 10, h) : h > 18.5 ? smooth(18.5, 21, h) : 0
-  const coastNight = Math.max(bell(20.5, 1.5), 0.75 * night)
+  let dEve = Math.abs(h - 20.5)
+  if (dEve > 12) dEve = 24 - dEve
+  const coastNight = Math.max(Math.exp(dEve * dEve * INV_EVE_2W2), 0.75 * night)
   const coast = Math.max(dawn, NIGHT_SHARE * coastNight)
   const valley = Math.max(dawn, NIGHT_SHARE * night)
   const res = out ?? { coast: 0, valley: 0 }
