@@ -45,6 +45,7 @@ export type Level = 0 | 1 | 2
 export const SOLIDS = ['paint', 'accent', 'chrome', 'frame', 'trim', 'rubber', 'track', 'head', 'tail'] as const
 export type Solid = typeof SOLIDS[number]
 export type Surface = Solid | 'canopy'
+const SOLID_INDEX: Record<Solid, number> = { paint: 0, accent: 1, chrome: 2, frame: 3, trim: 4, rubber: 5, track: 6, head: 7, tail: 8 }
 
 export type Quad = [T.Vector3, T.Vector3, T.Vector3, T.Vector3]
 type Sheet = (u: number, t: number) => T.Vector3
@@ -60,7 +61,7 @@ const TAIL = { idle: .6, brake: 2.2 }
 // one small BufferGeometry per face made building it slow enough to feel at spawn.
 // ---------------------------------------------------------------------------------------------
 
-const ab = v(0, 0, 0), ac = v(0, 0, 0), nn = v(0, 0, 0)
+const ab = v(0, 0, 0), ac = v(0, 0, 0), nn = v(0, 0, 0), rodDir = v(0, 0, 0), rodQuat = new T.Quaternion()
 
 export class Batch {
   private p: number[] = []; private n: number[] = []; private uv: number[] = []; private id: number[] = []
@@ -74,20 +75,21 @@ export class Batch {
     if (out && nn.dot(out) < 0) { const s = b; b = c; c = s; nn.negate(); if (uvs) uvs = [uvs[0], uvs[1], uvs[4], uvs[5], uvs[2], uvs[3]] }
     if (surface === 'canopy') {
       this.cp.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
-      for (let i = 0; i < 3; i++) this.cn.push(nn.x, nn.y, nn.z)
+      this.cn.push(nn.x, nn.y, nn.z, nn.x, nn.y, nn.z, nn.x, nn.y, nn.z)
       return
     }
     this.p.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
-    const k = SOLIDS.indexOf(surface)
-    for (let i = 0; i < 3; i++) { this.n.push(nn.x, nn.y, nn.z); this.id.push(k) }
-    if (uvs) this.uv.push(...uvs); else this.uv.push(0, 0, 0, 0, 0, 0)
+    const k = SOLID_INDEX[surface]
+    this.n.push(nn.x, nn.y, nn.z, nn.x, nn.y, nn.z, nn.x, nn.y, nn.z)
+    this.id.push(k, k, k)
+    if (uvs) this.uv.push(uvs[0], uvs[1], uvs[2], uvs[3], uvs[4], uvs[5]); else this.uv.push(0, 0, 0, 0, 0, 0)
   }
   /** One triangle with a normal at each corner, for lofted surfaces. Wound as given. */
   smooth(surface: Surface, a: T.Vector3, b: T.Vector3, c: T.Vector3, na: T.Vector3, nb: T.Vector3, nc: T.Vector3) {
     if (nn.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).lengthSq() < 1e-14) return
     if (surface === 'canopy') { this.cp.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z); this.cn.push(na.x, na.y, na.z, nb.x, nb.y, nb.z, nc.x, nc.y, nc.z); return }
     this.p.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z); this.n.push(na.x, na.y, na.z, nb.x, nb.y, nb.z, nc.x, nc.y, nc.z)
-    const k = SOLIDS.indexOf(surface); this.id.push(k, k, k); this.uv.push(0, 0, 0, 0, 0, 0)
+    const k = SOLID_INDEX[surface]; this.id.push(k, k, k); this.uv.push(0, 0, 0, 0, 0, 0)
   }
   /** A quad as two triangles. `uvs` is one [u, v] pair per corner, for the track belt. */
   quad(surface: Surface, q: Quad, out?: T.Vector3, uvs?: number[]) {
@@ -97,7 +99,7 @@ export class Batch {
   /** A three.js primitive, keeping its smooth normals. Disposes the geometry. */
   geometry(surface: Solid, source: T.BufferGeometry) {
     const g = source.index ? source.toNonIndexed() : source
-    const p = g.getAttribute('position'), n = g.getAttribute('normal'), k = SOLIDS.indexOf(surface)
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), k = SOLID_INDEX[surface]
     for (let i = 0; i < p.count; i++) {
       this.p.push(p.getX(i), p.getY(i), p.getZ(i)); this.n.push(n.getX(i), n.getY(i), n.getZ(i))
       this.uv.push(0, 0); this.id.push(k)
@@ -109,9 +111,12 @@ export class Batch {
     this.geometry(surface, new T.BoxGeometry(size[0], size[1], size[2]).translate(at[0], at[1], at[2]))
   }
   rod(surface: Solid, a: T.Vector3, b: T.Vector3, radius: number, segments = 10, open = false) {
-    const d = b.clone().sub(a), g = new T.CylinderGeometry(radius, radius, d.length(), segments, 1, open)
-    g.applyQuaternion(new T.Quaternion().setFromUnitVectors(UP, d.normalize()))
-    g.translate(...a.clone().add(b).multiplyScalar(.5).toArray()); this.geometry(surface, g)
+    rodDir.subVectors(b, a)
+    const len = rodDir.length()
+    const g = new T.CylinderGeometry(radius, radius, len, segments, 1, open)
+    if (len > 0) rodDir.multiplyScalar(1 / len)
+    g.applyQuaternion(rodQuat.setFromUnitVectors(UP, rodDir))
+    g.translate((a.x + b.x) * .5, (a.y + b.y) * .5, (a.z + b.z) * .5); this.geometry(surface, g)
   }
   /** A flat disc or annulus facing along X or Z. */
   disc(surface: Solid, centre: T.Vector3, axis: 'x' | 'z', facing: number, inner: number, outer: number, segments: number) {
@@ -668,11 +673,20 @@ function surfaces(color: T.ColorRepresentation, accent: T.ColorRepresentation, t
 // The tank
 // ---------------------------------------------------------------------------------------------
 
-const matrix = new T.Matrix4(), turn = new T.Quaternion(), place = new T.Vector3(), unit = new T.Vector3(1, 1, 1), X = new T.Vector3(1, 0, 0)
+const matrix = new T.Matrix4()
+const INV_ARM_REACH = 1 / ARM_REACH
+/** Write a pure X-axis rotation (cos `c`, sin `s`) and translation (`x`, `y`, `z`) into `matrix`. */
+function setRotXTrans(c: number, s: number, x: number, y: number, z: number) {
+  const e = matrix.elements
+  e[0] = 1; e[1] = 0; e[2] = 0; e[3] = 0
+  e[4] = 0; e[5] = c; e[6] = s; e[7] = 0
+  e[8] = 0; e[9] = -s; e[10] = c; e[11] = 0
+  e[12] = x; e[13] = y; e[14] = z; e[15] = 1
+}
 /** Everything a pod can reach, for culling: instance bounds are not recomputed as pods move. */
 const REACH = new T.Sphere(new T.Vector3(0, 1.2, 0), 5.6)
 
-interface Built { root: T.Group; arms?: [T.InstancedMesh, T.InstancedMesh]; pods?: T.InstancedMesh[]; triangles: number; draws: number }
+interface Built { root: T.Group; arms?: [T.InstancedMesh, T.InstancedMesh]; pods?: T.InstancedMesh[]; podScrolls?: (T.InstancedBufferAttribute | undefined)[]; triangles: number; draws: number }
 
 /**
  * What a body supplies to become a tank: its hull at each detail level and where the running
@@ -761,11 +775,20 @@ export class ExpeditionTank {
       if (level === 0) {
         const arms = (sx: number) => { const b = new Batch(); arm(b, sx); return this.instanced(root, b, 3, sx < 0 ? 'Left swing arms' : 'Right swing arms', false) }
         result.arms = [arms(-1), arms(1)]
-        result.pods = [0, 1, 2].map(axle => { const b = new Batch(); track(b, width, 0); fender(b, spec.fender, axle, width, 0, spec.smoothFenders, spec.powerFenders); return this.instanced(root, b, 2, `Treads and fenders, axle ${axle + 1}`, true) })
+        const baseTrack = new Batch()
+        track(baseTrack, width, 0)
+        result.pods = [0, 1, 2].map(axle => {
+          const b = new Batch()
+          b.append(baseTrack)
+          fender(b, spec.fender, axle, width, 0, spec.smoothFenders, spec.powerFenders)
+          return this.instanced(root, b, 2, `Treads and fenders, axle ${axle + 1}`, true)
+        })
+        result.podScrolls = result.pods.map(p => p.geometry.getAttribute('trackScroll') as T.InstancedBufferAttribute | undefined)
       } else {
         // One draw for all six: at this distance every pod wears the middle axle's fender.
         const b = new Batch(); track(b, width, 1); fender(b, spec.fender, 1, width, 1)
         result.pods = [this.instanced(root, b, 6, 'Treads and fenders', false)]
+        result.podScrolls = [undefined]
       }
     }
     root.traverse(o => {
@@ -800,24 +823,26 @@ export class ExpeditionTank {
   pose() {
     const b = this.built[this.current]
     if (!b?.pods) return
+    const pivotX = this.hull.pivotX
+    const arms = b.arms, podsList = b.pods, scrolls = b.podScrolls
     for (let i = 0; i < 6; i++) {
-      const sx = i % 2 ? 1 : -1, axle = i >> 1
+      const sideIdx = i & 1, sx = sideIdx ? 1 : -1, axle = i >> 1
       // Swing angle that raises the arm's end by `lift`: negative swings it up.
-      const swing = ARM_REST - Math.acos(Math.min(1, Math.max(-1, (-ARM.y - this.lift[i]) / ARM_REACH)))
-      const c = Math.cos(swing), s = Math.sin(swing), px = sx * this.hull.pivotX, py = PIVOT_Y, pz = (axle - 1) * AXLE_SPACING - .55
-      if (b.arms) {
-        matrix.compose(place.set(px, py, pz), turn.setFromAxisAngle(X, swing), unit)
-        b.arms[i % 2].setMatrixAt(axle, matrix)
+      const swing = ARM_REST - Math.acos(Math.min(1, Math.max(-1, (-ARM.y - this.lift[i]) * INV_ARM_REACH)))
+      const c = Math.cos(swing), s = Math.sin(swing), px = sx * pivotX, pz = (axle - 1) * AXLE_SPACING - .55
+      if (arms) {
+        setRotXTrans(c, s, px, PIVOT_Y, pz)
+        arms[sideIdx].setMatrixAt(axle, matrix)
       }
-      place.set(px + sx * ARM.x, py + ARM.y * c - ARM.z * s, pz + ARM.y * s + ARM.z * c)
-      matrix.compose(place, turn.setFromAxisAngle(X, this.rock[i]), unit)
-      const pods = b.arms ? b.pods[axle] : b.pods[0], slot = b.arms ? i % 2 : i
-      pods.setMatrixAt(slot, matrix)
-      const belt = pods.geometry.getAttribute('trackScroll') as T.InstancedBufferAttribute | undefined
+      const rock = this.rock[i]
+      setRotXTrans(Math.cos(rock), Math.sin(rock), px + sx * ARM.x, PIVOT_Y + ARM.y * c - ARM.z * s, pz + ARM.y * s + ARM.z * c)
+      const podIdx = arms ? axle : 0, slot = arms ? sideIdx : i
+      podsList[podIdx].setMatrixAt(slot, matrix)
+      const belt = scrolls?.[podIdx]
       if (belt) { belt.setX(slot, wrapTrackScroll(this.scroll[i])); belt.needsUpdate = true }
     }
-    for (const m of b.pods) m.instanceMatrix.needsUpdate = true
-    if (b.arms) for (const m of b.arms) m.instanceMatrix.needsUpdate = true
+    for (let i = 0; i < podsList.length; i++) podsList[i].instanceMatrix.needsUpdate = true
+    if (arms) { arms[0].instanceMatrix.needsUpdate = true; arms[1].instanceMatrix.needsUpdate = true }
   }
 
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation) {
