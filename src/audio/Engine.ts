@@ -240,27 +240,50 @@ export class Engine {
     this.paramTime[slot] = time
     param.setTargetAtTime(value, now, time)
   }
+  private silentSettled = false
   update(motion: MotionAudio, enabled = true, knownNow?: number): void {
     if(this.disposed)return
     const now = knownNow ?? this.context.currentTime
-    if (Boolean(motion.zorbed) !== this.zorbed) {
-      this.zorbed = Boolean(motion.zorbed)
+    const zorbed = Boolean(motion.zorbed)
+    if (zorbed !== this.zorbed) {
+      this.zorbed = zorbed
       holdGain(this.vehicleGain.gain, now)
       this.vehicleGain.gain.linearRampToValueAtTime(this.zorbed ? 0 : 1, now + .2)
     }
-    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch),level=enabled?1:0
-    const motor=motorLevel(motion)*level
+    if (!enabled) {
+      if (this.silentSettled) return
+      this.setTarget(3, this.tone.gain, 0, now)
+      this.setTarget(4, this.roar.gain, 0, now)
+      this.setTarget(5, this.dirt.gain, 0, now)
+      this.setTarget(7, this.pulseDepth.gain, 0, now)
+      this.setTarget(9, this.wind.gain, 0, now, .3)
+      this.setTarget(10, this.field.gain, 0, now, .2)
+      this.setTarget(11, this.scrub.gain, 0, now, .25)
+      this.slide = 0; this.slideAt = now; this.lastScrubTarget = 0
+      this.silentSettled = true
+      return
+    }
+    this.silentSettled = false
+    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch)
+    const motor=motorLevel(motion)
     const oscs=this.oscillators
     for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18,5e-4)
     const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
     this.setTarget(2,this.filter.frequency,p.cutoff,now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
-    const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
-    this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
-    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*INV_55)*400,now,.12,5e-4)
-    this.setTarget(9,this.wind.gain,m.wind*level,now,.3)
+    const ground=m.dirt*(motion.kind==='tank'?1.35:1)
+    const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
+    this.setTarget(5,this.dirt.gain,ground,now)
+    if(dirtActive){
+      this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4)
+      this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
+      this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*INV_55)*400,now,.12,5e-4)
+    }else if(this.paramVal[7]>1e-4||Number.isNaN(this.paramVal[7])){
+      this.setTarget(7,this.pulseDepth.gain,0,now)
+    }
+    this.setTarget(9,this.wind.gain,m.wind,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
-    this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
+    this.setTarget(10,this.field.gain,motion.kind === 'jet' ? hum : motion.wings ? .025 : 0,now,motion.kind === 'jet' ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     const rawSlide = motion.airborne ? 0 : motion.slide ?? 0
     if (this.slide === 0 && !(rawSlide > 0)) {
@@ -271,7 +294,7 @@ export class Engine {
       this.slide=followSlide(this.slide,rawSlide,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
       const si=this.scrubInput
       si.speed=motion.speed;si.slide=this.slide;si.airborne=motion.airborne;si.surface=motion.surface
-      const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)*level
+      const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)
       const scrubRate = scrubLevel > this.lastScrubTarget ? .12 : .25
       this.lastScrubTarget = scrubLevel
       const scrubActive = scrubLevel > 1e-4 || this.paramVal[11] > 1e-4
