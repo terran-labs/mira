@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
@@ -185,6 +185,8 @@ let bakedDriftDelta = NaN
 let bakedPhase0 = NaN
 let bakedGustPhaseA = NaN
 let bakedNoiseT = NaN
+let lastPatchFov = NaN
+let lastPatchTanHalf = 0
 
 /**
  * Bake the 9x9 clipmap vertex heights around the game camera once per render frame using exact
@@ -241,7 +243,12 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const oz = Math.floor(camZ * invCell) - PATCH_HALF
   gridOriginVal.set(ox, oz)
 
-  const tanHalf = Math.tan(((cam.fov ?? 60) * Math.PI) / 360)
+  const fov = cam.fov ?? 60
+  if (fov !== lastPatchFov) {
+    lastPatchFov = fov
+    lastPatchTanHalf = Math.tan((fov * Math.PI) / 360)
+  }
+  const tanHalf = lastPatchTanHalf
   const aspect = cam.aspect || 1
   const r = nearDist * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
   const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
@@ -500,8 +507,7 @@ export function drawnSeaHeight(xz: N): N {
   const u = f.x, v = f.y
   const rel = i.sub(gridOrigin).toVar()
   // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
-  const paritySum = i.x.add(i.y).toVar()
-  const odd = paritySum.sub(floor(paritySum.mul(0.5)).mul(2)).abs().greaterThan(0.5).toVar()
+  const odd = fract(i.x.add(i.y).mul(0.5)).greaterThan(0.25).toVar()
   const oddLower = u.add(v).lessThan(1).toVar()
   const evenUpper = v.greaterThan(u).toVar()
   const off0 = select(odd, select(oddLower, vec2(0, 0), vec2(1, 1)), select(evenUpper, vec2(0, 1), vec2(1, 0))).toVar()
