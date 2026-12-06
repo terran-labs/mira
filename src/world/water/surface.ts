@@ -123,7 +123,7 @@ export const FOOTPRINT_WHOLE = 7
  * alpha = sqrt(alpha0^2 + lost). The usual Toksvig-style correction, done on known sines.
  */
 export function filteredRoughness(base: THREE.Node<'float'>, lost: THREE.Node<'float'>) {
-  const a0 = base.mul(base)
+  const a0 = base.mul(base).toVar()
   return a0.mul(a0).add(lost).sqrt().sqrt().min(1)
 }
 
@@ -195,8 +195,8 @@ export function waterOpacityNode(
       }).Else(() => {
         const path = precomputed?.path ?? waterPath(depth, grazing)
         const kept = path.mul(negInvClarity).exp()
-        const f1 = float(1).sub(abs(grazing).min(1))
-        const f2 = f1.mul(f1)
+        const f1 = float(1).sub(abs(grazing).min(1)).toVar()
+        const f2 = f1.mul(f1).toVar()
         const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
         // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
         out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
@@ -236,16 +236,16 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
     // and underwater views where baseOpacity already reaches 1.0 or surfaceOpacity is unused.
     If(invR.greaterThan(0).and(baseOp.lessThan(0.998)).and(faceDirection.greaterThan(0)), () => {
       const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
-      const R = float(1).div(invR.max(1e-9))
-      const sinA = grz.max(1e-3)
+      const R = float(1).div(invR.max(1e-9)).toVar()
+      const sinA = grz.max(1e-3).toVar()
       const chord = sinA.mul(2).mul(R)
-      const reachLimit = chord.mul(0.95).min(clarity.mul(3))
-      const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z))
-      const flatSq = max(flat.dot(flat), 1e-8), invFlat = inverseSqrt(flatSq), d = flatSq.mul(invFlat), dir = flat.mul(invFlat)
+      const reachLimit = chord.mul(0.95).min(clarity.mul(3)).toVar()
+      const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
+      const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dir = flat.mul(invFlat).toVar()
       // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
-      const t0 = d.mul(invR).min(Math.PI), r0 = R.add(sy)
-      const ex = r0.mul(sin(t0)), ey = r0.mul(cos(t0)).sub(R)
-      const ray = vec2(ex, ey.sub(cameraPosition.y)), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12)))
+      const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
+      const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
+      const ray = vec2(ex, ey.sub(cameraPosition.y)).toVar(), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12))).toVar()
       const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
       const done = float(0).toVar()
@@ -253,15 +253,15 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
       Loop(8, () => {
         If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
-        const s = min(u, reachLimit)
+        const s = min(u, reachLimit).toVar()
         If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
-        const px = ex.add(v.x.mul(s)), py = ey.add(v.y.mul(s))
-        const rho = vec2(px, py.add(R)).length(), t = px.atan(py.add(R))
+        const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
+        const rho = vec2(px, pyR).length(), t = px.atan(pyR)
         const ground = vec2(cameraPosition.x, cameraPosition.z).add(dir.mul(R.mul(t)))
         const hit = smoothstep(0, SIGHT_LINE_MARGIN, bedAt(ground).sub(rho.sub(R)))
         // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
         const withinClarity = float(1).sub(smoothstep(clarity.mul(1.2), clarity.mul(2.8), s))
-        const cand = hit.mul(withinClarity)
+        const cand = hit.mul(withinClarity).toVar()
         If(cand.greaterThan(best), () => { best.assign(cand) })
         u.mulAssign(2)
       })
@@ -320,10 +320,11 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
     // Guard undersideHaze behind inWater > 0.001 so 100% of above-water ocean pixels skip it.
     return Fn(() => {
-      const res = vec4(above).toVar()
+      const aboveV = vec4(above).toVar()
+      const res = vec4(aboveV).toVar()
       const iw = inWater.toVar()
       If(iw.greaterThan(0.001), () => {
-        res.assign(mix(above, whole, iw.mul(undersideHaze())))
+        res.assign(mix(aboveV, whole, iw.mul(undersideHaze())))
       })
       return res
     })()
@@ -406,17 +407,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const bedTexels = bedFrame.w
   // Vertex-only height uses 3 texel fetches (the active triangle's vertices) and skips slope ALU.
   const sampleBedHeight = (xz: THREE.Node<'vec2'>) => Fn(([pos]: [any]) => {
-    const bedCell = pos.mul(bedFrame.x).add(0.5).mul(bedTexels)
-    const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
-    const invTexels = bedFrame.y.mul(2)
+    const bedCell = pos.mul(bedFrame.x).add(0.5).mul(bedTexels).toVar()
+    const bedBase = bedCell.floor().toVar(), bedFrac = bedCell.sub(bedBase).toVar()
+    const invTexels = bedFrame.y.mul(2).toVar()
     const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
-    const c10 = tex(1, 0), c01 = tex(0, 1)
+    const c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar()
     const h = float(0).toVar()
     If(bedFrac.x.add(bedFrac.y).lessThanEqual(1), () => {
-      const c00 = tex(0, 0)
+      const c00 = tex(0, 0).toVar()
       h.assign(c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00))))
     }).Else(() => {
-      const c11 = tex(1, 1)
+      const c11 = tex(1, 1).toVar()
       h.assign(c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11))))
     })
     return h.add(bedFrame.z)
@@ -425,16 +426,16 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // reserving the exact 4-texel anti-diagonal triangle-split + slope for shorelines and shoals.
   const shallowGuard = shoalDepth.max(shoreOffset.add(shoreWidth.mul(1.5)).add(6)).add(6)
   const bed = Fn(() => {
-    const xz = vec2(p.x, p.z)
-    const coarse = bedAt(xz)
-    const outH = coarse.toVar()
+    const xz = vec2(p.x, p.z).toVar()
+    const coarse = bedAt(xz).toVar()
+    const outH = float(coarse).toVar()
     const outS = float(1).toVar()
     If(surfaceY.sub(coarse).lessThan(shallowGuard), () => {
-      const bedCell = xz.mul(bedFrame.x).add(0.5).mul(bedTexels)
-      const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
-      const invTexels = bedFrame.y.mul(2)
+      const bedCell = xz.mul(bedFrame.x).add(0.5).mul(bedTexels).toVar()
+      const bedBase = bedCell.floor().toVar(), bedFrac = bedCell.sub(bedBase).toVar()
+      const invTexels = bedFrame.y.mul(2).toVar()
       const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
-      const c00 = tex(0, 0), c10 = tex(1, 0), c01 = tex(0, 1), c11 = tex(1, 1)
+      const c00 = tex(0, 0).toVar(), c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar(), c11 = tex(1, 1).toVar()
       const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
       const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
       outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
@@ -524,22 +525,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Fragment: slope of the swell, every component; the ones too short for the mesh fade with
   // distance so they do not shimmer. Share one inverseSqrt for dist and invDist.
-  const toCam = cameraPosition.sub(p)
-  const distSq = toCam.dot(toCam)
-  const invDist = inverseSqrt(max(distSq, 1e-8))
-  const dist = distSq.mul(invDist)
-  const near = float(1).sub(smoothstep(60, 500, dist))
-  // The footprint filter. A pixel covers `footprint` metres of water along the screen axis that
-  // covers the most (at a grazing view that is the axis toward the horizon, many times the other).
-  // A wave shorter than a few footprints cannot be drawn: summed into the normal it aliases into
-  // the hatch and the streaks the owner saw. Each wave is faded by `resolved(length)` instead, and
-  // the slope it would have given (its variance, slope amplitude squared over two) goes to
-  // `lost`, which roughens the surface by exactly that much (filteredRoughness): the far sea turns
-  // to a sheen that keeps the brightness of the detail it can no longer show. By footprint, not by
-  // distance, so a low camera, a high one and any screen resolution are each filtered for what
-  // they actually resolve.
-  const pDx = dFdx(p.xz), pDy = dFdy(p.xz)
-  const footprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().max(1e-4)
+  const toCam = cameraPosition.sub(p).toVar()
+  const distSq = toCam.dot(toCam).toVar()
+  const invDist = inverseSqrt(max(distSq, 1e-8)).toVar()
+  const dist = distSq.mul(invDist).toVar()
+  const near = float(1).sub(smoothstep(60, 500, dist)).toVar()
+  const pDx = dFdx(p.xz).toVar(), pDy = dFdy(p.xz).toVar()
+  const footprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().max(1e-4).toVar()
   const resolved = (length: THREE.Node<'float'> | number) => smoothstep(footprint.mul(FOOTPRINT_GONE), footprint.mul(FOOTPRINT_WHOLE), length)
   let lost: Sum = float(0)
   /** Fade one wave's slope (s, its peak slope) by the filter and record what was removed. */
@@ -553,7 +545,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let crest: Sum = float(0)
   const isSea = mode === 'sea'
   const camAlt = max(cameraPosition.y.sub(level), float(0))
-  const farBreak = isSea ? max(smoothstep(55, 240, camAlt), smoothstep(140, 620, dist)).mul(altBreakup.min(2)) : float(0)
+  const farBreak = (isSea ? max(smoothstep(55, 240, camAlt), smoothstep(140, 620, dist)).mul(altBreakup.min(2)) : float(0)).toVar()
   const macroT = seaNoiseTime.mul(0.06)
   // Guard all 4 far-sea phase-warp 3D Simplex noises behind farBreak > 0.001 so near/mid sea pixels skip them.
   const farWarp = isSea
@@ -561,13 +553,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const out = vec4(0, 0, 0, 0).toVar()
       const fb = farBreak.toVar()
       If(fb.greaterThan(0.001), () => {
-        const mQ1 = vec3(p.x.mul(0.0065).add(seaSeedOffset.x), p.z.mul(0.0065).add(seaSeedOffset.y), macroT)
-        const mQ2 = vec3(p.x.mul(0.017).add(seaSeedOffset.x).add(41.3), p.z.mul(0.017).add(seaSeedOffset.y).add(19.7), macroT.mul(1.7))
-        const n1 = mx_noise_float(mQ1)
+        const mQ1 = vec3(p.x.mul(0.0065).add(seaSeedOffset.x), p.z.mul(0.0065).add(seaSeedOffset.y), macroT).toVar()
+        const mQ2 = vec3(p.x.mul(0.017).add(seaSeedOffset.x).add(41.3), p.z.mul(0.017).add(seaSeedOffset.y).add(19.7), macroT.mul(1.7)).toVar()
+        const n1 = mx_noise_float(mQ1).toVar()
         const n2 = mx_noise_float(mQ2)
-        const n1b = mx_noise_float(mQ1.add(vec3(29.1, 13.7, 5.3)))
+        const n1b = mx_noise_float(mQ1.add(vec3(29.1, 13.7, 5.3))).toVar()
         const n2b = mx_noise_float(mQ2.add(vec3(11.4, 37.9, 8.1)))
-        const fbClamp = fb.min(1.5)
+        const fbClamp = fb.min(1.5).toVar()
         out.assign(vec4(n1, n1b, n1.mul(22).add(n2.mul(8)).mul(fbClamp), n1b.mul(22).add(n2b.mul(8)).mul(fbClamp)))
       })
       return out
@@ -577,36 +569,36 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const mN1b = farWarp.y
   const warpX = farWarp.z
   const warpZ = farWarp.w
-  const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22)
+  const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22).toVar()
   {
     const swellSum = Fn(() => {
       const sX = float(0).toVar()
       const sZ = float(0).toVar()
       const cSum = float(0).toVar()
       const lSum = float(0).toVar()
-      const shadeDistFade = float(1).sub(smoothstep(150, 900, dist))
-      const pxUse = isSea ? p.x.add(warpX) : p.x
-      const pzUse = isSea ? p.z.add(warpZ) : p.z
+      const shadeDistFade = float(1).sub(smoothstep(150, 900, dist)).toVar()
+      const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
+      const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
       const keepMul = isSea ? swellKeep : float(1)
-      const lostBreakMul = isSea ? float(1).sub(swellKeep.mul(swellKeep)) : float(0)
+      const lostBreakMul = (isSea ? float(1).sub(swellKeep.mul(swellKeep)) : float(0)).toVar()
       for (let i = 0; i < WAVE_COUNT; i++) {
         const u = wave[i]
         const meta = waveMeta[i]
         // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
         // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
         If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
-          const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z)
+          const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
           // Geometric components at full strength, light-only ones fade out with distance.
-          const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade))
+          const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade)).toVar()
           const k = meta.y
-          const w = resolved(meta.z)
-          const ak = a.mul(k)
+          const w = resolved(meta.z).toVar()
+          const ak = a.mul(k).toVar()
           lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(w.mul(w))))
           if (isSea) {
-            const sw = ak.mul(w)
+            const sw = ak.mul(w).toVar()
             lSum.addAssign(sw.mul(sw).mul(0.5).mul(lostBreakMul))
           }
-          const c = cos(arg).mul(a).mul(w).mul(keepMul)
+          const c = cos(arg).mul(a).mul(w).mul(keepMul).toVar()
           sX.addAssign(c.mul(u.x))
           sZ.addAssign(c.mul(u.y))
           If(u.w.greaterThan(0.0001), () => {
@@ -625,8 +617,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const out = vec2(0, 0).toVar()
         const macroScale = farBreak.min(1.2).mul(resolved(float(45))).mul(0.055).toVar()
         If(macroScale.greaterThan(0.0005), () => {
-          const alongM = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y))
-          const acrossM = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y))
+          const alongM = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
+          const acrossM = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
           const macroX = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x), acrossM.mul(0.019).add(seaSeedOffset.y), macroT.mul(1.3)))
           const macroZ = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x).add(23.7), acrossM.mul(0.019).add(seaSeedOffset.y).add(11.9), macroT.mul(1.3).add(4.1)))
           out.assign(vec2(macroX.mul(macroScale), macroZ.mul(macroScale)))
@@ -659,10 +651,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         // (On a river this block sits in its own branch, so it takes a clock of its own, and does
         // not ask how near the shore is: a value first evaluated inside one branch is not there
         // for another, and the river's shore is worked out in its own branch below.)
-        const driftHere = mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift
-        const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y))
-        const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y))
-        const patch = isSea ? patchAtWind(along.add(mN1.mul(65).mul(farBreak.min(1))), across.add(mN1b.mul(45).mul(farBreak.min(1)))) : patchAtWind(along, across)
+        const driftHere = (mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift).toVar()
+        const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
+        const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
+        const patch = (isSea ? patchAtWind(along.add(mN1.mul(65).mul(farBreak.min(1))), across.add(mN1b.mul(45).mul(farBreak.min(1)))) : patchAtWind(along, across)).toVar()
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
         const chopShare = chop.mul(still).mul(float(0.35).add(patch.mul(0.65))).toVar()
         const rippleShare = chop.mul(still).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
@@ -671,16 +663,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         // Skip n1, n2, n3 3D Simplex noises and 8x cos() on distant sea pixels where all chop waves
         // are sub-pixel, keeping the exact analytic Toksvig slope variance for far-sea sheen.
         If(mode === 'river' ? hasChop : hasChop.or(needShoreNoise), () => {
-          const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), driftHere)
-          const n1 = mx_noise_float(q), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
+          const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), driftHere).toVar()
+          const n1 = mx_noise_float(q).toVar(), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
           const rippleSeen = float(1).sub(smoothstep(RIPPLE_SEEN[0], RIPPLE_SEEN[1], dist)).toVar()
           nx.assign(n1)
           const rippleResolved = (length: number) => smoothstep(footprint.mul(RIPPLE_FOOTPRINTS[0]), footprint.mul(RIPPLE_FOOTPRINTS[1]), float(length))
-          const facet = mix(float(1), mix(float(0.45), float(1), glitter), smoothstep(30, 150, dist))
+          const facet = mix(float(1), mix(float(0.45), float(1), glitter), smoothstep(30, 150, dist)).toVar()
           const add = (gx: THREE.Node<'float'>, gz: THREE.Node<'float'>, length: number, slope: THREE.Node<'float'>, keep: THREE.Node<'float'>) => {
-            lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
-            cx.addAssign(gx.mul(slope).mul(keep))
-            cz.addAssign(gz.mul(slope).mul(keep))
+            const sl = slope.toVar(), kp = keep.toVar()
+            lostDetail.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(kp.mul(kp))))
+            cx.addAssign(gx.mul(sl).mul(kp))
+            cz.addAssign(gz.mul(sl).mul(kp))
           }
           let firstRippleIdx = -1
           for (let i = 0; i < CHOP.length; i++) {
@@ -690,7 +683,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const cOff = Math.cos(offset), sOff = Math.sin(offset)
             const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
             const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-            const slope = chopShare.mul(steepness).mul(weight)
+            const slope = chopShare.mul(steepness).mul(weight).toVar()
             const keep = resolved(length).mul(facet).toVar()
             lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
             // Skip cos(arg) and wind-frame rotation for sub-pixel chop whose keep weight is zero.
@@ -699,7 +692,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
               const dz = seaWindDir.y.mul(cOff).add(seaWindDir.x.mul(sOff))
               const bend = Math.sqrt(CHOP[0][0] / length)
               const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
-              const c = cos(arg).mul(slope).mul(keep)
+              const c = cos(arg).mul(slope).mul(keep).toVar()
               cx.addAssign(c.mul(dx))
               cz.addAssign(c.mul(dz))
             })
@@ -710,14 +703,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             // 4 cos() branches and add the exact CPU-precomputed Toksvig variance in one multiply.
             const hasRipple = rippleSeen.greaterThan(0.001).and(rippleResolved(CHOP[firstRippleIdx][0]).greaterThan(0.001))
             If(hasRipple, () => {
-              const n3 = mx_noise_float(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), driftHere.mul(1.6).add(31.7)))
+              const n3 = mx_noise_float(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), driftHere.mul(1.6).add(31.7))).toVar()
               for (let i = firstRippleIdx; i < CHOP.length; i++) {
                 const [length, offset, steepness] = CHOP[i]
                 const k = (Math.PI * 2) / length
                 const cOff = Math.cos(offset), sOff = Math.sin(offset)
                 const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
                 const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-                const slope = rippleShare.mul(steepness).mul(weight)
+                const slope = rippleShare.mul(steepness).mul(weight).toVar()
                 const keep = resolved(length).mul(facet).mul(rippleSeen.mul(rippleResolved(length))).toVar()
                 lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
                 If(keep.greaterThan(0.001), () => {
@@ -725,7 +718,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
                   const dz = seaWindDir.y.mul(cOff).add(seaWindDir.x.mul(sOff))
                   const bend = Math.sqrt(CHOP[0][0] / length)
                   const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend)).add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
-                  const c = cos(arg).mul(slope).mul(keep)
+                  const c = cos(arg).mul(slope).mul(keep).toVar()
                   cx.addAssign(c.mul(dx))
                   cz.addAssign(c.mul(dz))
                 })
@@ -738,7 +731,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still), resolved(3))
         }).Else(() => {
           lostDetail.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).add(rippleShare.mul(rippleShare).mul(chopLostBase.y)))
-          const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still)
+          const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still).toVar()
           lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
         })
       })
@@ -797,14 +790,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Lit as the slope says, flipped when seen from below. Share one normalized wave normal across
   // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
-  const slopeSq = sx.mul(sx).add(sz.mul(sz))
-  const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1)))
+  const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
+  const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
   const worldNormal = upNormal.mul(faceDirection)
   // worldNormal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
   material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
-  const crestN = crest.mul(invAmpTotal).mul(shoalHere)
+  const crestN = crest.mul(invAmpTotal).mul(shoalHere).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
@@ -812,8 +805,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // bed showing through, from the opacity), eases to a band between the planet's two colours, and
   // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
   // stays murky. A river keeps its short ramp.
-  const grazingHere = bentGrazing(p, cameraPosition)
-  const path = waterPath(depth, grazingHere)
+  const grazingHere = bentGrazing(p, cameraPosition).toVar()
+  const path = waterPath(depth, grazingHere).toVar()
   const lagoon = smoothstep(1.5, 9, path).mul(LAGOON_BAND).add(smoothstep(9, 30, path).mul(1 - LAGOON_BAND))
   const grade = mode === 'river' ? mix(smoothstep(0.3, 9, path), lagoon, settle) : lagoon
   const body = mix(shallowColour, deepColour, grade)
@@ -829,7 +822,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const capCrest = smoothstep(float(0.68).sub(seaWindStrength.mul(0.16)), float(0.94).sub(seaWindStrength.mul(0.08)), crestN)
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
   // Guard foam breakup 3D Simplex noise so deep calm sea pixels and underwater underside pixels skip it.
-  const breakup = mode === 'river'
+  const breakup = (mode === 'river'
     ? float(0.5)
     : Fn(() => {
       const b = float(0.5).toVar()
@@ -839,7 +832,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         b.assign(mx_noise_float(vec3(p.x.mul(0.12).add(seaSeedOffset.x), p.z.mul(0.12).add(seaSeedOffset.y), seaDrift.mul(0.5))).mul(0.5).add(0.5))
       })
       return b
-    })()
+    })()).toVar()
   // The shore (owner, v26.11.3004: "offset the foam from the actual shoreline intersection by a
   // bit so it looks like clear water with foam, not like a solid plane intersecting the terrain").
   // The usual depth-based shore: the surface fades to nothing over the last water.shoreFade
@@ -848,7 +841,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // pool both keep it that far out), broken by noise and lapping in and out. Between it and the
   // land lies clear water over the bed.
   // Guard lapping sin() behind above-water shoreline depth / foam band so >95% of open ocean and underside pixels skip it.
-  const lap = mode === 'river'
+  const lap = (mode === 'river'
     ? sin(time.mul(0.8).add(breakup.mul(9)))
     : Fn(() => {
       const l = float(0).toVar()
@@ -856,7 +849,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         l.assign(sin(seaFoamPhase.x.add(breakup.mul(9))))
       })
       return l
-    })()
+    })()).toVar()
   const stillShore = (lapping: THREE.Node<'float'>) => smoothstep(0, shoreFade.max(1e-3), depth.add(lapping.mul(0.03).mul(smoothstep(0, 0.12, depth))))
   // A river settled into still water has that water's shore: cleared over the last of its depth
   // and wearing its foam band, by the lake's own clock and noise, so the two sheets agree to the
@@ -993,9 +986,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      const lookUp = toCam.negate().mul(invDist)
-      const cosUp = lookUp.dot(upNormal)
-      const win = smoothstep(underTirCos, underWindowCos, cosUp)
+      const lookUp = toCam.negate().mul(invDist).toVar()
+      const cosUp = lookUp.dot(upNormal).toVar()
+      const win = smoothstep(underTirCos, underWindowCos, cosUp).toVar()
       const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
       const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
       const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
@@ -1019,26 +1012,26 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
-      const viewDir = toCam.mul(invDist)
-      const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0)))
-      const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5)))
+      const viewDir = toCam.mul(invDist).toVar()
+      const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0))).toVar()
+      const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5))).toVar()
       // 90-degree horizontal rotation of unit 2D viewHoriz: crossAlign = |H.z * viewHoriz.x - H.x * viewHoriz.y|.
-      const crossAlign = abs(H.z.mul(viewHoriz.x).sub(H.x.mul(viewHoriz.y)))
-      const crossWidth = float(0.045).add(foam.mul(0.03))
+      const crossAlign = abs(H.z.mul(viewHoriz.x).sub(H.x.mul(viewHoriz.y))).toVar()
+      const crossWidth = float(0.045).add(foam.mul(0.03)).toVar()
       If(crossAlign.lessThan(crossWidth), () => {
-        const glintFade = float(1).sub(smoothstep(220, 950, dist))
-        const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25)))
-        const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35)))
+        const glintFade = float(1).sub(smoothstep(220, 950, dist)).toVar()
+        const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25))).toVar()
+        const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35))).toVar()
         const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
         const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
         const hDotN = max(H.dot(facetNormal), float(0))
         const alongLobe = hDotN.pow(sunPathParams.y)
-        const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1)
-        const sp2 = sparkleNoise.mul(sparkleNoise)
+        const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1).toVar()
+        const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
         const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
         const grazingAbove = abs(grazingHere).min(1)
-        const fr1 = float(1).sub(grazingAbove)
-        const fr2 = fr1.mul(fr1)
+        const fr1 = float(1).sub(grazingAbove).toVar()
+        const fr2 = fr1.mul(fr1).toVar()
         const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
         const foamMask = float(1).sub(foam.mul(0.85)).max(0)
         const depthMask = mode === 'sea' ? shoreClear : riverFade

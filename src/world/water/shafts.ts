@@ -9,35 +9,35 @@ const strength = uniform(1).setGroup(renderGroup).onRenderUpdate(() => waterShaf
 export function underwaterShafts(view: Node<'vec3'>, distance: Node<'float'>, level: Node<'float'>,
   sun: Node<'vec3'>, direct: Node<'float'>) {
   const result = float(0).toVar()
-  const gain = direct.mul(strength)
+  const gain = direct.mul(strength).toVar()
   If(gain.greaterThan(0.001).and(distance.greaterThan(0.05)), () => {
     const reach = distance.min(SHAFT_REACH).toVar()
     // Refract the incident ray toward the normal as it enters water.
-    const horizontal = sun.xz.mul(0.75)
+    const horizontal = sun.xz.mul(0.75).toVar()
     const slope = horizontal.mul(inverseSqrt(float(1).sub(horizontal.dot(horizontal)))).toVar()
     const t1 = time.mul(0.13)
     const t2 = time.mul(0.17)
-    const stepVec = view.mul(reach.mul(0.2))
-    const atXZ = cameraPosition.xz.add(stepVec.xz.mul(0.5))
+    const stepVec = view.mul(reach.mul(0.2)).toVar()
+    const atXZ = cameraPosition.xz.add(stepVec.xz.mul(0.5)).toVar()
     const sub = level.sub(cameraPosition.y.add(stepVec.y.mul(0.5))).toVar()
     // Hoist the two 2D wave-projection dot products into scalar linear steps across the 5-sample march.
     const kPhase = vec2(0.31, 0.21)
     const kRip = vec2(-0.16, 0.39)
-    const slopePhase = slope.dot(kPhase)
-    const slopeRip = slope.dot(kRip)
+    const slopePhase = slope.dot(kPhase).toVar()
+    const slopeRip = slope.dot(kRip).toVar()
     const basePhase = atXZ.dot(kPhase).add(t1).toVar()
-    const stepPhase = stepVec.xz.dot(kPhase)
+    const stepPhase = stepVec.xz.dot(kPhase).toVar()
     const baseRip = atXZ.dot(kRip).sub(t2).toVar()
-    const stepRip = stepVec.xz.dot(kRip)
+    const stepRip = stepVec.xz.dot(kRip).toVar()
     // Exact identity: exp(-0.045 * max(d, 0)) === min(1, exp(-0.045 * d)); stepping rawAtt
     // geometrically replaces 5 exp() calls per underwater pixel with 2 exp() + 4 multiplies.
     const rawAtt = exp(sub.mul(-0.045)).toVar()
-    const attStep = exp(stepVec.y.mul(0.045))
+    const attStep = exp(stepVec.y.mul(0.045)).toVar()
     for (let i = 0; i < 5; i++) {
-      const depth = sub.max(0)
-      const phase = basePhase.add(slopePhase.mul(depth))
-      const ripple = sin(baseRip.add(slopeRip.mul(depth)))
-      const broad = sin(phase.add(ripple)).mul(0.5).add(0.5)
+      const depth = sub.max(0).toVar()
+      const phase = basePhase.add(slopePhase.mul(depth)).toVar()
+      const ripple = sin(baseRip.add(slopeRip.mul(depth))).toVar()
+      const broad = sin(phase.add(ripple)).mul(0.5).add(0.5).toVar()
       const fine = sin(phase.mul(2.7).sub(ripple)).mul(0.22).add(0.78)
       result.addAssign(broad.mul(broad).mul(fine).mul(rawAtt.min(1)))
       if (i < 4) {
