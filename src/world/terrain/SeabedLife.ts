@@ -1562,6 +1562,7 @@ interface PatchEntry {
   mesh: THREE.Mesh
   sphere: THREE.Sphere
   fullCount: number
+  shown: number
   isCobble: boolean
   maxY: number
   /** Kelp only: the same plants drawn in full detail when near the camera. See `sortDetail`. */
@@ -1767,8 +1768,24 @@ export class SeabedLife implements System {
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
-  private patchTopAngles: number[] = []
+  private shoalPatches: PatchEntry[] = []
+  private patchHorizonBase: number[] = []
   private patchTopAngleR = 0
+  private cullDirty = true
+  private cullDensity = NaN
+  private cullCx = NaN
+  private cullCy = NaN
+  private cullCz = NaN
+  private cullSea = NaN
+  private cullClarity = NaN
+  private cullMaxDist = NaN
+  private cullKelpReach = NaN
+  private cullKelpHold = NaN
+  private cullKelpBand = NaN
+  private cullHx = NaN
+  private cullHz = NaN
+  private cullHR = NaN
+  private cullEyeMargin = NaN
   private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
@@ -2262,8 +2279,11 @@ export class SeabedLife implements System {
       }
     }
     this.patches = []
-    this.patchTopAngles = []
+    this.shoalPatches = []
+    this.patchHorizonBase = []
     this.patchTopAngleR = 0
+    this.cullDirty = true
+    this.cullDensity = NaN
     this.cobbleCount = 0
     this.grassCount = 0
     this.kelpCount = 0
@@ -2369,7 +2389,7 @@ export class SeabedLife implements System {
       }
       const source: PlantArrays = { origins, spins, tints, glows }
       if (!detailBase) {
-        this.patches.push({ mesh: meshOf(base, source, name, list.length), sphere, fullCount: list.length, isCobble: false, maxY })
+        this.patches.push({ mesh: meshOf(base, source, name, list.length), sphere, fullCount: list.length, shown: -1, isCobble: false, maxY })
         continue
       }
       // Two forms of the same plants, each with its own copy of them to be dealt out (`sortDetail`).
@@ -2378,7 +2398,7 @@ export class SeabedLife implements System {
       const detailMesh = meshOf(detailBase, near, `${name}-detail`, 0)
       detailMesh.visible = false
       this.patches.push({
-        mesh: meshOf(base, far, name, list.length), sphere, fullCount: list.length, isCobble: false, maxY,
+        mesh: meshOf(base, far, name, list.length), sphere, fullCount: list.length, shown: -1, isCobble: false, maxY,
         detail: {
           mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length),
           lastShown: -1, lastReach: -1, lastBand: -1, lastHold: -1,
@@ -2459,7 +2479,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-cobbles'
-      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: true, maxY })
+      this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: true, maxY })
       this.group.add(mesh)
     }
 
@@ -2507,7 +2527,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-grass'
-      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: false, maxY })
+      this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: false, maxY })
       this.group.add(mesh)
     }
 
@@ -2572,7 +2592,9 @@ export class SeabedLife implements System {
       mesh.name = 'seabed-fish'
       const offsets = new THREE.InstancedBufferAttribute(new Float32Array(list.length*2),2).setUsage(THREE.StreamDrawUsage)
       geom.setAttribute('fishSeparation',offsets)
-      this.patches.push({ mesh, sphere, fullCount: list.length, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} })
+      const shoalEntry: PatchEntry = { mesh, sphere, fullCount: list.length, shown: -1, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} }
+      this.patches.push(shoalEntry)
+      this.shoalPatches.push(shoalEntry)
       this.group.add(mesh)
     }
 
@@ -2684,10 +2706,12 @@ export class SeabedLife implements System {
     this.group.visible = true
     const c = this.camera?.position
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const invSize = 1 / size
     // Skip deep seabed patches hidden behind Beer-Lambert water extinction + Fresnel from land.
     const aboveSea = !!c && c.y > sea + 1.5
-    const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
+    const clarity = waterClarity.value
+    const deepCutoffY = sea - Math.max(18, clarity * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
     const morphOn = waterKelpMorph.value > 0
     const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
@@ -2704,23 +2728,63 @@ export class SeabedLife implements System {
     const hs = horizonState()
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
-    const angles = this.patchTopAngles
+    const camX = c ? c.x : NaN, camY = c ? c.y : NaN, camZ = c ? c.z : NaN
+    const densityChanged = density !== this.cullDensity
+    const cullChanged = this.cullDirty
+      || densityChanged
+      || (c ? (camX !== this.cullCx || camY !== this.cullCy || camZ !== this.cullCz) : !Number.isNaN(this.cullCx))
+      || sea !== this.cullSea
+      || clarity !== this.cullClarity
+      || maxDist !== this.cullMaxDist
+      || kelpReach !== this.cullKelpReach
+      || kelpHold !== this.cullKelpHold
+      || kelpBand !== this.cullKelpBand
+      || (curved ? (hx !== this.cullHx || hz !== this.cullHz || hR !== this.cullHR || eyeMargin !== this.cullEyeMargin) : this.cullHR !== 0)
+    if (!cullChanged) {
+      for (let si = 0; si < this.shoalPatches.length; si++) {
+        const sp = this.shoalPatches[si]
+        if (sp.mesh.visible) this.partShoal(sp.shoal!, dt, size)
+      }
+      return
+    }
+    this.cullDirty = false
+    this.cullDensity = density
+    this.cullCx = camX
+    this.cullCy = camY
+    this.cullCz = camZ
+    this.cullSea = sea
+    this.cullClarity = clarity
+    this.cullMaxDist = maxDist
+    this.cullKelpReach = kelpReach
+    this.cullKelpHold = kelpHold
+    this.cullKelpBand = kelpBand
+    this.cullHx = curved ? hx : 0
+    this.cullHz = curved ? hz : 0
+    this.cullHR = curved ? hR : 0
+    this.cullEyeMargin = curved ? eyeMargin : 0
+
+    const hBase = this.patchHorizonBase
     if (curved && this.patchTopAngleR !== hR) {
       this.patchTopAngleR = hR
-      angles.length = this.patches.length
+      hBase.length = this.patches.length
       for (let pi = 0; pi < this.patches.length; pi++) {
         const s = this.patches[pi].sphere
         const top = s.center.y + s.radius
-        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+        hBase[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2)) * hR + s.radius
       }
     }
+    const eyeDist = curved ? eyeMargin * hR : 0
     for (let pi = 0; pi < this.patches.length; pi++) {
       const entry = this.patches[pi]
-      const shown = Math.max(0, Math.round(entry.fullCount * density))
-      if (entry.isCobble) {
-        (entry.mesh as THREE.InstancedMesh).count = shown
-      } else if (!entry.detail || !entry.detail.dealt) {
-        (entry.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shown
+      let shown = entry.shown
+      if (densityChanged || shown < 0) {
+        shown = Math.max(0, Math.round(entry.fullCount * density))
+        entry.shown = shown
+        if (entry.isCobble) {
+          (entry.mesh as THREE.InstancedMesh).count = shown
+        } else if (!entry.detail || !entry.detail.dealt) {
+          (entry.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shown
+        }
       }
       if (shown <= 0 || (aboveSea && entry.maxY < deepCutoffY)) {
         entry.mesh.visible = false
@@ -2735,20 +2799,22 @@ export class SeabedLife implements System {
         continue
       }
       const s = entry.sphere
-      const ox = size * Math.round((c.x - s.center.x) * invSize)
-      const oz = size * Math.round((c.z - s.center.z) * invSize)
+      const scx = s.center.x, scz = s.center.z
+      const rawDx = camX - scx, rawDz = camZ - scz
+      const ox = rawDx > halfSize || rawDx < -halfSize ? size * Math.round(rawDx * invSize) : 0
+      const oz = rawDz > halfSize || rawDz < -halfSize ? size * Math.round(rawDz * invSize) : 0
       if (ox !== entry.mesh.position.x || oz !== entry.mesh.position.z) {
         entry.mesh.position.set(ox, 0, oz)
         entry.mesh.updateMatrix()
       }
-      const cx = s.center.x + ox, cz = s.center.z + oz
-      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
+      const cx = scx + ox, cz = scz + oz
+      const dx = cx - camX, dy = s.center.y - camY, dz = cz - camZ
       const distSq = dx * dx + dy * dy + dz * dz
       const maxR = maxDist + s.radius
       let visible = distSq < maxR * maxR
       if (visible && curved) {
         const hdx = cx - hx, hdz = cz - hz
-        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        const hDist = eyeDist + hBase[pi]
         visible = hdx * hdx + hdz * hdz <= hDist * hDist
       }
       entry.mesh.visible = visible
@@ -2756,7 +2822,7 @@ export class SeabedLife implements System {
       if (entry.detail) {
         const detailMax = kelpLimit + s.radius
         const inDetail = visible && kelpReach > 0 && distSq <= detailMax * detailMax
-        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, inDetail, kelpReach, kelpHold, kelpBand)
+        this.sortDetail(entry, entry.detail, shown, camX - ox, camY, camZ - oz, inDetail, kelpReach, kelpHold, kelpBand)
       }
     }
   }
