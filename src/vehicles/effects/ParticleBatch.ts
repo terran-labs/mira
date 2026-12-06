@@ -100,7 +100,16 @@ export class ParticleBatch {
     const seedVert = particleSeed(cfg.x, float(instanceIndex))
     let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).mul(1/drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
-    if(wander){positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(seedVert.x.mul(40))),0,sin(t.mul(1.7).add(seedVert.y.mul(40)))).mul(t.mul(wander)))}
+    if(wander){
+      const drift = Fn(() => {
+        const v = vec3(0, 0, 0).toVar()
+        If(aliveBool, () => {
+          v.assign(vec3(sin(t.mul(2.3).add(seedVert.x.mul(40))), 0, sin(t.mul(1.7).add(seedVert.y.mul(40)))).mul(t.mul(wander)))
+        })
+        return v
+      })()
+      positionNode = positionNode.add(drift)
+    }
     // On screen flight direction and speed, for sparks drawn as streaks along their path.
     const flight=streak?Fn(()=>{
       const v=vec2(0,0).toVar()
@@ -143,16 +152,25 @@ export class ParticleBatch {
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
       const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
-      m.scaleNode=flight?vec2(visibleSize,visibleSize.mul(float(aspect).add(flight.length().mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
+      const flightLen = flight ? Fn(() => {
+        const len = float(0).toVar()
+        If(aliveBool, () => { len.assign(flight.length()) })
+        return len
+      })() : null
+      m.scaleNode=flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
-      if(flight)m.rotationNode=atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2)
+      if(flight)m.rotationNode=Fn(()=>{
+        const rot=float(0).toVar()
+        If(aliveBool,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
+        return rot
+      })()
       const p = uv().mul(2).sub(1)
       const pLenSq = p.lengthSq()
       // Round mask is identically 0 outside the inscribed disc (|p| >= 1, 21.5% of every quad);
-      // guard sprite() and sqrt() so outer corner pixels skip all procedural noise octaves and fire ramps.
+      // guard sprite() and sqrt() so outer corner pixels and zero-alpha particles skip all procedural noise octaves and fire ramps.
       const looked = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
-        If(pLenSq.lessThan(1.0), () => {
+        If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
           const pLen = pLenSq.sqrt()
           const round = float(1).sub(smoothstep(.84, 1, pLen))
           const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)

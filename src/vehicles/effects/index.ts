@@ -223,11 +223,19 @@ class EffectWorld implements System {
   private poolSampleBed = 0
   private samplePoolHeights(x:number,z:number){
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
-    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null;readonly iceSurfaceLevel?:number}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
     const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
-    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    const ice=(kind===null||kind===undefined)&&liquid===-Infinity&&t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
+    const liquid=kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
+    let ice=-Infinity
+    if((kind===null||kind===undefined)&&liquid===-Infinity){
+      const iceLevel=t.iceSurfaceLevel
+      if(iceLevel!==undefined){
+        if(iceLevel>-Infinity&&ground<iceLevel)ice=iceLevel
+      }else if(t.surfaceAt?.(x,z)==='ice'){
+        ice=t.heightAt(x,z)
+      }
+    }
     const base=ice>ground?ice:ground
     this.poolSampleTop=liquid>base?liquid:base
     this.poolSampleBed=kind==='lava'&&liquid>ground ? liquid : base

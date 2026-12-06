@@ -209,21 +209,49 @@ export class WaterfallMist {
 
     const toCamera = cameraPosition.sub(centre)
     const distSq = max(toCamera.dot(toCamera), 1e-8)
-    const invDist = inverseSqrt(distSq)
-    const dist = distSq.mul(invDist)
-    const view = toCamera.mul(invDist)
-    const rawRight = cross(vec3(0, 1, 0), view)
-    const right = normalize(select(rawRight.dot(rawRight).greaterThan(1e-8), rawRight, cross(vec3(0, 0, 1), view)))
-    const up = cross(view, right)
-
+    const active = distSq.lessThan(242 * 242).and(this.strength.greaterThan(0.001))
     const q = uv().mul(2).sub(1)
-    const spinDir = random.z.sub(0.5).sign()
-    const spin = random.y.add(age.mul(0.6).mul(spinDir))
-    const cs = cos(spin)
-    const sn = sin(spin)
-    const rq = vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs)))
+    // Guard billboard basis, spin trig, and fade/scatter math behind active (< 242 m and strength > 0)
+    // so distant waterfalls collapse to a zero-area quad without inverseSqrt, 3x cross, cos/sin, or smoothsteps.
+    const distView = Fn(() => {
+      const out = vec4(0, 0, 1, 242).toVar()
+      If(active, () => {
+        const invDist = inverseSqrt(distSq)
+        out.assign(vec4(toCamera.mul(invDist), distSq.mul(invDist)))
+      })
+      return out
+    })()
+    const view = distView.xyz
+    const dist = distView.w
+    const right = Fn(() => {
+      const out = vec3(1, 0, 0).toVar()
+      If(active, () => {
+        const rawRight = cross(vec3(0, 1, 0), view)
+        out.assign(normalize(select(rawRight.dot(rawRight).greaterThan(1e-8), rawRight, cross(vec3(0, 0, 1), view))))
+      })
+      return out
+    })()
+    const up = Fn(() => {
+      const out = vec3(0, 1, 0).toVar()
+      If(active, () => {
+        out.assign(cross(view, right))
+      })
+      return out
+    })()
 
-    const activeQuad = select(dist.lessThan(242).and(this.strength.greaterThan(0.001)), float(1), float(0))
+    const rq = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      If(active, () => {
+        const spinDir = random.z.sub(0.5).sign()
+        const spin = random.y.add(age.mul(0.6).mul(spinDir))
+        const cs = cos(spin)
+        const sn = sin(spin)
+        out.assign(vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs))))
+      })
+      return out
+    })()
+
+    const activeQuad = select(active, float(1), float(0))
     const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55).mul(activeQuad)
     const material = new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -234,17 +262,24 @@ export class WaterfallMist {
     const tint = waterTint()
     // Carry per-vertex rotated quad coords, age, distance, billboard basis, fade, and forward sun
     // scatter as varyings so mist fragments skip all billboard trig, cross products, and 4 smoothsteps.
-    const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
-    const nearFade = smoothstep(2, 7, dist)
-    const farFade = float(1).sub(smoothstep(130, 240, dist))
-    const fwdDot = view.negate().dot(light.sunDir).max(0)
-    const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
+    const fadeFwd = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      If(active, () => {
+        const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
+        const nearFade = smoothstep(2, 7, dist)
+        const farFade = float(1).sub(smoothstep(130, 240, dist))
+        const fwdDot = view.negate().dot(light.sunDir).max(0)
+        const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
+        out.assign(vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter))
+      })
+      return out
+    })()
     const vMistRQ = vec4(rq, age, dist).toVarying('vMistRQ')
     // Project the orthonormal billboard basis onto sunDir and world Y in the vertex stage so
     // mist fragments drop 3 interpolated floats and skip 3 vec3 muls + normalize(vec3).
     const vMistSunDots = vec3(right.dot(light.sunDir), up.dot(light.sunDir), view.dot(light.sunDir)).toVarying('vMistSunDots')
     const vMistYBasis = vec3(right.y, up.y, view.y).toVarying('vMistYBasis')
-    const vMistFadeFwd = vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter).toVarying('vMistFadeFwd')
+    const vMistFadeFwd = fadeFwd.toVarying('vMistFadeFwd')
     const vMistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim).toVarying('vMistTint')
     const vRq = vMistRQ.xy
     const vAge = vMistRQ.z

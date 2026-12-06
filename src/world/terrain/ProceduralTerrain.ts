@@ -777,6 +777,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   get renderCellSize(): number { return this.data.cell }
+  /** Frozen sea top height, or -Infinity when the sea is not frozen. */
+  get iceSurfaceLevel(): number { return this.iceTop }
 
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
     if (this.iceTop > -Infinity && this.sampler.heightAt(x, z) < this.iceTop) return out.set(0, 1, 0)

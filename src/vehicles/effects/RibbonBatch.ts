@@ -115,11 +115,26 @@ export class RibbonBatch {
         m.opacityNode=float(1)
       }else{
         const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
-        let vertOpacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0))
+        const trailAlive=age.lessThan(1).and(d.z.greaterThan(0.001))
+        const vertOpacity=Fn(()=>{
+          const a=float(0).toVar()
+          If(trailAlive,()=>{
+            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age)))
+            a.assign(this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base)
+          })
+          return a
+        })()
         if(this.side){
-          const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
-          m.positionNode=positionLocal.add(across3.mul(inverseSqrt(max(across3.dot(across3),1e-10))).mul(s.w))
-          vertOpacity=vertOpacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x)))
+          const s=attribute('fxSide','vec4')
+          // Collapse expired/invisible facing-trail quads to their centerline and skip cross + inverseSqrt.
+          m.positionNode=Fn(()=>{
+            const pos=positionLocal.toVar()
+            If(trailAlive,()=>{
+              const across3=cross(s.xyz,cameraPosition.sub(positionLocal))
+              pos.assign(positionLocal.add(across3.mul(inverseSqrt(max(across3.dot(across3),1e-10))).mul(s.w)))
+            })
+            return pos
+          })()
         }
         // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.
         const vTrail=vec4(vertColor,vertOpacity).toVarying(half==='far'?'vTrailFar':'vTrailNear')

@@ -175,19 +175,23 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
             const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
             soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
           })
-          // The haze here: height haze, plus the fog banks from the map at this place.
-          const height = float(0).toVar()
-          If((haze.hazeD as N).greaterThan(0.0001), () => {
-            height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).div(haze.hazeH).negate())))
-          })
-          const bank = float(0).toVar()
-          If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
-            bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
-          })
-          const density = height.add(bank).toVar()
-          If(density.greaterThan(0.0001), () => {
-            const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-            out.assign(max(vCone.xyz.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
+          const shapeWeight = rim.mul(fall).mul(soft).toVar()
+          // Skip 2x exp() and fog-bank texture fetch where depth fade, rim falloff, or cone ends reach zero.
+          If(shapeWeight.greaterThan(0.0001), () => {
+            // The haze here: height haze, plus the fog banks from the map at this place.
+            const height = float(0).toVar()
+            If((haze.hazeD as N).greaterThan(0.0001), () => {
+              height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).div(haze.hazeH).negate())))
+            })
+            const bank = float(0).toVar()
+            If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+              bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+            })
+            const density = height.add(bank).toVar()
+            If(density.greaterThan(0.0001), () => {
+              const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
+              out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
+            })
           })
         })
       })
