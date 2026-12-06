@@ -121,7 +121,8 @@ export class BotBrain implements System {
       const delta = this.rayDelta.set(there.x - here.x, there.y - here.y, there.z - here.z), length = delta.length()
       if (length < 0.01) return false
       delta.multiplyScalar(1 / length)
-      return !this.game.world.castRay(new RAPIER.Ray(here, delta), length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
+      this.losRay.origin = here; this.losRay.dir = delta
+      return !this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
     }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, this.passNormal).y > 0.85))
     this.gear?.setHooks(hooks)
   }
@@ -176,13 +177,15 @@ export class BotBrain implements System {
   private readonly lastPosition = new Vector3()
   private readonly forward = new Vector3()
   private readonly up = new Vector3()
-  private readonly quaternion = new Quaternion()
   private readonly zorbQuat = new Quaternion()
-  private readonly zorbAxis = new Vector3(0, 1, 0)
   private readonly zorbNormal = new Vector3()
   private readonly rayDelta = new Vector3()
+  private readonly losRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 })
+  private readonly wrapFrom = { x: 0, y: 0, z: 0 }
+  private readonly wrapTo = { x: 0, y: 0, z: 0 }
   private readonly passNormal = new Vector3()
   private readonly aimScratch = { x: 0, z: 0 }
+  private hoverSubModeParam = params.get('hover.subMode')
   private readonly isStandable = (x: number, z: number) => this.standable(x, z)
   private zorbUntil = 0
   private zorbCooldownUntil = 0
@@ -460,8 +463,8 @@ export class BotBrain implements System {
     const here = this.vehicle.body.translation()
     if (this.clock >= this.zorbUntil) {
       this.zorbCheckAt = this.clock + 2
-      this.quaternion.copy(this.vehicle.body.rotation())
-      this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
+      const r = this.vehicle.body.rotation()
+      const fwdX = -2 * (r.x * r.z + r.w * r.y), fwdZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
       this.terrain.normalAt(here.x, here.z, this.zorbNormal)
       const slopeTrigger = this.zorbNormal.y < 0.94
       const isWaterAt = (px: number, pz: number) => {
@@ -470,8 +473,8 @@ export class BotBrain implements System {
         if (lh == null || !Number.isFinite(lh)) return false
         return this.terrain.heightAt(px, pz) <= lh + 0.3
       }
-      const invFl = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
-      const fx = this.forward.x * invFl, fz = this.forward.z * invFl
+      const invFl = 1 / (Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1)
+      const fx = fwdX * invFl, fz = fwdZ * invFl
       const waterTrigger = isWaterAt(here.x, here.z) || isWaterAt(here.x + fx * 10, here.z + fz * 10) || isWaterAt(here.x + fx * 18, here.z + fz * 18)
       if (!slopeTrigger && !waterTrigger) return false
       const chance = p.playfulness.value * (0.4 + mischief * 0.5)
@@ -485,13 +488,13 @@ export class BotBrain implements System {
       const v = this.vehicle.body.linvel()
       if (v.x * v.x + v.z * v.z > 2.25) { dirX = v.x; dirZ = v.z }
       else {
-        this.quaternion.copy(this.vehicle.body.rotation())
-        this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
-        dirX = this.forward.x; dirZ = this.forward.z
+        const r = this.vehicle.body.rotation()
+        dirX = -2 * (r.x * r.z + r.w * r.y)
+        dirZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
       }
     }
-    const yaw = Math.atan2(-dirX, -dirZ)
-    this.zorbQuat.setFromAxisAngle(this.zorbAxis, yaw)
+    const halfYaw = Math.atan2(-dirX, -dirZ) * 0.5
+    this.zorbQuat.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
     this.vehicle.zorbView = this.zorbQuat
     input.zorb = true
     input.special = false
@@ -569,7 +572,11 @@ export class BotBrain implements System {
     input.x = 0; input.y = 0; input.z = 0; input.w = 0
     input.brakes = false; input.fire = false; input.zorb = false
     // Hovercraft consumes edges. Keep its previous latch until a pilot requests another mode.
-    if (this.vehicle.kind !== 'hovercraft' || !params.get('hover.subMode')?.value) input.special = false
+    if (this.vehicle.kind !== 'hovercraft') input.special = false
+    else {
+      const subParam = this.hoverSubModeParam ?? (this.hoverSubModeParam = params.get('hover.subMode'))
+      if (!subParam?.value) input.special = false
+    }
     this.clock += dt
     this.targetTime += dt; this.fireTime += dt
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
@@ -674,7 +681,7 @@ export class BotBrain implements System {
             if (peer.id && this.vehicle.id ? peer.id < this.vehicle.id : myIdx > i) slot++
           }
           this.duck.active = false
-          const status = this.mind.stepFormation(flyLeader, slot, this.peers, dt, input)
+          const status = this.mind.stepFormation(flyLeader, slot, this.peers, dt, input, here)
           this.flippedTime = status.flipped ? this.flippedTime + dt : 0
           if (this.lost(here) || (!this.holdRecovery && this.flippedTime >= p.recoveryTime.value / 2)) {
             this.rescue(); this.mind.reset()
@@ -692,7 +699,6 @@ export class BotBrain implements System {
     const here = cachedHere ?? this.vehicle.body.translation()
     const there = cachedTarget === this.target && cachedThere ? cachedThere : this.imageOf(this.target.body.translation(), here)
     const r = this.vehicle.body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
-    this.quaternion.set(qx, qy, qz, qw)
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     const dx = there.x - here.x, dz = there.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
@@ -766,8 +772,12 @@ export class BotBrain implements System {
       // Roads are given inside the tile; on a wrapping world this bot may be at an image
       // outside it. Ask in tile coordinates, then bring the answer back beside the bot.
       const w = this.terrain.wrapSize
-      const from = w ? { x: wrapCoord(here.x, w), y: here.y, z: wrapCoord(here.z, w) } : here
-      const to = w ? { x: wrapCoord(there.x, w), y: there.y, z: wrapCoord(there.z, w) } : there
+      let from = here, to = there
+      if (w) {
+        this.wrapFrom.x = wrapCoord(here.x, w); this.wrapFrom.y = here.y; this.wrapFrom.z = wrapCoord(here.z, w)
+        this.wrapTo.x = wrapCoord(there.x, w); this.wrapTo.y = there.y; this.wrapTo.z = wrapCoord(there.z, w)
+        from = this.wrapFrom; to = this.wrapTo
+      }
       const found = !afloat && distance > 4 ? roadWaypoint(this.terrain, from, to, Math.max(8, Math.min(16, speed * 0.6))) : null
       this.waypoint = found && w ? { ...found, x: nearestImage(found.x, here.x, w), z: nearestImage(found.z, here.z, w) } : found
       this.routeTime = 0.4
@@ -783,7 +793,9 @@ export class BotBrain implements System {
       aimX += az * offset; aimZ -= ax * offset
     }
     // Repel nearby allies, never the selected target. This prevents a single-file pileup.
-    for (const peer of this.peers) {
+    const peers = this.peers
+    for (let i = 0; i < peers.length; i++) {
+      const peer = peers[i]
       if (peer === this.vehicle || peer === this.target || !peer.body.isValid()) continue
       const pos = this.imageOf(peer.body.translation(), here, this.peerImage), px = here.x - pos.x, pz = here.z - pos.z
       const sepSq = px * px + pz * pz
@@ -799,21 +811,20 @@ export class BotBrain implements System {
     const roadAhead = aimDx * this.forward.x + aimDz * this.forward.z
     if (waypoint && roadAhead > 0 && roadAhead * roadAhead > (aimDx * aimDx + aimDz * aimDz) * 0.64) {
       let seenTarget = this.hunting || !this.target
-      const checkTraffic = (peer: Vehicle) => {
-        if (peer === this.vehicle || !peer.body.isValid()) return
+      const fx = this.forward.x, fz = this.forward.z
+      for (let i = 0; i <= peers.length; i++) {
+        const peer: Vehicle | null = i < peers.length ? peers[i]! : (!seenTarget ? this.target : null)
+        if (!peer) break
+        if (peer === this.target) seenTarget = true
+        if (peer === this.vehicle || !peer.body.isValid()) continue
         const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
         const px = pos.x - here.x, pz = pos.z - here.z
-        const ahead = px * this.forward.x + pz * this.forward.z
-        const side = Math.abs(px * this.forward.z - pz * this.forward.x)
-        if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(pos.y - here.y) > 6) return
-        const v = peer.body.linvel(), along = Math.max(0, v.x * this.forward.x + v.z * this.forward.z)
+        const ahead = px * fx + pz * fz
+        const side = Math.abs(px * fz - pz * fx)
+        if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(pos.y - here.y) > 6) continue
+        const v = peer.body.linvel(), along = Math.max(0, v.x * fx + v.z * fz)
         trafficLimit = Math.min(trafficLimit, Math.max(0, along + (ahead - 6 - speed * 0.7) * 0.8))
       }
-      for (const peer of this.peers) {
-        if (peer === this.target) seenTarget = true
-        checkTraffic(peer)
-      }
-      if (!seenTarget && this.target) checkTraffic(this.target)
     }
     // Playful by default: below RAM_AGGRESSION the chase ends a little way short of the
     // target, closing no faster than it pulls away plus a margin that shrinks to nothing at
@@ -847,9 +858,10 @@ export class BotBrain implements System {
       this.flippedTime = this.up.y < 0.2 && !this.vehicle.zorbed ? this.flippedTime + dt : 0
       if (this.strategyTime >= p.strategyInterval.value) {
         // VhiclBot.cs:63-74 switches to reverse when movement is below one metre.
-        const moved = this.lastPosition.distanceTo(here)
+        const mdx = this.lastPosition.x - here.x, mdy = this.lastPosition.y - here.y, mdz = this.lastPosition.z - here.z
+        const stuckDist = p.stuckDistance.value
         const wasReversing = this.reversing
-        this.reversing = moved < p.stuckDistance.value
+        this.reversing = mdx * mdx + mdy * mdy + mdz * mdz < stuckDist * stuckDist
         if (this.reversing && !wasReversing) this.reverseBrake = p.reverseBrakeTime.value
         this.immobileTime = this.reversing ? this.immobileTime + this.strategyTime : 0
         this.strategyTime = 0; this.lastPosition.copy(here)
@@ -933,7 +945,8 @@ export class BotBrain implements System {
       const delta = this.rayDelta.set(dx, there.y - here.y, dz), length = delta.length()
       if (length > 0.01) {
         delta.multiplyScalar(1 / length)
-        const hit = this.game.world.castRay(new RAPIER.Ray(here, delta), length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
+        this.losRay.origin = here; this.losRay.dir = delta
+        const hit = this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
         if (!hit) { input.fire = true; this.fireTime = 0 }
       }
     }

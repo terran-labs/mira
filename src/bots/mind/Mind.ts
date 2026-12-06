@@ -8,7 +8,7 @@
  * cliffs and the world edge. When it stops making progress it gives up on that place and
  * picks another; it never teleports, so it is safe to put in charge of a player's vehicle.
  */
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
@@ -63,12 +63,19 @@ const CAPTIONS: Record<ActivityKind, string> = {
 }
 
 const VISIT_CELL = 64
+const INV_VISIT_CELL = 1 / VISIT_CELL
 /** Candidate headings relative to the wanted one, nearest first, radians. */
 const SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5]
+const SWERVE_COS = SWERVES.map(a => Math.cos(a))
+const SWERVE_SIN = SWERVES.map(a => Math.sin(a))
 const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
+const FLEE_COS = FLEE_TURNS.map(a => Math.cos(a))
+const FLEE_SIN = FLEE_TURNS.map(a => Math.sin(a))
 const HEX_COS = [0, 1, 2, 3, 4, 5].map(i => Math.cos(i * Math.PI / 3))
 const HEX_SIN = [0, 1, 2, 3, 4, 5].map(i => Math.sin(i * Math.PI / 3))
+const OCT_X50 = [0, 1, 2, 3, 4, 5, 6, 7].map(a => Math.cos(a * Math.PI / 4) * 50)
+const OCT_Z50 = [0, 1, 2, 3, 4, 5, 6, 7].map(a => Math.sin(a * Math.PI / 4) * 50)
 
 /** A reachability test: the route it found (null without a navigator), or null when unreachable. */
 type Reach = { route: Route | null } | null
@@ -108,10 +115,8 @@ export class Mind {
     linvel: { x: 0, y: 0, z: 0 },
     rot: { x: 0, y: 0, z: 0, w: 1 },
   }
-  private readonly q = new Quaternion()
   private readonly forward = new Vector3()
   private readonly normal = new Vector3()
-  private readonly leaderFwd = new Vector3()
   private readonly avoidBuf: { x: number; y: number; z: number }[] = []
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
   private readonly followDest: NavPoint = { x: 0, z: 0 }
@@ -200,7 +205,6 @@ export class Mind {
     this.budget?.enter(this)
     const here = knownPos ?? body.translation(), v = body.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
     const r = body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
-    this.q.set(qx, qy, qz, qw)
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     const pp = this.pilotPose
     pp.pos.x = here.x; pp.pos.y = here.y; pp.pos.z = here.z
@@ -269,15 +273,19 @@ export class Mind {
       if (!a.leader?.body.isValid()) a.until = 0
       else if (this.fleeTime <= 0 || !a.destination) {
         this.fleeTime = 2
-        const t = a.leader.body.translation(), away = Math.atan2(here.z - t.z, here.x - t.x)
+        const t = a.leader.body.translation()
+        const tdx = t.x - here.x, tdz = t.z - here.z
+        const distSq = tdx * tdx + tdz * tdz
+        const invAway = distSq > 1e-12 ? 1 / Math.sqrt(distSq) : 0
+        const ax = invAway > 0 ? -tdx * invAway : 1, az = invAway > 0 ? -tdz * invAway : 0
         a.destination = null
-        for (const turn of FLEE_TURNS) {
-          const x = here.x + Math.cos(away + turn) * 110, z = here.z + Math.sin(away + turn) * 110
+        for (let fi = 0; fi < FLEE_TURNS.length; fi++) {
+          const fc = FLEE_COS[fi], fs = FLEE_SIN[fi]
+          const x = here.x + (ax * fc - az * fs) * 110, z = here.z + (ax * fs + az * fc) * 110
           if (this.standable(x, z)) { a.destination = { x, z }; break }
         }
         this.route = null; this.bestDistance = Infinity; this.bestTime = this.time
-        const tdx = t.x - here.x, tdz = t.z - here.z
-        if (!a.destination || tdx * tdx + tdz * tdz > 25600) a.until = 0
+        if (!a.destination || distSq > 25600) a.until = 0
       }
     }
     const destination = a.destination
@@ -553,7 +561,7 @@ export class Mind {
     while (!this.mayPlan()) { yield; here = this.vehicle.body.translation() }
     const route = navigator.route(here, place, this.pilot.profile)
     const end = route?.points[route.points.length - 1]
-    if (!route || !end || (!route.reached && Math.hypot(end.x - place.x, end.z - place.z) > 25)) return null
+    if (!route || !end || (!route.reached && (end.x - place.x) * (end.x - place.x) + (end.z - place.z) * (end.z - place.z) > 625)) return null
     return { route }
   }
 
@@ -601,11 +609,12 @@ export class Mind {
       if (points.length < 2) continue
       for (let i = 0; i < 3; i++) {
         const point = points[Math.floor(this.random() * points.length)]
-        const d = Math.hypot(point.x - here.x, point.z - here.z)
-        if (d < 120) continue
+        const pdx = point.x - here.x, pdz = point.z - here.z, dSq = pdx * pdx + pdz * pdz
+        if (dSq < 14400) continue
+        const d = Math.sqrt(dSq)
         // Prefer road it has not driven and road that lies ahead: doubling straight back
         // along the way it came looks aimless.
-        const ahead = ((point.x - here.x) * this.forward.x + (point.z - here.z) * this.forward.z) / d
+        const ahead = (pdx * this.forward.x + pdz * this.forward.z) / d
         const score = 1 / (1 + (this.visits.get(this.cellOf(point.x, point.z)) ?? 0) * 0.2) + this.random() * 0.6 - d / 4000 + ahead * 0.4
         if (score > bestScore) { bestScore = score; best = point }
       }
@@ -618,8 +627,9 @@ export class Mind {
     let best: Place | null = null, bestScore = -Infinity
     for (const place of this.options.places?.() ?? []) {
       if (place.kind === 'summit' || place.kind === 'road-mid') continue
-      const d = Math.hypot(place.x - here.x, place.z - here.z)
-      if (d < 90 || d > 700) continue
+      const pdx = place.x - here.x, pdz = place.z - here.z, dSq = pdx * pdx + pdz * pdz
+      if (dSq < 8100 || dSq > 490000) continue
+      const d = Math.sqrt(dSq)
       const score = 1 / (1 + (this.visits.get(this.cellOf(place.x, place.z)) ?? 0)) + this.random() * 0.8 - Math.abs(d - 300) / 800
       if (score > bestScore) { bestScore = score; best = place }
     }
@@ -644,10 +654,12 @@ export class Mind {
     for (const other of this.options.others?.() ?? []) {
       if (other === this.vehicle || !other.body.isValid()) continue
       const p = other.body.translation(), v = other.body.linvel(), wrap = this.terrain.wrapSize
-      const d = wrap ? wrapDistance(here.x, here.z, p.x, p.z, wrap) : Math.hypot(p.x - here.x, p.z - here.z)
+      if (v.x * v.x + v.z * v.z < 9) continue
+      const pdx = p.x - here.x, pdz = p.z - here.z
+      const d = wrap ? wrapDistance(here.x, here.z, p.x, p.z, wrap) : Math.sqrt(pdx * pdx + pdz * pdz)
       // Someone going somewhere, not someone parked or already on our bumper: tailing a
       // vehicle that is itself chasing us turns into two cars circling each other.
-      if (d < 20 || Math.hypot(v.x, v.z) < 3) continue
+      if (d < 20) continue
       if (d < bestDistance) { bestDistance = d; best = other }
     }
     return best
@@ -672,7 +684,7 @@ export class Mind {
         // The planner says there is no way there: do not spend a minute proving it by driving.
         if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
           const end = this.route.points[this.route.points.length - 1]
-          if (!end || Math.hypot(end.x - target.x, end.z - target.z) > 25) { this.abandoned++; this.activity.until = 0 }
+          if (!end || (end.x - target.x) * (end.x - target.x) + (end.z - target.z) * (end.z - target.z) > 625) { this.abandoned++; this.activity.until = 0 }
         }
       }
       const points = this.route?.points
@@ -687,23 +699,30 @@ export class Mind {
         // than at the next waypoint: a waypoint aim jumps each time one is passed, and every
         // jump is a twitch at the wheel.
         const b = points[this.routeIndex], a = this.routeIndex > 0 ? points[this.routeIndex - 1] : null
-        const db = Math.hypot(b.x - here.x, b.z - here.z), da = a ? Math.hypot(a.x - here.x, a.z - here.z) : db
-        if (a && db > look && da < look) {
-          // Where a circle of radius `look` round the vehicle crosses the segment, ahead of it.
-          // Interpolating by distance instead put the aim inside the turning circle once the
-          // vehicle was a few metres along a long segment, and it orbited the aim at full lock.
-          const ex = b.x - a.x, ez = b.z - a.z, length = Math.hypot(ex, ez) || 1, ux = ex / length, uz = ez / length
-          const s = (here.x - a.x) * ux + (here.z - a.z) * uz, off = da * da - s * s
-          const along = Math.min(length, s + Math.sqrt(Math.max(0, look * look - Math.max(0, off))))
-          this.slide.x = a.x + ux * along; this.slide.z = a.z + uz * along; this.waypoint = this.slide
-        } else this.waypoint = b
+        const bdx = b.x - here.x, bdz = b.z - here.z, dbSq = bdx * bdx + bdz * bdz
+        let slid = false
+        if (a && dbSq > lookSq) {
+          const adx = a.x - here.x, adz = a.z - here.z, daSq = adx * adx + adz * adz
+          if (daSq < lookSq) {
+            // Where a circle of radius `look` round the vehicle crosses the segment, ahead of it.
+            // Interpolating by distance instead put the aim inside the turning circle once the
+            // vehicle was a few metres along a long segment, and it orbited the aim at full lock.
+            const ex = b.x - a.x, ez = b.z - a.z, length = Math.sqrt(ex * ex + ez * ez) || 1, invL = 1 / length, ux = ex * invL, uz = ez * invL
+            const s = (here.x - a.x) * ux + (here.z - a.z) * uz, off = daSq - s * s
+            const along = Math.min(length, s + Math.sqrt(Math.max(0, lookSq - Math.max(0, off))))
+            this.slide.x = a.x + ux * along; this.slide.z = a.z + uz * along; this.waypoint = this.slide
+            slid = true
+          }
+        }
+        if (!slid) this.waypoint = b
         return
       }
     }
     this.waypointTime -= dt
     if (this.waypointTime > 0) return
     this.waypointTime = 0.4
-    const far = Math.hypot(target.x - here.x, target.z - here.z) > 18
+    const fdx = target.x - here.x, fdz = target.z - here.z
+    const far = fdx * fdx + fdz * fdz > 324
     this.waypoint = far && !this.pilot.profile.flies ? roadWaypoint(this.terrain, here, { x: target.x, z: target.z, y: target.y ?? this.terrain.heightAt(target.x, target.z) }, look) : null
   }
 
@@ -734,18 +753,19 @@ export class Mind {
     const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2))
     const qReach = reach * 0.25, hReach = reach * 0.5
     const hereSurf = profile.flies ? 0 : this.surface(here.x, here.z)
-    let base = NaN
+    const ux = dx * invD, uz = dz * invD
     let parkedReady = false
     for (let si = 0; si < SWERVES.length; si++) {
       const swerve = SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
+      // Rotate unit (ux, uz) by precomputed cos/sin to avoid atan2 + 16 trig calls per step.
       let cx: number, cz: number
       if (swerve === 0) {
-        cx = dx * invD; cz = dz * invD
+        cx = ux; cz = uz
       } else {
-        if (Number.isNaN(base)) base = Math.atan2(dz, dx)
-        const angle = base + swerve * this.swerveSide
-        cx = Math.cos(angle); cz = Math.sin(angle)
+        const cs = SWERVE_COS[si], sn = SWERVE_SIN[si] * this.swerveSide
+        cx = ux * cs - uz * sn
+        cz = ux * sn + uz * cs
       }
       const nearX = here.x + cx * qReach, nearZ = here.z + cz * qReach
       const midX = here.x + cx * hReach, midZ = here.z + cz * hReach
@@ -878,7 +898,7 @@ export class Mind {
       // is a destination only if the ground round it is not far below it.
       if (!this.terrain.wrapSize && (Math.abs(x) > this.terrain.size * 0.5 - 40 || Math.abs(z) > this.terrain.size * 0.5 - 40)) return false
       const top = this.surface(x, z)
-      for (let a = 0; a < 8; a++) if (top - this.surface(x + Math.cos(a * Math.PI / 4) * 50, z + Math.sin(a * Math.PI / 4) * 50) > 40) return false
+      for (let a = 0; a < 8; a++) if (top - this.surface(x + OCT_X50[a], z + OCT_Z50[a]) > 40) return false
       return true
     }
     if (this.options.navigator) return this.options.navigator.passable(x, z, profile)
@@ -898,25 +918,32 @@ export class Mind {
    * Hold loose wingtip echelon formation alongside an airborne flying leader jet without
    * mid-air ramming. Returns the pilot status from this step.
    */
-  stepFormation(leader: Vehicle, slot: number, peers: readonly Vehicle[], dt: number, input: InputState): PilotStatus {
+  stepFormation(
+    leader: Vehicle,
+    slot: number,
+    peers: readonly Vehicle[],
+    dt: number,
+    input: InputState,
+    knownPos?: { x: number; y: number; z: number },
+  ): PilotStatus {
     const body = this.vehicle.body
     if (!body.isValid() || !leader.body.isValid()) return this.idle
-    const here = body.translation()
+    const here = knownPos ?? body.translation()
     const wrap = this.terrain.wrapSize
     const rawL = leader.body.translation()
     const lx = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
     const lz = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
     const lv = leader.body.linvel()
-    const lSpeed = Math.hypot(lv.x, lv.z)
+    const lSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
     let hx: number, hz: number
     if (lSpeed > 3) {
       hx = lv.x / lSpeed; hz = lv.z / lSpeed
     } else {
       const lq = leader.body.rotation()
-      this.q.set(lq.x, lq.y, lq.z, lq.w)
-      this.leaderFwd.set(0, 0, -1).applyQuaternion(this.q)
-      const fl = Math.hypot(this.leaderFwd.x, this.leaderFwd.z) || 1
-      hx = this.leaderFwd.x / fl; hz = this.leaderFwd.z / fl
+      const fx = -2 * (lq.x * lq.z + lq.w * lq.y)
+      const fz = -(1 - 2 * (lq.x * lq.x + lq.y * lq.y))
+      const fl = Math.sqrt(fx * fx + fz * fz) || 1
+      hx = fx / fl; hz = fz / fl
     }
     const rx = -hz, rz = hx
     const tier = Math.floor(slot / 2)
@@ -958,6 +985,6 @@ export class Mind {
   }
 
   private cellOf(x: number, z: number): number {
-    return Math.floor(x / VISIT_CELL + 4096) * 8192 + Math.floor(z / VISIT_CELL + 4096)
+    return Math.floor(x * INV_VISIT_CELL + 4096) * 8192 + Math.floor(z * INV_VISIT_CELL + 4096)
   }
 }
