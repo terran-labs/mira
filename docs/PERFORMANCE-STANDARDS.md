@@ -120,6 +120,10 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 
 The ionosphere aurora (`sky.ionoLayers`, beta preview `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
+The surfacing preview draws its beads from Medium upward, using the waterline sheet for the
+duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
+copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 5 December 2026).
+
 Underwater focus uses the channel default from High upward. The beta enables it and production keeps it opt-in. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
 The frame-rate cap, the render-scale axis and the thermal guard:

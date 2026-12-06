@@ -5,6 +5,7 @@ import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
 import {SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
+import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {mayHaveWaterSplit} from '../../world/water/sideOfSurface'
@@ -344,6 +345,7 @@ function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(gam
 /** Keep the existing road lights in the scene when ride view hides their vehicle.
  * Sample the final drawn pose and visibility after the vehicle and camera have updated. */
 class HeadlightRig extends T.Group {
+  private readonly beamDirection = new T.Vector3()
   beamIntensity=0
   constructor(private readonly anchor:T.Object3D){
     super()
@@ -358,6 +360,11 @@ class HeadlightRig extends T.Group {
     // Swaps move the same emitters to the next rig. Only their current owner writes them.
     for(const child of this.children)if(child instanceof T.SpotLight)child.intensity=intensity
     super.updateMatrixWorld(force)
+    const spot = this.children[0]
+    if (spot instanceof T.SpotLight) {
+      const d = this.beamDirection.subVectors(spot.target.position, spot.position).transformDirection(this.matrixWorld)
+      fishLamp.set(d.x, d.y, d.z, Math.min(1, intensity / 100))
+    }
   }
 }
 

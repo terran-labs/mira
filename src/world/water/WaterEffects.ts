@@ -1,3 +1,5 @@
+import { shoalTraffic } from './fishLamp'
+import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
@@ -244,7 +246,10 @@ export class WaterEffects implements System {
     this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
-    this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI, camKind==='water'?camSurface:NaN)
+    const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
+    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI
+    shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
+    this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
     let splitView=false
     {
       // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
@@ -266,6 +271,7 @@ export class WaterEffects implements System {
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(dt,activeVehicles)
+    if (thermalVents.value && (splitView || camPos.y < camWaterSurface)) this.bubbles.fissures(dt)
     this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
     this.sortedFrame=this.game.frames
@@ -436,9 +442,6 @@ export class WaterEffects implements System {
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
       else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
-    // Bubbles live under the surface (a metre under a surface at 0 says so): drawn before it
-    // whenever the camera is above it.
-    across.place(this.bubbles.mesh,-1,0)
   }
   private near(o:THREE.Object3D){
     const c=this.game.camera.position,size=this.terrain.wrapSize??this.terrain.size
@@ -528,7 +531,11 @@ export class WaterEffects implements System {
     const pSurf=knownPlayerSurface!==undefined?knownPlayerSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     if(!(pSurf>p.y+.4))return
     const v=body.linvel()
-    this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z),dt)
+    const speed=Math.hypot(v.x,v.y,v.z)
+    const glow=reactiveFauna.value * Math.min(1, Math.max(0, (pSurf-p.y-8)/14, 1-liquidDaylight.value))
+    const radius=this.player.zorbed ? this.player.zorb.radius : this.player.kind==='jet' ? 2.9 : 2.2
+    const back=glow>0 ? (radius+0.25)/Math.max(1,speed) : 0.08
+    this.bubbles.trail(p.x-v.x*back,p.y-v.y*(glow>0?back:0),p.z-v.z*back,speed,dt,glow)
   }
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{
@@ -555,7 +562,7 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh;yield* this.fauna.meshes}
+  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes}
   precompileQualityMeshes(){return this.precompileMeshes()}
-  dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
+  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
 }

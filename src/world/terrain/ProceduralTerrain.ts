@@ -935,6 +935,7 @@ export class ProceduralTerrain implements Terrain {
     monumentForceAt(this.data, t, x, y, z, out)
     sunkenGateForceAt(this.data, seaLevel(), worldSeaKind.value as number, t, x, y, z, out, vx, vz)
     archSlipstreamForceAt(this.data, x, y, z, out, vx, vz)
+    out.y += this.seabed.ventAcceleration(x, y, z)
   }
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
@@ -994,6 +995,8 @@ export class ProceduralTerrain implements Terrain {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
+
+  thermalVentSites() { return this.seabed.sites }
 
   /** Road centrelines from the roads pass: the volcano road, the rim ring, plain roads. */
   roadPaths(): readonly TerrainRoadPath[] {

@@ -136,6 +136,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
+  'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
   'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],

@@ -22,6 +22,7 @@ import { ImpactPulses } from '../../src/weapons/pulse'
 import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
 import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { UnderwaterBubbles } from '../../src/world/water/bubbles'
 import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
 import { GLARE_ORDER, HeadlampBatch } from '../../src/vehicles/effects/headlampOptics'
@@ -44,7 +45,8 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const scene = new THREE.Scene()
     const fauna = new AbyssalFauna(scene, { heightAt: () => -20 }, new THREE.PerspectiveCamera())
     const motes = new Motes(scene)
-    const batches = [...fauna.meshes, motes.mesh]
+    const bubbles = new UnderwaterBubbles(scene, {size:100, heightAt:()=>-20}, new THREE.PerspectiveCamera())
+    const batches = [...fauna.meshes, motes.mesh, bubbles.mesh]
     try {
       for (const mesh of batches) {
         expect(trackedAcrossWater().get(mesh)).toBe('below')
@@ -54,6 +56,7 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     } finally {
       fauna.dispose()
       motes.dispose()
+      bubbles.dispose()
     }
     for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
   })

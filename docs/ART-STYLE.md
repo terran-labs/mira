@@ -53,6 +53,13 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 - **Clean staging pads:** Paint staging aprons and materialization rings only where a physical pad visually exists, excluding grass and rocks cleanly inside pad boundaries.
 - On arrival at a new planet, the pad starts empty. The light column and cloud gather before the vehicle silhouette appears inside them. The solid vehicle appears when it can drive (owner, 4 December 2026, #302).
 
+### Underwater schools, vents and surfacing (5 December 2026)
+
+The approved underwater preview gives shoals room to part around a hull and its headlights.
+In the dark, disturbed water behind the hull scatters cyan and violet pinpoints. Deep fissures
+carry hollow, fluted mineral chimneys and fine silver bubbles. After a breach, cool beads and
+a thin draining sheet catch the light at the lens edges while the centre clears.
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
