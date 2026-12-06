@@ -63,7 +63,7 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
       const lobeW = float(0).toVar() as N
       // Daytime lobe == 4: two squarings replace exp2/log2 pow() across sunward sky haze pixels.
       If((u.lobe as N).lessThanEqual(4.001), () => {
-        const c2 = c.mul(c)
+        const c2 = c.mul(c).toVar()
         lobeW.assign(c2.mul(c2))
       }).Else(() => {
         lobeW.assign(pow(c, u.lobe))
@@ -81,7 +81,7 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
 export function hazeTinted(color: N, tint: N, amount: N, tintNorm?: N): N {
   return Fn(() => {
-    const baseCol = color as N
+    const baseCol = vec3(color).toVar() as N
     const out = vec3(baseCol).toVar() as N
     If((amount as N).greaterThan(0.001), () => {
       const w = vec3(...LUM)
@@ -119,39 +119,39 @@ export const SKY_HAZE_REACH = 20000
 // Approximate the integral of exp(-(s*y + s*s/(2R))/H). The denominator
 // matches the Gaussian tangent column and the plane-parallel zenith column.
 export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
-  const y = max(dir.y, 0)
-  const y2 = y.mul(y)
-  const column = (height: N, density: N, camDensity?: N, curvedK?: N) => Fn(() => {
-    const out = float(0).toVar()
-    const effDensity = camDensity ?? density
-    // Uniform guard skips both curved and flat column paths when layer density is 0,
-    // and skips flat-world exp/div on curved planets (u.invR > 0).
-    If(effDensity.greaterThan(1e-7), () => {
-      const spanOut = float(0).toVar()
-      If(u.invR.greaterThan(0), () => {
-        const k = curvedK ?? height.mul(u.invR).mul(8 / Math.PI)
-        const slope = y.add(sqrt(y2.add(k))).mul(0.5)
-        spanOut.assign(min(height.div(max(slope, 1e-9)), float(SKY_HAZE_REACH)))
-      }).Else(() => {
-        const flatExponent = y.mul(SKY_HAZE_REACH).div(height)
-        const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
-          height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
-        spanOut.assign(flatSpan)
-      })
-      out.assign(camDensity ? camDensity.mul(spanOut) : density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
-    })
-    return out
-  })()
-  const tau = column(u.height, u.density, u.camDensity, u.curvedK)
-    .add(column(u.aerialHeight, u.aerialDensity, u.camAerialDensity, u.aerialCurvedK))
-  if (!u.uniformDensity) return tau
   return Fn(() => {
-    const total = tau.toVar()
-    If(u.uniformDensity!.greaterThan(1e-7), () => {
-      const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
-      const uni = fogSpan.mul(u.uniformDensity)
-      total.addAssign(uni.mul(uni))
-    })
+    const y = max(dir.y, 0).toVar()
+    const y2 = y.mul(y).toVar()
+    const column = (height: N, density: N, camDensity?: N, curvedK?: N) => Fn(() => {
+      const out = float(0).toVar()
+      const effDensity = camDensity ?? density
+      // Uniform guard skips both curved and flat column paths when layer density is 0,
+      // and skips flat-world exp/div on curved planets (u.invR > 0).
+      If(effDensity.greaterThan(1e-7), () => {
+        const spanOut = float(0).toVar()
+        If(u.invR.greaterThan(0), () => {
+          const k = curvedK ?? height.mul(u.invR).mul(8 / Math.PI)
+          const slope = y.add(sqrt(y2.add(k))).mul(0.5)
+          spanOut.assign(min(height.div(max(slope, 1e-9)), float(SKY_HAZE_REACH)))
+        }).Else(() => {
+          const flatExponent = y.mul(SKY_HAZE_REACH).div(height).toVar()
+          const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
+            height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
+          spanOut.assign(flatSpan)
+        })
+        out.assign(camDensity ? camDensity.mul(spanOut) : density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
+      })
+      return out
+    })()
+    const total = column(u.height, u.density, u.camDensity, u.curvedK)
+      .add(column(u.aerialHeight, u.aerialDensity, u.camAerialDensity, u.aerialCurvedK)).toVar()
+    if (u.uniformDensity) {
+      If(u.uniformDensity.greaterThan(1e-7), () => {
+        const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
+        const uni = fogSpan.mul(u.uniformDensity).toVar()
+        total.addAssign(uni.mul(uni))
+      })
+    }
     return total
   })()
 }

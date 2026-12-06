@@ -218,15 +218,15 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
   If(invR.greaterThan(0), () => {
     const R = curveRadiusU
     const d = vec2(worldPoint.x, worldPoint.z).sub(curveState.xy).length()
-    const t = d.mul(invR).min(Math.PI)
-    const r = R.add(worldPoint.y)
-    const st = sin(t), ct = cos(t)
+    const t = d.mul(invR).min(Math.PI).toVar()
+    const r = R.add(worldPoint.y).toVar()
+    const st = sin(t).toVar(), ct = cos(t).toVar()
     // In the plane through the camera, the point and the planet's centre: the point's drawn place,
     // the line from it to the camera, and the surface's normal there.
-    const vx = r.mul(st).negate(), vy = camera.y.sub(worldPoint.y).sub(r.mul(ct.sub(1)))
+    const vx = r.mul(st).negate().toVar(), vy = camera.y.sub(worldPoint.y).sub(r.mul(ct.sub(1))).toVar()
     out.assign(vx.mul(st).add(vy.mul(ct)).mul(inverseSqrt(max(vx.mul(vx).add(vy.mul(vy)), 1e-12))))
   }).Else(() => {
-    const toCam = camera.sub(worldPoint)
+    const toCam = camera.sub(worldPoint).toVar()
     out.assign(toCam.y.mul(inverseSqrt(max(toCam.dot(toCam), 1e-12))))
   })
   return out
@@ -312,28 +312,29 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
     const out = vec3(0, 0, 0).toVar()
     const invR = bend.z
     If(invR.greaterThan(0), () => {
-      const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
+      const wp = vec3(worldPoint.xyz).toVar()
+      const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9)).toVar()
       const root = previous ? previousRigid : currentRigid
-      const enabled = pivot ? rigidEnabled.greaterThan(0) : rigidEnabled.mul(root.w).greaterThan(0)
-      const center = enabled.select(vec3(pivot ?? root.xyz), vec3(worldPoint.xyz))
-      const delta = vec2(center.x, center.z).sub(bend.xy)
+      const enabled = (pivot ? rigidEnabled.greaterThan(0) : rigidEnabled.mul(root.w).greaterThan(0)).toVar()
+      const center = enabled.select(vec3(pivot ?? root.xyz), wp).toVar()
+      const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
       // Share one inverseSqrt for d and 1/max(d, 1e-4), and share sin(t)/(cos(t)-1) across rigid vehicles.
-      const d2 = delta.dot(delta)
-      const invD = inverseSqrt(max(d2, 1e-8))
-      const d = d2.mul(invD)
+      const d2 = delta.dot(delta).toVar()
+      const invD = inverseSqrt(max(d2, 1e-8)).toVar()
+      const d = d2.mul(invD).toVar()
       // Angle round the planet, stopped at the far pole.
-      const t = d.mul(invR).min(Math.PI)
-      const r = R.add(center.y)
-      const st = sin(t)
-      const ctm1 = cos(t).sub(1)
-      const scale = r.mul(st).sub(d).mul(invD)
+      const t = d.mul(invR).min(Math.PI).toVar()
+      const r = R.add(center.y).toVar()
+      const st = sin(t).toVar()
+      const ctm1 = cos(t).sub(1).toVar()
+      const scale = r.mul(st).sub(d).mul(invD).toVar()
       // (R + y) * cos(t) - R - y === r * (cos(t) - 1), avoiding R - R cancellation near camera.
       out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
       If(enabled, () => {
-        const local = vec3(worldPoint.xyz).sub(center)
-        const axis = delta.mul(invD)
-        const radial = local.xz.dot(axis)
-        const radialChange = ctm1.mul(radial).add(st.mul(local.y))
+        const local = wp.sub(center).toVar()
+        const axis = delta.mul(invD).toVar()
+        const radial = local.xz.dot(axis).toVar()
+        const radialChange = ctm1.mul(radial).add(st.mul(local.y)).toVar()
         const dy = ctm1.mul(local.y).sub(st.mul(radial))
         out.addAssign(vec3(axis.x.mul(radialChange), dy, axis.y.mul(radialChange)))
       })
