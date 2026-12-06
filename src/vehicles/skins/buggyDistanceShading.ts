@@ -54,7 +54,7 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
   const cached = nearGraphs.get(key)
   if (cached) return cached
   const index = attribute('surfaceId', 'float').round().toVar()
-  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0)
+  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), hasEmission = false
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   for (const [i, surface] of sources.entries()) {
     const read = (field: 'color' | 'emissive') => uniform(new THREE.Color()).onObjectUpdate(
@@ -62,13 +62,14 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
     const mask = index.equal(i).select(1, 0).toVar()
     color = color.add(read('color').mul(mask))
     if (surface.emissiveIntensity !== 0) {
+      hasEmission = true
       emission = emission.add(read('emissive').mul(surface.emissiveIntensity).mul(mask))
     }
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
   const vRM = vec2(roughness, metalness).toVarying('vNearRM')
-  const graph = { color: color.toVarying('vNearColor'), emission: emission.toVarying('vNearEmit'), roughness: vRM.x, metalness: vRM.y }
+  const graph = { color: color.toVarying('vNearColor'), emission: hasEmission ? emission.toVarying('vNearEmit') : emission, roughness: vRM.x, metalness: vRM.y }
   nearGraphs.set(key, graph)
   return graph
 }
@@ -87,20 +88,21 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
   if (previous) return previous
 
   const index = attribute('surfaceId', 'float').round().toVar()
-  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0)
+  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), hasEmission = false
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   for (const [i, surface] of layout.entries()) {
     const mask = index.equal(i).select(1, 0).toVar()
     const tint = typeof surface.color === 'string' ? paint[surface.color] : vec3(...surface.color)
     color = color.add(tint.mul(mask))
     if (surface.intensity !== 0 && (surface.emissive[0] !== 0 || surface.emissive[1] !== 0 || surface.emissive[2] !== 0)) {
+      hasEmission = true
       emission = emission.add(vec3(...surface.emissive).mul(surface.intensity).mul(mask))
     }
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
   const vRM = vec2(roughness, metalness).toVarying('vDistRM')
-  const graph = { color: color.toVarying('vDistColor'), emission: emission.toVarying('vDistEmit'), roughness: vRM.x, metalness: vRM.y }
+  const graph = { color: color.toVarying('vDistColor'), emission: hasEmission ? emission.toVarying('vDistEmit') : emission, roughness: vRM.x, metalness: vRM.y }
   distanceGraphs.set(key, graph)
   return graph
 }

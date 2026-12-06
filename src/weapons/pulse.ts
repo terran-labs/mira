@@ -243,6 +243,7 @@ export class ImpactPulses {
   /** Frames left to write zeros after the last entry ended; then the pool sits idle. */
   private settle = 0
   private hasLive = false
+  private prevHigh = 0
 
   emit(at: THREE.Vector3, normal: THREE.Vector3, options: PulseOptions): void {
     const e = this.entries[this.cursor++ % CAPACITY]
@@ -264,10 +265,16 @@ export class ImpactPulses {
       return
     }
     let active = false
+    let high = 0
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
+    const cam = this.edges ? (this.game.camera as THREE.PerspectiveCamera | undefined) : undefined
+    const mPerPxScale = cam
+      ? 2 * Math.tan(((cam.fov ?? 60) * Math.PI) / 360) / ((this.game.renderer as unknown as { domElement?: HTMLCanvasElement })?.domElement?.clientHeight || 800)
+      : 0
     for (let i = 0; i < CAPACITY; i++) {
       const e = this.entries[i]
       if (e.zeroed && e.age >= e.seconds) continue
+      high = i + 1
       e.age += dt
       const t = e.age / e.seconds
       const alive = t < 1
@@ -288,7 +295,7 @@ export class ImpactPulses {
         // bright band, which ends at 0.94.
         const scale = this.transform.scale.x
         let half = EDGE_HALF, at = EDGE_AT
-        const mPerPx = scale > 0 ? metresPerPixel(this.game, this.transform.position) : 0
+        const mPerPx = scale > 0 && cam ? Math.max(0.1, cam.position.distanceTo(this.transform.position)) * mPerPxScale : 0
         if (mPerPx > 0) {
           const px = Math.min(EDGE_MAX_PX, Math.max(EDGE_MIN_PX, EDGE_HALF * scale / mPerPx))
           half = px * mPerPx / scale
@@ -308,8 +315,16 @@ export class ImpactPulses {
     this.settle = active ? 1 : Math.max(0, this.settle - 1)
     this.mesh.visible = active || this.warming > 0
     if (this.warming > 0) this.warming--
-    this.mesh.instanceMatrix.needsUpdate = true
-    this.mesh.instanceColor!.needsUpdate = true
+    const uploadCount = Math.max(high, this.prevHigh)
+    this.prevHigh = high
+    if (uploadCount > 0) {
+      this.mesh.instanceMatrix.clearUpdateRanges()
+      this.mesh.instanceMatrix.addUpdateRange(0, uploadCount * 16)
+      this.mesh.instanceMatrix.needsUpdate = true
+      this.mesh.instanceColor!.clearUpdateRanges()
+      this.mesh.instanceColor!.addUpdateRange(0, uploadCount * 3)
+      this.mesh.instanceColor!.needsUpdate = true
+    }
     this.edges?.look.commit()
   }
 
