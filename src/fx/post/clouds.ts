@@ -66,7 +66,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
           const tapDistance = getViewPosition(tap, td, projInv).length()
           const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).mul(invDistance)))
           const weight = (x ? fraction.x : float(1).sub(fraction.x))
-            .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
+            .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible).toVar()
           sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
         }
         // The volume is premultiplied: fade its colour and opacity together so submersion
@@ -135,10 +135,10 @@ export function cloudVolume(
     const cell = floor(vec3(point)).toVar(), f = fract(vec3(point)).toVar()
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const x0: N = cell.x.sub(floor(cell.x.mul(invPeriod)).mul(period)).toVar()
-    const x1Next: N = x0.add(1)
+    const x1Next: N = x0.add(1).toVar()
     const x1: N = select(x1Next.greaterThanEqual(period), float(0), x1Next)
     const z0: N = cell.z.sub(floor(cell.z.mul(invPeriod)).mul(period)).toVar()
-    const z1Next: N = z0.add(1)
+    const z1Next: N = z0.add(1).toVar()
     const z1: N = select(z1Next.greaterThanEqual(period), float(0), z1Next)
     const y0 = cell.y, y1 = cell.y.add(1)
     const px0 = fract(x0.mul(0.1031)).toVar(), px1 = fract(x1.mul(0.1031)).toVar()
@@ -227,8 +227,9 @@ export function cloudVolume(
     const disc = b.mul(b).sub(relSq.sub(r.mul(r))).toVar()
     const hits = vec2(1, -1).toVar()
     If(disc.greaterThanEqual(0), () => {
+      const nb = b.negate().toVar()
       const root = sqrt(max(disc, 0)).toVar()
-      hits.assign(vec2(b.negate().sub(root), b.negate().add(root)))
+      hits.assign(vec2(nb.sub(root), nb.add(root)))
     })
     return hits
   })
@@ -282,7 +283,7 @@ export function cloudVolume(
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
         const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y)).toVar()
-        const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
+        const hasHaze = (air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)).toVar()
         // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome and airless worlds.
         const hazeColour = vec3(ambient).toVar()
         const column = float(0).toVar()
@@ -306,7 +307,7 @@ export function cloudVolume(
         const directScale = phase.mul(phaseWeight).add(baseWeight)
         const sunDirect = sunlight.mul(directScale).toVar()
         const ambTerm = ambient.mul(ambWeight).toVar()
-        const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001)
+        const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001).toVar()
         const invEnd = float(1).div(end.max(1)).toVar()
         const stepVec = direction.mul(step).toVar()
         const distance = start.add(jitter.mul(step)).toVar()

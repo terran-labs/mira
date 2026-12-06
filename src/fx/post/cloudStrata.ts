@@ -96,7 +96,7 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
         tds.push(td)
         minTd = min(minTd, td)
       }
-      const sky0 = d0.greaterThanEqual(0.99995)
+      const sky0 = d0.greaterThanEqual(0.99995).toVar()
       // Open-sky cloud interior: every bilateral weight is 1, so skip all getViewPosition math.
       If(sky0.and(minTd.greaterThanEqual(0.99995)), () => {
         let total = centerCloud.mul(centerOwn)
@@ -254,10 +254,10 @@ export function cloudVolumeStrata(
     const per = vec2(period)
     const invPer = vec2(invPeriod)
     const x0: N = cell.x.sub(floor(cell.x.mul(invPer.x)).mul(per.x)).toVar()
-    const x1Next: N = x0.add(1)
+    const x1Next: N = x0.add(1).toVar()
     const x1: N = select(x1Next.greaterThanEqual(per.x), float(0), x1Next)
     const z0: N = cell.z.sub(floor(cell.z.mul(invPer.y)).mul(per.y)).toVar()
-    const z1Next: N = z0.add(1)
+    const z1Next: N = z0.add(1).toVar()
     const z1: N = select(z1Next.greaterThanEqual(per.y), float(0), z1Next)
     const y0 = cell.y, y1 = cell.y.add(1)
     const px0 = fract(x0.mul(0.1031)).toVar(), px1 = fract(x1.mul(0.1031)).toVar()
@@ -366,8 +366,9 @@ export function cloudVolumeStrata(
     const disc = b.mul(b).sub(relSq.sub(r.mul(r))).toVar()
     const hits = vec2(1, -1).toVar()
     If(disc.greaterThanEqual(0), () => {
+      const nb = b.negate().toVar()
       const root = sqrt(max(disc, 0)).toVar()
-      hits.assign(vec2(b.negate().sub(root), b.negate().add(root)))
+      hits.assign(vec2(nb.sub(root), nb.add(root)))
     })
     return hits
   })
@@ -434,8 +435,8 @@ export function cloudVolumeStrata(
     const out = float(0).toVar()
     const patch = layerNoise(g, midPatch, midPatch, invMidPatch, invMidPatch, evolve.mul(0.05).add(11.3)).toVar()
     const ripScale = patch.mul(1.2).add(0.4).toVar()
-    const hasLens = lens.greaterThan(0.001)
-    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(0.58))
+    const hasLens = lens.greaterThan(0.001).toVar()
+    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(0.58)).toVar()
     If(hasLens.or(hasRip), () => {
       const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5)
       const bent = vec2(g.x.add(warp.mul(invMidAcross)), g.y)
@@ -507,9 +508,9 @@ export function cloudVolumeStrata(
    * pattern is left, which a random or interleaved-gradient offset cannot promise.
    */
   const marchOffset = (): N => {
-    const cell = floor(screenCoordinate.xy)
-    const third = (v: N): N => v.sub(floor(v.mul(1 / 3)).mul(3))
-    const x = third(cell.x), y = third(cell.y)
+    const cell = floor(screenCoordinate.xy).toVar()
+    const third = (v: N): N => { const u = v.toVar(); return u.sub(floor(u.mul(1 / 3)).mul(3)) }
+    const x = third(cell.x).toVar(), y = third(cell.y).toVar()
     return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).mul(1 / 9)
   }
 
@@ -587,9 +588,9 @@ export function cloudVolumeStrata(
       If(cirrusAmount.mul(cirrusSeen).greaterThan(0.001), () => {
         tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
       })
-      const deckHits = end.greaterThan(start)
-      const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop))
-      const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop))
+      const deckHits = end.greaterThan(start).toVar()
+      const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
+      const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
 
       If(deckHits.or(midHits).or(cirrusHits), () => {
         // The horizon's haze, which every layer fades into as the sky does.
@@ -644,15 +645,15 @@ export function cloudVolumeStrata(
           const underTerm = under.mul(0.14).mul(ambientBoost).toVar()
           const lowSunForward = lowSun.mul(forward).toVar()
           const lowSunDiffuse = lowSun.mul(diffuse).toVar()
-          const hasPowder = powderShare.greaterThan(0.001)
+          const hasPowder = powderShare.greaterThan(0.001).toVar()
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
           const deckHazeWeight = band.mul(underDeck).toVar()
-          const hasDeckHaze = air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)
-          const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001)
+          const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
+          const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001).toVar()
           const along = start.add(jitter.mul(step)).toVar()
           Loop(marchSteps, () => {
             If(transmission.lessThan(0.01), () => { Break() })

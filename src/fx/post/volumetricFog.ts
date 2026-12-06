@@ -28,7 +28,7 @@
  */
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, max, min, renderGroup, rtt, screenCoordinate,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
@@ -231,9 +231,9 @@ export function volumetricFog(
 
   /** One of nine start offsets per pixel, each once in every 3x3 block (as cloudStrata.ts). */
   const marchOffset = (): N => {
-    const cell = floor(screenCoordinate.xy)
-    const third = (v: N): N => v.sub(floor(v.mul(1 / 3)).mul(3))
-    const x = third(cell.x), y = third(cell.y)
+    const cell = floor(screenCoordinate.xy).toVar()
+    const third = (v: N): N => { const u = v.toVar(); return u.sub(floor(u.mul(1 / 3)).mul(3)) }
+    const x = third(cell.x).toVar(), y = third(cell.y).toVar()
     return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).mul(1 / 9)
   }
 
@@ -256,7 +256,7 @@ export function volumetricFog(
       const peak = float(1).add(g).div(float(1).sub(g).mul(float(1).sub(g)).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
       // The moon lights the fog too; a light at or under the horizon lights none of it.
       const lightUp = towardLight.y.mul(12).clamp(0, 1)
-      const hasShadow = count.greaterThan(0.5)
+      const hasShadow = count.greaterThan(0.5).toVar()
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
       const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0)).toVar()
       const skyTerm = skylight.mul(fill).toVar()
@@ -277,17 +277,21 @@ export function volumetricFog(
         // only drawn bent (curve.ts): shadows, heights and the sea are the flat world's. So the
         // step is taken off the sphere under the camera, the inverse of the bend: its height is
         // its distance from the sphere, its ground distance the arc under it.
-        const world = origin.add(direction.mul(distance)).toVar()
+        const world = vec3(0, 0, 0).toVar()
         If(invR.greaterThan(0), () => {
           const across = dirHorizLen.mul(distance).toVar()
           const radialY = originYPlusR.add(direction.y.mul(distance)).toVar()
-          const length = across.mul(across).add(radialY.mul(radialY)).sqrt().max(1e-4).toVar()
-          const arc = acos(radialY.div(length).clamp(-1, 1)).mul(radius).toVar()
+          const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
+          const invLen = inverseSqrt(lenSq).toVar()
+          const length = lenSq.mul(invLen)
+          const arc = acos(radialY.mul(invLen).clamp(-1, 1)).mul(radius).toVar()
           world.assign(vec3(
             origin.x.add(dirHorizUnit.x.mul(arc)),
             length.sub(radius),
             origin.z.add(dirHorizUnit.y.mul(arc)),
           ))
+        }).Else(() => {
+          world.assign(origin.add(direction.mul(distance)))
         })
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
