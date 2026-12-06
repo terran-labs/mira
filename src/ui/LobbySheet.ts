@@ -58,6 +58,22 @@ export class LobbySheet {
   private shown = false
   private opener?: HTMLElement
   private fading?: Animation
+  private followRaf = 0
+  private lastLeft = NaN
+  private lastTop = NaN
+  private lastWidth = NaN
+  private lastHeight = NaN
+  private cachedMatchMedia: typeof matchMedia | null = null
+  private reducedMotionQuery: MediaQueryList | null = null
+
+  private isReducedMotion(): boolean {
+    if (typeof matchMedia !== 'function') return false
+    if (this.cachedMatchMedia !== matchMedia) {
+      this.cachedMatchMedia = matchMedia
+      this.reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)')
+    }
+    return this.reducedMotionQuery?.matches ?? false
+  }
 
   constructor(parent: HTMLElement, private readonly options: LobbySheetOptions) {
     const signal = this.abort.signal, id = `lobby-sheet-${++sheets}`
@@ -130,22 +146,34 @@ export class LobbySheet {
     const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
     // Under the name, which rises to stand over the panel (Galaxy.markLift), so the two read as
     // one object; on a phone as well, while that leaves the panel at least half the screen.
-    const edges = this.options.edges?.(), under = edges ? Math.max(...edges.bottom.map(p => p[1])) + (phone ? 4 : 8) : 0
+    const edges = this.options.edges?.()
+    let under = 0
+    if (edges && edges.bottom.length) {
+      let maxY = -Infinity
+      for (let i = 0; i < edges.bottom.length; i++) {
+        const y = edges.bottom[i][1]
+        if (y > maxY) maxY = y
+      }
+      under = maxY + (phone ? 4 : 8)
+    }
     const bottom = h - (phone ? 4 : 12), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
     const top = under > 0 && bottom - under >= h * (phone ? 0.5 : 0.6) ? under : fallback
     const frame = { left: (w - width) / 2, top, width, height: bottom - top }
     // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of
     // them, above a row of them on a phone held upright, left of their column otherwise.
     const dockEl = this.element.querySelector<HTMLElement>('.lobby-gear-dock'), dock = dockEl?.getBoundingClientRect()
-    if (dockEl && dock && dock.width && getComputedStyle(dockEl).visibility !== 'hidden' && dock.left < frame.left + frame.width && dock.top < frame.top + frame.height) {
-      // A row (an upright phone lays the buttons side by side) by its layout, not its shape: two
-      // stacked buttons are wider than they are tall.
-      if (getComputedStyle(dockEl).gridAutoFlow.startsWith('column')) frame.height = Math.max(120, dock.top - 8 - frame.top)
-      // A column of them at the right (a phone on its side): narrower from both sides, so the sheet
-      // stays centred under the name, which is centred on the screen.
-      else {
-        const right = dock.left - 12, half = Math.max(120, right - w / 2)
-        frame.left = Math.max(phone ? 8 : 24, w / 2 - half); frame.width = Math.max(240, right - frame.left)
+    if (dockEl && dock && dock.width && dock.left < frame.left + frame.width && dock.top < frame.top + frame.height) {
+      const dockStyle = getComputedStyle(dockEl)
+      if (dockStyle.visibility !== 'hidden') {
+        // A row (an upright phone lays the buttons side by side) by its layout, not its shape: two
+        // stacked buttons are wider than they are tall.
+        if (dockStyle.gridAutoFlow.startsWith('column')) frame.height = Math.max(120, dock.top - 8 - frame.top)
+        // A column of them at the right (a phone on its side): narrower from both sides, so the sheet
+        // stays centred under the name, which is centred on the screen.
+        else {
+          const right = dock.left - 12, half = Math.max(120, right - w / 2)
+          frame.left = Math.max(phone ? 8 : 24, w / 2 - half); frame.width = Math.max(240, right - frame.left)
+        }
       }
     }
     return frame
@@ -153,7 +181,10 @@ export class LobbySheet {
 
   private layout(): void {
     const frame = this.frame()
-    Object.assign(this.panel.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${frame.width}px`, height: `${frame.height}px` })
+    if (frame.left === this.lastLeft && frame.top === this.lastTop && frame.width === this.lastWidth && frame.height === this.lastHeight) return
+    this.lastLeft = frame.left; this.lastTop = frame.top; this.lastWidth = frame.width; this.lastHeight = frame.height
+    const ps = this.panel.style
+    ps.left = `${frame.left}px`; ps.top = `${frame.top}px`; ps.width = `${frame.width}px`; ps.height = `${frame.height}px`
     if (this.options.bleed) this.reach(frame)
   }
 
@@ -188,24 +219,32 @@ export class LobbySheet {
     if (!morph) this.options.cue?.()
     // Shown first, so the buttons beside it have a place to keep clear of.
     if (!this.element.open) this.element.showModal()
+    this.lastLeft = NaN
     this.layout()
     this.body.scrollTop = 0
     // The contents arrive just after the sky starts to darken and the worlds to fade (150 ms),
     // rising a few pixels into place. Reduced motion: a short crossfade, nothing moves.
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = this.isReducedMotion()
     if (still) this.panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' })
     else if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
     else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
     this.close_.focus({ preventScroll: true })
     // Follow the name while it rises to stand over the panel, so the two stay joined.
-    const follow = () => { if (!this.shown) return; this.layout(); if (this.options.following?.()) requestAnimationFrame(follow) }
-    requestAnimationFrame(follow)
+    cancelAnimationFrame(this.followRaf)
+    const follow = () => {
+      this.followRaf = 0
+      if (!this.shown) return
+      this.layout()
+      if (this.options.following?.()) this.followRaf = requestAnimationFrame(follow)
+    }
+    this.followRaf = requestAnimationFrame(follow)
   }
 
   /** Give way to another sheet at once: no fade, no focus return, no closed() (the panel stays up). */
   handOff(): void {
     if (!this.shown) return
     this.shown = false; this.opener = undefined; this.fading?.cancel(); this.fading = undefined
+    cancelAnimationFrame(this.followRaf); this.followRaf = 0
     this.element.close()
   }
 
@@ -213,6 +252,7 @@ export class LobbySheet {
   close(returnFocus = true): void {
     if (!this.shown) return
     this.shown = false
+    cancelAnimationFrame(this.followRaf); this.followRaf = 0
     const opener = returnFocus ? this.opener : undefined; this.opener = undefined
     const done = () => {
       if (this.shown) return
@@ -228,10 +268,10 @@ export class LobbySheet {
     // happens now, before the card takes focus, and not at the end of a fade.
     if (!returnFocus) { done(); return }
     // The contents go first; then (closed, in Shell) the worlds come back and the name settles.
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = this.isReducedMotion()
     this.fading = this.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 120 : 150, easing: 'ease-in' })
     this.fading.onfinish = done
   }
 
-  dispose(): void { this.abort.abort(); this.element.remove() }
+  dispose(): void { cancelAnimationFrame(this.followRaf); this.followRaf = 0; this.abort.abort(); this.element.remove() }
 }
