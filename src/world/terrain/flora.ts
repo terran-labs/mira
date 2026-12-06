@@ -250,22 +250,60 @@ export function motes(): THREE.BufferGeometry {
 }
 
 /**
+ * How tall the column of flies over a glade is, in units of `fireflies.height`: over a swarm's
+ * thin edge, over its heart, and for the one fly in sixteen that strays high anywhere.
+ */
+export const GLADE_COLUMN = { edge: 6.5, heart: 15, stray: 16.5 } as const
+
+/**
+ * How thick a firefly swarm is at a cell, 0 in the dark between swarms to 1 in a heart
+ * (issue 369; the owner, 6 December 2026: even within a clump, only its most intense regions
+ * should be anywhere near dense). Three scales laid over one another, all of them the ground's
+ * own noise, so every player sees the same swarm:
+ *
+ *  - the halo: the swarm's whole footprint, some hundred metres across, holding a few scouts;
+ *  - wisps: the eighteen-metre pocket noise gathers the halo's inside into drifts and gaps;
+ *  - hearts: where a crest of the pocket noise falls deep inside the swarm, a core a few
+ *    metres across as thick as the whole swarm once was.
+ *
+ * `floor` is the least it falls to anywhere: 0 leaves the meadows dark between swarms (the
+ * owner, 5 December 2026); the Mire keeps a thin scatter over all its wet ground.
+ */
+export function gladeIntensity(c: Ground, floor = 0): number {
+  const swarm = c.region * 0.4 + c.patch * 0.6
+  const halo = smooth(0.46, 0.74, swarm)
+  if (halo <= 0) return floor
+  const wisp = smooth(0.32, 0.72, c.pocket)
+  const heart = smooth(0.54, 0.66, swarm) * smooth(0.54, 0.72, c.pocket)
+  return Math.min(1, floor + (1 - floor) * (0.06 * halo + 0.18 * halo * halo * wisp + heart * Math.sqrt(heart)))
+}
+
+/**
  * A layer of night life. `chance(c)` is how likely a cell holds a mote, given its ground;
  * `colours` are picked per mote, the last one rare. `ember` makes them sparks off hot ground,
  * not fireflies: they rise and cool instead of wandering and blinking (fireflies.ts reads
- * the mark from the plant's lean, which a point of light has no other use for).
+ * the mark from the plant's lean, which a point of light has no other use for). `glades`
+ * gathers them into swarms while `terrain.fireflyGlades` is on (gladeIntensity above).
  */
-function nightLife(chance: (c: Ground) => number, colours: number[], ember = false, glades = false): LayerSpec {
+function nightLife(chance: (c: Ground) => number, colours: number[], ember = false, glades?: { floor: number }): LayerSpec {
   return {
-    n: 80, spacing: 1.6, motes: true, geometry: motes(),
+    // The pocket noise is asked for only while the swarms are on: as shipped the layer reads none.
+    // The ground cover builds its layers again when the setting changes (GroundCover.update).
+    n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: !!glades && fireflyGlades.value > 0,
     grow(c, h, out) {
       const clustered = glades && fireflyGlades.value > 0
       const density = chance(c)
       if (clustered) {
-        const pocket = smooth(0.56, 0.66, c.region * 0.4 + c.patch * 0.6)
-        if (unit(h, 22) >= Math.min(0.8, density * 2.6) * pocket) return
+        const swarm = gladeIntensity(c, glades.floor)
+        if (unit(h, 22) >= Math.min(0.8, density * 2.6) * swarm) return
+        // How high it flies, in units of `fireflies.height` (fireflies.ts). Most keep to the
+        // grass; the air over a heart fills to its tallest column, and now and then one
+        // strays high over thin ground, so a swarm has depth against the hills and the sky.
         const lift = unit(h, 11)
-        out.lz = 0.7 + 5.3 * lift * lift + 0.6 * unit(h, 13)
+        // Its own turn of the hash: `lift` already reads the bits a plain shift would give it.
+        const stray = (Math.imul(h, 0x9e3779b1) >>> 28) === 0
+        const column = stray ? GLADE_COLUMN.stray : GLADE_COLUMN.edge + (GLADE_COLUMN.heart - GLADE_COLUMN.edge) * smooth(0.08, 0.6, swarm)
+        out.lz = 0.7 + column * (stray ? 0.35 + 0.65 * lift : lift * lift * (0.35 + 0.65 * lift)) + 0.6 * unit(h, 13)
       } else if (unit(h, 22) > density) return
       out.scale = 0.6 + 1.1 * unit(h, 2)
       out.lx = ember ? 1 : 0
@@ -1208,7 +1246,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     // Fireflies along the rivers and pools, below the tree line.
     // Across the open meadow, thicker toward water. Only a share is lit at any moment.
-    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + 0.2 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a], false, true),
+    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + 0.2 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a], false, { floor: 0 }),
   ]
 }
 
@@ -1359,7 +1397,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     // A few fireflies inland, away from the salt.
     // Sea-green, with a rare gold one: the Alpine meadows keep gold for themselves.
-    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a], false, true),
+    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a], false, { floor: 0 }),
   ]
 }
 
@@ -1396,7 +1434,7 @@ function swampLayers(): LayerSpec[] {
       },
     },
     // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
-    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8]),
+    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }),
   ]
 }
 
