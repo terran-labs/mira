@@ -17,7 +17,7 @@ import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../para
 import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route } from '../pilot/types'
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
-import { nearestImage, wrapDistance } from '../../../shared/wrap'
+import { nearestImage } from '../../../shared/wrap'
 import { type Personality, personalityFor } from './personality'
 
 export type ActivityKind = 'road' | 'summit' | 'explore' | 'follow' | 'donut' | 'weave' | 'pause' | 'retreat' | 'visit' | 'flee' | 'hold'
@@ -124,7 +124,9 @@ export class Mind {
   private readonly avoidBuf: { x: number; y: number; z: number }[] = []
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
   private readonly followDest: NavPoint = { x: 0, z: 0 }
+  private readonly fleeDest: NavPoint = { x: 0, z: 0 }
   private readonly clearOut = { x: 0, z: 0, swerved: false }
+  private activitySeq = 0
   private readonly minNormalY: number
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   /**
@@ -196,7 +198,9 @@ export class Mind {
 
   /** Forget the current plan: after a teleport, a regenerated world, or a handover. */
   reset(): void {
-    this.activity = { kind: 'pause', destination: null, leader: null, until: 0 }
+    const a = this.activity
+    a.kind = 'pause'; a.destination = null; a.leader = null; a.until = 0
+    this.activitySeq++
     this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.deciding = null
     this.pilot.reset()
   }
@@ -252,7 +256,7 @@ export class Mind {
       // Expiring the plan alone still reaches the follow read below in this step.
       a.until = 0; a.leader = null
     }
-    let followPx = 0, followPz = 0, followPy = 0, followVx = 0, followVz = 0, followSpeed = 0, followCached = false
+    let followPx = 0, followPz = 0, followPy = 0, followVx = 0, followVz = 0, followSpeed = 0, followCached = false, followSeq = -1
     if (a.kind === 'follow' && a.leader) {
       // Sit a few lengths behind the leader, on a side that is stable for this driver.
       // On a wrapping world, tail the nearest image of the leader: it may be just over the seam.
@@ -260,7 +264,7 @@ export class Mind {
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
       const lv = a.leader.body.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
-      followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true
+      followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true; followSeq = this.activitySeq
       const side = this.personality.mischief > 0.5 ? 4 : -4
       const fd = this.followDest
       if (this.contact) {
@@ -294,7 +298,7 @@ export class Mind {
         for (let fi = 0; fi < FLEE_TURNS.length; fi++) {
           const fc = FLEE_COS[fi], fs = FLEE_SIN[fi]
           const x = here.x + (ax * fc - az * fs) * 110, z = here.z + (ax * fs + az * fc) * 110
-          if (this.standable(x, z)) { a.destination = { x, z }; break }
+          if (this.standable(x, z)) { this.fleeDest.x = x; this.fleeDest.z = z; a.destination = this.fleeDest; break }
         }
         this.route = null; this.bestDistance = Infinity; this.bestTime = this.time
         if (!a.destination || distSq > 25600) a.until = 0
@@ -422,7 +426,7 @@ export class Mind {
     // Wings for straight legs, overhead passes, and Explore aerial dogfighting.
     if (this.pilot.profile.flies && jetForwardFlight.value) {
       if (act.kind === 'follow' && !this.contact && freeSpirit.value > 0 && act.leader?.body.isValid()) {
-        const reuse = followCached && act === a
+        const reuse = followCached && this.activitySeq === followSeq
         let lpX: number, lpY: number, lpZ: number, lvx: number, lvz: number, leaderSpeed: number
         if (reuse) {
           lpX = followPx; lpY = followPy; lpZ = followPz; lvx = followVx; lvz = followVz; leaderSpeed = followSpeed
@@ -492,8 +496,6 @@ export class Mind {
   // ---- choosing what to do -----------------------------------------------------------
 
   private shiftPlan(dx: number, dz: number): void {
-    const moved = new Set<NavPoint>()
-    const move = (p: NavPoint | null | undefined) => { if (p && !moved.has(p)) { moved.add(p); p.x += dx; p.z += dz } }
     // Destinations may be shared objects (a road point, a place of interest): move a copy.
     if (this.activity.destination) this.activity.destination = { ...this.activity.destination, x: this.activity.destination.x + dx, z: this.activity.destination.z + dz }
     for (let i = 0; i < this.trailCount; i++) {
@@ -601,7 +603,9 @@ export class Mind {
   }
 
   private begin(kind: ActivityKind, destination: NavPoint | null, leader: Vehicle | null, seconds: number): void {
-    this.activity = { kind, destination, leader, until: this.time + seconds }
+    const a = this.activity
+    a.kind = kind; a.destination = destination; a.leader = leader; a.until = this.time + seconds
+    this.activitySeq++
     this.contact = false
     this.leaderIdle = 0
     this.lastKind = kind
@@ -611,7 +615,7 @@ export class Mind {
   private pickFrontier(here: { x: number; z: number }): NavPoint | null {
     const heading = Math.atan2(this.forward.z, this.forward.x), p = this.personality
     const minR = this.pilot.profile.flies ? 220 : 70, spanR = this.pilot.profile.flies ? 340 : 230
-    let best: NavPoint | null = null, bestScore = -Infinity
+    let found = false, bestX = 0, bestZ = 0, bestScore = -Infinity
     const hereY = this.terrain.heightAt(here.x, here.z)
     for (let i = 0; i < 16; i++) {
       const angle = heading + (this.random() - 0.5) * Math.PI * 1.6, radius = minR + this.random() * spanR
@@ -620,9 +624,9 @@ export class Mind {
       const seen = this.visits.get(this.cellOf(x, z)) ?? 0
       const climb = (this.terrain.heightAt(x, z) - hereY) / radius
       const score = (1 + p.curiosity * 2) / (1 + seen * 0.2) + climb * (p.boldness - 0.3) * 4 + this.random() * 0.5
-      if (score > bestScore) { bestScore = score; best = { x, z } }
+      if (score > bestScore) { bestScore = score; bestX = x; bestZ = z; found = true }
     }
-    return best
+    return found ? { x: bestX, z: bestZ } : null
   }
 
   /** A point on some road, well away from here, preferring roads it has not driven. */
@@ -674,17 +678,20 @@ export class Mind {
   }
 
   private pickLeader(here: { x: number; z: number }): Vehicle | null {
-    let best: Vehicle | null = null, bestDistance = 400
+    let best: Vehicle | null = null, bestDistSq = 160000
+    const wrap = this.terrain.wrapSize
     for (const other of this.options.others?.() ?? []) {
       if (other === this.vehicle || !other.body.isValid()) continue
-      const p = other.body.translation(), v = other.body.linvel(), wrap = this.terrain.wrapSize
+      const p = other.body.translation(), v = other.body.linvel()
       if (v.x * v.x + v.z * v.z < 9) continue
-      const pdx = p.x - here.x, pdz = p.z - here.z
-      const d = wrap ? wrapDistance(here.x, here.z, p.x, p.z, wrap) : Math.sqrt(pdx * pdx + pdz * pdz)
+      const px = wrap ? nearestImage(p.x, here.x, wrap) : p.x
+      const pz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
+      const pdx = px - here.x, pdz = pz - here.z
+      const dSq = pdx * pdx + pdz * pdz
       // Someone going somewhere, not someone parked or already on our bumper: tailing a
       // vehicle that is itself chasing us turns into two cars circling each other.
-      if (d < 20) continue
-      if (d < bestDistance) { bestDistance = d; best = other }
+      if (dSq < 400 || dSq >= bestDistSq) continue
+      bestDistSq = dSq; best = other
     }
     return best
   }

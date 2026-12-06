@@ -18,7 +18,7 @@ import type { Navigator } from './pilot/types'
 import { hashString, seededRandom } from './random'
 import { gameGear, intercept as interceptSkill, ramming, skill } from './skills'
 import { interceptPoint, pincerOffset } from './tactics'
-import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
+import { nearestImage, wrapCoord } from '../../shared/wrap'
 export type BotTerrain = Terrain & RoadTerrain & {
   data?: Partial<Pick<TerrainData, 'monument' | 'architectures'>>
   liquidHeightAt?(x: number, z: number): number | null | undefined
@@ -368,10 +368,9 @@ export class BotBrain implements System {
   private static readonly SHORE_SIN = Array.from({ length: 16 }, (_, i) => Math.sin(i * (Math.PI / 8)))
   /** The nearest safe dry ground to `here`, preferring the side towards `towards`; at most 256 m. */
   private shoreNear(here: { x: number; z: number }, towards: { x: number; z: number }): { x: number; z: number } | null {
-    let shore: { x: number; z: number } | null = null
     for (let r = 0; r < BotBrain.SHORE_RADII.length; r++) {
       const radius = BotBrain.SHORE_RADII[r]
-      let best = Infinity
+      let best = Infinity, bestX = 0, bestZ = 0, found = false
       for (let i = 0; i < 16; i++) {
         const x = here.x + BotBrain.SHORE_COS[i] * radius, z = here.z + BotBrain.SHORE_SIN[i] * radius
         if (!isSafeGround(this.terrain, x, z)) continue
@@ -380,11 +379,11 @@ export class BotBrain implements System {
         const steep = this.terrain.normalAt(x, z, this.shoreNormal).y < 0.85
         const tdx = x - towards.x, tdz = z - towards.z
         const d = Math.sqrt(tdx * tdx + tdz * tdz) * (steep ? 2 : 1) + (steep ? radius : 0)
-        if (d < best) { best = d; shore = { x, z } }
+        if (d < best) { best = d; bestX = x; bestZ = z; found = true }
       }
-      if (shore) return shore
+      if (found) return { x: bestX, z: bestZ }
     }
-    return shore
+    return null
   }
   private readonly shoreNormal = new Vector3()
   /** Moving slower over the ground than a buggy paddles or crawls along a bed. */
@@ -588,15 +587,16 @@ export class BotBrain implements System {
     this.targetTime += dt; this.fireTime += dt
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
     if (this.targetTime >= 2 || !this.target?.body.isValid()) { this.selectTarget(); this.targetTime = 0 }
+    const canDrive = p.canDrive.value, canMove = canDrive && p.topThrottle.value > 0
     // A rescue under way (a 'control' directive) outranks a race: a tow is not dropped mid-pull.
-    if (this.directive?.kind === 'control' && this.mind && p.canDrive.value && p.topThrottle.value > 0 && this.steerByDirective(dt, input)) return
-    if (this.raceGoal && this.mind && p.canDrive.value && p.topThrottle.value > 0) {
+    if (this.directive?.kind === 'control' && this.mind && canMove && this.steerByDirective(dt, input)) return
+    if (this.raceGoal && this.mind && canMove) {
       if (this.raceGoal.countdown) { input.brakes = true; return }
       if (!this.racing) { this.mind.hold(this.raceGoal.destination, Math.max(1, this.raceGoal.destination.radius / 2), 125); this.racing = true }
       this.roam(dt, input, this.vehicle.body.translation()); return
     }
     if (this.racing) { this.mind?.reset(); this.racing = false; this.moodTime = 0 }
-    if (this.directive && this.mind && p.canDrive.value && p.topThrottle.value > 0 && this.steerByDirective(dt, input)) { this.clearZorb(); return }
+    if (this.directive && this.mind && canMove && this.steerByDirective(dt, input)) { this.clearZorb(); return }
     if (this.stepPlayfulZorb(input)) return
     // A part in a game (BotManager.assignGames): on the hill, someone in the zone to drive off;
     // in tag, whoever is "it", to take the role. Then the target is theirs.
@@ -608,7 +608,7 @@ export class BotBrain implements System {
     let cachedHere: { x: number; y: number; z: number } | undefined
     let cachedThere: { x: number; y: number; z: number } | undefined
     let cachedTarget: Vehicle | null = null
-    if (this.mind && p.canDrive.value && p.topThrottle.value > 0) {
+    if (this.mind && canMove) {
       const here = cachedHere = this.vehicle.body.translation()
       const there = this.target ? (cachedTarget = this.target, cachedThere = this.imageOf(this.target.body.translation(), here)) : undefined
       const match = this.match
@@ -660,7 +660,7 @@ export class BotBrain implements System {
       // In Explore, bot jets join wingtip formation alongside an airborne flying player jet.
       if (this.vehicle.kind === 'jet' && !match && p.jetForwardFlight.value && p.jetFormationDist.value > 0) {
         let flyLeader: Vehicle | null = null
-        let bestDist = p.jetFormationDist.value
+        let bestDistSq = p.jetFormationDist.value * p.jetFormationDist.value
         const wrap = this.terrain.wrapSize
         const count = this.targets.length || 1
         for (let ci = 0; ci < count; ci++) {
@@ -671,13 +671,12 @@ export class BotBrain implements System {
           const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeedSq > 576
           if (!winged || tSpeedSq <= 400) continue
           const tp = cand.body.translation()
-          const fdx = tp.x - here.x, fdz = tp.z - here.z
-          const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.sqrt(fdx * fdx + fdz * fdz)
-          if (d > bestDist) continue
+          const dSq = flatDistSq(here.x, here.z, tp.x, tp.z, wrap)
+          if (dSq > bestDistSq) continue
           const liq = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(tp.x, tp.z) ? -Infinity : (this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
           const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), liq)
           if (tp.y - ground <= 10) continue
-          bestDist = d; flyLeader = cand
+          bestDistSq = dSq; flyLeader = cand
         }
         if (flyLeader) {
           let slot = 0
@@ -712,7 +711,7 @@ export class BotBrain implements System {
     const velocity = this.vehicle.body.linvel(), speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
     // Outside races, a playful bot trails its target like a duckling. Being tagged
     // does not silently change the player's following choice.
-    const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && p.canDrive.value
+    const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && canDrive
     if (ducking) this.duck.follow(this.target)
     this.duck.active = ducking
     let targetVelocity: { x: number; y: number; z: number } | undefined
@@ -726,7 +725,7 @@ export class BotBrain implements System {
     // The pursuit below drives straight at the target. When a cliff or liquid lies on that
     // line and no road leads there, the mind takes the detour: it follows a planned route
     // with the same pilot that tours the island, then hands back once the way is clear.
-    if (this.mind && this.navigator && p.canDrive.value && p.topThrottle.value > 0) {
+    if (this.mind && this.navigator && canMove) {
       this.lineTime -= dt
       if (this.lineTime <= 0) {
         // A target where wheels cannot go (in lava or water, on a cliff) is not followed in: the
