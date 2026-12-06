@@ -120,7 +120,8 @@ interface Plate {
   alpha: number; target: number
   /** Last written values, so unchanged frames write nothing. */
   color: string; text: string; tag: string; transform: string; width: number; opacity: number; displayed: boolean
-  paddingRight: string; isBot: boolean; isCompact: boolean; rawName: string; rawRole: string | undefined; widthCached: boolean; widthMore: number; widthTag: string; widthCompact: boolean
+  paddingRight: string; isBot: boolean; botClassSynced: boolean; isCompact: boolean; rawName: string; rawRole: string | undefined; widthCached: boolean; widthMore: number; widthTag: string; widthCompact: boolean
+  lastCx: number; lastBy: number; lastScale: number
 }
 /** One pooled overlay, drawn once per frame after the camera has moved (see renderHook.ts). */
 export class VehicleNameplates {
@@ -187,7 +188,8 @@ export class VehicleNameplates {
       p = { el, name, note, more, moreCount: 0, moreWant: 0, moreSince: -Infinity, candidate: { id, bot: false, x: 0, y: 0, distance: 0, width: 0, height: 0, compact: false, held: false, nudged: false },
         stamp: 0, shown: { value: false, since: -Infinity }, behind: { value: false, since: -Infinity }, lifted: { value: false, since: -Infinity }, offered: false, nudge: { x: 0, v: 0 }, compact: { value: false, since: -Infinity }, px: NaN, scale: 1,
         alpha: 0, target: 0, color: '', text: '', tag: '', transform: '', width: 0, opacity: -1, displayed: false,
-        paddingRight: '', isBot: false, isCompact: false, rawName: '', rawRole: undefined, widthCached: false, widthMore: -1, widthTag: '', widthCompact: false }
+        paddingRight: '', isBot: false, botClassSynced: false, isCompact: false, rawName: '', rawRole: undefined, widthCached: false, widthMore: -1, widthTag: '', widthCompact: false,
+        lastCx: NaN, lastBy: NaN, lastScale: NaN }
     }
     this.reset(p)
     p.candidate.id = id; p.el.dataset.vehicle = id
@@ -254,10 +256,20 @@ export class VehicleNameplates {
       p.stamp = this.stamp
       if (p.vehicle !== t.vehicle) { p.vehicle = t.vehicle; this.reset(p) }
       const object = t.vehicle.object
-      // Fast-skip hidden vehicles and mode-filtered bots before computing world envelope / projection.
-      if ((!object.visible || (mode === 1 && t.bot)) && !p.displayed) {
-        p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
-        continue
+      // Fast-skip hidden vehicles, mode-filtered bots, and far out-of-range vehicles before world envelope / projection.
+      const maxRange = t.bot ? DISTANCE.bot.range : DISTANCE.person.range
+      if (!p.displayed) {
+        if (!object.visible || (mode === 1 && t.bot)) {
+          p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
+          continue
+        }
+        const op = object.position
+        const odx = op.x - this.eye.x, ody = op.y - this.eye.y, odz = op.z - this.eye.z
+        const cutoff = maxRange + 20
+        if (odx * odx + ody * ody + odz * odz > cutoff * cutoff) {
+          p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
+          continue
+        }
       }
       // Network/vehicle interpolation already chose the rendered tile relative to the player.
       renderedEnvelope(t.vehicle, this.center, this.rotation, this.anchor, body)
@@ -336,7 +348,8 @@ export class VehicleNameplates {
         p.name.replaceChildren(...badgedName({ name, bot: t.bot, color: t.color, role: t.role }))
       }
       if (p.tag !== tag) { p.tag = tag; p.note.textContent = tag }
-      if (p.isBot !== t.bot || !p.el.classList.contains(t.bot ? 'is-bot' : 'is-person')) {
+      if (!p.botClassSynced || p.isBot !== t.bot) {
+        p.botClassSynced = true
         p.isBot = t.bot
         p.el.classList.toggle('is-bot', t.bot)
         p.el.classList.toggle('is-person', !t.bot)
@@ -346,7 +359,7 @@ export class VehicleNameplates {
       if (colorChanged) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
       if (width !== p.width) { p.width = width; p.el.style.width = `${width}px` }
       p.scale = scale
-      this.place(p, x, y, w, dpr, dt, c.width, scale)
+      if (p.displayed || p.shown.value) this.place(p, x, y, w, dpr, dt, c.width, scale)
       // Strength: one target from every cause, eased as one value. People and bots are the same
       // strength; they differ by size and form.
       p.target = p.shown.value ? distanceOpacity(distance, t.bot) * (p.behind.value ? BEHIND_OPACITY : 1) : 0
@@ -398,6 +411,8 @@ export class VehicleNameplates {
   private place(p: Plate, x: number, y: number, screenWidth: number, dpr: number, dt: number, width: number, scale: number): void {
     const lift = spring(p.nudge, p.candidate.nudged ? NUDGE : 0, dt)
     const cx = Math.round((plateLeft(x, width, screenWidth) + width / 2) * dpr) / dpr, by = Math.round((y - GAP - lift) * dpr) / dpr
+    if (cx === p.lastCx && by === p.lastBy && scale === p.lastScale) return
+    p.lastCx = cx; p.lastBy = by; p.lastScale = scale
     const transform = `translate(${cx}px,${by}px) scale(${scale}) translate(-50%,-100%)`
     if (transform !== p.transform) { p.transform = transform; p.el.style.transform = transform }
   }
