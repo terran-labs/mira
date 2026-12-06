@@ -565,14 +565,20 @@ export class Game {
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
       if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
-      else for (const s of this.fixedSystems) s.fixedUpdate?.(FIXED_DT)
+      else {
+        const list = this.fixedSystems
+        for (let i = 0; i < list.length; i++) list[i].fixedUpdate?.(FIXED_DT)
+      }
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
       this.world.step()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
-      else for (const s of this.postPhysicsSystems) s.postPhysics?.(FIXED_DT)
+      else {
+        const list = this.postPhysicsSystems
+        for (let i = 0; i < list.length; i++) list[i].postPhysics?.(FIXED_DT)
+      }
       this.accumulator -= FIXED_DT
       this.time += FIXED_DT
       this.tick++
@@ -586,7 +592,10 @@ export class Game {
     const alpha = this.accumulator * INV_FIXED_DT
     const updateStart = afterPhysics
     if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
-    else for (const s of this.updateSystems) s.update?.(frameDt, alpha)
+    else {
+      const list = this.updateSystems
+      for (let i = 0; i < list.length; i++) list[i].update?.(frameDt, alpha)
+    }
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
@@ -631,7 +640,10 @@ export class Game {
       const drawDt = Math.min(0.1, this.renderDt)
       this.renderDt = 0
       if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
-      else for (const s of this.renderUpdateSystems) s.renderUpdate?.(drawDt, alpha)
+      else {
+        const list = this.renderUpdateSystems
+        for (let i = 0; i < list.length; i++) list[i].renderUpdate?.(drawDt, alpha)
+      }
       // Before drawing: a size that changed without a usable resize event is applied here, and a
       // render scale the governor chose last frame (QualityController.deferPixelRatio).
       this.quality.takePixelRatio()
@@ -639,7 +651,8 @@ export class Game {
       const watchingDraw = startupTiming.firstWorldFrameMs === undefined ||
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
-      for (const system of this.prepareWorldDrawSystems) system.prepareWorldDraw?.()
+      const prepList = this.prepareWorldDrawSystems
+      for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (profile) {
@@ -1526,7 +1539,8 @@ export class Game {
     if (!batch) return null
     this.startupWarmPasses++
     const start = performance.now()
-    for (const system of this.systems) system.renderUpdate?.(0, alpha)
+    const list = this.renderUpdateSystems
+    for (let i = 0; i < list.length; i++) list[i].renderUpdate?.(0, alpha)
     this.quality.takePixelRatio(); this.viewFit?.fit()
     for (const system of this.systems) system.prepareCoveredDraw?.()
     for (const system of this.systems) system.prepareWorldDraw?.()
