@@ -112,47 +112,81 @@ export class Input {
    */
   held(code: string): boolean { return !this.suspended && !this.typing && this.keys.has(code) }
 
-  private axis(neg: string[], pos: string[]): number {
-    let v = 0
-    for (const k of neg) if (this.keys.has(k)) v -= 1
-    for (const k of pos) if (this.keys.has(k)) v += 1
-    return Math.max(-1, Math.min(1, v))
-  }
-
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
     const s = this.state
     if (this.typing) {
-      this.keys.clear()
-      Object.assign(s, emptyInput(), { special: s.special, zorb: s.zorb })
+      if (this.keys.size) this.keys.clear()
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
     if (this.suspended) {
       // Drop non-drive keys and held mouse fire on suspend so resuming never fires without a fresh press.
-      for (const code of [...this.keys]) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
+      if (this.keys.size) {
+        for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
+      }
       this.mouseFire = false
-      Object.assign(s, emptyInput(), { special: s.special, zorb: s.zorb })
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
-    s.x = this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'])
-    s.y = this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp'])
-    s.z = this.hoverSubTrim ? this.axis(['KeyF', 'KeyQ'], ['KeyR', 'KeyE']) : this.axis(['KeyF'], ['KeyR'])
-    s.w = this.hoverSubTrim ? 0 : this.axis(['KeyQ'], ['KeyE'])
-    s.brakes = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
-    s.fire = this.keys.has('KeyL') || this.keys.has('Enter') || this.mouseFire
+    const keys = this.keys
+    if (keys.size > 0) {
+      let vx = 0
+      if (keys.has('KeyA')) vx -= 1
+      if (keys.has('ArrowLeft')) vx -= 1
+      if (keys.has('KeyD')) vx += 1
+      if (keys.has('ArrowRight')) vx += 1
+      s.x = vx < -1 ? -1 : vx > 1 ? 1 : vx
 
-    const pad = readGamepads().find((p) => p && p.connected)
+      let vy = 0
+      if (keys.has('KeyS')) vy -= 1
+      if (keys.has('ArrowDown')) vy -= 1
+      if (keys.has('KeyW')) vy += 1
+      if (keys.has('ArrowUp')) vy += 1
+      s.y = vy < -1 ? -1 : vy > 1 ? 1 : vy
+
+      if (this.hoverSubTrim) {
+        let vz = 0
+        if (keys.has('KeyF')) vz -= 1
+        if (keys.has('KeyQ')) vz -= 1
+        if (keys.has('KeyR')) vz += 1
+        if (keys.has('KeyE')) vz += 1
+        s.z = vz < -1 ? -1 : vz > 1 ? 1 : vz
+        s.w = 0
+      } else {
+        s.z = (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyF') ? 1 : 0)
+        s.w = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)
+      }
+      s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
+      s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
+    } else {
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0
+      s.brakes = false
+      s.fire = this.mouseFire
+    }
+
+    const pads = readGamepads()
+    let pad: Gamepad | null = null
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i]
+      if (p && p.connected) { pad = p; break }
+    }
     if (pad) {
-      const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : v)
-      const px = dz(pad.axes[0] ?? 0)
+      const a0 = pad.axes[0] ?? 0
+      const px = Math.abs(a0) < 0.12 ? 0 : a0
       const trigger = (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0)
-      const py = Math.abs(trigger) > 0.05 ? trigger : -dz(pad.axes[1] ?? 0)
+      const a1 = pad.axes[1] ?? 0
+      const py = Math.abs(trigger) > 0.05 ? trigger : -(Math.abs(a1) < 0.12 ? 0 : a1)
       if (px !== 0) s.x = px
       if (py !== 0) s.y = py
-      s.w = s.w || dz(pad.axes[2] ?? 0)
+      if (!s.w) {
+        const a2 = pad.axes[2] ?? 0
+        s.w = Math.abs(a2) < 0.12 ? 0 : a2
+      }
       // Throttle (z) on the right stick's vertical axis, with the D-pad as a digital fallback.
       // The jet uses z to lift off. The hovercraft uses it for submarine trim.
-      const pz = -dz(pad.axes[3] ?? 0) || (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
+      const a3 = pad.axes[3] ?? 0
+      const pz = -(Math.abs(a3) < 0.12 ? 0 : a3) || (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
       if (pz !== 0) s.z = pz
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
       s.fire = s.fire || Boolean(pad.buttons[0]?.pressed)
@@ -160,11 +194,13 @@ export class Input {
       if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
       this.padSpecialWasDown = specialDown
     }
-    for (const axis of ['x', 'y', 'z', 'w'] as const) {
-      s[axis] = Math.max(-1, Math.min(1, s[axis] + (this.external[axis] ?? 0)))
-    }
-    s.brakes ||= this.external.brakes ?? false
-    s.fire ||= this.external.fire ?? false
+    const ext = this.external
+    if (ext.x !== undefined) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
+    if (ext.y !== undefined) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
+    if (ext.z !== undefined) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
+    if (ext.w !== undefined) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    s.brakes ||= ext.brakes ?? false
+    s.fire ||= ext.fire ?? false
     return s
   }
 

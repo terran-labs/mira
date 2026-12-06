@@ -184,13 +184,14 @@ const _twSun: Vec3 = [0.99875, 0.05, 0]
 export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   skyRadianceBase(_twDir, _twSun, p, out)
   const scatter = nightTint(p, _scatter)
-  const rawLum = Math.max(luminance(out), BETA_EPSILON), scatterLum = Math.max(luminance(scatter), BETA_EPSILON)
+  const invRawLum = 1 / Math.max(luminance(out), BETA_EPSILON)
+  const invScatterLum = 1 / Math.max(luminance(scatter), BETA_EPSILON)
   for (let i = 0; i < 3; i++) {
-    const raw = Number.isFinite(out[i]) ? out[i] / rawLum : 0
-    out[i] = TWILIGHT_MIX[0] * TWILIGHT_WARM[i] + TWILIGHT_MIX[1] * scatter[i] / scatterLum + TWILIGHT_MIX[2] * raw
+    const raw = Number.isFinite(out[i]) ? out[i] * invRawLum : 0
+    out[i] = TWILIGHT_MIX[0] * TWILIGHT_WARM[i] + TWILIGHT_MIX[1] * scatter[i] * invScatterLum + TWILIGHT_MIX[2] * raw
   }
-  const m = Math.max(out[0], out[1], out[2], BETA_EPSILON)
-  for (let i = 0; i < 3; i++) out[i] /= m
+  const invM = 1 / Math.max(out[0], out[1], out[2], BETA_EPSILON)
+  out[0] *= invM; out[1] *= invM; out[2] *= invM
   return out
 }
 /** Twilight's share of warm orange, the air's scattering colour and the raw horizon. */
@@ -352,12 +353,19 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
 export function skyRadiance(dir: Vec3, sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   skyRadianceBase(dir, sun, p, out)
   const diffuse = diffuseSkyLevel(sun[1], p)
-  const tint = nightTint(p, _tint)
-  // Brighter toward the horizon, as a moonlit sky is.
-  const nightShape = 0.6 + 0.4 * (1 - clamp(dir[1], 0, 1))
-  const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL * twilightShape(dir, sun)
-  const twTint = tw > 0 ? twilightTint(p, _twTint) : _twTint
-  for (let i = 0; i < 3; i++) out[i] += diffuse * tint[i] * nightShape + tw * twTint[i]
+  const twAmt = twilightAmount(sun[1])
+  if (diffuse === 0 && twAmt === 0) return out
+  const tw = twAmt > 0 ? twAmt * TWILIGHT_LEVEL * twilightShape(dir, sun) : 0
+  if (diffuse > 0) {
+    const tint = nightTint(p, _tint)
+    // Brighter toward the horizon, as a moonlit sky is.
+    const nightScale = diffuse * (0.6 + 0.4 * (1 - clamp(dir[1], 0, 1)))
+    out[0] += nightScale * tint[0]; out[1] += nightScale * tint[1]; out[2] += nightScale * tint[2]
+  }
+  if (tw > 0) {
+    const twTint = twilightTint(p, _twTint)
+    out[0] += tw * twTint[0]; out[1] += tw * twTint[1]; out[2] += tw * twTint[2]
+  }
   return out
 }
 const _twTint: RGB = [0, 0, 0]

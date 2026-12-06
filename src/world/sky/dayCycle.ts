@@ -28,10 +28,23 @@ export function currentDeclination(now = dayNow()): number {
   return orbit ? solarDeclination(orbit.positionAt(now)) : 0
 }
 
+let cachedOrbitsRange: { inner: number; outer: number } | undefined
+const orbitDayLengthCache = new Map<string, number>()
+
 /** The innermost and outermost orbits round the sun, in lobby units. */
 export function systemOrbits(): { inner: number; outer: number } {
-  const orbits = layout().filter(place => place && place.parent === undefined).map(place => place.orbit)
-  return orbits.length ? { inner: Math.min(...orbits), outer: Math.max(...orbits) } : { inner: 1, outer: 2 }
+  if (cachedOrbitsRange) return cachedOrbitsRange
+  const places = layout()
+  let inner = Infinity, outer = -Infinity
+  for (let i = 0; i < places.length; i++) {
+    const place = places[i]
+    if (place && place.parent === undefined) {
+      if (place.orbit < inner) inner = place.orbit
+      if (place.orbit > outer) outer = place.orbit
+    }
+  }
+  cachedOrbitsRange = inner <= outer ? { inner, outer } : { inner: 1, outer: 2 }
+  return cachedOrbitsRange
 }
 
 /** A world's default full day and night, in whole seconds, from its orbit in lobby units. */
@@ -85,7 +98,14 @@ export function planetDayLength(id: string): number {
 
 /** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
 export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {
-  if (setting < 0) return dayLengthForOrbit(planetOrbit(planetId))
+  if (setting < 0) {
+    let cached = orbitDayLengthCache.get(planetId)
+    if (cached === undefined) {
+      cached = dayLengthForOrbit(planetOrbit(planetId))
+      orbitDayLengthCache.set(planetId, cached)
+    }
+    return cached
+  }
   return setting > 0 ? setting : 0
 }
 

@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
+const COS_BIG_JUMP = Math.cos(Math.PI / 18)
+const COS_STEP = Math.cos(Math.PI / 30)
+
 /** Sky-only PMREM: no terrain, vehicles or shadow passes in the reflection capture. */
 export class SkyEnvironmentMap {
   private readonly capture=new THREE.Scene()
@@ -32,10 +35,10 @@ export class SkyEnvironmentMap {
     const dot = this.capturedSun.dot(sun)
     // Large jumps (time-of-day edits or planet switches) refresh within ~1 s; gradual day-cycle
     // motion waits for 6 deg / 4 s to avoid firing 90-pass PMREM spikes every few seconds.
-    const bigJump = dot < Math.cos(Math.PI / 18)
+    const bigJump = dot < COS_BIG_JUMP
     const minInterval = bigJump ? 2 / Math.max(1, quality) : 4
     if(this.target&&!this.dirty&&this.elapsed < minInterval)return
-    if(this.target&&!this.dirty&&dot > Math.cos(Math.PI / 30))return
+    if(this.target&&!this.dirty&&dot > COS_STEP)return
     const start=performance.now()
     // A camera volume does not appear in the sky-only capture. Keep the existing layer
     // in reflections without changing coverage, drift, or the capture schedule.
