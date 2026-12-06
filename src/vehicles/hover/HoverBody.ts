@@ -68,6 +68,10 @@ export class HoverBody {
   private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
   private fold = 0
   private trim = 0
+  private lastLightOn: boolean | null = null
+  private lastLightBraking = false
+  private lastLightNight = NaN
+  private lastLightFold = NaN
   private readonly aqua = new T.Color(TORPEDO_AQUA)
   private readonly blueGlass = new T.Color(0x35c8ff)
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
@@ -265,7 +269,7 @@ export class HoverBody {
   }
 
   setSubPose(fold: number, trim: number): void {
-    if (!this.torpedo || (fold === 0 && this.fold === 0)) return
+    if (!this.torpedo || (fold === this.fold && trim === this.trim)) return
     this.fold = fold
     this.trim = trim
     const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
@@ -299,6 +303,8 @@ export class HoverBody {
     for (const mesh of this.glowMeshes) mesh.userData.glow = value
   }
   setLights(on: boolean, braking: boolean, night = 1): void {
+    if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && this.fold === this.lastLightFold) return
+    this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFold = this.fold
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
     const sub = stage(this.fold, .55, 1)
     this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(Math.max(on ? 3 * night : 0, 2.4 * sub))

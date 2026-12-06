@@ -166,6 +166,7 @@ export class Torpedo {
   }
 
   spin(dt: number, throttle: number): void {
+    if (this.wet <= 0 || dt <= 0) return
     const turn = Math.PI * 2
     const step = dt * turn * (.25 + .75 * clamp01(throttle)) * this.wet
     for (const { mesh, rate } of this.spinners) mesh.rotation.z = (mesh.rotation.z + step * rate) % turn

@@ -406,10 +406,14 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.near = f.near
   if (f.camX != null) seaState.camX = f.camX
   if (f.camZ != null) seaState.camZ = f.camZ
-  invBaseCell.value = 1 / Math.max(1e-4, f.cell)
+  const safeCell = Math.max(1e-4, f.cell)
+  invBaseCell.value = 1 / safeCell
   seaNear = f.near ? 1 : 0
   refreshNear()
-  if (!planeState.on && f.near) {
+  // Away from the sea surface (~98% of frames), syncPatch() returns immediately without reading
+  // seaState wave arrays, so skip the per-component hypot/smoothstep packing loop completely.
+  if (!f.near) return
+  if (!planeState.on) {
     let reach = VISUAL_DETAIL_MAX + 0.05
     for (let i = 0; i < f.components.length; i++) reach += Math.abs(f.components[i].amplitude)
     bandMinVal = f.level - reach
@@ -417,12 +421,15 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
     bandMin.value = bandMinVal
     bandMax.value = bandMaxVal
   }
+  const minLen = 3 * safeCell
+  const invSpan = 0.5 / safeCell
   for (let i = 0; i < SEA_COMPONENTS; i++) {
     const c = f.components[i]
-    if (!c) { seaState.compAmp[i] = 0; continue }
+    if (!c || c.amplitude === 0) { seaState.compAmp[i] = 0; continue }
     // The vertex stage keeps a component with smoothstep(3 cells, 5 cells, its length).
-    const length = (Math.PI * 2) / Math.max(1e-4, Math.hypot(c.kx, c.kz))
-    const u = Math.min(1, Math.max(0, (length - 3 * f.cell) / (2 * f.cell)))
+    const kLen = Math.sqrt(c.kx * c.kx + c.kz * c.kz)
+    const length = (Math.PI * 2) / Math.max(1e-4, kLen)
+    const u = Math.min(1, Math.max(0, (length - minLen) * invSpan))
     seaState.compKx[i] = c.kx
     seaState.compKz[i] = c.kz
     seaState.compPhase[i] = c.phase

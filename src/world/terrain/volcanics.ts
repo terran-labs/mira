@@ -529,8 +529,15 @@ export class Volcanics implements System {
       add(ribbon, this.lavaRiver.material, false, riverStep)
     }
     this.placedVents = []
+    this.placedCamX = NaN
+    this.placedCamZ = NaN
+    this.placedSeaLevel = NaN
     this.place()
   }
+
+  private placedCamX = NaN
+  private placedCamZ = NaN
+  private placedSeaLevel = NaN
 
   /** Move everything to the images nearest the camera. Cheap when nothing changes. */
   private place(): void {
@@ -539,10 +546,18 @@ export class Volcanics implements System {
     const cam = this.camera?.position
     const camX = cam?.x ?? 0
     const camZ = cam?.z ?? 0
+    const level = seaLevel()
+    const vents = this.sampler.data.vents
+    const sameCam = camX === this.placedCamX && camZ === this.placedCamZ && this.placedVents.length === vents.length
+    if (sameCam && level === this.placedSeaLevel) return
+    this.placedCamX = camX
+    this.placedCamZ = camZ
+    this.placedSeaLevel = level
     if (this.clip) {
-      const outer = this.clip.update(camX, camZ, seaLevel(), this.minGroundInSquare)
-      this.apron!.position.set(outer.x, seaLevel(), outer.z)
+      const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
+      this.apron!.position.set(outer.x, level, outer.z)
     }
+    if (sameCam) return
     for (let i = 0; i < this.meshes.length; i++) {
       const m = this.meshes[i]
       shiftTo(m.mesh, nearestImage(m.x, camX, size) - m.x, nearestImage(m.z, camZ, size) - m.z, m.worldUv)
@@ -551,10 +566,12 @@ export class Volcanics implements System {
     // of a tile past its nearest image: the restart then happens rarely and the vent that
     // forced it is far away.
     const limit = half + size / 8
-    const vents = this.sampler.data.vents
     let stale = this.placedVents.length !== vents.length
-    for (const v of this.placedVents) {
-      if (Math.abs(v.x - camX) > limit || Math.abs(v.z - camZ) > limit) stale = true
+    if (!stale) {
+      for (let i = 0; i < this.placedVents.length; i++) {
+        const v = this.placedVents[i]
+        if (Math.abs(v.x - camX) > limit || Math.abs(v.z - camZ) > limit) { stale = true; break }
+      }
     }
     if (stale) this.placeVents(camX, camZ)
   }
@@ -735,6 +752,9 @@ export class Volcanics implements System {
   }
 
   private clear(): void {
+    this.placedCamX = NaN
+    this.placedCamZ = NaN
+    this.placedSeaLevel = NaN
     this.clip?.dispose()
     this.clip = null
     if (this.apron) {

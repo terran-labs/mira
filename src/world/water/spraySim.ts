@@ -982,7 +982,8 @@ export class SpraySim {
       if (mist) alpha = Math.sin(Math.PI * ageFrac) * .38
       else if (wisp) {
         const above = d[o + DY] - d[o + DFLOOR]
-        alpha = Math.min(1, age * invWispIn) * (1 - ageFrac) ** 1.35 * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1)
+        const belowCut = d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1
+        alpha = ageFrac >= 1 || belowCut === 0 ? 0 : Math.min(1, age * invWispIn) * (1 - ageFrac) ** 1.35 * belowCut
       } else {
         // Fade in over the first few frames, out over the last 40 cm of the fall.
         const above = d[o + DY] - d[o + DFLOOR]
@@ -1108,7 +1109,7 @@ export class SpraySim {
     // piece starts or stops square.
     const run = p[o + WRUN], endRun = this.ends[k]
     const ends = smoothstep01((run - this.starts[k]) * INV_SOFT_END) * smoothstep01((endRun - run) * INV_SOFT_END) * (endRun === Infinity ? smoothstep01((this.headRun - run) * INV_HEAD_FADE) : 1)
-    out[at + 4] = p[o + WSTRENGTH] * Math.max(0, 1 - t) ** .6 * ends
+    out[at + 4] = ends === 0 || t >= 1 ? 0 : p[o + WSTRENGTH] * (1 - t) ** .6 * ends
     out[at + 5] = t
   }
   private segment(k0: number, k1: number, total: number, mark: number, n: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
@@ -1120,10 +1121,17 @@ export class SpraySim {
     sideOf(s[i1], s[i1 + 2], s[i3], s[i3 + 2], side, o4 + 2)
     // A strip folds on the inside of a bend tighter than its half width. Estimate the bend
     // radius from the turn between the two end sides and fade the segment as it approaches that.
-    const turn = Math.acos(Math.max(-1, Math.min(1, side[o4] * side[o4 + 2] + side[o4 + 1] * side[o4 + 3])))
-    const dxs = s[i2] - s[i1], dzs = s[i2 + 2] - s[i1 + 2]
-    const length = Math.sqrt(dxs * dxs + dzs * dzs), half = Math.max(s[i1 + 3], s[i2 + 3])
-    const fold = turn > 1e-3 ? Math.max(0, Math.min(1, (length / (turn * Math.max(half, 1e-3)) - 1) * 2)) : 1
+    // cos(1e-3) = 0.9999995: skip acos(), sqrt(), and fold division on straight wake segments.
+    const dot = side[o4] * side[o4 + 2] + side[o4 + 1] * side[o4 + 3]
+    let fold = 1
+    if (dot < 0.9999995) {
+      const turn = Math.acos(Math.max(-1, dot))
+      if (turn > 1e-3) {
+        const dxs = s[i2] - s[i1], dzs = s[i2 + 2] - s[i1 + 2]
+        const length = Math.sqrt(dxs * dxs + dzs * dzs), half = Math.max(s[i1 + 3], s[i2 + 3])
+        fold = Math.max(0, Math.min(1, (length / (turn * Math.max(half, 1e-3)) - 1) * 2))
+      }
+    }
     // Strips carry side vectors of length three (a soft trail); rings have none.
     if (mark > 1) { side[o4] *= mark; side[o4 + 1] *= mark; side[o4 + 2] *= mark; side[o4 + 3] *= mark }
     a[o4] = s[i1]; a[o4 + 1] = s[i1 + 1]; a[o4 + 2] = s[i1 + 2]; a[o4 + 3] = s[i1 + 3]

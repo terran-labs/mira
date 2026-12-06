@@ -18,7 +18,8 @@ function makeMaterial(): T.SpriteNodeMaterial {
   m.fog=false
   // Halos stay put; sparks fly out along their launch velocity and fall in the vehicle frame.
   m.positionNode=attribute('sparkOrigin','vec3').add(attribute('sparkVelocity','vec3').mul(age).add(vec3(0,-GRAVITY*.5,0).mul(age.mul(age))).mul(spark))
-  const size=info.z.mul(float(1).sub(unit.mul(.6).mul(spark)))
+  // Degenerate expired spark slots to 0x0 at the vertex stage so they rasterize zero fragments.
+  const size=info.z.mul(float(1).sub(unit.mul(.6).mul(spark))).mul(alive)
   m.scaleNode=vec2(size,size)
   // Per-particle tint * exposure, fade alpha, and kind are uniform across the quad: hoist to varyings.
   const vSparkCol=attribute('sparkTint','vec3').mul(hotExposureNode()).toVarying('vSparkCol')
@@ -68,6 +69,8 @@ export class MotorSparks {
   /** Clock time after which no emitted spark is still alive. */
   private sparksUntil=-1
   private halosLit=false
+  private halosDirty=true
+  private sparksDirty=false
 
   constructor(readonly halos:number,readonly sparks:number){
     const capacity=halos+sparks
@@ -84,7 +87,12 @@ export class MotorSparks {
 
   /** Place halo `i`; a zero size or black tint turns it off. */
   setHalo(i:number,x:number,y:number,z:number,size:number,r:number,g:number,b:number):void {
-    this.origin.setXYZ(i,x,y,z);this.info.setZ(i,size);this.tint.setXYZ(i,r,g,b)
+    const oa=this.origin.array as Float32Array, ia=this.info.array as Float32Array, ta=this.tint.array as Float32Array
+    const o3=i*3, i2=i*4+2
+    if(oa[o3]!==x||oa[o3+1]!==y||oa[o3+2]!==z||ia[i2]!==size||ta[o3]!==r||ta[o3+1]!==g||ta[o3+2]!==b){
+      oa[o3]=x;oa[o3+1]=y;oa[o3+2]=z;ia[i2]=size;ta[o3]=r;ta[o3+1]=g;ta[o3+2]=b
+      this.halosDirty=true
+    }
     if(size>0&&r+g+b>0)this.halosLit=true
   }
 
@@ -93,6 +101,7 @@ export class MotorSparks {
     this.origin.setXYZ(i,x,y,z);this.velocity.setXYZ(i,vx,vy,vz)
     this.info.setXYZW(i,this.clock.value,life,size,0);this.tint.setXYZ(i,r,g,b)
     this.sparksUntil=Math.max(this.sparksUntil,this.clock.value+life)
+    this.sparksDirty=true
   }
 
   /** Call once per frame after the halos and emissions. The buffers are small (under 2 KB). */
@@ -104,10 +113,17 @@ export class MotorSparks {
     if(active){
       const count=hasSparks?this.halos+this.sparks:this.halos
       this.mesh.geometry.instanceCount=count
-      this.origin.clearUpdateRanges();this.origin.addUpdateRange(0,count*3);this.origin.needsUpdate=true
-      if(hasSparks){this.velocity.clearUpdateRanges();this.velocity.addUpdateRange(0,count*3);this.velocity.needsUpdate=true}
-      this.info.clearUpdateRanges();this.info.addUpdateRange(0,count*4);this.info.needsUpdate=true
-      this.tint.clearUpdateRanges();this.tint.addUpdateRange(0,count*3);this.tint.needsUpdate=true
+      if(this.halosDirty||this.sparksDirty){
+        const uploadCount=this.sparksDirty?count:this.halos
+        this.origin.clearUpdateRanges();this.origin.addUpdateRange(0,uploadCount*3);this.origin.needsUpdate=true
+        this.info.clearUpdateRanges();this.info.addUpdateRange(0,uploadCount*4);this.info.needsUpdate=true
+        this.tint.clearUpdateRanges();this.tint.addUpdateRange(0,uploadCount*3);this.tint.needsUpdate=true
+        if(this.sparksDirty){
+          this.velocity.clearUpdateRanges();this.velocity.addUpdateRange(this.halos*3,this.sparks*3);this.velocity.needsUpdate=true
+        }
+        this.halosDirty=false
+        this.sparksDirty=false
+      }
     }
     this.halosLit=false
   }
