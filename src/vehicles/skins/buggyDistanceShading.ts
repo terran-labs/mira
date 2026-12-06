@@ -19,20 +19,37 @@ interface DistanceGraph {
 }
 
 const paintByMaterial = new WeakMap<THREE.Material, Paint>()
+let lastPaintMat: THREE.Material | undefined
+let lastPaintVal: Paint | undefined
+const paintOf = (material: THREE.Material | null | undefined): Paint | undefined => {
+  if (!material) return undefined
+  if (material === lastPaintMat) return lastPaintVal
+  lastPaintMat = material
+  return lastPaintVal = paintByMaterial.get(material)
+}
 const fallback = new THREE.Color()
 const colorOf = (key: keyof Paint) => uniform(fallback.clone()).onObjectUpdate(({ material }) =>
-  (material && paintByMaterial.get(material)?.[key]) || fallback)
+  paintOf(material)?.[key] || fallback)
 const paint = { body: colorOf('body'), accent: colorOf('accent') }
 const distanceGraphs = new Map<string, DistanceGraph>()
 const rgb = (color: THREE.Color) => [color.r, color.g, color.b] as const
 
 const nearSources = new WeakMap<THREE.Material, readonly Standard[]>()
+let lastNearMat: THREE.Material | undefined
+let lastNearVal: readonly Standard[] | undefined
+const nearOf = (material: THREE.Material | null | undefined): readonly Standard[] | undefined => {
+  if (!material) return undefined
+  if (material === lastNearMat) return lastNearVal
+  lastNearMat = material
+  return lastNearVal = nearSources.get(material)
+}
 const nearGraphs = new Map<string, DistanceGraph>()
 
 // The near hull includes live brake, headlamp and cockpit emission. Bind the source
 // colours on each draw so two buggies can share a program and still light independently.
 function nearGraph(material: StandardNode, sources: readonly Standard[]): DistanceGraph {
   nearSources.set(material, sources)
+  if (material === lastNearMat) lastNearVal = sources
   const key = JSON.stringify(sources.map(s => [s.roughness, s.metalness, s.emissiveIntensity]))
   const cached = nearGraphs.get(key)
   if (cached) return cached
@@ -41,10 +58,12 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
   for (const [i, surface] of sources.entries()) {
     const read = (field: 'color' | 'emissive') => uniform(new THREE.Color()).onObjectUpdate(
-      ({material}) => (material && nearSources.get(material)?.[i]?.[field]) || fallback)
+      ({material}) => nearOf(material)?.[i]?.[field] || fallback)
     const mask = index.equal(i).select(1, 0)
     color = color.add(read('color').mul(mask))
-    emission = emission.add(read('emissive').mul(surface.emissiveIntensity).mul(mask))
+    if (surface.emissiveIntensity !== 0) {
+      emission = emission.add(read('emissive').mul(surface.emissiveIntensity).mul(mask))
+    }
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
@@ -74,7 +93,9 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
     const mask = index.equal(i).select(1, 0)
     const tint = typeof surface.color === 'string' ? paint[surface.color] : vec3(...surface.color)
     color = color.add(tint.mul(mask))
-    emission = emission.add(vec3(...surface.emissive).mul(surface.intensity).mul(mask))
+    if (surface.intensity !== 0 && (surface.emissive[0] !== 0 || surface.emissive[1] !== 0 || surface.emissive[2] !== 0)) {
+      emission = emission.add(vec3(...surface.emissive).mul(surface.intensity).mul(mask))
+    }
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
@@ -103,6 +124,7 @@ export function decorateBuggyDistance(roots: readonly THREE.Object3D[], colors: 
         if (mesh.material !== plain) continue
         const graph = liveSources.has(plain) ? nearGraph(plain, sources) : distanceGraph(sources, colors)
         paintByMaterial.set(plain, colors)
+        if (plain === lastPaintMat) lastPaintVal = colors
         plain.colorNode = graph.color
         plain.roughnessNode = graph.roughness
         plain.metalnessNode = graph.metalness

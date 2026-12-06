@@ -167,21 +167,21 @@ export class GroundPools {
       const o = s.object
       const distSq = camera.distanceToSquared(o.position)
       if (distSq > POOL_RANGE * POOL_RANGE) continue
+      const distance = Math.sqrt(distSq)
+      const strength = s.strength * Math.min(1, (POOL_RANGE - distance) * (1 / FADE_FAR))
+      if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose.
       const pose = s.pose
       lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
-      axis.copy(lampAxis(pose, axis)).applyQuaternion(o.quaternion).normalize()
+      lampAxis(pose, axis).applyQuaternion(o.quaternion)
       // Light falls on the bed under transparent water, never on the water's surface, whether the
       // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
       // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
       const surfaceAt = groundAt ?? heightAt
       // No pool unless the lower edge of the light reaches the ground within the reach.
       local.set(1, 0, 0).applyQuaternion(o.quaternion)
-      lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread)).normalize()
+      lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread))
       if (groundHit(lamp, lower, pose.reach, surfaceAt) === null) continue
-      const distance = Math.sqrt(distSq)
-      const strength = s.strength * Math.min(1, (POOL_RANGE - distance) * (1 / FADE_FAR))
-      if (!(strength > 0.002)) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
       // nearly straight down), as wide as the spread at each distance.
       along.set(axis.x, 0, axis.z)

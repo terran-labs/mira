@@ -59,10 +59,14 @@ function vehicleGlow(vehicle:T.Object3D):Node<'vec3'> {
 // material glows only on the one in the lava. Those materials read their colours per object
 // already. A mesh with no vehicle (a warm-up proxy, a viewer) reads no heat.
 const owners=new WeakMap<T.Object3D,T.Object3D|null>()
+let lastOwnerObj:T.Object3D|null=null
+let lastOwnerVal:T.Object3D|null=null
 const ownerOf=(object:T.Object3D|undefined|null):T.Object3D|null=>{
  if(!object)return null
+ if(object===lastOwnerObj)return lastOwnerVal
  let owner=owners.get(object)
  if(owner===undefined){owner=heatOwner(object);if(owner)owners.set(object,owner)}
+ lastOwnerObj=object;lastOwnerVal=owner
  return owner
 }
 // The heat plane runs for every mesh in every pass, so it costs nothing when the vehicle is cold

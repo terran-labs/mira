@@ -149,15 +149,29 @@ export function seabedShare(water:number):number {
  * so a track that wades in changes along its length, not at a line.
  */
 export function wheelMark(style:TreadStyle,kind:SurfaceKind,water:number,slide:number,out:WheelMark):WheelMark {
-  const wet=kind!=='rock'&&water>-SHORE.reach,bed=seabedShare(water),mix=(a:number,b:number)=>a+(b-a)*bed
+  const wet=kind!=='rock'&&water>-SHORE.reach
+  const bed=seabedShare(water)
+  const baseAlpha=style.roll+(style.slip-style.roll)*slide
+  const dryDim=(wet?SHORE.dim:1)*(style.frost?1:1-.3*slide)
   out.wet=wet;out.seabed=bed
-  out.alpha=(style.roll+(style.slip-style.roll)*slide)*mix(wet?SHORE.alpha:1,SEABED.alpha)
+  if(bed===0){
+    out.alpha=baseAlpha*(wet?SHORE.alpha:1)
+    out.dim=dryDim
+    out.keep=1
+    out.width=style.width
+    out.life=style.life
+    out.tread=style.tread
+    return out
+  }
+  const wetAlpha=wet?SHORE.alpha:1
+  const bedDim=style.frost?1:1-SEABED.slide*slide
+  out.alpha=baseAlpha*(wetAlpha+(SEABED.alpha-wetAlpha)*bed)
   // A sliding or braking wheel churns the ground darker still; frost stays pale.
-  out.dim=mix((wet?SHORE.dim:1)*(style.frost?1:1-.3*slide),style.frost?1:1-SEABED.slide*slide)
-  out.keep=mix(1,SEABED.keep)
-  out.width=style.width*mix(1,SEABED.width)
-  out.life=style.life*mix(1,SEABED.life)
-  out.tread=style.tread*mix(1,SEABED.tread)
+  out.dim=dryDim+(bedDim-dryDim)*bed
+  out.keep=1+(SEABED.keep-1)*bed
+  out.width=style.width*(1+(SEABED.width-1)*bed)
+  out.life=style.life*(1+(SEABED.life-1)*bed)
+  out.tread=style.tread*(1+(SEABED.tread-1)*bed)
   return out
 }
 
