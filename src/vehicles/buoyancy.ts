@@ -121,7 +121,7 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const vx=lin!.x+(ang!.y*rz-ang!.z*ry)-flow.x
   const vy=lin!.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
   const vz=lin!.z+(ang!.x*ry-ang!.y*rx)-flow.z
-  const speed=Math.sqrt(vx*vx+vy*vy+vz*vz)
+  const speed = quadDrag > 0 ? Math.sqrt(vx*vx+vy*vy+vz*vz) : 0
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
   const drag=Math.min(maxDrag,linDrag+quadDrag*speed)*fraction*bulkShare
   const buoy=buoyScale*fraction

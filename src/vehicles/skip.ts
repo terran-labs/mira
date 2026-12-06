@@ -108,6 +108,7 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   if (!Number.isFinite(un + vt)) return out
   const min = skipMinSpeed.value
   const fast = min > 0 ? THREE.MathUtils.smoothstep(vt, min * (1 - SKIP_MIN_FADE), min) : 1
+  if (!(fast > 0)) return out
   // Only a hull moving into the water at a shallow angle planes; rising out, it is the same lift.
   const flat = un < 0
     ? 1 - THREE.MathUtils.smoothstep(Math.atan2(-un, vt) * THREE.MathUtils.RAD2DEG, skipAngle.value, skipAngle.value + SKIP_ANGLE_FADE)
@@ -367,7 +368,7 @@ export function ageWheelSkips(s: WheelSkips, dt: number): void { for (let i = 0;
 export const createWheelSkips = (): WheelSkips => ({ seq: new Uint32Array(4), x: new Float32Array(4), y: new Float32Array(4), z: new Float32Array(4), into: new Float32Array(4), along: new Float32Array(4), dry: new Float32Array(4).fill(1) })
 const tyreDown = new THREE.Vector3(), tyreAxle = new THREE.Vector3(), tyreUp = new THREE.Vector3(), tyreBeside = new THREE.Vector3(), atWheel = { x: 0, y: 0, z: 0 }
 
-const kl = new THREE.Vector3(), corner = new THREE.Vector3(), rq = new THREE.Quaternion(), n = { x: 0, y: 1, z: 0 }, flow = { x: 0, z: 0 }
+const kl = new THREE.Vector3(), corner = new THREE.Vector3(), n = { x: 0, y: 1, z: 0 }, flow = { x: 0, z: 0 }
 const meanN = new THREE.Vector3(), meanFlow = { x: 0, z: 0 }
 const fwdH = new THREE.Vector3(), latH = new THREE.Vector3(), desDir = new THREE.Vector3()
 const vrVec = new THREE.Vector3(), vtVec = new THREE.Vector3(), ut = new THREE.Vector3(), ur = new THREE.Vector3()
@@ -413,7 +414,6 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   const planing = planingSpeed(mass, patch.area, g, factor)
   if (!Number.isFinite(planing)) return 0
   const p = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
-  rq.set(r.x, r.y, r.z, r.w)
   const tyres = wheels && wheels.radius > 0 && body.addForceAtPoint ? wheels : undefined
   contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = tyres ? 0.25 * wheelSkipLift.value : 0.25
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
@@ -501,9 +501,12 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // Faster than TYRE_TORQUE_SPEED times its planing speed a tyre skims over a crest rather than
     // digging into it, and the cap eases off with speed: each hop is longer, so spin from a strike
     // has longer to build, and at top speed a full cap threw the buggy onto its roof.
-    const vtHere = Math.sqrt(contact.vx * contact.vx + contact.vy * contact.vy + contact.vz * contact.vz)
-    const torqueRatio = TYRE_TORQUE_SPEED * planing / Math.max(1e-3, vtHere)
-    const atTyre = tyreCap > 0 && tyreN > 0 ? Math.min(1, tyreCap * Math.min(1, torqueRatio * torqueRatio) / tyreN) : 0
+    let atTyre = 0
+    if (tyreCap > 0 && tyreN > 0) {
+      const vtHere = Math.sqrt(contact.vx * contact.vx + contact.vy * contact.vy + contact.vz * contact.vz)
+      const torqueRatio = TYRE_TORQUE_SPEED * planing / Math.max(1e-3, vtHere)
+      atTyre = Math.min(1, tyreCap * Math.min(1, torqueRatio * torqueRatio) / tyreN)
+    }
     if (atTyre > 0) {
       const mAt = mass * atTyre, mRem = mass - mAt
       const pfx = (force.x - force.fx) * mAt, pfy = (force.y - force.fy) * mAt, pfz = (force.z - force.fz) * mAt
