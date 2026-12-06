@@ -106,11 +106,14 @@ export function horizonDip(radius: number, altitude: number): number {
  * The sine of the dip the sky's ornaments (stars, moons, twilight, aurora) are lowered by.
  * 0 at eye height, so the ground's sky sits where it always has.
  */
+let _limbR = NaN, _limbAlt = NaN, _limbVal = 0
 export function limbSine(radius: number, altitude: number): number {
   const h = altitude - ATMO_EYE_HEIGHT
   if (!(h > 0)) return 0
+  if (radius === _limbR && altitude === _limbAlt) return _limbVal
   const c = radius / (radius + h)
-  return Math.sqrt(Math.max(0, 1 - c * c))
+  _limbR = radius; _limbAlt = altitude
+  return (_limbVal = Math.sqrt(Math.max(0, 1 - c * c)))
 }
 
 /** Share of the ground's air left at `altitude`: 1 on the ground, 0 in space. */
@@ -395,9 +398,12 @@ const INV_ATMO_SUN_STEEPNESS = 1 / ATMO_SUN_STEEPNESS
 const INV_ATMO_DUSK_COLUMN = 1 / ATMO_DUSK_COLUMN
 const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE * INV_ATMO_SUN_STEEPNESS))
 const INV_ATMO_SUN_ZENITH = 1 / ATMO_SUN_ZENITH
+let _sunL_y = NaN, _sunL_r = NaN, _sunL_h = NaN, _sunL_alt = NaN, _sunL_val = 0
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
+  if (sunY === _sunL_y && shape.radius === _sunL_r && shape.height === _sunL_h && altitude === _sunL_alt) return _sunL_val
   const y = sunAboveLimb(sunY, shape, altitude)
-  return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) * INV_ATMO_SUN_STEEPNESS)) * INV_ATMO_SUN_ZENITH
+  _sunL_y = sunY; _sunL_r = shape.radius; _sunL_h = shape.height; _sunL_alt = altitude
+  return (_sunL_val = Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) * INV_ATMO_SUN_STEEPNESS)) * INV_ATMO_SUN_ZENITH)
 }
 
 /** Preetham's sun intensity for the sun's disc, lit from high above until it meets the planet's edge. */
@@ -441,18 +447,26 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
   const sunlight = atmoSunlight(sun[1], a.shape, altitude)
   const grade = lowSunGrade(sun[1])
   const tint = grade > 0 ? glowTint(p, _glow) : _glow
-  const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
-  for (let i = 0; i < 3; i++) {
-    const v = Math.max(0, ray.light[i] * sunlight)
-    const pwr = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
-    out[i] = a.sunScale * pwr * (grade > 0 ? 1 + (tint[i] * tint[i] - 1) * warm : 1)
+  if (sunlight > 0 && a.sunScale > 0) {
+    const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
+    for (let i = 0; i < 3; i++) {
+      const v = Math.max(0, ray.light[i] * sunlight)
+      const pwr = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
+      out[i] = a.sunScale * pwr * (grade > 0 ? 1 + (tint[i] * tint[i] - 1) * warm : 1)
+    }
+    const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
+    const paleK = ATMO_DEEP_PALE * deep * (1 - grade)
+    const gainK = 1 + (ATMO_DEEP_GAIN - 1) * deep
+    for (let i = 0; i < 3; i++) {
+      out[i] = (out[i] + (grey - out[i]) * paleK) * gainK
+        + (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
+    }
+  } else {
+    for (let i = 0; i < 3; i++) {
+      out[i] = (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
+    }
   }
-  const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
-  for (let i = 0; i < 3; i++) {
-    out[i] = (out[i] + (grey - out[i]) * ATMO_DEEP_PALE * deep * (1 - grade)) * (1 + (ATMO_DEEP_GAIN - 1) * deep)
-      + (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
-  }
-  return gradeGlow(out, grade, tint)
+  return grade > 0 ? gradeGlow(out, grade, tint) : out
 }
 const _glow: RGB = [0, 0, 0]
 
@@ -470,14 +484,23 @@ export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: 
   const ray = _ray2
   planetarySkyBase(dir, sun, altitude, a, p, out, ray)
   const air = Math.min(1, ray.column) * a.air
-  const y = aboveLimb(dir[1], limbSine(a.shape.radius, altitude))
   const diffuse = diffuseSkyLevel(sun[1], p)
-  const tint = nightTint(p, _tint)
-  const nightShape = 0.6 + 0.4 * (1 - clamp(y, 0, 1))
-  const c = (dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]) * 0.5 + 0.5
-  const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL * c * c * c * Math.exp(-Math.max(y, 0) * 6)
-  const twTint = tw > 0 ? twilightTint(p, _twTint) : _twTint
-  for (let i = 0; i < 3; i++) out[i] += (diffuse * tint[i] * nightShape + tw * twTint[i]) * air
+  const twAmt = twilightAmount(sun[1])
+  if (diffuse === 0 && twAmt === 0) return out
+  const y = aboveLimb(dir[1], limbSine(a.shape.radius, altitude))
+  if (diffuse > 0) {
+    const tint = nightTint(p, _tint)
+    const nightScale = diffuse * (0.6 + 0.4 * (1 - clamp(y, 0, 1))) * air
+    out[0] += nightScale * tint[0]; out[1] += nightScale * tint[1]; out[2] += nightScale * tint[2]
+  }
+  if (twAmt > 0) {
+    const c = (dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]) * 0.5 + 0.5
+    const tw = twAmt * TWILIGHT_LEVEL * c * c * c * Math.exp(-Math.max(y, 0) * 6) * air
+    if (tw > 0) {
+      const twTint = twilightTint(p, _twTint)
+      out[0] += tw * twTint[0]; out[1] += tw * twTint[1]; out[2] += tw * twTint[2]
+    }
+  }
   return out
 }
 const _ray2 = createAtmoRay()
