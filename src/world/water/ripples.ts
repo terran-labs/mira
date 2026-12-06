@@ -1,6 +1,6 @@
 import { waterWakeLook } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
-import { Fn, If, float, renderGroup, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, float, max, renderGroup, texture, uniform, uniformArray, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
 
@@ -44,6 +44,7 @@ export class Ripples {
   /** Simulation passes rendered since creation: evidence that an undisturbed field costs none. */
   readonly stats = { passes: 0 }
   private origin = uniform(new T.Vector2())
+  private center = uniform(new T.Vector2(64, 64))
   private shift = uniform(new T.Vector2())
   private extent = uniform(128)
   private halfExtent = uniform(64)
@@ -56,7 +57,8 @@ export class Ripples {
   private keep = uniform(.992)
   private lastPersistence = -1
   private readonly savedClear = new T.Color()
-  private events = Array.from({length:32},()=>uniform(new T.Vector4(0,0,1,0)))
+  private eventVecs = Array.from({length:32},()=>new T.Vector4(0,0,1,0))
+  private eventNodes = uniformArray(this.eventVecs, 'vec4')
   private eventCount = uniform(0)
   private source = texture(EMPTY_RIPPLE_TEX)
   private quad: T.QuadMesh | null = null
@@ -114,7 +116,7 @@ export class Ripples {
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
-    const delta=worldXZ.sub(this.origin).sub(this.halfExtent).toVar()
+    const delta=worldXZ.sub(this.center).toVar()
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
     const p=local.mul(this.invExtent).add(.5).toVar()
     return this.sampleCoord(p,lighting)
@@ -126,11 +128,10 @@ export class Ripples {
       const out=float(0).toVar()
       // Uniform guard skips tile wrap, 4 smoothsteps, and texture fetch on every sea vertex when asleep.
       If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
-        const delta=xz.sub(this.origin).sub(this.halfExtent).toVar()
-        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-        const p=local.mul(this.invExtent).add(.5).toVar()
-        const inWindow=p.x.greaterThan(0).and(p.x.lessThan(1)).and(p.y.greaterThan(0)).and(p.y.lessThan(1))
-        If(inWindow,()=>{
+        const delta=xz.sub(this.center).toVar()
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
+        If(max(abs(local.x),abs(local.y)).lessThan(this.halfExtent),()=>{
+          const p=local.mul(this.invExtent).add(.5).toVar()
           out.assign(this.sampleCoord(p,false).mul(this.lift))
         })
       })
@@ -146,11 +147,10 @@ export class Ripples {
       const s=vec2(0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
-        const delta=xz.sub(this.origin).sub(this.halfExtent).toVar()
-        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-        const coord=local.mul(this.invExtent).add(.5).toVar()
-        const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
-        If(inWindow,()=>{
+        const delta=xz.sub(this.center).toVar()
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
+        If(max(abs(local.x),abs(local.y)).lessThan(this.halfExtent),()=>{
+          const coord=local.mul(this.invExtent).add(.5).toVar()
           const inv=this.invCells
           const e2=smoothstep(vec2(0),vec2(.06),coord.min(float(1).sub(coord))).toVar()
           const scale=this.slopeScale.mul(e2.x.mul(e2.y))
@@ -203,10 +203,10 @@ export class Ripples {
       If(this.eventCount.greaterThan(0),()=>{
         const world=uv().mul(this.extent).add(this.origin).toVar()
         const sum=vec2(0).toVar()
-        // Negative packed radius marks ordinary bow/stern forcing. Both fields share
-        // sampling, propagation and the existing RGBA targets in this single pass.
-        // Uniform-guard each slot on e.w != 0 so 1-4 disturbance frames skip the remaining 28-31 sqrts.
-        for(const e of this.events) {
+        // Bounded loop over active eventCount breaks immediately instead of checking all 32 slots per texel.
+        Loop(32,({i}:any)=>{
+          If(float(i).greaterThanEqual(this.eventCount),()=>{Break()})
+          const e=this.eventNodes.element(i).toVar()
           If(e.w.notEqual(0),()=>{
             const deltaE = world.sub(e.xy).toVar()
             const r = e.z.abs().toVar()
@@ -218,7 +218,7 @@ export class Ripples {
               sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
             })
           })
-        }
+        })
         impulse.assign(sum)
       })
       const e2=smoothstep(vec2(0),vec2(.03),uv().min(float(1).sub(uv()))).toVar()
@@ -293,17 +293,17 @@ export class Ripples {
     const next=snappedOrigin(cameraX,cameraZ,this.cells,size)
     const invS=this.invExtent.value
     this.shift.value.set(this.positioned?(next.x-this.origin.value.x)*invS:0,this.positioned?(next.z-this.origin.value.y)*invS:0)
-    this.origin.value.set(next.x,next.z);this.positioned=true;this.active.value=1
+    this.origin.value.set(next.x,next.z);this.center.value.set(next.x+size*0.5,next.z+size*0.5);this.positioned=true;this.active.value=1
     this.accumulator+=Math.max(0,Math.min(.05,dt))
     const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count*(1/120)
     const events=this.queue.drain()
-    const activeEvents=Math.min(this.events.length,events.length)
+    const activeEvents=Math.min(this.eventVecs.length,events.length)
     this.eventCount.value=activeEvents
     const touch=Math.max(activeEvents,this.lastEventCount)
     for(let i=0;i<touch;i++){
       const e=events[i]
-      if(e)this.events[i].value.set(e.x,e.z,e.hullWake ? -e.radius : e.radius,e.strength)
-      else this.events[i].value.set(0,0,1,0)
+      if(e)this.eventVecs[i].set(e.x,e.z,e.hullWake ? -e.radius : e.radius,e.strength)
+      else this.eventVecs[i].set(0,0,1,0)
     }
     this.lastEventCount=activeEvents
     // On high-refresh displays (120+ Hz), sub-step frames with no wave tick, no events, and no window
@@ -317,7 +317,7 @@ export class Ripples {
         this.source.value=this.targets[this.index].texture;this.shift.value.set(0,0)
         if(i===0 && activeEvents>0){
           this.eventCount.value=0
-          for(let k=0;k<activeEvents;k++)this.events[k].value.w=0
+          for(let k=0;k<activeEvents;k++)this.eventVecs[k].w=0
           this.lastEventCount=0
         }
       }
