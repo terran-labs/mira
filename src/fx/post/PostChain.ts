@@ -1443,13 +1443,20 @@ export class PostChain {
         If(u.optics.greaterThan(0), () => {
           const at = uv()
           const radial = at.sub(.5).mul(2)
-          const edge = smoothstep(.5, 1.38, radial.length())
-          const wet = u.optics.mul(screenMedium(at, u.projInv, u.camWorld, float(1)))
-          const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet)
-          const centre = color.sample(at).level(float(0))
-          const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
-          const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
-          c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(smoothstep(0, 35, u.focusDepth)).mul(.13))))
+          const r2 = radial.dot(radial)
+          // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
+          If(r2.greaterThan(0.25), () => {
+            const wet = u.optics.mul(screenMedium(at, u.projInv, u.camWorld, float(1))).toVar()
+            // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
+            If(wet.greaterThan(0.001), () => {
+              const edge = smoothstep(.5, 1.38, r2.sqrt())
+              const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet)
+              const centre = color.sample(at).level(float(0))
+              const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
+              const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
+              c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(smoothstep(0, 35, u.focusDepth)).mul(.13))))
+            })
+          })
         })
         If(u.meniscus.x.greaterThan(0.01), () => {
           const at = uv()
@@ -1534,7 +1541,15 @@ export class PostChain {
         const direction = skyDirection(p)
         // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
         If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
-        const glow = sky ? rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill) : vec3(0)
+        // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
+        // pad cosCutoff slightly for bilinear sampling and skip Preetham skyScatter on the rest of the mask.
+        const glow = vec3(0).toVar()
+        if (sky) {
+          const inCone = dot(direction, this.burst.sun).greaterThan(this.burst.cosCutoff.sub(0.04))
+          If(u.rayShare.greaterThan(0.0001).and(inCone), () => {
+            glow.assign(rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill))
+          })
+        }
         return vec4(glow, open)
       })
       // Half resolution on the full tier keeps narrow beams; a quarter elsewhere.
@@ -1618,79 +1633,81 @@ export class PostChain {
           const d = depth.r
           const solid = float(1).sub(step(0.99995, d))
           // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
-          // case is the CPU's dryness, already in u.shafts).
-          const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0)))
-          If(u.shafts.greaterThan(0.0005), () => {
-            // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
-            // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
-            // streaks and down in dark ones, as far as the way to the sun is open, so where it is
-            // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
-            // haze lit between them and the eye); near things such as the vehicle get none.
-            const view = getViewPosition(at, d, u.projInv)
-            const viewSq = dot(view, view)
-            const invDist = inverseSqrt(max(viewSq, 1e-10))
-            const distance = viewSq.mul(invDist)
-            // Rigid camWorld preserves unit length of view*invDist without a second sqrt or divide.
-            const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
-            // Two octaves at every tier: the third's fine streaks read as hard spokes.
-            const pattern = burstSwing(ray, this.burst, 2).toVar()
-            // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
-            If(abs(pattern).greaterThan(1e-4), () => {
-              const haze = u.shaftHaze.toVar()
-              If(solid.greaterThan(0.5), () => {
-                haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.mul(-1 / SHAFT_HAZE_DEPTH)))))
-              })
-              // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
-              If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
-                const here = maskTex.sample(at).level(float(0))
-                // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
-                // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
-                // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
-                // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-                // A small cross blur at the rays target's own texel size hides the march's dither, which
-                // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-                const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6)
-                const stepX = vec2(raysStep.x, 0)
-                const stepY = vec2(0, raysStep.y)
-                const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                  .add(
-                    raysTex.sample(at.add(stepX)).level(float(0))
-                      .add(raysTex.sample(at.sub(stepX)).level(float(0)))
-                      .add(raysTex.sample(at.add(stepY)).level(float(0)))
-                      .add(raysTex.sample(at.sub(stepY)).level(float(0)))
-                      .mul(0.15),
-                  )
-                const marched = blurred.r
-                // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
-                // burst (post.gapShafts, post.gapContrast).
-                const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
-                const skyOpen = here.a.mul(float(1).sub(solid))
-                const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
-                // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
-                // most RAY_DARK of the light it carries.
-                const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
-                // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
-                // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
-                // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
-                // terrain, which holds far less light, drove channels negative and the tone mapper
-                // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-                const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-                const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-                const additive = step(0, swing).mul(float(1).sub(solid))
-                const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
-                // No channel reaches the tone mapper below zero.
-                out.assign(max(inHdr.add(moved), vec3(0)))
+          // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
+          const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()
+          If(inAir.greaterThan(0.001), () => {
+            If(u.shafts.greaterThan(0.0005), () => {
+              // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
+              // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
+              // streaks and down in dark ones, as far as the way to the sun is open, so where it is
+              // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
+              // haze lit between them and the eye); near things such as the vehicle get none.
+              const view = getViewPosition(at, d, u.projInv)
+              const viewSq = dot(view, view)
+              const invDist = inverseSqrt(max(viewSq, 1e-10))
+              const distance = viewSq.mul(invDist)
+              // Rigid camWorld preserves unit length of view*invDist without a second sqrt or divide.
+              const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz
+              // Two octaves at every tier: the third's fine streaks read as hard spokes.
+              const pattern = burstSwing(ray, this.burst, 2).toVar()
+              // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
+              If(abs(pattern).greaterThan(1e-4), () => {
+                const haze = u.shaftHaze.toVar()
+                If(solid.greaterThan(0.5), () => {
+                  haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.mul(-1 / SHAFT_HAZE_DEPTH)))))
+                })
+                // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
+                If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                  const here = maskTex.sample(at).level(float(0))
+                  // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
+                  // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
+                  // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
+                  // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
+                  // A small cross blur at the rays target's own texel size hides the march's dither, which
+                  // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
+                  const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6)
+                  const stepX = vec2(raysStep.x, 0)
+                  const stepY = vec2(0, raysStep.y)
+                  const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
+                    .add(
+                      raysTex.sample(at.add(stepX)).level(float(0))
+                        .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                        .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                        .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                        .mul(0.15),
+                    )
+                  const marched = blurred.r
+                  // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
+                  // burst (post.gapShafts, post.gapContrast).
+                  const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
+                  const skyOpen = here.a.mul(float(1).sub(solid))
+                  const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
+                  // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
+                  // most RAY_DARK of the light it carries.
+                  const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
+                  // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
+                  // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
+                  // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
+                  // terrain, which holds far less light, drove channels negative and the tone mapper
+                  // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
+                  const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+                  const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+                  const additive = step(0, swing).mul(float(1).sub(solid))
+                  const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
+                  // No channel reaches the tone mapper below zero.
+                  out.assign(max(inHdr.add(moved), vec3(0)))
+                })
               })
             })
-          })
-          // The sun's glare: with its disc covered, the frame round it loses that share of its light
-          // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
-          // Never more than the setting's own ceiling: on a dense-air world the air's share
-          // took this past 1, and the frame round a covered sun went black (issue 327).
-          const glareWeight = u.glare.mul(float(1).sub(seen)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
-          If(glareWeight.greaterThan(0.0005), () => {
-            const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
-            out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+            // The sun's glare: with its disc covered, the frame round it loses that share of its light
+            // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
+            // Never more than the setting's own ceiling: on a dense-air world the air's share
+            // took this past 1, and the frame round a covered sun went black (issue 327).
+            const glareWeight = u.glare.mul(float(1).sub(seen)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
+            If(glareWeight.greaterThan(0.0005), () => {
+              const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
+              out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+            })
           })
         })
 
