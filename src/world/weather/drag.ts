@@ -33,6 +33,8 @@ export const GAME_AIR_DENSITY = 0.015
 
 /** Drag coefficient of a sphere. */
 export const SPHERE_CD = 0.47
+const SPHERE_CDA_K = SPHERE_CD * Math.PI
+const HALF_AIR_DENSITY = 0.5 * GAME_AIR_DENSITY
 
 /**
  * CdA in square metres by vehicle kind, closed and with wings or flight surfaces out. The
@@ -59,7 +61,7 @@ export interface Exposed {
 
 /** CdA of a vehicle as it is right now, m^2. */
 export function exposureOf(v: Exposed): number {
-  if (v.zorbed && v.zorb.radius > 0) return SPHERE_CD * Math.PI * v.zorb.radius * v.zorb.radius * (v.zorb.windExposure ?? 1)
+  if (v.zorbed && v.zorb.radius > 0) return SPHERE_CDA_K * v.zorb.radius * v.zorb.radius * (v.zorb.windExposure ?? 1)
   const e = EXPOSURE[v.kind] ?? FALLBACK
   return v.wingsOpen ? e.open : e.closed
 }
@@ -74,7 +76,7 @@ export function windAcceleration<T extends Vec3Like>(
   out.x = 0; out.y = 0; out.z = 0
   if (mass <= 0 || cda <= 0 || air <= 0 || (w.x === 0 && w.y === 0 && w.z === 0)) return out
   const ws = Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
-  const k = 0.5 * GAME_AIR_DENSITY * air * cda * ws / mass
+  const k = HALF_AIR_DENSITY * air * cda * ws / mass
   out.x = k * (w.x - v.x)
   // Horizontal only: the field has no vertical air, and damping falls and climbs would
   // change jumps and flight in any wind.

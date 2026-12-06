@@ -41,10 +41,15 @@ interface ArchEntry {
   shDSq: number
 }
 
+const ARCH_SEG_U = 56
+const ARCH_SIDES = 22
+const ARCH_RING_COS = Array.from({ length: ARCH_SIDES }, (_, it) => Math.cos((it / ARCH_SIDES) * Math.PI * 2 + 0.35))
+const ARCH_RING_SIN = Array.from({ length: ARCH_SIDES }, (_, it) => Math.sin((it / ARCH_SIDES) * Math.PI * 2 + 0.35))
+
 function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.BufferGeometry {
   // Fine enough that the silhouette is a curve: 56 spans along the arch, 22 round it.
-  const SEG_U = 56
-  const SIDES = 22
+  const SEG_U = ARCH_SEG_U
+  const SIDES = ARCH_SIDES
   const leftOffY = a.footLeftY - a.y - 6.5
   const rightOffY = a.footRightY - a.y - 6.5
   const pierCenter = a.halfSpan + a.pierRadius * 1.15
@@ -52,10 +57,15 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
   const crownY = a.archHeight + a.crownThick * 0.55
   const cosY = Math.cos(a.yaw)
   const sinY = Math.sin(a.yaw)
-  const centerSample = sampler.data.volcanic[
-    Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((a.z + sampler.data.size / 2) / sampler.data.cell))) *
-      sampler.data.resolution +
-    Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((a.x + sampler.data.size / 2) / sampler.data.cell)))
+  const data = sampler.data
+  const volcanicGrid = data.volcanic
+  const res = data.resolution
+  const maxIdx = res - 1
+  const halfSize = data.size * 0.5
+  const invCell = 1 / data.cell
+  const centerSample = volcanicGrid[
+    Math.min(maxIdx, Math.max(0, Math.round((a.z + halfSize) * invCell))) * res +
+    Math.min(maxIdx, Math.max(0, Math.round((a.x + halfSize) * invCell)))
   ] ?? 0
 
   const centerAt = (u: number): THREE.Vector3 => {
@@ -104,9 +114,10 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
 
     // One vertex for each place round the ring: the skin is welded where the ring closes, so
     // its smooth normals have no seam.
+    const invHalfArchH = 1 / (a.archHeight * 0.5)
+    const iceVal = a.ice ? 1 : 0
     for (let it = 0; it < SIDES; it++) {
-      const th = (it / SIDES) * Math.PI * 2 + 0.35
-      const cs = Math.cos(th), sn = Math.sin(th)
+      const cs = ARCH_RING_COS[it], sn = ARCH_RING_SIN[it]
       const ox = radA.x * cs * rxBase + sideB.x * sn * rzBase
       const oy = radA.y * cs * rxBase + sideB.y * sn * rzBase
       const oz = radA.z * cs * rxBase + sideB.z * sn * rzBase
@@ -131,15 +142,14 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
 
       const wx = a.x + vx * cosY + vz * sinY
       const wz = a.z - vx * sinY + vz * cosY
-      const ao = 0.7 + 0.3 * Math.max(0, Math.min(1, (vy + 1) / (a.archHeight * 0.5)))
-      const localVol = sampler.data.volcanic[
-        Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((wz + sampler.data.size / 2) / sampler.data.cell))) *
-          sampler.data.resolution +
-        Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((wx + sampler.data.size / 2) / sampler.data.cell)))
+      const ao = 0.7 + 0.3 * Math.max(0, Math.min(1, (vy + 1) * invHalfArchH))
+      const localVol = volcanicGrid[
+        Math.min(maxIdx, Math.max(0, Math.round((wz + halfSize) * invCell))) * res +
+        Math.min(maxIdx, Math.max(0, Math.round((wx + halfSize) * invCell)))
       ] ?? centerSample
 
       pos.push(vx, vy, vz)
-      archData.push(ao, localVol, a.ice ? 1 : 0)
+      archData.push(ao, localVol, iceVal)
     }
   }
 
@@ -454,6 +464,7 @@ export class NaturalArches implements System {
   }
 
   update(): void {
+    if (!this.entries.length) return
     this.syncEnabled()
     this.place()
   }

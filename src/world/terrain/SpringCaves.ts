@@ -63,6 +63,8 @@ interface GridNode {
 
 const R_SEGS = 8
 const A_SEGS = 16
+const CAVE_COS_A = Array.from({ length: A_SEGS + 1 }, (_, a) => Math.cos(Math.PI * (1 - a / A_SEGS)))
+const CAVE_SIN_A = Array.from({ length: A_SEGS + 1 }, (_, a) => Math.sin(Math.PI * (1 - a / A_SEGS)))
 
 function makeNode(
   x: number,
@@ -196,10 +198,8 @@ export function buildCaveHoodGeometry(
     const outerThickScale = 1.15 - 0.55 * smoothstep(0.4, 1, rt)
 
     for (let a = 0; a <= A_SEGS; a++) {
-      const u = a / A_SEGS
-      const alpha = Math.PI * (1 - u) // PI (left base) -> PI/2 (crown) -> 0 (right base)
-      const cosA = Math.cos(alpha)
-      const sinA = Math.sin(alpha)
+      const cosA = CAVE_COS_A[a]
+      const sinA = CAVE_SIN_A[a]
       const isFoot = a === 0 || a === A_SEGS
 
       // Inner cavern tunnel vertices
@@ -264,7 +264,7 @@ export function buildCaveHoodGeometry(
     const pIn = inner[R_SEGS][a]
     const pOut = outer[R_SEGS][a]
     const crag = caveReliefNoise(a * 0.45, pIn.y * 0.2, pIn.z * 0.2, cave.seed + 29)
-    const sinA = Math.sin(Math.PI * (1 - a / A_SEGS))
+    const sinA = CAVE_SIN_A[a]
     const rx = (pIn.x + pOut.x) * 0.5
     const ry = a === 0 || a === A_SEGS ? Math.min(pIn.y, pOut.y) : (pIn.y + pOut.y) * 0.5 + 0.2 * sinA
     const jut = (0.35 + 0.2 * crag) * smoothstep(0.05, 0.45, sinA) + 0.12
@@ -674,6 +674,7 @@ export class SpringCaves implements System {
   }
 
   update(dt: number): void {
+    if (!this.entries.length) return
     this.clock.value += dt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     if (this.caveRock) { this.caveRock.clock.value = this.clock.value; this.caveRock.lavaGlow.value = this.lavaGlow.value }
