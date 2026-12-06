@@ -57,7 +57,7 @@ export class Motes {
     const curl = vec3(sin(time.mul(0.7).add(seed.w.mul(30))), 0, sin(time.mul(0.6).add(seed.x.mul(30)))).mul(mix(float(0.15), float(0.6), this.lava))
     const home = seed.xyz.mul(BOX).add(drift)
     // Wrap into the box round the camera.
-    const local = fract(home.sub(cameraPosition).mul(1 / BOX)).sub(0.5).mul(BOX)
+    const local = fract(home.sub(cameraPosition).mul(1 / BOX)).sub(0.5).mul(BOX).toVar()
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     material.fog = false
     const at = cameraPosition.add(local).add(curl)
@@ -85,7 +85,7 @@ export class Motes {
         }
       })
       return out
-    })()
+    })().toVar()
     material.positionNode = displaced
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
     // Collapse motes above the liquid surface or at zero alpha to zero area in the vertex shader
@@ -104,8 +104,8 @@ export class Motes {
         })
       })
       return out
-    })()
-    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0))
+    })().toVar()
+    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0)).toVar()
     material.scaleNode = vec2(size, size)
     const disc = Fn(() => {
       const out = float(0).toVar()

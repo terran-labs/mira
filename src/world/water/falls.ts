@@ -326,12 +326,12 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
   const p = uv()
-  const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)); return r.mul(r).mul(r) }
+  const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
   const vFall = vec2(p.y.sub(time.mul(1.2)), float(1).sub(smoothstep(80, 150, positionView.length()))).toVarying('vFall')
   const travel = vFall.x
   // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
-  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x)))
+  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x))).toVar()
   const ropes = Fn(() => {
     const coarse = float(0).toVar()
     // Skip both 3D Perlin noise octaves on zero-opacity sheet borders.
@@ -346,7 +346,7 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     })
     return coarse
   })()
-  const foam = smoothstep(.3, .75, ropes)
+  const foam = smoothstep(.3, .75, ropes).toVar()
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material

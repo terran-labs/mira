@@ -160,8 +160,8 @@ export class UnderwaterBubbles {
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
     // Hoist per-bubble glint/fade gains into one vertex varying and guard both sqrt()s behind r^2 < 1.
-    const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r2=p.dot(p)
-    const glint=look.z.max(0),fade=look.y
+    const look=attribute('bubbleLook','vec3')
+    const glint=look.z.max(0).toVar(),fade=look.y
     const vGain=vec4(
       glint.mul(.6).add(.4),
       glint.mul(.9).add(.15),
@@ -170,19 +170,20 @@ export class UnderwaterBubbles {
     ).toVarying('vBubbleGain')
     const shade=Fn(()=>{
       const out=vec4(0,0,0,0).toVar()
-      const d2=r2.toVar()
+      const p=uv().mul(2).sub(1).toVar()
+      const d2=p.dot(p).toVar()
       If(d2.lessThan(1),()=>{
         If(look.z.lessThan(0),()=>{
-          const hue=look.z.negate()
-          const core=float(1).sub(d2)
+          const hue=look.z.negate().toVar()
+          const core=float(1).sub(d2).toVar()
           out.assign(vec4(vec3(hue.mul(0.65),float(1).sub(hue.mul(0.7)),1.4),core.mul(core).mul(look.y)))
         }).Else(()=>{
           const ring=float(0).toVar()
           If(d2.greaterThan(0.36),()=>{
-            const r=d2.sqrt()
+            const r=d2.sqrt().toVar()
             ring.assign(smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r))))
           })
-          const hlD=p.sub(vec2(-.3,.36))
+          const hlD=p.sub(vec2(-.3,.36)).toVar()
           const hlD2=hlD.dot(hlD).toVar()
           const highlight=float(0).toVar()
           If(hlD2.lessThan(0.09),()=>{
@@ -194,7 +195,7 @@ export class UnderwaterBubbles {
         })
       })
       return out
-    })()
+    })().toVar()
     const material=new T.SpriteNodeMaterial({transparent:true,depthWrite:false})
     material.positionNode=attribute('bubblePosition','vec3')
     material.scaleNode=vec2(look.x,look.x)
