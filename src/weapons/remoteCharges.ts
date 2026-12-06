@@ -70,6 +70,7 @@ export class RemoteCharges {
   aimOf(id: number): THREE.Vector3 | null { return this.live.get(id)?.shown ?? null }
 
   update(dt: number): void {
+    if (this.live.size === 0) return
     const time = this.game.time, plasma = thunderPlasmaLook.value
     for (const [id, c] of this.live) {
       const vehicle = this.hooks.vehicleOf(id)

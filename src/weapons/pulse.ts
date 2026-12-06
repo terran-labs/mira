@@ -238,6 +238,10 @@ export class ImpactPulses {
 
   get active(): number { return this.entries.filter(e => e.age < e.seconds).length }
 
+  /** Frames left to write zeros after the last entry ended; then the pool sits idle. */
+  private settle = 0
+  private hasLive = false
+
   emit(at: THREE.Vector3, normal: THREE.Vector3, options: PulseOptions): void {
     const e = this.entries[this.cursor++ % CAPACITY]
     e.age = 0
@@ -248,19 +252,14 @@ export class ImpactPulses {
     e.color.copy(options.color)
     e.beam = Math.max(0, Math.min(1, options.beam ?? 0))
     e.zeroed = false
+    this.hasLive = true
   }
-
-  /** Frames left to write zeros after the last entry ended; then the pool sits idle. */
-  private settle = 0
 
   update(dt: number): void {
     // Nothing alive and the last zeros written: skip the loop and the uploads entirely.
-    if (this.settle === 0 && this.warming === 0) {
-      let anyAlive = false
-      for (let i = 0; i < CAPACITY; i++) {
-        if (this.entries[i].age < this.entries[i].seconds) { anyAlive = true; break }
-      }
-      if (!anyAlive) { this.mesh.visible = false; return }
+    if (!this.hasLive && this.settle === 0 && this.warming === 0) {
+      if (this.mesh.visible) this.mesh.visible = false
+      return
     }
     let active = false
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
@@ -303,6 +302,7 @@ export class ImpactPulses {
       if (!alive) e.zeroed = true
       active ||= alive
     }
+    this.hasLive = active
     this.settle = active ? 1 : Math.max(0, this.settle - 1)
     this.mesh.visible = active || this.warming > 0
     if (this.warming > 0) this.warming--
@@ -312,6 +312,7 @@ export class ImpactPulses {
   }
 
   reset(): void {
+    this.hasLive = false
     for (const e of this.entries) e.age = Infinity
     this.mesh.visible = false
     if (this.edges) { for (let i = 0; i < CAPACITY; i++) this.edges.look.set(this.edgeFirst + i, null, 0); this.edges.look.commit() }

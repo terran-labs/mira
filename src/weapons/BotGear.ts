@@ -33,6 +33,14 @@ export interface BotGearHooks extends Omit<BungeeHooks, 'self' | 'control' | 'in
   launchPester(id: number, target: Vehicle, direction: [number, number, number]): boolean
 }
 
+function isBotGearAllowed(id: BotGearAction['gear']): boolean {
+  if (id === 'bungee') return bungeeAllowed.value
+  if (id === 'yoink') return yoinkAllowed.value
+  if (id === 'red') return bigRedAllowed.value
+  if (id === 'pester') return pesterAllowed.value
+  return false
+}
+
 export class BotGear {
   readonly bungee: Bungee
   readonly yoink: Yoink
@@ -40,6 +48,7 @@ export class BotGear {
   private selected: BotGearAction['gear'] | null = null
   private target: Vehicle | null = null
   private readonly control: GearControl = { fire: false, direction: [0, 0, -1] }
+  private readonly aimFromScratch = new THREE.Vector3()
   private nextPester = 0
   /** Metres above the target's centre to aim at (see BotGearAction.aimUp). */
   private aimUp = 0
@@ -87,15 +96,23 @@ export class BotGear {
 
   private aim(): void {
     if (!this.target) return
-    const position = this.vehicle.body.translation(), to = this.target.body.translation()
-    const q = this.vehicle.body.rotation()
+    const to = this.target.body.translation()
     const bungee = this.selected === 'bungee'
     // The gear leaves the cockpit (weapons/cockpit.ts); the old fixed muzzle only without one.
-    const from = muzzleWorld(this.vehicle.body, new THREE.Vector3(), bungee ? BUNGEE_MUZZLE_UP : 0.4, bungee ? BUNGEE_MUZZLE_AHEAD : 2.4)
+    const from = muzzleWorld(this.vehicle.body, this.aimFromScratch, bungee ? BUNGEE_MUZZLE_UP : 0.4, bungee ? BUNGEE_MUZZLE_AHEAD : 2.4)
     const size = this.hooks.wrapSize()
-    const delta = (n: number) => size > 0 ? n - Math.round(n / size) * size : n
-    const d = new THREE.Vector3(delta(to.x - from.x), to.y + this.aimUp - from.y, delta(to.z - from.z)).normalize()
-    this.control.direction = [d.x, d.y, d.z]
+    let dx = to.x - from.x
+    const dy = to.y + this.aimUp - from.y
+    let dz = to.z - from.z
+    if (size > 0) {
+      dx -= Math.round(dx / size) * size
+      dz -= Math.round(dz / size) * size
+    }
+    const lenSq = dx * dx + dy * dy + dz * dz
+    const inv = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 0
+    this.control.direction[0] = dx * inv
+    this.control.direction[1] = dy * inv
+    this.control.direction[2] = dz * inv
   }
 
   private valid(vehicle: Vehicle): boolean {
@@ -105,7 +122,7 @@ export class BotGear {
 
   fixedUpdate(dt: number): void {
     if (!this.valid(this.vehicle) || (this.target && !this.valid(this.target))) this.cancel()
-    if (this.selected && !botGearOptions().some(o => o.id === this.selected)) this.cancel()
+    if (this.selected && !isBotGearAllowed(this.selected)) this.cancel()
     this.aim()
     this.bungee.fixedUpdate(dt)
     this.yoink.fixedUpdate(dt)

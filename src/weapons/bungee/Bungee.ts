@@ -568,6 +568,10 @@ export class Bungee implements System {
     }
   }
 
+  private readonly cordScratch: Cord[] = []
+  private readonly looseGround = (x: number, z: number): number => this.hooks.surface!.heightAt(x, z)
+  private wasDrawing = true
+
   fixedUpdate(dt: number): void {
     if (!bungeeAllowed.value) {
       if (this.cords.size) for (const id of [...this.cords.keys()]) this.remove(id)
@@ -575,10 +579,15 @@ export class Bungee implements System {
     }
     this.controls(dt)
     if (this.cords.size) {
-      for (const c of [...this.cords.values()]) {
+      const snap = this.cordScratch
+      snap.length = 0
+      for (const c of this.cords.values()) snap.push(c)
+      for (let i = 0; i < snap.length; i++) {
+        const c = snap[i]
         if (c.hook) this.flyHook(c, dt)
         else this.pullCord(c, dt)
       }
+      snap.length = 0
     }
     this.report()
   }
@@ -588,12 +597,22 @@ export class Bungee implements System {
 
   update(dt: number, alpha = 1): void {
     this.alpha = alpha
+    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine
+    if (this.cords.size === 0 && this.loose.length === 0 && !needReticle) {
+      if (this.wasDrawing) {
+        this.wasDrawing = false
+        if (this.marker >= 0) this.look.showMarker(this.marker, false)
+        this.look.flush()
+      }
+      return
+    }
+    this.wasDrawing = true
     const camPos = this.look.begin(this.game.camera, this.game.time)
     if (this.cords.size) {
       const t = this.tuning()
       for (const c of this.cords.values()) this.drawCord(c, dt, camPos, t)
     }
-    this.drawLoose(dt)
+    if (this.loose.length) this.drawLoose(dt)
     this.drawReticle(camPos)
     this.look.flush()
   }
@@ -998,7 +1017,8 @@ export class Bungee implements System {
 
   /** Let-go cords: step each loose rope, reel it to its ends, draw it fading, and free it when done. */
   private drawLoose(dt: number): void {
-    const look = this.look, size = this.hooks.wrapSize(), ground = this.hooks.surface?.heightAt.bind(this.hooks.surface)
+    if (this.loose.length === 0) return
+    const look = this.look, size = this.hooks.wrapSize(), ground = this.hooks.surface ? this.looseGround : undefined
     for (let k = this.loose.length - 1; k >= 0; k--) {
       const l = this.loose[k], rope = l.cord
       // A graphics level change alters the segment count: that cord's effect simply ends.

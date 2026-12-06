@@ -282,6 +282,7 @@ export class Yoink implements System {
   }
 
   private wasDrawing = true
+  private readonly carryKeys: number[] = []
 
   fixedUpdate(dt: number): void {
     if (!yoinkAllowed.value) {
@@ -291,7 +292,15 @@ export class Yoink implements System {
     }
     this.controls()
     if (this.carries.size) {
-      for (const [to, c] of [...this.carries]) this.carry(to, c, dt)
+      const keys = this.carryKeys
+      keys.length = 0
+      for (const to of this.carries.keys()) keys.push(to)
+      for (let i = 0; i < keys.length; i++) {
+        const to = keys[i]
+        const c = this.carries.get(to)
+        if (c) this.carry(to, c, dt)
+      }
+      keys.length = 0
     }
   }
 
