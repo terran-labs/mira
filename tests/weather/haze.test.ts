@@ -10,25 +10,30 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { AERIAL_HEIGHT, aerialDensityNow, hazeDepth, hazeNow } from '../../src/world/weather/fog'
+import { aerialHeightNow, aerialDensityNow, fogLighting, hazeDepth, hazeNow, updateFogLighting } from '../../src/world/weather/fog'
+import { nightAmount, sunDirection } from '../../src/world/sky/skyMath'
 import { skyHazeDepthCpu } from '../../src/world/weather/haze'
-import { FOG_BANK_DENSITY, FOG_DAWN, fogAllDay, fogBanks, fogCoast, fogHourWeights, fogValley } from '../../src/world/weather/fogMap'
+import { FOG_BANK_DENSITY, FOG_BANK_TAU_MAX, FOG_DAWN, fogAllDay, fogBanks, fogCoast, fogHourWeights, fogValley } from '../../src/world/weather/fogMap'
 import { atmosphereValue, storminess } from '../../src/world/weather/params'
 
 afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(storminess.def.id, storminess.def.default) })
 
 /** Distance (m) at which a target at the eye's height keeps `contrast` of itself, looking level, at `hour` at the densest point of a fog bank. */
 function visible(contrast: number, eye: number, hour: number): number {
-  const h = hazeNow(), a = { density: aerialDensityNow(), height: AERIAL_HEIGHT, sea: h.sea }
-  const fog = Number(params.get('weather.fogDensity')?.value ?? 0) * Math.max(0, atmosphereValue())
+  updateFogLighting(nightAmount(sunDirection(hour, 0)[1]))
+  const h = hazeNow(), a = { density: aerialDensityNow(), height: aerialHeightNow(), sea: h.sea }
+  const fog = Number(params.get('weather.fogDensity')?.value ?? 0) * Math.max(0, atmosphereValue()) * fogLighting.densityScale
   const w = fogHourWeights(hour, fogAllDay.value)
-  // The worst fog bank: a cell at full density, at the bank's floor.
-  const bank = FOG_BANK_DENSITY * Math.min(2.5, Math.max(0, atmosphereValue())) * fogBanks.value * Math.max(fogCoast.value * w.coast, fogValley.value * w.valley)
+  // A full coastal cell can also lie in a valley. Keep the single-bank bound
+  // and check their combined optical depth as the renderer caps it.
+  const strength = FOG_BANK_DENSITY * Math.min(2.5, Math.max(0, atmosphereValue())) * fogBanks.value
+  const coast = strength * fogCoast.value * w.coast, valley = strength * fogValley.value * w.valley
   const at = { x: 0, y: h.sea + eye, z: 0 }
   let L = 1
   while (L < 20000) {
     const to = { x: L, y: at.y, z: 0 }
-    if (Math.exp(-(hazeDepth(h, at, to) + hazeDepth(a, at, to) + (fog * L) ** 2 + bank * L)) <= contrast) break
+    const bankDepth = Math.max(Math.max(coast, valley) * L, Math.min(FOG_BANK_TAU_MAX, (coast + valley) * L))
+    if (Math.exp(-(hazeDepth(h, at, to) + hazeDepth(a, at, to) + (fog * L) ** 2 + bankDepth)) <= contrast) break
     L *= 1.02
   }
   return L
