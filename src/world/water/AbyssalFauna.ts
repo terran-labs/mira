@@ -363,66 +363,71 @@ export class AbyssalField {
     this.jellyCount = 0; this.mantaCount = 0
     if (!(share > 0)) return
     const { cell, perSide, time: t } = this, half = size / 2
-    // Precompute exponential decay weights and per-stimulus kinematics once per frame
-    // instead of repeating Math.sqrt and reach math for every creature x stimulus pair.
-    const kFlareUp = 1 - Math.exp(-dt * 5)
-    const kFlareDown = 1 - Math.exp(-dt * 0.7)
-    const kDriftUp = 1 - Math.exp(-dt * 4)
-    const kDriftDown = 1 - Math.exp(-dt * 0.5)
     const nStim = stimuli.length
-    if (nStim > this.stimCap) {
-      const cap = Math.max(16, nStim)
-      this.stimCap = cap
-      this.stimSpeed = new Float32Array(cap)
-      this.stimBaseReach = new Float32Array(cap)
-      this.stimWx = new Float32Array(cap)
-      this.stimWy = new Float32Array(cap)
-      this.stimWz = new Float32Array(cap)
-      this.stimW2 = new Float32Array(cap)
-      this.stimInvW2 = new Float32Array(cap)
-      this.stimWakeGain = new Float32Array(cap)
-      this.stimFx = new Float32Array(cap)
-      this.stimFy = new Float32Array(cap)
-      this.stimFz = new Float32Array(cap)
-    }
+    const hasStim = nStim > 0
+    let stimReady = false
+    let kFlareUp = 0, kFlareDown = 0, kDriftUp = 0, kDriftDown = 0
     let stimMinX = Infinity, stimMaxX = -Infinity
     let stimMinY = Infinity, stimMaxY = -Infinity
     let stimMinZ = Infinity, stimMaxZ = -Infinity
-    for (let k = 0; k < nStim; k++) {
-      const s = stimuli[k]
-      const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
-      const sp = spSq > 0 ? Math.sqrt(spSq) : 0
-      this.stimSpeed[k] = sp
-      this.stimWakeGain[k] = Math.min(1, sp * 0.125)
-      const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS
-      this.stimWx[k] = wx; this.stimWy[k] = wy; this.stimWz[k] = wz
-      const w2 = wx * wx + wy * wy + wz * wz
-      this.stimW2[k] = w2
-      this.stimInvW2[k] = w2 > 1e-6 ? 1 / w2 : 0
-      this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
-      // Tighten reach for stationary or presence-0 stimuli (e.g. camera lens: 6 m instead of 14.5 m).
-      const hasPresence = (s.presence ?? 1) > 0
-      const baseReach = Math.max(
-        s.beam > 0 ? BEAM_REACH : 0,
-        sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : 0,
-        s.radius + Math.max(hasPresence ? PRESENCE_REACH : 0, AVOID_MARGIN + sp * 0.35),
-        s.flash ? FLASH_REACH : 0,
-      )
-      this.stimBaseReach[k] = baseReach
-      // Pad stimulus AABB by max creature body radius + drop (~5 m) for fast per-creature reject.
-      const pad = baseReach + 6
-      if (s.x - pad < stimMinX) stimMinX = s.x - pad
-      if (s.x + pad > stimMaxX) stimMaxX = s.x + pad
-      if (s.y - pad < stimMinY) stimMinY = s.y - pad
-      if (s.y + pad > stimMaxY) stimMaxY = s.y + pad
-      if (s.z - pad < stimMinZ) stimMinZ = s.z - pad
-      if (s.z + pad > stimMaxZ) stimMaxZ = s.z + pad
+    const prepareFrame = () => {
+      stimReady = true
+      // Precompute exponential decay weights and per-stimulus kinematics lazily once at least one
+      // nearby cell contains creatures, skipping Math.exp and stimulus AABB setup over dry terrain.
+      kFlareUp = 1 - Math.exp(-dt * 5)
+      kFlareDown = 1 - Math.exp(-dt * 0.7)
+      kDriftUp = 1 - Math.exp(-dt * 4)
+      kDriftDown = 1 - Math.exp(-dt * 0.5)
+      if (nStim > this.stimCap) {
+        const cap = Math.max(16, nStim)
+        this.stimCap = cap
+        this.stimSpeed = new Float32Array(cap)
+        this.stimBaseReach = new Float32Array(cap)
+        this.stimWx = new Float32Array(cap)
+        this.stimWy = new Float32Array(cap)
+        this.stimWz = new Float32Array(cap)
+        this.stimW2 = new Float32Array(cap)
+        this.stimInvW2 = new Float32Array(cap)
+        this.stimWakeGain = new Float32Array(cap)
+        this.stimFx = new Float32Array(cap)
+        this.stimFy = new Float32Array(cap)
+        this.stimFz = new Float32Array(cap)
+      }
+      for (let k = 0; k < nStim; k++) {
+        const s = stimuli[k]
+        const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
+        const sp = spSq > 0 ? Math.sqrt(spSq) : 0
+        this.stimSpeed[k] = sp
+        this.stimWakeGain[k] = Math.min(1, sp * 0.125)
+        const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS
+        this.stimWx[k] = wx; this.stimWy[k] = wy; this.stimWz[k] = wz
+        const w2 = wx * wx + wy * wy + wz * wz
+        this.stimW2[k] = w2
+        this.stimInvW2[k] = w2 > 1e-6 ? 1 / w2 : 0
+        this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
+        // Tighten reach for stationary or presence-0 stimuli (e.g. camera lens: 6 m instead of 14.5 m).
+        const hasPresence = (s.presence ?? 1) > 0
+        const baseReach = Math.max(
+          s.beam > 0 ? BEAM_REACH : 0,
+          sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : 0,
+          s.radius + Math.max(hasPresence ? PRESENCE_REACH : 0, AVOID_MARGIN + sp * 0.35),
+          s.flash ? FLASH_REACH : 0,
+        )
+        this.stimBaseReach[k] = baseReach
+        // Pad stimulus AABB by max creature body radius + drop (~5 m) for fast per-creature reject.
+        const pad = baseReach + 6
+        if (s.x - pad < stimMinX) stimMinX = s.x - pad
+        if (s.x + pad > stimMaxX) stimMaxX = s.x + pad
+        if (s.y - pad < stimMinY) stimMinY = s.y - pad
+        if (s.y + pad > stimMaxY) stimMaxY = s.y + pad
+        if (s.z - pad < stimMinZ) stimMinZ = s.z - pad
+        if (s.z + pad > stimMaxZ) stimMaxZ = s.z + pad
+      }
     }
     const invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell), i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell), j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
     const t011 = t * 0.11, t047 = t * 0.047, t093 = t * 0.093, t052 = t * 0.052, t09 = t * 0.09, t13 = t * 0.13
-    const hasStim = nStim > 0
     // Reject corner grid cells whose closest point to eye exceeds FAUNA_REACH + max manta orbit radius (24 m).
     const cellCullR2 = (FAUNA_REACH + 24) * (FAUNA_REACH + 24)
     for (let j = j0; j <= j1; j++) {
@@ -438,10 +443,13 @@ export class AbyssalField {
         const dxCell = eye.x < cellMinX ? cellMinX - eye.x : eye.x > cellMaxX ? eye.x - cellMaxX : 0
         if (dxCell * dxCell + dzCell2 >= cellCullR2) continue
         const ci = mod(i, perSide), c = this.cellAt(ci, cj)
+        const jellies = c.jellies
+        const mantas = c.mantas
+        if (jellies.length === 0 && mantas.length === 0) continue
+        if (!stimReady) prepareFrame()
         // The image of this cell the eye is in: whole tiles away from its canonical place.
         const sx = (i - ci) * cell
         const offX = sx - eye.x
-        const jellies = c.jellies
         for (let ji = 0; ji < jellies.length; ji++) {
           const it = jellies[ji]
           if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
@@ -459,7 +467,7 @@ export class AbyssalField {
           let ax = x, ay = y, az = z
           const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
           if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-            const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
+            const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
             ax = at.x; ay = at.y; az = at.z
           }
           const o = this.jellyCount++ * 4, h = HUES[it.hue]
@@ -467,7 +475,6 @@ export class AbyssalField {
           this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
           this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
         }
-        const mantas = c.mantas
         for (let mi = 0; mi < mantas.length; mi++) {
           const it = mantas[mi]
           if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
@@ -488,7 +495,7 @@ export class AbyssalField {
           let ax = x, ay = y, az = z
           const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
           if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-            const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
+            const at = this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
             ax = at.x; ay = at.y; az = at.z
           }
           // Lean into the circuit's turn, and away from whatever it is drifting round.
@@ -529,49 +536,51 @@ export class AbyssalField {
    * Its body is a ball of `radius` centred `drop` metres under the point it is drawn from.
    */
   private react(
-    it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[],
+    it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[], inStimBox: boolean,
     kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
   ) {
     const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
-    const sSpeed = this.stimSpeed, sBase = this.stimBaseReach
-    const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sInvW2 = this.stimInvW2, sWakeGain = this.stimWakeGain
-    const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
-    for (let i = 0; i < stimuli.length; i++) {
-      const s = stimuli[i]
-      const dx = x - s.x, dy = cy - s.y, dz = z - s.z
-      const d2 = dx * dx + dy * dy + dz * dz
-      const maxReach = sBase[i] + radius
-      if (d2 >= maxReach * maxReach) continue
-      const d = Math.sqrt(d2)
-      const speed = sSpeed[i]
-      let wake = 0
-      if (speed > 0) {
-        const invW2 = sInvW2[i]
-        const wx = sWx[i], wy = sWy[i], wz = sWz[i]
-        const along = invW2 > 0 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) * invW2)) : 0
-        const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
-        const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
-        if (wd2 < WAKE_REACH * WAKE_REACH) wake = sWakeGain[i] * (1 - Math.sqrt(wd2) * (1 / WAKE_REACH))
-      }
-      let beam = 0
-      if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
-        const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
-        const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * (1 / (BEAM_INNER - BEAM_OUTER))))
-        beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * (1 / BEAM_REACH))
-      }
-      const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * (1 / PRESENCE_REACH)))
-      const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
-      const flash = s.flash ? s.flash * Math.max(0, 1 - d * (1 / FLASH_REACH)) : 0
-      const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
-      if (fVal > flare) flare = fVal
-      const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
-      const keep = s.radius + radius + AVOID_MARGIN
-      const r2 = hx * hx + hy * hy + hz * hz
-      if (r2 < keep * keep) {
-        const r = Math.sqrt(r2)
-        const kPush = (keep - r) / Math.max(r, 1e-3)
-        if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+    if (inStimBox) {
+      const sSpeed = this.stimSpeed, sBase = this.stimBaseReach
+      const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sInvW2 = this.stimInvW2, sWakeGain = this.stimWakeGain
+      const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
+      for (let i = 0; i < stimuli.length; i++) {
+        const s = stimuli[i]
+        const dx = x - s.x, dy = cy - s.y, dz = z - s.z
+        const d2 = dx * dx + dy * dy + dz * dz
+        const maxReach = sBase[i] + radius
+        if (d2 >= maxReach * maxReach) continue
+        const d = Math.sqrt(d2)
+        const speed = sSpeed[i]
+        let wake = 0
+        if (speed > 0) {
+          const invW2 = sInvW2[i]
+          const wx = sWx[i], wy = sWy[i], wz = sWz[i]
+          const along = invW2 > 0 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) * invW2)) : 0
+          const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
+          const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
+          if (wd2 < WAKE_REACH * WAKE_REACH) wake = sWakeGain[i] * (1 - Math.sqrt(wd2) * (1 / WAKE_REACH))
+        }
+        let beam = 0
+        if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
+          const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
+          const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * (1 / (BEAM_INNER - BEAM_OUTER))))
+          beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * (1 / BEAM_REACH))
+        }
+        const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * (1 / PRESENCE_REACH)))
+        const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+        const flash = s.flash ? s.flash * Math.max(0, 1 - d * (1 / FLASH_REACH)) : 0
+        const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
+        if (fVal > flare) flare = fVal
+        const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
+        const keep = s.radius + radius + AVOID_MARGIN
+        const r2 = hx * hx + hy * hy + hz * hz
+        if (r2 < keep * keep) {
+          const r = Math.sqrt(r2)
+          const kPush = (keep - r) / Math.max(r, 1e-3)
+          if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+        }
       }
     }
     const p = this.placed
@@ -586,23 +595,25 @@ export class AbyssalField {
     const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
     p.x = x + it.ox; p.y = cy + it.oy; p.z = z + it.oz
-    const moved = Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) > 0.02
-    if (moved) {
+    const driftL1 = Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz)
+    if (driftL1 > 0.02) {
       // However fast the hull came, the creature is never drawn inside it.
-      for (let i = 0; i < stimuli.length; i++) {
-        const s = stimuli[i]
-        const dx = p.x - s.x, dy = p.y - s.y, dz = p.z - s.z, least = s.radius + radius * 0.6
-        const d2 = dx * dx + dy * dy + dz * dz
-        if (d2 >= least * least) continue
-        const d = Math.sqrt(d2)
-        const push = least / Math.max(d, 1e-3)
-        if (d < 1e-3) p.y = s.y - least; else { p.x = s.x + dx * push; p.y = s.y + dy * push; p.z = s.z + dz * push }
+      if (inStimBox || driftL1 >= 2.5) {
+        for (let i = 0; i < stimuli.length; i++) {
+          const s = stimuli[i]
+          const dx = p.x - s.x, dy = p.y - s.y, dz = p.z - s.z, least = s.radius + radius * 0.6
+          const d2 = dx * dx + dy * dy + dz * dz
+          if (d2 >= least * least) continue
+          const d = Math.sqrt(d2)
+          const push = least / Math.max(d, 1e-3)
+          if (d < 1e-3) p.y = s.y - least; else { p.x = s.x + dx * push; p.y = s.y + dy * push; p.z = s.z + dz * push }
+        }
       }
       // Pushed aside, it still stays in the water: under the moving surface and off the bed.
       const top = (this.water.liquidHeightAt?.(p.x, p.z) ?? Infinity) - radius - 0.6, bed = this.water.heightAt(p.x, p.z) + radius + 0.4
       if (p.y > top) p.y = top
       if (p.y < bed) p.y = Math.min(bed, top)
-    } else if (tx === 0 && ty === 0 && tz === 0 && Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) < 1e-4) {
+    } else if (tx === 0 && ty === 0 && tz === 0 && driftL1 < 1e-4) {
       it.ox = 0; it.oy = 0; it.oz = 0
     }
     p.y += drop
@@ -787,7 +798,7 @@ export class AbyssalFauna {
           out.assign(vec3(ribbonXZ.x, ribbonY, ribbonXZ.y))
         })
         return out
-      })()
+      })().toVar()
       const y = bodyPos.y.add(squeeze.sub(0.5).mul(0.22))
       m.positionNode = vec3(at.x.add(bodyPos.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(bodyPos.z.mul(at.w)))
 
@@ -818,7 +829,7 @@ export class AbyssalFauna {
           pVal.assign(pVal.max(front(vJellyFrontPath.z, vJellyFrontPath.y, 0.45).mul(flare)))
         })
         return pVal
-      })()
+      })().toVar()
       // Warmer and paler where the pulse is passing.
       const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
 
@@ -861,7 +872,7 @@ export class AbyssalFauna {
           out.assign(vec4(ribbonGlow, ribbonAlpha))
         })
         return out
-      })()
+      })().toVar()
       const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
       const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       const shine = jellyOut.xyz.mul(vJellyHueEmit.w)
@@ -889,7 +900,7 @@ export class AbyssalFauna {
           lx.addAssign(whip)
         })
         return vec3(lx.mul(at.w), ly.mul(at.w), positionLocal.z.mul(at.w))
-      })()
+      })().toVar()
       const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
       // Bank about the spine, then turn to the heading.
       const cb = cos(pose.y), sb = sin(pose.y), ch = cos(pose.x), sh = sin(pose.x)
@@ -922,7 +933,7 @@ export class AbyssalFauna {
           out.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w)))
         })
         return out
-      })()
+      })().toVar()
       m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)
       applyCurve(m)
@@ -989,7 +1000,7 @@ export class AbyssalFauna {
     // The camera is one more thing to drift round: it wakes nothing, but nothing swims into it.
     const all = this.stimuli, lens = this.lens
     all.length = 0
-    for (const s of stimuli) all.push(s)
+    for (let i = 0; i < stimuli.length; i++) all.push(stimuli[i])
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), this.terrain.wrapSize ?? this.terrain.size ?? 2048)

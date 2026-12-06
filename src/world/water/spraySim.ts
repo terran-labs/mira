@@ -284,6 +284,8 @@ export class SpraySim {
   /** Droplets refused because the pool was full; with the throttle working this stays near zero. */
   refused = 0
   private slotUsed: Uint8Array
+  private readonly clusterAngle = new Float64Array(16)
+  private readonly clusterPower = new Float64Array(16)
   private time = 0
   private seed = 0x5eed
   /** Droplets emitted, for their drawn size. */
@@ -357,10 +359,15 @@ export class SpraySim {
       }
     }
     // Smooth the demand over about a second and set the shared throttle from it.
-    this.requestRate += (this.requested / dt - this.requestRate) * Math.min(1, dt * 2)
-    this.requested = 0
-    const demand = this.requestRate * this.meanLife
-    this.throttle = demand > this.cap.droplets * .85 ? this.cap.droplets * .85 / demand : 1
+    if (this.requested !== 0 || this.requestRate !== 0) {
+      this.requestRate += (this.requested / dt - this.requestRate) * Math.min(1, dt * 2)
+      this.requested = 0
+      const demand = this.requestRate * this.meanLife
+      this.throttle = demand > this.cap.droplets * .85 ? this.cap.droplets * .85 / demand : 1
+    } else {
+      this.throttle = 1
+    }
+    let hasWakeAfter = false
     if (hadWake) {
       const p = this.points, P = this.cap.points
       const wakeSlow = Math.exp(-.45 * dt)
@@ -375,14 +382,21 @@ export class SpraySim {
           count--
         }
         this.armStart[arm] = start; this.armCount[arm] = count
-        if (count > 0) p[(base + start) * W + WLINK] = 0
+        if (count > 0) {
+          hasWakeAfter = true
+          p[(base + start) * W + WLINK] = 0
+        }
         for (let k = 0; k < count; k++) {
           let idx = start + k
           if (idx >= P) idx -= P
           const o = (base + idx) * W
           p[o + WAGE] += dt
-          p[o + WVX] *= wakeSlow; p[o + WVZ] *= wakeSlow
-          p[o + WX] += p[o + WVX] * dt; p[o + WZ] += p[o + WVZ] * dt
+          const wvx = p[o + WVX], wvz = p[o + WVZ]
+          if (wvx !== 0 || wvz !== 0) {
+            const nvx = wvx * wakeSlow, nvz = wvz * wakeSlow
+            p[o + WVX] = nvx; p[o + WVZ] = nvz
+            p[o + WX] += nvx * dt; p[o + WZ] += nvz * dt
+          }
           p[o + WY] = this.surface(p[o + WX], p[o + WZ], p[o + WY] - WAKE_LIFT) + WAKE_LIFT
         }
       }
@@ -402,12 +416,17 @@ export class SpraySim {
       if (q[o + RAGE] >= q[o + RLIFE]) { const last = (--this.rippletCount) * R; if (last !== o) q.copyWithin(o, last, last + R); if (this.rippletNext > this.rippletCount) this.rippletNext = 0; continue }
       i++
     }
-    for (const [id, s] of this.vehicles) {
-      if (this.time - s.seen > 8) { this.slotUsed[s.slot] = 0; for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0; this.vehicles.delete(id) }
-      else if (this.time - s.seen > .25) for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0
+    if (this.vehicles.size > 0) {
+      for (const [id, s] of this.vehicles) {
+        const age = this.time - s.seen
+        if (age > 8) { this.slotUsed[s.slot] = 0; for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0; this.vehicles.delete(id) }
+        else if (age > .25) for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0
+      }
     }
-    for (const [id, c] of this.crossings) if (this.time - c.seen > 8) this.crossings.delete(id)
-    if (hadVisible || this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.hasWake()) this.version++
+    if (this.crossings.size > 0) {
+      for (const [id, c] of this.crossings) if (this.time - c.seen > 8) this.crossings.delete(id)
+    }
+    if (hadVisible || this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || hasWakeAfter) this.version++
   }
 
   private slotFor(id: string, x: number, z: number): VehicleState {
@@ -588,9 +607,10 @@ export class SpraySim {
         const due = 125 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
         s.shedCarry = due - n
         for (let i = 0; i < n; i++) {
-          const a = this.random() * Math.PI * 2, r = (.35 + .65 * Math.sqrt(this.random())) * reach
+          const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+          const r = (.35 + .65 * Math.sqrt(this.random())) * reach
           const isWisp = i % 5 === 0
-          this.drop(x + Math.cos(a) * r, hullY + (this.random() - .5) * .25, z + Math.sin(a) * r, vx * .75 + Math.cos(a) * .4, Math.min(vy * .25, 1.0) - (.4 + this.random() * 1.1), vz * .75 + Math.sin(a) * .4, isWisp ? .07 + this.random() * .06 : .013 + this.random() * .013, y, isWisp ? 2 : 0, scale, false, isWisp ? 1.15 : 1.25, isWisp ? .40 + this.random() * .28 : 0)
+          this.drop(x + ca * r, hullY + (this.random() - .5) * .25, z + sa * r, vx * .75 + ca * .4, Math.min(vy * .25, 1.0) - (.4 + this.random() * 1.1), vz * .75 + sa * .4, isWisp ? .07 + this.random() * .06 : .013 + this.random() * .013, y, isWisp ? 2 : 0, scale, false, isWisp ? 1.15 : 1.25, isWisp ? .40 + this.random() * .28 : 0)
         }
       }
     }
@@ -614,7 +634,12 @@ export class SpraySim {
     const mist = kind === 1, wisp = kind === 2, seed = hashUnit(++this.drops)
     d[o + DAGE] = 0
     d[o + DLIFE] = life > 0 ? life : mist ? .75 + this.random() * .55 : wisp ? .48 + this.random() * .42 : 3
-    d[o + DSIZE] = size * scale * (mist || wisp ? 1 : .6 + 1.1 * hashUnit(++this.drops) ** 1.5)
+    if (mist || wisp) {
+      d[o + DSIZE] = size * scale
+    } else {
+      const hu = hashUnit(++this.drops)
+      d[o + DSIZE] = size * scale * (.6 + 1.1 * hu * Math.sqrt(hu))
+    }
     d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = kind
     d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
@@ -658,15 +683,17 @@ export class SpraySim {
     // Crown: up and out round the hole.
     const crown = Math.round(k.crown * share)
     for (let i = 0; i < crown; i++) {
-      const a = i / crown * Math.PI * 2 + this.random() * .3, r = 1 + this.random() * .5, out = (.6 + this.random() * .8) * k.crownOut
-      this.drop(x + Math.cos(a) * r, y + .05, z + Math.sin(a) * r, Math.cos(a) * out, (.6 + this.random() * .6) * k.crownUp, Math.sin(a) * out, .05 + this.random() * .07, y, 0, scale)
+      const a = i / crown * Math.PI * 2 + this.random() * .3, ca = Math.cos(a), sa = Math.sin(a)
+      const r = 1 + this.random() * .5, out = (.6 + this.random() * .8) * k.crownOut
+      this.drop(x + ca * r, y + .05, z + sa * r, ca * out, (.6 + this.random() * .6) * k.crownUp, sa * out, .05 + this.random() * .07, y, 0, scale)
     }
     // Column: big drops fired straight up from the middle; speed for its height, so it rises
     // and falls back with a believable second or so of hang.
     const column = Math.round(k.column * share), jet = Math.sqrt(2 * GRAVITY * k.columnHeight)
     for (let i = 0; i < column; i++) {
-      const a = this.random() * Math.PI * 2, r = this.random() * .35, lift = jet * (.55 + this.random() * .45)
-      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, Math.cos(a) * .5, lift, Math.sin(a) * .5, .1 + this.random() * .2, y, 0, scale)
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = this.random() * .35, lift = jet * (.55 + this.random() * .45)
+      this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale)
     }
     // Sheets thrown forward in a fan along the direction of travel.
     const h = Math.sqrt(vx * vx + vz * vz)
@@ -684,15 +711,17 @@ export class SpraySim {
       // Its own hash, not the shared random sequence, so every other particle moves as before.
       const h = () => hashUnit(++this.drops)
       for (let i = 0; i < fine; i++) {
-        const a = h() * Math.PI * 2, r = h() * .8, top = k.columnHeight * (.55 + h() * .45)
-        this.mistAt(x + Math.cos(a) * r, y + top, z + Math.sin(a) * r, Math.cos(a) * .6, .3 + h() * .6, Math.sin(a) * .6, .35 + h() * .3, y, scale, .7 + h() * .5)
+        const a = h() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+        const r = h() * .8, top = k.columnHeight * (.55 + h() * .45)
+        this.mistAt(x + ca * r, y + top, z + sa * r, ca * .6, .3 + h() * .6, sa * .6, .35 + h() * .3, y, scale, .7 + h() * .5)
       }
     }
     // Mist that hangs for a moment round the impact.
     const mist = Math.round(k.mist * share)
     for (let i = 0; i < mist; i++) {
-      const a = this.random() * Math.PI * 2, r = 1 + this.random() * k.ringSize * .5
-      this.drop(x + Math.cos(a) * r, y + .4 + this.random() * k.columnHeight * .3, z + Math.sin(a) * r, Math.cos(a) * 1.2 + vx * .1, .4 + this.random() * .8, Math.sin(a) * 1.2 + vz * .1, .9 + this.random() * .9, y, 1, scale)
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = 1 + this.random() * k.ringSize * .5
+      this.drop(x + ca * r, y + .4 + this.random() * k.columnHeight * .3, z + sa * r, ca * 1.2 + vx * .1, .4 + this.random() * .8, sa * 1.2 + vz * .1, .9 + this.random() * .9, y, 1, scale)
     }
     const i = this.allocRing(), o = i * R, r = this.rings
     r[o + RX] = x; r[o + RY] = y + WAKE_LIFT; r[o + RZ] = z; r[o + RAGE] = 0; r[o + RLIFE] = k.ringLife
@@ -752,21 +781,22 @@ export class SpraySim {
     const n = (count: number) => Math.round(count * share)
     // Clustered spray fans thrown up and outward from the hull's flanks and bow.
     for (let i = 0, c = n(95 * k); i < c; i++) {
-      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .35
+      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .35, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = reach * (.4 + this.random() * .6), out = 1.2 + this.random() * 2.6 * Math.min(1.5, k + .3)
       const up = 3.0 + this.random() * 4.8 * Math.min(1.5, .45 + k * .6) + rise * .4
-      this.drop(x + Math.cos(fan) * r, y + .12, z + Math.sin(fan) * r, vx * .45 + Math.cos(fan) * out, up, vz * .45 + Math.sin(fan) * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
+      this.drop(x + cf * r, y + .12, z + sf * r, vx * .45 + cf * out, up, vz * .45 + sf * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
     }
     // Shredded lacy spray fans along the breaking hull wake.
     for (let i = 0, c = n(48 * k); i < c; i++) {
-      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .4
+      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = reach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
-      this.drop(x + Math.cos(fan) * r, y + .14, z + Math.sin(fan) * r, vx * .35 + Math.cos(fan) * out, 2.6 + this.random() * 3.8 + rise * .3, vz * .35 + Math.sin(fan) * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
+      this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .3, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
     }
     // Restrained surface mist.
     for (let i = 0, c = Math.max(0, Math.round(6 * k * share)); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = reach * (.6 + this.random() * .5)
-      this.mistAt(x + Math.cos(a) * r, y + .3, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * .9, .5 + this.random() * .7, vz * .25 + Math.sin(a) * .9, .30 + this.random() * .28, y, scale, .75 + this.random() * .45)
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = reach * (.6 + this.random() * .5)
+      this.mistAt(x + ca * r, y + .3, z + sa * r, vx * .25 + ca * .9, .5 + this.random() * .7, vz * .25 + sa * .9, .30 + this.random() * .28, y, scale, .75 + this.random() * .45)
     }
     // Initial run-off drips falling from the lifted footprint.
     for (let i = 0, c = n(24 * k + 8); i < c; i++) {
@@ -794,38 +824,41 @@ export class SpraySim {
     const share = Math.min(scale, this.cap.droplets / Math.max(1, want))
     const n = (count: number) => Math.round(count * share)
     const clusterCount = Math.max(7, Math.min(13, Math.round(7 + R * .9)))
-    const clusterAngle: number[] = [], clusterPower: number[] = []
+    const clusterAngle = this.clusterAngle, clusterPower = this.clusterPower
     for (let k = 0; k < clusterCount; k++) {
-      clusterAngle.push((k + (this.random() - .5) * .65) / clusterCount * Math.PI * 2)
-      clusterPower.push(.55 + this.random() * .85)
+      clusterAngle[k] = (k + (this.random() - .5) * .65) / clusterCount * Math.PI * 2
+      clusterPower[k] = .55 + this.random() * .85
     }
     // Clustered parabolic spray ligaments arching up and out from the breach rim.
     for (let i = 0, c = n(210 * b); i < c; i++) {
       const k = i % clusterCount, power = clusterPower[k]
-      const a = clusterAngle[k] + (this.random() - .5) * .32, u = this.random()
+      const a = clusterAngle[k] + (this.random() - .5) * .32, ca = Math.cos(a), sa = Math.sin(a), u = this.random()
       const r = rimR * (.86 + this.random() * .22)
       const out = (2.0 + 3.6 * power * (.55 + .45 * u)) * Rscale * grow
       const up = (4.0 + 5.8 * u * power) * grow + rise * .26
       const dropR = (.014 + .030 * (1 - .3 * u)) * Math.min(1.2, grow)
-      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, dropR, y, 0, scale, true, 1.25)
+      this.drop(x + ca * r, y + .1, z + sa * r, vx * .3 + ca * out, up, vz * .3 + sa * out, dropR, y, 0, scale, true, 1.25)
     }
     // Inner trailing water veil rising inside the crater and raining back for ripplets.
     for (let i = 0, c = n(75 * b); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = (.25 + .6 * Math.sqrt(this.random())) * rimR
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = (.25 + .6 * Math.sqrt(this.random())) * rimR
       const out = (.5 + this.random() * 1.4) * Rscale
-      this.drop(x + Math.cos(a) * r, y + .12, z + Math.sin(a) * r, vx * .4 + Math.cos(a) * out, rise * (.45 + this.random() * .5) + 1.8, vz * .4 + Math.sin(a) * out, (.012 + this.random() * .022) * Math.min(1.15, grow), y, 0, scale, true, 1.2)
+      this.drop(x + ca * r, y + .12, z + sa * r, vx * .4 + ca * out, rise * (.45 + this.random() * .5) + 1.8, vz * .4 + sa * out, (.012 + this.random() * .022) * Math.min(1.15, grow), y, 0, scale, true, 1.2)
     }
     // Shredded lacy white-water spray plumes along the radial fans.
     for (let i = 0, c = n(110 * b); i < c; i++) {
       const k = i % clusterCount, power = clusterPower[k]
-      const a = clusterAngle[k] + (this.random() - .5) * .38, r = rimR * (.78 + this.random() * .28)
+      const a = clusterAngle[k] + (this.random() - .5) * .38, ca = Math.cos(a), sa = Math.sin(a)
+      const r = rimR * (.78 + this.random() * .28)
       const out = (1.6 + 2.8 * power) * Rscale * grow, up = (3.2 + 4.8 * power) * grow + rise * .15
-      this.drop(x + Math.cos(a) * r, y + .12 + this.random() * .4, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * out, up, vz * .25 + Math.sin(a) * out, (.11 + this.random() * .11) * Math.min(1.12, grow), y, 2, scale, true, 1.15, .62 + this.random() * .53)
+      this.drop(x + ca * r, y + .12 + this.random() * .4, z + sa * r, vx * .25 + ca * out, up, vz * .25 + sa * out, (.11 + this.random() * .11) * Math.min(1.12, grow), y, 2, scale, true, 1.15, .62 + this.random() * .53)
     }
     // Restrained airy mist hugging the waterline.
     for (let i = 0, c = n(16 * b); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = rimR * (.85 + this.random() * .35)
-      this.mistAt(x + Math.cos(a) * r, y + .25 + this.random() * .8, z + Math.sin(a) * r, vx * .2 + Math.cos(a) * (.8 + this.random() * 1.1) * grow, .4 + this.random() * .9, vz * .2 + Math.sin(a) * (.8 + this.random() * 1.1) * grow, (.34 + this.random() * .32) * Math.min(1.12, grow), y, scale, .9 + this.random() * .6)
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = rimR * (.85 + this.random() * .35)
+      this.mistAt(x + ca * r, y + .25 + this.random() * .8, z + sa * r, vx * .2 + ca * (.8 + this.random() * 1.1) * grow, .4 + this.random() * .9, vz * .2 + sa * (.8 + this.random() * 1.1) * grow, (.34 + this.random() * .32) * Math.min(1.12, grow), y, scale, .9 + this.random() * .6)
     }
     // Compact lacy white-water collar hugging the breach plus two spreading broken foam rings.
     this.ring(x, y, z, R * (.95 + .25 * b) * scale, Math.min(.9, .65 + .2 * b), 1.8 + .9 * b, 3)
@@ -961,8 +994,8 @@ export class SpraySim {
     for (let i = 0; i < this.armHead.length; i += 5) { this.armHead[i] += dx; this.armHead[i + 2] += dz }
     for (let i = 0; i < this.ringCount; i++) { this.rings[i * R + RX] += dx; this.rings[i * R + RZ] += dz }
     for (let i = 0; i < this.rippletCount; i++) { this.ripplets[i * R + RX] += dx; this.ripplets[i * R + RZ] += dz }
-    for (const s of this.vehicles.values()) { s.x += dx; s.z += dz }
-    for (const c of this.crossings.values()) { c.x += dx; c.z += dz }
+    if (this.vehicles.size > 0) for (const s of this.vehicles.values()) { s.x += dx; s.z += dz }
+    if (this.crossings.size > 0) for (const c of this.crossings.values()) { c.x += dx; c.z += dz }
     this.version++
   }
 
@@ -1010,7 +1043,9 @@ export class SpraySim {
     const p = this.points, P = this.cap.points
     let n = 0
     for (let arm = 0; arm < this.armCount.length; arm++) {
-      const count = this.armCount[arm], start = this.armStart[arm], head = this.armHeadActive[arm] === 1
+      const count = this.armCount[arm]
+      if (count === 0) continue
+      const start = this.armStart[arm], head = this.armHeadActive[arm] === 1
       const total = count + (head ? 1 : 0)
       if (total < 2) continue
       this.pieceEnds(arm, head)
