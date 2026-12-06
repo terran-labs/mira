@@ -1,6 +1,6 @@
 import { respectReducedTransparency } from '../../ui/glassMaterial'
 import { paintedInset, GlassMotionClock } from '../../liquid-glass/paintedSurface'
-import { GlassPress, pressAllowances } from './GlassPress'
+import { GlassPress, pressAllowances, type RestBox } from './GlassPress'
 import { insideScroller } from '../../liquid-glass/scrolling'
 import { textFaceLimit } from '../../liquid-glass/regular'
 import { longFrames } from '../../core/longFrames'
@@ -274,7 +274,7 @@ export class GlassButton {
       const useDefaults = isCard || (!respectReducedTransparency && this.reduced.matches)
       const filter = useDefaults ? ['', '3', '1.2'] : /^blur\(([\d.]+)px\)\s+saturate\(([\d.]+)\)\s+brightness\(([\d.]+)\)$/.exec(style.getPropertyValue('--glass-frost').trim())
       if (!rgba || !filter) continue
-      const pressed = [...this.pressed.values()].includes(b) || b.matches(':active, .held')
+      const pressed = this.isPressed(b) || b.matches(':active, .held')
       const i = this.drawn.size
       // Sidebar cards keep the command face at every height. Notices retain their panel face.
       const panelWeight = isCard && b.matches('.performance-recommendation') ? Math.max(0, Math.min(1, (rect.height - 52) / 64)) : 0
@@ -340,14 +340,21 @@ export class GlassButton {
     return press
   }
 
+  private isPressed(b: Element): boolean {
+    for (const v of this.pressed.values()) if (v === b) return true
+    return false
+  }
+
   /** Pressed is the touch controls' finger-down class, or a pointer that went down on it (Panels). */
   private syncPress(press: GlassPress) {
     const b = press.button
-    press.sync(b.classList.contains('held') || [...this.pressed.values()].includes(b))
+    press.sync(b.classList.contains('held') || this.isPressed(b))
   }
 
   private readonly wants: number[] = []
   private readonly allowed: number[] = []
+  private readonly pressList: GlassPress[] = []
+  private readonly pressCentres: RestBox[] = []
   /** Step every press, then let neighbours share the space between them (pressAllowances). */
   private pressesSettled = false
   private advancePresses(rebound = false) {
@@ -359,10 +366,17 @@ export class GlassButton {
     if (!moving && this.pressesSettled) return
     this.pressesSettled = !moving
     const now = performance.now()
-    const list = [...this.presses.values()]
+    const list = this.pressList
+    const centres = this.pressCentres
+    list.length = 0
+    centres.length = 0
+    for (const press of this.presses.values()) {
+      list.push(press)
+      centres.push(press.centre)
+    }
     this.wants.length = list.length
     for (let i = 0; i < list.length; i++) this.wants[i] = list[i].advance(now)
-    pressAllowances(list.map(p => p.centre), this.wants, PRESS_AIR, this.allowed)
+    pressAllowances(centres, this.wants, PRESS_AIR, this.allowed)
     for (let i = 0; i < list.length; i++) list[i].apply(this.allowed[i])
   }
 

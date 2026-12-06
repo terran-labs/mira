@@ -160,20 +160,43 @@ export function contrastRatio(a: readonly number[], b: readonly number[]): numbe
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
+const LEGIBLE_TINT_CACHE = new Map<string, string>()
+const CHAT_NAME_SURFACE_LUM = luminance(CHAT_NAME_SURFACE)
+
 /**
  * Make a player's tint readable as a name or mark: keep its hue and lift it towards white just
  * far enough to reach AA contrast on CHAT_NAME_SURFACE. Light tints pass unchanged.
  */
 export function legibleTint(color: string): string {
+  const cached = LEGIBLE_TINT_CACHE.get(color)
+  if (cached !== undefined) return cached
   const m = /^#([0-9a-f]{6})$/i.exec(color.trim())
   if (!m) return color
   const n = parseInt(m[1], 16)
-  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-  const mix = (t: number) => rgb.map((v) => Math.round(v + (255 - v) * t))
-  if (contrastRatio(rgb, CHAT_NAME_SURFACE) >= CHAT_NAME_CONTRAST) return color
-  // The least lift that passes, by bisection (white always passes, at about 8:1).
-  let lo = 0, hi = 1
-  for (let i = 0; i < 12; i++) { const t = (lo + hi) / 2; if (contrastRatio(mix(t), CHAT_NAME_SURFACE) >= CHAT_NAME_CONTRAST) hi = t; else lo = t }
-  const [r, g, b] = mix(hi)
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`
+  const r0 = (n >> 16) & 255, g0 = (n >> 8) & 255, b0 = n & 255
+  const contrastAt = (r: number, g: number, b: number) => {
+    const x = 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    return (Math.max(x, CHAT_NAME_SURFACE_LUM) + 0.05) / (Math.min(x, CHAT_NAME_SURFACE_LUM) + 0.05)
+  }
+  let result: string
+  if (contrastAt(r0, g0, b0) >= CHAT_NAME_CONTRAST) {
+    result = color
+  } else {
+    // The least lift that passes, by bisection (white always passes, at about 8:1).
+    let lo = 0, hi = 1
+    for (let i = 0; i < 12; i++) {
+      const t = (lo + hi) / 2
+      const r = Math.round(r0 + (255 - r0) * t)
+      const g = Math.round(g0 + (255 - g0) * t)
+      const b = Math.round(b0 + (255 - b0) * t)
+      if (contrastAt(r, g, b) >= CHAT_NAME_CONTRAST) hi = t; else lo = t
+    }
+    const r = Math.round(r0 + (255 - r0) * hi)
+    const g = Math.round(g0 + (255 - g0) * hi)
+    const b = Math.round(b0 + (255 - b0) * hi)
+    result = `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`
+  }
+  if (LEGIBLE_TINT_CACHE.size >= 256) LEGIBLE_TINT_CACHE.clear()
+  LEGIBLE_TINT_CACHE.set(color, result)
+  return result
 }
