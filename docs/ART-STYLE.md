@@ -65,6 +65,10 @@ In the dark, disturbed water behind the hull scatters cyan and violet pinpoints.
 carry hollow, fluted mineral chimneys and fine silver bubbles. After a breach, cool beads and
 a thin draining sheet catch the light at the lens edges while the centre clears.
 
+A vehicle skimming across water leaves successive V-shaped waves spreading behind the hull.
+The owner chose the full wake and approved the existing splash when a vehicle breaks the
+surface (6 December 2026, #372).
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.

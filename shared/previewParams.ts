@@ -284,7 +284,7 @@ export const waterKelpMorph = defineParam<number>({
 
 export const waterWakeLook = defineParam<number>({
   id: 'water.wakeLook', label: 'Driving wake (0 original, 1 restrained)',
-  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Water', scope: 'client', default: 0, min: 0, max: 1, step: 1,
 })
 
 export const zorbGroundExposure = defineParam<number>({
