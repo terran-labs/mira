@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -95,12 +95,8 @@ export class ClipmapField {
     // corners per vertex (-25% atlas texture fetches on all outer rings and non-bicubic vertices).
     const low = f.x.add(f.y).lessThanEqual(1).toVar()
     const b = read(1, 0).toVar(), c = read(0, 1).toVar()
-    const corner = vec4(0).toVar()
-    If(low, () => {
-      corner.assign(read(0, 0))
-    }).Else(() => {
-      corner.assign(read(1, 1))
-    })
+    const cornerOffset = low.select(vec2(0.5, 0.5), vec2(1.5, 1.5))
+    const corner = texture(this.atlas, ij.add(cornerOffset).mul(this.invPeriod)).level(float(0)).toVar()
     const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
       low.select(pCorner.add(pB.sub(pCorner).mul(f.x)).add(pC.sub(pCorner).mul(f.y)),
         pCorner.add(pC.sub(pCorner).mul(oneMinusFx)).add(pB.sub(pCorner).mul(oneMinusFy)))
@@ -124,14 +120,10 @@ export class ClipmapField {
         const smoothMask = interpolateTri(unpackSmooth(corner), unpackSmooth(b), unpackSmooth(c))
         If(smoothMask.greaterThan(0.999), () => {
           // Load only the one opposite corner missing from the active triangle (12 bicubic fetches total).
-          const aR = float(0).toVar(), dR = float(0).toVar()
-          If(low, () => {
-            aR.assign(corner.r)
-            dR.assign(read(1, 1).r)
-          }).Else(() => {
-            aR.assign(read(0, 0).r)
-            dR.assign(corner.r)
-          })
+          const oppOffset = low.select(vec2(1.5, 1.5), vec2(0.5, 0.5))
+          const oppR = texture(this.atlas, ij.add(oppOffset).mul(this.invPeriod)).level(float(0)).r.toVar()
+          const aR = low.select(corner.r, oppR).toVar()
+          const dR = low.select(oppR, corner.r).toVar()
           const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
           const r0 = cubic(read(-1, 0).r, aR, b.r, read(2, 0).r, f.x)
           const r1 = cubic(read(-1, 1).r, c.r, dR, read(2, 1).r, f.x)
