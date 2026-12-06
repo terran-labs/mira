@@ -204,9 +204,11 @@ export class Ripples {
         const world=uv().mul(this.extent).add(this.origin).toVar()
         const sum=vec2(0).toVar()
         // Bounded loop over active eventCount breaks immediately instead of checking all 32 slots per texel.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         Loop(32,({i}:any)=>{
           If(float(i).greaterThanEqual(this.eventCount),()=>{Break()})
-          const e=this.eventNodes.element(i).toVar()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const e: any=this.eventNodes.element(i).toVar()
           If(e.w.notEqual(0),()=>{
             const deltaE = world.sub(e.xy).toVar()
             const r = e.z.abs().toVar()
@@ -214,7 +216,8 @@ export class Ripples {
             // Guard sqrt/div/select behind d2 < r^2 (skips ~98% of 256x256 texels per active disturbance).
             If(d2.lessThan(r.mul(r)),()=>{
               const fall=float(1).sub(d2.sqrt().div(r)).toVar()
-              const kick=fall.mul(fall).mul(e.w).toVar()
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              const kick: any=fall.mul(fall).mul(e.w).toVar()
               sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
             })
           })
