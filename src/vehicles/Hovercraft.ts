@@ -406,6 +406,7 @@ export class Hovercraft extends Vehicle {
   get canEnterSub(): boolean {
     if (!hoverSubMode.value || this.zorbed) return false
     const pos = this.body.translation()
+    if (this.terrain.liquidKindAt?.(pos.x, pos.z) === 'lava') return false
     return Number.isFinite(waterSurface(this.terrain, pos.x, pos.z))
       || (!this.wheelsGrounded && headsIntoWater(this.terrain, pos, this.body.linvel(), this.game.world.gravity.y))
   }
@@ -444,9 +445,15 @@ export class Hovercraft extends Vehicle {
       } else if (pressedSpecial && (wasSub || this.canEnterSub)) {
         this.wingsOpen = !wasSub
         pressedSpecial = false
-      } else if (wasSub && !Number.isFinite(surface) &&
-        !headsIntoWater(this.terrain, pos, v, this.game.world.gravity.y)) {
-        this.wingsOpen = false
+      } else if (wasSub && !Number.isFinite(surface)) {
+        const lava = this.terrain.liquidKindAt?.(pos.x, pos.z) === 'lava'
+        const groundGap = this.verticalGap(pos.x, pos.y, pos.z)
+        const lavaSurface = lava ? this.terrain.liquidHeightAt?.(pos.x, pos.z) ?? -Infinity : -Infinity
+        // Keep the morph through a shore crossing until the dry cushion can carry it.
+        // At body contact the hover controller also resumes on an inverted landing.
+        const reachesDryCushion = !lava && (groundGap <= SURFACE_TOLERANCE ||
+          padForce(groundGap, 0, scale) >= mass * g * .35 / 4)
+        if (reachesDryCushion || pos.y <= lavaSurface + .25) this.wingsOpen = false
       }
       if (this.wingsOpen) {
         const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)

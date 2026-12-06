@@ -83,6 +83,7 @@ it('returns to hover on a dry shore without moving the hull', () => {
     h.v.input.special = true
     h.step(h.v)
     expect(h.v.wingsOpen).toBe(true)
+    h.terrain.heightAt = x => x < 0 ? 10.4 : 0
     const before = h.v.body.translation()
     h.v.body.setLinvel({ x: -12, y: 0, z: 0 }, true)
     for (let i = 0; i < 10 && h.v.wingsOpen; i++) h.step(h.v)
@@ -118,4 +119,50 @@ it('keeps the dry hop in beta and leaves the mode of a remote proxy to its owner
     dry.dispose()
     remote.dispose()
   }
+})
+
+it('holds sub mode across a dry shoreline until the craft reaches the cushion', () => {
+  params.set(hoverSubMode.def.id, 1)
+  const h = scene(new Vector3(.3, 16, 0))
+  try {
+    h.step(h.v)
+    h.v.input.special = true
+    h.step(h.v)
+    h.v.body.setLinvel({ x: -12, y: 0, z: 0 }, true)
+    for (let i = 0; i < 10 && h.v.body.translation().x >= 0; i++) h.step(h.v)
+    expect(h.v.body.translation().x).toBeLessThan(0)
+    expect(h.v.wingsOpen).toBe(true)
+
+    h.v.body.setLinvel({ x: 0, y: -4, z: 0 }, true)
+    for (let i = 0; i < 240 && h.v.wingsOpen; i++) h.step(h.v)
+    expect(h.v.wingsOpen).toBe(false)
+  } finally { h.dispose() }
+})
+
+it('rejects entry directly over lava even on an arc that reaches water', () => {
+  params.set(hoverSubMode.def.id, 1)
+  const h = scene(new Vector3(-12, 17, 0))
+  try {
+    h.step(h.v)
+    h.v.body.setLinvel({ x: 40, y: -5, z: 0 }, true)
+    expect(h.v.canEnterSub).toBe(false)
+  } finally { h.dispose() }
+})
+
+it('uses the legacy liquid path when a deployed craft touches lava', () => {
+  params.set(hoverSubMode.def.id, 1)
+  const h = scene(new Vector3(5, 16, 0))
+  try {
+    h.step(h.v)
+    h.v.input.special = true
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(true)
+    h.v.body.setTranslation({ x: -12, y: 13, z: 0 }, true)
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(true)
+    h.v.body.setTranslation({ x: -12, y: 11, z: 0 }, true)
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(false)
+    expect(h.v.lavaDepth).toBeGreaterThan(0)
+  } finally { h.dispose() }
 })
