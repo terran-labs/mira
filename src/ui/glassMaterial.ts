@@ -125,37 +125,58 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
   let previousStyle = glassStyleChoice(glassStyle.value).value
   paintedTint = surfaceCoverage.value
   let frame = 0
+  let lastFlatFill = ''
+  let lastFrostFill = ''
   function paintFlatFill() {
     // Low tiers render a selected Liquid style with Flat's CSS face. Keep the
     // contrast floor in the paint path so the slider and saved tint stay put.
     const tint = glassStyle.value === GLASS_LIQUID && !liquidEligible()
       ? Math.max(paintedTint, liquidFallbackTintFloor())
       : liquidSelected() && !presentedBy ? defaultTint(GLASS_FLAT) : paintedTint
-    document.documentElement.style.setProperty('--interface-tint', fill(flatFill, tint))
+    const next = fill(flatFill, tint)
+    if (next !== lastFlatFill) {
+      lastFlatFill = next
+      document.documentElement.style.setProperty('--interface-tint', next)
+    }
   }
   function paintTint() {
     const root = document.documentElement
     paintFlatFill()
-    root.style.setProperty('--interface-frost-tint', fill(frostFill, paintedTint))
+    const nextFrost = fill(frostFill, paintedTint)
+    if (nextFrost !== lastFrostFill) {
+      lastFrostFill = nextFrost
+      root.style.setProperty('--interface-frost-tint', nextFrost)
+    }
     for (const notify of tintListeners) notify()
   }
   function easeTint() {
     if (frame) cancelAnimationFrame(frame)
     if (typeof requestAnimationFrame === 'undefined') { paintedTint = surfaceCoverage.value; paintTint(); return }
     const from = paintedTint, start = performance.now()
+    const rows: { input: HTMLInputElement; output: HTMLOutputElement | null }[] = []
+    for (const input of document.querySelectorAll<HTMLInputElement>('.tint-row input[type=range]')) {
+      rows.push({ input, output: input.parentElement?.querySelector('output') ?? null })
+    }
+    let lastShown = -1
     function tick(now: number) {
       const t = Math.min(1, (now - start) / 240)
       paintedTint = from + (surfaceCoverage.value - from) * t * t * (3 - 2 * t)
       paintTint()
       // Range inputs track a direct drag themselves. On a style change or
       // Default action the thumb and readout follow the material together.
-      for (const input of document.querySelectorAll<HTMLInputElement>('.tint-row input[type=range]')) {
-        if (document.activeElement === input) continue
-        const shown = Math.round(paintedTint)
-        input.value = String(shown)
-        input.setAttribute('aria-valuetext', shown + '%')
-        const output = input.parentElement?.querySelector('output')
-        if (output) output.value = shown + '%'
+      const shown = Math.round(paintedTint)
+      if (shown !== lastShown && rows.length) {
+        lastShown = shown
+        const shownStr = String(shown)
+        const shownPct = shownStr + '%'
+        const active = document.activeElement
+        for (let i = 0; i < rows.length; i++) {
+          const { input, output } = rows[i]
+          if (active === input) continue
+          input.value = shownStr
+          input.setAttribute('aria-valuetext', shownPct)
+          if (output) output.value = shownPct
+        }
       }
       frame = t < 1 ? requestAnimationFrame(tick) : 0
     }
