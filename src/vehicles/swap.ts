@@ -10,6 +10,7 @@ import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { Hovercraft } from './Hovercraft'
+import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
 import { seabedFloor } from './effects/Materialize'
 
@@ -229,7 +230,7 @@ export function createVehicleSwapper(
   game.add({
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current
-      if (player instanceof Hovercraft) player.drawCoveredSub(() => draw(player.object), true)
+      if (hoverSubMode.value && player instanceof Hovercraft) player.drawCoveredSub(() => draw(player.object), true)
     },
     drawCoveredMinimal(draw) {
       // An idle buggy can have no sparks during entry. The first live emission

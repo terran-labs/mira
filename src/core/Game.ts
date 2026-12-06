@@ -1362,7 +1362,7 @@ export class Game {
     })
     drawSubmarine()
     if (drewSubmarine && batch && discover) {
-      if (!await batch.ready()) recordEntryWarmIssue('Submarine pipeline compilation failed')
+      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       discover = false
       try { drawSubmarine() }
