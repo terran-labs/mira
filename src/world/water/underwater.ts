@@ -41,16 +41,20 @@ import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
 import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
+const SQRT3 = Math.sqrt(3)
+const INV_SQRT3 = 1 / SQRT3
+const HALF_SQRT3 = SQRT3 * 0.5
 // A triangular lattice has hexagonal Voronoi cells. Two offset rectangular grids
 // supply the nearest site without a neighbourhood search in every fog fragment.
 function sunWeb(p: T.Node<'vec2'>, shift: T.Node<'vec2'>) {
-  const period = vec2(1, Math.sqrt(3))
-  const a = p.div(period).fract().sub(.5).mul(period)
-  const b = p.div(period).add(.5).fract().sub(.5).mul(period)
+  const period = vec2(1, SQRT3)
+  const scaled = p.mul(vec2(1, INV_SQRT3))
+  const a = scaled.fract().sub(.5).mul(period)
+  const b = scaled.add(.5).fract().sub(.5).mul(period)
   const cell = select(a.dot(a).lessThan(b.dot(b)), a, b)
   const edge = (v: typeof p) => {
     const q = v.abs()
-    const support = q.x.max(q.dot(vec2(.5, Math.sqrt(3) / 2)))
+    const support = q.x.max(q.x.mul(.5).add(q.y.mul(HALF_SQRT3)))
     return smoothstep(.445, .494, support)
   }
   return vec3(edge(cell.add(shift)), edge(cell), edge(cell.sub(shift)))

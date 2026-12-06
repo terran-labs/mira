@@ -10,7 +10,7 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
 import { planktonWake } from '../../../shared/previewParams'
 import { samplePlanktonSources, type PlanktonSource } from '../../vehicles/effects'
@@ -68,13 +68,19 @@ export class Motes {
       const out = at.toVar()
       If(this.plankton.greaterThan(0), () => {
         for (const source of sources) {
-          const flow = source.velocity.xyz
-          const delta = at.sub(source.hull)
-          const along = delta.dot(flow).clamp(-5, 0)
-          const radial = delta.sub(flow.mul(along))
-          const radius = radial.length()
-          const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
-          out.addAssign(radial.add(flow.cross(radial).mul(.32)).div(radius.max(.4)).mul(force))
+          If(source.velocity.w.greaterThan(0.001), () => {
+            const flow = source.velocity.xyz
+            const delta = at.sub(source.hull)
+            const along = delta.dot(flow).clamp(-5, 0)
+            const radial = delta.sub(flow.mul(along))
+            const radiusSq = radial.dot(radial)
+            // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
+            If(radiusSq.lessThan(6.76), () => {
+              const radius = radiusSq.sqrt()
+              const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
+              out.addAssign(radial.add(flow.cross(radial).mul(.32)).div(radius.max(.4)).mul(force))
+            })
+          })
         }
       })
       return out
@@ -99,24 +105,38 @@ export class Motes {
       })
       return out
     })()
-    // Pack per-instance colour and opacity factors into vertex varyings so fragments only evaluate the radial disc.
-    material.colorNode = Fn(() => {
+    // Pack per-instance colour and opacity into one vec4 varying so fragments only evaluate the radial disc.
+    const moteCol = Fn(() => {
       const col = mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava).toVar()
       If(this.plankton.greaterThan(0), () => {
         const flare = float(0).toVar()
         for (const source of sources) for (const lamp of source.lamps) {
-          const ray = displaced.sub(lamp.xyz)
-          const distance = ray.length()
-          const angle = ray.dot(source.axis.xyz).div(distance.max(.001))
-          const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-          flare.assign(flare.max(cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance)))))
+          If(lamp.w.greaterThan(0.001), () => {
+            const ray = displaced.sub(lamp.xyz)
+            const distSq = ray.dot(ray)
+            // Falloff reaches 0 at 32 m (1024 m^2).
+            If(distSq.lessThan(1024), () => {
+              const distance = distSq.sqrt()
+              const angle = ray.dot(source.axis.xyz).div(distance.max(.001))
+              If(angle.greaterThan(source.axis.w), () => {
+                const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
+                const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance)))
+                If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
+              })
+            })
+          })
         }
-        col.assign(mix(vec3(.25,.71,.69), vec3(6,4.5,2.7), flare.sqrt()))
+        If(flare.greaterThan(0.0001), () => {
+          col.assign(mix(vec3(.25,.71,.69), vec3(6,4.5,2.7), flare.sqrt()))
+        }).Else(() => {
+          col.assign(vec3(.25,.71,.69))
+        })
       })
       return col
-    })().toVarying('vMoteCol')
-    const moteAlpha = moteAlphaVert.toVarying('vMoteAlpha')
-    material.opacityNode = disc.mul(moteAlpha)
+    })()
+    const vMote = vec4(moteCol, moteAlphaVert).toVarying('vMote')
+    material.colorNode = vMote.xyz
+    material.opacityNode = disc.mul(vMote.w)
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false

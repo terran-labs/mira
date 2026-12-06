@@ -462,68 +462,72 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * One branch per look on a uniform, so changing the look builds nothing.
    */
   const farMacro = (): Node<'vec3'> => {
-    const out = farColour.toVar()
-    const size = float(150).mul(macroScale).mul(max(float(0.5), fissureGap).div(1.6))
-    const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).div(size)
-    const t = clock.mul(0.012)
-    const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5))))
-    const m = w.add(bend.mul(0.34))
-    const n1 = noise(m).toVar()
-    // The second read is turned against the first, so the lattice of neither shows as a grid.
-    const n2 = noise(vec2(m.x.mul(0.8).sub(m.y.mul(0.6)), m.x.mul(0.6).add(m.y.mul(0.8))).mul(2.3).add(vec2(17.3, 5.1))).toVar()
+    const invSize = float(1.6 / 150).div(macroScale.mul(max(float(0.5), fissureGap)))
     const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
-    const foot = distance.mul(distance).div(height).mul(0.0015).div(size).toVar()
-    const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5)
-    const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim)
-    // Cooled crust as the near pattern draws it: nearly black, with the melt under it a dull red.
-    const cover = crust.mul(0.8).add(0.35).clamp(0, 1)
-    const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
-    const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU)
-    If(macroStyle.lessThan(1.5), () => {
-      // 1. Plates and rifts. The level line of the first read is the spreading rift, wide and
-      // incandescent, swelling and pinching along its length; the second read's line is a finer
-      // fracture that only cuts the plates on one side of it, so cracks end instead of closing
-      // into rings. The plates are cooled crust, each side its own tone, warmer toward a rift.
-      const gap1 = n1.sub(0.5).abs(), gap2 = n2.sub(0.5).abs()
-      const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5))
-      const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6))
-      const major = float(1).sub(smoothstep(half1.mul(0.25), half1, gap1))
-      const minor = float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(smoothstep(0.5, 0.62, n1)).mul(smoothstep(-0.35, 0.25, bend.y)).mul(0.75)
-      const rift = max(major, minor)
-      const halo = float(1).sub(smoothstep(0, 0.16, gap1))
-      const tone = smoothstep(0.47, 0.53, n1).mul(0.6).add(smoothstep(0.47, 0.53, n2).mul(0.4))
-      const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
-        .add(underglow.mul(halo.mul(halo).mul(0.5).add(tone.mul(0.12))))
-        .add(hotCol.mul(halo.mul(halo).mul(0.2).add(tone.mul(0.05))))
-      const molt = mix(hotCol, gold, rift.mul(rift))
-      out.assign(mix(farColour.mul(0.8), mix(plate, molt, rift), keep))
-    }).ElseIf(macroStyle.lessThan(2.5), () => {
-      // 2. Convection: broad bands following the field's contours, bright where melt wells up
-      // and sinking to crimson and charcoal in the eddies between.
-      const bands = sin(n1.mul(2.1).add(n2.mul(0.9)).mul(6.283)).mul(0.5).add(0.5)
-      const upwell = smoothstep(0.52, 0.86, n2)
-      const eddy = float(1).sub(smoothstep(0.22, 0.6, n1))
-      const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1)
-      const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
-      const ramp = mix(mix(mix(cool, hotCol.mul(0.42), smoothstep(0, 0.35, heat)), hotCol.mul(0.95), smoothstep(0.35, 0.68, heat)), gold, smoothstep(0.72, 1, heat).mul(0.85))
-      out.assign(mix(farColour, ramp, keep))
-    }).Else(() => {
-      // 3. Veins: a dark glassy crust dusted with ash, a branching net of thin bright rivers and
-      // pockets of ember glow. Mostly dark: the light is in the lines. Three families of level
-      // line (each read, and where the two agree) make the net; the second and third only show
-      // near the first, so they read as its tributaries.
-      const trunkGap = n1.sub(0.5).abs()
-      const half = float(0.011).add(foot.mul(0.45))
-      const near1 = float(1).sub(smoothstep(0.04, 0.3, trunkGap))
-      const trunk = float(1).sub(smoothstep(half.mul(0.2), half, trunkGap))
-      const branch = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.8), n2.sub(0.5).abs())).mul(near1)
-      const twig = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.7), n1.sub(n2).abs())).mul(near1).mul(near1)
-      const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55)))
-      const pocket = smoothstep(0.56, 0.9, n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)))
-      const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(smoothstep(0.3, 0.75, n2)).mul(cover)
-      const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
-        .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1.mul(near1)).mul(0.07))
-      out.assign(mix(farColour.mul(0.5), mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
+    const foot = distance.mul(distance).div(height).mul(0.0015).mul(invSize).toVar()
+    const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5).toVar()
+    const baseFar = macroStyle.lessThan(1.5).select(farColour.mul(0.8), macroStyle.lessThan(2.5).select(farColour, farColour.mul(0.5)))
+    const out = baseFar.toVar()
+    // Distant horizon pixels (foot >= 0.7) fade completely to baseFar: skip 4x sin(), 2x noise(), and style math.
+    If(keep.greaterThan(0.001), () => {
+      const w = positionWorld.xz.sub(direction.mul(clock.mul(speed).mul(look.flow).mul(3))).mul(invSize)
+      const t = clock.mul(0.012)
+      const bend = vec2(sin(w.y.mul(1.15).add(t).add(sin(w.x.mul(0.63)).mul(1.7))), sin(w.x.mul(0.94).sub(t).add(sin(w.y.mul(0.71)).mul(1.5))))
+      const m = w.add(bend.mul(0.34))
+      const n1 = noise(m).toVar()
+      // The second read is turned against the first, so the lattice of neither shows as a grid.
+      const n2 = noise(vec2(m.x.mul(0.8).sub(m.y.mul(0.6)), m.x.mul(0.6).add(m.y.mul(0.8))).mul(2.3).add(vec2(17.3, 5.1))).toVar()
+      const gold = vec3(1, 0.42, 0.07).mul(glow).mul(dim)
+      // Cooled crust as the near pattern draws it: nearly black, with the melt under it a dull red.
+      const cover = crust.mul(0.8).add(0.35).clamp(0, 1)
+      const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
+      const underglow = molten.mul(glow).mul(crustDim).mul(crustGlowU)
+      If(macroStyle.lessThan(1.5), () => {
+        // 1. Plates and rifts. The level line of the first read is the spreading rift, wide and
+        // incandescent, swelling and pinching along its length; the second read's line is a finer
+        // fracture that only cuts the plates on one side of it, so cracks end instead of closing
+        // into rings. The plates are cooled crust, each side its own tone, warmer toward a rift.
+        const gap1 = n1.sub(0.5).abs(), gap2 = n2.sub(0.5).abs()
+        const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5))
+        const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6))
+        const major = float(1).sub(smoothstep(half1.mul(0.25), half1, gap1))
+        const minor = float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(smoothstep(0.5, 0.62, n1)).mul(smoothstep(-0.35, 0.25, bend.y)).mul(0.75)
+        const rift = max(major, minor)
+        const halo = float(1).sub(smoothstep(0, 0.16, gap1))
+        const tone = smoothstep(0.47, 0.53, n1).mul(0.6).add(smoothstep(0.47, 0.53, n2).mul(0.4))
+        const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
+          .add(underglow.mul(halo.mul(halo).mul(0.5).add(tone.mul(0.12))))
+          .add(hotCol.mul(halo.mul(halo).mul(0.2).add(tone.mul(0.05))))
+        const molt = mix(hotCol, gold, rift.mul(rift))
+        out.assign(mix(baseFar, mix(plate, molt, rift), keep))
+      }).ElseIf(macroStyle.lessThan(2.5), () => {
+        // 2. Convection: broad bands following the field's contours, bright where melt wells up
+        // and sinking to crimson and charcoal in the eddies between.
+        const bands = sin(n1.mul(2.1).add(n2.mul(0.9)).mul(6.283)).mul(0.5).add(0.5)
+        const upwell = smoothstep(0.52, 0.86, n2)
+        const eddy = float(1).sub(smoothstep(0.22, 0.6, n1))
+        const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1)
+        const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
+        const ramp = mix(mix(mix(cool, hotCol.mul(0.42), smoothstep(0, 0.35, heat)), hotCol.mul(0.95), smoothstep(0.35, 0.68, heat)), gold, smoothstep(0.72, 1, heat).mul(0.85))
+        out.assign(mix(baseFar, ramp, keep))
+      }).Else(() => {
+        // 3. Veins: a dark glassy crust dusted with ash, a branching net of thin bright rivers and
+        // pockets of ember glow. Mostly dark: the light is in the lines. Three families of level
+        // line (each read, and where the two agree) make the net; the second and third only show
+        // near the first, so they read as its tributaries.
+        const trunkGap = n1.sub(0.5).abs()
+        const half = float(0.011).add(foot.mul(0.45))
+        const near1 = float(1).sub(smoothstep(0.04, 0.3, trunkGap))
+        const trunk = float(1).sub(smoothstep(half.mul(0.2), half, trunkGap))
+        const branch = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.8), n2.sub(0.5).abs())).mul(near1)
+        const twig = float(1).sub(smoothstep(half.mul(0.15), half.mul(0.7), n1.sub(n2).abs())).mul(near1).mul(near1)
+        const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55)))
+        const pocket = smoothstep(0.56, 0.9, n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)))
+        const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(smoothstep(0.3, 0.75, n2)).mul(cover)
+        const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
+          .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1.mul(near1)).mul(0.07))
+        out.assign(mix(baseFar, mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
+      })
     })
     return out
   }
@@ -539,8 +543,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // Only where the far colour shows at all, so the near band pays nothing for it.
       If(macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001)), () => {
         far.assign(farMacro())
-        const weight = vec3(0.5, 0.4, 0.1)
-        shade.assign(mix(float(1), far.dot(weight).div(max(farColour.dot(weight), float(1e-4))).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
+        If(ff.lessThan(0.999), () => {
+          const weight = vec3(0.5, 0.4, 0.1)
+          shade.assign(mix(float(1), far.dot(weight).div(max(farColour.dot(weight), float(1e-4))).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
+        })
       })
       const out = far.toVar()
       If(ff.lessThan(0.999), () => {
