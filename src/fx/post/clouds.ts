@@ -102,6 +102,8 @@ export function cloudVolume(
   // Existing elevation is dimensionless: 0..1 maps to half..one-and-a-half base height.
   const base = live(() => postCloudBase.value * (0.5 + source.clouds.elevation))
   const thickness = live(() => postCloudDepth.value)
+  const invThickness = live(() => 1 / Math.max(1e-6, postCloudDepth.value))
+  const threshold = live(() => 0.85 - source.clouds.coverage * 0.65)
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
   const INV_CLOUD_CELL = 1 / 0.024
@@ -110,8 +112,8 @@ export function cloudVolume(
   const frequency = live(() => Math.max(1, Math.round(source.clouds.worldSize * source.clouds.scale * INV_CLOUD_CELL)) / Math.max(1, source.clouds.worldSize))
   const speed = live(() => source.clouds.speed)
   const invR = live(curveFactor)
-  const offset = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
-    self.value.set(source.clouds.offset.x, source.clouds.offset.y)
+  const drift = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
+    self.value.set(source.clouds.offset.x * 1000, source.clouds.offset.y * 1000)
   })
   const towardLight = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     self.value.copy(source.lightDirection ?? source.sunDirection)
@@ -123,7 +125,7 @@ export function cloudVolume(
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
   const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
-  const radius: N = float(1).div(invR.max(1e-6))
+  const radius = live(() => 1 / Math.max(curveFactor(), 1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
   // Pre-wrapped lattice corner hash: factor per-axis fract() and XY sums across all 8 corners.
@@ -164,10 +166,7 @@ export function cloudVolume(
     return mix(low, high, t.z)
   })
 
-  const drift = offset.mul(1000)
   const evolve = time.mul(speed).mul(300)
-  const threshold = float(0.85).sub(cover.mul(0.65))
-  const invThickness = float(1).div(thickness)
 
   const sampleDensity = Fn(([point, coarse]: N[]) => {
     const radial = point.sub(centre).toVar()
@@ -204,10 +203,11 @@ export function cloudVolume(
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
         If(oct1.add(0.5).greaterThan(threshold), () => {
-          const oct12 = oct1.add(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), cells.mul(2), invCells.mul(0.5)).mul(0.3)).toVar()
+          const ev = evolve.toVar()
+          const oct12 = oct1.add(noise(p.mul(2).add(vec3(11.1, ev, 4.7)), cells.mul(2), invCells.mul(0.5)).mul(0.3)).toVar()
           // Exact early-out: octave 3 contributes at most 0.2.
           If(oct12.add(0.2).greaterThan(threshold), () => {
-            const field = oct12.add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4), invCells.mul(0.25)).mul(0.2)).toVar()
+            const field = oct12.add(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), cells.mul(4), invCells.mul(0.25)).mul(0.2)).toVar()
             If(field.greaterThan(threshold), () => {
               const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
               // Sparse coverage must survive integration along a long, grazing ray: a low

@@ -134,17 +134,38 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
       const size = vec2(volume.size()).toVar()
       const invSize = vec2(1).div(size).toVar()
       const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
-      const within = (at: N): N => getViewPosition(at, depth.sample(at).level(float(0)).r, projInv).length().min(reach)
-      const here = within(p).toVar()
-      const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
-      const sum = vec4(0).toVar(), weights = float(0).toVar()
-      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
-        const tap = cell.add(vec2(x + 0.5, y + 0.5)).mul(invSize).toVar()
-        const alike = float(1).div(within(tap).sub(here).abs().mul(scale).add(0.02))
-        const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike).toVar()
-        sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
-      }
-      out.assign(sum.div(weights.max(1e-6)).mul(visibility))
+      const d0 = depth.sample(p).level(float(0)).r.toVar()
+      const tap00 = cell.add(vec2(0.5, 0.5)).mul(invSize).toVar()
+      const tap10 = cell.add(vec2(1.5, 0.5)).mul(invSize).toVar()
+      const tap01 = cell.add(vec2(0.5, 1.5)).mul(invSize).toVar()
+      const tap11 = cell.add(vec2(1.5, 1.5)).mul(invSize).toVar()
+      const d00 = depth.sample(tap00).level(float(0)).r.toVar()
+      const d10 = depth.sample(tap10).level(float(0)).r.toVar()
+      const d01 = depth.sample(tap01).level(float(0)).r.toVar()
+      const d11 = depth.sample(tap11).level(float(0)).r.toVar()
+      // Open-sky interior has identical far depth across all 5 samples (every distance clamps
+      // to reach), so bilateral weights are uniform and hardware bilinear matches cleanly.
+      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+      If(allSky, () => {
+        out.assign(quick.mul(visibility))
+      }).Else(() => {
+        const within = (at: N, d: N): N => getViewPosition(at, d, projInv).length().min(reach)
+        const here = within(p, d0).toVar()
+        const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
+        const sum = vec4(0).toVar(), weights = float(0).toVar()
+        const taps: [N, N, number, number][] = [
+          [tap00, d00, 0, 0],
+          [tap10, d10, 1, 0],
+          [tap01, d01, 0, 1],
+          [tap11, d11, 1, 1],
+        ]
+        for (const [tap, td, x, y] of taps) {
+          const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
+          const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike).toVar()
+          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+        }
+        out.assign(sum.div(weights.max(1e-6)).mul(visibility))
+      })
     })
     return out
   })().toVar()
@@ -212,6 +233,10 @@ export function volumetricFog(
   const shadeDepth = live(() => postVolumetricFogShade.value)
   const fill = live(() => postVolumetricFogAmbient.value)
   const g = live(() => Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value)))
+  const invPeak = live(() => {
+    const gv = Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value))
+    return 1 / Math.min(FOG_PHASE_CAP, (1 + gv) / ((1 - gv) * (1 - gv) * 4 * Math.PI))
+  })
   const sea = live(() => seaLevel())
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
   const haze = { density: 0, height: 70, sea: 0 }
@@ -219,6 +244,7 @@ export function volumetricFog(
   const hazeInvHeight = live(() => 1 / Math.max(1, hazeNow(haze).height))
   const banks = source.fogBanks?.input
   const invR = live(curveFactor)
+  const radius = live(() => 1 / Math.max(curveFactor(), 1e-6))
   const towardLight = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     self.value.copy(source.lightDirection ?? source.sunDirection)
   })
@@ -243,29 +269,31 @@ export function volumetricFog(
     If(density.add(hazeDensity).greaterThan(1e-7).and(inputs.amount.greaterThan(0.001)), () => {
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
-      const viewLen = view.length().max(1e-4).toVar()
-      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen)), 0)).xyz.toVar()
+      const viewLenSq = dot(view, view).max(1e-8).toVar()
+      const invViewLen = inverseSqrt(viewLenSq).toVar()
+      const viewLen = viewLenSq.mul(invViewLen)
+      const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const origin = camera.camPos
       const end = min(viewLen, reach)
       const step = end.mul(1 / marchSteps).toVar()
       const cosine = dot(direction, towardLight).toVar()
       const g2 = g.mul(g).toVar()
       const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
-      const phase = float(1).sub(g2).div(base.mul(base.sqrt()).mul(4 * Math.PI)).min(FOG_PHASE_CAP).toVar()
-      // The phase straight at the sun, for the share of it a sight line has.
-      const peak = float(1).add(g).div(float(1).sub(g).mul(float(1).sub(g)).mul(4 * Math.PI)).min(FOG_PHASE_CAP)
+      const invSqrtBase = inverseSqrt(base).toVar()
+      const phase = float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(FOG_PHASE_CAP).toVar()
       // The moon lights the fog too; a light at or under the horizon lights none of it.
-      const lightUp = towardLight.y.mul(12).clamp(0, 1)
+      const lightUp = towardLight.y.mul(12).clamp(0, 1).toVar()
       const hasShadow = count.greaterThan(0.5).toVar()
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
       const sunTerm = sunlight.mul(phase).mul(shafts).mul(lightUp).mul(hasShadow.select(1, 0)).toVar()
       const skyTerm = skylight.mul(fill).toVar()
-      const radius = float(1).div(invR.max(1e-6)).toVar()
       const originYPlusR = origin.y.add(radius).toVar()
       // Hoist ray-horizontal invariants out of the march loop so curved-world inverse projection
       // skips radial.xz.length() (sqrt) and 2 divisions on every step.
-      const dirHorizLen = direction.xz.length().toVar()
-      const dirHorizUnit = direction.xz.div(dirHorizLen.max(1e-5)).toVar()
+      const dirHorizSq = dot(direction.xz, direction.xz).toVar()
+      const invDirHoriz = inverseSqrt(dirHorizSq.max(1e-10)).toVar()
+      const dirHorizLen = dirHorizSq.mul(invDirHoriz).toVar()
+      const dirHorizUnit = direction.xz.mul(invDirHoriz).toVar()
       const hasVolume = density.greaterThan(1e-7).toVar()
       const hasHaze = hazeDensity.greaterThan(1e-7).toVar()
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
@@ -283,7 +311,7 @@ export function volumetricFog(
           const radialY = originYPlusR.add(direction.y.mul(distance)).toVar()
           const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
           const invLen = inverseSqrt(lenSq).toVar()
-          const length = lenSq.mul(invLen)
+          const length: N = lenSq.mul(invLen)
           const arc = acos(radialY.mul(invLen).clamp(-1, 1)).mul(radius).toVar()
           world.assign(vec3(
             origin.x.add(dirHorizUnit.x.mul(arc)),
@@ -307,9 +335,10 @@ export function volumetricFog(
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
           If(lit.greaterThan(0.001), () => {
             const found = float(0).toVar()
+            const world4 = vec4(world, 1).toVar()
             for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
               If(found.lessThan(0.5).and(count.greaterThan(i + 0.5)), () => {
-                const c = matrices[i].mul(vec4(world, 1)).xyz.toVar()
+                const c = matrices[i].mul(world4).xyz.toVar()
                 const inside = c.x.greaterThan(CASCADE_EDGE).and(c.x.lessThan(1 - CASCADE_EDGE))
                   .and(c.y.greaterThan(CASCADE_EDGE)).and(c.y.lessThan(1 - CASCADE_EDGE))
                   .and(c.z.greaterThan(0)).and(c.z.lessThan(1))
@@ -354,7 +383,7 @@ export function volumetricFog(
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
-      const towardSun = phase.div(peak).max(FOG_SHADE_FLOOR)
+      const towardSun = phase.mul(invPeak).max(FOG_SHADE_FLOOR)
       const darken = float(1).sub(exp(shaded.negate())).mul(shadeDepth).mul(towardSun).mul(lightUp).clamp(0, FOG_SHADE_MOST)
       // Never hand a non-finite or negative value to the filters: one would spread through them.
       const opacity = float(1).sub(transmission.mul(darken.oneMinus())).clamp(0, 1)
