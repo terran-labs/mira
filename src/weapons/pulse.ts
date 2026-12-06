@@ -60,6 +60,7 @@ export class RingEdges {
   private next = 0
   private warming = 0
   private wasLive = false
+  private prevHigh = 0
   private readonly unwarm: () => void
   private readonly detachHalf: () => void
   private readonly hidden = new THREE.Matrix4().makeScale(0, 0, 0)
@@ -131,13 +132,20 @@ export class RingEdges {
   /** After the owners' sets, once a frame (any owner may call it). */
   commit(): void {
     const arr = this.look.array as Float32Array
-    let live = this.warming > 0
-    for (let i = 0; i < EDGE_SLOTS && !live; i++) live = arr[i * 4] > 0
+    let high = 0
+    for (let i = 0; i < EDGE_SLOTS; i++) if (arr[i * 4] > 0) high = i + 1
+    const live = high > 0 || this.warming > 0
     this.mesh.visible = live
     if (this.warming > 0) this.warming--
     if (!live && !this.wasLive) return
+    const uploadCount = Math.max(1, high, this.prevHigh)
+    this.prevHigh = high
     this.wasLive = live
+    this.mesh.instanceMatrix.clearUpdateRanges()
+    this.mesh.instanceMatrix.addUpdateRange(0, uploadCount * 16)
     this.mesh.instanceMatrix.needsUpdate = true
+    this.look.clearUpdateRanges()
+    this.look.addUpdateRange(0, uploadCount * 4)
     this.look.needsUpdate = true
   }
 
@@ -157,7 +165,7 @@ export class ImpactPulses {
   private readonly mesh: THREE.InstancedMesh
   private readonly beyond: THREE.InstancedMesh
   private readonly detachHalf: () => void
-  private readonly entries = Array.from({ length: CAPACITY }, () => ({ age: Infinity, seconds: 1, radius: 1, at: new THREE.Vector3(), rotation: new THREE.Quaternion(), color: new THREE.Color(), beam: 0 }))
+  private readonly entries = Array.from({ length: CAPACITY }, () => ({ age: Infinity, seconds: 1, radius: 1, at: new THREE.Vector3(), rotation: new THREE.Quaternion(), color: new THREE.Color(), beam: 0, zeroed: true }))
   private cursor = 0
   private warming = 0
   private readonly transform = new THREE.Object3D()
@@ -239,6 +247,7 @@ export class ImpactPulses {
     e.rotation.setFromUnitVectors(UP, tmpNorm.copy(normal).normalize())
     e.color.copy(options.color)
     e.beam = Math.max(0, Math.min(1, options.beam ?? 0))
+    e.zeroed = false
   }
 
   /** Frames left to write zeros after the last entry ended; then the pool sits idle. */
@@ -257,18 +266,20 @@ export class ImpactPulses {
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
     for (let i = 0; i < CAPACITY; i++) {
       const e = this.entries[i]
+      if (e.zeroed && e.age >= e.seconds) continue
       e.age += dt
       const t = e.age / e.seconds
+      const alive = t < 1
       this.transform.position.copy(e.at)
       this.transform.quaternion.copy(e.rotation)
       const rem = 1 - t
       const rem2 = rem * rem
       // A ring races out and slows (ease-out): most of its reach in the first third of its life,
       // while it is still bright, so it reads at a glance; growing evenly, it was small while visible.
-      this.transform.scale.setScalar(t < 1 ? e.radius * (this.kind === 'glow' ? 1 : 0.15 + 0.85 * (1 - rem2 * rem)) : 0)
+      this.transform.scale.setScalar(alive ? e.radius * (this.kind === 'glow' ? 1 : 0.15 + 0.85 * (1 - rem2 * rem)) : 0)
       this.transform.updateMatrix()
       this.mesh.setMatrixAt(i, this.transform.matrix)
-      this.mesh.setColorAt(i, this.color.copy(e.color).multiplyScalar(t < 1 ? (this.kind === 'glow' ? rem ** 1.6 : rem2) : 0))
+      this.mesh.setColorAt(i, this.color.copy(e.color).multiplyScalar(alive ? (this.kind === 'glow' ? rem ** 1.6 : rem2) : 0))
       if (this.edges) {
         // The band's width on screen: never thinner than EDGE_MIN_PX (at 40 m it was about two
         // pixels and barely read) nor thicker than EDGE_MAX_PX (a ring bursting on your own car,
@@ -287,9 +298,10 @@ export class ImpactPulses {
         // strong black band against dark ground would look cut out.
         const lit = Math.max(day, e.beam * EDGE_NIGHT_ALPHA)
         if (day < 1 && e.beam > day) { half *= 0.6 + 0.4 * day; at = 0.94 + half }
-        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, t < 1 ? rem2 * lit : 0, at, half)
+        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, alive ? rem2 * lit : 0, at, half)
       }
-      active ||= t < 1
+      if (!alive) e.zeroed = true
+      active ||= alive
     }
     this.settle = active ? 1 : Math.max(0, this.settle - 1)
     this.mesh.visible = active || this.warming > 0

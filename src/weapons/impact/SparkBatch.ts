@@ -222,25 +222,45 @@ export class SparkBatch {
           })
           return res
         })(q2, back, trail, invCore2, x, streaked)
+        const vHotGain: N = (solid ? float(1) : hotExposureNode().mul(this.glow)).toVarying(half === 'far' ? 'vSparkFarHg' : 'vSparkNearHg')
         const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
-        const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
-        const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
-        const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
-        const hot: N = mix(whiteHot, body.mul(1.6), uHot)
-        let lit: N, shown: N
-        if (solid) {
-          // By day: the same tapered shape in the spark's own saturated paint, opaque down its
-          // middle and soft at its edge. Additive light adds nothing to a noon sky and a white
-          // core is lost against it, so here the colour itself is what shows (measured on the
-          // first daylight frames, 4 December 2026: a pale core left a burst barely visible).
-          lit = mix(tint, tint.mul(mix(float(1), float(0.82), pin)), this.look)
-          shown = mix(quadShape.mul(vertFade), this.opacity.mul(halo.mul(1.5).add(pin.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker), this.look)
-        } else {
-          lit = mix(colour, hot.mul(pin).add(body.mul(halo.mul(0.16).add(bloom.mul(0.3)))), this.look)
-          shown = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
-        }
-        m.colorNode = solid ? lit : lit.mul(hotExposureNode()).mul(this.glow)
-        m.opacityNode = shown.mul(varying(halfWeight))
+        // Skip emberTint/whiteHot/mix ALU on outer quad corners when incandescent look is active and phb == 0.
+        const shaded: N = Fn(([pv, hv, bv]: [N, N, N]) => {
+          const out = vec4(0, 0, 0, 0).toVar()
+          If(this.look.greaterThan(0.999), () => {
+            If(pv.add(hv).add(bv).greaterThan(0.0001), () => {
+              if (solid) {
+                const litS = tint.mul(mix(float(1), float(0.82), pv))
+                const shownS = this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker)
+                out.assign(vec4(litS, shownS))
+              } else {
+                const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
+                const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
+                const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+                const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+                const litA = hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3))))
+                out.assign(vec4(litA.mul(vHotGain), this.opacity.mul(fade).mul(flicker)))
+              }
+            })
+          }).Else(() => {
+            const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
+            const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
+            const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+            const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+            if (solid) {
+              const litS = mix(tint, tint.mul(mix(float(1), float(0.82), pv)), this.look)
+              const shownS = mix(quadShape.mul(vertFade), this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker), this.look)
+              out.assign(vec4(litS, shownS))
+            } else {
+              const litA: N = mix(colour, hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3)))), this.look)
+              const shownA: N = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
+              out.assign(vec4(litA.mul(vHotGain), shownA))
+            }
+          })
+          return out
+        })(pin, halo, bloom)
+        m.colorNode = shaded.xyz
+        m.opacityNode = shaded.w.mul(varying(halfWeight))
       }
       m.fog = false
       return m

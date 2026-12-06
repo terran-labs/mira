@@ -978,6 +978,11 @@ export class ProceduralTerrain implements Terrain {
     return archDraftIntensityAt(this.data, p.x, p.y, p.z, v.x, v.z)
   }
 
+  /** True when the current world can contain lava anywhere (volcanic planet or lava sea). */
+  hasLava(): boolean {
+    return this.data.settings.kind === KIND_VOLCANIC || (worldSeaKind.value as number) === 0
+  }
+
   /**
    * What the liquid at (x, z) is, or null where the ground is dry. The sea and everything
    * that flows from the volcano are lava on this world.

@@ -99,8 +99,12 @@ const DISTANCE_KEY = 'mira.cameraDistance'
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const clamp = THREE.MathUtils.clamp
 
-type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt'>>
+type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'hasLava'>>
+function cameraIgnoresLiquid(terrain: CameraTerrain): boolean {
+  return Boolean(waterUnderwater.value && terrain.hasLava && !terrain.hasLava())
+}
 function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
+  if (cameraIgnoresLiquid(terrain)) return -Infinity
   if (terrain.liquidKindAt) {
     const kind = terrain.liquidKindAt(x, z)
     // Dry land has ground >= sea level so ground clearance dominates; underwater camera may enter water.
@@ -112,6 +116,7 @@ function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
 /** `y`, where the caller has one, is the lens's height: over a cavern it picks the roof or the floor. */
 function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number): number {
   const ground = y !== undefined && terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
+  if (cameraIgnoresLiquid(terrain)) return ground
   return Math.max(ground, liquidHeight(terrain, x, z))
 }
 
@@ -122,10 +127,13 @@ const RING6_SIN = [0, 0.8660254037844386, 0.8660254037844386, 0, -0.866025403784
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
 export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3()): THREE.Vector3 {
   const start = constrainStart.copy(pivot), result = out.copy(desired)
+  const skipLiquid = cameraIgnoresLiquid(terrain)
   // Lift a submerged arm instead of collapsing it onto the vehicle at the shore.
   // Existing rotation easing still controls the chase; the surface is a hard lower bound.
-  start.y = Math.max(start.y, liquidHeight(terrain, start.x, start.z) + clearance)
-  result.y = Math.max(result.y, liquidHeight(terrain, result.x, result.z) + clearance)
+  if (!skipLiquid) {
+    start.y = Math.max(start.y, liquidHeight(terrain, start.x, start.z) + clearance)
+    result.y = Math.max(result.y, liquidHeight(terrain, result.x, result.z) + clearance)
+  }
   const dx = result.x - start.x, dy = result.y - start.y, dz = result.z - start.z
   const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(160, Math.max(1, Math.ceil(distance * 4)))
@@ -137,7 +145,7 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
     const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
     const minY = y - clearance
     const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
-    if (ground > minY || liquidHeight(terrain, x, z) > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
+    if (ground > minY || (!skipLiquid && liquidHeight(terrain, x, z) > minY)) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
   }
   // Essential after collision shortening, teleports and interpolation.
   result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z, result.y) + clearance)
@@ -156,13 +164,16 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length * (4 / 3))))
   const invSteps = 1 / steps
+  const skipLiquid = cameraIgnoresLiquid(terrain)
   let lift = 0
   for (let i = Math.ceil(steps * from); i <= steps; i++) {
     const t = i * invSteps
     const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
-    const need = surfaceHeight(terrain, x, z) + clearance - y
+    const h = skipLiquid ? terrain.heightAt(x, z) : surfaceHeight(terrain, x, z)
+    const need = h + clearance - y
     if (need > lift * t) {
       lift = need / t
+      if (lift >= cap) return cap
     }
   }
   return lift < cap ? lift : cap
@@ -170,6 +181,14 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
 
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
 function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number): number {
+  if (cameraIgnoresLiquid(terrain)) {
+    let top = terrain.heightAt(x, z)
+    for (let a = 0; a < 6; a++) {
+      const h = terrain.heightAt(x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius)
+      if (h > top) top = h
+    }
+    return top
+  }
   let top = surfaceHeight(terrain, x, z)
   for (let a = 0; a < 6; a++) top = Math.max(top, surfaceHeight(terrain, x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius))
   return top
