@@ -215,7 +215,7 @@ export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as
 const fogLenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
 const invFogLen = inverseSqrt(fogLenSq).toVar() as N
 export const fogLength = fogLenSq.mul(invFogLen).toVar() as N
-export const fogDir = (fogRay as N).mul(invFogLen) as N
+export const fogDir = (fogRay as N).mul(invFogLen).toVar() as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
@@ -293,7 +293,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // The map gives each place's coastal and valley density and its valley fog top; the
         // height profiles are integrated along the ray in closed form, so a ray that only dips
         // into a bank at its end takes only what it crosses.
-        const mapAt = (f: number): N => banks.map.sample(vec2(cam.x, cam.z).add(groundDelta.mul(f)).mul(banks.invSize).add(0.5)).level(float(0)) as N
+        const gd = groundDelta.toVar() as N
+        const mapAt = (f: number): N => banks.map.sample(vec2(cam.x, cam.z).add(gd.mul(f)).mul(banks.invSize).add(0.5)).level(float(0)) as N
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
@@ -322,8 +323,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
         const atPixel = mapAt(1).toVar()
-        const hasCoast = banks.weights.x.greaterThan(0.0001)
-        const hasValley = banks.weights.y.greaterThan(0.0001)
+        const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
+        const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
         const coastSum = banks.atCamera.x.add(atPixel.r).toVar() as N
         const valleySum = float(0).toVar() as N
         If(hasValley, () => {

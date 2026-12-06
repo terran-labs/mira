@@ -369,7 +369,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const lobeW = float(0).toVar() as N
       // During daytime (low == 0), fogLobe is identically 4: two squarings replace exp2/log2 pow().
       If((fogLobe as N).lessThanEqual(4.001), () => {
-        const c2 = c.mul(c)
+        const c2 = c.mul(c).toVar() as N
         lobeW.assign(c2.mul(c2))
       }).Else(() => {
         lobeW.assign(pow(c, fogLobe as N))
