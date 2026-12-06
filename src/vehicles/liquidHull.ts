@@ -172,21 +172,29 @@ export function hullBottom(wheel?: { radius: number }): number {
 /** The standard tyre the HULL columns were drawn around. */
 const STANDARD_WHEEL = { x: 1.1, z: 1.3, radius: 0.5 }
 
+export interface HullKnown {
+  pos?: { x: number; y: number; z: number }
+  rot?: { x: number; y: number; z: number; w: number }
+  lin?: { x: number; y: number; z: number }
+  mass?: number
+  kinematic?: boolean
+}
+
 /**
  * Apply the liquid's forces to a buggy body. Returns the wetness of its drier axle (0 when
  * either pair of wheels is clear), which is zero, with no force applied, when no column is wet.
  */
-export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: HullProfile, s: HullState, input: HullInput, dt: number): number {
-  if (body.isKinematic()) return 0
+export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: HullProfile, s: HullState, input: HullInput, dt: number, known?: HullKnown): number {
+  if (known?.kinematic ?? body.isKinematic()) return 0
   if (s.liquid !== liquid) { s.wet.fill(0); s.liquid = liquid }
-  const pos = body.translation(), r = body.rotation()
+  const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
   q.set(r.x, r.y, r.z, r.w)
   fwd.set(0, 0, -1).applyQuaternion(q)
   up.set(0, 1, 0).applyQuaternion(q)
   side.set(1, 0, 0).applyQuaternion(q)
   const c = body.localCom(); com.set(c.x, 0, c.z)
-  const m = body.mass(), g = -world.gravity.y, share = m * 0.25
-  const lin = body.linvel()
+  const m = known?.mass ?? body.mass(), g = -world.gravity.y, share = m * 0.25
+  const lin = known?.lin ?? body.linvel()
   let angVel: { x: number; y: number; z: number } | null = null
   let wCom: { x: number; y: number; z: number } | null = null
   let ryPos = 0
@@ -223,6 +231,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
     s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt * (1 / 0.3)))
+    if (atSurface === 0 && s.lift < 1e-4) s.lift = 0
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
   }
@@ -426,17 +435,21 @@ export interface WingProfile {
 export const WING = { span: 2.6, back: 0.15, up: 0.15, chord: 1.2, control: 1.6, plate: 3.5, shed: 0.9, shedBase: 0.6, strouhal: 0.3, cap: 0.04 }
 const wingPoint = new THREE.Vector3(), normal = new THREE.Vector3(), cp = new THREE.Vector3()
 
-export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: WingProfile, s: HullState, input: { x: number; y: number }, dt: number): number {
-  if (body.isKinematic()) return 0
-  const pos = body.translation(), r = body.rotation()
+export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: WingProfile, s: HullState, input: { x: number; y: number }, dt: number, known?: HullKnown): number {
+  if (known?.kinematic ?? body.isKinematic()) return 0
+  const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
   q.set(r.x, r.y, r.z, r.w)
   normal.set(0, 1, 0).applyQuaternion(q)
   fwd.set(0, 0, -1).applyQuaternion(q)
-  const m = body.mass(), g = -world.gravity.y, halfM = m * 0.5, invDt = 1 / dt
+  side.set(1, 0, 0).applyQuaternion(q)
+  const m = known?.mass ?? body.mass(), g = -world.gravity.y, halfM = m * 0.5, invDt = 1 / dt
+  const wingBaseX = pos.x + normal.x * WING.up - fwd.x * WING.back
+  const wingBaseY = pos.y + normal.y * WING.up - fwd.y * WING.back
+  const wingBaseZ = pos.z + normal.z * WING.up - fwd.z * WING.back
   let wet = 0
   for (let k = 0; k < 2; k++) {
-    const side = k ? 1 : -1
-    wingPoint.set(side * WING.span, WING.up, WING.back).applyQuaternion(q).add(pos)
+    const sgn = k ? 1 : -1
+    wingPoint.set(wingBaseX + side.x * (sgn * WING.span), wingBaseY + side.y * (sgn * WING.span), wingBaseZ + side.z * (sgn * WING.span))
     // Check liquidKindAt before liquidHeightAt so dry or mismatched wings skip wave evaluation.
     const kind = terrain.liquidKindAt ? terrain.liquidKindAt(wingPoint.x, wingPoint.z) : 'lava'
     if (kind !== liquid) continue
@@ -454,7 +467,7 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     const vx = v.x - flow.x, vy = v.y - (Number.isFinite(rise) ? rise : 0), vz = v.z - flow.z
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
     // Pilot: pitch tilts both plates, roll tilts them oppositely, as flaps do.
-    const tilt = THREE.MathUtils.clamp(-input.y * 0.35 + side * input.x * 0.35, -0.6, 0.6)
+    const tilt = THREE.MathUtils.clamp(-input.y * 0.35 + sgn * input.x * 0.35, -0.6, 0.6)
     // The effective plate normal, turned about the wing's span by the flap.
     const nx = normal.x + fwd.x * tilt, ny = normal.y + fwd.y * tilt, nz = normal.z + fwd.z * tilt
     const invNl = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)

@@ -181,10 +181,10 @@ const waterHull:HullProfile={buoyancy:1.6,thickness:1,linear:.5,quadratic:.04,he
  * `planing` (how far it has risen onto the plane, which wets less hull) is the buggy's derived
  * planing speed.
  */
-function waterProfile(body:RAPIER.RigidBody,g:number,patch:PlaningPatch|null):HullProfile{
+function waterProfile(mass:number,g:number,patch:PlaningPatch|null):HullProfile{
  const w=waterProfiles.buggy
  waterHull.buoyancy=w.buoyancy.value;waterHull.thickness=waterThickness.value;waterHull.paddle=waterPaddle.value
- waterHull.planing=patch?planingSpeed(body.mass(),patch.area,g,w.planing.value):Infinity
+ waterHull.planing=patch?planingSpeed(mass,patch.area,g,w.planing.value):Infinity
  waterHull.porpoise=waterPorpoise.value;waterHull.waddle=waterWaddle.value;waterHull.planeLift=0;waterHull.steer=waterSteer.value;waterHull.liftSpeed=waterLiftSpeed.value;waterHull.coast=waterCoast.value
  waterHull.sunkHeave=waterSunkDrag.value;waterHull.tyreLift=waterTyreLift.value;waterHull.tyrePull=waterTyrePull.value;waterHull.tyreSpeed=waterTyreSpeed.value;waterHull.paddleLift=waterPaddleLift.value;waterHull.paddleSpin=waterPaddleSpin.value;waterHull.paddleBob=waterPaddleBob.value
  return waterHull
@@ -232,23 +232,26 @@ export interface LiquidState {
 export function createLiquidState():LiquidState {return {entrySpeed:0,wasImmersed:false,wingWasOpen:false,fastWingContact:false,wingLaunchSpeed:0,wingLiftSpeed:0,wingLiftAvailable:false,wingLiftSurface:-Infinity,lavaDepth:0,skipping:0,stuck:false,heat:0,heatNormal:new THREE.Vector3(0,1,0),heatHeight:-100,hull:createHullState(),wheelSpeed:0,wheel:{x:1.1,z:1.3,radius:.5},preV:new THREE.Vector3(),preW:new THREE.Vector3(),hullWet:0,skimT:0,wheelSkips:createWheelSkips()}}
 const liquidQ=new THREE.Quaternion(),inverseQ=new THREE.Quaternion(),forward=new THREE.Vector3(),angular=new THREE.Vector3(),upAxis=new THREE.Vector3(),wetNormal=new THREE.Vector3(),globalUp=new THREE.Vector3(0,1,0)
 const scratchVec={x:0,y:0,z:0}
+const liquidKnown: { pos?: { x: number; y: number; z: number }; rot?: { x: number; y: number; z: number; w: number }; lin?: { x: number; y: number; z: number }; mass?: number; kinematic?: boolean } = {}
+const softenedLin = { x: 0, y: 0, z: 0 }
 
 /**
  * Scale what the vehicle's own controller did this step (forces it added and velocity it set) by
  * `grip`: tyres and suspension on a bed under a heavy liquid bite less and carry less.
  */
-function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number):void {
- if(grip>=1)return
- const F=body.userForce(),T=body.userTorque(),v=body.linvel(),w=body.angvel(),a=state.preV,b=state.preW
+function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number,knownLin?:{x:number;y:number;z:number}):{x:number;y:number;z:number}|undefined {
+ if(grip>=1)return knownLin
+ const F=body.userForce(),T=body.userTorque(),v=knownLin??body.linvel(),w=body.angvel(),a=state.preV,b=state.preW
  body.resetForces(true);body.resetTorques(true)
  scratchVec.x=F.x*grip;scratchVec.y=F.y*grip;scratchVec.z=F.z*grip;body.addForce(scratchVec,true)
  scratchVec.x=T.x*grip;scratchVec.y=T.y*grip;scratchVec.z=T.z*grip;body.addTorque(scratchVec,true)
- scratchVec.x=a.x+(v.x-a.x)*grip;scratchVec.y=a.y+(v.y-a.y)*grip;scratchVec.z=a.z+(v.z-a.z)*grip;body.setLinvel(scratchVec,true)
+ softenedLin.x=a.x+(v.x-a.x)*grip;softenedLin.y=a.y+(v.y-a.y)*grip;softenedLin.z=a.z+(v.z-a.z)*grip;body.setLinvel(softenedLin,true)
  scratchVec.x=b.x+(w.x-b.x)*grip;scratchVec.y=b.y+(w.y-b.y)*grip;scratchVec.z=b.z+(w.z-b.z)*grip;body.setAngvel(scratchVec,true)
+ return softenedLin
 }
 /** Runs after each vehicle controller, so wheel, wing and jet forces cannot skim through lava. */
-export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false):void {
- const p=body.translation()
+export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false,knownPos?:{x:number;y:number;z:number}|null,knownKinematic?:boolean):void {
+ const p=knownPos??body.translation()
  const type=liquidKind(terrain,p.x,p.z)
  state.stuck=false;state.skipping=0
  ageWheelSkips(state.wheelSkips,dt)
@@ -270,8 +273,9 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  state.wingLiftAvailable=buggy&&liquidWingBuoyancy.value>0&&immersion>0
  state.wasImmersed=immersion>0
  if(type==='water'&&immersion>0){state.heat=0;state.heatHeight=-100}
+ let cachedRot: { x: number; y: number; z: number; w: number } | undefined
  if(lava&&immersion>0){
-  const r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
+  cachedRot=body.rotation();liquidQ.set(cachedRot.x,cachedRot.y,cachedRot.z,cachedRot.w)
   const wasCold=state.heat===0
   state.heat=1
   wetNormal.set(0,1,0).applyQuaternion(inverseQ.copy(liquidQ).invert())
@@ -283,16 +287,20 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(buggy&&(lava||waterSinking.value)){
   // The buggy's hull columns reach a metre above its centre, so it feels the liquid before its centre is in.
   if(!Number.isFinite(surface)||p.y>surface+1.2+(wingsOpen?1:0)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0;return}
-  const v=body.linvel()
-  state.stuck=lava&&state.lavaDepth>=.3&&(v.x*v.x+v.z*v.z<2.25)
-  if(body.isKinematic())return
-  if(!lava){const r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)}
+  const v0=body.linvel()
+  state.stuck=lava&&state.lavaDepth>=.3&&(v0.x*v0.x+v0.z*v0.z<2.25)
+  const isKin = knownKinematic ?? body.isKinematic()
+  if(isKin)return
+  if(!cachedRot){cachedRot=body.rotation();liquidQ.set(cachedRot.x,cachedRot.y,cachedRot.z,cachedRot.w)}
   // Forces only. Tyres on the bed bite less as the liquid carries the weight; with the wings
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
-  softenController(body,state,wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2))
+  const grip=wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2)
+  const v=softenController(body,state,grip,v0)!
+  const mass=body.mass()
+  liquidKnown.pos=p;liquidKnown.rot=cachedRot;liquidKnown.lin=v;liquidKnown.mass=mass;liquidKnown.kinematic=false
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
   const patch=lava?null:planingPatch(body)
-  const profile=lava?lavaProfile():waterProfile(body,-world.gravity.y,patch)
+  const profile=lava?lavaProfile():waterProfile(mass,-world.gravity.y,patch)
   // Water holds a buggy up only while it works to stay up; open wings carry it instead.
   if(!lava)profile.sink=wingsOpen?undefined:waterSink.value
   // Skipping and planing: the shared planing contact on the buggy's own hull, first, so the
@@ -301,11 +309,11 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // (liquidHull.ts STEER), narrowing with speed (water.buggy.keelSpeed): the wheels' own angle is
   // the dry tyres' and their limiter takes it to a fraction of a degree at speed. Slow, the
   // wheels' four-wheel steer is larger and is kept.
-  const sp=Math.sqrt(v.x*v.x+v.z*v.z),wheel=state.wheel
+  const sp=Math.sqrt(v0.x*v0.x+v0.z*v0.z),wheel=state.wheel
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
   skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
-  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch)
+  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown)
   // Flat out near top speed the tyres hold the skim (water.buggy.skimAbove): they cancel the
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
   // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. Coasting does nothing.
@@ -316,26 +324,26 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
     forward.set(0,0,-1).applyQuaternion(liquidQ)
     const fl=Math.sqrt(forward.x*forward.x+forward.z*forward.z),fhx=fl>1e-4?forward.x/fl:0,fhz=fl>1e-4?forward.z/fl:-1
-    const fv=v.x*fhx+v.z*fhz
+    const fv=v0.x*fhx+v0.z*fhz
     const hold=flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top)
-    if(hold>0){const m=body.mass(),pull=m*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
+    if(hold>0){const pull=mass*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
      scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
      body.addForce(scratchVec,true)}
    }
   }
   hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava?1:0
-  state.hullWet=applyHull(body,world,terrain,type,profile,state.hull,hullInput,dt)
+  state.hullWet=applyHull(body,world,terrain,type,profile,state.hull,hullInput,dt,liquidKnown)
   // Wet tyres grip the water sideways while wallowing, driven directly by steering input.
   if(!lava){
    const ownFront=wheel.steerFront,ownRear=wheel.steerRear
    wheel.steerFront=-STEER.angle*profile.steer*steerCmd
    wheel.steerRear=0.5*STEER.angle*profile.steer*steerCmd
-   applyWetGrip(body,terrain,wheel,hullBottom(wheel),state.skipping,dt,profile.planing)
+   applyWetGrip(body,terrain,wheel,hullBottom(wheel),state.skipping,dt,profile.planing,liquidKnown)
    wheel.steerFront=ownFront;wheel.steerRear=ownRear
   }
   if(wingsOpen){
    wingProfile.buoyancy=liquidWingBuoyancy.value;wingProfile.authority=liquidWingAuthority.value;wingProfile.density=lava?LAVA_DENSITY.value:1
-   applyWings(body,world,terrain,type,wingProfile,state.hull,input,dt)
+   applyWings(body,world,terrain,type,wingProfile,state.hull,input,dt,liquidKnown)
   }
   return
  }

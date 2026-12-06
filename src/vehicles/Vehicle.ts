@@ -310,6 +310,7 @@ export abstract class Vehicle implements System {
       this.releaseHoverHold?.()
       return
     }
+    let entryPos: { x: number; y: number; z: number } | null = null
     let entryVelocity: { x: number; y: number; z: number } | null = null
     const kinematic = this.body.isKinematic()
     if (this.isLocal) {
@@ -329,6 +330,7 @@ export abstract class Vehicle implements System {
       if (flipped || !safety) {
         this.flipReadyFor = this.flipPossible() ? this.flipReadyFor + dt : 0
       } else {
+        entryPos = safety.t
         entryVelocity = safety.v
         const canFlipNow = !this.zorbed
           && safety.upY < Vehicle.FLIP_TILT
@@ -357,7 +359,7 @@ export abstract class Vehicle implements System {
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
-    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen)
+    else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,entryPos,kinematic)
     if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt)
     else if (this.sanctuaryPainted) {
       this.setColors(this.colors.body, this.colors.accent)
@@ -378,7 +380,7 @@ export abstract class Vehicle implements System {
         this.body.addForce(fv,true)
       }
       if(hasWorldForce){
-        const p=this.body.translation();const v=this.body.linvel()
+        const p=entryPos??this.body.translation();const v=this.body.linvel()
         this.terrain.worldForceAt!(p.x,p.y,p.z,this.worldForce,v.x,v.z)
         const f=this.worldForce
         if(f.x!==0||f.y!==0||f.z!==0){
@@ -412,11 +414,11 @@ export abstract class Vehicle implements System {
    *    no terrain beneath, put it back on the surface 3 m up (the prefab CamOffset).
    *  - Speed clamp (Mars Explorer VehicleMe.js 77): above 500 m/s, halve the velocity.
    */
-  private readonly safetyOut = { v: { x: 0, y: 0, z: 0 }, speedSq: 0, upY: 1 }
+  private readonly safetyOut = { t: { x: 0, y: 0, z: 0 }, v: { x: 0, y: 0, z: 0 }, speedSq: 0, upY: 1 }
 
-  protected localSafety(): { v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
+  protected localSafety(): { t: { x: number; y: number; z: number }; v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
     const b = this.body
-    const t = b.translation()
+    let t = b.translation()
     if (t.y < -300) {
       const v = b.linvel()
       const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
@@ -436,7 +438,7 @@ export abstract class Vehicle implements System {
           this.safetyRay, 1e4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
           groups(GROUP_ALL, GROUP_TERRAIN), undefined, b,
         )
-        if (!below) { b.setTranslation({ x: t.x, y: ground + 3, z: t.z }, true); reportRescue('underground') }
+        if (!below) { t = { x: t.x, y: ground + 3, z: t.z }; b.setTranslation(t, true); reportRescue('underground') }
       }
     }
     let v = b.linvel()
@@ -452,7 +454,7 @@ export abstract class Vehicle implements System {
     if (this.zorbed) this.stuckSteps = 0
     else if (this.uprightRescue(t, upY, speedSq, ground)) return null
     const out = this.safetyOut
-    out.v = v; out.speedSq = speedSq; out.upY = upY
+    out.t = t; out.v = v; out.speedSq = speedSq; out.upY = upY
     return out
   }
 
