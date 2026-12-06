@@ -31,7 +31,8 @@ export class Emitters implements System {
   get ventCount() { return this.vents.length }
   constructor(private readonly scene: Scene) {}
   addVent(position: { x: number; y: number; z: number }, options: VentOptions) {
-    if (![position.x, position.y, position.z, options.radius, options.height, options.intensity].every(Number.isFinite)) throw new Error('Vent values must be finite')
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z) ||
+        !Number.isFinite(options.radius) || !Number.isFinite(options.height) || !Number.isFinite(options.intensity)) throw new Error('Vent values must be finite')
     if (options.radius <= 0 || options.height <= 0 || options.intensity < 0) throw new Error('Invalid vent dimensions')
     this.vents.push({ ...options, ...position, birth: this.clock.value }); this.dirty = true; this.cachedNear = null; this.lastNearX = NaN
   }
@@ -233,7 +234,7 @@ export class Emitters implements System {
       const smokeShade = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         const r2 = float(q.dot(q)).toVar()
-        If(r2.lessThan(0.8464), () => {
+        If(vSmokeMeta.x.greaterThan(0.001).and(r2.lessThan(0.8464)), () => {
           const ragged = float(fireNoise(q.mul(1.8).add(vSmokeOff.xy))).toVar()
           const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
           If(puffBase.greaterThan(0.001), () => {

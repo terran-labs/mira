@@ -201,6 +201,6 @@ export const SILT={
 
 /** Chance that a submerged wheel raises a silt cloud this tick; 0 on hard beds and at the waterline. */
 export function siltChance(kind:SurfaceKind,water:number,slide:number,speed:number):number {
-  if(!SILT.kinds.includes(kind))return 0
+  if(kind!=='mud'&&kind!=='dust'&&kind!=='sand')return 0
   return seabedShare(water)*Math.min(SILT.most,SILT.roll+.2*slide+speed*.008)
 }
