@@ -134,6 +134,15 @@ export class PlayerPanel {
   private readonly arrow = document.createElement('span')
   private resets = new Map<BotTrait, ResetButton>()
   private resetAll: ResetAllButton | null = null
+  private readonly hoverMedia = typeof matchMedia === 'function' ? matchMedia('(hover: hover)') : null
+  private subEl: HTMLElement | null = null
+  private closeBtnEl: HTMLButtonElement | null = null
+  private factDeviceEl: HTMLElement | null = null
+  private factPlaceEl: HTMLElement | null = null
+  private factStatusEl: HTMLElement | null = null
+  private muteBtns: HTMLButtonElement[] = []
+  private vehicleBtns: HTMLButtonElement[] = []
+  private traitControls = new Map<BotTrait, { input: HTMLInputElement; out: HTMLOutputElement }>()
 
   constructor(private readonly host: HTMLElement, private readonly sidebar: () => HTMLElement | null, private readonly actions: PlayerPanelActions) {
     const el = this.element
@@ -192,7 +201,7 @@ export class PlayerPanel {
       return
     }
     if (!this.show(id, anchor, true)) return
-    if (keyboard) this.element.querySelector<HTMLElement>('.pp-close')?.focus()
+    if (keyboard) this.closeBtnEl?.focus()
   }
 
   /** The mouse came onto a row (Scoreboard): open its tooltip after a rest, or at once when one is showing. */
@@ -200,7 +209,7 @@ export class PlayerPanel {
     clearTimeout(this.leaveTimer); clearTimeout(this.hoverTimer)
     if (this.pinned || this.dialog.open || this.dragging || !this.hoverArmed) return
     // Only where the device really hovers; touch screens open by tap.
-    if (typeof matchMedia === 'function' && !matchMedia('(hover: hover)').matches) return
+    if (this.hoverMedia && !this.hoverMedia.matches) return
     if (this.id === id && !this.element.hidden) return
     if (!this.element.hidden) { this.show(id, anchor, false); return }
     this.hoverTimer = window.setTimeout(() => {
@@ -285,7 +294,7 @@ export class PlayerPanel {
     const traits = p.bot ? this.actions.botTraits(p.id) : null
     // Rebuild only when what the panel is made of changes; otherwise sync values in place, so
     // a slider being dragged or a focused button keeps its focus.
-    const shape = JSON.stringify([p.id, p.self, p.bot, p.name, p.kind, mod.ok, mod.reason, Boolean(traits)])
+    const shape = `${p.id}\0${p.self ? 1 : 0}\0${p.bot ? 1 : 0}\0${p.name}\0${p.kind ?? ''}\0${mod.ok ? 1 : 0}\0${mod.reason}\0${traits ? 1 : 0}`
     if (shape !== this.shape) { this.shape = shape; this.build(p, mod, Boolean(traits)) }
     this.sync(p, mod, traits)
   }
@@ -293,6 +302,9 @@ export class PlayerPanel {
   private build(p: SessionPlayer, mod: Moderation, hasTraits: boolean): void {
     const el = this.body
     el.replaceChildren(); this.resets.clear(); this.resetAll = null
+    this.subEl = null; this.closeBtnEl = null
+    this.factDeviceEl = null; this.factPlaceEl = null; this.factStatusEl = null
+    this.muteBtns = []; this.vehicleBtns = []; this.traitControls.clear()
     this.element.setAttribute('aria-label', p.self ? 'What others see about you' : `About ${p.name}`)
 
     const head = document.createElement('header'); head.className = 'pp-head'
@@ -301,17 +313,22 @@ export class PlayerPanel {
     const title = document.createElement('h2'); title.className = 'pp-name'
     title.append(...slottedName(p))
     const sub = document.createElement('p'); sub.className = 'pp-sub'
+    this.subEl = sub
     const close = document.createElement('button')
     close.type = 'button'; close.className = 'pp-close card-close'; close.setAttribute('aria-label', 'Close'); close.innerHTML = CARD_CLOSE
     close.addEventListener('click', () => this.close())
+    this.closeBtnEl = close
     head.append(title, ...(icon ? [icon] : []), close, sub)
     el.append(head)
 
     if (!p.bot) {
       const facts = document.createElement('dl'); facts.className = 'pp-facts'
-      for (const [key, label] of [['device', 'Device'], ['place', 'Location'], ['status', 'Status']]) {
+      for (const [key, label] of [['device', 'Device'], ['place', 'Location'], ['status', 'Status']] as const) {
         const dt = Object.assign(document.createElement('dt'), { textContent: label })
         const dd = document.createElement('dd'); dd.dataset.fact = key
+        if (key === 'device') this.factDeviceEl = dd
+        else if (key === 'place') this.factPlaceEl = dd
+        else this.factStatusEl = dd
         facts.append(dt, dd)
       }
       el.append(facts)
@@ -335,6 +352,7 @@ export class PlayerPanel {
       const forMe = this.toggle('For me', 'me', on => this.actions.muteForMe(p.id, on))
       const forAll = this.toggle('For everyone', 'all', on => this.actions.muteForAll(p.id, on))
       forAll.disabled = !mod.ok
+      this.muteBtns.push(forMe, forAll)
       pair.append(forMe, forAll)
       line.append(pair,
         Object.assign(document.createElement('p'), { className: 'pp-why', textContent: 'For me hides their chat on your screen only.' }),
@@ -388,6 +406,7 @@ export class PlayerPanel {
       if (icon) { icon.setAttribute('aria-hidden', 'true'); icon.removeAttribute('role'); icon.removeAttribute('aria-label'); b.append(icon) }
       b.append(Object.assign(document.createElement('span'), { textContent: v.label }))
       b.addEventListener('click', () => { if (!b.disabled) this.actions.setBotKind?.(p.id, v.id) })
+      this.vehicleBtns.push(b)
       row.append(b)
     }
     line.append(row)
@@ -432,6 +451,7 @@ export class PlayerPanel {
       })
       const says = Object.assign(document.createElement('p'), { className: 'pp-why', id: `${id}-says`, textContent: trait.says })
       row.append(label, out, reset.element, input, says)
+      this.traitControls.set(trait.key, { input, out })
       // On touch, nothing hovers: the reset writes the default under its arrow while the row is touched.
       row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') row.classList.add('is-selected') })
       for (const type of ['pointerup', 'pointercancel'] as const) row.addEventListener(type, () => window.setTimeout(() => row.classList.remove('is-selected'), 1500))
@@ -442,33 +462,44 @@ export class PlayerPanel {
 
   /** Values that change without changing the panel's make-up. */
   private sync(p: SessionPlayer, mod: Moderation, traits: ReturnType<PlayerPanelActions['botTraits']>): void {
-    const el = this.element
     const vehicle = vehicleGlyph(p.kind)?.label
-    const sub = el.querySelector<HTMLElement>('.pp-sub')!
-    const subText = p.bot
-      ? [vehicle, 'Bot', traits ? archetypeOf(traits.values) : ''].filter(Boolean).join(' · ')
-      : [vehicle, p.host ? 'Host' : ''].filter(Boolean).join(' · ')
-    if (sub.textContent !== subText) sub.textContent = subText
-    const fact = (key: string, text: string) => {
-      const dd = el.querySelector<HTMLElement>(`dd[data-fact="${key}"]`)
-      if (dd && dd.textContent !== text) dd.textContent = text
+    const sub = this.subEl
+    if (sub) {
+      const subText = p.bot
+        ? [vehicle, 'Bot', traits ? archetypeOf(traits.values) : ''].filter(Boolean).join(' · ')
+        : [vehicle, p.host ? 'Host' : ''].filter(Boolean).join(' · ')
+      if (sub.textContent !== subText) sub.textContent = subText
     }
-    fact('device', deviceName(p) || 'Unknown')
-    const place = placeName(p, true)
-    fact('place', place || (p.self && !this.actions.sharesLocation() ? 'Hidden' : 'Not shown'))
-    fact('status', p.paused ? 'Paused' : 'Playing') // Host is on the line under the name
-    for (const b of el.querySelectorAll<HTMLButtonElement>('.pp-toggle[data-mute]')) {
+    if (this.factDeviceEl) {
+      const text = deviceName(p) || 'Unknown'
+      if (this.factDeviceEl.textContent !== text) this.factDeviceEl.textContent = text
+    }
+    if (this.factPlaceEl) {
+      const place = placeName(p, true)
+      const text = place || (p.self && !this.actions.sharesLocation() ? 'Hidden' : 'Not shown')
+      if (this.factPlaceEl.textContent !== text) this.factPlaceEl.textContent = text
+    }
+    if (this.factStatusEl) {
+      const text = p.paused ? 'Paused' : 'Playing' // Host is on the line under the name
+      if (this.factStatusEl.textContent !== text) this.factStatusEl.textContent = text
+    }
+    for (let i = 0; i < this.muteBtns.length; i++) {
+      const b = this.muteBtns[i]
       const on = b.dataset.mute === 'all' ? Boolean(p.mutedForAll) : p.muted
-      if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on))
+      const val = String(on)
+      if (b.getAttribute('aria-pressed') !== val) b.setAttribute('aria-pressed', val)
     }
-    for (const b of el.querySelectorAll<HTMLButtonElement>('.pp-vehicle-btn')) {
+    for (let i = 0; i < this.vehicleBtns.length; i++) {
+      const b = this.vehicleBtns[i]
       const active = Boolean(vehicle && b.dataset.label === vehicle)
-      if (b.getAttribute('aria-pressed') !== String(active)) b.setAttribute('aria-pressed', String(active))
+      const val = String(active)
+      if (b.getAttribute('aria-pressed') !== val) b.setAttribute('aria-pressed', val)
     }
-    if (traits) for (const trait of BOT_TRAITS) {
-      const row = el.querySelector<HTMLElement>(`.pp-trait[data-trait="${trait.key}"]`)
-      if (!row) continue
-      const input = row.querySelector('input')!, out = row.querySelector('output')!, reset = this.resets.get(trait.key)
+    if (traits) for (let i = 0; i < BOT_TRAITS.length; i++) {
+      const trait = BOT_TRAITS[i]
+      const controls = this.traitControls.get(trait.key)
+      if (!controls) continue
+      const { input, out } = controls, reset = this.resets.get(trait.key)
       const value = String(Math.round(traits.values[trait.key] * 100))
       if (!(this.dragging && document.activeElement === input) && input.value !== value) { input.value = value; out.value = value }
       if (!out.value) out.value = value
