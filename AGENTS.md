@@ -226,11 +226,18 @@ Apply these rules to every existing and future panel, sheet, dialog, or inspecto
 
 ## Coordinator triage, delegation, and global Question Cards
 
-Set by the owner on 3 December 2026:
+Set by the owner on 3 December 2026 and tightened on 6 December 2026:
 
-- Never implement product changes directly inside the coordinator thread when owner messages are queued or when implementation belongs in a builder worktree. Triage every incoming owner message into GitHub issues first, keep the queue moving, and delegate implementation to isolated worktrees (`Fable` for visual/organic craft and shaders, `Astra` for systems/physics/architecture/UI).
-- Never stop everything to solo-implement one item while queued owner messages await triage.
-- Whenever the owner asks for architectural proposals, design options, or questions that require a decision or confirmation, publish them via global Open Question cards (`update_questions`) so the owner can review and respond reliably across clients even if they miss chat scrollback.
+**The coordinator is a streamlined factory floor foreman, never a solo investigator or sequential builder.** Stay unblocked and immediately responsive to incoming owner questions, playtest reports, and ideas while supervising parallel work in progress across subworkers, worktrees, and peer threads.
+
+- **Rapid triage first, every turn.** When an owner message arrives, triage it immediately in one lightweight pass:
+  1. Answer straightforward questions directly if the answer is already known or requires at most one quick read.
+  2. Identify when a question, bug report, or idea warrants a deep investigation, repro, benchmark, or technical report, and immediately delegate that investigation to a research/builder subagent instead of running multi-round code dives, tests, or `tsx` scripts inside the coordinator thread.
+  3. Update an existing GitHub issue or file a new GitHub issue (`(AI Generated)`) so nothing is lost.
+  4. Never block the coordinator thread by running `vitest`, `tsc`, builds, browser captures, or multi-step code forensics directly. Offload all heavy or multi-round work to subagents/workers so the foreman thread returns control fast.
+- **Drain the incoming triage queue before pulling backlog.** Only when the owner-message triage queue is empty should the coordinator pull additional existing issues from the backlog and hand large engineering projects off to new or idle worker threads.
+- **Never process queued items sequentially in the coordinator thread.** Delegate disjoint work in parallel across isolated worktrees (`Fable` for visual/organic craft and shaders, `Astra` for systems/physics/architecture/UI), keeping integration, review, and release gating clean.
+- **Global Question Cards for decisions.** Whenever the owner asks for architectural proposals, design options, or questions that require a decision or confirmation, publish them via global Open Question cards (`update_questions`) so the owner can review and respond reliably across clients even if they miss chat scrollback.
 
 ## Water transparency and refraction draw order
 
