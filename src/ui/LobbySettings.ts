@@ -79,8 +79,6 @@ export function cycleFocus<T>(focusable: readonly T[], current: T | null, back: 
 /** A volume: an audio setting from 0 to 1, shown as a percentage like the card's summary. */
 export const isVolume = (def: PropertyDef) => def.group === 'Audio' && def.min === 0 && def.max === 1
 
-const percent = (id: string) => `${formatInt(Number(params.get(id)?.value ?? 0) * 100)}%`
-
 /** A gear outline drawn as one path: `teeth` square teeth around a ring, and a hub circle. */
 export function gearPath(teeth = 8, outer = 10.5, inner = 8, hub = 3.4): string {
   const points: string[] = [], step = (Math.PI * 2) / teeth, half = step * 0.22
@@ -134,6 +132,7 @@ export interface LobbySettingsOptions {
 
 /** The card's one motion, shown to hidden reversed: a fade and a scale about the Settings button. */
 const CARD_HIDDEN_TO_SHOWN: Keyframe[] = [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }]
+const CARD_SHOWN_TO_HIDDEN: Keyframe[] = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.9)' }]
 
 export class LobbySettings {
   /** Settings, Welcome and Updates, for the lobby to place in its lower right. */
@@ -164,6 +163,8 @@ export class LobbySettings {
   private readonly nameInput = document.createElement('input')
   private roomCard?: HTMLElement
   private readonly replay = document.createElement('button')
+  private readonly closeBtn: HTMLButtonElement
+  private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   constructor(private readonly parent: HTMLElement, private readonly options: LobbySettingsOptions = {}) {
@@ -196,8 +197,10 @@ export class LobbySettings {
     head.innerHTML = `<h2>Settings</h2><button type="button" class="lobby-settings-close lobby-close card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button>`
     // The world tools (search, copy, paste, reset world) belong to a world, not the lobby.
     panel.querySelector('.wi-top')?.remove()
-    panel.querySelector('.wi-cards')!.before(head)
-    head.querySelector('.lobby-settings-close')!.addEventListener('click', () => this.close(), { signal })
+    const cards = panel.querySelector<HTMLElement>('.wi-cards')!
+    cards.before(head)
+    this.closeBtn = head.querySelector<HTMLButtonElement>('.lobby-settings-close')!
+    this.closeBtn.addEventListener('click', () => this.close(), { signal })
     // The card grows out of Settings (the owner, 23 November 2026): its lower edge is the button,
     // drawn where the button stands, so the pointer that opened it is inside that edge. The real
     // button hides under it while it is open (the space it holds keeps Welcome still), and a
@@ -219,7 +222,7 @@ export class LobbySettings {
     name.value = options.playerName?.() ?? ''
     nameRow.append(name)
     head.after(nameRow)
-    panel.querySelector<HTMLElement>('.wi-cards')!.dataset.scrollHeaderBody = ''
+    cards.dataset.scrollHeaderBody = ''
     const commitName = () => {
       options.rename?.(name.value)
       name.value = options.playerName?.() ?? name.value
@@ -238,8 +241,11 @@ export class LobbySettings {
       graphics.querySelector('.performance-diagnostics')?.remove()
     }
     // Sound: the two volumes and mute; the world's own sounds are set in a world.
+    const audioMusic = params.get('audio.music')
+    const audioMaster = params.get('audio.master')
+    const audioMuted = params.get('audio.muted')
     const sound = document.createElement('div')
-    this.inspector.addCard('sound', 'Sound', sound, () => `Music ${percent('audio.music')} · Master ${percent('audio.master')}${params.get('audio.muted')?.value ? ' · Muted' : ''}${soundWaiting() ? ' · Tap to start sound' : ''}`, {
+    this.inspector.addCard('sound', 'Sound', sound, () => `Music ${formatInt(Number(audioMusic?.value ?? 0) * 100)}% · Master ${formatInt(Number(audioMaster?.value ?? 0) * 100)}%${audioMuted?.value ? ' · Muted' : ''}${soundWaiting() ? ' · Tap to start sound' : ''}`, {
       fill: () => {
         const note = document.createElement('p'); note.className = 'wi-blurb'
         note.textContent = 'The music is generated as you play and follows what you do. It starts with your first click or key press.'
@@ -381,17 +387,17 @@ export class LobbySettings {
    * it and then removes it (hidden), so it is out of the tab order, search and screen readers.
    */
   private syncLiquid(animate: boolean): void {
-    const on = Number(params.get('hud.glass')?.value) === 0, frame = this.liquid
+    const on = Number((this.glassParam ?? params.get('hud.glass'))?.value) === 0, frame = this.liquid
     clearTimeout(this.liquidGone)
     frame.inert = !on
     if (on) {
       frame.hidden = false
-      if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void frame.offsetHeight }
+      if (animate && !this.reducedMotion.matches) { void frame.offsetHeight }
       frame.classList.add('is-present')
       return
     }
     frame.classList.remove('is-present')
-    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) frame.hidden = true
+    if (!animate || this.reducedMotion.matches) frame.hidden = true
     else this.liquidGone = window.setTimeout(() => { if (!frame.classList.contains('is-present')) frame.hidden = true }, 260)
   }
 
@@ -438,10 +444,10 @@ export class LobbySettings {
     // The button hides once the card stands over it: until then the card's foot fades in on top of
     // the button's own word, so nothing blinks.
     const under = () => { if (this.shown) this.gear.classList.add('is-under-card') }
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!this.reducedMotion.matches) {
       this.inspector.element.animate(CARD_HIDDEN_TO_SHOWN, { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }).finished.then(under, () => {})
     } else under()
-    this.inspector.element.querySelector<HTMLElement>('.lobby-settings-close')!.focus({ preventScroll: true })
+    this.closeBtn.focus({ preventScroll: true })
   }
 
   /** `returnFocus` false: something else is taking over (a sheet opening) and owns focus. */
@@ -453,11 +459,11 @@ export class LobbySettings {
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.classList.remove('is-current', 'is-under-card'); this.dock.classList.remove('is-open')
     if (returnFocus) this.gear.focus({ preventScroll: true })
     const detach = () => { if (!this.shown) this.detach() }
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { detach(); return }
+    if (this.reducedMotion.matches) { detach(); return }
     // fill 'forwards': the shader's clock finishes the animation itself, and without a fill the
     // card stood at full opacity again for the frame before it was detached (the owner, 23
     // November 2026: "something of a double bounce effect ... almost like it's flickering").
-    this.closing = this.inspector.element.animate([...CARD_HIDDEN_TO_SHOWN].reverse(), { duration: 180, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' })
+    this.closing = this.inspector.element.animate(CARD_SHOWN_TO_HIDDEN, { duration: 180, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' })
     this.closing.onfinish = detach
   }
 
