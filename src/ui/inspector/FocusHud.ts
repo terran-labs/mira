@@ -132,10 +132,13 @@ export class FocusHud {
     const styleNum = Math.round(focusStyle.value), reticleNum = Math.round(reticleStyle.value)
     if (styleNum !== this.lastStyle) { this.lastStyle = styleNum; this.element.dataset.showStyle = String(styleNum) }
     if (reticleNum !== this.lastReticle) { this.lastReticle = reticleNum; this.element.dataset.showReticle = String(reticleNum) }
-    if (!visible) return
+    if (!visible || styleNum !== 0) return
     // Only the Jet reports thrust; every other vehicle leaves it undefined and the line hides.
     const thrust = t.thrust !== undefined
-    if (thrust !== this.thrustShown) { this.thrustShown = thrust; for (const node of this.thrustRows) node.hidden = !thrust }
+    if (thrust !== this.thrustShown) {
+      this.thrustShown = thrust
+      for (let i = 0; i < this.thrustRows.length; i++) this.thrustRows[i].hidden = !thrust
+    }
     if (thrust) {
       const ti = Math.round(Math.max(-1, Math.min(1, Number.isFinite(t.thrust!) ? t.thrust! : 0)) * 100)
       if (ti !== this.lastThrustInt) { this.lastThrustInt = ti; if (this.thrustEl) setLiveText(this.thrustEl, `${formatInt(ti)}%`) }
@@ -158,10 +161,8 @@ export class FocusHud {
     const av = heightValue(t.altitude, units), altInt = Number.isFinite(av) ? Math.round(av) : 0
     if (altInt !== this.lastAltInt) { this.lastAltInt = altInt; if (this.altitudeEl) setLiveText(this.altitudeEl, wholeNumber(altInt)) }
     if (t.world !== this.lastWorld) { this.lastWorld = t.world; if (this.worldEl) setLiveText(this.worldEl, t.world) }
-    if (styleNum === 0) {
-      this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
-      this.altitudeFill = fillArc(this.altitudeArc, this.altitudeFill, 30, -1, Math.max(0, t.altitude) / (t.heightScale ?? HEIGHT_FULL_SCALE))
-    }
+    this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
+    this.altitudeFill = fillArc(this.altitudeArc, this.altitudeFill, 30, -1, Math.max(0, t.altitude) / (t.heightScale ?? HEIGHT_FULL_SCALE))
   }
   dispose(): void { this.element.remove() }
 }
