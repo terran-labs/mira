@@ -319,6 +319,11 @@ export class AbyssalField {
   private perSide = 1
   private cell = CELL
   private invCell = 1 / CELL
+  /** Last cell-grid window known to contain zero jellies and zero mantas (dry/shallow land fast-skip). */
+  private emptyI0 = NaN
+  private emptyI1 = NaN
+  private emptyJ0 = NaN
+  private emptyJ1 = NaN
 
   constructor(private readonly water: FaunaWater, size: number, private look = 0) {
     this.weights = hueWeights(look)
@@ -329,6 +334,18 @@ export class AbyssalField {
   clear(look = this.look): void {
     this.look = look; this.weights = hueWeights(look)
     this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
+    this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
+  }
+
+  /** True when the 5x5 cell window round `eye` is already cached as completely empty. */
+  isWindowKnownEmpty(eye: { x: number; z: number }, size = this.size): boolean {
+    if (size !== this.size || Number.isNaN(this.emptyI0)) return false
+    const half = size * 0.5, invCell = this.invCell
+    const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell)
+    const i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
+    const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell)
+    const j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
+    return i0 === this.emptyI0 && i1 === this.emptyI1 && j0 === this.emptyJ0 && j1 === this.emptyJ1
   }
 
   private resize(size: number): void {
@@ -427,9 +444,11 @@ export class AbyssalField {
     const invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell), i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell), j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
+    if (i0 === this.emptyI0 && i1 === this.emptyI1 && j0 === this.emptyJ0 && j1 === this.emptyJ1) return
     const t011 = t * 0.11, t047 = t * 0.047, t093 = t * 0.093, t052 = t * 0.052, t09 = t * 0.09, t13 = t * 0.13
     // Reject corner grid cells whose closest point to eye exceeds FAUNA_REACH + max manta orbit radius (24 m).
     const cellCullR2 = (FAUNA_REACH + 24) * (FAUNA_REACH + 24)
+    let anyPopulated = false
     for (let j = j0; j <= j1; j++) {
       const cellMinZ = -half + j * cell, cellMaxZ = cellMinZ + cell
       const dzCell = eye.z < cellMinZ ? cellMinZ - eye.z : eye.z > cellMaxZ ? eye.z - cellMaxZ : 0
@@ -446,6 +465,7 @@ export class AbyssalField {
         const jellies = c.jellies
         const mantas = c.mantas
         if (jellies.length === 0 && mantas.length === 0) continue
+        anyPopulated = true
         if (!stimReady) prepareFrame()
         // The image of this cell the eye is in: whole tiles away from its canonical place.
         const sx = (i - ci) * cell
@@ -520,6 +540,11 @@ export class AbyssalField {
           this.mantaTint[o] = h[0]; this.mantaTint[o + 1] = h[1]; this.mantaTint[o + 2] = h[2]; this.mantaTint[o + 3] = fade
         }
       }
+    }
+    if (!anyPopulated) {
+      this.emptyI0 = i0; this.emptyI1 = i1; this.emptyJ0 = j0; this.emptyJ1 = j1
+    } else {
+      this.emptyI0 = NaN
     }
   }
 
@@ -971,7 +996,8 @@ export class AbyssalFauna {
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
-    return this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0
+    if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
+    return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
   }
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
