@@ -65,7 +65,20 @@ export class ChatChannel {
 
   /** Lines this screen shows, newest last. */
   visible(): ChatLine[] {
-    return this.lines.filter((l) => this.shows(l))
+    if (!chatShow.value) return []
+    const hideBots = chatHideBots.value
+    const hasMutes = this.muted.size > 0
+    const lines = this.lines
+    const out: ChatLine[] = []
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i]
+      if (!l.system) {
+        if (hasMutes && this.muted.has(l.from)) continue
+        if (hideBots && l.bot) continue
+      }
+      out.push(l)
+    }
+    return out
   }
 
   /** Whether a line passes this screen's own rules (mute, hide bots, chat shown). */
@@ -107,6 +120,7 @@ export class ChatChannel {
 
   /** Feed every server message through here; returns true if it was a chat message. */
   receive(msg: ServerMessage): boolean {
+    if (msg.type !== 'chat' && msg.type !== 'chat-refused') return false
     if (msg.type === 'chat-refused') {
       if (msg.reason === 'rate') {
         this.refusedUntil = this.now() + (msg.wait ?? 2) * 1000
@@ -117,7 +131,6 @@ export class ChatChannel {
       this.awaitingEcho = 0
       return true
     }
-    if (msg.type !== 'chat') return false
     // The room relays only clean text, but this screen does not take that on trust.
     const text = typeof msg.text === 'string' ? cleanChatText(msg.text) : null
     if (!text || typeof msg.from !== 'number') return true
@@ -134,6 +147,8 @@ export class ChatChannel {
   }
 
   mute(id: number, muted = true): void {
+    const had = this.muted.has(id)
+    if (muted === had) return
     if (muted) this.muted.add(id); else this.muted.delete(id)
     for (const l of this.changed) l()
   }
