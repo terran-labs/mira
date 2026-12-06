@@ -141,7 +141,7 @@ export class Sheet {
     for (let j = 0; j <= along; j++) for (let i = 0; i <= across; i++) { const k = j * (across + 1) + i; uv[k * 2] = i / across; uv[k * 2 + 1] = j / along }
     for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) { const a = j * (across + 1) + i, b = a + 1, c = a + across + 1, d = c + 1; index.push(a, c, b, b, c, d) }
     this.position = new THREE.BufferAttribute(new Float32Array(count * 3), 3)
-    this.position.setUsage(THREE.DynamicDrawUsage)
+    this.position.setUsage(THREE.StreamDrawUsage)
     this.geometry.setAttribute('position', this.position)
     this.geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
