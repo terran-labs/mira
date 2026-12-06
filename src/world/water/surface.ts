@@ -183,16 +183,31 @@ export function waterOpacityNode(
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
   const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
-  const path = precomputed?.path ?? waterPath(depth, grazing)
-  const kept = path.mul(negInvClarity).exp()
-  const f1 = float(1).sub(abs(grazing).min(1))
-  const f2 = f1.mul(f1)
-  const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
-  // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
-  const above = max(max(float(1).sub(float(1).sub(mirror).mul(kept)), foam.mul(0.9)), behindIsAbove)
-  // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
-  const window = smoothstep(SNELL_COS - .14, SNELL_COS + .06, viewY.negate())
-  return viewY.greaterThanEqual(0).select(above, mix(float(.98), float(.12), window))
+  // Branch above-water Beer-Lambert/Fresnel vs underwater Snell window so underwater pixels skip
+  // waterPath inverseSqrt + exp() + f^5, and above-water pixels skip Snell smoothstep.
+  return Fn(() => {
+    const out = float(1).toVar()
+    const vy = viewY.toVar()
+    If(vy.greaterThanEqual(0), () => {
+      const floorOp = max(foam.mul(0.9), behindIsAbove).toVar()
+      If(floorOp.greaterThanEqual(0.999), () => {
+        out.assign(floorOp)
+      }).Else(() => {
+        const path = precomputed?.path ?? waterPath(depth, grazing)
+        const kept = path.mul(negInvClarity).exp()
+        const f1 = float(1).sub(abs(grazing).min(1))
+        const f2 = f1.mul(f1)
+        const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
+        // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
+        out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
+      })
+    }).Else(() => {
+      // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
+      const window = smoothstep(SNELL_COS - .14, SNELL_COS + .06, vy.negate())
+      out.assign(mix(float(.98), float(.12), window))
+    })
+    return out
+  })()
 }
 
 /** Metres below the bed over which a sight line counts as reaching it (sightLineMeetsBed). */

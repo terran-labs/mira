@@ -148,15 +148,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   let source: WaveSource | null = null
   const shoal = (d: Node<'float'>) => smoothstep(0, shoalLip, d).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(smoothstep(0, shoalDepth, d))))
   const swellLanes = [swellLen.x, swellLen.y, swellLen.z, swellLen.w] as const
-  const swellAt = (w: Node<'vec2'>, cell: Node<'float'>) => {
-    let h: Node<'float'> = float(0)
-    const c3 = cell.mul(3), c5 = cell.mul(5)
-    for (let i = 0; i < SWELL; i++) {
-      const u = swell[i]
-      h = h.add(u.w.mul(smoothstep(c3, c5, swellLanes[i])).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-    }
-    return h
-  }
+  const swellAt = (w: Node<'vec2'>, cell: Node<'float'>, depth: Node<'float'>) => Fn(() => {
+    const out = float(0).toVar()
+    const sh = shoal(depth).toVar()
+    // Skip all 4 swell sin() waves on buried/dry clipmap vertices under islands and mountains.
+    If(sh.greaterThan(0.001), () => {
+      const h = float(0).toVar()
+      const c3 = cell.mul(3), c5 = cell.mul(5)
+      for (let i = 0; i < SWELL; i++) {
+        const u = swell[i]
+        If(u.w.notEqual(0).and(c3.lessThan(swellLanes[i])), () => {
+          h.addAssign(u.w.mul(smoothstep(c3, c5, swellLanes[i])).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+        })
+      }
+      out.assign(h.mul(sh))
+    })
+    return out
+  })()
 
   // Front side only: from above, a back face is the lava sea curving away past the horizon,
   // and no camera is ever under lava (ChaseCamera clamps every mode above it).
@@ -164,11 +172,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   if (o.clipmap) {
     const grid = clipmapNodes()
     const w = grid.world
-    material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell).mul(shoal(altitude.sub(bedAt(w, true)))), grid.local.y)
+    material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell, altitude.sub(bedAt(w, true))), grid.local.y)
   } else {
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz
-    material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacing).mul(shoal(positionGeometry.y.sub(bedAt(w, true)))), 0))
+    material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacing, positionGeometry.y.sub(bedAt(w, true))), 0))
   }
 
   // Shared by every pattern drawn on this surface: the distance, bubbles, the vehicle collars

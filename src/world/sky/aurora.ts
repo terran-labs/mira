@@ -143,12 +143,15 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         If(d.greaterThan(-0.01), () => {
           above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
         })
-        const band = mix(below, above, smoothstep(-0.01, 0.01, d))
-        const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
-        const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
-        const reach = smoothstep(0.05, 0.6, toward)
-        const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
-        light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+        const band = mix(below, above, smoothstep(-0.01, 0.01, d)).toVar() as N
+        // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
+        If(band.greaterThan(0.001), () => {
+          const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
+          const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
+          const reach = smoothstep(0.05, 0.6, toward)
+          const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
+          light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+        })
       })
     }).ElseIf((u.style as N).lessThan(2.5), () => {
       // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
@@ -169,11 +172,15 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5)
           const sheet = s1.mul(s1).mul(s1)
           const sheet2 = s2.mul(s2).mul(s2).mul(s2.sqrt()).mul(0.55)
-          const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
-          // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
-          const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
-          const rays = mix(float(0.55), float(1.0), fine)
-          light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+          const sheets = sheet.add(sheet2).toVar() as N
+          // Skip fine ray gradient noise and vertical exp() in dark gaps between curtains.
+          If(sheets.greaterThan(0.001), () => {
+            const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
+            // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
+            const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
+            const rays = mix(float(0.55), float(1.0), fine)
+            light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+          })
         })
       })
     }).Else(() => {
