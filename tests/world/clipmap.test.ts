@@ -8,6 +8,11 @@ import { RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from '.
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
+it('builds the terrain material nodes before a shader builder is active', () => {
+  const { position, normal, viewNormal, volcanic, road } = new ClipmapField().nodes()
+  for (const node of [position, normal, viewNormal, volcanic, road]) expect(node.isNode).toBe(true)
+})
+
 it('matches the child boundary to the parent hole across positive and negative camera snaps', () => {
   for (const x of [-124.01, -4.001, -2, -0.01, 0, 1.99, 4, 13.01, 1003]) {
     for (const s of [0.5, 1, 2, 4, 8, 16]) {

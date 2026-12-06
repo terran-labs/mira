@@ -95,12 +95,15 @@ export class ClipmapField {
     // corners per vertex (-25% atlas texture fetches on all outer rings and non-bicubic vertices).
     const low = f.x.add(f.y).lessThanEqual(1).toVar()
     const b = read(1, 0).toVar(), c = read(0, 1).toVar()
-    const corner = vec4(0).toVar()
-    If(low, () => {
-      corner.assign(read(0, 0))
-    }).Else(() => {
-      corner.assign(read(1, 1))
-    })
+    const corner = Fn(() => {
+      const value = vec4(0).toVar()
+      If(low, () => {
+        value.assign(read(0, 0))
+      }).Else(() => {
+        value.assign(read(1, 1))
+      })
+      return value
+    })().toVar()
     const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
       low.select(pCorner.add(pB.sub(pCorner).mul(f.x)).add(pC.sub(pCorner).mul(f.y)),
         pCorner.add(pC.sub(pCorner).mul(oneMinusFx)).add(pB.sub(pCorner).mul(oneMinusFy)))
