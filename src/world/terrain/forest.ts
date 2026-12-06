@@ -115,10 +115,17 @@ export const forestPass: TerrainPass = {
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
     const caves = data.caves ?? []
     const arches = data.arches ?? []
+    const archPiers: { x: number; z: number; pr2: number }[] = []
+    for (let ai = 0; ai < arches.length; ai++) {
+      const a = arches[ai]
+      const pr2 = (a.pierRadius + 4) * (a.pierRadius + 4)
+      for (const pier of archPierPositions(a)) archPiers.push({ x: pier.x, z: pier.z, pr2 })
+    }
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
     const cells = Math.floor(data.size / SPACING)
     const reach = L.islandRadius * 1.25
+    const reachSq = reach * reach
     const edge0 = 0.62 - cover * 1.1
     // Sparse kinds: cover 0.5 plants the intended density; the slider scales it.
     const sparse = cover * 2
@@ -130,7 +137,7 @@ export const forestPass: TerrainPass = {
         const h2 = hash2(cx, cz, seed + 1)
         const x = -half + (cx + 0.15 + 0.7 * unit(h)) * SPACING
         const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * SPACING
-        if (x * x + z * z > reach * reach) continue
+        if (x * x + z * z > reachSq) continue
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
         if (monument) {
@@ -141,23 +148,21 @@ export const forestPass: TerrainPass = {
         if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR)) continue
         if (caves.length) {
           let inCave = false
-          for (const c of caves) {
+          for (let ci = 0; ci < caves.length; ci++) {
+            const c = caves[ci]
             const cdx = wrapDelta(x, c.x, data.size)
             const cdz = wrapDelta(z, c.z, data.size)
             if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) { inCave = true; break }
           }
           if (inCave) continue
         }
-        if (arches.length) {
+        if (archPiers.length) {
           let inPier = false
-          for (const a of arches) {
-            const pr2 = (a.pierRadius + 4) * (a.pierRadius + 4)
-            for (const pier of archPierPositions(a)) {
-              const adx = wrapDelta(x, pier.x, data.size)
-              const adz = wrapDelta(z, pier.z, data.size)
-              if (adx * adx + adz * adz < pr2) { inPier = true; break }
-            }
-            if (inPier) break
+          for (let pi = 0; pi < archPiers.length; pi++) {
+            const pier = archPiers[pi]
+            const adx = wrapDelta(x, pier.x, data.size)
+            const adz = wrapDelta(z, pier.z, data.size)
+            if (adx * adx + adz * adz < pier.pr2) { inPier = true; break }
           }
           if (inPier) continue
         }
