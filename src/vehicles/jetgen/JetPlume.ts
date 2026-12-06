@@ -249,16 +249,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const pushes: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPush as THREE.Vector4 | undefined)
   const lengthParam: N = look.y, brightness: N = look.z, heat: N = look.w
   const port: N = where.y
-  const portHot: N = vec4(portIndex.equal(0).select(1, 0), portIndex.equal(1).select(1, 0), portIndex.equal(2).select(1, 0), portIndex.equal(3).select(1, 0))
-  const push: N = dot(pushes, portHot).mul(port)
-  const rear: N = float(1).sub(port), inner: N = float(1).sub(sheath)
+  const portHot: N = vec4(portIndex.equal(0).select(1, 0), portIndex.equal(1).select(1, 0), portIndex.equal(2).select(1, 0), portIndex.equal(3).select(1, 0)).toVar()
+  const push: N = dot(pushes, portHot).mul(port).toVar()
+  const rear: N = float(1).sub(port).toVar(), inner: N = float(1).sub(sheath)
   // The boom nacelles: smaller, dimmer, and swinging less than the main cone.
-  const boom: N = abs(side).mul(rear)
+  const boom: N = abs(side).mul(rear).toVar()
   const nacelleLength: N = mix(float(1), widths.z, boom), nacelleWidth: N = mix(float(1), widths.z.mul(.6).add(.4), boom)
   const nacellePower: N = mix(float(1), widths.z.mul(.7).add(.3), boom), nacelleVector: N = mix(float(1), widths.w, boom)
   // How far under water this thruster is.
   const sideHot: N = vec3(side.lessThan(-.5).select(1, 0), abs(side).lessThan(.5).select(1, 0), side.greaterThan(.5).select(1, 0))
-  const sub: N = mix(dot(subRear.xyz, sideHot), dot(subPort, portHot), port)
+  const sub: N = mix(dot(subRear.xyz, sideHot), dot(subPort, portHot), port).toVar()
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
   const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(rear)
   const phase: N = uniform(0).onObjectUpdate(({ object }) => object?.userData.repulsorPhase ?? 0)
@@ -273,17 +273,17 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // All 5 HSL->RGB conversions and hotExposure/dayBoost depend only on object uniforms: hoist & pack
   // the 4 exposure scalars into the .w lanes of the 4 colour varyings (saves 1 varying slot).
   const tag = half === 'far' ? 'Far' : 'Near'
-  const hotExp: N = hotExposureNode()
+  const hotExp: N = hotExposureNode().toVar()
   const dayFactor: N = smoothstep(.35, .95, hotExp)
-  const dayBoost: N = dayFactor.mul(look4.y)
+  const dayBoost: N = dayFactor.mul(look4.y).toVar()
   const vPlumeCore: N = vec4(hsl(0, 1, .5), hotExp).toVarying(`vPlumeCore${tag}`)
   const vPlumeShock: N = vec4(hsl(-10, 1, .6), dayBoost).toVarying(`vPlumeShock${tag}`)
   const vPlumeDeep: N = vec4(mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)), float(1).add(dayBoost.mul(1.35))).toVarying(`vPlumeDeep${tag}`)
   const vPlumeGlow: N = vec4(hsl(8, 1, .45), float(1).add(dayBoost.mul(.45))).toVarying(`vPlumeGlow${tag}`)
   const core: N = vPlumeCore.xyz, shock: N = vPlumeShock.xyz, deepTint: N = vPlumeDeep.xyz, glow: N = vPlumeGlow.xyz
   const hotExpV: N = vPlumeCore.w, dayBoostV: N = vPlumeShock.w, coverScale: N = vPlumeDeep.w, addedScale: N = vPlumeGlow.w
-  const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port)))
-  const strength: N = mix(state.y, state.w, port).mul(nacellePower)
+  const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
+  const strength: N = mix(state.y, state.w, port).mul(nacellePower).toVar()
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
   // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0).
@@ -292,7 +292,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     const p = port.toVar()
     If(p.greaterThan(0.001), () => {
       const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
-      const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
+      const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71)).toVar()
       const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
       const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
       out.assign(drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(p)))
@@ -315,15 +315,15 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
       out.assign(vec2(bandRaw.mul(m), haloVal))
     })
     return out
-  })()
+  })().toVar()
   const band: N = bandPair.x
   const ringHalo: N = bandPair.y
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled at its designed length; each vertex carries the vector that stretches
   // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
-  const designed: N = stretch.length()
-  const reach: N = designed.mul(length), full: N = designed.div(along.max(1e-3)).mul(length)
-  const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit)
+  const designed: N = stretch.length().toVar()
+  const reach: N = designed.mul(length).toVar(), full: N = designed.div(along.max(1e-3)).mul(length).toVar()
+  const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit).toVar()
   // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
   // so it never glows on the hull or outside the petals.
   // A look with a rear-view glow (rearGlow) swells its sheath as the view comes round behind:
@@ -335,7 +335,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
       out.assign(smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rv.x.min(1)).mul(rear))
     })
     return out
-  })(rearView)
+  })(rearView).toVar()
   const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
@@ -350,7 +350,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     })
     return out
   })()
-  const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
+  const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH))).toVar()
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
   // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0).
   const bend: N = Fn(() => {
