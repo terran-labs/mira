@@ -71,7 +71,23 @@ const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const add = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const unit = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+const unit = (a: V3): V3 => { const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+
+const COS_12 = new Float64Array(12)
+const SIN_12 = new Float64Array(12)
+for (let k = 0; k < 12; k++) {
+  const a = 2 * Math.PI * k / 12
+  COS_12[k] = Math.cos(a)
+  SIN_12[k] = Math.sin(a)
+}
+
+function det3(
+  a00: number, a01: number, a02: number,
+  a10: number, a11: number, a12: number,
+  a20: number, a21: number, a22: number,
+): number {
+  return a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20)
+}
 
 /** The four corners in the game's wheel order: front left, front right, rear left, rear right. */
 function corners(): { sx: number; sz: number; mount: V3; hub: V3 }[] {
@@ -134,19 +150,34 @@ export function buildSockets(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[]): 
  */
 function swell(m: Mesh, body: Surface | undefined, centre: V3, out: V3, along: V3, s: { a: number; b: number; h: number }, seg: number, rings: number): void {
   const u = unit(add(along, out, -dot(along, out))), w = cross(out, u)
-  const at = (r: number, j: number): V3 => {
-    const ang = 2 * Math.PI * j / seg
-    const flat = add(add(centre, u, s.a * r * Math.cos(ang)), w, s.b * r * Math.sin(ang))
-    const ground = body?.ray(add(flat, out, .5), [-out[0], -out[1], -out[2]], 1)?.point ?? body?.nearest(flat)?.point ?? flat
-    const f = (1 - r * r) ** 2
-    const p: V3 = [ground[0] + (flat[0] - ground[0]) * f, ground[1] + (flat[1] - ground[1]) * f, ground[2] + (flat[2] - ground[2]) * f]
-    return add(p, out, -SWELL.sink + (s.h + SWELL.sink) * f)
+  const negOut: V3 = [-out[0], -out[1], -out[2]]
+  const cosTab = new Float64Array(seg), sinTab = new Float64Array(seg)
+  const step = 2 * Math.PI / seg
+  for (let j = 0; j < seg; j++) { const a = step * j; cosTab[j] = Math.cos(a); sinTab[j] = Math.sin(a) }
+  const at = (r: number, c: number, sn: number): V3 => {
+    const uScale = s.a * r * c, wScale = s.b * r * sn
+    const flat: V3 = [centre[0] + u[0] * uScale + w[0] * wScale, centre[1] + u[1] * uScale + w[1] * wScale, centre[2] + u[2] * uScale + w[2] * wScale]
+    const ground = body?.ray([flat[0] + out[0] * .5, flat[1] + out[1] * .5, flat[2] + out[2] * .5], negOut, 1)?.point ?? body?.nearest(flat)?.point ?? flat
+    const oneMinusR2 = 1 - r * r
+    const f = oneMinusR2 * oneMinusR2
+    const lift = -SWELL.sink + (s.h + SWELL.sink) * f
+    return [
+      ground[0] + (flat[0] - ground[0]) * f + out[0] * lift,
+      ground[1] + (flat[1] - ground[1]) * f + out[1] * lift,
+      ground[2] + (flat[2] - ground[2]) * f + out[2] * lift,
+    ]
   }
   m.begin()
-  const loops = Array.from({ length: rings }, (_, k) => Array.from({ length: seg }, (_, j) => m.vec(at(1 - k / rings, j))))
+  const loops: number[][] = new Array(rings)
+  for (let k = 0; k < rings; k++) {
+    const r = 1 - k / rings, row: number[] = new Array(seg)
+    for (let j = 0; j < seg; j++) row[j] = m.vec(at(r, cosTab[j], sinTab[j]))
+    loops[k] = row
+  }
   for (let k = 0; k + 1 < rings; k++) m.skin(loops[k], loops[k + 1])
-  const top = m.vec(at(0, 0))
-  for (let j = 0; j < seg; j++) m.tri(loops[rings - 1][j], loops[rings - 1][(j + 1) % seg], top)
+  const top = m.vec(at(0, 1, 0))
+  const last = loops[rings - 1]
+  for (let j = 0; j < seg; j++) m.tri(last[j], last[(j + 1) % seg], top)
   m.orientAway(add(centre, out, -1))
 }
 
@@ -157,21 +188,23 @@ function swell(m: Mesh, body: Surface | undefined, centre: V3, out: V3, along: V
  */
 export function seatLamp(body: Surface, side: number): { centre: V3; axis: V3 } | undefined {
   const L = LAMP, cx = L.seat[0] * side, cy = L.seat[1]
-  const hits: V3[] = []
+  const rx = L.rx * 1.15, rz = L.rz * 1.15
+  const dir: V3 = [0, 0, 1]
+  let n = 0, sxx = 0, sxy = 0, sx = 0, syy = 0, sy = 0, sxz = 0, syz = 0, sz = 0
   for (let k = 0; k < 12; k++) {
-    const a = 2 * Math.PI * k / 12
-    const h = body.ray([cx + L.rx * 1.15 * Math.cos(a), cy + L.rz * 1.15 * Math.sin(a), -4], [0, 0, 1], 8)
-    if (h) hits.push(h.point)
+    const h = body.ray([cx + rx * COS_12[k], cy + rz * SIN_12[k], -4], dir, 8)
+    if (!h) continue
+    const [x, y, z] = h.point
+    n++; sxx += x * x; sxy += x * y; sx += x; syy += y * y; sy += y; sxz += x * z; syz += y * z; sz += z
   }
-  if (hits.length < 6) return undefined
+  if (n < 6) return undefined
   // Least squares plane z = a x + b y + c through the hits (normal equations, Cramer's rule).
-  let sxx = 0, sxy = 0, sx = 0, syy = 0, sy = 0, sxz = 0, syz = 0, sz = 0
-  for (const [x, y, z] of hits) { sxx += x * x; sxy += x * y; sx += x; syy += y * y; sy += y; sxz += x * z; syz += y * z; sz += z }
-  const n = hits.length, M = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], r = [sxz, syz, sz]
-  const det = (m: number[][]) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-  const D = det(M)
+  const D = det3(sxx, sxy, sx, sxy, syy, sy, sx, sy, n)
   if (Math.abs(D) < 1e-12) return undefined
-  const [a, b, c] = [0, 1, 2].map(k => det(M.map((row, i) => row.map((v, j) => j === k ? r[i] : v))) / D)
+  const invD = 1 / D
+  const a = det3(sxz, sxy, sx, syz, syy, sy, sz, sy, n) * invD
+  const b = det3(sxx, sxz, sx, sxy, syz, sy, sx, sz, n) * invD
+  const c = det3(sxx, sxy, sxz, sxy, syy, syz, sx, sy, sz) * invD
   const axis = unit([a, b, -1])
   return { centre: add([cx, cy, a * cx + b * cy + c], axis, L.lift), axis }
 }
@@ -180,19 +213,28 @@ function lamp(chrome: Mesh, lens: Mesh, side: number, detail: 0 | 1 | 2, body?: 
   const L = LAMP, seat = body && seatLamp(body, side)
   const n: V3 = seat?.axis ?? unit([L.axis[0] * side, L.axis[1], L.axis[2]]), c: V3 = seat?.centre ?? [L.centre[0] * side, L.centre[1], L.centre[2]]
   const right = unit(cross(n, [0, 1, 0])), up = cross(right, n), count = detail === 0 ? 14 : detail === 1 ? 10 : 8
-  const ring = (m: Mesh, [r, h]: [number, number]) => Array.from({ length: count }, (_, k) => {
-    const t = 2 * Math.PI * k / count
-    return m.vec(add(add(add(c, right, L.rx * r * Math.cos(t)), up, L.rz * r * Math.sin(t)), n, h))
-  })
+  const cosTab = new Float64Array(count), sinTab = new Float64Array(count)
+  const step = 2 * Math.PI / count
+  for (let k = 0; k < count; k++) { const t = step * k; cosTab[k] = Math.cos(t); sinTab[k] = Math.sin(t) }
+  const ring = (m: Mesh, [r, h]: [number, number]) => {
+    const out: number[] = new Array(count)
+    const rx = L.rx * r, rz = L.rz * r
+    const bx = c[0] + n[0] * h, by = c[1] + n[1] * h, bz = c[2] + n[2] * h
+    for (let k = 0; k < count; k++) {
+      const uScale = rx * cosTab[k], vScale = rz * sinTab[k]
+      out[k] = m.vert(bx + right[0] * uScale + up[0] * vScale, by + right[1] * uScale + up[1] * vScale, bz + right[2] * uScale + up[2] * vScale)
+    }
+    return out
+  }
   const back = add(c, n, -.3)
   chrome.begin()
-  const b = L.rings.slice(0, 3).map(r => ring(chrome, r))
-  chrome.skin(b[0], b[1]); chrome.skin(b[1], b[2])
-  if (detail < 2) { const h = L.halo.map(r => ring(chrome, r)); chrome.skin(h[0], h[1]); chrome.skin(h[1], h[2]) }
+  const b0 = ring(chrome, L.rings[0]), b1 = ring(chrome, L.rings[1]), b2 = ring(chrome, L.rings[2])
+  chrome.skin(b0, b1); chrome.skin(b1, b2)
+  if (detail < 2) { const h0 = ring(chrome, L.halo[0]), h1 = ring(chrome, L.halo[1]), h2 = ring(chrome, L.halo[2]); chrome.skin(h0, h1); chrome.skin(h1, h2) }
   chrome.orientAway(back)
   lens.begin()
-  const l = L.rings.slice(2).map(r => ring(lens, r))
-  lens.skin(l[0], l[1]); lens.skin(l[1], l[2]); lens.poly(l[2])
+  const l0 = ring(lens, L.rings[2]), l1 = ring(lens, L.rings[3]), l2 = ring(lens, L.rings[4])
+  lens.skin(l0, l1); lens.skin(l1, l2); lens.poly(l2)
   lens.orientAway(back)
 }
 
@@ -206,19 +248,29 @@ function ductLamp(lens: Mesh, side: number, detail: 0 | 1 | 2, body?: Surface): 
   const u = unit(add(maj, n, -dot(maj, n))), w = cross(n, u), count = detail === 0 ? 16 : detail === 1 ? 10 : 8
   let c: V3 = [L.centre[0] * side, L.centre[1], L.centre[2]]
   if (body) {
+    const negN: V3 = [-n[0], -n[1], -n[2]]
     let lift = -Infinity
     for (let k = 0; k <= 12; k++) {
-      const r = k ? .9 : 0, t = 2 * Math.PI * k / 12
-      const p = add(add(c, u, L.a * r * Math.cos(t)), w, L.b * r * Math.sin(t))
-      const h = body.ray(add(p, n, .2), [-n[0], -n[1], -n[2]], .3)
-      if (h) lift = Math.max(lift, dot(sub(h.point, c), n))
+      const r = k ? .9 : 0, ck = COS_12[k % 12], sk = SIN_12[k % 12]
+      const uScale = L.a * r * ck, wScale = L.b * r * sk
+      const h = body.ray([c[0] + u[0] * uScale + w[0] * wScale + n[0] * .2, c[1] + u[1] * uScale + w[1] * wScale + n[1] * .2, c[2] + u[2] * uScale + w[2] * wScale + n[2] * .2], negN, .3)
+      if (h) lift = Math.max(lift, (h.point[0] - c[0]) * n[0] + (h.point[1] - c[1]) * n[1] + (h.point[2] - c[2]) * n[2])
     }
     if (lift > -Infinity) c = add(c, n, lift + L.clear)
   }
-  const ring = (r: number, h: number) => Array.from({ length: count }, (_, k) => {
-    const t = 2 * Math.PI * k / count
-    return lens.vec(add(add(add(c, u, L.a * r * Math.cos(t)), w, L.b * r * Math.sin(t)), n, h))
-  })
+  const cosTab = new Float64Array(count), sinTab = new Float64Array(count)
+  const step = 2 * Math.PI / count
+  for (let k = 0; k < count; k++) { const t = step * k; cosTab[k] = Math.cos(t); sinTab[k] = Math.sin(t) }
+  const ring = (r: number, h: number) => {
+    const out: number[] = new Array(count)
+    const ra = L.a * r, rb = L.b * r
+    const bx = c[0] + n[0] * h, by = c[1] + n[1] * h, bz = c[2] + n[2] * h
+    for (let k = 0; k < count; k++) {
+      const uScale = ra * cosTab[k], wScale = rb * sinTab[k]
+      out[k] = lens.vert(bx + u[0] * uScale + w[0] * wScale, by + u[1] * uScale + w[1] * wScale, bz + u[2] * uScale + w[2] * wScale)
+    }
+    return out
+  }
   lens.begin()
   const rings = (detail === 2 ? [[1, 0], [.5, L.dome * .8]] : [[1, 0], [.75, L.dome * .55], [.4, L.dome * .9]]).map(([r, h]) => ring(r, h))
   for (let k = 0; k + 1 < rings.length; k++) lens.skin(rings[k], rings[k + 1])
