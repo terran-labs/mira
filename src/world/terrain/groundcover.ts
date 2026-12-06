@@ -1235,7 +1235,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
     const b = r.bounds
     const reach = best < FLOW_REACH ? best : FLOW_REACH
     if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width / 2
+    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
     if (d < best) {
       if (d <= 0) return 1
       best = d

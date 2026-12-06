@@ -2666,8 +2666,8 @@ export class SeabedLife implements System {
       if (entry.shoal && visible) this.partShoal(entry.shoal, dt, size)
       if (entry.detail) {
         const detailMax = kelpLimit + s.radius
-        const gap = visible && kelpReach > 0 && distSq <= detailMax * detailMax ? Math.sqrt(distSq) - s.radius : Infinity
-        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap, kelpReach, kelpHold, kelpBand)
+        const inDetail = visible && kelpReach > 0 && distSq <= detailMax * detailMax
+        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, inDetail, kelpReach, kelpHold, kelpBand)
       }
     }
   }
@@ -2683,13 +2683,13 @@ export class SeabedLife implements System {
    * material, so a plant changing form builds nothing.
    */
   private sortDetail(
-    entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number,
+    entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, inDetail: boolean,
     reach: number, hold: number, band: number,
   ): void {
     // With water.kelpMorph on, the detail distance follows the graphics level, a plant in its
     // full form keeps it `hold` metres past that distance, and there is no stippled fade.
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
-    if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
+    if (!inDetail) {
       d.mesh.visible = false
       if (!d.dealt) {
         farGeom.instanceCount = shown

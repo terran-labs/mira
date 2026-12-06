@@ -220,6 +220,17 @@ export function buildGrottoLayout(
 const LOD_REACH = [110, 40, 14] as const
 /** A mushroom steps to a finer level inside its distance less this share, and back to a coarser one outside it plus this share, so one at a boundary never flickers. */
 const LOD_HYSTERESIS = 0.1
+const LOD_REACH_SQ = [LOD_REACH[0] ** 2, LOD_REACH[1] ** 2, LOD_REACH[2] ** 2] as const
+const LOD_REACH_LO_SQ = [
+  (LOD_REACH[0] * (1 - LOD_HYSTERESIS)) ** 2,
+  (LOD_REACH[1] * (1 - LOD_HYSTERESIS)) ** 2,
+  (LOD_REACH[2] * (1 - LOD_HYSTERESIS)) ** 2,
+] as const
+const LOD_REACH_HI_SQ = [
+  (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2,
+  (LOD_REACH[1] * (1 + LOD_HYSTERESIS)) ** 2,
+  (LOD_REACH[2] * (1 + LOD_HYSTERESIS)) ** 2,
+] as const
 /** By graphics level: the finest level a device may draw, and how far its switch distances reach. */
 const LOD_CAP = [1, 1, 2, 2, 3, 3] as const
 const LOD_SCALE = [0.5, 0.6, 0.75, 0.9, 1, 1.2] as const
@@ -272,8 +283,8 @@ export class Grottos implements System {
   private builtTreatment = NaN
   private builtGrottoSeed = NaN
   private builtDensity = NaN
-  private builtSea = ''
-  private sea = ''
+  private builtSeaQ = NaN
+  private seaQ = NaN
   private builtSeed = NaN
   private syncX = NaN
   private syncZ = NaN
@@ -409,23 +420,23 @@ export class Grottos implements System {
   layout(): readonly GrottoSite[] { return this.sites }
 
   private settingsChanged(): boolean {
-    if (seaSettled()) this.sea = seaLevel().toFixed(1)
+    if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
-    const seaKey = treatment > 0 ? this.sea : ''
+    const seaKey = treatment > 0 ? this.seaQ : -1e9
     return scenerySpringPhysics.value !== this.builtSpring
       || treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
-      || seaKey !== this.builtSea
+      || seaKey !== this.builtSeaQ
   }
 
   private recordBuiltSettings(): void {
-    if (seaSettled()) this.sea = seaLevel().toFixed(1)
+    if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     this.builtSpring = scenerySpringPhysics.value
     this.builtTreatment = Math.round(worldGrottos.value)
     this.builtGrottoSeed = Math.round(worldGrottoSeed.value)
     this.builtDensity = worldGrottoDensity.value
-    this.builtSea = this.builtTreatment > 0 ? this.sea : ''
+    this.builtSeaQ = this.builtTreatment > 0 ? this.seaQ : -1e9
   }
 
   private clear(): void {
@@ -639,17 +650,17 @@ export class Grottos implements System {
           const now = s.level[i] < 0 ? -1 : s.level[i]
           if (c) {
             const dx = pl.x + offX, dy = pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, dz = pl.z + offZ
-            const invScale = 1 / (pl.scale * lodScale)
-            const dSq = (dx * dx + dy * dy + dz * dz) * invScale * invScale
-            if (dSq > farCutSq) {
+            const rawDSq = dx * dx + dy * dy + dz * dz
+            const effScale = pl.scale * lodScale
+            const effScaleSq = effScale * effScale
+            if (rawDSq > effScaleSq * farCutSq) {
               want = 0
             } else {
-              const d = Math.sqrt(dSq)
-              want = d < LOD_REACH[2] ? 3 : d < LOD_REACH[1] ? 2 : d < LOD_REACH[0] ? 1 : 0
+              want = rawDSq < effScaleSq * LOD_REACH_SQ[2] ? 3 : rawDSq < effScaleSq * LOD_REACH_SQ[1] ? 2 : rawDSq < effScaleSq * LOD_REACH_SQ[0] ? 1 : 0
               // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
               if (now >= 0 && want !== now) {
-                const edge = LOD_REACH[Math.min(want, now)]
-                if (want > now ? d > edge * (1 - LOD_HYSTERESIS) : d < edge * (1 + LOD_HYSTERESIS)) want = now
+                const k = want < now ? want : now
+                if (want > now ? rawDSq > effScaleSq * LOD_REACH_LO_SQ[k] : rawDSq < effScaleSq * LOD_REACH_HI_SQ[k]) want = now
               }
             }
           } else {
