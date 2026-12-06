@@ -240,6 +240,11 @@ export class LandmarkVoice {
    */
   update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number): LandmarkMix {
     if (this.disposed) return this.last
+    const visit = sanctuaryVisit
+    const phenomena = monumentPhenomena.value
+    if (!s.active && this.lastGain === 0 && this.lastShimmer === 0 && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
+      return this.last
+    }
     if (s.active && (!this.chordInit || s.kind !== this.chordKind || s.seed !== this.chordSeed)) {
       // A first chord is set while silent; a later one glides, under a gain that is falling anyway.
       this.tune(landmarkChord(s.kind, s.seed), !this.chordInit)
@@ -251,8 +256,6 @@ export class LandmarkVoice {
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
     const now = knownNow ?? this.context.currentTime
-    const visit = sanctuaryVisit
-    const phenomena = monumentPhenomena.value
     const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
       scheduleSanctuaryThunder(this.thunder.gain, now)

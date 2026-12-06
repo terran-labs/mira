@@ -134,19 +134,21 @@ export class WeatherWind {
     this.airspeed = Math.sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z)
     const air = atmoLive.on ? atmoLive.air : atmosphereValue()
     const voice = windVoice(this.airspeed, air, this.voiceScratch)
-    // Camera right: (1, 0, 0) rotated by the camera's quaternion.
-    const q = rotation
-    this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
-    this.right.y = 2 * (q.x * q.y + q.w * q.z)
-    this.right.z = 2 * (q.x * q.z - q.w * q.y)
-
     const levelTarget = enabled ? voice.level * windVolume.value : 0
     if (!(Math.abs(levelTarget - this.lastLevel) <= 1e-4)) { this.lastLevel = levelTarget; this.level.gain.setTargetAtTime(levelTarget, now, 0.25) }
-    if (!(Math.abs(voice.body - this.lastBody) <= 0.5)) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
-    if (!(Math.abs(voice.whistle - this.lastWhistle) <= 0.5)) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
-    if (!(Math.abs(voice.whistleLevel - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
-    const panTarget = windPan(rel, this.right, this.airspeed)
-    if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
+    // Skip filter/whistle/pan AudioParam updates when wind voice is silent.
+    if (levelTarget > 1e-4 || this.lastLevel > 1e-4) {
+      // Camera right: (1, 0, 0) rotated by the camera's quaternion.
+      const q = rotation
+      this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
+      this.right.y = 2 * (q.x * q.y + q.w * q.z)
+      this.right.z = 2 * (q.x * q.z - q.w * q.y)
+      if (!(Math.abs(voice.body - this.lastBody) <= 0.5)) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
+      if (!(Math.abs(voice.whistle - this.lastWhistle) <= 0.5)) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
+      if (!(Math.abs(voice.whistleLevel - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
+      const panTarget = windPan(rel, this.right, this.airspeed)
+      if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
+    }
     return unit(Math.sqrt(w.x * w.x + w.z * w.z) / FULL_STRENGTH) * unit(air)
   }
 
