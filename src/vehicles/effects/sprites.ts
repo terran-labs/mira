@@ -113,16 +113,22 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
     const out = float(1).toVar()
     const d = depth.toVar()
     If(d.greaterThan(0.001), () => {
-      const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
       const ribFade = float(1).sub(smoothstep(.12, .35, fwU))
       const ribDepth = d.mul(.16).mul(ribFade).toVar()
-      const rib = float(1).sub(ribDepth).add(smoothstep(.15, .6, wave).mul(ribDepth))
+      const rib = float(1).toVar()
+      If(ribDepth.greaterThan(0.001), () => {
+        const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
+        rib.assign(float(1).sub(ribDepth).add(smoothstep(.15, .6, wave).mul(ribDepth)))
+      })
       // Lug blocks: three chevrons to a quad, pointing along the mark. A whole number, so the
       // pattern runs on from one quad into the next.
-      const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
       const lugFade = float(1).sub(smoothstep(.12, .35, fwV))
       const lugDepth = d.mul(.25).mul(lugFade).toVar()
-      const lug = float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth))
+      const lug = float(1).toVar()
+      If(lugDepth.greaterThan(0.001), () => {
+        const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
+        lug.assign(float(1).sub(lugDepth).add(smoothstep(0, .14, chevron).mul(float(1).sub(smoothstep(.62, .78, chevron))).mul(lugDepth)))
+      })
       out.assign(rib.mul(lug))
     })
     return out
@@ -297,53 +303,53 @@ export interface FlameShape { heat: N; cover: N }
  * heart of the root is yellow white, the body is orange and the tip and fringe crimson.
  */
 export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: number, spread: N = float(0), loose: N = float(0)): FlameShape {
-  const y = p.y.clamp(0, 1).toVar()
-  // A fire line samples the noise three times as fast across, which is what makes it many tongues.
-  const wide = p.x.mul(mix(float(1), float(3.1), spread)).toVar()
-  const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow))).toVar()
-  const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7)))).toVar()
-  const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))).toVar() : mid
-  // Guard single-tongue (sin/pow+div) and wall-line branches separately so tongues skip wall math and fire lines skip tongue curl/pow/div.
-  const bodyShape = Fn(() => {
-    const out = float(0).toVar()
-    const sp = spread.toVar()
-    If(sp.lessThan(0.999), () => {
-      // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
-      // flame stays planted) and most at the tip.
-      const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
-      const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
-      const x = p.x.add(curl)
-      // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
-      const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
-      const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
-      out.addAssign(tongue.mul(float(1).sub(sp)))
-    })
-    If(sp.greaterThan(0.001), () => {
-      const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
-      out.addAssign(wall.mul(sp))
-    })
-    return out
-  })()
-  const tear = mid.mul(.8).add(fine.mul(.55)).mul(y.mul(1.4).add(.1))
-  const root = Fn(() => {
-    const out = float(0).toVar()
-    const planted = float(1).sub(loose).toVar()
-    If(planted.greaterThan(0.001).and(y.lessThan(0.3)), () => {
-      out.assign(float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted))
-    })
-    return out
-  })()
-  // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
-  // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
-  const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), spread), float(.42), loose), y)
-  const raw = bodyShape.sub(tear).add(root).mul(foot).mul(float(1).sub(smoothstep(.8, 1, y)))
-  // Guard pow(1.45) and smoothstep behind raw > 0.01 (transparent outer flame margins have cover == 0).
   const hc = Fn(() => {
     const out = vec2(0, 0).toVar()
-    const r = raw.toVar()
-    If(r.greaterThan(0.01), () => {
-      const heat = r.min(1).toVar()
-      out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), smoothstep(.01, .2, heat)))
+    const y = p.y.clamp(0, 1).toVar()
+    // Top and bottom quad borders have foot == 0 or topFade == 0: skip all 3 noise octaves and pow().
+    If(y.greaterThan(0.001).and(y.lessThan(0.999)), () => {
+      // A fire line samples the noise three times as fast across, which is what makes it many tongues.
+      const sp = spread.toVar()
+      const wide = p.x.mul(mix(float(1), float(3.1), sp)).toVar()
+      const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow))).toVar()
+      const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7)))).toVar()
+      // Guard single-tongue (sin/pow+div) and wall-line branches separately so tongues skip wall math and fire lines skip tongue curl/pow/div.
+      const bodyShape = float(0).toVar()
+      If(sp.lessThan(0.999), () => {
+        // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
+        // flame stays planted) and most at the tip.
+        const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
+        const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
+        const x = p.x.add(curl)
+        // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
+        const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
+        const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
+        bodyShape.addAssign(tongue.mul(float(1).sub(sp)))
+      })
+      If(sp.greaterThan(0.001), () => {
+        const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
+        bodyShape.addAssign(wall.mul(sp))
+      })
+      const root = float(0).toVar()
+      const planted = float(1).sub(loose).toVar()
+      If(planted.greaterThan(0.001).and(y.lessThan(0.3)), () => {
+        root.assign(float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted))
+      })
+      // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
+      // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
+      const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), sp), float(.42), loose), y)
+      const env = foot.mul(float(1).sub(smoothstep(.8, 1, y))).toVar()
+      const tearScale = y.mul(1.4).add(.1).toVar()
+      const preFine = bodyShape.add(root).sub(mid.mul(.8).mul(tearScale)).toVar()
+      // Since fine >= 0 and tearScale > 0, subtracting fine can only lower raw; skip 3rd fireNoise on >50% dark margins.
+      If(preFine.mul(env).greaterThan(0.01), () => {
+        const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))) : mid
+        const r = preFine.sub(fine.mul(.55).mul(tearScale)).mul(env).toVar()
+        If(r.greaterThan(0.01), () => {
+          const heat = r.min(1).toVar()
+          out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), smoothstep(.01, .2, heat)))
+        })
+      })
     })
     return out
   })().toVar()
