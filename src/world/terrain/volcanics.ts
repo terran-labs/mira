@@ -169,12 +169,12 @@ class GeyserPlume {
       geometry.setAttribute('geyserSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
       const seed = attribute('geyserSeed', 'vec3')
-      const age = fract(this.clock.mul(smoke ? 1 / 3.2 : 1 / 1.35).add(seed.x))
+      const age = fract(this.clock.mul(smoke ? 1 / 3.2 : 1 / 1.35).add(seed.x)).toVar()
       const reach = this.size.y.mul(this.intensity).max(this.telegraph.mul(5.5))
-      const angle = seed.y.mul(Math.PI * 2).add(age.mul(seed.z.sub(0.5).mul(6.5)))
+      const angle = seed.y.mul(Math.PI * 2).add(age.mul(seed.z.sub(0.5).mul(6.5))).toVar()
       const spread = smoke ? mix(float(0.32), float(1.75), age) : mix(float(0.18), float(1.05), age)
-      const rad = this.size.x.mul(spread).mul(seed.z.mul(0.6).add(0.4))
-      const drift = this.wind.mul(age).mul(smoke ? 3.2 : 1.2)
+      const rad = this.size.x.mul(spread).mul(seed.z.mul(0.6).add(0.4)).toVar()
+      const drift = this.wind.mul(age).mul(smoke ? 3.2 : 1.2).toVar()
       const rise = age.mul(reach).mul(smoke ? 1.25 : seed.z.mul(0.4).add(0.65))
 
       const material = new THREE.SpriteNodeMaterial({
@@ -183,7 +183,7 @@ class GeyserPlume {
         blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
       })
       material.positionNode = this.origin.add(vec3(angle.cos().mul(rad).add(drift.x), rise, angle.sin().mul(rad).add(drift.y)))
-      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age))
+      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).toVar()
       material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
 
       // Hoist per-particle colour and life*active fade into one vertex varying, and skip outer corners.
@@ -193,12 +193,12 @@ class GeyserPlume {
         ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), smoothstep(0.05, 0.5, age)).mul(this.dim)
         : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), smoothstep(0, 0.72, age)).mul(this.dim)
       const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
-      const pUv = uv().sub(0.5)
       const disc2 = Fn(() => {
         const out = float(0).toVar()
-        const r2 = pUv.dot(pUv)
+        const pUv = uv().sub(0.5).toVar()
+        const r2 = pUv.dot(pUv).toVar()
         If(r2.lessThan(0.25), () => {
-          const d = float(1).sub(smoothstep(0.06, 0.5, r2.sqrt()))
+          const d = float(1).sub(smoothstep(0.06, 0.5, r2.sqrt())).toVar()
           out.assign(d.mul(d))
         })
         return out

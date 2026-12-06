@@ -208,11 +208,12 @@ export class NaturalArches implements System {
     // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
     // Skip ice tinting on the 8 non-ice worlds where iceLook == 0.
     const finalCol = Fn(() => {
-      const out = vec3(baseCol).toVar()
+      const base = vec3(baseCol).toVar()
+      const out = vec3(base).toVar()
       const iceW = iceLook.mul(this.sunLightTint).toVar()
       If(iceW.greaterThan(0.001), () => {
-        const iceTint = mix(vec3(0.54, 0.78, 0.94), baseCol, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
-        out.assign(mix(baseCol, iceTint, iceW))
+        const iceTint = mix(vec3(0.54, 0.78, 0.94), base, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+        out.assign(mix(base, iceTint, iceW))
       })
       return out
     })().toVar()

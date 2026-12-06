@@ -46,11 +46,12 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
   // Skip multi-octave flameWisp FBM and 5-stop wispOutput outside the wisp vertical/horizontal envelope.
   const out = Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()
-    const qy = q.y.toVar()
-    If(qy.greaterThan(0).and(qy.lessThan(1)).and(q.x.abs().lessThan(1.3)), () => {
+    const qv = q.toVar()
+    const qy = qv.y
+    If(qy.greaterThan(0).and(qy.lessThan(1)).and(qv.x.abs().lessThan(1.3)), () => {
       // The same climb rate as a wisp over open lava (LavaAmbient).
       const flow = age.mul(float(1.5).add(seed.x.mul(0.9))).add(seed.y.mul(17))
-      const shape = flameWisp(q, seed, flow, shared!.turbulence)
+      const shape = flameWisp(qv, seed, flow, shared!.turbulence)
       // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
       // keeps the noise outside it from leaking through the haze. (0.04 < 0.5 => single smoothstep on min).
       const inside = smoothstep(0, 0.04, qy.min(float(1).sub(qy)))
@@ -60,6 +61,6 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
       res.assign(vec4(lit.rgb, lit.alpha))
     })
     return res
-  })()
+  })().toVar()
   return { rgb: out.xyz, alpha: out.w }
 }

@@ -31,13 +31,13 @@ export class ThermalPlumes implements System {
   constructor(private readonly game: Game, private readonly terrain: Terrain, _sunDirection: THREE.Vector3) {
     this.material.opacityNode = Fn(() => {
       const out = float(0).toVar()
-      const local = uv().sub(0.5)
+      const local = uv().sub(0.5).toVar()
       const lx = local.x.toVar()
       // Uncalibrated plumes (default) skip per-pixel sin() bend completely.
       If(this.calibrated.greaterThan(0.5), () => {
         lx.addAssign(local.y.mul(8).sin().mul(0.16))
       })
-      const d2 = lx.mul(lx).add(local.y.mul(local.y))
+      const d2 = lx.mul(lx).add(local.y.mul(local.y)).toVar()
       // Skip sqrt() + smoothstep on the ~21.5% transparent corners outside radius 0.5.
       If(d2.lessThan(0.25), () => {
         out.assign(float(1).sub(smoothstep(0.02, 0.5, d2.sqrt())).mul(this.plumeGain))
