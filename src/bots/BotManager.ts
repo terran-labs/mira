@@ -204,18 +204,22 @@ export class BotManager implements System {
     const brains = this.brains
     if (!match) { for (const b of brains) { b.gameTarget = null; b.gameSlot = 0; b.gameOf = 1 } return }
     const wrap = this.terrain.wrapSize
-    const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => wrap ? wrapDistance(a.x, a.z, b.x, b.z, wrap) : Math.hypot(a.x - b.x, a.z - b.z)
+    const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+      if (wrap) return wrapDistance(a.x, a.z, b.x, b.z, wrap)
+      const dx = a.x - b.x, dz = a.z - b.z
+      return Math.sqrt(dx * dx + dz * dz)
+    }
     const isBot = new Set<Vehicle>(this.bots)
     // Snapshot each valid vehicle's Rapier translation once instead of repeating FFI reads inside sort/filter/candidate.
     const posOf = new Map<Vehicle, { x: number; y: number; z: number }>()
     const everyone: Vehicle[] = []
     for (let i = 0; i < this.targets.length; i++) {
       const v = this.targets[i]
-      if (!isBot.has(v) && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
+      if (!isBot.has(v) && !v.detached && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
     }
     for (let i = 0; i < this.bots.length; i++) {
       const v = this.bots[i]
-      if (v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
+      if (!v.detached && v.body.isValid()) { everyone.push(v); posOf.set(v, v.body.translation()) }
     }
     const idOf = new Map<Vehicle, string>()
     const byId = new Map<string, Vehicle>()

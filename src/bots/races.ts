@@ -52,10 +52,11 @@ export class BotRaces {
   }
   /** Destination for a participating bot. Countdown asks it to wait; humans keep control. */
   goal(vehicle: Vehicle): { countdown: boolean; destination: RaceUpdate['destination'] } | null {
-    if (!this.state || !this.acknowledged || !['countdown', 'running'].includes(this.state.phase)) return null
+    const state = this.state
+    if (!state || !this.acknowledged || (state.phase !== 'countdown' && state.phase !== 'running')) return null
     const candidate = this.hooks?.candidates().find(c => !c.human && c.vehicle === vehicle)
-    if (!candidate || !this.state.participants.some(p => p.id === candidate.id && p.status === 'racing')) return null
-    return { countdown: this.state.phase === 'countdown', destination: this.state.destination }
+    if (!candidate || !state.participants.some(p => p.id === candidate.id && p.status === 'racing')) return null
+    return { countdown: state.phase === 'countdown', destination: state.destination }
   }
   update() {
     if (!this.hooks) return
@@ -96,22 +97,24 @@ export class BotRaces {
     let winner: number | null = null, earliest = Infinity
     for (const p of racing) {
       const c = candidates.find(c => c.id === p.id)!, raw = c.vehicle.body.translation(), w = this.terrain.wrapSize
-      const here = { x: w ? nearestImage(raw.x, goal.x, w) : raw.x, y: raw.y, z: w ? nearestImage(raw.z, goal.z, w) : raw.z }
-      const old = this.previous.get(p.id) ?? here
-      this.previous.set(p.id, here)
+      const hx = w ? nearestImage(raw.x, goal.x, w) : raw.x, hy = raw.y, hz = w ? nearestImage(raw.z, goal.z, w) : raw.z
+      let prev = this.previous.get(p.id)
+      const ox0 = prev ? prev.x : hx, oy0 = prev ? prev.y : hy, oz0 = prev ? prev.z : hz
+      if (prev) { prev.x = hx; prev.y = hy; prev.z = hz }
+      else this.previous.set(p.id, { x: hx, y: hy, z: hz })
       // A recovery teleport cannot win. The next ordinary step may cross the finish.
-      if (Math.hypot(here.x - old.x, here.y - old.y, here.z - old.z) > 15) continue
-      const dx = here.x - old.x, dz = here.z - old.z, length2 = dx * dx + dz * dz
-      const ox = old.x - goal.x, oz = old.z - goal.z
+      const dx = hx - ox0, dy = hy - oy0, dz = hz - oz0
+      if (dx * dx + dy * dy + dz * dz > 225) continue
+      const length2 = dx * dx + dz * dz
+      const ox = ox0 - goal.x, oz = oz0 - goal.z
       // Count entry through the finish circle, not merely being parked inside after a reset.
       const outside = ox * ox + oz * oz - goal.radius * goal.radius
       if (outside <= 0 || length2 < 1e-8) continue
       const dot = ox * dx + oz * dz, discriminant = dot * dot - length2 * outside
       if (discriminant < 0) continue
       const t = (-dot - Math.sqrt(discriminant)) / length2
-      const y = old.y + t * (here.y - old.y)
+      const y = oy0 + t * dy
       if (t >= 0 && t <= 1 && Math.abs(y - goal.y) < 6 && (t < earliest || t === earliest && p.id < (winner ?? Infinity))) { winner = p.id; earliest = t }
-
     }
     if (winner !== null) {
       state.participants.find(p => p.id === winner)!.status = 'finished'

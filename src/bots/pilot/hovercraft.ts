@@ -17,7 +17,7 @@
  * stuckFor so the mind can choose another route.
  */
 import * as THREE from 'three/webgpu'
-import { params } from '../../../shared/params'
+import { hoverSubMode } from '../../../shared/previewParams'
 import type { InputState } from '../../core/Input'
 import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
@@ -59,7 +59,7 @@ const headingError = (fx: number, fz: number, dx: number, dz: number) => Math.at
 export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const profile: NavProfile = { maxGrade: .38, liquid: 'surface', flies: false, roadCost: .6, cruiseAltitude: 0 }
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
-  const q = new THREE.Quaternion(), forward = new THREE.Vector3(), up = new THREE.Vector3(), normal = new THREE.Vector3()
+  const normal = new THREE.Vector3()
   let best = Infinity, goalX = NaN, goalZ = NaN
   let holding = false
   let wasSub = vehicle.wingsOpen, subCooldown = 0
@@ -73,7 +73,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   }
 
   function waterDepth(x: number, z: number): number {
-    return waterSurface(x, z) - terrain.heightAt(x, z)
+    const s = waterSurface(x, z)
+    return Number.isFinite(s) ? s - terrain.heightAt(x, z) : -Infinity
   }
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
@@ -84,18 +85,17 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const v = pose ? pose.linvel : body.linvel()
     const r = pose ? pose.rot : body.rotation()
     const qx = r.x, qy = r.y, qz = r.z, qw = r.w
-    q.set(qx, qy, qz, qw)
-    forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
-    up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
-    const fLen = Math.sqrt(forward.x * forward.x + forward.z * forward.z) || 1
+    const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
+    const upY = 1 - 2 * (qx * qx + qz * qz)
+    const fLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
     const invFLen = 1 / fLen
-    const fx = forward.x * invFLen, fz = forward.z * invFLen
+    const fx = fwdX * invFLen, fz = fwdZ * invFLen
     const vx = v.x, vz = v.z, speedNow = Math.sqrt(vx * vx + vz * vz)
     let subLatch = vehicle.input.special
     input.special = false; input.fire = false; input.z = 0; input.w = 0
     input.x = 0; input.y = 0; input.brakes = false
 
-    status.flipped = up.y < .3
+    status.flipped = upY < .3
     status.airborne = vehicle.wheelsGrounded === 0
 
     const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.sqrt(dx * dx + dz * dz)
@@ -121,13 +121,13 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const facingErr = headingError(fx, fz, ux, uz)
     let surfacing = false
     // Daydream shares this pilot, but the player's Space latch belongs to the player.
-    if (vehicle.botDriven && !vehicle.isLocal && params.get('hover.subMode')?.value) {
+    if (vehicle.botDriven && !vehicle.isLocal && hoverSubMode.value) {
       const sub = vehicle.wingsOpen
       subCooldown = sub === wasSub ? Math.max(0, subCooldown - dt) : tune.subCooldown
       wasSub = sub
       const surface = waterSurface(p.x, p.z)
       const depth = surface - p.y
-      const bottomClearance = surface - terrain.heightAt(p.x, p.z)
+      const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
       const throughWater = stop === undefined && !status.flipped && backOff <= 0 && goal.speed > 0
       const clearRoute = (minDepth: number) =>
         bottomClearance >= minDepth &&

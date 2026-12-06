@@ -3,7 +3,6 @@
  * the tank. It holds a speed, slows into corners, comes to rest when asked, and backs out
  * when it stops making progress. It never touches the rigid body; it only writes controls.
  */
-import { Quaternion, Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -30,7 +29,6 @@ export function headingError(forward: { x: number; z: number }, delta: { x: numb
 }
 
 export function createGroundPilot(vehicle: Vehicle): Pilot {
-  const q = new Quaternion(), forward = new Vector3(), up = new Vector3()
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   let checkTime = 0, reverseTime = 0, brakeTime = 0, lastX = NaN, lastZ = NaN
   // What the driver's hands and feet are doing now; controls move toward what is wanted.
@@ -44,14 +42,13 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       const v = pose ? pose.linvel : vehicle.body.linvel()
       const r = pose ? pose.rot : vehicle.body.rotation()
       const qx = r.x, qy = r.y, qz = r.z, qw = r.w
-      q.set(qx, qy, qz, qw)
-      forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
-      up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
-      const flat = Math.sqrt(forward.x * forward.x + forward.z * forward.z) || 1
-      const forwardSpeed = (v.x * forward.x + v.z * forward.z) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
+      const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
+      const upY = 1 - 2 * (qx * qx + qz * qz)
+      const flat = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+      const forwardSpeed = (v.x * fwdX + v.z * fwdZ) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
       const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
-      const error = Math.atan2(forward.x * dz - forward.z * dx, forward.x * dx + forward.z * dz)
-      status.flipped = up.y < 0.2
+      const error = Math.atan2(fwdX * dz - fwdZ * dx, fwdX * dx + fwdZ * dz)
+      status.flipped = upY < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
       input.x = input.y = input.z = input.w = 0
       input.brakes = input.fire = false

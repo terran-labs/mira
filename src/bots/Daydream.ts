@@ -104,7 +104,7 @@ export class Daydream implements System {
   update(dt: number): void {
     const input = this.game.input
     const playing = !input.suspended && !this.blocked?.() && (typeof document === 'undefined' || !document.hidden)
-    if (!playing || !this.pilot || !(daydreamSeconds.value > 0) || !this.player.body.isValid()) {
+    if (!playing || !this.pilot || !(daydreamSeconds.value > 0) || this.player.detached || !this.player.body.isValid()) {
       this.idleFor = 0; this.touched = false
       if (this.active) this.release()
       return
@@ -176,10 +176,13 @@ export class Daydream implements System {
    * steps of this frame already see it.
    */
   private write(x: number, y: number, z: number, w: number, brakes: boolean, special: boolean): void {
-    const { state, external } = this.game.input, values = { x, y, z, w }
-    for (const axis of AXES) { state[axis] = values[axis]; if (external) external[axis] = values[axis] }
+    const { state, external } = this.game.input
+    state.x = x; state.y = y; state.z = z; state.w = w
     state.brakes = brakes; state.fire = false; state.special = special
-    if (external) { external.brakes = brakes; external.fire = false }
+    if (external) {
+      external.x = x; external.y = y; external.z = z; external.w = w
+      external.brakes = brakes; external.fire = false
+    }
   }
 
   private gamepadBusy(): boolean {
