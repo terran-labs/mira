@@ -561,7 +561,8 @@ export class MiraBuggySkin implements BuggySkin {
   private syncAllWheels(): void {
     for (let i = 0; i < this.wheels.length; i++) {
       const w = this.wheels[i]
-      this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x, true)
+      const spin = this.lastWheelPose[i * 5 + 4]
+      this.setWheel(i, w.position, w.rotation.y, Number.isFinite(spin) ? spin : 0, true)
     }
   }
 
@@ -582,31 +583,36 @@ export class MiraBuggySkin implements BuggySkin {
     const posChanged = force || lp[pOff] !== localPosition.x || lp[pOff + 1] !== localPosition.y || lp[pOff + 2] !== localPosition.z
     const steerChanged = force || lp[pOff + 3] !== steerAngle
     const spinChanged = force || lp[pOff + 4] !== spinAngle
-    if (!posChanged && !steerChanged && !spinChanged) {
+    const scaleChanged = force || wheel.scale.x !== this.tyreScale.x || wheel.scale.y !== this.tyreScale.y || wheel.scale.z !== this.tyreScale.z
+    if (!posChanged && !steerChanged && !spinChanged && !scaleChanged) {
       this.spinRate[index] = 0
       return
     }
     lp[pOff] = localPosition.x; lp[pOff + 1] = localPosition.y; lp[pOff + 2] = localPosition.z
     lp[pOff + 3] = steerAngle; lp[pOff + 4] = spinAngle
-    wheel.position.copy(localPosition)
-    wheel.scale.copy(this.tyreScale)
+    if (posChanged) wheel.position.copy(localPosition)
+    if (scaleChanged) wheel.scale.copy(this.tyreScale)
     // Same transform as the former single 'YXZ' Euler (steer, then spin), split so the Mira
     // stator can steer and travel with the wheel without spinning: Unity's prefab spins only
     // the `Roll` child (tyre and rotor ring), while `Rim` (the stator) sits on the steered root.
-    wheel.rotation.set(0, steerAngle, 0)
-    this.rollers[index].rotation.x = spinAngle
+    if (steerChanged) wheel.rotation.set(0, steerAngle, 0)
     // Only compute and upload instance matrices for batches that are visible at the active detail level.
     const wantTyre = Boolean(this.tyreBatch?.visible)
     const wantMidTyre = Boolean(this.midTyres?.visible)
     const wantStrut = Boolean(this.struts?.visible)
     const wantMidArm = Boolean(this.midArms?.visible)
     const wantShock = Boolean(this.shocks?.visible)
-    const wantStator = (posChanged || steerChanged) && wantStrut && this.stators.length > 0 && this.stators[0].visible
+    const wantStator = (posChanged || steerChanged || scaleChanged) && wantStrut && this.stators.length > 0 && this.stators[0].visible
     if (wantTyre || wantMidTyre || wantStator) {
-      if (posChanged || steerChanged || force) wheel.updateMatrix()
+      if (posChanged || steerChanged || scaleChanged) wheel.updateMatrix()
       if (wantTyre || wantMidTyre) {
-        this.rollers[index].updateMatrix()
-        scratch.matrix.multiplyMatrices(wheel.matrix, this.rollers[index].matrix)
+        // Right-multiply wheel.matrix by RotX(spinAngle) directly (skips Euler->Quat->Matrix4.compose per wheel).
+        const we = wheel.matrix.elements, me = scratch.matrix.elements
+        const c = Math.cos(spinAngle), s = Math.sin(spinAngle)
+        me[0] = we[0]; me[1] = we[1]; me[2] = we[2]; me[3] = 0
+        me[4] = we[4] * c + we[8] * s; me[5] = we[5] * c + we[9] * s; me[6] = we[6] * c + we[10] * s; me[7] = 0
+        me[8] = we[8] * c - we[4] * s; me[9] = we[9] * c - we[5] * s; me[10] = we[10] * c - we[6] * s; me[11] = 0
+        me[12] = we[12]; me[13] = we[13]; me[14] = we[14]; me[15] = 1
         if (wantTyre) { this.tyreBatch!.setMatrixAt(index, scratch.matrix); this.tyreBatch!.instanceMatrix.needsUpdate = true }
         if (wantMidTyre) { this.midTyres!.setMatrixAt(index, scratch.matrix); this.midTyres!.instanceMatrix.needsUpdate = true }
       }
