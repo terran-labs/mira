@@ -1187,7 +1187,7 @@ export class PostChain {
       )
       disposables.push(giNode, filter, filtered)
       giFilteredRef = filtered
-      const giSample = filtered.sample(screenUV)
+      const giSample = filtered.sample(screenUV).toVar()
       const occlusion: N = aoOn ? giSample.a : float(1)
       scenePass.contextNode = builtinGIContext(occlusion, giSample.rgb)
     }
@@ -1430,12 +1430,11 @@ export class PostChain {
       disposables.push(first, focusTex)
       horizontalRef = first
       focusRef = focusTex
-      const sharp = hdr
-      hdr = Fn(() => {
+      const applyFocus = Fn(([sharp]: [N]) => {
         const c = vec3(sharp).toVar()
         // In air this branch is the whole cost: one uniform compare.
         If(u.focus.greaterThan(0.001), () => {
-          const at = uv()
+          const at = uv().toVar()
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
           // the pixels below the waterline soften.
           const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
@@ -1446,7 +1445,8 @@ export class PostChain {
           })
         })
         return c
-      })()
+      })
+      hdr = applyFocus(hdr)
     }
 
     if (drawsEffects(tier)) {
@@ -1454,8 +1454,7 @@ export class PostChain {
       // clings to the glass: a wedge a few pixels wide that smears what is seen through it and
       // bends it toward the line. So the air and the water meet in a soft band, not a cut. Five
       // taps across the line inside the band; elsewhere, and always away from a surface, nothing.
-      const sharp = hdr
-      hdr = Fn(() => {
+      const applyLensWater = Fn(([sharp]: [N]) => {
         const c = vec3(sharp).toVar()
         If(u.optics.greaterThan(0), () => {
           const at = uv().toVar()
@@ -1494,7 +1493,8 @@ export class PostChain {
           })
         })
         return c
-      })()
+      })
+      hdr = applyLensWater(hdr)
     }
 
     if (glowOn) {
@@ -1504,7 +1504,7 @@ export class PostChain {
       // Check depth first so sky pixels (~45% of Bloom.bright) skip the full-res HDR color fetch.
       const exposed = Fn(() => {
         const out = vec3(0).toVar()
-        const p = uv()
+        const p = uv().toVar()
         If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
           out.assign(min(color.sample(p).level(float(0)).rgb.mul(u.exposure), vec3(hot)))
         })
@@ -1592,7 +1592,7 @@ export class PostChain {
             max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).rgb),
             color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).rgb,
           ),
-        ), vec3(60000))
+        ), vec3(60000)).toVar()
         return vec4(seenVal, rawSun.r, rawSun.g, rawSun.b)
       })
       const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType })

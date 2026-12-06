@@ -105,7 +105,7 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N
   let sum: N = float(0)
   for (let o = 0; o < octaves; o++) {
     const k = OCTAVES[o]
-    const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase17))
+    const p = vec3(around.x.mul(k.freq).add(k.offset).add(phase), around.y.mul(k.freq).add(k.offset), time.mul(k.rate).add(phase17)).toVar()
     const n = noise(p).toVar()
     const n2 = n.mul(n).toVar()
     const powered = k.power === 2 ? n2 : k.power === 3 ? n2.mul(n) : n2.mul(n2)
