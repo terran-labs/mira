@@ -72,11 +72,12 @@ const flipSpecial = (input: Input): void => { input.pressSpecial() }
 export const WINGS: Accessory = {
   id: 'wings', name: 'Wings', cap: 'Space', code: 'Space', title: 'Wings: open them to glide and fly. Space switches them.', reasons: {},
   read(vehicle, input, out) {
-    const state = vehicle.wingState ?? (input.special ? 1 : 0)
+    const special = input.special
+    const state = vehicle.wingState ?? (special ? 1 : 0)
     // Inside the Zorb the wings are stowed and read off; Space closes the ball and opens them.
-    out.on = input.special && !input.zorb
+    out.on = special && !input.zorb
     out.moving = state > 0 && state < 1 ? state : -1
-    out.value = out.moving >= 0 ? (input.special ? 'Opening' : 'Folding') : out.on ? 'Open' : 'Folded'
+    out.value = out.moving >= 0 ? (special ? 'Opening' : 'Folding') : out.on ? 'Open' : 'Folded'
     // Inside the Zorb, Space closes the ball and opens the wings (Input.pressSpecial).
     out.unavailable = ''
     return out
@@ -110,22 +111,25 @@ export const FLIP: Accessory = {
   shown: vehicle => Boolean(vehicle.canFlip),
 }
 
+const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
+const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
+
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
  * listed (or added later without an entry) still get Zorb.
  */
 export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = {
-  buggy: [WINGS, ZORB, FLIP],
-  'buggy-syn3h': [WINGS, ZORB, FLIP],
-  'buggy-classic': [WINGS, ZORB, FLIP],
+  buggy: BUGGY_ACCESSORIES,
+  'buggy-syn3h': BUGGY_ACCESSORIES,
+  'buggy-classic': BUGGY_ACCESSORIES,
   jet: [FLIGHT, ZORB, FLIP],
-  hovercraft: [ZORB, FLIP],
-  tank: [ZORB, FLIP],
+  hovercraft: DEFAULT_ACCESSORIES,
+  tank: DEFAULT_ACCESSORIES,
 }
 
 /** The accessories of a vehicle, by its kind. */
 export function accessoriesOf(kind: string): readonly Accessory[] {
-  return (ACCESSORIES as Record<string, readonly Accessory[]>)[kind] ?? [ZORB, FLIP]
+  return (ACCESSORIES as Record<string, readonly Accessory[]>)[kind] ?? DEFAULT_ACCESSORIES
 }
 
 export const newAccessoryState = (): AccessoryState => ({ on: false, value: '', moving: -1, unavailable: '' })
