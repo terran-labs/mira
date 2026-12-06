@@ -105,10 +105,11 @@ export class PesterCloud {
     const lightPos = Fn(() => {
       const out = centre.xyz.toVar()
       If(live.greaterThan(0.5).and(isCore.not()), () => {
+        const ab = a.add(b).toVar()
         const wander = vec3(
           sin(t.mul(a.mul(1.3).add(0.7)).add(a.mul(40))),
           sin(t.mul(b.mul(1.1).add(0.6)).add(b.mul(40))).mul(0.7),
-          cos(t.mul(a.add(b).mul(0.6).add(0.8)).add(a.add(b).mul(40))),
+          cos(t.mul(ab.mul(0.6).add(0.8)).add(ab.mul(40))),
         )
         const reach = this.size.mul(b.mul(0.65).add(0.35)).mul(breathe).mul(mix(1.3, 0.75, energy)).mul(scatter.mul(4).add(1))
         const wake = motion.xyz.mul(lag.mul(lag).mul(-WAKE))
@@ -265,7 +266,8 @@ export class PesterCloud {
     this.haze.geometry.instanceCount = drawn
     if (drawn === 0) return
     this.clock.value = time
-    this.size.value = pesterSize.value
+    const sz = pesterSize.value
+    if (this.size.value !== sz) this.size.value = sz
     if (this.hue !== pesterHue.value || this.glow !== pesterGlow.value) {
       this.hue = pesterHue.value
       this.glow = pesterGlow.value
@@ -276,19 +278,21 @@ export class PesterCloud {
     // Copy only live orbs and active tier motes (freed orbs already have zeroed energy).
     const activeStride = 1 + CLOUD_MOTES[this.level]
     const lc = this.lightCentre.array as Float32Array, lm = this.lightMotion.array as Float32Array
+    const hc = this.hazeCentre.array as Float32Array, hm = this.hazeMotion.array as Float32Array
     for (let o = 0; o < drawn; o++) {
-      if (!this.used[o]) continue
       const s = o * 4
       const cx = this.centre[s], cy = this.centre[s + 1], cz = this.centre[s + 2], cw = this.centre[s + 3]
       const mx = this.motion[s], my = this.motion[s + 1], mz = this.motion[s + 2], mw = this.motion[s + 3]
+      hc[s] = cx; hc[s + 1] = cy; hc[s + 2] = cz; hc[s + 3] = cw
+      hm[s] = mx; hm[s + 1] = my; hm[s + 2] = mz; hm[s + 3] = mw
+      if (!this.used[o]) continue
+      const base = o * STRIDE * 4
       for (let k = 0; k < activeStride; k++) {
-        const d = (o * STRIDE + k) * 4
+        const d = base + k * 4
         lc[d] = cx; lc[d + 1] = cy; lc[d + 2] = cz; lc[d + 3] = cw
         lm[d] = mx; lm[d + 1] = my; lm[d + 2] = mz; lm[d + 3] = mw
       }
     }
-    ;(this.hazeCentre.array as Float32Array).set(this.centre.subarray(0, drawn * 4))
-    ;(this.hazeMotion.array as Float32Array).set(this.motion.subarray(0, drawn * 4))
     const lightN = drawn * STRIDE * 4, hazeN = drawn * 4
     this.lightCentre.clearUpdateRanges(); this.lightCentre.addUpdateRange(0, lightN); this.lightCentre.needsUpdate = true
     this.lightMotion.clearUpdateRanges(); this.lightMotion.addUpdateRange(0, lightN); this.lightMotion.needsUpdate = true
