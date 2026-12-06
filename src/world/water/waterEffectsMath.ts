@@ -1,11 +1,12 @@
 /** Fraction of a vertical body interval below the liquid surface. */
 export function submergedFraction(bottom:number,top:number,surface:number):number {
-  if(![bottom,top,surface].every(Number.isFinite)||top<=bottom)return 0
+  if(!Number.isFinite(bottom)||!Number.isFinite(top)||!Number.isFinite(surface)||top<=bottom)return 0
   return Math.max(0,Math.min(1,(surface-bottom)/(top-bottom)))
 }
 /** Beer-Lambert transmittance at depth or along a viewing ray, in metres. */
 export function waterTransmission(distance:number,extinction=.085):number {
-  return Math.exp(-Math.max(0,extinction)*Math.max(0,distance))
+  if(distance<=0||extinction<=0)return 1
+  return Math.exp(-extinction*distance)
 }
 /**
  * Least light reaching any depth a vehicle can be at, as a fraction of the light just under the
@@ -48,8 +49,8 @@ export function underwaterLook(
   const d = Math.max(0, depth)
   // Light comes down roughly along the vertical: lose it at a third of the sight-line rate.
   const extinction = 2.3 / Math.max(1, s.visibility)
-  const transmission = UNDERWATER_LIGHT_FLOOR + (1 - UNDERWATER_LIGHT_FLOOR) * Math.exp(-extinction * d / 3)
-  const deepness = 1 - Math.exp(-d / 30)
+  const transmission = d > 0 ? UNDERWATER_LIGHT_FLOOR + (1 - UNDERWATER_LIGHT_FLOOR) * Math.exp(-extinction * d / 3) : 1
+  const deepness = d > 0 ? 1 - Math.exp(-d / 30) : 0
   // Scattered light is a fraction of what arrives: 0.6 of it reads as bright, clear water.
   const gain = .6 * Math.max(0, s.brightness) * Math.max(0, s.daylight) * transmission
   const halfDeep = deepness * .5
@@ -94,7 +95,7 @@ export function underwaterRamp(depth:number):number {
  * bounded so a sliver of a collider never cuts it and a tower never drags it out.
  */
 export function wakePresence(top: number, height: number, surface: number): number {
-  if (![top, height, surface].every(Number.isFinite)) return 0
+  if (!Number.isFinite(top) || !Number.isFinite(height) || !Number.isFinite(surface)) return 0
   const fade = Math.max(WAKE_FADE_MIN, Math.min(WAKE_FADE_MAX, height * .5))
   return Math.max(0, Math.min(1, 1 - (surface - top) / fade))
 }
@@ -105,10 +106,19 @@ export const WAKE_FADE_MIN = .2, WAKE_FADE_MAX = 1
  * at the surface, or a swell washing over it, eases its wake instead of flickering it.
  */
 export const WAKE_EASE_SECONDS = .25
+let lastWakeDt = -1, lastWakeK = 0
 /** One step of that easing, frame-rate independent. */
 export function easeWake(shown: number, target: number, dt: number): number {
-  const k = 1 - Math.exp(-Math.max(0, dt) / WAKE_EASE_SECONDS)
-  const next = shown + (target - shown) * k
+  let next: number
+  if (shown === target || dt <= 0) {
+    next = shown
+  } else {
+    if (dt !== lastWakeDt) {
+      lastWakeDt = dt
+      lastWakeK = 1 - Math.exp(-dt / WAKE_EASE_SECONDS)
+    }
+    next = shown + (target - shown) * lastWakeK
+  }
   // Settle at the ends: a sunk vehicle's wake is exactly none, not a vanishing trace of one.
   return next < .01 ? 0 : next > .99 ? 1 : next
 }
