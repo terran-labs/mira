@@ -202,9 +202,16 @@ export class PlayDirector {
     const person = people.find(p => p.id === play.person)
     // Gone, or the game changed, or the room turned play off: let go at once, without a word.
     if (!person || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
-    if (play.attachedAt === -Infinity && [...play.tugs.keys()].some(b => this.hooks.attached(b, play.person))) play.attachedAt = now
+    if (play.attachedAt === -Infinity) {
+      for (const b of play.tugs.keys()) {
+        if (this.hooks.attached(b, play.person)) { play.attachedAt = now; break }
+      }
+    }
     const hold = play.pin ? PIN_HOLD_S : TUG_HOLD_S
-    const done = [...play.tugs.values()].every(t => t.finished)
+    let done = true
+    for (const t of play.tugs.values()) {
+      if (!t.finished) { done = false; break }
+    }
     if (done || now - play.attachedAt >= hold || (play.attachedAt === -Infinity && now - play.started > REACH_S)) this.end(play.attachedAt !== -Infinity)
     this.persons.get(play.person)!.lastPlay = now
   }

@@ -52,6 +52,7 @@ export class Daydream implements System {
   private specialBefore = false
   private engagements = 0
   private pill?: HTMLDivElement
+  private lastCaption = ''
   private readonly abort = typeof AbortController === 'undefined' ? undefined : new AbortController()
   private readonly unsubscribe?: () => void
   private blocked?: () => boolean
@@ -126,7 +127,13 @@ export class Daydream implements System {
     if (!this.active && this.idleFor >= daydreamSeconds.value) this.engage()
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
-    if (this.active && this.pill && this.mind) setLiveText(this.pill, `Daydreaming: ${this.mind.caption}. Touch any control to take over.`)
+    if (this.active && this.pill && this.mind) {
+      const caption = this.mind.caption
+      if (caption !== this.lastCaption) {
+        this.lastCaption = caption
+        setLiveText(this.pill, `Daydreaming: ${caption}. Touch any control to take over.`)
+      }
+    }
   }
 
   fixedUpdate(dt: number): void {
@@ -149,6 +156,7 @@ export class Daydream implements System {
     // Publish control ownership only after the mind and pilot are ready.
     this.player.object.userData.autopilot = true
     this.active = true
+    this.lastCaption = ''
     if (typeof document !== 'undefined') {
       this.pill ??= this.createPill()
       this.pill.hidden = false
@@ -186,9 +194,17 @@ export class Daydream implements System {
   }
 
   private gamepadBusy(): boolean {
-    for (const pad of readGamepads()) {
+    const pads = readGamepads()
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i]
       if (!pad?.connected) continue
-      if (pad.axes.some(a => Math.abs(a) > 0.25) || pad.buttons.some(b => b.pressed || b.value > 0.25)) return true
+      const axes = pad.axes
+      for (let a = 0; a < axes.length; a++) if (Math.abs(axes[a]) > 0.25) return true
+      const buttons = pad.buttons
+      for (let b = 0; b < buttons.length; b++) {
+        const btn = buttons[b]
+        if (btn.pressed || btn.value > 0.25) return true
+      }
     }
     return false
   }
