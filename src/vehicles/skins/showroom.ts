@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
+  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt, length,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
   select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -49,8 +49,18 @@ const live = (param: { value: number; def: { id: string } }): N => {
   return node
 }
 // One uniform per control, shared by every vehicle material.
-let controls: { size: N; depth: N; seams: N; flakes: N } | null = null
-const paintControls = () => controls ??= { size: live(paintScaleSize), depth: live(paintScaleDepth), seams: live(paintSeams), flakes: live(paintFlakes) }
+let controls: { size: N; invSize: N; depth: N; seams: N; flakes: N } | null = null
+const paintControls = () => controls ??= (() => {
+  const size = uniform(paintScaleSize.value)
+  const invSize = uniform(1 / Math.max(1e-4, paintScaleSize.value))
+  params.onChange(id => {
+    if (id === paintScaleSize.def.id) {
+      size.value = paintScaleSize.value
+      invSize.value = 1 / Math.max(1e-4, paintScaleSize.value)
+    }
+  })
+  return { size, invSize, depth: live(paintScaleDepth), seams: live(paintSeams), flakes: live(paintFlakes) }
+})()
 
 /** `canopy` is the shared force field. `glass` is the first version's reflective canopy, kept until each vehicle moves over. */
 export type SurfaceRole = 'paint' | 'accent' | 'chrome' | 'frame' | 'canopy' | 'glass' | 'glow' | 'tyre' | 'track' | 'lamp' | 'trim'
@@ -381,7 +391,7 @@ const scale = (p: N, lean: number): N => {
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
 function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
-  const { size, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = float(1).div(span)
+  const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
   const footprint = posFootprint.mul(invSpan)
   // Full relief down to about three pixels per scale, gone at about one and a half.
   const fade = smoothstep(.7, .3, footprint)
@@ -409,7 +419,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, radius = length(p.yz), rSafe = radius.max(.05), invRSafe = float(1).div(rSafe)
+  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)), invRSafe = inverseSqrt(r2.max(0.0025)), radius = r2.mul(invRSafe)
   const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
   const fade = smoothstep(.6, .15, footprint)
   return Fn(() => {

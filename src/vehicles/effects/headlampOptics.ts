@@ -230,7 +230,8 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const lensRay = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar() as N
     If(lens.greaterThan(0.5), () => {
-      const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
+      // turn(unitVec, unitQuat) preserves unit length: skip redundant outer normalize().
+      const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
       const glass = normalize(normalGeometry) as N
       const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
       const back = aim.negate() as N
@@ -249,24 +250,38 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
       const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))) as N
-      const tangent = cross(aim, radial) as N
-      const flute = sin(atan(qy, qx).mul(FLUTES)) as N
-      const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
-        .add(tangent.mul(flute.mul(.55).mul(sparkle)))
-        .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
-      const coreNormal = normalize(aim.add(radial.mul(r.mul(1 / CORE * .9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
-      const rest = max(float(1).sub(inBowl).sub(inCore), float(0)) as N
-      const inner = normalize(bowlNormal.mul(inBowl).add(coreNormal.mul(inCore)).add(aim.mul(rest))) as N
-      const innerView = normalize(cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz) as N
-      const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
+      const inB = inBowl.toVar() as N
+      const inC = inCore.toVar() as N
+      const rest = max(float(1).sub(inB).sub(inC), float(0)) as N
+      const innerSum = aim.mul(rest).toVar() as N
+      const bowlLit = float(0).toVar() as N
+      // Skip flute atan()/sin(), bowl normalize, and specular spark outside the reflector bowl (~40% of lens pixels).
+      If(inB.greaterThan(0.001), () => {
+        const tangent = cross(aim, radial) as N
+        const flute = sin(atan(qy, qx).mul(FLUTES)) as N
+        const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
+          .add(tangent.mul(flute.mul(.55).mul(sparkle)))
+          .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
+        innerSum.addAssign(bowlNormal.mul(inB))
+        const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
+        const s1 = abs(dot(bowlNormal, view)) as N
+        const s2 = s1.mul(s1) as N
+        const s4 = s2.mul(s2) as N
+        const spark = s4.mul(s4) as N
+        bowlLit.assign(inB.mul(float(.25).add(spark.mul(1.6))))
+      })
+      // Skip core sin(r*90) and normalize outside the inner projector core (~90% of lens pixels).
+      If(inC.greaterThan(0.001), () => {
+        const coreNormal = normalize(aim.add(radial.mul(r.mul(1 / CORE * .9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
+        innerSum.addAssign(coreNormal.mul(inC))
+      })
+      const inner = normalize(innerSum) as N
+      // turn(inner, q) is unit-length and cameraViewMatrix is orthonormal: skip redundant normalize().
+      const innerView = cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz as N
       const onAxis = lensRay.w.mul(lensRay.w) as N
-      const s1 = abs(dot(bowlNormal, view)) as N
-      const s2 = s1.mul(s1) as N
-      const s4 = s2.mul(s2) as N
-      const spark = s4.mul(s4) as N
       const rCore = r.mul(1 / .24) as N
       const core = exp(rCore.mul(rCore).negate()).mul(9) as N
-      const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
+      const lit = core.add(bowlLit).mul(mix(float(.3), float(1), onAxis)) as N
       out.assign(vec4(innerView, lit))
     }).Else(() => {
       out.w.assign(float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12))
@@ -294,16 +309,17 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
   m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
   const depthTex = new GatedViewportDepthTexture()
   // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
-  // hotExposure once per vertex and collapse inactive-half glare quads to zero area.
-  const vSide = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVarying(half === 'far' ? 'vGlareFarSide' : 'vGlareNearSide') as N
-  const vGlareCol = (attribute('glareLight', 'vec4') as N).xyz.mul(hotExposureNode()).mul(vSide).toVarying(half === 'far' ? 'vGlareFarCol' : 'vGlareNearCol') as N
-  m.positionNode = positionGeometry.mul(vSide.greaterThan(0.001).select(float(1), float(0)))
+  // hotExposure once per vertex, pack into one vec4 varying, and collapse inactive-half quads to zero area.
+  const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
+  const vGlare = vec4((attribute('glareLight', 'vec4') as N).xyz.mul(hotExposureNode()).mul(sideVert), sideVert)
+    .toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
+  m.positionNode = positionGeometry.mul(sideVert.greaterThan(0.001).select(float(1), float(0)))
   m.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
     const r2 = dot(p, p) as N
     // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
-    If(r2.lessThan(1).and(vSide.greaterThan(0.001)), () => {
+    If(r2.lessThan(1).and(vGlare.w.greaterThan(0.001)), () => {
       const core = exp(r2.mul(-60)) as N
       const halo = exp(r2.mul(-7)).mul(.16) as N
       // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
@@ -323,7 +339,7 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
         const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
         soft.assign(smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
       })
-      out.assign(max(vGlareCol.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
+      out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
     })
     return out
   })()

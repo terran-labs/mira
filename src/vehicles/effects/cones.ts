@@ -19,7 +19,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
-  positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3,
+  positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
@@ -133,9 +133,9 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const depthTex = new GatedViewportDepthTexture()
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
-  // Per-instance colour * CONE_GAIN is constant across the cone: evaluate once per vertex.
-  const vConeCol = vec3(instanceColor).mul(CONE_GAIN).toVarying(half === 'far' ? 'vConeFarCol' : 'vConeNearCol')
+  // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
+  const vCone = vec4(vec3(instanceColor).mul(CONE_GAIN), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying(half === 'far' ? 'vConeFar' : 'vConeNear')
   const water = attribute('lampWater', 'vec2') as N
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
@@ -162,11 +162,12 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           // How far along the cone (0 at the lamp, 1 at its end).
           const along = clamp(positionGeometry.z.negate(), 0, 1) as N
           // Brightest through the middle of the beam, nothing at its rim.
+          // On the unit cone (radius == -z == along), radial.y === positionGeometry.y / along, and |vec3(radial, eye.w)| === sqrt(1 + eye.w^2).
           const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12))))
-          const surfaceNormal = normalize(vec3(radial, eye.w))
+          const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
           const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
           const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
-          const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
+          const up = smoothstep(-0.2, 1.0, radial.y)
           const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
           const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
           const soft = float(1).toVar()
@@ -186,7 +187,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           const density = height.add(bank).toVar()
           If(density.greaterThan(0.0001), () => {
             const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-            out.assign(max(vConeCol.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
+            out.assign(max(vCone.xyz.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
           })
         })
       })
