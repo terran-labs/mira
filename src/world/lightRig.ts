@@ -30,6 +30,11 @@ export const shadowStrength = defineParam({ id: 'light.shadowStrength', label: '
 
 const albedo = new THREE.Color()
 const dark = new THREE.Color()
+let terrainLookParam = params.get('terrain.look')
+let cachedLook = NaN
+let cachedAlbedoR = 0
+let cachedAlbedoG = 0
+let cachedAlbedoB = 0
 
 /**
  * Sets `ground` (the hemisphere light's ground colour) from the old value `skyGround` and the
@@ -40,16 +45,25 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   const bounce = lightBounce.value
   ground.copy(skyGround)
   if (!(bounce > 0)) return
-  const pal = paletteFor(Number(params.get('terrain.look')?.value ?? 0))
-  // The ground's mean albedo: halfway between its light and dark tones, in linear colour.
-  albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
-  dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
-  albedo.lerp(dark, 0.5)
+  if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
+  const look = Number(terrainLookParam?.value ?? 0)
+  if (look !== cachedLook) {
+    cachedLook = look
+    const pal = paletteFor(look)
+    // The ground's mean albedo: halfway between its light and dark tones, in linear colour.
+    albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
+    dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
+    albedo.lerp(dark, 0.5)
+    cachedAlbedoR = albedo.r
+    cachedAlbedoG = albedo.g
+    cachedAlbedoB = albedo.b
+  }
   // Irradiance on flat ground from the sun is its colour times the sine of its height; the
   // ground reflects albedo of it back up. The old sky term fades as the bounce takes over.
   const irradiance = Math.max(0, sunY)
   ground.multiplyScalar(1 - 0.5 * Math.min(1, bounce))
-  ground.r += albedo.r * sunColor.r * irradiance * bounce
-  ground.g += albedo.g * sunColor.g * irradiance * bounce
-  ground.b += albedo.b * sunColor.b * irradiance * bounce
+  const scale = irradiance * bounce
+  ground.r += cachedAlbedoR * sunColor.r * scale
+  ground.g += cachedAlbedoG * sunColor.g * scale
+  ground.b += cachedAlbedoB * sunColor.b * scale
 }

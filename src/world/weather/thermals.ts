@@ -52,15 +52,30 @@ const smooth = (x: number): number => {
   return t * t * (3 - 2 * t)
 }
 
+export function hasThermalAt(columns: readonly ThermalColumn[], size: number | undefined, p: Vec3Like): boolean {
+  for (let i = 0; i < columns.length; i++) {
+    const c = columns[i]
+    const dy = p.y - c.y
+    if (dy <= 0 || dy >= c.height) continue
+    const r = c.radius
+    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
+    if (rawDx >= r || rawDx <= -r) continue
+    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
+    if (rawDx * rawDx + rawDz * rawDz < r * r) return true
+  }
+  return false
+}
+
 export function addThermalWind(columns: readonly ThermalColumn[], size: number | undefined,
   p: Vec3Like, scale: number, out: Vec3Like): void {
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i]
     const dy = p.y - c.y
     if (dy <= 0 || dy >= c.height) continue
-    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
-    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
     const r = c.radius
+    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
+    if (rawDx >= r || rawDx <= -r) continue
+    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
     if (rawDx * rawDx + rawDz * rawDz >= r * r) continue
     const invR = 1 / r
     const dx = rawDx * invR

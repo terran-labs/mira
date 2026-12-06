@@ -13,7 +13,7 @@ import { localizedThermals, thermalClimb, worldGravity } from '../../../shared/p
 import type { System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { thermals, thermalLift } from './params'
-import { addThermalWind, thermalAcceleration, thermalColumns } from './thermals'
+import { addThermalWind, hasThermalAt, thermalAcceleration, thermalColumns } from './thermals'
 import { exposureOf, windAcceleration } from './drag'
 import { type Vec3Like, type WindFrame, currentWindFrame, setWindTerrain, weatherTime, windAt } from './wind'
 
@@ -55,6 +55,10 @@ export class WeatherSystem implements System {
     const terrain = this.terrain()
     if (terrain !== this.lastTerrain) { setWindTerrain(terrain); this.lastTerrain = terrain }
     const f = currentWindFrame(terrain, this.frame)
+    if (f.atmosphere <= 0) {
+      for (const v of this.vehicles()) { v.thermalAirspeed = 0; v.wind.set(0, 0, 0) }
+      return
+    }
     const t = weatherTime()
     const columns = terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0
       ? thermalColumns(terrain, f.seed)
@@ -75,7 +79,7 @@ export class WeatherSystem implements System {
     const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
     if (lift > 0 && terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
       const cols = knownColumns !== undefined ? knownColumns : thermalColumns(terrain, f.seed)
-      if (cols && cols.length > 0) {
+      if (cols && cols.length > 0 && hasThermalAt(cols, terrain.wrapSize, p)) {
         const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
         if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
           const scale = lift * Math.min(1, clearance * 0.125) * f.atmosphere * thermals.value * thermalLift.value

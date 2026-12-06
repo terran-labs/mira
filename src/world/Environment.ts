@@ -183,7 +183,8 @@ class QualitySunShadow extends CSMShadowNode {
     const p = light.position, target = light.target.position
     const y = p.y
     try {
-      p.y = target.y + casterHeight(y - target.y, Math.hypot(p.x - target.x, p.z - target.z), shadowFloor.value)
+      const dx = p.x - target.x, dz = p.z - target.z
+      p.y = target.y + casterHeight(y - target.y, Math.sqrt(dx * dx + dz * dz), shadowFloor.value)
       return super.updateBefore(frame)
     } finally {
       p.y = y

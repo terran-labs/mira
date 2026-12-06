@@ -249,10 +249,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The camera's scaled height in each layer and its exp, once per render rather than per
   // pixel: (haze a_c, exp(-a_c), aerial a_c, exp(-a_c)). Same camera as `cameraPosition`.
   const camTerms = new THREE.Vector4(0, 1, 0, 1)
-  const camWorld = new THREE.Vector3()
   const camU = live(camTerms, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
     const h = readHaze(frame)
-    const above = Math.max((frame?.camera ? camWorld.setFromMatrixPosition(frame.camera.matrixWorld).y : 0) - h.sea, -5)
+    const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
+    const above = Math.max(camY - h.sea, -5)
     const a = above / h.height, b = above / aerialHeightNow()
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
   })
@@ -349,7 +349,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
-          const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))
+          const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z)))
           const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
           out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
         })
@@ -388,13 +388,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank))
 
   // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
-  // using the CPU-normalized tintNormU and skipping the dot + mix when tintAmount is 0).
+  // using the CPU-normalized tintNormU and skipping fog colour + tint on zero-haze/airless pixels).
   let fogged = Fn(() => {
-    const baseCol = color as N
-    const out = vec3(baseCol).toVar() as N
-    If((tintAmountU as N).greaterThan(0.001), () => {
-      const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
-      out.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
+    const out = vec3(0).toVar() as N
+    If(tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999), () => {
+      const baseCol = (color as N).toVar() as N
+      If((tintAmountU as N).greaterThan(0.001), () => {
+        const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
+        out.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
+      }).Else(() => {
+        out.assign(baseCol)
+      })
     })
     return out
   })() as N
