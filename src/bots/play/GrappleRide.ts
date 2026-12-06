@@ -61,6 +61,7 @@ const HOVER_LOOK_AHEAD = 80
 export class GrappleRideDirector {
   private readonly rides = new Map<number, ActiveRide>()
   private readonly lastBanterAt = new Map<number, number>()
+  private readonly hooksAttached = new Map<number, GrappleRidePerson>()
   private readonly q = new Quaternion()
   private readonly forward = new Vector3()
   private readonly normal = new Vector3()
@@ -70,7 +71,9 @@ export class GrappleRideDirector {
 
   /** Currently active wild rides, for tests and diagnostics. */
   active(): readonly { botId: number; playerId: number }[] {
-    return [...this.rides.values()].map((r) => ({ botId: r.botId, playerId: r.playerId }))
+    const out: { botId: number; playerId: number }[] = []
+    for (const r of this.rides.values()) out.push({ botId: r.botId, playerId: r.playerId })
+    return out
   }
 
   /** Reconcile cords on attachment and on the regular host sample. */
@@ -78,15 +81,19 @@ export class GrappleRideDirector {
     const now = this.hooks.now()
     const racing = this.hooks.racing()
     if (!botsGrappleRide.value || racing) {
-      this.endAll()
+      if (this.rides.size) this.endAll()
       return
     }
-    const hooksAttached = new Map<number, GrappleRidePerson>()
-    for (const person of this.hooks.people()) {
+    const hooksAttached = this.hooksAttached
+    hooksAttached.clear()
+    const people = this.hooks.people()
+    for (let i = 0; i < people.length; i++) {
+      const person = people[i]
       const cord = this.hooks.playerCord(person.id)
       if (!cord || cord.flying || cord.to === null || !isBotId(cord.to)) continue
       if (!hooksAttached.has(cord.to)) hooksAttached.set(cord.to, person)
     }
+    if (this.rides.size === 0 && hooksAttached.size === 0) return
 
     // Drop finished or detached rides cleanly before starting any newly hooked ones.
     for (const [botId, ride] of this.rides) {
@@ -159,21 +166,25 @@ export class GrappleRideDirector {
 
     if (vehicle.kind === 'jet') {
       const wrap = this.hooks.terrain.wrapSize
-      const delta = (a: number, b: number) => wrap ? wrapDelta(a, b, wrap) : b - a
       let target = ride.landmarks[ride.waypoint]
-      if (Math.hypot(delta(p.x, target.x), delta(p.z, target.z)) < 70) {
+      let dx = wrap ? wrapDelta(p.x, target.x, wrap) : target.x - p.x
+      let dz = wrap ? wrapDelta(p.z, target.z, wrap) : target.z - p.z
+      if (dx * dx + dz * dz < 4900) {
         ride.waypoint = (ride.waypoint + 1) % ride.landmarks.length
         target = ride.landmarks[ride.waypoint]
+        dx = wrap ? wrapDelta(p.x, target.x, wrap) : target.x - p.x
+        dz = wrap ? wrapDelta(p.z, target.z, wrap) : target.z - p.z
       }
-      goal.x = p.x + delta(p.x, target.x)
-      goal.z = p.z + delta(p.z, target.z)
+      goal.x = p.x + dx
+      goal.z = p.z + dz
       goal.speed = 60
       goal.altitude = 38
       goal.special = true
       goal.keepWings = true
     } else {
       // High-speed carving skim, nudging inward from cliffs or finite-world edges.
-      let heading = ride.baseYaw + Math.sin(ride.elapsed * 1.1) * 0.45
+      const wave = Math.sin(ride.elapsed * 1.1)
+      let heading = ride.baseYaw + wave * 0.45
       const probeX = p.x + Math.cos(heading) * 35
       const probeZ = p.z + Math.sin(heading) * 35
       const wrap = this.hooks.terrain.wrapSize
@@ -182,7 +193,7 @@ export class GrappleRideDirector {
       const n = this.hooks.terrain.normalAt(probeX, probeZ, this.normal)
       if (nearEdge) {
         const inward = Math.atan2(-p.z, -p.x)
-        heading = inward + Math.sin(ride.elapsed * 1.1) * 0.35
+        heading = inward + wave * 0.35
       } else if (n.y < 0.85) {
         heading = Math.atan2(n.z, n.x)
       }
