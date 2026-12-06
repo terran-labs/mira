@@ -77,6 +77,15 @@ export const skyIonosphereTop = defineParam<number>({
   default: 830, min: 300, max: 4000, step: 10,
 })
 
+export const skyAuroraConfluence = defineParam<number>({
+  id: 'sky.auroraConfluence', label: 'Planetary aurora substorms', group: 'Sky', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const skyAuroraActivity = defineParam<number>({
+  id: 'sky.auroraActivity', label: 'Aurora storm activity (-1 natural, 0 quiet, 1 extreme)', group: 'Sky', scope: 'world',
+  default: -1, min: -1, max: 1, step: 0.01,
+})
+
 export const auroraFrequency = defineParam<number>({
   id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
   group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,
