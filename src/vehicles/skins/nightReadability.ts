@@ -63,8 +63,10 @@ export function addNightReadability(root:T.Object3D):void {
     material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
      before.call(this,renderer,scene,camera,geometry,object,group)
      const sky=sceneSky(scene)
+     const dim=sky?hotExposureDim(renderer.toneMappingExposure):1
+     this.emissive.setRGB(original.r*dim,original.g*dim,original.b*dim)
      const night=vehicleNightAmount(scene)
-     this.emissive.copy(original).multiplyScalar(sky ? hotExposureDim(renderer.toneMappingExposure) : 1);this.emissive.r+=this.color.r*.018*night;this.emissive.g+=this.color.g*.018*night;this.emissive.b+=this.color.b*.018*night
+     if(night>0){const fill=0.018*night;this.emissive.r+=this.color.r*fill;this.emissive.g+=this.color.g*fill;this.emissive.b+=this.color.b*fill}
     }
    }
   }

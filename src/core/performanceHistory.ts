@@ -3,6 +3,7 @@ import type { PerformanceBots, PerformanceLongFrames, PerformancePipelines, Perf
 import { thermalHeadroom, thermalStatus } from './thermal'
 
 export const PERFORMANCE_POLICY = Object.freeze({ historyPoints: 120, windowMs: 1000, warmupMs: 5000, slowMs: 10000, slowRatio: .8, interruptedMs: 1000, maxWindowFrames: 2048 })
+const compareAsc = (a: number, b: number) => a - b
 export const RECOMMENDATION_IGNORE_KEY = 'mira.performance.ignore'
 /**
  * Counts pipeline objects by identity from the renderer's own cache, read once per frame. A size
@@ -44,11 +45,12 @@ export class PerformanceHistory {
   private pipelineWindow: number | null = null
   private over50 = 0
   private over1000 = 0
+  private longFramesSnap: Readonly<PerformanceLongFrames> = Object.freeze({ over50: 0, over1000: 0 })
   private unpublished = 0
   private dirty = false
   /** null until a frame reports readable pipeline bookkeeping. */
   pipelines: Readonly<PerformancePipelines> | null = null
-  get longFrames(): Readonly<PerformanceLongFrames> { return Object.freeze({ over50: this.over50, over1000: this.over1000 }) }
+  get longFrames(): Readonly<PerformanceLongFrames> { return this.longFramesSnap }
   /**
    * Every frame, before eligibility: device readback counters that recommendation resets must not
    * touch. Returns true about once a second while they are changing, so listeners hear about
@@ -65,8 +67,12 @@ export class PerformanceHistory {
       this.pipelineWindow = (this.pipelineWindow ?? 0) + metrics.pipelinesFresh
     }
     if (!visible || !Number.isFinite(ms) || ms <= 0) return false
-    if (ms > 50) { this.over50++; this.dirty = true }
-    if (ms > 1000) this.over1000++
+    if (ms > 50) {
+      this.over50++
+      if (ms > 1000) this.over1000++
+      this.longFramesSnap = Object.freeze({ over50: this.over50, over1000: this.over1000 })
+      this.dirty = true
+    }
     this.unpublished += ms
     if (!this.dirty || this.unpublished < PERFORMANCE_POLICY.windowMs) return false
     this.unpublished = 0; this.dirty = false
@@ -98,11 +104,13 @@ export class PerformanceHistory {
     this.physics += metrics.physicsMs; this.draws += metrics.drawCalls; this.triangles += metrics.triangles
     if (ms > 50) this.stalls++
     if (this.elapsed < PERFORMANCE_POLICY.windowMs) return false
-    const n = this.frames.length, invN = 1 / n, sorted = this.frames.sort((a,b) => a-b)
-    const percentile = (q: number) => sorted[Math.min(n-1, Math.floor(n*q))]
+    const n = this.frames.length, invN = 1 / n, sorted = this.frames.sort(compareAsc)
+    const p50 = sorted[Math.min(n - 1, (n * 0.5) | 0)]
+    const p90 = sorted[Math.min(n - 1, (n * 0.9) | 0)]
+    const p95 = sorted[Math.min(n - 1, (n * 0.95) | 0)]
     const tStatus = thermalStatus()
     const tHeadroom = tStatus !== null ? thermalHeadroom() : NaN
-    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: percentile(.5), p90Ms: percentile(.9), p95Ms: percentile(.95), physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
+    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: p50, p90Ms: p90, p95Ms: p95, physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
     this.warmup += this.elapsed
