@@ -99,16 +99,19 @@ export class RibbonBatch {
             const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
-            const filtered=float(.7).toVar()
-            const rim=float(0).toVar()
-            // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
-            If(viewDist.lessThan(70),()=>{
-              const fade70=smoothstep(20,70,viewDist).toVar()
-              filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w,viewDist),float(.7)))
-              rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+            // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
+            If(body.greaterThan(0.001),()=>{
+              const filtered=float(.7).toVar()
+              const rim=float(0).toVar()
+              // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
+              If(viewDist.lessThan(70),()=>{
+                const fade70=smoothstep(20,70,viewDist).toVar()
+                filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w,viewDist),float(.7)))
+                rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+              })
+              const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
+              out.assign(vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5))
             })
-            const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
-            out.assign(vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5))
           })
           return out
         })(seen)
@@ -282,8 +285,10 @@ export class RibbonBatch {
   endAt(id:number,endA:number,endB:number){
     const i=this.slotOf(id)
     if(i<0)return
-    for(let j=0;j<4;j++)this.run.setY(i*4+j,j<2?endA:endB)
-    this.run.addUpdateRange(i*8,8);this.run.needsUpdate=true
+    const runArr=this.run.array as Float32Array
+    const b8=i*8
+    runArr[b8+1]=endA;runArr[b8+3]=endA;runArr[b8+5]=endB;runArr[b8+7]=endB
+    this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
   }
   /**
    * Collapse quads whose life is over, oldest first, so they draw nothing. A quad that outlives

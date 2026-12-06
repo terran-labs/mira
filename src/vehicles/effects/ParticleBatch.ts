@@ -97,7 +97,11 @@ export class ParticleBatch {
         return r
       })().toVar()
       : float(1)
-    const seedVert = particleSeed(cfg.x, float(instanceIndex)).toVar()
+    const seedVert = Fn(() => {
+      const s = vec2(0, 0).toVar()
+      If(aliveBool, () => { s.assign(particleSeed(cfg.x, float(instanceIndex))) })
+      return s
+    })().toVar()
     let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).mul(1/drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
     if(wander){
