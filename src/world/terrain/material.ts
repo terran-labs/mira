@@ -587,7 +587,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })().toVar()
     col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
-    return { col, cliff, mid, big, zone, snow, rockAmount }
+    let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
+
+  return { col, cliff, mid, big, zone, snow, rockAmount }
   }
 
   let base = ground(p, surfaceNormal.y, volcanic)
@@ -857,43 +859,55 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const keep = roadFade.mul(float(1).sub(padMask))
       If(uLook.lessThan(1.5), () => {
         // 1 Causeway: irregular fitted flagstones, nearest and second-nearest of 9 jittered points.
-        const flag = cells(q, FLAG).toVar()
-        const gap = flag.y
-        const id = flag.z
-        const jointW = max(float(0.06), foot.mul(0.9)).toVar()
         const stones = seen(foot, FLAG).toVar()
-        // 1 in the joint itself, falling through 0.35 across each stone's worn shoulder.
-        const joint = max(
-          float(1).sub(smoothstep(jointW.mul(0.35), jointW.mul(1.5), gap)),
-          float(1).sub(smoothstep(0.0, 0.34, gap)).mul(0.35),
-        ).mul(stones)
+        const toneVal = float(0.38).toVar()
+        const joint = float(0).toVar()
+        // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once flagstones fall below pixel size (~50 m).
+        If(stones.greaterThan(0.001), () => {
+          const flag = cells(q, FLAG).toVar()
+          const gap = flag.y
+          const id = flag.z
+          const jointW = max(float(0.06), foot.mul(0.9)).toVar()
+          // 1 in the joint itself, falling through 0.35 across each stone's worn shoulder.
+          joint.assign(max(
+            float(1).sub(smoothstep(jointW.mul(0.35), jointW.mul(1.5), gap)),
+            float(1).sub(smoothstep(0.0, 0.34, gap)).mul(0.35),
+          ).mul(stones))
+          toneVal.assign(mix(float(0.38), id, stones))
+        })
         // A course of kerb stones along each edge, a metre long, with one seam inside it.
         const kerb = smoothstep(edge - 1.12, edge - 1.0, d).mul(smoothstep(edge + 0.12, edge - 0.04, d)).toVar()
         const kerbJoint = float(1).sub(smoothstep(0.03, 0.14, sin(along.x.mul(8)).abs())).mul(along.y)
         const kerbSeam = float(1).sub(smoothstep(0.02, 0.07, d.sub(edge - 1.06).abs())).mul(seen(foot, 0.5))
         out.assign(vec4(
-          mix(float(0.38), id, stones),
+          toneVal,
           max(mix(joint, kerbJoint, kerb), kerbSeam),
           smoothstep(edge + 0.14, edge - 0.14, d),
           kerb,
         ))
       }).ElseIf(uLook.lessThan(2.5), () => {
         // 2 Decking: hexagonal basalt panels, a brushed mineral kerb, wheel troughs near the camera.
-        const s = vec2(1, 1.7320508)
-        const h = q.div(HEX).toVar()
-        const a = wrap(h, s).sub(s.mul(0.5)).toVar()
-        const b = wrap(h.sub(s.mul(0.5)), s).sub(s.mul(0.5)).toVar()
-        const g = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
-        const tone = hash2(floor(h.sub(g).mul(2).add(0.5))).x
-        const gAbs: GroundNode = g.abs().toVar()
-        const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX)
-        const jointW = max(float(0.07), foot.mul(0.85)).toVar()
         const panels = seen(foot, HEX).toVar()
-        const joint = float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels)
+        const toneVal = float(0.45).toVar()
+        const joint = float(0).toVar()
+        // Skip hex lattice wrap + hash2 when panels are sub-pixel.
+        If(panels.greaterThan(0.001), () => {
+          const s = vec2(1, 1.7320508)
+          const h = q.div(HEX).toVar()
+          const a = wrap(h, s).sub(s.mul(0.5)).toVar()
+          const b = wrap(h.sub(s.mul(0.5)), s).sub(s.mul(0.5)).toVar()
+          const g = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
+          const tone = hash2(floor(h.sub(g).mul(2).add(0.5))).x
+          const gAbs: GroundNode = g.abs().toVar()
+          const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX)
+          const jointW = max(float(0.07), foot.mul(0.85)).toVar()
+          joint.assign(float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels))
+          toneVal.assign(mix(float(0.45), tone, panels))
+        })
         const kerb = smoothstep(edge - 1.0, edge - 0.9, d).mul(smoothstep(edge - 0.2, edge - 0.3, d)).toVar()
         const kerbSeam = float(1).sub(smoothstep(0.015, 0.05, d.sub(edge - 0.95).abs())).mul(seen(foot, 0.4))
         out.assign(vec4(
-          mix(float(0.45), tone, panels),
+          toneVal,
           max(joint.mul(float(1).sub(kerb)), kerbSeam),
           smoothstep(edge + 0.1, edge - 0.1, d),
           kerb,
@@ -903,18 +917,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // loose stones: a few bedded in the road, many thrown to its shoulders.
         const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
         const slab = smoothstep(0.05, 0.5, slabNoise.add(bg.mul(0.3)).add(m.mul(0.2))).toVar()
-        const shoulder = smoothstep(edge - 3.2, edge - 0.6, d.add(m)).mul(smoothstep(edge + 3.6, edge + 1.0, d.add(m.mul(0.8))))
-        const cob = cells(q, COBBLE).toVar()
-        // Which cells hold a stone, and how big: more and bigger on the shoulders.
-        const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z)
-        // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
-        const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035).toVar()
-        const edgeW = max(float(0.015), foot.mul(0.7))
-        const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(holds).mul(seen(foot, COBBLE * 0.7))
+        const cobSeen = seen(foot, COBBLE * 0.7).toVar()
+        const stoneShade = float(0).toVar()
+        // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once loose 32 cm cobbles fall below pixel size (~15 m).
+        If(cobSeen.greaterThan(0.001), () => {
+          const shoulder = smoothstep(edge - 3.2, edge - 0.6, d.add(m)).mul(smoothstep(edge + 3.6, edge + 1.0, d.add(m.mul(0.8))))
+          const cob = cells(q, COBBLE).toVar()
+          // Which cells hold a stone, and how big: more and bigger on the shoulders.
+          const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z)
+          // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
+          const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035).toVar()
+          const edgeW = max(float(0.015), foot.mul(0.7))
+          const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(holds).mul(cobSeen)
+          stoneShade.assign(stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)))
+        })
         const ruts = smoothstep(0.7, 0.25, d.sub(1.55).add(m.mul(0.12)).abs()).mul(nearTex).mul(rutFade)
         out.assign(vec4(
           slab,
-          stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)),
+          stoneShade,
           smoothstep(edge + 0.7, edge - 2.1, d.add(m.mul(1.9)).add(f.mul(0.55))),
           ruts.mul(float(1).sub(slab.mul(0.6))),
         ))
@@ -1347,13 +1367,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     if (!richSurface) return out
     const glint = spark.toVar()
-    const finalN = vec3(out).toVar()
     If(glint.greaterThan(0), () => {
       const cellAt = p.mul(45).floor().mul(0.731).toVar()
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
-      finalN.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
+      out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
-    return finalN
+    return out
   })()
 
   material.roughnessNode = buildRoughness()
@@ -1430,6 +1449,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     [0.05, 0.3, -0.2, 0.6],   // 8 Swamp: damp dark compacted mud tracks
   ]
 
+  let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
+
   return {
     material, roadField,
     get coverShade() { return coverShade },
@@ -1482,7 +1503,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
       roughness = mix(roughness, float(0.42), g.snow)
-      return { col: g.col, roughness }
+      let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
+
+  return { col: g.col, roughness }
     },
     setDetail(share) {
       const next = groundTier(share)
@@ -1510,6 +1533,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       sea.value = level
     },
     setSun(dir, daylight) {
+      if (dir.x === lastSunX && dir.y === lastSunY && dir.z === lastSunZ && daylight === lastDaylight) return
+      lastSunX = dir.x; lastSunY = dir.y; lastSunZ = dir.z; lastDaylight = daylight
       sunDir.value.copy(dir).normalize()
       sunDaylight.value = daylight
     },
