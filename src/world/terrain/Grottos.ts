@@ -265,6 +265,7 @@ interface Stand {
   graphics: number
   topAngle: number
   topAngleInvR: number
+  horizBase: number
 }
 
 export class Grottos implements System {
@@ -558,7 +559,7 @@ export class Grottos implements System {
         site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
         level: new Int8Array(site.plants.length).fill(-1),
         x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
-        shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1,
+        shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
       })
       // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
@@ -590,9 +591,13 @@ export class Grottos implements System {
     if (!this.colliders.length || (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)) return
     this.syncX = px; this.syncZ = pz
     const size = this.sampler.data.size
+    const halfSize = size * 0.5
     const pos = this.colPos
-    for (const c of this.colliders) {
-      const wx = nearestImage(c.x, px, size), wz = nearestImage(c.z, pz, size)
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i]
+      const dcx = c.x - px, dcz = c.z - pz
+      const wx = dcx <= halfSize && dcx >= -halfSize ? c.x : nearestImage(c.x, px, size)
+      const wz = dcz <= halfSize && dcz >= -halfSize ? c.z : nearestImage(c.z, pz, size)
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx; c.wz = wz
       if (c.collider.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
@@ -673,6 +678,11 @@ export class Grottos implements System {
       this.lastUpdX = NaN
     }
     const drawDistSq = this.drawDistance * this.drawDistance
+    const halfSize = size * 0.5
+    const hsR = hs.R
+    const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
+    const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
+    const hsX = hs.x, hsZ = hs.z
     const lodScale = LOD_SCALE[graphics]
     const lodCap = LOD_CAP[graphics]
     const qualityShare = QUALITY_SHARE[graphics]
@@ -681,7 +691,12 @@ export class Grottos implements System {
     let count = 0, inView = 0
     for (let si = 0; si < this.stands.length; si++) {
       const s = this.stands[si]
-      const x = c ? nearestImage(s.x, c.x, size) : s.x, z = c ? nearestImage(s.z, c.z, size) : s.z
+      let x = s.x, z = s.z
+      if (c) {
+        const dsx = s.x - c.x, dsz = s.z - c.z
+        x = dsx <= halfSize && dsx >= -halfSize ? s.x : nearestImage(s.x, c.x, size)
+        z = dsz <= halfSize && dsz >= -halfSize ? s.z : nearestImage(s.z, c.z, size)
+      }
       let shown = true
       if (c) {
         const sdx = x - c.x, sdz = z - c.z
@@ -692,13 +707,14 @@ export class Grottos implements System {
           if (top > 0) {
             if (s.topAngleInvR !== hsInvR) {
               s.topAngleInvR = hsInvR
-              s.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+              s.topAngle = Math.acos(hsR / (hsR + top + 2))
+              s.horizBase = s.topAngle * hsR + 14
             }
-            maxDist = (hs.eyeAngleMargin + s.topAngle) * hs.R + 14
+            maxDist = eyeDist + s.horizBase
           } else {
-            maxDist = hs.seaHorizonAngle * hs.R + 14
+            maxDist = seaDist + 14
           }
-          const hdx = x - hs.x, hdz = z - hs.z
+          const hdx = x - hsX, hdz = z - hsZ
           if (hdx * hdx + hdz * hdz > maxDist * maxDist) shown = false
         }
       }

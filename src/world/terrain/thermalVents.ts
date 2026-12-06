@@ -72,24 +72,33 @@ export class Chimneys {
     scene.add(this.mesh)
   }
   update(sites: readonly ThermalVent[], eye: {x:number;z:number}, sampler: HeightSampler, enabled: boolean) {
-    if (sites === this.lastSites && enabled === this.lastEnabled &&
-        (!enabled || (eye.x-this.lastEye.x)**2+(eye.z-this.lastEye.y)**2 < 9)) return
+    if (sites === this.lastSites && enabled === this.lastEnabled) {
+      if (!enabled) return
+      const edx = eye.x - this.lastEye.x, edz = eye.z - this.lastEye.y
+      if (edx * edx + edz * edz < 9) return
+    }
     this.lastSites = sites
     this.lastEnabled = enabled
-    this.lastEye.set(eye.x,eye.z)
+    this.lastEye.set(eye.x, eye.z)
     const size = sampler.data.size
+    const halfSize = size * 0.5
     let count = 0
-    if (enabled) for (const site of sites) {
-      const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
-      if ((x-eye.x)**2 + (z-eye.z)**2 > 180**2) continue
+    if (enabled) for (let si = 0; si < sites.length; si++) {
+      const site = sites[si]
+      const dsx = site.x - eye.x, dsz = site.z - eye.z
+      const x = dsx <= halfSize && dsx >= -halfSize ? site.x : nearestImage(site.x, eye.x, size)
+      const z = dsz <= halfSize && dsz >= -halfSize ? site.z : nearestImage(site.z, eye.z, size)
+      const dx = x - eye.x, dz = z - eye.z
+      if (dx * dx + dz * dz > 32400) continue
       const angle = site.height * 3
       const cosA = Math.cos(angle), sinA = Math.sin(angle)
-      for (const offset of MOUTH_OFFSETS) {
+      for (let oi = 0; oi < MOUTH_OFFSETS.length; oi++) {
+        const offset = MOUTH_OFFSETS[oi]
         const px = x + cosA * offset, pz = z + sinA * offset
         const side = offset !== 0
         const radius = side ? 0.5 : 1
-        this.pose.position.set(px, side ? sampler.heightAt(px,pz) : site.y, pz)
-        this.pose.scale.set(radius, site.height*(side ? 0.38 : 1), radius)
+        this.pose.position.set(px, side ? sampler.heightAt(px, pz) : site.y, pz)
+        this.pose.scale.set(radius, site.height * (side ? 0.38 : 1), radius)
         this.pose.rotation.y = angle + offset
         this.pose.updateMatrix()
         this.mesh.setMatrixAt(count++, this.pose.matrix)
