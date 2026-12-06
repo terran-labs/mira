@@ -38,13 +38,20 @@ export const hoverBuilds = { count: 0 }
 /** The one-draw material mergeStatic makes for packed surfaces, made again over another craft's own materials. */
 function mergedMaterial(materials: T.MeshStandardMaterial[]): T.MeshStandardNodeMaterial {
   const idx = attribute('surfaceId', 'float').round().toVar()
-  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
-  materials.forEach((m, i) => {
+  let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), hasEmission = false
+  let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
+  for (let i = 0; i < materials.length; i++) {
+    const m = materials[i]
     const mask = idx.equal(i).select(1, 0).toVar()
-    color = color.add(uniform(m.color).mul(mask)); emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
-    roughness = roughness.add(mask.mul(m.roughness)); metalness = metalness.add(mask.mul(m.metalness))
-  })
-  const vColor = color.toVarying('vSurfColor'), vEmit = emission.toVarying('vSurfEmit'), vRM = vec2(roughness, metalness).toVarying('vSurfRM')
+    color = color.add(uniform(m.color).mul(mask))
+    if (m.emissiveIntensity !== 0) {
+      hasEmission = true
+      emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
+    }
+    if (m.roughness !== 0) roughness = roughness.add(mask.mul(m.roughness))
+    if (m.metalness !== 0) metalness = metalness.add(mask.mul(m.metalness))
+  }
+  const vColor = color.toVarying('vSurfColor'), vEmit = hasEmission ? emission.toVarying('vSurfEmit') : emission, vRM = vec2(roughness, metalness).toVarying('vSurfRM')
   const material = new T.MeshStandardNodeMaterial()
   material.colorNode = vColor; material.emissiveNode = vEmit; material.roughnessNode = vRM.x; material.metalnessNode = vRM.y
   mergedSurfaces.set(material, materials); standardEmission.add(vEmit)
@@ -68,6 +75,7 @@ export class HoverBody {
   private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
   private fold = 0
   private trim = 0
+  private lastThrottle = Number.NaN
   private lastLightOn: boolean | null = null
   private lastLightBraking = false
   private lastLightNight = NaN
@@ -270,15 +278,18 @@ export class HoverBody {
 
   setSubPose(fold: number, trim: number): void {
     if (!this.torpedo || (fold === this.fold && trim === this.trim)) return
+    const foldChanged = fold !== this.fold
     this.fold = fold
     this.trim = trim
-    const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
-    const retract = stage(fold, .05, .35) * .14
-    for (const [name, group] of this.moving) {
-      if (name.startsWith('wing-')) group.rotation.y = name === 'wing-R' ? -sweep : sweep
-      else group.position.y = retract
+    if (foldChanged) {
+      const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
+      const retract = stage(fold, .05, .35) * .14
+      for (const [name, group] of this.moving) {
+        if (name.startsWith('wing-')) group.rotation.y = name === 'wing-R' ? -sweep : sweep
+        else group.position.y = retract
+      }
+      this.colorSub()
     }
-    this.colorSub()
     this.torpedo.pose(fold, trim)
   }
 
@@ -299,8 +310,11 @@ export class HoverBody {
   setThrottle(amount: number, running = true): void {
     // Zero throttle still idles outside a zorb; inside it the drive is completely quiet.
     const value = running ? .3 + Math.max(0, Math.min(1, amount)) * .7 : 0
+    if (value === this.lastThrottle) return
+    this.lastThrottle = value
     this.glow.emissiveIntensity = value * 2
-    for (const mesh of this.glowMeshes) mesh.userData.glow = value
+    const glows = this.glowMeshes
+    for (let i = 0; i < glows.length; i++) glows[i].userData.glow = value
   }
   setLights(on: boolean, braking: boolean, night = 1): void {
     if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && this.fold === this.lastLightFold) return
