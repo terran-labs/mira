@@ -1176,21 +1176,18 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
-  const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
   const w = MORPH_EDGE
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
-  // Keep derivative in uniform control flow (style is uniform per draw) so styles 1 & 3 skip fwidth+length.
-  const dirFootprint: N = Fn(() => {
-    const out = float(0).toVar()
-    If(abs(style.sub(2)).lessThan(0.5), () => {
-      out.assign(length(fwidth(dir)))
-    })
-    return out
-  })().toVar()
   const styleResult: N = Fn(() => {
     const out = vec3(0, 0, 0).toVar() // (hot, strength, waterWeight)
+    // Both light and style are per-object uniforms, so dir normalization and style-2 fwidth stay in uniform control flow.
     If(light.greaterThan(0.001), () => {
+      const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
+      const dirFootprint: N = float(0).toVar()
+      If(abs(style.sub(2)).lessThan(0.5), () => {
+        dirFootprint.assign(length(fwidth(dir)))
+      })
       const wHalf = waterHalfWeight(positionWorld, half).toVar()
       If(wHalf.greaterThan(0.001), () => {
         // A slow drifting noise: it wobbles each front and unevens the light behind it.
@@ -1419,6 +1416,7 @@ export class ZorbShield implements ShieldData {
   private readonly materials = acquireShared()
   private readonly detachHalf: () => void
   private readonly detachMorphHalf: () => void
+  private lastCurveOwner: THREE.Object3D | null = null
   private disposed = false
 
   constructor(private readonly scene: THREE.Object3D) {
@@ -1504,13 +1502,15 @@ export class ZorbShield implements ShieldData {
     else if (fast && this.light > 0.05) rate = MORPH_SHIELD_RISE
     this.alpha = THREE.MathUtils.lerp(this.alpha, on ? ZORB_REST_ALPHA : 0, Math.min(1, dt * rate))
     const size = Math.max(MIN_RADIUS, radius) * (1 + this.swell)
-    if (on) this.mesh.scale.setScalar(size)
-    // Closing, the shield never grows. Once the collider is gone it keeps shrinking at the
-    // closing speed while it fades, instead of hanging round the car at its last size.
-    else this.mesh.scale.setScalar(Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt)))
-    setCurveOwner(this.mesh, vehicle)
+    const nextScale = on ? size : Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt))
+    if (this.mesh.scale.x !== nextScale) this.mesh.scale.setScalar(nextScale)
+    if (this.lastCurveOwner !== vehicle) {
+      this.lastCurveOwner = vehicle
+      setCurveOwner(this.mesh, vehicle)
+    }
     this.mesh.position.copy(ball.offset).applyQuaternion(vehicle.quaternion).add(vehicle.position)
-    this.mesh.quaternion.set(0, 0, 0, 1)
+    const mq = this.mesh.quaternion
+    if (mq.x !== 0 || mq.y !== 0 || mq.z !== 0 || mq.w !== 1) mq.set(0, 0, 0, 1)
     const contactTarget = ball.active ? ball.contact : 0
     if (this.contact !== contactTarget) {
       this.contact = THREE.MathUtils.lerp(this.contact, contactTarget, Math.min(1, dt * 8))
@@ -1531,7 +1531,7 @@ export class ZorbShield implements ShieldData {
     // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.
     const morphVisible = fast && this.light > 0.01
     this.morph.visible = morphVisible
-    if (morphVisible) this.morph.quaternion.copy(vehicle.quaternion)
+    if (morphVisible && !this.morph.quaternion.equals(vehicle.quaternion)) this.morph.quaternion.copy(vehicle.quaternion)
     this.morphStyle = style
     this.morphDetail = zorbMorphDetail.value
     this.morphLight = this.light * zorbMorphGlow.value
