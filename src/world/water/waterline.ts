@@ -237,11 +237,21 @@ export class Waterline {
           const planeBody = below.mul(vPlaneMeta.y).mul(0.55)
 
           // The film: one profile across the line, from the sea's own curve while the medium is
-          // decided per pixel (drawnSurface.ts skips drawnSeaHeight outside the sea band), else
-          // from the fitted plane.
-          const film = meniscusProfile(select(lensNearSea.greaterThan(0.5), lensSurfacePx(), signed.mul(SHEET_UNIT_PX)), meniscusWidthNode)
-          const lineColour = mix(vFilmBody, vFilmLip, film.sheen)
-          const lineAlpha = film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z)
+          // decided per pixel (drawnSurface.ts), else from the fitted plane. Branch rather than
+          // select() so lensSurfacePx() and meniscusProfile() are skipped when off the crossing line.
+          const lineColour = vFilmBody.toVar()
+          const lineAlpha = float(0).toVar()
+          If(vPlaneMeta.z.greaterThan(0.001), () => {
+            const surfPx = float(0).toVar()
+            If(lensNearSea.greaterThan(0.5), () => {
+              surfPx.assign(lensSurfacePx())
+            }).Else(() => {
+              surfPx.assign(signed.mul(SHEET_UNIT_PX))
+            })
+            const film = meniscusProfile(surfPx, meniscusWidthNode)
+            lineColour.assign(mix(vFilmBody, vFilmLip, film.sheen))
+            lineAlpha.assign(film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z))
+          })
           const bodyAlpha = planeBody.mul(vPlaneMeta.w)
 
           const dropColOut = vec3(0).toVar()
@@ -296,7 +306,7 @@ export class Waterline {
               const edge = smoothstep(0.32, 0.88, max(abs(s.x), abs(s.y)))
               const gain = mix(float(1), edge, this.previewFilm)
               wetAlpha.assign(waterAlpha.mul(this.dropGain).mul(gain).clamp(0, 0.95))
-              If(refracting.greaterThan(0.5), () => {
+              If(refracting.greaterThan(0.5).and(wetAlpha.greaterThan(0.001).or(totalBody.greaterThan(0.001))), () => {
                 const bend = vec2(s.x.mul(totalRim), totalTopShade.sub(totalCaustic).add(film)).mul(0.005)
                 const sample = behind.sample(screenUV.add(bend).clamp(0.001, 0.999)).level(float(0))
                 dropColOut.assign(mix(sample.rgb, dropColOut, 0.28))

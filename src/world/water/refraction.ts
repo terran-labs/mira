@@ -130,28 +130,36 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
               tilt.assign(viewSlope.xy.mul(inverseSqrt(max(viewSlope.dot(viewSlope), 1e-12))))
             })
             const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
-            const offset = tilt.mul(scale.mul(deep).mul(invDistance))
-            const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
-            // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
-            // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
-            // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
-            const sampleDepth = sceneDepth.sample(bent).level(float(0)).r
-            const isSky = sampleDepth.greaterThanEqual(0.9999)
-            // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
-            // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
-            const validBent = float(1).toVar()
-            If(fromAbove.or(isSky.not()), () => {
-              const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
-              const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-              const behindSurface = view.z.lessThan(positionView.z)
-              const ok = select(
-                fromAbove,
-                sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface),
-                sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface),
-              )
-              validBent.assign(select(ok, float(1), float(0)))
+            const offset = tilt.mul(scale.mul(deep).mul(invDistance)).toVar()
+            // Skip full-res depth fetch and both 4x4 matrix multiplies on calm, shallow, or distant
+            // water pixels whose screen-space refraction offset is sub-pixel (< 1e-4 UV).
+            const sampleUv = screenUV.toVar()
+            If(offset.dot(offset).greaterThan(1e-8), () => {
+              const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
+              // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
+              // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
+              // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
+              const sampleDepth = sceneDepth.sample(bent).level(float(0)).r
+              const isSky = sampleDepth.greaterThanEqual(0.9999)
+              // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
+              // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
+              const validBent = float(1).toVar()
+              If(fromAbove.or(isSky.not()), () => {
+                const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
+                const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
+                const behindSurface = view.z.lessThan(positionView.z)
+                const ok = select(
+                  fromAbove,
+                  sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface),
+                  sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface),
+                )
+                validBent.assign(select(ok, float(1), float(0)))
+              })
+              If(validBent.greaterThan(0.5), () => {
+                sampleUv.assign(bent)
+              })
             })
-            const behind = colour.sample(select(validBent.greaterThan(0.5), bent, screenUV)).level(float(0)).rgb
+            const behind = colour.sample(sampleUv).level(float(0)).rgb
             // What blending did, done here with the bent sample instead, and drawn whole.
             res.assign(vec4(mix(behind, out.rgb, out.a), 1))
           }).Else(() => {
