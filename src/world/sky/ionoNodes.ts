@@ -6,7 +6,7 @@
  * Both families of sheets ride in one vec2 through the whole march.
  */
 import { Vector4 } from 'three/webgpu'
-import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, length, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import {
   IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
@@ -55,20 +55,22 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
   If(gain.greaterThan(1e-4), () => {
     const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N
     const base = u.shell.x as N, top = u.shell.y as N, layers = u.shell.z as N
-    const rc = R.add(h0), rIn = R.add(base), rOut = R.add(top)
+    const rc = R.add(h0).toVar() as N, rIn = R.add(base).toVar() as N, rOut = R.add(top).toVar() as N
     const mu = direction.y as N
-    const horizontal = length(direction.xz).toVar() as N
+    const horizSq = dot(direction.xz, direction.xz).toVar() as N
+    const invHoriz = inverseSqrt(max(horizSq, 1e-10)).toVar() as N
+    const horizontal = horizSq.mul(invHoriz).toVar() as N
     const impact = rc.mul(horizontal).toVar() as N
-    const down = mu.lessThan(0.0)
-    const ground = down.and(impact.lessThan(R))
-    const under = h0.lessThan(base)
+    const down = mu.lessThan(0.0).toVar() as N
+    const ground = down.and(impact.lessThan(R)).toVar() as N
+    const under = h0.lessThan(base).toVar() as N
     // Nothing to gather where the ray misses the shell, leaves it behind, or meets the ground under it.
     const reaches = rOut.greaterThan(impact).and(h0.lessThan(top).or(down)).and(under.and(ground).not())
     If(reaches, () => {
     const b = rc.mul(mu).toVar() as N
     const thick = top.sub(base).toVar() as N
     const invThick = float(1.0).div(thick).toVar() as N
-    const hDir = direction.xz.mul(float(1.0).div(max(horizontal, 1e-5))).toVar() as N
+    const hDir = direction.xz.mul(invHoriz).toVar() as N
     const fold = u.fold as N, place = u.place as N, clock = u.clock as N
     const widths = vec2(u.sheet.x, u.sheet.y).toVar() as N
     const invWidths = vec2(1.0).div(widths).toVar() as N
@@ -120,7 +122,11 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       return vec2(sin(phase), slopeVal).toVar() as N
     }
     /** ionosphere.ionoLevel. */
-    const level = (k: N): N => { const v = clamp(k.sub(1.0).mul(levelScale), 0.0, 1.0); return select(k.lessThan(0.5), 0.0, v.mul(sqrt(v)).mul(1 - IONO_HEM).add(IONO_HEM)) }
+    const level = (k: N): N => {
+      const kf = k.toVar() as N
+      const v = clamp(kf.sub(1.0).mul(levelScale), 0.0, 1.0).toVar() as N
+      return select(kf.lessThan(0.5), 0.0, v.mul(sqrt(v)).mul(1 - IONO_HEM).add(IONO_HEM))
+    }
 
     /**
      * ionosphere.curvedMoments for one family: the pulse's three means along the fold curve
@@ -139,15 +145,16 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         If(h.greaterThan(0.0), () => {
           // In the part's own span 0 to 1, so its numbers stay near 1 in single precision.
           const scale = side.mul(invWidth).toVar() as N
+          const h2 = h.mul(h).toVar() as N
           const a0 = max(0.0, float(1.0).sub(scale.mul(at(from)))).toVar() as N
           const a1 = scale.mul(slope.add(curve.mul(from).mul(2.0))).mul(h).negate().toVar() as N
-          const a2 = scale.mul(curve).mul(h).mul(h).negate().toVar() as N
+          const a2 = scale.mul(curve).mul(h2).negate().toVar() as N
           const k0 = a0.mul(a0).toVar() as N, k1 = a0.mul(a1).mul(2.0).toVar() as N, k2 = a1.mul(a1).add(a0.mul(a2).mul(2.0)).toVar() as N
           const k3 = a1.mul(a2).mul(2.0).toVar() as N, k4 = a2.mul(a2).toVar() as N
           const i0 = k0.add(k1.mul(0.5)).add(k2.mul(1 / 3)).add(k3.mul(0.25)).add(k4.mul(0.2)).toVar() as N
           const i1 = k0.mul(0.5).add(k1.mul(1 / 3)).add(k2.mul(0.25)).add(k3.mul(0.2)).add(k4.mul(1 / 6)).toVar() as N
           const i2 = k0.mul(1 / 3).add(k1.mul(0.25)).add(k2.mul(0.2)).add(k3.mul(1 / 6)).add(k4.mul(1 / 7))
-          sum.addAssign(vec3(i0, from.mul(i0).add(h.mul(i1)), from.mul(from).mul(i0).add(from.mul(h).mul(i1).mul(2.0)).add(h.mul(h).mul(i2))).mul(h))
+          sum.addAssign(vec3(i0, from.mul(i0).add(h.mul(i1)), from.mul(from).mul(i0).add(from.mul(h).mul(i1).mul(2.0)).add(h2.mul(i2))).mul(h))
         })
       }
       /** A run where the curve only rises or only falls. */
@@ -157,14 +164,15 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const way = select(uTo.greaterThanEqual(uFrom), 1.0, -1.0).toVar() as N
           /** Where the run reaches `level`, held to the run. */
           const reach = (lvl: N): N => {
-            const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lvl))))).toVar() as N
+            const lv = lvl.toVar() as N
+            const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lv))))).toVar() as N
             // The root on this run: the form that does not cancel, by which way the curve starts.
             const sameWay = slope.mul(way).greaterThanEqual(0.0)
             const under = slope.add(way.mul(root)).toVar() as N
-            const direct = lvl.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under))
+            const direct = lv.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under))
             const other = way.mul(root).sub(slope).mul(invCurve2)
             const v = clamp(select(sameWay, direct, other), from, to)
-            return select(way.mul(lvl.sub(uFrom)).lessThanEqual(0.0), from, select(way.mul(lvl.sub(uTo)).greaterThanEqual(0.0), to, v)).toVar() as N
+            return select(way.mul(lv.sub(uFrom)).lessThanEqual(0.0), from, select(way.mul(lv.sub(uTo)).greaterThanEqual(0.0), to, v)).toVar() as N
           }
           const first = reach(way.mul(width).negate()), line = reach(float(0.0)), last = reach(way.mul(width))
           part(first, line, way.negate())
@@ -235,7 +243,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         m0.assign(mix(m0, line0, straight)); m1.assign(mix(m1, line1, straight)); m2.assign(mix(m2, line2, straight))
       })
       // How the light by height runs through the piece (ionosphere.stepCurve).
-      const from0 = t0.add(b), total = from0.add(t1.add(b))
+      const from0 = t0.add(b).toVar() as N, total = from0.add(t1.add(b)).toVar() as N
       const curve = select(abs(total).lessThan(1e-6), 1.0, from0.mul(2.0).div(total)).toVar() as N
       const curved = m1.mul(curve).add(m2.mul(float(1.0).sub(curve))).toVar() as N
       // The fine rays over the part of the piece inside its nearest sheet: skip 4 sin() + 2 blur divs
@@ -314,7 +322,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         const f = foldOrigin.add(foldRate.mul(rho))
           .add(vec2(waveA.x.mul(IONO_WARP[0]).add(waveC.x.mul(IONO_WARP[1])), waveB.x.mul(IONO_WARP[0]).sub(waveC.x.mul(IONO_WARP[1]))).mul(warp)).toVar() as N
         // The folds' slopes along the ray: over the ground, along the ray's track, at the pace it covers ground here.
-        const r = rIn.add(x.mul(thick))
+        const r = rIn.add(x.mul(thick)).toVar() as N
         const pace = R.mul(impact).div(r.mul(r)).toVar() as N
         const slope = foldRate
           .add(vec2(waveA.y.mul(IONO_WARP[0]).add(waveC.y.mul(IONO_WARP[1])), waveB.y.mul(IONO_WARP[0]).sub(waveC.y.mul(IONO_WARP[1]))).mul(warp))
@@ -340,7 +348,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         If(open.greaterThan(0.5), () => {
           // In pieces along the smooth curve through the step's ends and their slopes; the light on its own curve.
           const dt = t.sub(tPrev).toVar() as N
-          const along0 = tPrev.add(b), sum = along0.add(t.add(b))
+          const along0 = tPrev.add(b).toVar() as N, sum = along0.add(t.add(b)).toVar() as N
           const q = select(abs(sum).lessThan(1e-6), 1.0, along0.mul(2.0).div(sum)).toVar() as N
           // In IONO_PIECES pieces, and the curve's slopes in fold change a piece.
           const invPieces = 1 / IONO_PIECES
