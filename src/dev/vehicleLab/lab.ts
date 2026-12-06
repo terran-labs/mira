@@ -25,6 +25,9 @@ import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
 import type { LabControl, LabDesignInfo, LabExhibit, LabModel, LabState, LabStats } from './types'
 import * as ui from './ui'
+import { lampAngle, lampControls, saveLampOption, type Angle } from './headlights/controls'
+import { pass } from 'three/tsl'
+import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 
 const params = parseLabParams(location.search)
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -191,7 +194,20 @@ async function main(): Promise<void> {
   let stress = 1
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null
   let currentView: ViewName = params.view ?? 'Front'
-  const visible = () => side ? entries : entries[current] ? [entries[current]] : []
+  const lampStudy = () => session?.exhibit.id === 'jet-headlights'
+  let paired = false
+  const visible = () => {
+    if (side) return entries
+    if (paired) return entries.filter((entry, index) => index === current || entry.info.id === 'stock')
+    return entries[current] ? [entries[current]] : []
+  }
+  function lampBloom() {
+    const image = pass(scene, camera), color = image.getTextureNode()
+    const glow = bloom(color, .38, .23, 3)
+    const pipeline = new THREE.RenderPipeline(renderer, color.add(glow))
+    return { pipeline, dispose() { pipeline.dispose(); glow.dispose(); image.dispose() } }
+  }
+  let opticalBloom: ReturnType<typeof lampBloom> | undefined
 
   const ensure = (s: Session, e: Entry): Promise<LabModel> => {
     e.building ??= s.exhibit.build(e.info, ctx).then(model => {
@@ -213,6 +229,8 @@ async function main(): Promise<void> {
   function teardown() {
     if (!session) return
     session.dead = true
+    opticalBloom?.dispose(); opticalBloom = undefined
+    paired = false
     // An exhibit may have put the studio under water (LabContext.setUnderwater); the next one starts dry.
     studio.setWater(false)
     copies.clear()
@@ -258,9 +276,13 @@ async function main(): Promise<void> {
       current = Math.max(0, entries.findIndex(e => e.info.id === next.design))
       if (entries[current]) await ensure(s, entries[current])
     }
-    if (s.dead) return
+    if (s.dead || selection !== next) return
+    paired = lampStudy() && !side && next.design !== 'stock' && new URLSearchParams(location.search).get('pair') === '1'
+    if (paired) await ensure(s, entries.find(e=>e.info.id==='stock')!)
+    if (s.dead || selection !== next) return
     status.textContent = ''
     layout(); frame(); renderOptions()
+    if (lampStudy() && !side) void inspectLamp(lampAngle())
   }
   const show = (i: number) => select({ vehicle: selection?.vehicle, group: selection?.group, design: entries[i]?.info.id })
   const setSide = (on: boolean) => select({ vehicle: selection?.vehicle, group: selection?.group, design: on ? 'all' : entries[current]?.info.id })
@@ -371,7 +393,15 @@ async function main(): Promise<void> {
 
     // The model's own controls over the view, when it is the one design on show.
     const hud = $('hud')
-    const overlay = side || stress > 1 ? undefined : model?.overlay
+    let overlay = model?.overlay
+    if (side || stress > 1) overlay = undefined
+    else if (lampStudy()) {
+      overlay = lampControls(s.designs, e.info.id, state.night, state.headlights, paired,
+        design => void select({ vehicle: s.exhibit.id, design }),
+        angle => { saveLampOption('angle', angle); void inspectLamp(angle) },
+        api.setNight, api.setHeadlights,
+        () => { saveLampOption('pair', paired ? '0' : '1'); void show(current) })
+    }
     if (hud.firstElementChild !== (overlay ?? null)) hud.replaceChildren(...(overlay ? [overlay] : []))
 
     // Info panel.
@@ -626,13 +656,14 @@ async function main(): Promise<void> {
   const refitDir = new THREE.Vector3()
   function refit() {
     if (!session || cockpit.on || !entries[current]?.model) return
-    frame(refitDir.subVectors(camera.position, controls.target))
+    if (lampStudy() && !side && stress === 1) void inspectLamp(lampAngle())
+    else frame(refitDir.subVectors(camera.position, controls.target))
   }
   function frame(dir = VIEWS[currentView], distance?: number) {
     stage.rotation.y = 0
     // A line of designs reads best nearly head on: a three quarter view hides the far ones.
     dir = scratch.dir.copy(dir)
-    if (side && stress === 1 && Math.abs(dir.x) > .2 && Math.abs(dir.z) > .2) dir.set(Math.sign(dir.x) * .16, .42, Math.sign(dir.z))
+    if ((side || paired) && stress === 1 && Math.abs(dir.x) > .2 && Math.abs(dir.z) > .2) dir.set(Math.sign(dir.x) * .16, paired ? .25 : .42, Math.sign(dir.z))
     // A grid of copies reads best from higher up.
     if (stress > 1 && dir.y < .5) dir.y = .75
     dir.normalize()
@@ -642,6 +673,23 @@ async function main(): Promise<void> {
     controls.target.copy(centre)
     camera.position.copy(centre).addScaledVector(dir, d)
     studio.fitFog(d)
+    controls.update()
+  }
+  async function inspectLamp(angle: Angle) {
+    const model = entries[current]?.model
+    if (!model?.inspectionTarget || !lampStudy()) return
+    if (paired) return frame(VIEWS.Front)
+    if (angle === 'pilot') return setCockpit(true)
+    if (cockpit.on) await setCockpit(false)
+    if (entries[current]?.model !== model || angle !== lampAngle()) return
+    stage.rotation.y = 0
+    if (angle === 'chase') return frame(VIEWS.Rear)
+    if (angle === 'side') return frame(new THREE.Vector3(1, 0, 0), fitDistance(3.85))
+    if (angle === 'front') return frame(new THREE.Vector3(.37, .045, -1), fitDistance(3.4))
+    const focus = model.object.localToWorld(model.inspectionTarget.clone())
+    const dir = new THREE.Vector3(.145, -.105, -1).normalize()
+    camera.position.copy(focus).addScaledVector(dir, fitDistance(.49))
+    controls.target.copy(focus)
     controls.update()
   }
   /** Azimuth from the nose toward +X, elevation above the floor, both in degrees. */
@@ -728,9 +776,11 @@ async function main(): Promise<void> {
     const e = entries[current]
     if (!e) return
     const spacing = Math.max(...visible().map(x => x.size.x)) + 1.4
-    entries.forEach((x, i) => {
-      x.root.visible = side ? true : i === current
-      x.root.position.set(side ? (i - (entries.length - 1) / 2) * -spacing : 0, 0, 0)
+    const shown = visible()
+    entries.forEach(x => {
+      const index = shown.indexOf(x)
+      x.root.visible = index >= 0
+      x.root.position.set(index < 0 ? 0 : ((shown.length - 1) / 2 - index) * spacing, 0, 0)
     })
     if (stress > 1 && e.model) {
       const slots = stressGrid(stress, e.size.x + 1.2, e.size.z + 1.2)
@@ -788,8 +838,17 @@ async function main(): Promise<void> {
     /** Camera by azimuth and elevation (degrees) and distance (metres, default fits the stage). */
     orbit(az: number, el: number, dist?: number) { frame(direction(az, el), dist); refresh() },
     look(position: number[], target: number[]) { camera.position.fromArray(position); controls.target.fromArray(target); controls.update() },
-    setNight(on: boolean) { studio.setNight(on); state.night = on; state.headlights = on; refresh() },
-    setHeadlights(on: boolean) { state.headlights = on; refresh() },
+    setNight(on: boolean) {
+      studio.setNight(on); state.night = on
+      if (lampStudy()) { saveLampOption('night', on ? '1' : '0'); renderOptions() }
+      else state.headlights = on
+      refresh()
+    },
+    setHeadlights(on: boolean) {
+      state.headlights = on
+      if (lampStudy()) { saveLampOption('headlights', on ? '1' : '0'); renderOptions() }
+      refresh()
+    },
     setBraking(on: boolean) { state.braking = on; refresh() },
     setMotion(on: boolean) { motionOn = on; refresh() },
     /** Seconds without input before the lab runs by itself; 0 turns that off. */
@@ -911,7 +970,7 @@ async function main(): Promise<void> {
     const dt = Math.min(timer.getDelta(), .05)
     // Controls: a person's keys or gamepad first, then the gentle cycle, then rest.
     readInput()
-    const idleNow = idleAfter > 0 && now - lastInput > idleAfter * 1000
+    const idleNow = !lampStudy() && idleAfter > 0 && now - lastInput > idleAfter * 1000
     const ease = 1 - Math.exp(-dt * 8)
     held.x += (raw.x - held.x) * ease; held.y += (raw.y - held.y) * ease; held.z += (raw.z - held.z) * ease; held.w += (raw.w - held.w) * ease
     const live = Math.abs(held.x) + Math.abs(held.y) + Math.abs(held.z) + Math.abs(held.w) > .01
@@ -957,7 +1016,10 @@ async function main(): Promise<void> {
     // Per model stats are cheap tree walks; a few times a second is plenty for a readout.
     if (++statFrame % 15 === 1) { for (const e of entries) if (e.model) countStats(e.model.object, e.stats); writeStats() }
     const t0 = performance.now()
-    renderer.render(scene, camera)
+    if (lampStudy() && state.headlights) {
+      opticalBloom ??= lampBloom()
+      opticalBloom.pipeline.render()
+    } else renderer.render(scene, camera)
     cpuTime.push(performance.now() - t0)
     frames++
     if (frames > 3 && session && entries[current]?.model) api.ready = true
