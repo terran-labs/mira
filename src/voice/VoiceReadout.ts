@@ -38,15 +38,11 @@ function describeCapture(label: string, snapshot?: CaptureSnapshot): string {
     'Peer connected · ' + (snapshot.connected ? 'yes' : 'no')].join('\n')
 }
 
-interface FrameSample {
-  time: number
-  interval: number
-}
-
 interface FrameWindow {
   live: boolean
   previous: number
-  samples: FrameSample[]
+  times: number[]
+  intervals: number[]
   start: number
 }
 
@@ -88,9 +84,9 @@ function setting(value?: boolean | string): string {
 }
 
 function summarize(window: FrameWindow): FrameSummary | undefined {
-  const intervals = window.samples.slice(window.start).map(sample => sample.interval).sort((a, b) => a - b)
-  const count = intervals.length
-  if (!count) return
+  const count = window.intervals.length - window.start
+  if (count <= 0) return
+  const intervals = window.intervals.slice(window.start).sort((a, b) => a - b)
   const mid = Math.floor(count / 2)
   const median = count % 2 ? intervals[mid] : (intervals[mid - 1] + intervals[mid]) / 2
   return { median, worst: intervals[count - 1], count }
@@ -124,6 +120,8 @@ export class VoiceReadout {
   private active?: FrameWindow
   private readonly completed = new Map<boolean, FrameSummary>()
   private nextRenderAt = 0
+  private lastReport = ''
+  private standaloneQuery?: MediaQueryList | null
   private disposed = false
   private readonly onToggle = () => {
     if (!this.element.open) return
@@ -231,14 +229,17 @@ export class VoiceReadout {
     const time = performance.now()
     if (this.active?.live !== live) {
       this.finishWindow()
-      this.active = { live, previous: time, samples: [], start: 0 }
+      this.active = { live, previous: time, times: [], intervals: [], start: 0 }
     } else if (time > this.active.previous) {
       const window = this.active
-      window.samples.push({ time, interval: time - window.previous })
+      window.times.push(time)
+      window.intervals.push(time - window.previous)
       window.previous = time
-      while (window.samples[window.start].time < time - frameWindowMs) window.start++
+      const cutoff = time - frameWindowMs
+      while (window.start < window.times.length && window.times[window.start] < cutoff) window.start++
       if (window.start >= 256) {
-        window.samples.splice(0, window.start)
+        window.times.splice(0, window.start)
+        window.intervals.splice(0, window.start)
         window.start = 0
       }
     }
@@ -291,10 +292,13 @@ export class VoiceReadout {
     const mic = this.mic
     const ice = [...new Set(this.pairs.map(({ local, remote }) =>
       `Local ${local ?? 'unavailable'} · remote ${remote ?? 'unavailable'}`))].join('\n')
-    const standalone = window.matchMedia('(display-mode: standalone)').matches ||
+    if (this.standaloneQuery === undefined) {
+      this.standaloneQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(display-mode: standalone)') : null
+    }
+    const standalone = (this.standaloneQuery?.matches ?? false) ||
       (navigator as Navigator & { standalone?: boolean }).standalone === true
     const yesNo = (value: boolean) => value ? 'yes' : 'no'
-    this.report.textContent = [
+    const text = [
       this.failure || undefined,
       `Display · ${standalone ? 'standalone home-screen app' : 'browser tab'}
 Secure context · ${yesNo(window.isSecureContext)}
@@ -315,5 +319,9 @@ Microphone permission · ${this.permission?.state ?? 'unavailable'}`,
       ice ? `Last selected ICE pair types\n${ice}` : 'Selected ICE pair types · unavailable',
       ['Driving frame intervals · last 10 seconds', describeFrames(false, frames(false)), describeFrames(true, frames(true))].join('\n'),
     ].filter(Boolean).join('\n\n')
+    if (text !== this.lastReport) {
+      this.lastReport = text
+      this.report.textContent = text
+    }
   }
 }
