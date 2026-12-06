@@ -11,10 +11,15 @@
  *
  * Either floor fades out as the camera comes down to it and is gone at floor level and below
  * (see fade()), so the camera can go under the floor and look up at a vehicle's underside.
+ *
+ * Underwater (setWater): for exhibits that show a vehicle submerged. The room becomes open
+ * water: turquoise light from above, a seabed with a caustic net playing over it in place of
+ * either floor, silt in the water and a backdrop that deepens with depth (underwater.ts).
  */
 import * as THREE from 'three/webgpu'
-import { color, reflector, uniform } from 'three/tsl'
+import { color, positionWorld, reflector, uniform, vec3 } from 'three/tsl'
 import { floorOpacity, type FloorName } from './logic'
+import { caustic, WATER, WaterAmbience } from './underwater'
 
 /**
  * A dark room lit by a few long softboxes, rendered once into a PMREM environment map. The long
@@ -44,6 +49,7 @@ function softboxRoom(): THREE.Scene {
 const UNDER_LIGHT = 2.2
 const DAY = { background: 0x8d9096, key: 2.6, hemi: .5, environment: 1, reflection: .42 }
 const NIGHT = { background: 0x06080c, key: .08, hemi: .07, environment: .14, reflection: .55 }
+const SEA = { background: WATER.level, key: 1.9, hemi: 1.05, environment: .5, reflection: 0 }
 
 export class Studio {
   readonly key = new THREE.DirectionalLight(0xfff3e4, DAY.key)
@@ -51,7 +57,12 @@ export class Studio {
   /** Lights undersides from below. Off above the floor; comes up as the floor fades out. */
   readonly under = new THREE.DirectionalLight(0xe6ecf5, 0)
   night = false
+  /** True while the studio is showing its underwater look. */
+  water = false
   floor: FloorName = 'Gloss'
+  private readonly ambience = new WaterAmbience()
+  private readonly caustics = uniform(0)
+  private framed = 10
   private readonly background = new THREE.Color(DAY.background)
   private readonly fog = new THREE.Fog(DAY.background, 30, 85)
   private readonly environment: THREE.Texture
@@ -95,14 +106,17 @@ export class Studio {
     // The reflector's target defines the mirror plane: its local +Z is the plane normal.
     this.gloss.add(this.reflector.target)
 
-    this.matte = new THREE.Mesh(new THREE.CircleGeometry(90, 64), new THREE.MeshStandardMaterial({ color: 0x6f737a, roughness: .92, metalness: 0, transparent: true }))
+    // The matte floor is also the seabed: under water it takes the caustic net as light of its own.
+    const matteMaterial = new THREE.MeshStandardNodeMaterial({ color: 0x6f737a, roughness: .92, metalness: 0, transparent: true })
+    matteMaterial.emissiveNode = vec3(.42, .95, .88).mul(caustic(positionWorld.xz)).mul(this.caustics)
+    this.matte = new THREE.Mesh(new THREE.CircleGeometry(90, 64), matteMaterial)
     this.matte.rotation.x = -Math.PI / 2
     this.matte.receiveShadow = true
     this.matte.name = 'Shadow floor'
     // Drawn before a vehicle's own see-through parts (canopies, force field wings), which
     // stand on it.
     this.gloss.renderOrder = this.matte.renderOrder = -10
-    scene.add(this.gloss, this.matte)
+    scene.add(this.gloss, this.matte, this.ambience.group)
     this.setFloor('Gloss')
   }
 
@@ -116,8 +130,10 @@ export class Studio {
 
   /** Fog starts beyond what is framed, so wide shots (stress grids, line ups) stay clear. */
   fitFog(distance: number): void {
-    this.fog.near = distance + 15
-    this.fog.far = distance * 2 + 70
+    this.framed = distance
+    // Water hides distance much sooner than air: the vehicle is tinted a little and the seabed is lost.
+    this.fog.near = this.water ? distance * .5 : distance + 15
+    this.fog.far = this.water ? distance * 1.7 + 14 : distance * 2 + 70
   }
 
   setFloor(name: FloorName): void {
@@ -141,25 +157,43 @@ export class Studio {
 
   private showFloor(): void {
     const shown = this.opacity.value > 0
-    this.gloss.visible = shown && this.floor === 'Gloss'
-    this.matte.visible = shown && this.floor === 'Shadow'
+    this.gloss.visible = shown && this.floor === 'Gloss' && !this.water
+    this.matte.visible = shown && (this.floor === 'Shadow' || this.water)
   }
 
   setNight(on: boolean): void {
     this.night = on
-    const p = on ? NIGHT : DAY
-    this.background.setHex(p.background)
-    this.fog.color.setHex(p.background)
-    this.key.intensity = p.key
-    this.key.color.setHex(on ? 0xa8c0ff : 0xfff3e4)
-    this.hemi.intensity = p.hemi
-    this.scene.environmentIntensity = p.environment
+    this.apply()
+  }
+
+  /** Switches between the studio and its underwater look. Night under water is the same sea, darker. */
+  setWater(on: boolean): void {
+    if (on === this.water) return
+    this.water = on
+    this.apply()
+    this.fitFog(this.framed)
+    this.showFloor()
+  }
+
+  private apply(): void {
+    const night = this.night, water = this.water, p = water ? SEA : night ? NIGHT : DAY, dim = water && night ? .3 : 1
+    this.background.setHex(p.background).multiplyScalar(dim)
+    this.fog.color.copy(this.background)
+    this.key.intensity = p.key * dim
+    this.key.color.setHex(water ? 0xa6f0ff : night ? 0xa8c0ff : 0xfff3e4)
+    this.hemi.intensity = p.hemi * dim
+    this.hemi.color.setHex(water ? 0x5fd6e4 : 0xdde6f5)
+    this.hemi.groundColor.setHex(water ? 0x06343f : 0x2a2b30)
+    this.scene.environmentIntensity = p.environment * dim
     this.reflection.value = p.reflection
-    ;(this.matte.material as THREE.MeshStandardMaterial).color.setHex(on ? 0x2a2c30 : 0x6f737a)
+    ;(this.matte.material as THREE.MeshStandardNodeMaterial).color.setHex(water ? 0x1f5560 : night ? 0x2a2c30 : 0x6f737a)
+    this.caustics.value = water ? .5 * dim : 0
+    this.ambience.group.visible = water
   }
 
   dispose(): void {
     this.environment.dispose()
+    this.ambience.dispose()
     for (const m of [this.gloss, this.matte]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.removeFromParent() }
     this.reflector.dispose()
     this.key.dispose(); this.hemi.dispose(); this.under.dispose(); this.under.removeFromParent()
