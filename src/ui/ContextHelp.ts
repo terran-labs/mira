@@ -70,10 +70,26 @@ export interface HelpState {
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
 const UP = 'E', DOWN = 'Q'
+const CAPS_ESC = ['Esc'] as const
+const CAPS_V = ['V'] as const
+const CAPS_EMPTY: readonly string[] = []
+const CAPS_EQ = [UP, DOWN] as const
+const CAPS_THR = ['THR +', 'THR −'] as const
+const CAPS_DOWN_S = ['↓', 'S'] as const
+const CAPS_STICK_DOWN = ['Stick ↓'] as const
+const CAPS_SPACE = ['Space'] as const
+const CAPS_MODE = ['MODE'] as const
+const CAPS_UP = [UP] as const
+const CAPS_THR_PLUS = ['THR +'] as const
+const CAPS_X = ['X'] as const
+const CAPS_ZORB = ['ZORB'] as const
+const CAPS_WINGS = ['WINGS'] as const
+const CAPS_U = ['U'] as const
+const CAPS_FLIP = ['FLIP'] as const
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
-  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle, tap twice to hold' },
+  { caps: CAPS_EQ, hover: 'Up / down', flight: 'Thrust / idle, tap twice to hold' },
   { caps: ['W', 'S'], hover: 'Forward / back', flight: 'Dive / pull up' },
   { caps: ['A', 'D'], hover: 'Turn', flight: 'Bank' },
   { caps: ['Shift'], hover: 'Brake', flight: 'Brake' },
@@ -81,9 +97,9 @@ export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight
 /** The jet's thumb buttons (TouchControls: THR +, THR −, MODE), for its first-use list on touch. The
  * stick has its own first-run hint ("Drag on the left to fly", TouchControls). */
 export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
-  { caps: ['THR +', 'THR −'], hover: 'Up / down', flight: 'Tap twice: full / zero throttle' },
-  { caps: ['Stick ↓'], hover: '', flight: 'Pull up in flight' },
-  { caps: ['MODE'], hover: 'Switch to fly', flight: 'Switch to hover' },
+  { caps: CAPS_THR, hover: 'Up / down', flight: 'Tap twice: full / zero throttle' },
+  { caps: CAPS_STICK_DOWN, hover: '', flight: 'Pull up in flight' },
+  { caps: CAPS_MODE, hover: 'Switch to fly', flight: 'Switch to hover' },
 ]
 
 /**
@@ -92,32 +108,42 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
  */
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
-  if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: ['Esc'], text: 'Unlock controls' })
-  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? [] : ['V'], text: 'Switch vehicle', action: 'vehicles' })
+  if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
+  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {
-    out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? ['THR +', 'THR −'] : ['E', 'Q'], text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' })
-    if (s.flight) out.push({ id: 'jet.pitch', kind: 'keys', priority: 11, caps: s.touch ? ['Stick ↓'] : ['↓', 'S'], text: 'Pull up in flight' })
-    out.push({ id: 'jet.mode', kind: 'keys', priority: 12, caps: [s.touch ? 'MODE' : 'Space'], text: s.flight ? 'Switch to hover' : 'Switch to fly', action: 'flight' })
+    out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? CAPS_THR : CAPS_EQ, text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' })
+    if (s.flight) out.push({ id: 'jet.pitch', kind: 'keys', priority: 11, caps: s.touch ? CAPS_STICK_DOWN : CAPS_DOWN_S, text: 'Pull up in flight' })
+    out.push({ id: 'jet.mode', kind: 'keys', priority: 12, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: s.flight ? 'Switch to hover' : 'Switch to fly', action: 'flight' })
   }
-  if (jet && !s.touch && !s.locked) JET_KEYS.forEach((row, i) => out.push({ id: `jet.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode] }))
-  if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => row[mode] && out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
-  if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: [s.touch ? 'THR +' : UP], text: 'Hold to lift off' })
+  if (jet && !s.touch && !s.locked) {
+    for (let i = 0; i < JET_KEYS.length; i++) {
+      const row = JET_KEYS[i]
+      out.push({ id: `jet.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode] })
+    }
+  }
+  if (jet && s.touch && s.jetIntro) {
+    for (let i = 0; i < JET_TOUCH.length; i++) {
+      const row = JET_TOUCH[i]
+      if (row[mode]) out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' })
+    }
+  }
+  if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: s.touch ? CAPS_THR_PLUS : CAPS_UP, text: 'Hold to lift off' })
   // A key names nothing by itself, so its words say what it is; a thumb button already does.
   // Owner, 30 November 2026: a slow jet hovering near the ground gets "Space to fly", styled and
   // placed as the Zorb prompt is.
   let hasFly = false
   if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) {
     hasFly = true
-    out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'Switch to fly', action: 'flight' })
+    out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: 'Switch to fly', action: 'flight' })
   }
-  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
-  else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
-  if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_X, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
+  else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
+  if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
-    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: [s.touch ? 'MODE' : 'Space'], text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
-    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? ['THR +', 'THR −'] : [UP, DOWN], text: 'Climb / dive' })
+    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
+    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? CAPS_THR : CAPS_EQ, text: 'Climb / dive' })
   }
   if (hasFly) {
     for (let i = 0; i < out.length; i++) {
@@ -155,12 +181,29 @@ export type HelpAnchor = 'column' | 'drum'
 /** How long a row takes to fade in or out, and the stack to change anchor, ms (hud-column.css). */
 export const HELP_FADE_MS = 160
 
+function sameCaps(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+function sameEntries(a: readonly HelpEntry[] | null, b: readonly HelpEntry[]): boolean {
+  if (a === b) return true
+  if (!a || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i]
+    if (x === y) continue
+    if (x.id !== y.id || x.text !== y.text || Boolean(x.learned) !== Boolean(y.learned) || !sameCaps(x.caps, y.caps)) return false
+  }
+  return true
+}
+
 interface Row { entry: HelpEntry; el: HTMLElement; leaving: number }
 
 export class ContextHelp {
   readonly element = document.createElement('div')
   private rows: Row[] = []
-  private key = ''
   private anchor: HelpAnchor | '' = ''
   /** While the stack fades out to change anchor: the time it may reappear at the new one. */
   private moveAt = 0
@@ -176,8 +219,11 @@ export class ContextHelp {
   }
 
   update(entries: readonly HelpEntry[], anchor: HelpAnchor, now?: number): void {
-    // Fast exit when nothing is fading, anchor is unchanged, and caller passed the same cached entries array.
-    if (!this.hasLeaving && this.moveAt === 0 && anchor === this.anchor && entries === this.lastEntries) return
+    // Zero-allocation fast exit when nothing is fading, anchor is unchanged, and entry contents match.
+    if (!this.hasLeaving && this.moveAt === 0 && anchor === this.anchor && sameEntries(this.lastEntries, entries)) {
+      this.lastEntries = entries
+      return
+    }
     const t = now ?? performance.now()
     // Leaving rows hold their place while they fade, then go.
     if (this.hasLeaving) {
@@ -208,7 +254,6 @@ export class ContextHelp {
       this.rows = this.rows.filter(r => entries.some(e => e.id === r.entry.id))
       for (const r of this.rows) { r.leaving = 0; r.el.classList.remove('is-leaving') }
       this.hasLeaving = false
-      this.key = ''
       this.lastEntries = null
       this.element.classList.remove('is-moving')
       this.hide(!this.rows.length)
@@ -216,19 +261,17 @@ export class ContextHelp {
       this.moveAt = 0
       this.element.classList.remove('is-moving')
     }
-    if (entries === this.lastEntries) return
-    const key = entries.map(e => `${e.id}:${e.learned ? 1 : 0}:${e.text}:${e.caps.join('+')}`).join('|')
+    if (sameEntries(this.lastEntries, entries)) { this.lastEntries = entries; return }
     this.lastEntries = entries
-    if (key === this.key) return
-    this.key = key
-    const ids = new Set(entries.map(e => e.id))
+    const ids = new Set<string>()
+    for (let i = 0; i < entries.length; i++) ids.add(entries[i].id)
     for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = t + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
     let before: Row | undefined
     for (const entry of entries) {
       let row = this.rows.find(r => r.entry.id === entry.id)
       if (row) {
         if (row.leaving) { row.leaving = 0; row.el.classList.remove('is-leaving') }
-        if (row.entry.text !== entry.text || row.entry.caps.join('+') !== entry.caps.join('+')) this.fill(row.el, entry)
+        if (row.entry.text !== entry.text || !sameCaps(row.entry.caps, entry.caps)) this.fill(row.el, entry)
         if (row.entry.learned !== entry.learned) this.setLearned(row.el, entry)
         row.entry = entry
       } else {
