@@ -31,10 +31,11 @@ const SEA: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
 export const SIDE_BAND = 0.1
 
 const splitState = { active: 0, level: -1e9, swell: 0, managed: 0 }
-const waterSplitActiveNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.active)
-const waterSplitLevelNode = uniform(-1e9).setGroup(renderGroup).onRenderUpdate(() => splitState.level)
-const waterSplitSwellNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.swell)
-const waterSplitManagedNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.managed)
+const splitVec = new THREE.Vector4(0, -1e9, 0, 0)
+const waterSplitParamsNode = uniform(splitVec).setGroup(renderGroup).onRenderUpdate(() => {
+  splitVec.set(splitState.active, splitState.level, splitState.swell, splitState.managed)
+  return splitVec
+})
 interface TrackedHalf {
   parent: THREE.Mesh
   beyond: THREE.Mesh
@@ -150,15 +151,15 @@ const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGrou
 
 /** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
 function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => void): void {
-  const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
-  const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
+  const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
+  const active = level !== undefined ? select(managed, waterSplitParamsNode.x, float(1)) : waterSplitParamsNode.x
   If(active.greaterThan(0.5), () => {
-    const baseLevel = (level !== undefined ? select(managed, waterSplitLevelNode, level) : waterSplitLevelNode).toVar()
+    const baseLevel = (level !== undefined ? select(managed, waterSplitParamsNode.y, level) : waterSplitParamsNode.y).toVar()
     const waveOffset = float(0).toVar()
-    const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
-    // Skip the 10-sine swell evaluation whenever pos.y is strictly outside max swell + soft band:
-    // both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
-    If(wantSwell.greaterThan(0.5).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
+    const wantSwell = level !== undefined ? select(managed, waterSplitParamsNode.z, float(1)) : waterSplitParamsNode.z
+    // Skip the 10-sine swell evaluation when calm (sum <= 0.0001) or whenever pos.y is strictly outside
+    // max swell + soft band: both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
+    If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
       waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z)))
     })
     body(baseLevel.add(waveOffset))

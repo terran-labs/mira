@@ -54,36 +54,42 @@ export class Motes {
     const seed = attribute('moteSeed', 'vec4')
     // Water silt drifts slowly sideways and sinks a little; lava grit rises fast and curls.
     const drift = mix(vec3(0.12, -0.03, 0.07), vec3(0.15, 0.9, -0.1), this.lava).mul(time)
-    const curl = vec3(sin(time.mul(0.7).add(seed.w.mul(30))), 0, sin(time.mul(0.6).add(seed.x.mul(30)))).mul(mix(float(0.15), float(0.6), this.lava))
     const home = seed.xyz.mul(BOX).add(drift)
     // Wrap into the box round the camera.
     const local = fract(home.sub(cameraPosition).mul(1 / BOX)).sub(0.5).mul(BOX).toVar()
+    const localLenSq = local.dot(local).toVar()
+    const inSphere = localLenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(localLenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)).toVar()
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     material.fog = false
-    const at = cameraPosition.add(local).add(curl)
     const sources = this.sources.map(({hull, velocity, axis, lamps}) => ({
       hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
     }))
+    // Skip 2x curl sin() and plankton wake loop on the ~47.6% of cube-corner motes outside the BOX/2 sphere
+    // (those instances collapse to zero scale and rasterize zero fragments).
     const displaced = Fn(() => {
-      const atPos = at.toVar()
-      const out = vec3(atPos).toVar()
-      If(this.plankton.greaterThan(0), () => {
-        for (const source of sources) {
-          If(source.velocity.w.greaterThan(0.001), () => {
-            const flow = source.velocity.xyz
-            const delta = atPos.sub(source.hull).toVar()
-            const along = delta.dot(flow).clamp(-5, 0)
-            const radial = delta.sub(flow.mul(along)).toVar()
-            const radiusSq = radial.dot(radial).toVar()
-            // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
-            If(radiusSq.lessThan(6.76), () => {
-              const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
-              const radius = radiusSq.mul(invRadius)
-              const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
-              out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
+      const out = cameraPosition.add(local).toVar()
+      If(inSphere, () => {
+        const curl = vec3(sin(time.mul(0.7).add(seed.w.mul(30))), 0, sin(time.mul(0.6).add(seed.x.mul(30)))).mul(mix(float(0.15), float(0.6), this.lava))
+        const atPos = out.add(curl).toVar()
+        out.assign(atPos)
+        If(this.plankton.greaterThan(0), () => {
+          for (const source of sources) {
+            If(source.velocity.w.greaterThan(0.001), () => {
+              const flow = source.velocity.xyz
+              const delta = atPos.sub(source.hull).toVar()
+              const along = delta.dot(flow).clamp(-5, 0)
+              const radial = delta.sub(flow.mul(along)).toVar()
+              const radiusSq = radial.dot(radial).toVar()
+              // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
+              If(radiusSq.lessThan(6.76), () => {
+                const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
+                const radius = radiusSq.mul(invRadius)
+                const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
+                out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
+              })
             })
-          })
-        }
+          }
+        })
       })
       return out
     })().toVar()
@@ -91,14 +97,12 @@ export class Motes {
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
     // Collapse motes above the liquid surface or at zero alpha to zero area in the vertex shader
     // so they rasterize zero fragments, and skip twinkle sin() + plankton lamp loops on culled motes.
-    const localLenSq = local.dot(local)
     const moteAlphaVert = Fn(() => {
       const out = float(0).toVar()
-      const lenSq = localLenSq.toVar()
-      If(lenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(lenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)), () => {
+      If(inSphere, () => {
         const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface))).toVar()
         If(inLiquid.greaterThan(0.001), () => {
-          const localLen = lenSq.sqrt().toVar()
+          const localLen = localLenSq.sqrt().toVar()
           const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
           const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
           out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)))
@@ -165,8 +169,9 @@ export class Motes {
    * at a liquid's surface, is its height there: motes then hang only below it.
    */
   update(kind: 'water' | 'lava' | null, amount: number, tint: T.Color, surface = Infinity): void {
-    this.surface.value = Number.isFinite(surface) ? surface : 1e9
     const count = kind && amount > 0.01 ? motesFor(qualityBudget().particles) : 0
+    if (count === 0 && this.warmed && !this.mesh.visible && this.amount.value === 0) return
+    this.surface.value = Number.isFinite(surface) ? surface : 1e9
     this.mesh.geometry.instanceCount = count
     if (count > 0) this.mesh.visible = true
     else if (this.warmed) this.mesh.visible = false
