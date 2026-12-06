@@ -76,7 +76,16 @@ export const MARKER_TOP = 1.0
  */
 export function markerGap(lift: number, radius: number, screenOf: (height: number) => readonly [number, number] | null): number {
   let gap = Infinity
-  for (const h of [lift - MARKER_BOTTOM, lift + MARKER_TOP]) { const p = screenOf(h); if (p) gap = Math.min(gap, clearance(p[0], p[1], radius)) }
+  const p0 = screenOf(lift - MARKER_BOTTOM)
+  if (p0) {
+    const c = Math.hypot(p0[0], p0[1]) - radius
+    if (c < gap) gap = c
+  }
+  const p1 = screenOf(lift + MARKER_TOP)
+  if (p1) {
+    const c = Math.hypot(p1[0], p1[1]) - radius
+    if (c < gap) gap = c
+  }
   return gap
 }
 
@@ -111,16 +120,15 @@ export function clearance(x: number, y: number, radius: number): number {
 export function clearOfCentre(base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null): { lift: number; opacity: number } {
   if (!(radius > 0)) return { lift: base, opacity: 1 }
   const want = radius * CLEAR_MARGIN
-  const gap = (lift: number) => markerGap(lift, radius, screenOf)
-  if (gap(base) >= want) return { lift: base, opacity: 1 }
-  const top = Math.max(base, CLEAR_LIFT_MAX), highest = gap(top)
+  if (markerGap(base, radius, screenOf) >= want) return { lift: base, opacity: 1 }
+  const top = Math.max(base, CLEAR_LIFT_MAX), highest = markerGap(top, radius, screenOf)
   if (highest < want) {
     const x = Math.min(1, Math.max(0, highest / want))
     return { lift: top, opacity: x * x * (3 - 2 * x) }
   }
   // The lowest lift that clears it: the gap grows as the marker rises.
   let lo = base, hi = top
-  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (gap(mid) >= want) hi = mid; else lo = mid }
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (markerGap(mid, radius, screenOf) >= want) hi = mid; else lo = mid }
   return { lift: hi, opacity: 1 }
 }
 
@@ -128,6 +136,7 @@ export function clearOfCentre(base: number, radius: number, screenOf: (lift: num
 export const JUMP_FADE = 0.15
 /** A change of lift that would move the marker more than this share of the screen's height in one frame is a jump. */
 export const JUMP_SCREEN = 0.05
+const JUMP_SCREEN_SQ = JUMP_SCREEN * JUMP_SCREEN
 
 /** Your own marker this frame: its lift, how much shows, the jump fade (1 shown, 0 hidden), and how much of its beam shows (beamShows). */
 export interface OwnMarker { lift: number; opacity: number; fade: number; beam: number }
@@ -141,26 +150,37 @@ export interface OwnMarker { lift: number; opacity: number; fade: number; beam: 
  * drawn, so it is never seen inside the circle. `last` is last frame's result, or null.
  */
 export function stepOwnMarker(last: OwnMarker | null, base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, dt: number): OwnMarker {
-  const target = clearOfCentre(base, radius, screenOf).lift
-  const gap = (lift: number) => markerGap(lift, radius, screenOf)
-  const shows = (lift: number) => {
-    if (!(radius > 0)) return 1
-    const x = Math.min(1, Math.max(0, gap(lift) / (radius * CLEAR_MARGIN)))
-    return x * x * (3 - 2 * x)
-  }
-  if (!last) return { lift: target, fade: 1, opacity: shows(target), beam: beamShows(target, radius, screenOf) }
+  const clear = clearOfCentre(base, radius, screenOf)
+  const target = clear.lift
+  if (!last) return { lift: target, fade: 1, opacity: clear.opacity, beam: beamShows(target, radius, screenOf) }
   const step = Math.max(0, dt) / JUMP_FADE
   let jump = false
   if (radius > 0 && target !== last.lift) {
     const a = screenOf(last.lift), b = screenOf(target)
-    jump = !a || !b || Math.hypot(b[0] - a[0], b[1] - a[1]) > JUMP_SCREEN
-    for (let k = 1; k < 8 && !jump; k++) jump = gap(last.lift + (target - last.lift) * k / 8) < 0
+    if (!a || !b) {
+      jump = true
+    } else {
+      const dx = b[0] - a[0], dy = b[1] - a[1]
+      jump = dx * dx + dy * dy > JUMP_SCREEN_SQ
+    }
+    const delta = target - last.lift
+    for (let k = 1; k < 8 && !jump; k++) jump = markerGap(last.lift + delta * k * 0.125, radius, screenOf) < 0
   }
   let lift = target, fade = Math.min(1, last.fade + step)
+  let baseOpacity = clear.opacity
   if (jump) {
     // Fade out in place while that place is still clear of the circle; then move, unseen.
-    fade = gap(last.lift) > 0 ? Math.max(0, last.fade - step) : 0
-    lift = fade > 0 ? last.lift : target
+    const lastGap = markerGap(last.lift, radius, screenOf)
+    fade = lastGap > 0 ? Math.max(0, last.fade - step) : 0
+    if (fade > 0) {
+      lift = last.lift
+      if (radius > 0) {
+        const x = Math.min(1, Math.max(0, lastGap / (radius * CLEAR_MARGIN)))
+        baseOpacity = x * x * (3 - 2 * x)
+      } else {
+        baseOpacity = 1
+      }
+    }
   }
-  return { lift, fade, opacity: fade * shows(lift), beam: beamShows(lift, radius, screenOf) }
+  return { lift, fade, opacity: fade * baseOpacity, beam: beamShows(lift, radius, screenOf) }
 }
