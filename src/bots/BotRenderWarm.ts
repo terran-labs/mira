@@ -5,6 +5,7 @@ import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import { canonicalVehicleKind, createVehicle, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
 import { Jet } from '../vehicles/Jet'
+import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
 import { DETAIL_HYSTERESIS, detailDistances } from '../vehicles/skins/mergeStatic'
@@ -254,12 +255,15 @@ export class BotRenderWarm {
           }
         })
       }
+      const draw = () => warm.draw(vehicle.kind, vehicle.object)
       if (look.distance === near.distance) {
         drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
-          if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(() => warm.draw(vehicle.kind, vehicle.object)))
-          else warm.draw(vehicle.kind, vehicle.object)
+          if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
+          else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
+          else draw()
         })
-      } else warm.draw(vehicle.kind, vehicle.object)
+      } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
+      else draw()
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false
       for (const object of unculled) object.frustumCulled = true

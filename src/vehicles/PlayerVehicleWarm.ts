@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { CoveredWarm, Game } from '../core/Game'
 import { Jet } from './Jet'
+import { Hovercraft } from './Hovercraft'
 import { MiraBuggy } from './MiraBuggy'
 import type { Vehicle } from './Vehicle'
 
@@ -10,6 +11,7 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   const draw = () => warm.draw(vehicle.kind, vehicle.object)
   const bodyDraw = () => {
     if (vehicle instanceof Jet) vehicle.drawCoveredGear(parked, draw)
+    else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
     else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, draw))
     else draw()
   }
