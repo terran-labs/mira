@@ -30,7 +30,7 @@ import {
   Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
-import { liquidDaylightNode } from '../water/daylight'
+import { liquidDaylight } from '../water/daylight'
 import { waterBioPulse, waterBioWake, waterNightGlow } from '../water/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -44,11 +44,17 @@ export const bioPulseNode = uniform(1).setGroup(renderGroup).onRenderUpdate(() =
 /** Nighttime bioluminescent bloom multiplier (`water.nightGlow`). */
 export const nightGlowNode = uniform(1.25).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2.5, waterNightGlow.value)))
 
+const INV_NIGHT_VIS_SPAN = 1 / (0.65 - 0.08)
+const computeNightVis = () => {
+  const t = Math.max(0, Math.min(1, (0.65 - liquidDaylight.value) * INV_NIGHT_VIS_SPAN))
+  return t * t * (3 - 2 * t)
+}
+
 /** Smooth 0 (bright daylight) -> 1 (dusk/night) underwater darkness visibility factor. */
-export const nightVisNode = smoothstep(float(0.65), float(0.08), liquidDaylightNode)
+export const nightVisNode = uniform(0).setGroup(renderGroup).onRenderUpdate(computeNightVis)
 
 /** Every glow is this much brighter after dark. */
-export const nightBloomNode = float(1).add(nightVisNode.mul(nightGlowNode))
+export const nightBloomNode = uniform(1).setGroup(renderGroup).onRenderUpdate(() => 1 + computeNightVis() * Math.max(0, Math.min(2.5, waterNightGlow.value)))
 
 // ---------------------------------------------------------------------------------------
 // Small parts
