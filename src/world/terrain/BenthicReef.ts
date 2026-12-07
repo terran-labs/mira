@@ -57,6 +57,13 @@ const POLYP_DENSITY = 7.5
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+const hermite = (x: N, lo: number, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: N, lo: number, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
+
 export interface StoneOptions {
   /** How fine the stone's features are: 1 for a boulder metres across, about 3 for a cobble. */
   scale?: number
@@ -108,7 +115,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const aDx: N = at.dFdx().toVar(), aDy: N = at.dFdy().toVar()
   const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale).toVar()
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
-  const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
+  const resolved = (frequency: number): N => invHermite(footprint.mul(frequency), 0.25, 2)
 
   const hasBedding = bedding > 0
   let b: N = float(0), bed: N = float(0), through: N = float(0), edge: N = float(0.5), bedPixel: N = float(0), bedSeen: N = float(0)
@@ -124,14 +131,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     edge = min(through, float(1).sub(through)).toVar()
     // Beds thinner than a couple of pixels are one calm tone, not a moire.
     bedPixel = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
-    bedSeen = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding).toVar()
+    bedSeen = invHermite(bedPixel, 0.25, 1 / 0.35).mul(bedding).toVar()
   }
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
   const broad: N = mx_noise_float(q.mul(0.21)).toVar()
   // Skip sub-pixel high-frequency 3D Simplex noise octaves hierarchically: since resolved(f) is
   // strictly decreasing in frequency (1.7 < 3.1 < 6.5 < 21), a pixel past the lump cutoff skips
-  // all three finer smoothsteps and branches in one check.
+  // all three finer Hermite curves and branches in one check.
   const fineNoise: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const wLump = resolved(1.7).toVar()
@@ -139,7 +146,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       out.x.assign(mx_noise_float(q.mul(1.7)).mul(wLump))
       const wPit = resolved(3.1).toVar()
       If(wPit.greaterThan(0.001), () => {
-        out.y.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(wPit))
+        out.y.assign(hermite(mx_noise_float(q.mul(3.1).add(31)), 0.42, 1 / 0.32).mul(wPit))
         const wGrit = resolved(6.5).toVar()
         If(wGrit.greaterThan(0.001), () => {
           out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
@@ -181,7 +188,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       const part: N = float(0).toVar()
       If(partBand.greaterThan(0.001), () => {
         const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-        part.assign(partBand.mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bs))
+        part.assign(partBand.mul(open).mul(hermite(lump, -0.45, 1 / 0.55)).mul(bs))
       })
       const x: N = through.mul(2).sub(1).toVar(), x2: N = x.mul(x).toVar()
       const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
@@ -202,13 +209,13 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     const out = float(0).toVar()
     const w = lamWeight.toVar()
     If(w.greaterThan(0.001), () => {
-      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge)).mul(w))
+      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(hermite(edge, 0, 1 / 0.18)).mul(w))
     })
     return out
   })().toVar() : float(0)
-  const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25))).toVar()
+  const patina: N = hermite(broad.add(lump.mul(0.25)), 0.1, 1 / 0.45).toVar()
   const silt: N = siltShare > 0
-    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
+    ? hermite(up.add(lump.mul(0.22)).add(grit.mul(0.08)), 0.5, 1 / 0.45).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
     : float(0)
 
   const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
@@ -218,8 +225,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
     // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
     .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
-    .mul(hasBedding ? mix(float(1), smoothstep(0.0, 0.3, edge).mul(0.24).add(0.76), bedSeen) : float(1))
-    .mul(smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76))
+    .mul(hasBedding ? mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), bedSeen) : float(1))
+    .mul(hermite(up, -1.0, 1 / 1.1).mul(0.24).add(0.76))
   // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
   const hue: N = hasBedding
     ? mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
@@ -398,7 +405,7 @@ export class BenthicReef implements System {
     // Pack fine-mottle fade, colony phase, and wake flare into one vec3 varying to stay well under WebGPU's 16-varying limit.
     const viewDist = positionView.length().toVar()
     const vReefVert = vec3(
-      float(1).sub(smoothstep(35, 75, viewDist)),
+      invHermite(viewDist, 35, 1 / 40),
       float(instanceIndex).mul(0.6180339887).fract(),
       wakeFlare(positionWorld),
     ).toVarying('vReefVert')
@@ -456,7 +463,7 @@ export class BenthicReef implements System {
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
     // near the eye only; the fade is worked out a vertex at a time.
-    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
+    const crystalNear = invHermite(viewDist, CRYSTAL.lightNear, 1 / (CRYSTAL.lightFar - CRYSTAL.lightNear)).toVarying('vCrystalNear')
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
