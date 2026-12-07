@@ -72,7 +72,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     const grid = clipmapNodes()
     material.positionNode = vec3(grid.local.x, 0, grid.local.y)
   }
-  const p = positionWorld.xz
+  const p = positionWorld.xz.toVar()
   const at = (scale: number, salt: number) => mx_noise_float(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
   // How far away: fine detail fades out by 160 m, before it is smaller than a pixel; evaluate per vertex.
   const near = smoothstep(float(160), float(40), length(positionWorld.sub(cameraPosition))).toVarying('vIceNear')
@@ -83,9 +83,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     const a = at(0.018, 5.2).toVar()
     const out = float(0).toVar()
     // Exact range bounds for secondary octave (mx_noise_float in [-1, 1]):
-    // a <= -0.17 => always 0; a >= 0.72 => always 1; evaluate fine noise + smoothstep only in between.
-    If(a.greaterThan(-0.17), () => {
-      If(a.lessThan(0.72), () => {
+    // a <= -0.15 => always 0; a >= 0.70 => always 1; evaluate fine noise + smoothstep only in between.
+    If(a.greaterThan(-0.151), () => {
+      If(a.lessThan(0.701), () => {
         out.assign(smoothstep(0.15, 0.4, a.add(at(0.07, 6.1).mul(0.3))))
       }).Else(() => {
         out.assign(1)
@@ -96,7 +96,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   const ridge = Fn(() => {
     const a = at(0.011, 2.4).toVar()
     const out = float(0).toVar()
-    If(abs(a).lessThan(0.28), () => {
+    If(abs(a).lessThan(0.261), () => {
       out.assign(smoothstep(0.06, 0.0, abs(a.add(at(0.05, 4.4).mul(0.2)))).mul(0.8))
     })
     return out
@@ -107,12 +107,12 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     const c = float(0).toVar()
     const g = float(0).toVar()
     const a1 = at(0.009, 3.7).toVar()
-    If(abs(a1).lessThan(0.23), () => {
+    If(abs(a1).lessThan(0.211), () => {
       c.assign(smoothstep(0.03, 0.0, abs(a1.add(at(0.045, 4.7).mul(0.18)))))
     })
     If(c.lessThan(0.8), () => {
       const a2 = at(0.045, 8.3).toVar()
-      If(abs(a2).lessThan(0.225), () => {
+      If(abs(a2).lessThan(0.206), () => {
         const c2 = smoothstep(0.025, 0.0, abs(a2.add(at(0.225, 9.3).mul(0.18)))).mul(0.8).toVar()
         If(c2.greaterThan(c), () => {
           c.assign(c2)
@@ -124,7 +124,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       const maxNearCrack = n.mul(0.7).toVar()
       If(c.lessThan(maxNearCrack), () => {
         const a3 = at(0.16, 11.9).toVar()
-        If(abs(a3).lessThan(0.23), () => {
+        If(abs(a3).lessThan(0.211), () => {
           const c3 = smoothstep(0.03, 0.0, abs(a3.add(at(0.8, 12.9).mul(0.18)))).mul(maxNearCrack).toVar()
           If(c3.greaterThan(c), () => {
             c.assign(c3)
@@ -138,9 +138,10 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y
   const floeCol = color(SEA_ICE.floe)
+  const ridgeCol = color(new THREE.Color(SEA_ICE.floe).multiplyScalar(1.06))
   let ice = mix(color(SEA_ICE.old), floeCol, floeMix)
   ice = mix(ice, color(SEA_ICE.scour), scour.mul(0.75))
-  ice = mix(ice, floeCol.mul(1.06), ridge)
+  ice = mix(ice, ridgeCol, ridge)
   material.colorNode = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))
