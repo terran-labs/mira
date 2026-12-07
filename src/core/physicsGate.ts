@@ -117,5 +117,7 @@ export class PhysicsGate {
     })
   }
 
-  private emit(): void { for (const listener of this.listeners) listener(this) }
+  private emit(): void {
+    if (this.listeners.size > 0) for (const listener of this.listeners) listener(this)
+  }
 }
