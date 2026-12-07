@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { type Param, type ParamValue } from '../../shared/params'
+import { applyChannelDefaults, type Param, type ParamValue } from '../../shared/params'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'

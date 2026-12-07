@@ -8,8 +8,8 @@ import * as THREE from 'three/webgpu'
 import { RECIPE_IDS } from '../../shared/recipes'
 import type { Param } from '../../shared/params'
 import {
-  CLOUD_STRATA, NO_CLOUDS, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, deckThickness, layerLightShares,
-  layerSunlight, silverPhase, strataAltitudes, strataFor, twilightGrade,
+  CLOUD_STRATA, MS_CONTRIBUTION, MS_OCTAVES, NO_CLOUDS, PHASE_CAP, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, deckThickness,
+  kindProfile, kindTop, layerLightShares, layerSunlight, multiScatter, silverPhase, strataAltitudes, strataFor, twilightGrade,
 } from '../../src/fx/post/cloudLook'
 import { PostChain } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
@@ -128,6 +128,55 @@ describe('cloud light', () => {
   })
 })
 
+describe('cloud light scattered many times (look 2)', () => {
+  it('never adds energy: bounded by its octaves, finite, and no brighter with depth', () => {
+    for (const amount of [0, 0.5, 1, 2, 9]) {
+      // The octaves' shares summed, times the most a phase returns.
+      const share = MS_CONTRIBUTION * Math.min(2, amount)
+      let bound = 0
+      for (let i = 0; i < MS_OCTAVES; i++) bound += share ** i
+      for (let cos = -1; cos <= 1; cos += 0.05) {
+        let previous = Infinity
+        for (let tau = 0; tau < 40; tau += 0.25) {
+          const light = multiScatter(cos, tau, amount)
+          expect(finite([light])).toBe(true)
+          expect(light).toBeLessThanOrEqual(bound * PHASE_CAP + 1e-9)
+          expect(light).toBeLessThanOrEqual(previous + 1e-12)
+          previous = light
+        }
+      }
+    }
+    expect(finite([multiScatter(1, -5, -5), multiScatter(Number.NaN, 1, 1) || 0])).toBe(true)
+  })
+
+  it('keeps a thick cloud lit where single scattering has gone dark', () => {
+    // With the octaves off it is the single-scattering phase under Beer's law.
+    expect(multiScatter(0.3, 2, 0)).toBeCloseTo(cloudPhase(0.3) * Math.exp(-2), 9)
+    for (const cos of [-1, 0, 0.6]) {
+      expect(multiScatter(cos, 6, 1)).toBeGreaterThan(multiScatter(cos, 6, 0) * 5)
+      // At the lit edge the octaves add less than the light that scattered once... and no more than their shares.
+      expect(multiScatter(cos, 0, 1)).toBeGreaterThan(multiScatter(cos, 0, 0))
+    }
+  })
+
+  it('stands a tower taller than fair-weather cumulus and that taller than a sheet, all inside the deck', () => {
+    expect(kindTop(0)).toBeLessThan(kindTop(0.5))
+    expect(kindTop(0.5)).toBeLessThan(kindTop(1))
+    for (const kind of [-1, 0, 0.25, 0.5, 0.75, 1, 2]) for (const moisture of [0, 0.5, 1, 3]) {
+      expect(kindTop(kind, moisture)).toBeLessThanOrEqual(1)
+      for (let h = -0.2; h <= 1.2; h += 0.01) {
+        const amount = kindProfile(h, kind, moisture)
+        expect(amount).toBeGreaterThanOrEqual(0)
+        expect(amount).toBeLessThanOrEqual(1)
+        if (h <= 0 || h >= 1) expect(amount).toBe(0)
+      }
+    }
+    // Half way up the deck a sheet has ended and a tower has not.
+    expect(kindProfile(0.5, 0)).toBe(0)
+    expect(kindProfile(0.5, 1)).toBeGreaterThan(0.5)
+  })
+})
+
 describe('cloud look in the post chain', () => {
   it('builds the strata graph and rebuilds when the look is switched', () => {
     const pipelineDraw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
@@ -150,6 +199,12 @@ describe('cloud look in the post chain', () => {
       expect(chain.needsLiveBuild()).toBe(true)
       expect(() => chain.render(renderer, scene, camera)).not.toThrow()
       expect(chain.needsLiveBuild()).toBe(false)
+      // Look 2 (issue 384) is its own graph: the baked noise and the weather map, or an even
+      // weather where a source has no terrain behind it, as here.
+      look.value = 2
+      expect(chain.needsLiveBuild()).toBe(true)
+      expect(() => chain.render(renderer, scene, camera)).not.toThrow()
+      expect(chain.needsLiveBuild()).toBe(false)
       look.value = 0
       expect(chain.needsLiveBuild()).toBe(true)
     } finally {
@@ -159,7 +214,8 @@ describe('cloud look in the post chain', () => {
     }
   })
 
-  it('is enabled by default', () => {
+  it('ships the strata in production and the baked-noise deck in the beta', () => {
     expect(P.postCloudLook.def.default).toBe(1)
+    expect(P.postCloudLook.def.betaDefault).toBe(2)
   })
 })

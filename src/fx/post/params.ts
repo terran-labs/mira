@@ -115,6 +115,9 @@ export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', g
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
 export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect light reach (m)', group: g, scope: c, default: 6, min: 1, max: 20, step: 0.5 })
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
+export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: false, betaDefault: true, deferred: true })
+export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: false, betaDefault: true, deferred: true })
+export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })
@@ -135,6 +138,13 @@ export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level
 export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label: 'Mid-level cloud height (m)', group: g, scope: c, default: 570, min: 200, max: 2000, step: 10 })
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
+/**
+ * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
+ * uniform: dragging one rebuilds nothing.
+ */
+export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 

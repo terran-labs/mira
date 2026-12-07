@@ -35,8 +35,10 @@ import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } fr
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { writeAtmoLut } from './sky/atmoNodes'
-import { postCloudBase, postCloudDepth } from '../fx/post/params'
-import type { CloudSky } from '../fx/post/cloudLook'
+import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
+import { deckThickness, strataFor, type CloudSky } from '../fx/post/cloudLook'
+import { weatherCloudShadows } from '../../shared/previewParams'
+import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
@@ -45,6 +47,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
+import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope } from './weather/params'
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
@@ -84,6 +87,11 @@ export interface CloudInputs {
   readonly look?: number
   /** The sky's own numbers this frame, for the cloud strata's light. */
   readonly sky?: CloudSky
+  /**
+   * Where this world's low cloud stands, what kind it is and how the land lifts it
+   * (src/world/weather/weatherMap.ts). Absent on a source with no terrain behind it.
+   */
+  readonly weatherMap?: WeatherMap
 }
 
 export interface Environment extends System {
@@ -162,13 +170,16 @@ class QualitySunShadow extends CSMShadowNode {
         }
       }
     }
+    // The low cloud deck's shade on the same light (weather/cloudShadow.ts). It is here at every
+    // quality level, behind its own uniform, so a level change rebuilds no lit shader.
+    const clouds = cloudShade()
     return Fn(() => {
       const value = vec4(1).toVar()
       // Far round the planet a place is lit from another angle than the map was drawn along (sky/terminatorNodes.ts).
       If(this.enabled, () => { value.assign(mix(vec4(1), sampled, shadowTrust(positionWorld))) })
       // The lesser of the two, not their product: a shadow inside a shadow is not darker.
       if (this.land) value.assign(min(value, vec4(landSunlightHere)))
-      return value
+      return value.mul(clouds)
     })()
   }
 
@@ -483,6 +494,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
+  const weatherMap = createWeatherMap(_terrain)
+  /** The post chain is drawing the volumetric clouds (and not the sky's flat layer). */
+  let volumetricClouds = false
+  const cloudShadowFrame: CloudShadowFrame = {
+    setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
+    base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
+  }
   const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
   const clouds: CloudInputs = {
     haze: sky.haze,
@@ -496,6 +514,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     get worldSize() { return _terrain.size },
     get look() { if (!terrainLookParam) terrainLookParam = params.get('terrain.look'); return Math.round(Number(terrainLookParam?.value ?? 2)) },
     sky: cloudSky,
+    weatherMap,
   }
 
   const unlisten = params.onChange((id, value) => {
@@ -898,6 +917,26 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value
+    // The deck's shadows on the ground, cut from the same cover and drift the deck is drawn with.
+    {
+      const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
+      f.setting = weatherCloudShadows.value
+      f.lightY = lightDirection.y
+      f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
+      f.cover = Math.min(1, clouds.coverage * strata.cumulus)
+      f.planetCover = clouds.coverage
+      f.atmosphere = clouds.atmosphere
+      f.matchesClouds = volumetricClouds && postCloudLook.value >= 2 && cloudShadowNoiseReady()
+      f.base = postCloudBase.value * (0.5 + clouds.elevation)
+      f.thickness = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
+      f.worldSize = clouds.worldSize
+      f.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+      f.driftX = clouds.offset.x * 1000; f.driftZ = clouds.offset.y * 1000
+      f.speed = clouds.speed
+      f.weatherAmount = postCloudWeather.value
+      f.weatherTexture = weatherMap.texture
+      updateCloudShadow(f)
+    }
     const towardSan = sanitizeRGB(hc.toward, 50)
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
@@ -1128,7 +1167,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sunColor,
     lightDirection,
     clouds,
-    setVolumetricCloudsActive(active) { sky.cloudLayerVisible = !active },
+    setVolumetricCloudsActive(active) { sky.cloudLayerVisible = !active; volumetricClouds = active },
     horizonColor,
     get hour() { return hour },
     update,
@@ -1138,6 +1177,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       unlisten()
       unbindDay()
       terrainShade.dispose()
+      weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
       sky.orbitMap.dispose()
