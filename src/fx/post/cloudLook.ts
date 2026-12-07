@@ -140,6 +140,62 @@ export function beerPowder(tau: number, local: number, powder: number): number {
   return beer * (1 + (sugar * 1.7 - 1) * p)
 }
 
+/**
+ * Light scattered many times, as octaves (issue #384; Wrenninge's approximation, as used in Oz
+ * and Microsoft Flight Simulator). Each octave stands for light that has scattered more often
+ * than the one before: it reaches MS_ATTENUATION times as deep, carries MS_CONTRIBUTION times
+ * the energy, and has lost direction, its phase lobes MS_ECCENTRICITY times as narrow. The first
+ * octave is single scattering; the later ones are what keeps a thick cloud from going flat grey.
+ */
+export const MS_OCTAVES = 3, MS_ATTENUATION = 0.5, MS_CONTRIBUTION = 0.5, MS_ECCENTRICITY = 0.5
+
+/** The dual-lobe phase with both lobes' eccentricity scaled by `spread` (1 is cloudPhase). */
+export function octavePhase(cos: number, spread: number): number {
+  return Math.min(PHASE_CAP, hg(cos, PHASE_FORWARD * spread) * (1 - PHASE_BACK_SHARE) + hg(cos, PHASE_BACK * spread) * PHASE_BACK_SHARE)
+}
+
+/** What each octave after the first is multiplied by, for `amount` 0 (single scattering only) to 2. */
+export function octaveShare(amount: number): number {
+  return MS_CONTRIBUTION * Math.max(0, Math.min(2, amount))
+}
+
+/**
+ * Sunlight a point in cloud sends toward the eye per unit of sunlight, at optical depth `tau`
+ * toward the sun: the sum of the octaves. `amount` scales the octaves after the first.
+ * Never more than the phase cap times the octaves' shares summed, and never rises with depth.
+ */
+export function multiScatter(cos: number, tau: number, amount = 1): number {
+  const t = Math.max(0, tau), share = octaveShare(amount)
+  let sum = 0, reach = 1, energy = 1, spread = 1
+  for (let i = 0; i < MS_OCTAVES; i++) {
+    sum += energy * octavePhase(cos, spread) * Math.exp(-t * reach)
+    reach *= MS_ATTENUATION; energy *= share; spread *= MS_ECCENTRICITY
+  }
+  return sum
+}
+
+/** Top of a cloud of each kind, as a share of the deck: a sheet, fair-weather cumulus, a tower. */
+export const KIND_TOP = { sheet: 0.32, cumulus: 0.66, tower: 1 } as const
+/** How much of the deck a moist column adds to its top. */
+export const MOIST_TOP = 0.18
+
+/** Where a cloud of `kind` (0 sheet, 0.5 cumulus, 1 tower; the weather map's G) tops out, 0..1 of the deck. */
+export function kindTop(kind: number, moisture = 0): number {
+  const k = Math.max(0, Math.min(1, kind))
+  const top = k < 0.5 ? KIND_TOP.sheet + (KIND_TOP.cumulus - KIND_TOP.sheet) * k * 2 : KIND_TOP.cumulus + (KIND_TOP.tower - KIND_TOP.cumulus) * (k * 2 - 1)
+  return Math.min(1, top + MOIST_TOP * Math.max(0, Math.min(1, moisture)))
+}
+
+/**
+ * How much cloud a kind allows at height `h` in the deck (0 base, 1 top): a flat base, then a
+ * body that thins to nothing at the kind's top. A sheet is a low slab; a tower fills the deck.
+ */
+export function kindProfile(h: number, kind: number, moisture = 0): number {
+  if (!(h > 0 && h < 1)) return 0
+  const top = kindTop(kind, moisture)
+  return smooth(0, 0.08, h) * (1 - smooth(top * 0.35, top, h))
+}
+
 /** The setting sun's colours on cloud, by the sine of its height as the cloud sees it. */
 const TWILIGHT_RAMP: readonly (readonly [number, RGB])[] = [
   [-0.12, [0.36, 0.28, 0.54]], // deep violet

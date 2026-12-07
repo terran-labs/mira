@@ -43,6 +43,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
+import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope } from './weather/params'
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
@@ -82,6 +83,11 @@ export interface CloudInputs {
   readonly look?: number
   /** The sky's own numbers this frame, for the cloud strata's light. */
   readonly sky?: CloudSky
+  /**
+   * Where this world's low cloud stands, what kind it is and how the land lifts it
+   * (src/world/weather/weatherMap.ts). Absent on a source with no terrain behind it.
+   */
+  readonly weatherMap?: WeatherMap
 }
 
 export interface Environment extends System {
@@ -433,6 +439,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
+  const weatherMap = createWeatherMap(_terrain)
   const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
   const clouds: CloudInputs = {
     haze: sky.haze,
@@ -446,6 +453,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     get worldSize() { return _terrain.size },
     get look() { if (!terrainLookParam) terrainLookParam = params.get('terrain.look'); return Math.round(Number(terrainLookParam?.value ?? 2)) },
     sky: cloudSky,
+    weatherMap,
   }
 
   const unlisten = params.onChange((id, value) => {
@@ -979,6 +987,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       unlisten()
       unbindDay()
       terrainShade.dispose()
+      weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
       sky.orbitMap.dispose()

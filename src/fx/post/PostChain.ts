@@ -797,7 +797,7 @@ export class PostChain {
     const cloudsOn = effects && vPostClouds > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
     const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20)) : 0.5
     const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)) : 24
-    const cloudLook = cloudsOn && vPostCloudLook > 0 ? 1 : 0
+    const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
     const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0

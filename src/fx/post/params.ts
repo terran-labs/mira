@@ -121,6 +121,13 @@ export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level
 export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label: 'Mid-level cloud height (m)', group: g, scope: c, default: 570, min: 200, max: 2000, step: 10 })
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
+/**
+ * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
+ * uniform: dragging one rebuilds nothing.
+ */
+export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 

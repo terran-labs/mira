@@ -97,10 +97,14 @@ export const skyPlanetaryAtmo = defineParam<number>({
  * fill, sunset colours that reach the cirrus last, and the march's stripes filtered out. 0 is the
  * one flat layer as shipped. A client setting: it is a look, drawn only where a quality level
  * draws the volumetric clouds.
+ *
+ * Issue 384. 2 is the same strata with the low deck drawn from baked 3D noise
+ * (src/fx/post/cloudAtlas.ts) and the world's weather map (src/world/weather/weatherMap.ts), and
+ * lit by light scattered many times; 1 stays as it was, for comparing the two.
  */
 export const postCloudLook = defineParam<number>({
-  id: 'post.cloudLook', label: 'Cloud strata and sunlit scattering (preview)',
-  group: 'Post', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+  id: 'post.cloudLook', label: 'Cloud look: 0 one layer, 1 strata, 2 strata from baked noise and weather (preview)',
+  group: 'Post', scope: 'client', default: 0, betaDefault: 2, min: 0, max: 2, step: 1, deferred: true,
 })
 
 export const skyAuroraStyle = defineParam<number>({
