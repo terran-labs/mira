@@ -12,7 +12,7 @@ function particleBuffers(capacity: number) {
   plane.dispose()
   geometry.instanceCount = capacity
   const make = (name: string, size: number) => {
-    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    // Stream these buffers to avoid a full upload on every render pass.
     const buffer = new T.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(T.StreamDrawUsage)
     geometry.setAttribute(name, buffer)
     return buffer

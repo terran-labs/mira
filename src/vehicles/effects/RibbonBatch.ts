@@ -70,7 +70,7 @@ export class RibbonBatch {
       indices[k]=v;indices[k+1]=v+2;indices[k+2]=v+1;indices[k+3]=v+1;indices[k+4]=v+2;indices[k+5]=v+3
     }
     this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
-    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    // Stream these buffers to avoid a full upload on every render pass.
     this.position=new T.BufferAttribute(positions,3).setUsage(T.StreamDrawUsage)
     this.data=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
     this.tint=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage)

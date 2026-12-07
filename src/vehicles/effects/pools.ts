@@ -131,7 +131,7 @@ export class GroundPools {
     // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
     this.lamps = new Float32Array(capacity * VERTS * 4)
     this.axes = new Float32Array(capacity * VERTS * 4)
-    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    // Stream these buffers to avoid a full upload on every render pass.
     geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.StreamDrawUsage))
     geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 2).setUsage(T.StreamDrawUsage))
     geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.StreamDrawUsage))

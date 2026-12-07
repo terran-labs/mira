@@ -17,6 +17,44 @@ entry.searchParams.set('room', room)
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const savedEntries = page => page.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries)
 const visibleToast = page => page.locator('.shell-toast:not([hidden])').allTextContents()
+async function worldSaveControl(page) {
+  await page.locator('.mira-shell.is-playing:not(.is-descending)').waitFor({ state: 'attached', timeout: 120000 })
+  if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
+  const head = page.locator('.world-inspector .wi-card[data-section="world"] > .wi-head')
+  const openPanels = page.locator('.inspector-toggle[aria-pressed="false"]:visible')
+  try {
+    await head.filter({ visible: true }).or(openPanels).first().waitFor({ state: 'visible', timeout: 120000 })
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      shell: document.querySelector('.mira-shell')?.className,
+      rail: document.querySelector('.world-inspector')?.className,
+      sections: [...document.querySelectorAll('.world-inspector .wi-card')].map(card => card.dataset.section),
+      dialogs: [...document.querySelectorAll('[role=dialog]:not([hidden])')].map(dialog => dialog.getAttribute('aria-label')),
+    }))
+    throw new Error('World card unavailable: ' + JSON.stringify(state), { cause: error })
+  }
+  if (await openPanels.isVisible()) await openPanels.click()
+  if (await head.getAttribute('aria-expanded') !== 'true') await head.click()
+  return page.getByRole('button', { name: 'Save current world', exact: true })
+}
+
+async function bookmarkFixture(page, seed) {
+  // Create the bookmark in play, before visiting the room used for the authority checks.
+  const setup = new URL(origin)
+  setup.searchParams.set('room', 'saved-worlds-setup-' + seed)
+  setup.searchParams.set('autoplay', '1')
+  await page.goto(setup.href)
+  await page.waitForFunction(() => window.miraNet?.connected, null, { timeout: 120000 })
+  const save = await worldSaveControl(page)
+  await page.evaluate(seed => {
+    const { params } = window.mira
+    params.set('terrain.look', 2)
+    params.set('world.seed', seed)
+    params.set('terrain.treeCover', 0)
+  }, seed)
+  await save.click()
+}
+
 try {
   // The room server answers behind the dev server (its /presence), or there is nothing to test.
   let ready = false
@@ -31,19 +69,11 @@ try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     const readyPage = page => page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
-    await page.goto(entry.href); await readyPage(page)
-    await page.evaluate(() => {
-      const { shell, params } = window.mira
-      shell.stopAttract(); params.set('terrain.look', 2); params.set('world.seed', 777); params.set('terrain.treeCover', 0)
-      shell.inspector.open = true
-    })
-    await page.locator('[data-wi=save-world]').dispatchEvent('click')
+    await bookmarkFixture(page, 777)
     const [stored] = await savedEntries(page)
     assert.equal(stored.seed, 777); assert.equal(stored.world.values['terrain.treeCover'], 0)
     assert.ok(!Object.keys(stored.world.values).some(key => key.startsWith('audio.')))
-    // Restore the entry URL before reloading. The idle lobby intentionally cleans its address.
-    await page.evaluate(url => history.replaceState(history.state, '', url), entry.href)
-    await page.reload(); await readyPage(page)
+    await page.goto(entry.href); await readyPage(page)
     await holdGalaxyAt(page)
     await page.waitForFunction(() => [...document.querySelectorAll('.saved-world-moon')].some(button => !button.hidden))
     // The settled lobby (the opening skipped), as a player sees it, for the screenshot.
@@ -66,7 +96,12 @@ try {
     assert.equal(roomBefore, room)
     await page.mouse.click(moonBox.x + moonBox.width / 2, moonBox.y + moonBox.height / 2)
     await page.waitForFunction(() => window.mira.shell.dropping)
-    await page.waitForFunction(() => !window.mira.shell.dropping && window.mira.shell.started && window.miraNet?.connected, null, { timeout: 30000 })
+    // The room can welcome the host while terrain and graphics still prepare behind the descent.
+    await waitForState(page, 'the host playing the restored world after covered entry', () =>
+      window.mira.shell.playing && !window.mira.shell.dropping && !window.mira.shell.savedEntering && window.miraNet?.connected,
+    undefined, 120)
+    const preparation = await page.evaluate(() => performance.getEntriesByName('mira:descent preparation').at(-1)?.duration)
+    if (preparation !== undefined) console.log('Saved world descent preparation:', Math.round(preparation), 'ms')
     assert.equal(await page.evaluate(() => window.mira.params.get('world.seed').value), 777)
     assert.equal(await page.evaluate(() => window.mira.params.get('terrain.treeCover').value), 0)
     assert.equal(await page.evaluate(() => window.mira.shell.roomInput.value), roomBefore, 'a saved world opens in the room the player was in')
@@ -74,12 +109,8 @@ try {
     assert.equal(await page.evaluate(() => JSON.stringify(window.mira.shell.galaxy.options.worlds.find(world => world.id === 'custom'))), custom)
     assert.equal(await page.evaluate(() => window.mira.shell.galaxy.savedTarget), false)
     // Verify the real visible World footer, not merely a hidden callback fixture.
-    // The panels, as a player opens them on a desktop: Escape frees the cursor and shows them.
-    if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await waitForState(page, 'the panels shown', () => (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('.world-inspector')), undefined, 15)
-    await page.locator('.wi-card[data-section="world"] .wi-head').click()
-    const save = page.locator('[data-wi=save-world]')
-    await save.scrollIntoViewIfNeeded(); await save.click()
+    const save = await worldSaveControl(page)
+    await save.click()
     const visibleStatus = async () => {
       const text = await page.locator('.wi-status').evaluate(element => {
         for (let node = element; node; node = node.parentElement) {
@@ -133,31 +164,27 @@ try {
     try {
       const guest = await safari.newPage({ viewport: { width: 390, height: 844 } })
       guest.on('pageerror', error => errors.push(error.message))
+      await bookmarkFixture(guest, 999)
       await guest.goto(entry.href); await readyPage(guest)
       await holdGalaxyAt(guest)
-      await guest.evaluate(() => {
-        const { shell, params } = window.mira
-        shell.stopAttract(); params.set('terrain.look', 2); params.set('world.seed', 999)
-        shell.saveWorld()
-      })
       await guest.waitForFunction(() => [...document.querySelectorAll('.saved-world-moon')].some(button => !button.hidden))
       await guest.screenshot({ path: 'tests/ui/artifacts/saved-worlds/phone-webkit.png' })
       await guest.emulateMedia({ reducedMotion: 'reduce' })
       const [beforeJoin] = await visibleToast(guest)
       await guest.locator('.saved-world-moon').dispatchEvent('click')
-      await guest.waitForFunction(() => window.miraNet?.connected)
+      await waitForState(guest, 'the guest connected and playing with saved-world feedback', previous => {
+        const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
+        return window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering && text && text !== previous
+      }, beforeJoin?.trim(), 120)
       assert.deepEqual(await guest.evaluate(() => ({
         room: window.miraNet.ctx.room, host: window.miraNet.isHost, seed: window.mira.params.get('world.seed').value,
       })), { room, host: false, seed: 777 }, 'the guest joined the existing room and received its seed')
-      await waitForState(guest, 'the saved-world entry to finish and show feedback', previous => {
-        const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
-        return !window.mira.shell.savedEntering && text && text !== previous
-      }, beforeJoin?.trim(), 30)
       await page.evaluate(() => window.miraNet.setLocked(true))
       await guest.waitForFunction(() => !window.miraNet.canEditWorld)
-      await guest.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.inspector.open = true })
-      assert.equal(await guest.locator('[data-wi=save-world]').isEnabled(), true)
-      await guest.locator('[data-wi=save-world]').dispatchEvent('click')
+      const guestSave = await worldSaveControl(guest)
+      assert.equal(await guestSave.isEnabled(), true)
+      await guestSave.click()
+      await guest.evaluate(() => window.mira.shell.openMenu())
       assert.equal(await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries.length), 2)
       const firstId = await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries[0].id)
       await guest.locator(`.saved-world-moon[data-saved-world="${firstId}"]`).dispatchEvent('click')
