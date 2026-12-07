@@ -8,10 +8,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import worker, { type FrozenBucket, forgetOwnVersion } from '../../server/worker'
 
 const PAGE = '<!doctype html><title>WebGPU present test</title>'
+const creationDir = '/assets/creation-' + 'a'.repeat(40)
 /** Static assets as the default html_handling answers them: name.html redirects, name serves it. */
 const ASSETS = {
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname
+    if ([creationDir + '/lab', creationDir + '/vehicle-lab'].includes(path)) return new Response(path)
     if (path === '/webgpu-present-test.html') return new Response(null, { status: 307, headers: { location: '/webgpu-present-test' } })
     if (path === '/webgpu-present-test') {
       if (req.headers.get('If-None-Match') === '"page"') return new Response(null, { status: 304, headers: { etag: '"page"' } })
@@ -30,6 +32,15 @@ const env = { ASSETS, FROZEN: R2 } as never
 const get = (path: string, headers: Record<string, string> = {}, method = 'GET') => worker.fetch(new Request(`https://mira.cc${path}`, { method, headers }), env)
 
 beforeEach(() => forgetOwnVersion())
+it.each(['lab', 'vehicle-lab'])('serves the %s document at the requested current and pinned build addresses', async name => {
+  const path = creationDir + '/' + name
+  for (const prefix of ['', '/v/26.11.2405']) {
+    const response = await get(prefix + path + '.html')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(await response.text()).toBe(path)
+  }
+})
 describe('the WebGPU present test page', () => {
   it('is a 200 text/html at its .html address, with the asset\'s caching, never a redirect', async () => {
     const r = await get('/webgpu-present-test.html')
