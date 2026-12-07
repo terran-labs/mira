@@ -12,6 +12,13 @@ import { submergedThrusters, type ThrusterOutletSource } from '../thrusterOutlet
 
 type N = Node<'float'> | Node<'vec2'> | Node<'vec3'> | Node<'vec4'> | any // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
+
 /** How long the thrust cones are, as a multiple of their designed length. */
 export const jetPlumeLength = defineParam<number>({ id: 'jet.plumeLength', label: 'Thrust plume length', group: 'Jet', scope: 'world', default: 1, min: 0, max: 3, step: .05 })
 /** How bright the thrust cones are. 0 hides them. */
@@ -300,7 +307,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // the 4 exposure scalars into the .w lanes of the 4 colour varyings (saves 1 varying slot).
   const tag = half === 'far' ? 'Far' : 'Near'
   const hotExp: N = hotExposureNode().toVar()
-  const dayFactor: N = smoothstep(.35, .95, hotExp)
+  const dayFactor: N = hermite(hotExp, 0.35, 1 / 0.6)
   const dayBoost: N = dayFactor.mul(look4.y).toVar()
   const vPlumeCore: N = vec4(hsl(0, 1, .5), hotExp).toVarying(`vPlumeCore${tag}`)
   const vPlumeShock: N = vec4(hsl(-10, 1, .6), dayBoost).toVarying(`vPlumeShock${tag}`)
@@ -330,7 +337,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })()
   // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area),
   // on inactive cones, and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
-  const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
+  const bandMask: N = mix(hermite(along, 0.06, 1 / 0.14), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandPair: N = Fn(() => {
     const out = vec2(0, 0).toVar()
     const m = bandMask.toVar()
@@ -361,7 +368,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     const out = float(0).toVar()
     If(coneActive.and(rv.x.greaterThan(0.001)).and(rear.greaterThan(0.001)), () => {
       const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
-      out.assign(smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rv.x.min(1)).mul(rear))
+      out.assign(hermite(abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize())), REAR_VIEW_FROM, 1 / (REAR_VIEW_TO - REAR_VIEW_FROM)).mul(rv.x.min(1)).mul(rear))
     })
     return out
   })(rearView).toVar()
@@ -375,7 +382,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
       const angle = atan(mix(radial.y, radial.z, port), radial.x)
       const wobble = sin(along.mul(19).sub(time.mul(13)).add(angle.mul(3)).add(side.mul(5))).mul(.5)
         .add(sin(along.mul(31).sub(time.mul(21)).sub(angle.mul(2)).add(portSeed.mul(40))).mul(.3))
-      out.assign(wobble.mul(.22).mul(s).mul(smoothstep(0, .15, along)).mul(smoothstep(0, .05, beyond)))
+      out.assign(wobble.mul(.22).mul(s).mul(hermite(along, 0, 1 / 0.15)).mul(hermite(beyond, 0, 20)))
     })
     return out
   })()
@@ -431,7 +438,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
           const haloOut: N = float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius)).toVar()
           const haloSq: N = haloOut.mul(haloOut).toVar()
           sheathHaloMul.assign(mix(float(1), haloSq, l))
-          haloShapeVar.assign(smoothstep(REAR_HALO_CLEAR, REAR_HALO_LIP, radius).mul(haloSq).mul(smoothstep(0, .3, facing)).mul(l))
+          haloShapeVar.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR)).mul(haloSq).mul(hermite(facing, 0, 1 / 0.3)).mul(l))
         })
         const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
         // Each sub-mesh is strictly core (sheath == 0) or outer sheath (sheath == 1): split into one branch
@@ -480,11 +487,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         If(b1.greaterThan(float(1).sub(under.y.mul(.45))), () => {
           const b2 = fract(sin(seed.add(1.7)).mul(24634.6345)).toVar(), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
           const size = b2.mul(.16).add(.14).toVar()
-          const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length().toVar()
-          bubble.assign(float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
-            .mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+          const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
+          const relOff = offset.div(size).toVar()
+          bubble.assign(invHermite(relOff, 0.72, 1 / 0.28).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)
+            .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
         })
-        const ring = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)).toVar()
+        const ring = invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)).toVar()
         const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
           .mul(mix(float(1), float(.6), sheath)).toVar()
         const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
