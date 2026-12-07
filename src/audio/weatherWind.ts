@@ -36,8 +36,11 @@ const INV_WIND_SPAN = 1 / (WIND_LOUD - WIND_QUIET)
 const INV_FULL_STRENGTH = 1 / FULL_STRENGTH
 /** Seconds the camera velocity is smoothed over, so a cut or a shake does not gust. */
 const CAMERA_SMOOTH = 0.15
+const INV_CAMERA_SMOOTH = 1 / CAMERA_SMOOTH
 /** Faster than this between frames is a teleport or a seam crossing, not motion. */
 const MAX_CAMERA_SPEED = 400
+const MAX_CAMERA_SPEED_SQ = MAX_CAMERA_SPEED * MAX_CAMERA_SPEED
+const INV_HALF_U32 = 1 / 2147483648
 /**
  * How much of the camera's own motion counts as airspeed. Keep the restrained driving
  * mix after removing the recorded wind. At 0.35 a buggy at 30 m/s in still air adds
@@ -130,8 +133,8 @@ export class WeatherWind {
     if (dt > 0) {
       const invDt = 1 / dt
       const rx = (position.x - last.x) * invDt, ry = (position.y - last.y) * invDt, rz = (position.z - last.z) * invDt
-      if (rx * rx + ry * ry + rz * rz < MAX_CAMERA_SPEED * MAX_CAMERA_SPEED) {
-        const k = Math.min(1, dt / CAMERA_SMOOTH)
+      if (rx * rx + ry * ry + rz * rz < MAX_CAMERA_SPEED_SQ) {
+        const k = Math.min(1, dt * INV_CAMERA_SMOOTH)
         v.x += (rx - v.x) * k; v.y += (ry - v.y) * k; v.z += (rz - v.z) * k
       }
     }
@@ -140,8 +143,11 @@ export class WeatherWind {
     const w = windDrift(position.x, position.y, position.z, this.wind)
     addThermalWindAtListener(position, w)
     const rel = this.rel
-    rel.x = w.x - v.x * OWN_MOTION; rel.y = w.y - v.y * OWN_MOTION; rel.z = w.z - v.z * OWN_MOTION
-    this.airspeed = Math.sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z)
+    const relX = rel.x = w.x - v.x * OWN_MOTION
+    const relY = rel.y = w.y - v.y * OWN_MOTION
+    const relZ = rel.z = w.z - v.z * OWN_MOTION
+    const relSq = relX * relX + relY * relY + relZ * relZ
+    this.airspeed = relSq > 0 ? Math.sqrt(relSq) : 0
     const air = atmoLive.on ? atmoLive.air : atmosphereValue()
     const voice = windVoice(this.airspeed, air, this.voiceScratch)
     const levelTarget = enabled ? voice.level * windVolume.value : 0
@@ -170,7 +176,7 @@ export class WeatherWind {
     this.disposed = true
     this.source.onended = null
     try { this.source.stop() } catch { /* never started */ }
-    for (const node of this.nodes) node.disconnect()
+    for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
     this.nodes.length = 0
   }
 }
@@ -184,7 +190,7 @@ export function windNoise(context: BaseAudioContext): AudioBuffer {
   let seed = 90210, b0 = 0, b1 = 0, b2 = 0
   for (let i = 0; i < data.length; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    const white = seed / 2147483648 - 1
+    const white = seed * INV_HALF_U32 - 1
     // Paul Kellet's economy pink filter.
     b0 = 0.99765 * b0 + white * 0.099046
     b1 = 0.963 * b1 + white * 0.2965164
