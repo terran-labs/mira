@@ -72,62 +72,50 @@ export interface LobbyQualityPolicy {
  * Android host thermal status (0 .. 6, or null in browsers), whether the device is a phone
  * or tablet, and whether `gfx.thermalGuard` is enabled.
  */
+const LOW_LEVEL_CAPS = [1.0, 1.15, 1.35] as const
+
 export function lobbyQualityPolicy(
   level: number,
   thermal: number | null,
   phone: boolean,
   thermalGuardOn: boolean,
 ): LobbyQualityPolicy {
-  const clampedLevel = Math.max(0, Math.min(5, Math.round(level)))
-  const baseIdleFps = Math.max(10, Math.min(120, lobbyIdleFps.value))
-  let ratioCap: number
+  const clampedLevel = level <= 0 ? 0 : level >= 5 ? 5 : Math.round(level)
+  const rawIdle = lobbyIdleFps.value
+  let idleFps = rawIdle <= 10 ? 10 : rawIdle >= 120 ? 120 : rawIdle
+  let ratioCap: number = clampedLevel < 3
+    ? LOW_LEVEL_CAPS[clampedLevel]
+    : clampedLevel === 3 && phone ? lobbyPhoneScaleMax.value : lobbyRenderScaleMax.value
   let crispAllowed = true
   // Keep ladderFloor at 0 so ratioCap is never double-penalized into sub-CSS blur; the dynamic
   // QualityLadder steps down on its own only if real frame times actually exceed budget.
-  let ladderFloor = 0
-  let idleFps = baseIdleFps
+  const ladderFloor = 0
   let still = false
 
-  switch (clampedLevel) {
-    case 0: // Minimal
-      ratioCap = 1.0
-      break
-    case 1: // Low
-      ratioCap = 1.15
-      break
-    case 2: // Medium
-      ratioCap = 1.35
-      break
-    case 3: // High
-      ratioCap = phone ? lobbyPhoneScaleMax.value : lobbyRenderScaleMax.value
-      break
-    default: // Cinematic (4) / Ultra (5)
-      ratioCap = lobbyRenderScaleMax.value
-      break
-  }
-
-  const crispMaxDpr = phone ? Math.min(lobbyCrispMaxDpr.value, 2.5) : lobbyCrispMaxDpr.value
+  const rawCrisp = lobbyCrispMaxDpr.value
+  const crispMaxDpr = phone && rawCrisp > 2.5 ? 2.5 : rawCrisp
 
   if (thermalGuardOn && thermal !== null && Number.isFinite(thermal)) {
     if (thermal >= 4) {
-      ratioCap = Math.min(ratioCap, Math.min(lobbyThermal3Scale.value, 0.9))
+      const cap = lobbyThermal3Scale.value < 0.9 ? lobbyThermal3Scale.value : 0.9
+      if (cap < ratioCap) ratioCap = cap
       crispAllowed = false
-      idleFps = Math.min(idleFps, 30)
+      if (idleFps > 30) idleFps = 30
       still = true
     } else if (thermal >= 3) {
-      ratioCap = Math.min(ratioCap, lobbyThermal3Scale.value)
-      idleFps = Math.min(idleFps, 30)
+      if (lobbyThermal3Scale.value < ratioCap) ratioCap = lobbyThermal3Scale.value
+      if (idleFps > 30) idleFps = 30
     } else if (thermal >= 2) {
-      ratioCap = Math.min(ratioCap, lobbyThermal2Scale.value)
+      if (lobbyThermal2Scale.value < ratioCap) ratioCap = lobbyThermal2Scale.value
     }
   }
 
   return {
-    ratioCap: Math.max(0.75, ratioCap),
+    ratioCap: ratioCap > 0.75 ? ratioCap : 0.75,
     crispAllowed,
-    crispMaxDpr: Math.max(1, crispMaxDpr),
+    crispMaxDpr: crispMaxDpr > 1 ? crispMaxDpr : 1,
     ladderFloor,
-    idleMs: Math.round(1000 / Math.max(1, idleFps)),
+    idleMs: Math.round(1000 / (idleFps > 1 ? idleFps : 1)),
     still,
   }
 }
