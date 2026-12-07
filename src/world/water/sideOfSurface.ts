@@ -32,8 +32,12 @@ export const SIDE_BAND = 0.1
 
 const splitState = { active: 0, level: -1e9, swell: 0, managed: 0 }
 const splitVec = new THREE.Vector4(0, -1e9, 0, 0)
+let splitDirty = true
 const waterSplitParamsNode = uniform(splitVec).setGroup(renderGroup).onRenderUpdate(() => {
-  splitVec.set(splitState.active, splitState.level, splitState.swell, splitState.managed)
+  if (splitDirty) {
+    splitDirty = false
+    splitVec.set(splitState.active, splitState.level, splitState.swell, splitState.managed)
+  }
   return splitVec
 })
 interface TrackedHalf {
@@ -41,7 +45,7 @@ interface TrackedHalf {
   beyond: THREE.Mesh
   boundsRadius?: number
 }
-const trackedHalves = new Set<TrackedHalf>()
+const trackedList: TrackedHalf[] = []
 let lastSplitActive = false
 let halvesDirty = true
 /** Margin above/below sea level covering max sea swell and SIDE_BAND before skipping a far-side clone. */
@@ -49,10 +53,19 @@ const SWELL_CULL_MARGIN = 4
 
 /** Update the shared transparent-effect split plane for this frame's water surface. */
 export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
-  splitState.managed = 1
-  splitState.active = active && Number.isFinite(level) ? 1 : 0
-  splitState.level = Number.isFinite(level) ? level : -1e9
-  splitState.swell = active && withSwell ? 1 : 0
+  const nextActive = active && Number.isFinite(level) ? 1 : 0
+  const nextLevel = Number.isFinite(level) ? level : -1e9
+  const nextSwell = active && withSwell ? 1 : 0
+  if (
+    splitState.managed !== 1 || splitState.active !== nextActive
+    || splitState.level !== nextLevel || splitState.swell !== nextSwell
+  ) {
+    splitState.managed = 1
+    splitState.active = nextActive
+    splitState.level = nextLevel
+    splitState.swell = nextSwell
+    splitDirty = true
+  }
   syncedSwellFrame = -1
 }
 
@@ -62,6 +75,7 @@ export function resetWaterSplitSurface(): void {
   splitState.level = -1e9
   splitState.swell = 0
   splitState.managed = 0
+  splitDirty = true
   syncedSwellFrame = -1
   halvesDirty = true
   syncWaterHalves()
@@ -125,6 +139,15 @@ export function seaSurfaceNode(xz: N, level: N): N {
   return level.add(swellHeightNode(xz))
 }
 
+const beyondSurfaceLiveFn = Fn(([pos]: [N]) => {
+  const out = float(0).toVar()
+  withLiveSurface(pos, undefined, (surf) => {
+    const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf))).toVar()
+    out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
+  })
+  return out
+})
+
 /**
  * Weight of a fragment at world position `world` in the half beyond the sea surface from the
  * camera: 1 below the surface seen from above, or above it seen from below; 0 on the camera's
@@ -132,6 +155,7 @@ export function seaSurfaceNode(xz: N, level: N): N {
  * callers; when neither exists, returns 0 so unsplit scenes draw once on the near pass.
  */
 export function beyondSurfaceNode(world: N, level?: N): N {
+  if (level === undefined) return beyondSurfaceLiveFn(world)
   const compute = Fn(([pos]: [N]) => {
     const out = float(0).toVar()
     withLiveSurface(pos, level, (surf) => {
@@ -169,6 +193,12 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => voi
 /** Metres `surfaceOffsetNode` reports above the surface where no water surface is live: far above any band. */
 export const NO_SURFACE_OFFSET = 1e6
 
+const surfaceOffsetLiveFn = Fn(([pos]: [N]) => {
+  const out = vec2(0, NO_SURFACE_OFFSET).toVar()
+  withLiveSurface(pos, undefined, (surf) => { out.assign(vec2(1, pos.y.sub(surf))) })
+  return out
+})
+
 /**
  * Where a fragment is against the same surface `beyondSurfaceNode` splits on, whatever side the
  * camera is on: a vec2 of (1 where a water surface is live this frame, else 0; metres the
@@ -177,6 +207,7 @@ export const NO_SURFACE_OFFSET = 1e6
  * beam in the air stops at the water (cones.ts).
  */
 export function surfaceOffsetNode(world: N, level?: N): N {
+  if (level === undefined) return surfaceOffsetLiveFn(world)
   const compute = Fn(([pos]: [N]) => {
     const out = vec2(0, NO_SURFACE_OFFSET).toVar()
     withLiveSurface(pos, level, (surf) => { out.assign(vec2(1, pos.y.sub(surf))) })
@@ -210,10 +241,11 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
   beyond.visible = hasWaterSplit()
   parent.add(beyond)
   const entry: TrackedHalf = { parent, beyond, boundsRadius }
-  trackedHalves.add(entry)
+  trackedList.push(entry)
   halvesDirty = true
   return () => {
-    trackedHalves.delete(entry)
+    const idx = trackedList.indexOf(entry)
+    if (idx >= 0) trackedList.splice(idx, 1)
     beyond.removeFromParent()
   }
 }
@@ -226,11 +258,12 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
  */
 export function syncWaterHalves(cameraY?: number): void {
   const active = hasWaterSplit()
+  const count = trackedList.length
   if (!active || cameraY === undefined || !Number.isFinite(cameraY)) {
     if (!active && !lastSplitActive && !halvesDirty) return
     lastSplitActive = active
     halvesDirty = false
-    for (const { beyond } of trackedHalves) beyond.visible = active
+    for (let i = 0; i < count; i++) trackedList[i].beyond.visible = active
     return
   }
   lastSplitActive = true
@@ -239,8 +272,12 @@ export function syncWaterHalves(cameraY?: number): void {
   const lo = splitState.level - SWELL_CULL_MARGIN
   const camAbove = cameraY > hi
   const camBelow = cameraY < lo
-  for (const { parent, beyond, boundsRadius } of trackedHalves) {
+  for (let i = 0; i < count; i++) {
+    const entry = trackedList[i]
+    const parent = entry.parent
     if (!parent.visible) continue
+    const beyond = entry.beyond
+    const boundsRadius = entry.boundsRadius
     if (boundsRadius === undefined || (!camAbove && !camBelow)) {
       if (!beyond.visible) beyond.visible = true
       continue
