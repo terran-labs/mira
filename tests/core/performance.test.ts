@@ -24,6 +24,19 @@ describe('eligible performance history',()=>{
   }
   const h=new PerformanceHistory();feed(h,100,50,q(),false);expect(h.history).toHaveLength(0)
  })
+ it('records foreground freezes in history without treating their duration as sustained pressure',()=>{
+  const h = new PerformanceHistory()
+  h.sample(metrics(16), true, q())
+  h.sample({ ...metrics(1250), intervalForeground: true }, true, q())
+  expect(h.history.at(-1)).toMatchObject({ frames: 2, stalls: 1, p95Ms: 1250, timeMs: 1266 })
+  h.sample({ ...metrics(15000), intervalForeground: true }, true, q())
+  expect(h.history.at(-1)).toMatchObject({ frames: 1, stalls: 1, p95Ms: 15000 })
+  expect(h.recommendation).toBeNull()
+  for (const eligible of [false, true]) {
+    h.sample({ ...metrics(1250), intervalForeground: false }, eligible, q())
+  }
+  expect(h.history).toHaveLength(2)
+ })
  it('resets evidence on manual changes and respects minimum level and session Ignore',()=>{
   const h=new PerformanceHistory();feed(h,20);h.ignore();feed(h,60);expect(h.recommendation).toBeNull()
   feed(h,60,50,{...q(),auto:true});expect(h.recommendation).toBeNull()

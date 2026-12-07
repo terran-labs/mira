@@ -102,6 +102,27 @@ it('excludes hidden and focus-return frames from the raw benchmark cursor and fr
   expect(recorder.hitchReport().foregroundGameplayFreezesOver1000Ms).toBe(0)
 })
 
+it.each([false, true])('chooses a single browser observer when LoAF registration rejects = %s', rejectLoaf => {
+  const attempts: string[] = []
+  const disconnect = vi.fn()
+  class Observer {
+    static supportedEntryTypes = ['long-animation-frame', 'longtask']
+    disconnect = disconnect
+    observe({ type }: { type: string }) {
+      attempts.push(type)
+      if (rejectLoaf && type === 'long-animation-frame') throw new Error('Unsupported entry type')
+    }
+    takeRecords() { return [] }
+  }
+  vi.stubGlobal('PerformanceObserver', Observer)
+  try {
+    const recorder = new LongFrames(true)
+    expect(attempts).toEqual(rejectLoaf ? ['long-animation-frame', 'longtask'] : ['long-animation-frame'])
+    expect(disconnect).toHaveBeenCalledTimes(rejectLoaf ? 1 : 0)
+    expect(recorder.hitchReport().coverage.observedTypes).toEqual([rejectLoaf ? 'longtask' : 'long-animation-frame'])
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('joins late browser delivery and queue completion to the original frame without overlapping probes', async () => {
   let deliver!: () => void
   class Observer {
