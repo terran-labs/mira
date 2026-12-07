@@ -247,8 +247,9 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const sinA = grz.max(1e-3).toVar()
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarity.mul(3)).toVar()
-      const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
-      const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dir = flat.mul(invFlat).toVar()
+      const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
+      const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
+      const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
       // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
       const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
       const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
@@ -256,6 +257,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
       const done = float(0).toVar()
+      const clarity12 = clarity.mul(1.2).toVar(), clarity28 = clarity.mul(2.8).toVar()
       // Early-break as soon as the sight line hits the bed (best >= 0.999) or reaches reachLimit
       // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
       Loop(8, () => {
@@ -264,10 +266,10 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
         If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
         const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
         const rho = vec2(px, pyR).length(), t = px.atan(pyR)
-        const ground = vec2(cameraPosition.x, cameraPosition.z).add(dir.mul(R.mul(t)))
+        const ground = camXZ.add(dirR.mul(t))
         const hit = smoothstep(0, SIGHT_LINE_MARGIN, bedAt(ground).sub(rho.sub(R)))
         // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
-        const withinClarity = float(1).sub(smoothstep(clarity.mul(1.2), clarity.mul(2.8), s))
+        const withinClarity = float(1).sub(smoothstep(clarity12, clarity28, s))
         const cand = hit.mul(withinClarity).toVar()
         If(cand.greaterThan(best), () => { best.assign(cand) })
         u.mulAssign(2)
@@ -679,7 +681,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const driftHere = (mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift).toVar()
         const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
         const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
-        const patch = (isSea ? patchAtWind(along.add(mN1.mul(65).mul(farBreak.min(1))), across.add(mN1b.mul(45).mul(farBreak.min(1)))) : patchAtWind(along, across)).toVar()
+        const fb = isSea ? farBreak.min(1).toVar() : null
+        const patch = (fb ? patchAtWind(along.add(mN1.mul(65).mul(fb)), across.add(mN1b.mul(45).mul(fb))) : patchAtWind(along, across)).toVar()
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
         const chopShare = chop.mul(still).mul(float(0.35).add(patch.mul(0.65))).toVar()
         const rippleShare = chop.mul(still).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
@@ -1081,7 +1084,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         If(hDotN.greaterThan(0.001), () => {
           const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
           const alongLobe = hDotN.pow(sunPathParams.y)
-          const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1).toVar()
+          const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
           const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
           const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
           const grazingAbove = abs(grazingHere).min(1)
@@ -1329,27 +1332,41 @@ export function buildRiverSurface(
   // side. A lip (gentle into steep), the foot of a fall (steep into gentle) and a step in a
   // cascade churn; an even slope, however steep, runs smooth between them.
   const reach = Math.max(1, Math.round(RIVER_CHURN_RUN / Math.max(0.5, step)))
-  const mean = (from: number, to: number) => {
-    let s = 0, n = 0
-    for (let j = Math.max(0, from); j < Math.min(path.length, to); j++) { s += path[j].slope; n++ }
-    return n ? s / n : 0
+  const pathLen = path.length
+  const slopePrefix = new Float64Array(pathLen + 1)
+  for (let i = 0; i < pathLen; i++) slopePrefix[i + 1] = slopePrefix[i] + path[i].slope
+  const churns = new Float32Array(pathLen)
+  const invChurnSpan = 1 / 0.3
+  for (let i = 0; i < pathLen; i++) {
+    const a1 = i < pathLen ? i : pathLen
+    const b1 = i + reach < pathLen ? i + reach : pathLen
+    const n1 = b1 - a1
+    const m1 = n1 > 0 ? (slopePrefix[b1] - slopePrefix[a1]) / n1 : 0
+    const a0 = i - reach > 0 ? i - reach : 0
+    const b0 = i < pathLen ? i : pathLen
+    const n0 = b0 - a0
+    const m0 = n0 > 0 ? (slopePrefix[b0] - slopePrefix[a0]) / n0 : 0
+    const c = (Math.abs(m1 - m0) - 0.06) * invChurnSpan
+    churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
   }
-  const churns = path.map((_, i) => Math.min(1, Math.max(0, (Math.abs(mean(i, i + reach) - mean(i - reach, i)) - 0.06) / 0.3)))
 
-  const positions: number[] = []
-  const uvs: number[] = []
-  const bed: number[] = []
-  const speed: number[] = []
-  const slopes: number[] = []
-  const churn: number[] = []
-  const edge: number[] = []
-  const confluence: number[] = []
-  const index: number[] = []
-  let distance = 0
-  for (let i = 0; i < path.length; i++) {
+  const vertCount = pathLen * cols
+  const positions = new Float32Array(vertCount * 3)
+  const uvs = new Float32Array(vertCount * 2)
+  const bed = new Float32Array(vertCount)
+  const speed = new Float32Array(vertCount)
+  const slopes = new Float32Array(vertCount)
+  const churn = new Float32Array(vertCount)
+  const edge = new Float32Array(vertCount)
+  const confluence = new Float32Array(vertCount * 2)
+  const triCount = pathLen > 1 ? (pathLen - 1) * (cols - 1) * 6 : 0
+  const index = vertCount > 65535 ? new Uint32Array(triCount) : new Uint16Array(triCount)
+  let distance = 0, vi = 0, ii = 0
+  const invWidth = 1 / width
+  for (let i = 0; i < pathLen; i++) {
     const p = path[i]
-    const prev = path[Math.max(0, i - 1)]
-    const next = path[Math.min(path.length - 1, i + 1)]
+    const prev = path[i > 0 ? i - 1 : 0]
+    const next = path[i + 1 < pathLen ? i + 1 : pathLen - 1]
     const dx = p.dx
     const dz = p.dz
     const len = Math.sqrt(dx * dx + dz * dz) || 1
@@ -1359,10 +1376,10 @@ export function buildRiverSurface(
       else distance += Math.sqrt(pdx * pdx + pdz * pdz)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
-    const slope = (prev.slope + p.slope * 2 + next.slope) / 4
+    const slope = (prev.slope + p.slope * 2 + next.slope) * 0.25
     // Let the flow texture and foam settle over the final channel width at the pool.
     const mdx = p.x - last.x, mdz = p.z - last.z
-    const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) / width)
+    const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) * invWidth)
     const invLen = 1 / len, sideX = -dz * invLen, sideZ = dx * invLen
     const colSpeed = speedAt(slope) * mouthBlend
     const colChurn = churns[i] * mouthBlend
@@ -1383,30 +1400,44 @@ export function buildRiverSurface(
       // ground it has, never level in the air beside its channel.
       const held = seatFn ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, seatY)) : p.y
       // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
-      positions.push(x, skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held, z)
-      uvs.push(offset, distance)
-      bed.push(g)
-      speed.push(colSpeed)
-      slopes.push(slope)
-      churn.push(colChurn)
-      edge.push(half - absOff)
-      confluence.push(p.blend, p.fade)
+      const v3 = vi * 3, v2 = vi * 2
+      positions[v3] = x
+      positions[v3 + 1] = skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
+      positions[v3 + 2] = z
+      uvs[v2] = offset
+      uvs[v2 + 1] = distance
+      bed[vi] = g
+      speed[vi] = colSpeed
+      slopes[vi] = slope
+      churn[vi] = colChurn
+      edge[vi] = half - absOff
+      confluence[v2] = p.blend
+      confluence[v2 + 1] = p.fade
+      vi++
     }
     if (i) {
       const a = (i - 1) * cols
-      for (let j = 0; j < cols - 1; j++) index.push(a + j, a + j + 1, a + j + cols, a + j + 1, a + j + cols + 1, a + j + cols)
+      for (let j = 0; j < cols - 1; j++) {
+        const aj = a + j
+        index[ii++] = aj
+        index[ii++] = aj + 1
+        index[ii++] = aj + cols
+        index[ii++] = aj + 1
+        index[ii++] = aj + cols + 1
+        index[ii++] = aj + cols
+      }
     }
   }
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
-  geometry.setAttribute('flowSpeed', new THREE.Float32BufferAttribute(speed, 1))
-  geometry.setAttribute('slope', new THREE.Float32BufferAttribute(slopes, 1))
-  geometry.setAttribute('churn', new THREE.Float32BufferAttribute(churn, 1))
-  geometry.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1))
-  geometry.setAttribute('confluence', new THREE.Float32BufferAttribute(confluence, 2))
-  geometry.setIndex(index)
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('groundHeight', new THREE.BufferAttribute(bed, 1))
+  geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(speed, 1))
+  geometry.setAttribute('slope', new THREE.BufferAttribute(slopes, 1))
+  geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
+  geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
+  geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
+  geometry.setIndex(new THREE.BufferAttribute(index, 1))
   geometry.computeBoundingSphere()
   return geometry
 }
@@ -1432,26 +1463,30 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   const bed: number[] = [ground.heightAt(x, z)]
   const index: number[] = []
   let previous = [0]
+  let vertCount = 1
   for (let r = 1; r <= rings; r++) {
     const rr = (radius * r) / rings
     const n = Math.max(8, Math.ceil((Math.PI * 2 * rr) / s))
-    const ring: number[] = []
+    const ring: number[] = new Array(n)
+    const stepA = (Math.PI * 2) / n
+    const isOuter = r === rings && !!lip
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2
+      const a = i * stepA
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
       const g = ground.heightAt(px, pz)
-      ring.push(positions.length / 3)
-      positions.push(px, lip && r === rings && lip(px, pz) ? Math.min(y, g + RIVER_EDGE_CLEARANCE) : y, pz)
+      ring[i] = vertCount++
+      positions.push(px, isOuter && lip!(px, pz) ? Math.min(y, g + RIVER_EDGE_CLEARANCE) : y, pz)
       uvs.push(px, pz)
       bed.push(g)
     }
     // Stitch to the ring inside by walking both round together.
     let i = 0, j = 0
     const m = previous.length
+    const invN = 1 / n, invM = 1 / m
+    const halfInvN = 0.5 * invN, halfInvM = 0.5 * invM
     while (i < n || j < m) {
-      const ai = (i / n), aj = (j / m)
       const ri = ring[i % n], pj = previous[j % m]
-      if (j >= m || (i < n && ai + 0.5 / n <= aj + 0.5 / m)) { index.push(pj, ring[(i + 1) % n], ri); i++ }
+      if (j >= m || (i < n && i * invN + halfInvN <= j * invM + halfInvM)) { index.push(pj, ring[(i + 1) % n], ri); i++ }
       else { index.push(pj, previous[(j + 1) % m], ri); j++ }
     }
     previous = ring
