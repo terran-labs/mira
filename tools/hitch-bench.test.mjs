@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, identifyBuild, options, summarize } from './hitch-bench.mjs'
+import { compare, identifyBuild, options, runExitCode, summarize } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -14,7 +14,7 @@ test('default fixture and explicit single-renderer controls', () => {
   assert.equal(explicit.channel, 'beta')
   assert.deepEqual(explicit.backends, ['webgl'])
   assert.deepEqual([explicit.seconds, explicit.gfx, explicit.seed, explicit.auto], [90, 0, 123, true])
-  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--unknown']]) {
+  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--fail-on-periodic=false'], ['--unknown']]) {
     assert.throws(() => options(args))
   }
 })
@@ -74,4 +74,31 @@ test('identifies ordinary dist by its index and preserves optional release metad
   assert.deepEqual(await identifyBuild(dir), { ...second, release: { id: 'release' } })
   await writeFile(metadata, 'invalid')
   await assert.rejects(identifyBuild(dir), SyntaxError)
+})
+
+test('recurrence groups adjacent spikes and uses successive episode onsets with inclusive gap boundaries', () => {
+  const rows = [
+    [1, 0, 200], [2, 200, 201], [3, 401, 550], [4, 951, 16],
+    [100, 10200, 250], [101, 10450, 16], [200, 40200, 300], [201, 40500, 16],
+    [300, 70200.1, 201], [301, 70401.1, 16], [400, 80200, 201],
+  ].map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const { periodicStalls: finding, hitches } = summarize(rows, [])
+  assert.equal(finding.detected, true)
+  assert.equal(finding.episodes.length, 5)
+  assert.deepEqual(finding.episodes[0], { firstFrame: 2, lastFrame: 3, startMs: 200, peakMs: 550 })
+  assert.deepEqual(finding.matchingGaps.map(g => g.gapMs), [10000, 30000])
+  assert.equal(finding.longestRunEpisodes, 3)
+  assert.ok(hitches.every(h => h.cause === 'unknown'))
+  assert.equal(summarize(rows.slice(0, 4), []).periodicStalls.detected, false)
+  assert.equal(summarize([], []).periodicStalls.longestRunEpisodes, 0)
+})
+
+test('recurrence exits only on request, after completeness is checked across renderers', () => {
+  const repeat = { complete: true, periodicStalls: { detected: true } }
+  const clean = { complete: true, periodicStalls: { detected: false } }
+  assert.equal(runExitCode([repeat], options([]).failOnPeriodic), 0)
+  assert.equal(runExitCode([repeat, clean], options(['--fail-on-periodic']).failOnPeriodic), 2)
+  assert.equal(runExitCode([clean], true), 0)
+  assert.equal(runExitCode([repeat, { complete: false }], true), 1)
+  assert.equal(runExitCode([], true), 1)
 })

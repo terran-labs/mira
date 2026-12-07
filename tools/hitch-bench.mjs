@@ -11,18 +11,22 @@ import { wrapDistance } from '../shared/wrap.ts'
 import { serveStable } from './serve-stable.mjs'
 
 const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [--backend webgpu|webgl|both]
-  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json]
+  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
 Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
 1440x900, real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
+Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
+successive episode starts 10 to 30 seconds apart, inclusive. The finding describes timing.
+Cause attribution stays in the frame evidence. --fail-on-periodic exits 2 after collecting
+all complete runs if any contains a repeat. An incomplete run or tool error exits 1.
 Compare identical arguments on two built checkouts, adding --compare before.json to print after minus before.`
 
 export function options(args) {
   const strings = ['dir', 'backend', 'channel', 'seconds', 'gfx', 'seed', 'out', 'compare']
   const { values } = parseArgs({ args, options: {
     ...Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
-    auto: { type: 'boolean' }, help: { type: 'boolean' },
+    auto: { type: 'boolean' }, 'fail-on-periodic': { type: 'boolean' }, help: { type: 'boolean' },
   } })
   const number = (key, fallback, min, max) => {
     const value = Number(values[key] ?? fallback)
@@ -35,7 +39,7 @@ export function options(args) {
   if (!['webgpu', 'webgl', 'both'].includes(backend)) throw Error('Expected --backend webgpu, webgl or both')
   return { dir: resolve(values.dir ?? '.'), channel, backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
     seconds: number('seconds', 75, 60, 90), gfx: number('gfx', 4, 0, 5), seed: number('seed', 4, 1, 999999),
-    auto: values.auto ?? false, out: values.out, compare: values.compare, help: values.help }
+    auto: values.auto ?? false, failOnPeriodic: values['fail-on-periodic'] ?? false, out: values.out, compare: values.compare, help: values.help }
 }
 
 export async function identifyBuild(dir) {
@@ -70,6 +74,36 @@ function rankFrameEvidence(rows) {
     previous = row
   }
   return { synchronous: synchronous.sort((a, b) => b.ms - a.ms), events, observations }
+}
+
+function periodicStalls(intervals) {
+  const episodes = [], matchingGaps = []
+  let active, longestRun = 0, run = 0
+  for (const { frame, startMs, intervalMs } of intervals) {
+    if (intervalMs <= 200) { active = undefined; continue }
+    if (active && frame === active.lastFrame + 1) {
+      active.lastFrame = frame
+      active.peakMs = Math.max(active.peakMs, intervalMs)
+      continue
+    }
+    const previous = episodes.at(-1)
+    active = { firstFrame: frame, lastFrame: frame, startMs, peakMs: intervalMs }
+    episodes.push(active)
+    const gapMs = previous && startMs - previous.startMs
+    if (gapMs >= 10000 && gapMs <= 30000) {
+      matchingGaps.push({ fromFrame: previous.firstFrame, toFrame: frame, gapMs })
+      run++
+    } else {
+      run = 1
+    }
+    longestRun = Math.max(longestRun, run)
+  }
+  return { detected: matchingGaps.length > 0, episodes, matchingGaps, longestRunEpisodes: longestRun }
+}
+
+export function runExitCode(runs, failOnPeriodic) {
+  if (!runs.length || runs.some(run => !run.complete)) return 1
+  return failOnPeriodic && runs.some(run => run.periodicStalls.detected) ? 2 : 0
 }
 
 export function summarize(intervals, longFrames) {
@@ -112,7 +146,7 @@ export function summarize(intervals, longFrames) {
       rank.set(span.name, row)
     }
   }
-  return { frames: durations.length, browserEntriesOnLongFrames: [...browserEntries.values()],
+  return { periodicStalls: periodicStalls(intervals), frames: durations.length, browserEntriesOnLongFrames: [...browserEntries.values()],
     gpuQueueSamplesOnLongFramesAndBreadcrumbs: [...queue].map(([frame, latencyMs]) => ({ frame, latencyMs })), percentilesMs: { p50: quantile(.5), p95: quantile(.95), p99: quantile(.99), max: quantile(1) },
     countsOverMs: Object.fromEntries([1000 / 30, 50, 100, 150, 200, 250, 500].map(t => [t, durations.filter(ms => ms > t).length])),
     rankedCorrelations: [...correlations].sort((a, b) => b[1] - a[1]),
@@ -257,6 +291,8 @@ async function run(browser, port, backend, config) {
 function printSummary(r) {
   const n = v => Number.isFinite(v) ? v.toFixed(1) : 'n/a'
   console.error(`${r.backend} ${r.complete ? 'complete' : 'INCOMPLETE'}, ${n(r.elapsedMs / 1000)} s, ${r.frames} foreground frames, ${n(r.driveMeters)} m driven, sun ${n(r.sunDegrees)}°, bots ${n(r.botMeters)} m`)
+  const cadence = r.periodicStalls
+  console.error(`Recurring >200 ms stalls: ${cadence.detected ? 'observed' : 'none observed'}, ${cadence.episodes.length} episodes, longest run ${cadence.longestRunEpisodes}, qualifying onset gaps (s): ${cadence.matchingGaps.map(g => (g.gapMs / 1000).toFixed(3)).join(', ') || 'none'}`)
   console.error('Entry timings', r.entry)
   console.error('Interval ms', r.percentilesMs, 'counts above thresholds', r.countsOverMs)
   console.error('Largest inclusive synchronous spans on >100 ms frames', r.rankedInclusiveSpans.slice(0, 5))
@@ -315,9 +351,9 @@ async function main() {
         const result = await run(browser, server.server.address().port, backend, config)
         report.runs.push(result)
         printSummary(result)
-        if (!result.complete) process.exitCode = 1
         if (config.out) await writeFile(config.out, JSON.stringify(report, null, 2) + '\n')
       }
+      process.exitCode = runExitCode(report.runs, config.failOnPeriodic)
       if (before && report.runs.every(r => r.complete)) {
         report.comparison = compare(before, report)
         console.error('After minus before', report.comparison)
