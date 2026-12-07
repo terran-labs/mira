@@ -13,7 +13,7 @@ import { RECIPE_IDS } from '../../shared/recipes'
 import { coverNeed, localCover } from '../../src/fx/post/cloudLook'
 import {
   CLOUD_SHADOW_DARKEST, SHADOW_FADE_FROM, SHADOW_SUN_FLOOR, cloudShadowFade, cloudShadowLight, cloudShadowPlace,
-  cloudShadowReach, cloudShadowStrength, type CloudShadowState,
+  cloudShade, cloudShadowReach, cloudShadowStrength, type CloudShadowState,
 } from '../../src/world/weather/cloudShadow'
 import { buildWeatherMap, sampleWeatherMap } from '../../src/world/weather/weatherMap'
 
@@ -95,6 +95,14 @@ describe('cloud shadow projection', () => {
       expect(cloudShadowPlace(map, x + world.size, 15, z, light, 380, 0.6, 0.6).need).toBeCloseTo(here, 9)
       expect(cloudShadowPlace(map, x, 15, z - world.size, light, 380, 0.6, 0.6).need).toBeCloseTo(here, 9)
     }
+  })
+})
+
+describe('cloud shade in a shader', () => {
+  it('is its own call at each place it is read, so the sea cannot read it where it was never worked out', () => {
+    // The water reads it inside two separate branches (its colour and its sun glint); a single
+    // shared node would be declared in the first and out of reach in the second.
+    expect(cloudShade()).not.toBe(cloudShade())
   })
 })
 

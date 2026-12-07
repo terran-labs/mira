@@ -133,19 +133,23 @@ const u = {
   weather: uniform(1).setGroup(renderGroup) as N,
 }
 let weatherNode: N = null, shapeNode: N = null
-let shade: N = null
+let shadeFn: N = null
 
 /**
- * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open.
- * One node for every material: built once, read at the fragment's world position (which the
- * planet's bend does not move, src/world/curve.ts).
+ * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open,
+ * read at the fragment's world position (which the planet's bend does not move,
+ * src/world/curve.ts).
+ *
+ * Each call returns its own call of one shared function. The water reads the shade in two
+ * places, each inside its own branch (its colour and its sun glint); one shared node built in
+ * the first branch would leave the second reading a variable declared out of its reach.
  */
 export function cloudShade(): N {
-  if (shade) return shade
+  if (shadeFn) return shadeFn()
   weatherNode = texture(neutralWeatherTexture())
   // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
   shapeNode = texture3D(blankCloudVolume())
-  shade = Fn(() => {
+  shadeFn = Fn(() => {
     const light = float(1).toVar()
     If(u.strength.greaterThan(0.001), () => {
       const world: N = positionWorld
@@ -169,8 +173,8 @@ export function cloudShade(): N {
       })
     })
     return light
-  })()
-  return shade
+  })
+  return shadeFn()
 }
 
 /** The uniforms, for tests and tools. */
