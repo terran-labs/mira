@@ -14,7 +14,11 @@ let lastNightValue = 0
 function sceneSky(scene: T.Scene): SkyLike | null {
  let sky = sceneSkyCache.get(scene)
  if (sky && sky.parent === scene) return sky
- sky = (scene.children.find(o => 'sunDirection' in o) as SkyLike | undefined) ?? null
+ sky = null
+ const children = scene.children
+ for (let i = 0; i < children.length; i++) {
+  if ('sunDirection' in children[i]) { sky = children[i] as SkyLike; break }
+ }
  sceneSkyCache.set(scene, sky)
  return sky
 }
@@ -35,8 +39,8 @@ function nightFill(paint: Node<'vec3'>): Node<'vec3'> {
   // Uniform guard skips paint re-evaluation, normalView/viewDir dot, and rim shading in daylight.
   If(sharedNight.greaterThan(.001),()=>{
    const edge=float(1).sub(dot(normalView,positionViewDirection).abs()).toVar()
-   const rim=edge.mul(edge)
-   out.assign(paint.mul(.025).add(vec3(.009,.012,.018).mul(rim)).mul(sharedNight))
+   const rimNight=edge.mul(edge).mul(sharedNight)
+   out.assign(paint.mul(sharedNight.mul(.025)).add(vec3(.009,.012,.018).mul(rimNight)))
   })
   return out
  })()
@@ -45,30 +49,36 @@ function nightFill(paint: Node<'vec3'>): Node<'vec3'> {
 /** Small art-directed fill keeps paint and tyre edges legible against the night ground. */
 export function addNightReadability(root:T.Object3D):void {
  const seen=new Set<T.Material>()
+ const decorate=(material:T.Material)=>{
+  // A material shared between vehicles (skins/showroom.ts) is decorated once, by the first.
+  if(seen.has(material)||material.transparent||(material.userData.sharedShowroom&&material.userData.nightReadable))return
+  if(!(material instanceof T.MeshStandardMaterial)&&!(material instanceof T.MeshStandardNodeMaterial))return
+  seen.add(material);if(material.userData.sharedShowroom)material.userData.nightReadable=true
+  if(material instanceof T.MeshStandardNodeMaterial){
+   const paint=material.colorNode??uniform(material.color)
+   const original=material.emissiveNode??(material.emissiveIntensity!==0?uniform(material.emissive).mul(material.emissiveIntensity):null)
+   // New demo visibility aid, not a recovered Unity shader. No extra light or draw.
+   const fill=nightFill(paint as Node<'vec3'>)
+   material.emissiveNode=original?(original as Node<'vec3'>).mul(hotExposureNode()).add(fill):fill
+  }else{
+   const original=material.emissive.clone(),before=material.onBeforeRender
+   material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
+    before.call(this,renderer,scene,camera,geometry,object,group)
+    const sky=sceneSky(scene)
+    const dim=sky?hotExposureDim(renderer.toneMappingExposure):1
+    this.emissive.setRGB(original.r*dim,original.g*dim,original.b*dim)
+    const night=vehicleNightAmount(scene)
+    if(night>0){const fill=0.018*night;this.emissive.r+=this.color.r*fill;this.emissive.g+=this.color.g*fill;this.emissive.b+=this.color.b*fill}
+   }
+  }
+ }
  root.traverse(o=>{
   if(!(o instanceof T.Mesh))return
-  for(const material of Array.isArray(o.material)?o.material:[o.material]){
-   // A material shared between vehicles (skins/showroom.ts) is decorated once, by the first.
-   if(seen.has(material)||material.transparent||(material.userData.sharedShowroom&&material.userData.nightReadable))continue
-   if(!(material instanceof T.MeshStandardMaterial)&&!(material instanceof T.MeshStandardNodeMaterial))continue
-   seen.add(material);if(material.userData.sharedShowroom)material.userData.nightReadable=true
-   if(material instanceof T.MeshStandardNodeMaterial){
-    const paint=material.colorNode??uniform(material.color)
-    const original=material.emissiveNode??(material.emissiveIntensity!==0?uniform(material.emissive).mul(material.emissiveIntensity):null)
-    // New demo visibility aid, not a recovered Unity shader. No extra light or draw.
-    const fill=nightFill(paint as Node<'vec3'>)
-    material.emissiveNode=original?(original as Node<'vec3'>).mul(hotExposureNode()).add(fill):fill
-   }else{
-    const original=material.emissive.clone(),before=material.onBeforeRender
-    material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
-     before.call(this,renderer,scene,camera,geometry,object,group)
-     const sky=sceneSky(scene)
-     const dim=sky?hotExposureDim(renderer.toneMappingExposure):1
-     this.emissive.setRGB(original.r*dim,original.g*dim,original.b*dim)
-     const night=vehicleNightAmount(scene)
-     if(night>0){const fill=0.018*night;this.emissive.r+=this.color.r*fill;this.emissive.g+=this.color.g*fill;this.emissive.b+=this.color.b*fill}
-    }
-   }
+  const mat=o.material
+  if(Array.isArray(mat)){
+   for(let i=0;i<mat.length;i++)decorate(mat[i])
+  }else{
+   decorate(mat)
   }
  })
 }
