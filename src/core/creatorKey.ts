@@ -26,12 +26,13 @@ const KEY_PATTERN = /^[A-Za-z0-9_-]{32,128}$/
  */
 export function takeCreatorKey(href: string): { key: string | null; href: string } | null {
   const hashAt = href.indexOf('#')
-  if (hashAt < 0) return null
+  if (hashAt < 0 || href.indexOf('creator=', hashAt + 1) < 0) return null
   const parts = href.slice(hashAt + 1).split('&')
   const keep: string[] = []
   let key: string | null = null
   let found = false
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
     if (part.startsWith('creator=')) {
       found = true
       try {
