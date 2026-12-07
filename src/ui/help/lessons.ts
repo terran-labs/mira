@@ -81,11 +81,44 @@ export function contextOf(s: Pick<TipInput, 'kind' | 'special' | 'zorbed'>): str
   return null
 }
 /** A touch line names the thumb the stick is under: the right one when left-handed. */
-export const thumbed = (text: string, leftHanded: boolean): string => leftHanded ? text.replace(/^Left thumb\b/, 'Right thumb') : text
+const LEFT_THUMB_RE = /^Left thumb\b/
+export const thumbed = (text: string, leftHanded: boolean): string => leftHanded ? text.replace(LEFT_THUMB_RE, 'Right thumb') : text
 /** The box gives up after this long in one vehicle and state, whatever is left. */
 export const CAP_SECONDS = 90
 /** A learned line stays, dimmed, this long before it goes. */
 export const LEARNED_SECONDS = 1.5
+
+interface CompiledLesson {
+  spec: LessonSpec
+  fullId: string
+  keyText: string
+  touchRight: string
+}
+
+const COMPILED_LESSONS: Readonly<Record<string, readonly CompiledLesson[]>> = (() => {
+  const out: Record<string, CompiledLesson[]> = {}
+  for (const context in LESSONS) {
+    const specs = LESSONS[context]
+    const list: CompiledLesson[] = new Array(specs.length)
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]
+      let keyText = ''
+      for (let j = 0; j < spec.keys.length; j++) {
+        const part = spec.keys[j]
+        if (j > 0) keyText += ' '
+        keyText += 'key' in part ? keyFor(part.key) : part.text
+      }
+      list[i] = {
+        spec,
+        fullId: `${context}.${spec.id}`,
+        keyText,
+        touchRight: thumbed(spec.touch, true),
+      }
+    }
+    out[context] = list
+  }
+  return out
+})()
 
 export interface TipLine { id: string; parts: TipPart[]; text: string; learned: boolean }
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -116,33 +149,61 @@ export class Lessons {
     // Space (or MODE, or WINGS) changed the state: that teaches the lesson about it, in the
     // state the player was in, and the new state's lessons start their own showing.
     const flipped = this.special !== null && s.special !== this.special && this.context !== null
-    if (flipped) for (const spec of LESSONS[this.context!] ?? []) if (spec.used === toggled) this.learn(this.context!, spec.id)
+    if (flipped) {
+      const prevList = COMPILED_LESSONS[this.context!]
+      if (prevList) {
+        for (let i = 0; i < prevList.length; i++) {
+          const item = prevList[i]
+          if (item.spec.used === toggled) this.learnKey(item.fullId)
+        }
+      }
+    }
     this.special = s.special
     if (context !== this.context) { this.context = context; this.shownFor = 0; this.holding.clear(); this.leaving.clear() }
     if (!context) return []
     this.shownFor += dt
     if (this.shownFor > CAP_SECONDS) return []
+    const compiled = COMPILED_LESSONS[context]
+    if (!compiled) return []
     const lines: TipLine[] = []
-    for (const spec of LESSONS[context]) {
+    const touch = s.touch
+    const leftHanded = !!s.leftHanded
+    for (let i = 0; i < compiled.length; i++) {
+      const item = compiled[i]
+      const spec = item.spec
       if (spec.when && !spec.when(s)) continue
-      const id = `${context}.${spec.id}`
-      if (spec.used !== toggled && !this.learned.has(id)) {
-        const held = spec.used(s) ? (this.holding.get(id) ?? 0) + dt : 0
-        this.holding.set(id, held)
-        if (spec.used(s) && held >= (spec.hold ?? 0)) this.learn(context, spec.id)
+      const id = item.fullId
+      let learned = this.learned.has(id)
+      if (!learned && spec.used !== toggled) {
+        if (spec.used(s)) {
+          const held = (this.holding.get(id) ?? 0) + dt
+          this.holding.set(id, held)
+          if (held >= (spec.hold ?? 0)) {
+            this.learnKey(id)
+            learned = true
+          }
+        } else if (this.holding.has(id)) {
+          this.holding.set(id, 0)
+        }
       }
-      if (this.learned.has(id)) {
+      if (learned) {
         // Learned before this showing: never shown. Learned now: shown dimmed, then gone.
-        if (!this.leaving.has(id)) continue
-        const left = this.leaving.get(id)! - dt; this.leaving.set(id, left)
+        const remaining = this.leaving.get(id)
+        if (remaining === undefined) continue
+        const left = remaining - dt
+        this.leaving.set(id, left)
         if (left <= 0) continue
       }
-      lines.push({ id, parts: spec.keys, text: s.touch ? thumbed(spec.touch, !!s.leftHanded) : spec.keys.map(p => 'key' in p ? keyFor(p.key) : p.text).join(' '), learned: this.learned.has(id) })
+      lines.push({
+        id,
+        parts: spec.keys,
+        text: touch ? (leftHanded ? item.touchRight : spec.touch) : item.keyText,
+        learned,
+      })
     }
     return lines
   }
-  private learn(context: string, id: string): void {
-    const key = `${context}.${id}`
+  private learnKey(key: string): void {
     if (this.learned.has(key)) return
     this.learned.add(key); this.leaving.set(key, LEARNED_SECONDS)
     try { this.store?.setItem(KEY, JSON.stringify([...this.learned])) } catch { /* Storage is optional. */ }
