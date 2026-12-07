@@ -481,6 +481,9 @@ class Layer {
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
+  /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
+  readonly kind: 'grass' | 'motes' | 'plants'
+  private emptyBound = false
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
     material: THREE.Material,
@@ -490,6 +493,7 @@ class Layer {
     private readonly tracks = false,
     private readonly mushrooms?: SceneryOccupancy,
   ) {
+    this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const count = spec.n * spec.n
     this.slotOrigin = new Float32Array(count * 3)
     this.slotParam = new Float32Array(count * 4)
@@ -718,6 +722,8 @@ class Layer {
         if (batches[b].near.drawn !== 0 || (batches[b].far && batches[b].far!.drawn !== 0)) { allEmpty = false; break }
       }
       if (allEmpty) {
+        if (this.emptyBound) return
+        this.emptyBound = true
         // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
         for (let b = 0; b < batches.length; b++) {
           batches[b].near.begin(); batches[b].near.end()
@@ -726,6 +732,7 @@ class Layer {
         return
       }
     }
+    this.emptyBound = false
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
@@ -882,9 +889,6 @@ class Layer {
       field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
     }
   }
-
-  /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
-  get kind(): 'grass' | 'motes' | 'plants' { return this.cover ? 'grass' : this.spec.motes ? 'motes' : 'plants' }
 
   set visible(on: boolean) { for (const m of this.meshes) m.visible = on }
 
@@ -1906,7 +1910,10 @@ export class GroundCover implements System {
     this.puddlesAt = this.clock
     this.puddlesStale = false
     puddles.begin(camX, camZ)
-    for (const l of this.layers) if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
+    for (let i = 0; i < this.layers.length; i++) {
+      const l = this.layers[i]
+      if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
+    }
     puddles.end()
   }
 
@@ -2025,7 +2032,7 @@ export class GroundCover implements System {
 
   private press(dt: number): void {
     const cam = this.camera.position, slots = this.pressing
-    for (const s of slots) { s.w = 0; s.d2 = Infinity; s.o = null }
+    for (let i = 0; i < slots.length; i++) { const s = slots[i]; s.w = 0; s.d2 = Infinity; s.o = null }
     let prints = 0
     const swishFootprintReachSq = GroundCover.SWISH_FOOTPRINT_REACH_SQ
     if (this.vehicles) {
