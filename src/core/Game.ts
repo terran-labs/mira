@@ -367,13 +367,15 @@ export class Game {
     if (dispose) system.dispose?.()
   }
 
+  private readonly frameBound = () => this.frame()
+
   start(): void {
     if (this.buildMark) recordStartupPhase('param panel and wiring to game.start', this.buildMark)
     this.buildMark = 0
     this.loopStart = performance.now()
     this.last = performance.now()
     this.started = true
-    if (!this.paused) this.renderer.setAnimationLoop(() => this.frame())
+    if (!this.paused) this.renderer.setAnimationLoop(this.frameBound)
   }
 
   private started = false
@@ -410,7 +412,7 @@ export class Game {
     if (!this.started) return
     this.last = performance.now()
     this.accumulator = 0
-    this.renderer.setAnimationLoop(() => this.frame())
+    this.renderer.setAnimationLoop(this.frameBound)
   }
 
   async ultrashot(): Promise<HTMLCanvasElement | null> {
@@ -594,7 +596,7 @@ export class Game {
       else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
       else {
         const list = this.fixedSystems
-        for (let i = 0; i < list.length; i++) list[i].fixedUpdate?.(FIXED_DT)
+        for (let i = 0; i < list.length; i++) list[i].fixedUpdate!(FIXED_DT)
       }
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
@@ -605,7 +607,7 @@ export class Game {
       else if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
       else {
         const list = this.postPhysicsSystems
-        for (let i = 0; i < list.length; i++) list[i].postPhysics?.(FIXED_DT)
+        for (let i = 0; i < list.length; i++) list[i].postPhysics!(FIXED_DT)
       }
       this.accumulator -= FIXED_DT
       this.time += FIXED_DT
@@ -623,7 +625,7 @@ export class Game {
     else if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
     else {
       const list = this.updateSystems
-      for (let i = 0; i < list.length; i++) list[i].update?.(frameDt, alpha)
+      for (let i = 0; i < list.length; i++) list[i].update!(frameDt, alpha)
     }
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
@@ -668,7 +670,7 @@ export class Game {
       else if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
       else {
         const list = this.renderUpdateSystems
-        for (let i = 0; i < list.length; i++) list[i].renderUpdate?.(drawDt, alpha)
+        for (let i = 0; i < list.length; i++) list[i].renderUpdate!(drawDt, alpha)
       }
       // Before drawing: a size that changed without a usable resize event is applied here, and a
       // render scale the governor chose last frame (QualityController.deferPixelRatio).
@@ -679,7 +681,7 @@ export class Game {
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
       const prepList = this.prepareWorldDrawSystems
       if (longFrames.tracing) this.traceSystems(prepList, 'prepareWorldDraw', 0, 0, null)
-      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
+      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw!()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (profile) {
