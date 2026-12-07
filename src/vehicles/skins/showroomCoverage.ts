@@ -12,7 +12,7 @@ function layout(mesh: T.Mesh, geometry: T.BufferGeometry, castShadow: boolean): 
     const parts = [buffers.get(buffer)!, a.constructor.name, a.array.constructor.name, a.itemSize, +a.normalized]
     if (a instanceof T.InterleavedBufferAttribute) {
       parts.push(a.data.stride, a.offset)
-      if (a.data instanceof T.InstancedInterleavedBuffer) parts.push(a.data.meshPerAttribute)
+      if ('meshPerAttribute' in a.data && typeof a.data.meshPerAttribute === 'number') parts.push(a.data.meshPerAttribute)
     } else {
       parts.push(a.gpuType)
       if (a instanceof T.InstancedBufferAttribute) parts.push(a.meshPerAttribute, a.count, a.usage)
@@ -26,7 +26,8 @@ function layout(mesh: T.Mesh, geometry: T.BufferGeometry, castShadow: boolean): 
   if (mesh instanceof T.InstancedMesh) parts.push(attribute(mesh.instanceMatrix),
     mesh.instanceColor ? attribute(mesh.instanceColor) : '', !!mesh.morphTexture)
   // These bind object-specific skeletons, draw batches or morph textures. Keep their proof private.
-  if (mesh instanceof T.SkinnedMesh || mesh instanceof T.BatchedMesh || Object.keys(geometry.morphAttributes).length) parts.push(mesh.uuid)
+  if (('isSkinnedMesh' in mesh && mesh.isSkinnedMesh) || ('isBatchedMesh' in mesh && mesh.isBatchedMesh) ||
+    Object.keys(geometry.morphAttributes).length) parts.push(mesh.uuid)
   return parts.join('|')
 }
 
