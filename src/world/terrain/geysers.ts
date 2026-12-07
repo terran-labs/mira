@@ -54,7 +54,8 @@ export interface MagmaGeyserState {
   duration: number
 }
 
-const unit = (bits: number): number => (bits >>> 0) / 4294967296
+const INV_U32 = 1 / 4294967296
+const unit = (bits: number): number => (bits >>> 0) * INV_U32
 const TELEGRAPH_SEC = 1.15
 const MAX_GEYSER_ACCEL = 115
 
@@ -198,7 +199,8 @@ export function magmaGeyserForce(
   const geyser = sampleMagmaGeyser(data, clockSec, intervalSec, strength)
   if (!geyser || geyser.intensity <= 0.001) return false
 
-  const ceiling = geyser.lakeSurface + Math.max(14, geyser.height * 0.65)
+  const lakeSurface = geyser.lakeSurface
+  const ceiling = lakeSurface + Math.max(14, geyser.height * 0.65)
   if (y < geyser.lakeFloor - 4 || y > ceiling) return false
 
   const size = data.size
@@ -208,13 +210,15 @@ export function magmaGeyserForce(
   const wz = dgz <= halfSize && dgz >= -halfSize ? z : nearestImage(z, geyser.z, size)
   const dx = wx - geyser.x
   const dz = wz - geyser.z
+  const plumeRadius = geyser.radius * 1.45
+  const aboveCaldera = y > lakeSurface + 1.5
+  if (aboveCaldera && (dx > plumeRadius || dx < -plumeRadius || dz > plumeRadius || dz < -plumeRadius)) return false
   const distFromVentSq = dx * dx + dz * dz
 
-  const plumeRadius = geyser.radius * 1.45
   const inPlumeColumn = distFromVentSq <= plumeRadius * plumeRadius
-  let submergedInCaldera = false
   let distFromLakeSq = 0
-  if (y <= geyser.lakeSurface + 1.5) {
+  if (!inPlumeColumn) {
+    if (aboveCaldera) return false
     const lake = data.lava.lake!
     const dlox = x - lake.x, dloz = z - lake.z
     const wLx = dlox <= halfSize && dlox >= -halfSize ? x : nearestImage(x, lake.x, size)
@@ -223,25 +227,25 @@ export function magmaGeyserForce(
     const dlz = wLz - lake.z
     distFromLakeSq = dlx * dlx + dlz * dlz
     const lakeR92 = geyser.lakeRadius * 0.92
-    submergedInCaldera = distFromLakeSq <= lakeR92 * lakeR92
+    if (distFromLakeSq > lakeR92 * lakeR92) return false
   }
-  if (!submergedInCaldera && !inPlumeColumn) return false
 
-  const distFromVent = Math.sqrt(distFromVentSq)
+  const distFromVent = inPlumeColumn || distFromVentSq > 0.0625 ? Math.sqrt(distFromVentSq) : 0
   const radial = inPlumeColumn
     ? smoothstep(plumeRadius, plumeRadius * 0.25, distFromVent)
     : smoothstep(geyser.lakeRadius * 0.95, geyser.lakeRadius * 0.35, Math.sqrt(distFromLakeSq)) * 0.85
-  const altitudeFade = y <= geyser.lakeSurface + 1.5
-    ? 1
-    : smoothstep(ceiling, geyser.lakeSurface + 2.5, y)
+  const altitudeFade = aboveCaldera
+    ? smoothstep(ceiling, lakeSurface + 2.5, y)
+    : 1
 
   // Stronger boost beneath/at the viscous lava surface so heavy buggies, jets, hovercrafts,
   // and tanks overcome lava viscosity drag cleanly, then sustain an airborne arc.
-  const baseAccel = (y <= geyser.lakeSurface + 1.2 ? 95 : 58) * geyser.intensity * strength
-  const up = Math.min(MAX_GEYSER_ACCEL, baseAccel * Math.max(0.35, radial) * altitudeFade)
+  const intensityStrength = geyser.intensity * strength
+  const baseAccel = (y <= lakeSurface + 1.2 ? 95 : 58) * intensityStrength
+  const up = Math.min(MAX_GEYSER_ACCEL, baseAccel * (radial > 0.35 ? radial : 0.35) * altitudeFade)
   if (!(up > 0)) return false
 
-  const scatter = 6 * geyser.intensity * strength * altitudeFade * radial
+  const scatter = 6 * intensityStrength * altitudeFade * radial
   if (distFromVent > 0.25) {
     const invDist = 1 / distFromVent
     out.x += dx * invDist * scatter
