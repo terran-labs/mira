@@ -45,13 +45,14 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   // skip the unused terrain noise graph, and skip lava glow sin() on non-volcanic caves.
   material.colorNode = Fn(() => {
     const blended = vec3(0).toVar()
+    const ny = normalGeometry.y.toVar()
     If(inside.greaterThanEqual(0.999), () => {
-      blended.assign(look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(stone.gain))
+      blended.assign(look.groundColour(p, ny, volcanic.max(0.55), true).mul(stone.gain))
     }).ElseIf(inside.lessThanEqual(0.001), () => {
-      blended.assign(look.groundColour(p, normalGeometry.y, volcanic))
+      blended.assign(look.groundColour(p, ny, volcanic))
     }).Else(() => {
-      const groundCol = look.groundColour(p, normalGeometry.y, volcanic)
-      const rockCol = look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside))
+      const groundCol = look.groundColour(p, ny, volcanic)
+      const rockCol = look.groundColour(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside))
       blended.assign(mix(groundCol, rockCol, inside))
     })
     return blended.mul(light)
@@ -83,14 +84,14 @@ export function caveRockGeometry(name: string, a: {
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
-  const count = a.skin.length
+  const { skin, light, glow, volcanic } = a
+  const count = skin.length
   const cavernData = new Float32Array(count * 4)
-  for (let i = 0; i < count; i++) {
-    const o = i * 4
-    cavernData[o] = a.skin[i]
-    cavernData[o + 1] = a.light[i]
-    cavernData[o + 2] = a.glow[i]
-    cavernData[o + 3] = a.volcanic[i]
+  for (let i = 0, o = 0; i < count; i++, o += 4) {
+    cavernData[o] = skin[i]
+    cavernData[o + 1] = light[i]
+    cavernData[o + 2] = glow[i]
+    cavernData[o + 3] = volcanic[i]
   }
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
