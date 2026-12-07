@@ -37,9 +37,16 @@ export const intercept = defineParam({ ...room, id: 'bots.intercept', label: 'Bo
 /** Grapples a minute from one bot at the hill's holder, at difficulty 0.5. */
 export const grappleRate = defineParam({ ...room, id: 'bots.grappleRate', label: 'Bot grapples a minute (hill)', default: 0.4, min: 0, max: 6, step: 0.1 })
 
+let cachedDifficulty = NaN
+let cachedScale = 1
+
 /** How much the difficulty multiplies a skill: 0.5 at 0, 1 at 0.5, 2 at 1, smoothly (2 to the power 2d - 1). */
 export function difficultyScale(d = difficulty.value): number {
-  return 2 ** (2 * Math.max(0, Math.min(1, d)) - 1)
+  const clamped = d <= 0 ? 0 : d >= 1 ? 1 : d
+  if (clamped === cachedDifficulty) return cachedScale
+  cachedDifficulty = clamped
+  cachedScale = 2 ** (2 * clamped - 1)
+  return cachedScale
 }
 
 /** A skill at the current difficulty. Rates and strengths grow with it; pass `error` for things that shrink. */
