@@ -240,19 +240,33 @@ export class CordView {
     })
   }
 
+  private readonly unitSide = new Float32Array((SEGMENTS + 1) * 3)
+  private readonly viewDist = new Float32Array(SEGMENTS + 1)
+
   draw(camera: THREE.Vector3): void {
-    const { side, tan, view } = this
-    for (const { geo, width } of this.layers) {
+    const { side, tan, view, unitSide, viewDist } = this
+    // Compute unit camera-facing ribbon normal and camera distance once across all layers.
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const p = this.points[i]
+      tan.subVectors(this.points[i < SEGMENTS ? i + 1 : SEGMENTS], this.points[i > 0 ? i - 1 : 0])
+      view.subVectors(camera, p)
+      viewDist[i] = view.length()
+      side.crossVectors(tan, view).normalize()
+      const i3 = i * 3
+      unitSide[i3] = side.x; unitSide[i3 + 1] = side.y; unitSide[i3 + 2] = side.z
+    }
+    for (let li = 0; li < this.layers.length; li++) {
+      const { geo, width } = this.layers[li]
       const pos = geo.getAttribute('position') as THREE.BufferAttribute
+      const minScale = width * MIN_SCREEN
       for (let i = 0; i <= SEGMENTS; i++) {
         const p = this.points[i]
-        tan.subVectors(this.points[Math.min(SEGMENTS, i + 1)], this.points[Math.max(0, i - 1)])
-        view.subVectors(camera, p)
         // Never thinner than about two pixels: a far cord stays a visible line.
-        const w = Math.max(width, view.length() * width * MIN_SCREEN)
-        side.crossVectors(tan, view).normalize().multiplyScalar(w / 2)
-        pos.setXYZ(i * 2, p.x - side.x, p.y - side.y, p.z - side.z)
-        pos.setXYZ(i * 2 + 1, p.x + side.x, p.y + side.y, p.z + side.z)
+        const halfW = Math.max(width, viewDist[i] * minScale) * 0.5
+        const i3 = i * 3
+        const sx = unitSide[i3] * halfW, sy = unitSide[i3 + 1] * halfW, sz = unitSide[i3 + 2] * halfW
+        pos.setXYZ(i * 2, p.x - sx, p.y - sy, p.z - sz)
+        pos.setXYZ(i * 2 + 1, p.x + sx, p.y + sy, p.z + sz)
       }
       pos.needsUpdate = true
     }
@@ -353,7 +367,7 @@ export class Bungee implements System {
     if (!c) return 0
     if (c.hook) return c.hook.travelled
     const me = this.hooks.vehicleOf(c.owner)
-    return me ? this.span(c, bodyCom(me.body)) : c.rest
+    return me ? this.span(c, bodyCom(me.body, this.ctrlCom)) : c.rest
   }
 
   /** 0 to 1: active grapple length divided by bungee.length, for the gear selector ring gauge. */
@@ -375,8 +389,16 @@ export class Bungee implements System {
     this.reel = direction
   }
 
+  private readonly tuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
+  private readonly impulseScratch = { x: 0, y: 0, z: 0 }
+  private sinPiN = 0
+  private sinPiTable = new Float32Array(0)
+
   private tuning(): CordTuning {
-    return { omega: bungeeStiffness.value, zeta: bungeeDamping.value, maxAccel: bungeeMaxPull.value * EARTH_G }
+    this.tuningScratch.omega = bungeeStiffness.value
+    this.tuningScratch.zeta = bungeeDamping.value
+    this.tuningScratch.maxAccel = bungeeMaxPull.value * EARTH_G
+    return this.tuningScratch
   }
 
   /**
@@ -877,8 +899,9 @@ export class Bungee implements System {
     const e = this.ends(c, true)
     if (!e) return
     const dir = this.pullDir.subVectors(e.b, e.a)
-    const length = dir.length()
-    if (length < 1e-4) return
+    const lengthSq = dir.lengthSq()
+    if (lengthSq < 1e-8) return
+    const length = Math.sqrt(lengthSq)
     dir.multiplyScalar(1 / length)
     const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
     const mu = reducedMass(e.ma, e.mb)
@@ -891,8 +914,14 @@ export class Bungee implements System {
     if (f <= 0) return
     const j = f * dt
     const owner = this.hooks.vehicleOf(c.owner)!
-    if (ownsA) owner.body.applyImpulse({ x: dir.x * j, y: dir.y * j, z: dir.z * j }, true)
-    if (ownsB) this.hooks.vehicleOf(c.to!)!.body.applyImpulse({ x: -dir.x * j, y: -dir.y * j, z: -dir.z * j }, true)
+    if (ownsA) {
+      this.impulseScratch.x = dir.x * j; this.impulseScratch.y = dir.y * j; this.impulseScratch.z = dir.z * j
+      owner.body.applyImpulse(this.impulseScratch, true)
+    }
+    if (ownsB) {
+      this.impulseScratch.x = -dir.x * j; this.impulseScratch.y = -dir.y * j; this.impulseScratch.z = -dir.z * j
+      this.hooks.vehicleOf(c.to!)!.body.applyImpulse(this.impulseScratch, true)
+    }
   }
 
   private span(c: Cord, from: { x: number; y: number; z: number }, to: number | null = c.to, point?: THREE.Vector3): number {
@@ -989,11 +1018,17 @@ export class Bungee implements System {
     const sag4 = sag * 4
     // A plucked string: a twang on attach, and a hum that rises with tension.
     const wobbleAmp = still ? 0 : (c.twang * 0.7 + glow * 0.05) * Math.sin(time * (18 + glow * 30))
+    if (wobbleAmp !== 0 && this.sinPiN !== n) {
+      this.sinPiN = n
+      this.sinPiTable = new Float32Array(n + 1)
+      for (let i = 0; i <= n; i++) this.sinPiTable[i] = Math.sin(Math.PI * i * invN)
+    }
+    const sinTable = this.sinPiTable
     for (let i = 0; i <= n; i++) {
       const u = i * invN
       const p = this.points[i].lerpVectors(a, b, u)
       p.y -= sag4 * u * (1 - u)
-      if (wobbleAmp !== 0) p.addScaledVector(side, wobbleAmp * Math.sin(Math.PI * u))
+      if (wobbleAmp !== 0) p.addScaledVector(side, wobbleAmp * sinTable[i])
     }
     if (this.hooks.surface) drapeCord(this.points, n + 1, this.hooks.surface)
     // Taut, the cord takes its owner's paint; worked out again only when the paint changes.
@@ -1004,7 +1039,8 @@ export class Bungee implements System {
     }
     // A working tow pulls at a third to a half of the cord's strength: drawn, that already
     // reads as taut, while a slack cord (glow near 0) stays exactly as quiet.
-    const taut = c.hook ? glow : 1 - (1 - glow) ** 3
+    const invGlow = 1 - glow
+    const taut = c.hook ? glow : 1 - invGlow * invGlow * invGlow
     const rgb = tetherColor(taut, this.rgb, c.paint.rgb)
     look.writeCord(c.slot, this.points, taut, c.phase, rgb, this.hooks.surface)
     if (!c.drawn || c.drawn.length !== n + 1) c.drawn = Array.from({ length: n + 1 }, () => new THREE.Vector3())
@@ -1120,7 +1156,7 @@ export class Bungee implements System {
     const me = this.hooks.vehicleOf(this.hooks.self())
     if (!me) return p
     const t = me.body.translation()
-    return this.nearestTo(p, new THREE.Vector3(t.x, t.y, t.z))
+    return this.nearestTo(p, this.ctrlCom.set(t.x, t.y, t.z))
   }
 }
 
