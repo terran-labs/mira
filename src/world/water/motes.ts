@@ -80,6 +80,12 @@ export class Motes {
     const sources = this.sources.map(({hull, velocity, axis, lamps}) => ({
       hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
     }))
+    const hermite = (x: T.Node<'float'>, e0: number | T.Node<'float'>, invSpan: number): T.Node<'float'> => {
+      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
+    const invHermite = (x: T.Node<'float'>, e1: number | T.Node<'float'>, invSpan: number): T.Node<'float'> =>
+      float(1).sub(hermite(x, e1, invSpan))
     // Skip 2x curl sin() and plankton wake loop on the ~47.6% of cube-corner motes outside the BOX/2 sphere
     // (those instances collapse to zero scale and rasterize zero fragments).
     const displaced = Fn(() => {
@@ -100,7 +106,7 @@ export class Motes {
               If(radiusSq.lessThan(6.76), () => {
                 const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
                 const radius = radiusSq.mul(invRadius)
-                const force = float(1).sub(smoothstep(.2, 2.6, radius)).mul(source.velocity.w)
+                const force = invHermite(radius, 0.2, 1 / 2.4).mul(source.velocity.w)
                 out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
               })
             })
@@ -116,10 +122,10 @@ export class Motes {
     const moteAlphaVert = Fn(() => {
       const out = float(0).toVar()
       If(inSphere, () => {
-        const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, displaced.y.sub(this.surface))).toVar()
+        const inLiquid = invHermite(displaced.y.sub(this.surface), -0.08, 1 / 0.16).toVar()
         If(inLiquid.greaterThan(0.001), () => {
           const localLen = localLenSq.sqrt().toVar()
-          const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
+          const edge = invHermite(localLen, BOX * 0.3, 1 / (BOX * 0.2)).mul(hermite(localLen, 0.2, 1 / 0.6))
           const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65).toVar()
           const level = mix(float(0.35), float(0.9), this.lava).toVar()
           If(veil.greaterThan(0.001), () => {
@@ -131,7 +137,7 @@ export class Motes {
             // water between is left dark. The waves drift, so the veils do.
             const at = displaced
             const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6))
-            const cluster = smoothstep(-0.05, 0.75, gather)
+            const cluster = hermite(gather, -0.05, 1.25)
             twinkle.assign(mix(twinkle, pulse.mul(cluster).mul(1.5), veil))
             level.assign(mix(level, float(0.8), veil))
           })
@@ -161,7 +167,7 @@ export class Motes {
                 const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
                 If(angle.greaterThan(source.axis.w), () => {
                   const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-                  const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance))).toVar()
+                  const contrib = cone.mul(lamp.w).mul(invHermite(distance, 2, 1 / 30)).toVar()
                   If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
                 })
               })
@@ -175,7 +181,7 @@ export class Motes {
         })
         // The Mire's plankton: jade, with about a quarter of the motes amber. No other hue.
         If(veil.greaterThan(0.001), () => {
-          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), smoothstep(0.7, 0.78, seed.z))
+          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), hermite(seed.z, 0.7, 12.5))
           col.assign(mix(col, hue.mul(1.5), veil))
         })
       })
@@ -192,7 +198,7 @@ export class Motes {
           If(r2.lessThanEqual(0.0225), () => {
             out.assign(vMote.w)
           }).Else(() => {
-            out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())).mul(vMote.w))
+            out.assign(invHermite(r2.sqrt(), 0.15, 1 / 0.35).mul(vMote.w))
           })
         })
       })
