@@ -455,6 +455,8 @@ export class GameAudio implements System {
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value,now,.03)
   }
   get voiceContext(): AudioContext | undefined { return this.context }
+  /** Procedural UI sounds share the player's cue and master volume controls. */
+  get cueOutput(): GainNode | undefined { return this.uiCueBus }
 
   /**
    * Spatial speech uses the game listener. Global speech goes straight to the master.

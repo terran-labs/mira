@@ -1,0 +1,14 @@
+.specimen-light {
+  position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;
+  background:radial-gradient(ellipse at 50% 50%,#fffbeaf5 8%,#fff5dcdb 30%,#fff3d49c 50%,#fff7e211 86%);
+  animation:lab-condense 1.08s ease-out both;
+}
+.specimen-light svg { position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 4px #ffce79) }
+.specimen-light path {
+  fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-dasharray:.3 1.1;
+  animation:lab-strand .85s cubic-bezier(.38,.05,.29,.99) var(--delay,0ms) both;
+}
+.specimen-light path:nth-child(3n) { stroke-width:5;filter:blur(2.5px) }
+@keyframes lab-strand { from{stroke-dashoffset:.3;opacity:0} 20%{opacity:.8} to{stroke-dashoffset:-1;opacity:0} }
+@keyframes lab-condense { 0%{opacity:1} 30%{opacity:.9} 72%{opacity:.35} 100%{opacity:0} }
+@media(prefers-reduced-motion:reduce){.specimen-light{display:none}}

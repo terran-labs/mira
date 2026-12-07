@@ -65,7 +65,8 @@ export class Studio {
   private framed = 10
   private readonly background = new THREE.Color(DAY.background)
   private readonly fog = new THREE.Fog(DAY.background, 30, 85)
-  private readonly environment: THREE.Texture
+  private readonly environment: THREE.RenderTarget
+  private readonly luminous: boolean
   private readonly gloss: THREE.Mesh
   private readonly matte: THREE.Mesh
   private readonly reflection = uniform(DAY.reflection)
@@ -73,15 +74,16 @@ export class Studio {
   /** How solid the floor is drawn, 0 to 1 (see fade()). */
   private readonly opacity = uniform(1)
 
-  constructor(private readonly scene: THREE.Scene, renderer: THREE.WebGPURenderer, o: { reflectionScale?: number } = {}) {
+  constructor(private readonly scene: THREE.Scene, renderer: THREE.WebGPURenderer, o: { reflectionScale?: number; luminous?: boolean } = {}) {
+    this.luminous = o.luminous ?? false
     scene.background = this.background
     scene.fog = this.fog
     const pmrem = new THREE.PMREMGenerator(renderer)
     const room = softboxRoom()
-    this.environment = pmrem.fromScene(room, .03).texture
+    this.environment = pmrem.fromScene(room, .03)
     room.traverse(x => { if (x instanceof THREE.Mesh) { x.geometry.dispose(); (x.material as THREE.Material).dispose() } })
     pmrem.dispose()
-    scene.environment = this.environment
+    scene.environment = this.environment.texture
 
     this.key.position.set(-7, 14, -6)
     this.key.castShadow = true
@@ -97,7 +99,7 @@ export class Studio {
     this.reflector = reflector({ resolutionScale: o.reflectionScale ?? .5 })
     const glossMaterial = new THREE.MeshStandardNodeMaterial({ metalness: .2, roughness: .28, transparent: true })
     glossMaterial.opacityNode = this.opacity
-    glossMaterial.colorNode = color(0x1b1c20)
+    glossMaterial.colorNode = color(this.luminous ? 0xdaceb6 : 0x1b1c20)
     glossMaterial.emissiveNode = this.reflector.rgb.mul(this.reflection)
     this.gloss = new THREE.Mesh(new THREE.CircleGeometry(90, 64), glossMaterial)
     this.gloss.rotation.x = -Math.PI / 2
@@ -118,6 +120,7 @@ export class Studio {
     this.gloss.renderOrder = this.matte.renderOrder = -10
     scene.add(this.gloss, this.matte, this.ambience.group)
     this.setFloor('Gloss')
+    this.apply()
   }
 
   /** Sizes the key light's shadow box to cover a stage of this half width, in metres. */
@@ -177,7 +180,7 @@ export class Studio {
 
   private apply(): void {
     const night = this.night, water = this.water, p = water ? SEA : night ? NIGHT : DAY, dim = water && night ? .3 : 1
-    this.background.setHex(p.background).multiplyScalar(dim)
+    this.background.setHex(this.luminous && !water && !night ? 0xf3e8d2 : p.background).multiplyScalar(dim)
     this.fog.color.copy(this.background)
     this.key.intensity = p.key * dim
     this.key.color.setHex(water ? 0xa6f0ff : night ? 0xa8c0ff : 0xfff3e4)
@@ -185,8 +188,8 @@ export class Studio {
     this.hemi.color.setHex(water ? 0x5fd6e4 : 0xdde6f5)
     this.hemi.groundColor.setHex(water ? 0x06343f : 0x2a2b30)
     this.scene.environmentIntensity = p.environment * dim
-    this.reflection.value = p.reflection
-    ;(this.matte.material as THREE.MeshStandardNodeMaterial).color.setHex(water ? 0x1f5560 : night ? 0x2a2c30 : 0x6f737a)
+    this.reflection.value = this.luminous && !water && !night ? .19 : p.reflection
+    ;(this.matte.material as THREE.MeshStandardNodeMaterial).color.setHex(water ? 0x1f5560 : night ? 0x2a2c30 : this.luminous ? 0xd9cdb6 : 0x6f737a)
     this.caustics.value = water ? .5 * dim : 0
     this.ambience.group.visible = water
   }

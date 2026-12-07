@@ -116,6 +116,10 @@ export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
 })
+export const sunPortal = defineParam({
+  id: 'lobby.sunPortal', label: 'Creation Void', group: 'Graphics', lobbyGroup: 'Sun',
+  scope: 'client', default: false, betaDefault: true,
+})
 /** Room voice, the host's switch (src/voice/VoiceControl.ts). Off ends everyone's voice in the room. */
 export const voiceOn = defineParam({
   id: 'voice.on', label: 'Room voice (host only)', group: 'Game', scope: 'world', default: true, hidden: true,

@@ -226,14 +226,23 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
     return env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID)).fetch(new Request(`https://registry/${url.pathname === '/presence' ? 'presence' : 'totals'}`))
   }
-  // The standalone WebGPU present test (public/webgpu-present-test.html) keeps its .html address:
+  // The standalone present test and Creation Void documents keep their .html addresses:
   // Workers Assets' default html_handling answers /name.html with a 307 to /name, and the
   // release guard (tools/frozen-versions.mjs check) wants that release's file at the address
-  // asked. So this one path runs the Worker first (wrangler.toml) and is served exactly as any
+  // asked. These paths run the Worker first (wrangler.toml) and are served exactly as any
   // other root file, by version, except that its own static asset is read at the extensionless
   // address the assets answer with a 200. A frozen version's copy comes from R2 under its .html
   // key, as archived.
-  if (url.pathname === PRESENT_TEST) return serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
+  const assetPath = DIRECT.exec(url.pathname)?.[2] ?? url.pathname
+  if (isStandalonePage(assetPath)) {
+    const asset = await serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
+    if (asset.ok && CREATION_PAGE.test(assetPath)) {
+      const page = new Response(asset.body, asset)
+      page.headers.set('x-frame-options', 'SAMEORIGIN')
+      return page
+    }
+    return asset
+  }
   const result = await serveVersioned(req, url, env)
   if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
       result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
@@ -379,16 +388,17 @@ async function clientPost(req: Request, url: URL, env: Env): Promise<Response> {
   return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
 }
 
-const PRESENT_TEST = '/webgpu-present-test.html'
-/** `assets`, reading PRESENT_TEST from its extensionless address: the same body, status and caching headers, as text/html, never a redirect. */
+const CREATION_PAGE = /^\/assets\/creation-[a-f0-9]{40}\/(?:lab|vehicle-lab)\.html$/
+const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || CREATION_PAGE.test(path)
+/** Read the extensionless static asset while preserving the document's public URL. */
 function htmlAsset(assets: Fetcher): Fetcher {
   // Only fetch: it is all serveVersioned and the functions it calls use of ASSETS.
   return {
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       const req = new Request(input as RequestInfo, init)
       const url = new URL(req.url)
-      if (url.pathname !== PRESENT_TEST) return assets.fetch(req)
-      url.pathname = PRESENT_TEST.slice(0, -'.html'.length)
+      if (!isStandalonePage(url.pathname)) return assets.fetch(req)
+      url.pathname = url.pathname.slice(0, -'.html'.length)
       const got = await assets.fetch(new Request(url, { method: req.method, headers: req.headers, redirect: 'manual' }))
       const out = new Response(got.body, got)
       if (got.ok) out.headers.set('content-type', 'text/html; charset=utf-8')

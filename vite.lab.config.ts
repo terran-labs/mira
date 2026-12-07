@@ -1,0 +1,45 @@
+import { execFileSync } from 'node:child_process'
+import { defineConfig } from 'vite'
+import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+
+// Build the two Lab documents separately so their renderer, styles and specimen
+// registry can never become dependencies of the game's startup chunks.
+const pages = ['lab.html', 'vehicle-lab.html']
+const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+
+export default defineConfig({
+  publicDir: false,
+  build: {
+    emptyOutDir: false,
+    target: 'es2022',
+    sourcemap: true,
+    assetsDir: 'assets/lab',
+    rolldownOptions: {
+      input: pages,
+      output: {
+        // Physics exhibits reuse the game's content-addressed engine. Opening
+        // the showcase neither embeds its binary in JavaScript nor preloads it.
+        assetFileNames: asset => asset.names.some(name => name.endsWith('.wasm'))
+          ? 'assets/[name]-[hash][extname]'
+          : 'assets/lab/[name]-[hash][extname]',
+      },
+    },
+  },
+  plugins: [rapierWasmAsset({ preload: false }), {
+    name: 'frozen-creation-documents',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        // Frozen versions share the asset host. The HTML wrappers must also
+        // have immutable addresses, while identical JS and CSS retain their hashes.
+        for (const page of pages) {
+          const asset = bundle[page]
+          if (asset?.type !== 'asset') this.error(`Missing Creation Void document: ${page}`)
+          const path = `assets/creation-${commit}/${page}`
+          this.emitFile({ type: 'asset', fileName: path, source: asset.source })
+          delete bundle[page]
+        }
+      },
+    },
+  }],
+})

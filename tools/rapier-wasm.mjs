@@ -61,7 +61,7 @@ export function physicsEarlyFetchTag(fileNames, base = '/') {
   return { tag: 'script', children: `window.__miraPhysicsUrl=${url};(function(c){window.__miraPhysicsWasm={url:${url},abort:function(){if(c)c.abort()},response:fetch(${url},c?{signal:c.signal,referrerPolicy:'no-referrer'}:{referrerPolicy:'no-referrer'}).then(${count}).catch(function(e){return e})}})(typeof AbortController==='function'?new AbortController():null)`, injectTo: 'head-prepend' }
 }
 
-export function rapierWasmAsset() {
+export function rapierWasmAsset({ preload = true } = {}) {
   const loader = fileURLToPath(new URL('../src/core/physicsWasm.ts', import.meta.url))
   let base = '/', seen = 0
   return {
@@ -80,7 +80,7 @@ export function rapierWasmAsset() {
         if (!ctx.bundle) return
         // The game always bundles physics: not having rewritten it means the inlined copy shipped.
         if (seen !== 1) throw new Error(`Rapier's module was rewritten ${seen} times, expected 1. Is the package import path still dist/rapier.mjs?`)
-        return [physicsEarlyFetchTag(Object.keys(ctx.bundle), base)]
+        if (preload) return [physicsEarlyFetchTag(Object.keys(ctx.bundle), base)]
       },
     },
   }
