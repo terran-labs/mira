@@ -558,14 +558,14 @@ export class Spray {
     if (!sim || !drops || !foam || this.packed === sim.version) return
     this.packed = sim.version
     const n = sim.packDroplets(drops.a, drops.b, drops.c)
-    drops.mesh.geometry.instanceCount = n
+    if (drops.mesh.geometry.instanceCount !== n) drops.mesh.geometry.instanceCount = n
     if (n > 0) {
       const attrs = drops.attributes, count = n * 4
       for (let i = 0; i < attrs.length; i++) { const a = attrs[i]; a.clearUpdateRanges(); a.addUpdateRange(0, count); a.needsUpdate = true }
     }
-    const [A, B, S, L] = foam.arrays
-    const m = sim.packSurface(A, B, S, L)
-    foam.mesh.geometry.instanceCount = m
+    const foamArrays = foam.arrays
+    const m = sim.packSurface(foamArrays[0], foamArrays[1], foamArrays[2], foamArrays[3])
+    if (foam.mesh.geometry.instanceCount !== m) foam.mesh.geometry.instanceCount = m
     if (m > 0) {
       const attrs = foam.attributes, count = m * 4
       for (let i = 0; i < attrs.length; i++) { const a = attrs[i]; a.clearUpdateRanges(); a.addUpdateRange(0, count); a.needsUpdate = true }
@@ -606,13 +606,15 @@ export class Spray {
       return
     }
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
-    this.sim!.wakeStrength = waterWakeStrength.value; this.sim!.wakeWidth = waterWakeWidth.value; this.sim!.bowSwell = waterBowSwell.value; this.sim!.gravity = worldGravity.value; this.sim!.foamWidth = waterWakeFoamWidth.value; this.sim!.foamLife = waterWakeFoamLife.value; this.sim!.trailStrength = waterWakeFoam.value
-    this.sim!.exitScale = waterSplashExit.value; this.sim!.zorbBreach = waterSplashZorbBreach.value; this.sim!.zorbBreachDepth = waterSplashZorbBreachDepth.value; this.sim!.depthGain = waterSplashDepthGain.value
-    const exitsBefore = this.sim!.exits
-    this.sim!.restrainedWake = this.liquid === 'water' && waterWakeLook.value === 1
-    const entering = this.sim!.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1), shape, touchdown)
-    if (this.liquid === 'lava') return entering
-    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
+    const sim = this.sim!
+    sim.wakeStrength = waterWakeStrength.value; sim.wakeWidth = waterWakeWidth.value; sim.bowSwell = waterBowSwell.value; sim.gravity = worldGravity.value; sim.foamWidth = waterWakeFoamWidth.value; sim.foamLife = waterWakeFoamLife.value; sim.trailStrength = waterWakeFoam.value
+    sim.exitScale = waterSplashExit.value; sim.zorbBreach = waterSplashZorbBreach.value; sim.zorbBreachDepth = waterSplashZorbBreachDepth.value; sim.depthGain = waterSplashDepthGain.value
+    const exitsBefore = sim.exits
+    const isLava = this.liquid === 'lava'
+    sim.restrainedWake = !isLava && waterWakeLook.value === 1
+    const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown)
+    if (isLava) return entering
+    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, sim.exits > exitsBefore)
     return entering
   }
   /**
