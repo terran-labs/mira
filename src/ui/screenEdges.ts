@@ -30,15 +30,22 @@ function screenAngle(): number | null {
   return typeof legacy === 'number' ? legacy : null
 }
 
-/** The four reported safe-area insets, CSS px, read through a throwaway element. */
+const PROBE_CSS = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)'
+let activeProbe: HTMLDivElement | null = null
+
+const roundPx = (v: string): number => Math.round((parseFloat(v) || 0) * 10) / 10
+
+/** The four reported safe-area insets, CSS px, reusing the mounted probe when active. */
 function readInsets(): { top: number; right: number; bottom: number; left: number } {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)'
-  document.body.append(probe)
+  const mounted = activeProbe?.isConnected ? activeProbe : null
+  const probe = mounted ?? document.createElement('div')
+  if (!mounted) {
+    probe.style.cssText = PROBE_CSS
+    document.body.append(probe)
+  }
   const style = getComputedStyle(probe)
-  const px = (v: string) => Math.round((parseFloat(v) || 0) * 10) / 10
-  const insets = { top: px(style.paddingTop), right: px(style.paddingRight), bottom: px(style.paddingBottom), left: px(style.paddingLeft) }
-  probe.remove()
+  const insets = { top: roundPx(style.paddingTop), right: roundPx(style.paddingRight), bottom: roundPx(style.paddingBottom), left: roundPx(style.paddingLeft) }
+  if (!mounted) probe.remove()
   return insets
 }
 
@@ -56,8 +63,10 @@ export function watchScreenEdges(root: HTMLElement = document.documentElement): 
   // One invisible probe reads the reported insets as lengths.
   const probe = document.createElement('div')
   probe.setAttribute('aria-hidden', 'true')
-  probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)'
+  probe.style.cssText = PROBE_CSS
   document.body.append(probe)
+  activeProbe = probe
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
   const apply = () => {
     const style = getComputedStyle(probe)
     const side = cutoutSide(parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0, innerWidth > innerHeight, screenAngle())
@@ -71,6 +80,16 @@ export function watchScreenEdges(root: HTMLElement = document.documentElement): 
   addEventListener('orientationchange', apply, options)
   screen.orientation?.addEventListener?.('change', apply, options)
   // Insets can settle a frame after a rotation.
-  addEventListener('orientationchange', () => setTimeout(apply, 250), options)
-  return () => { abort.abort(); probe.remove(); delete root.dataset.cutoutSide }
+  addEventListener('orientationchange', () => {
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => { retryTimer = undefined; apply() }, 250)
+  }, options)
+  return () => {
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+    abort.abort()
+    if (activeProbe === probe) activeProbe = null
+    probe.remove()
+    delete root.dataset.cutoutSide
+  }
 }
