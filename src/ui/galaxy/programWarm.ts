@@ -15,26 +15,44 @@
  * loading veil.
  */
 type Sources = readonly [vertex: string, fragment: string]
+type ParallelCompileExt = { COMPLETION_STATUS_KHR: number }
 const seen = new Map<string, Map<string, Sources>>()
 const ahead = new WeakMap<WebGL2RenderingContext, Map<string, WebGLProgram>>()
+const parallelExtCache = new WeakMap<WebGL2RenderingContext, ParallelCompileExt | null>()
+const completedPrograms = new WeakSet<WebGLProgram>()
 let parallelCompileSupport: boolean | null = null
 
 const roleOf = (gl: WebGL2RenderingContext) => (gl.canvas as HTMLCanvasElement | undefined)?.className ?? ''
 const keyOf = (vertex: string, fragment: string) => `${vertex}\u0000${fragment}`
+
+function getParallelExt(gl: WebGL2RenderingContext): ParallelCompileExt | null {
+  let ext = parallelExtCache.get(gl)
+  if (ext === undefined) {
+    ext = (gl.getExtension('KHR_parallel_shader_compile') as ParallelCompileExt | null) ?? null
+    parallelExtCache.set(gl, ext)
+  }
+  return ext
+}
 
 /** Cached KHR_parallel_shader_compile capability once probed on any lobby WebGL2 context. */
 export function hasParallelCompile(): boolean | null {
   return parallelCompileSupport
 }
 
+function attachShader(gl: WebGL2RenderingContext, program: WebGLProgram, type: number, source: string): boolean {
+  const shader = gl.createShader(type)
+  if (!shader) return false
+  gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); gl.deleteShader(shader)
+  return true
+}
+
 /** Compiles and links without asking for the result. */
 function build(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram | null {
   const program = gl.createProgram()
   if (!program) return null
-  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
-    const shader = gl.createShader(type)
-    if (!shader) { gl.deleteProgram(program); return null }
-    gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); gl.deleteShader(shader)
+  if (!attachShader(gl, program, gl.VERTEX_SHADER, vertex) || !attachShader(gl, program, gl.FRAGMENT_SHADER, fragment)) {
+    gl.deleteProgram(program)
+    return null
   }
   gl.linkProgram(program)
   return program
@@ -56,7 +74,7 @@ export function linkProgram(gl: WebGL2RenderingContext, vertex: string, fragment
 
 /** True when there is something to warm for this context and the browser can report progress. */
 export function canWarm(gl: WebGL2RenderingContext): boolean {
-  const supported = !!gl.getExtension('KHR_parallel_shader_compile')
+  const supported = !!getParallelExt(gl)
   parallelCompileSupport = supported
   return (seen.get(roleOf(gl))?.size ?? 0) > 0 && supported
 }
@@ -64,7 +82,7 @@ export function canWarm(gl: WebGL2RenderingContext): boolean {
 /** Starts every program this context's role has used, without waiting for any. */
 export function warmPrograms(gl: WebGL2RenderingContext): void {
   const sources = seen.get(roleOf(gl))
-  const supported = !!gl.getExtension('KHR_parallel_shader_compile')
+  const supported = !!getParallelExt(gl)
   parallelCompileSupport = supported
   if (!sources || !supported) return
   const waiting = ahead.get(gl) ?? new Map<string, WebGLProgram>()
@@ -83,9 +101,13 @@ export function flushWarmed(gl: WebGL2RenderingContext): void {
 
 /** True once every warmed program has finished compiling and linking (a non-blocking query). */
 export function programsReady(gl: WebGL2RenderingContext): boolean {
-  const ext = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null
+  const ext = getParallelExt(gl)
   const waiting = ahead.get(gl)
   if (!ext || !waiting || gl.isContextLost()) return true
-  for (const program of waiting.values()) if (!gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) return false
+  for (const program of waiting.values()) {
+    if (completedPrograms.has(program)) continue
+    if (!gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) return false
+    completedPrograms.add(program)
+  }
   return true
 }
