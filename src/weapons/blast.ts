@@ -32,17 +32,20 @@ export function blastFalloff(distance: number, radius: number): number {
  * the blast goes straight up.
  */
 export function blastPush(offset: Readonly<V3>, spec: BlastSpec): V3 | null {
-  if (!(spec.radius > 0)) return null
-  const dSq = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
-  if (!Number.isFinite(dSq) || dSq >= spec.radius * spec.radius) return null
-  const d = Math.sqrt(dSq)
-  const k = blastFalloff(d, spec.radius)
-  const speed = Math.min(BLAST_MAX, spec.push * k)
+  const radius = spec.radius
+  if (!(radius > 0)) return null
+  const ox = offset[0], oy = offset[1], oz = offset[2]
+  if (ox >= radius || ox <= -radius || oy >= radius || oy <= -radius || oz >= radius || oz <= -radius) return null
+  const dSq = ox * ox + oy * oy + oz * oz
+  const radiusSq = radius * radius
+  if (!Number.isFinite(dSq) || dSq >= radiusSq) return null
+  const k1 = 1 - dSq / radiusSq
+  const speed = Math.min(BLAST_MAX, spec.push * k1 * k1)
   if (!(speed > 0)) return null
   let x = 0, y = 1, z = 0
-  if (d > 1e-3) {
-    const invD = 1 / d
-    x = offset[0] * invD; y = offset[1] * invD + spec.lift; z = offset[2] * invD
+  if (dSq > 1e-6) {
+    const invD = 1 / Math.sqrt(dSq)
+    x = ox * invD; y = oy * invD + spec.lift; z = oz * invD
     const nSq = x * x + y * y + z * z
     if (nSq > 1e-12) { const invN = 1 / Math.sqrt(nSq); x *= invN; y *= invN; z *= invN } else { x = 0; y = 1; z = 0 }
   }
@@ -86,43 +89,55 @@ export class Blast {
     const lift = full.lift
     if (!(radius > 0) || !(pushMax > 0)) return
     const radiusSq = radius * radius
-    const invRadius = 1 / radius
+    const invRadiusSq = 1 / radiusSq
     this.stats.blasts++
     const size = this.hooks.wrapSize()
-    for (const id of this.hooks.vehicleIds()) {
+    const half = size * 0.5
+    const ids = this.hooks.vehicleIds()
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
       if (!this.hooks.owns(id)) continue
       const body = this.hooks.bodyOf(id)
       if (!body) continue
       const p = body.translation()
-      const ox = size > 0 ? wrapDelta(at.x, p.x, size) : p.x - at.x
       const oy = p.y - at.y
-      const oz = size > 0 ? wrapDelta(at.z, p.z, size) : p.z - at.z
+      if (oy >= radius || oy <= -radius) continue
+      let ox = p.x - at.x
+      if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(at.x, p.x, size)
+      if (ox >= radius || ox <= -radius) continue
+      let oz = p.z - at.z
+      if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(at.z, p.z, size)
+      if (oz >= radius || oz <= -radius) continue
       const dSq = ox * ox + oy * oy + oz * oz
       if (!Number.isFinite(dSq) || dSq >= radiusSq) continue
-      const d = Math.sqrt(dSq)
-      const u = d * invRadius
-      const f = 1 - u * u
+      const f = 1 - dSq * invRadiusSq
       const pushMag = Math.min(BLAST_MAX, pushMax * f * f)
       if (!(pushMag > 0)) continue
       const k = this.allow(id, pushMag)
       if (!(k > 0)) continue
       let nx = 0, ny = 1, nz = 0
-      if (d > 1e-3) {
+      let arm = 0
+      if (dSq > 1e-6) {
+        const d = Math.sqrt(dSq)
         const invD = 1 / d
         nx = ox * invD; ny = oy * invD + lift; nz = oz * invD
         const nSq = nx * nx + ny * ny + nz * nz
         if (nSq > 1e-12) { const invN = 1 / Math.sqrt(nSq); nx *= invN; ny *= invN; nz *= invN } else { nx = 0; ny = 1; nz = 0 }
+        arm = d > ARM ? ARM * invD : 1
       }
       const m = body.mass() * k * pushMag
       // Applied a little toward the blast from the centre of mass, so the lift turns the body.
-      const arm = d > 1e-3 ? Math.min(ARM, d) / d : 0
       _impulse.x = nx * m; _impulse.y = ny * m; _impulse.z = nz * m
       _point.x = p.x - ox * arm; _point.y = p.y - oy * arm; _point.z = p.z - oz * arm
       body.applyImpulseAtPoint(_impulse, _point, true)
       // And a turn of its own, top away from the blast, so even a vehicle that holds itself
       // level (the hovercraft) tumbles, whatever the lift is set to.
-      const flat = Math.sqrt(ox * ox + oz * oz)
-      const ax = flat > 1e-3 ? oz / flat : 1, az = flat > 1e-3 ? -ox / flat : 0
+      const flatSq = ox * ox + oz * oz
+      let ax = 1, az = 0
+      if (flatSq > 1e-6) {
+        const invFlat = 1 / Math.sqrt(flatSq)
+        ax = oz * invFlat; az = -ox * invFlat
+      }
       const turn = pushMag * k * SPIN
       const w = body.angvel()
       _angvel.x = w.x + ax * turn; _angvel.y = w.y; _angvel.z = w.z + az * turn
@@ -140,7 +155,13 @@ export class Blast {
   private allow(id: number, speed: number): number {
     const now = this.game.time
     let s = this.spent.get(id)
-    if (!s || now - s.since > BLAST_WINDOW || now < s.since) this.spent.set(id, s = { since: now, sum: 0 })
+    if (!s) {
+      s = { since: now, sum: 0 }
+      this.spent.set(id, s)
+    } else if (now - s.since > BLAST_WINDOW || now < s.since) {
+      s.since = now
+      s.sum = 0
+    }
     const room = Math.max(0, BLAST_BUDGET - s.sum)
     const take = Math.min(speed, room)
     s.sum += take
