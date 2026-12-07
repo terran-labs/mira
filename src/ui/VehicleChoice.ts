@@ -38,12 +38,19 @@ export function vehicleOption(option: { id: string; label: string; glyph?: strin
 }
 
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
+const PLAY_VEHICLE_IDS = new Set<string>(PLAY_VEHICLES.map(v => v.id))
+
+function validColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback
+}
+
 export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): VehicleChoice {
-  const color = (value: unknown, fallback: string) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback
   // One design each. Older saved values for the retired buggies, and a saved choice of a
   // vehicle now hidden (the tank), land in the Buggy.
-  const kind = PLAY_VEHICLES.some(vehicle => vehicle.id === value?.vehicleKind) ? value!.vehicleKind! : 'buggy-syn3h'
-  return { vehicleKind: kind, bodyColor: color(value?.bodyColor, defaults.bodyColor), accentColor: color(value?.accentColor, defaults.accentColor) }
+  const requested = value?.vehicleKind
+  const kind = requested !== undefined && PLAY_VEHICLE_IDS.has(requested) ? requested : 'buggy-syn3h'
+  return { vehicleKind: kind, bodyColor: validColor(value?.bodyColor, defaults.bodyColor), accentColor: validColor(value?.accentColor, defaults.accentColor) }
 }
 export function readVehicleChoice(): VehicleChoice {
   try { return sanitizeVehicleChoice(JSON.parse(localStorage.getItem('mira.vehicle') || 'null')) } catch { return { ...defaults } }
