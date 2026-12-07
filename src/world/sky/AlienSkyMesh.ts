@@ -184,8 +184,12 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true, p
     const ratio = add(betaRTheta, vBetaM.mul(mPhase)).mul(invBeta) as N
     const sr = vSunE.mul(ratio).toVar()
     const term1 = max(sr.mul(sub(1.0, Fex)), vec3(0.0)).toVar()
-    const term2 = max(sr.mul(Fex), vec3(0.0))
-    const Lin = term1.mul(sqrt(term1)).mul(mix(vec3(1.0), sqrt(term2), horizon))
+    const Lin = term1.mul(sqrt(term1)).toVar()
+    // When the sun is high (horizon <= 0.001, sunDir.y >= 0.75), mix(1, sqrt(term2), horizon) is 1; skip 3 sqrts/pixel.
+    If(horizon.greaterThan(0.001), () => {
+      const term2 = max(sr.mul(Fex), vec3(0.0))
+      Lin.mulAssign(mix(vec3(1.0), sqrt(term2), horizon))
+    })
     return lowSunGraded(add(Lin, L0).mul(SKY_SCALE).add(vec3(...SKY_FLOOR)) as N, grade, s.glowTint as N)
   }
   const graded = sky(mie(cosTheta)).toVar() as N
