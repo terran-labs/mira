@@ -24,8 +24,8 @@
  * noise. `weather.cloudShadows` is the setting; the quality table gives it to the levels that
  * draw the volumetric clouds.
  */
-import { Vector2 } from 'three/webgpu'
-import { Fn, If, clamp, float, min, mix, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec2, vec3 } from 'three/tsl'
+import { Vector2, Vector3 } from 'three/webgpu'
+import { Fn, If, clamp, float, positionWorld, renderGroup, texture, texture3D, time, uniform, vec3 } from 'three/tsl'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
@@ -132,6 +132,9 @@ const u = {
   planetCover: uniform(0).setGroup(renderGroup) as N,
   weather: uniform(1).setGroup(renderGroup) as N,
 }
+const INV_SHADOW_SPAN = 1 / (2 * SHADOW_SOFT)
+const INV_SHADOW_NEAR_DECK = 1 / SHADOW_NEAR_DECK
+const uShade = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup) as N
 let weatherNode: N = null, shapeNode: N = null
 let shadeFn: N = null
 
@@ -158,18 +161,21 @@ export function cloudShade(): N {
         const place: N = world.xz.add(u.reach.mul(rise)).toVar()
         const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
         // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
-        const shaped: N = u.cover.mul(mix(float(1), weather.r.mul(1.8).add(0.1), u.weather))
-          .add(weather.a.mul(u.weather).mul(LIFT_COVER).mul(min(u.planetCover, float(1))))
+        const shaped: N = uShade.x.add(weather.r.mul(uShade.y)).add(weather.a.mul(uShade.z))
         const local: N = clamp(shaped, float(0), float(COVER_MOST))
-        const need = float(1).sub(local.mul(COVER_FILL)).toVar()
+        const need = float(1).sub(local.mul(COVER_FILL))
+        const uvNoise = place.mul(u.tileScale).add(u.drift)
         const noise = shapeNode.sample(vec3(
-          place.x.mul(u.tileScale).add(u.drift.x),
+          uvNoise.x,
           u.slice.add((time as N).mul(u.speed).mul(300 * 0.004)),
-          place.y.mul(u.tileScale).add(u.drift.y),
+          uvNoise.y,
         )).level(float(0)).r
-        const cloud = smoothstep(need.sub(SHADOW_SOFT), need.add(SHADOW_SOFT), noise)
+        const tCloud = clamp(noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5), 0, 1).toVar()
+        const cloud = tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2)))
         // Climbing into the deck, its shade gives way to the cloud itself.
-        light.assign(float(1).sub(cloud.mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+        const tRise = clamp(rise.mul(INV_SHADOW_NEAR_DECK), 0, 1).toVar()
+        const riseFade = tRise.mul(tRise).mul(float(3).sub(tRise.mul(2)))
+        light.assign(float(1).sub(cloud.mul(u.strength).mul(riseFade)))
       })
     })
     return light
@@ -213,9 +219,15 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   ;(u.drift.value as Vector2).set(f.driftX * perCell, f.driftZ * perCell)
   u.slice.value = f.thickness * SHADOW_DECK_SHARE * tileScale
   u.speed.value = f.speed
+  const weatherAmount = Math.max(0, Math.min(1, f.weatherAmount))
   u.cover.value = f.cover
   u.planetCover.value = f.planetCover
-  u.weather.value = Math.max(0, Math.min(1, f.weatherAmount))
+  u.weather.value = weatherAmount
+  ;(uShade.value as Vector3).set(
+    f.cover * (1 - 0.9 * weatherAmount),
+    f.cover * 1.8 * weatherAmount,
+    weatherAmount * LIFT_COVER * Math.min(f.planetCover, 1),
+  )
   if (weatherNode) weatherNode.value = f.weatherTexture ?? neutralWeatherTexture()
   const atlas = bakedCloudAtlas()
   if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
