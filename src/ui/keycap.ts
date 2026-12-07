@@ -28,43 +28,66 @@ export function keycapHtml(key: string): string {
   return `<kbd class="keycap">${escape(key)}</kbd>`
 }
 
+const LOWER_OR_SPACE_RE = /[a-z\s]/
+const ESCAPE_RE = /[&<>"]/g
+const ESCAPE_MAP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+const WASD_KEYS = ['W', 'A', 'S', 'D'] as const
+
 /**
  * True when a word of a shortcut is a key (a cap): a named key, or one character that is not a
  * join ("/") or a lower-case letter. Joins ("or", "to"), mouse words ("click", "wheel") and
  * gamepad buttons stay text.
  */
 export function isKey(word: string): boolean {
-  return NAMED.has(word) || (word.length === 1 && word !== '/' && !/[a-z\s]/.test(word))
+  return NAMED.has(word) || (word.length === 1 && word !== '/' && !LOWER_OR_SPACE_RE.test(word))
 }
 
 /** The parts of a shortcut: keys to draw as caps, and plain words between them. */
 export function shortcutParts(text: string): Array<{ key?: string; text?: string }> {
-  const parts: Array<{ key?: string; text?: string }> = []
-  text.split(' ').forEach((word, i) => {
-    if (i) parts.push({ text: ' ' })
-    // WASD is four keys, drawn as four caps side by side.
-    if (word === 'WASD') { for (const letter of word) parts.push({ key: letter }); return }
-    parts.push(isKey(word) ? { key: word } : { text: word })
-  })
-  // Neighbouring plain text joined: one text node per run.
-  return parts.reduce<typeof parts>((out, part) => {
+  const out: Array<{ key?: string; text?: string }> = []
+  const words = text.split(' ')
+  const pushText = (s: string) => {
     const last = out[out.length - 1]
-    if (part.text !== undefined && last?.text !== undefined) last.text += part.text
-    else out.push({ ...part })
-    return out
-  }, [])
+    if (last && last.text !== undefined) last.text += s
+    else out.push({ text: s })
+  }
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0) pushText(' ')
+    const word = words[i]
+    // WASD is four keys, drawn as four caps side by side.
+    if (word === 'WASD') {
+      for (let j = 0; j < WASD_KEYS.length; j++) out.push({ key: WASD_KEYS[j] })
+    } else if (isKey(word)) {
+      out.push({ key: word })
+    } else {
+      pushText(word)
+    }
+  }
+  return out
 }
 
 /** A shortcut as nodes: caps for its keys, plain text for the rest. */
 export function shortcut(text: string): Node[] {
-  return shortcutParts(text).map((part) => part.key !== undefined ? keycap(part.key) : document.createTextNode(part.text!))
+  const parts = shortcutParts(text)
+  const nodes: Node[] = new Array(parts.length)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    nodes[i] = part.key !== undefined ? keycap(part.key) : document.createTextNode(part.text!)
+  }
+  return nodes
 }
 
 /** The same as markup. */
 export function shortcutHtml(text: string): string {
-  return shortcutParts(text).map((part) => part.key !== undefined ? keycapHtml(part.key) : escape(part.text!)).join('')
+  const parts = shortcutParts(text)
+  let html = ''
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    html += part.key !== undefined ? keycapHtml(part.key) : escape(part.text!)
+  }
+  return html
 }
 
 function escape(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+  return s.replace(ESCAPE_RE, (c) => ESCAPE_MAP[c]!)
 }
