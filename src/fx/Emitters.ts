@@ -47,25 +47,36 @@ export class Emitters implements System {
     // Equal allocation avoids starving late vents when the budget is reduced on phones.
     const perVent = Math.min(48, Math.floor(this.budget / Math.max(1, this.vents.length)))
     for (const kind of ['flame', 'embers', 'smoke'] as const) {
-      const origins: number[] = [], settings: number[] = [], seeds: number[] = []
-      this.vents.forEach((vent, index) => {
-        if (vent.kind !== kind || vent.intensity === 0) return
-        for (let i = 0; i < perVent; i++) {
-          origins.push(vent.x, vent.y, vent.z)
-          settings.push(vent.radius, vent.height, Math.min(vent.intensity, 4), vent.birth)
-          seeds.push(seed(index * 48 + i), seed(index * 48 + i + 10007))
-        }
-      })
-      const count = seeds.length / 2
+      let activeVents = 0
+      for (let vi = 0; vi < this.vents.length; vi++) {
+        const vent = this.vents[vi]
+        if (vent.kind === kind && vent.intensity !== 0) activeVents++
+      }
+      const count = activeVents * perVent
       if (!count) continue
+      const origins = new Float32Array(count * 3)
+      const settings = new Float32Array(count * 4)
+      const seeds = new Float32Array(count * 2)
+      let o3 = 0, o4 = 0, o2 = 0
+      for (let index = 0; index < this.vents.length; index++) {
+        const vent = this.vents[index]
+        if (vent.kind !== kind || vent.intensity === 0) continue
+        const intensity = Math.min(vent.intensity, 4)
+        const baseSeed = index * 48
+        for (let i = 0; i < perVent; i++) {
+          origins[o3++] = vent.x; origins[o3++] = vent.y; origins[o3++] = vent.z
+          settings[o4++] = vent.radius; settings[o4++] = vent.height; settings[o4++] = intensity; settings[o4++] = vent.birth
+          seeds[o2++] = seed(baseSeed + i); seeds[o2++] = seed(baseSeed + i + 10007)
+        }
+      }
       const plane = new PlaneGeometry(1, 1)
       // Flames stand on their lower edge (sprites.ts uprightQuad); embers and smoke are centred sprites.
       if (kind === 'flame') plane.translate(0, 0.5, 0)
       const geometry = new InstancedBufferGeometry().copy(plane as unknown as InstancedBufferGeometry)
       plane.dispose(); geometry.instanceCount = count
-      geometry.setAttribute('ventOrigin', new InstancedBufferAttribute(new Float32Array(origins), 3))
-      geometry.setAttribute('ventSettings', new InstancedBufferAttribute(new Float32Array(settings), 4))
-      geometry.setAttribute('particleSeed', new InstancedBufferAttribute(new Float32Array(seeds), 2))
+      geometry.setAttribute('ventOrigin', new InstancedBufferAttribute(origins, 3))
+      geometry.setAttribute('ventSettings', new InstancedBufferAttribute(settings, 4))
+      geometry.setAttribute('particleSeed', new InstancedBufferAttribute(seeds, 2))
       const material = this.material(kind)
       const mesh = new Mesh(geometry, material)
       // The vertex shader moves particles outside the base quad's CPU bounds.
@@ -186,18 +197,18 @@ export class Emitters implements System {
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending })
       sprite.fog = false
       sprite.positionNode = emberPos
-      const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize).toVar()
-      sprite.scaleNode = vec2(size, size)
       // Hoist per-ember lifetime/age/flicker sin(), opacity, and 5-stop fireRamp() into one vec4 varying.
+      const emberOp = smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5)).toVar()
+      const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize).mul(emberOp.greaterThan(0.001).select(1, 0)).toVar()
+      sprite.scaleNode = vec2(size, size)
       const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
       const emberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5)
-      const emberOp = smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5))
       const vEmber = vec4(emberCol, emberOp).toVarying('vVentEmber')
       const ep = uv().mul(2).sub(1).toVar()
       const emberShape = Fn(() => {
         const out = float(0).toVar()
         const r2 = ep.dot(ep).toVar()
-        If(r2.lessThan(1.0), () => {
+        If(vEmber.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
           const core = float(1).sub(smoothstep(0.08, 0.5, ep.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, ep.y.abs())))
           const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
@@ -215,12 +226,13 @@ export class Emitters implements System {
       const drift = this.wind.mul(age).mul(lifetime).toVar()
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: NormalBlending })
       sprite.positionNode = origin.add(vec3(angle.cos().mul(radius).add(drift.x), age.mul(config.y), angle.sin().mul(radius).add(drift.y)))
-      const size = config.x.mul(2.2).mul(age.add(0.5)).toVar()
+      const smokeOp = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34).mul(L.smoke).toVar()
+      const size = config.x.mul(2.2).mul(age.add(0.5)).mul(smokeOp.greaterThan(0.001).select(1, 0)).toVar()
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1).toVar()
       // Pack per-puff fade*smoke and young into one vec2 varying, and hoist per-puff noise offsets + warm colour to vertex stage.
       const vSmokeMeta = vec2(
-        smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34).mul(L.smoke),
+        smokeOp,
         float(1).sub(smoothstep(0, 0.4, age)),
       ).toVarying('vVentSmokeMeta')
       const vSmokeOff = vec4(
