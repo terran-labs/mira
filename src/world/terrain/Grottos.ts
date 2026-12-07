@@ -1,7 +1,9 @@
 import { SpringFlora, mushroomShapes } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
-import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
+import { sampleMushroomBend } from './mushroomBend'
+import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -57,7 +59,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, grottoNeckHeight } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -264,6 +266,7 @@ interface Stand {
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
+  necks: number[]
   meshes: THREE.InstancedMesh[][]
   allMeshes: THREE.InstancedMesh[]
   level: Int8Array
@@ -290,6 +293,7 @@ export class Grottos implements System {
   private readonly lean = new Map<GrottoPlant, Lean>()
   private readonly slots = new Map<GrottoPlant, { mesh: THREE.InstancedMesh; slot: number; stand: Stand }>()
   private readonly tilt = new THREE.Quaternion()
+  private readonly stemSample = { offset: 0, height: 0, angle: 0 }
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
   footprints?: SceneryOccupancy
@@ -334,7 +338,11 @@ export class Grottos implements System {
       })
     const stemC = of(new THREE.Color(1, 1, 1), l => l.stem), capC = of(new THREE.Color(1, 1, 1), l => l.cap), rimC = of(new THREE.Color(1, 1, 1), l => l.rim)
     const gillC = of(new THREE.Color(1, 1, 1), l => l.gill), glowC = of(new THREE.Color(1, 1, 1), l => l.glow), markC = of(new THREE.Color(1, 1, 1), l => l.mark)
-    const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
+    const marking = of(new THREE.Vector4(), l => l.marking)
+    const pattern = of(new THREE.Vector4(0, 7, 24, 0), l => {
+      l.pattern.w = mushroomSpringUpgrade.value
+      return l.pattern
+    })
     // The paint by zone: the stalk warming toward the gills as it climbs; the underside from
     // the gills out to the rim; the rim; the dome, a little of the rim again at its crown.
     // The marking of the species on its dome, each of the four as strong as the species says
@@ -445,6 +453,8 @@ export class Grottos implements System {
       return res
     })()
 
+    this.material.positionNode = mushroomBendNode(bio, pattern.w)
+    Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
     this.rebuild()
@@ -520,6 +530,7 @@ export class Grottos implements System {
         // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
         pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
       }
+      const necks = Array.from({ length: GROTTO_VARIANTS }, (_, variant) => grottoNeckHeight(style, variant, data.seed) * kind.tall)
       for (const plant of site.plants) {
         const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
         this.footprints!.register(footprint)
@@ -527,7 +538,9 @@ export class Grottos implements System {
           const height = GROTTO_HEIGHT * plant.scale * kind.tall
           const cap = GROTTO_BUILD[style].cap * plant.scale * kind.girth
           const stem = GROTTO_BUILD[style].stem * plant.scale * kind.girth
-          this.springs.register({ ...plant, radius: height + cap, visible: () => this.slots.has(plant),
+          const neckHeight = necks[plant.variant] * plant.scale
+          const mushroom = { height, stem, cap, scale: plant.scale, neckHeight }
+          this.springs.register({ ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
             shapes: () => mushroomShapes(height, stem, cap),
             draw: tilt => {
               const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
@@ -575,7 +588,7 @@ export class Grottos implements System {
       let youngTotal = 0
       for (const pl of site.plants) if (pl.scale < SOLID_SCALE) youngTotal++
       this.stands.push({
-        site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
+        site, girth: kind.girth, tall: kind.tall, necks, meshes, allMeshes,
         level: new Int8Array(site.plants.length).fill(-1),
         x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
         shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
@@ -635,8 +648,24 @@ export class Grottos implements System {
         const stand = this.slots.get(pl)?.stand
         if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
         const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
-        const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
-        const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
+        let dx = p.x - nearestImage(pl.x, p.x, size), dz = p.z - nearestImage(pl.z, p.z, size)
+        if (prior) {
+          if (mushroomSpringUpgrade.value > 0) {
+            const angle = Math.hypot(prior.x, prior.z)
+            if (angle > 0) {
+              const neck = stand.necks[pl.variant] * pl.scale, dy = Math.cos(angle) - 1
+              const y = Math.min(h / neck, 1 + dy * .5)
+              // Solve the quadratic's vertical component for the height of this contact.
+              const t = 2 * y / (1 + Math.sqrt(1 + 2 * dy * y))
+              sampleMushroomBend(neck, angle, t, this.stemSample)
+              dx -= prior.x / angle * this.stemSample.offset
+              dz -= prior.z / angle * this.stemSample.offset
+            }
+          } else {
+            dx -= prior.x * h
+            dz -= prior.z * h
+          }
+        }
         const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
         if (!force) continue
         applyContact(body, force)
@@ -663,7 +692,12 @@ export class Grottos implements System {
     this.q.setFromAxisAngle(this.up, pl.yaw)
     const spring = this.springTilt.get(pl)
     if (spring) this.q.premultiply(spring)
-    if (lean) this.q.premultiply(this.tilt.setFromEuler(this.angle.set(lean.z, 0, -lean.x)))
+    if (lean) {
+      if (mushroomSpringUpgrade.value > 0) {
+        const angle = Math.hypot(lean.x, lean.z)
+        if (angle > 0) this.q.premultiply(this.tilt.setFromAxisAngle(this.p.set(lean.z / angle, 0, -lean.x / angle), angle))
+      } else this.q.premultiply(this.tilt.setFromEuler(this.angle.set(lean.z, 0, -lean.x)))
+    }
     this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.set(pl.scale * s.girth, pl.scale * s.tall, pl.scale * s.girth))
   }
 

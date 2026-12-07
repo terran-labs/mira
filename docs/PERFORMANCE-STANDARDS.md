@@ -248,6 +248,12 @@ with 45,056 at the shipped radius and spacing. At 4,096 m the same two configura
 submit 286,728 and 51,200. The measurements count the clipmap draw ranges, including the
 clamped cells at the wrap boundary.
 
+Grotto mushrooms bend in the existing instanced material at every level of detail. The
+instance matrix supplies the tip direction and the existing vertex buffer carries the neck
+height. A hit adds no vertex buffers, draw calls or material variants. Within the existing
+65 m contact radius, a flexing mushroom uses two stem capsules and a rounded cap. A small
+mushroom also has a solid foot. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+
 ## 5. Transparency
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
