@@ -52,19 +52,24 @@ function mix32(n: number): number {
   return (h ^ (h >>> 16)) >>> 0
 }
 
+const DUP_VOWEL = /([aeiouy])\1/g
+const TRIPLE_CONS = /([^aeiouy])\1\1/g
+const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
+
 /**
  * A generated planet name for a name seed. Deterministic, pronounceable, from about
  * 48 x 20 x 40 x 24 combinations. Never empty, never a blocked word on its own.
  */
 export function generatedWorldName(nameSeed: number): string {
+  const base = nameSeed | 0
   for (let attempt = 0; ; attempt++) {
-    const a = mix32((nameSeed | 0) + attempt * 0x51ed27), b = mix32(a ^ 0x2545f491), c = mix32(b), d = mix32(c)
+    const a = mix32(base + attempt * 0x51ed27), b = mix32(a ^ 0x2545f491), c = mix32(b), d = mix32(c)
     let core = OPEN[a % OPEN.length] + MIDDLE[b % MIDDLE.length] + CLOSE[c % CLOSE.length]
     // Two of the same vowel or the same consonant across a join read as a typo: fold them.
-    core = core.replace(/([aeiouy])\1/g, '$1').replace(/([^aeiouy])\1\1/g, '$1$1')
-    const name = core[0].toUpperCase() + core.slice(1).toLowerCase()
-    if (BLOCKED.has(name.toLowerCase()) && attempt < 8) continue
-    return name + AFTER[d % AFTER.length]
+    core = core.replace(DUP_VOWEL, '$1').replace(TRIPLE_CONS, '$1$1')
+    const lower = core.toLowerCase()
+    if (attempt < 8 && BLOCKED.has(lower)) continue
+    return lower[0].toUpperCase() + lower.slice(1) + AFTER[d % AFTER.length]
   }
 }
 
@@ -79,10 +84,9 @@ export function seedName(seed: number): string {
   const a = mix32(seed | 0)
   const b = mix32(a)
   const c = mix32(b)
-  let name = STARTS[a % STARTS.length] + MIDDLES[b % MIDDLES.length] + ENDS[c % ENDS.length]
-  name = name[0].toUpperCase() + name.slice(1).toLowerCase()
-  const numeral = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'][(c >>> 8) % 9]
-  return name + numeral
+  const raw = STARTS[a % STARTS.length] + MIDDLES[b % MIDDLES.length] + ENDS[c % ENDS.length]
+  const name = raw[0].toUpperCase() + raw.slice(1).toLowerCase()
+  return name + SEED_NUMERALS[(c >>> 8) % 9]
 }
 
 /** A world's name from its two settings: see `world.nameSeed`. */
