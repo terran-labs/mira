@@ -112,8 +112,9 @@ export class SkyEnvironmentMap {
     if (this.ready && dt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
       const dot = this.capturedSun.dot(this.sky.sunDirection.value)
-      const minInterval = dot < COS_BIG_JUMP ? 2 / Math.max(1, quality) : 4
-      if (this.elapsed < minInterval || dot > COS_STEP) return
+      if (dot > COS_STEP) return
+      const minInterval = dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4
+      if (this.elapsed < minInterval) return
     }
 
     const renderer = this.renderer
