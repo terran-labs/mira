@@ -26,13 +26,13 @@ import {
 } from 'three/webgpu'
 import {
   Fn,
+  clamp,
   context,
   float,
   luminance,
   max,
   nodeObject,
   passTexture,
-  smoothstep,
   texture,
   uniform,
   uv,
@@ -79,10 +79,9 @@ export class FastBloomNode extends Node {
   private readonly _upInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upWeights = uniform(new Vector2(0.325, 0.675 * 0.25))
   private readonly _finalWeights = uniform(new Vector2(0.325 * 0.25, 0.675 * 0.25))
-  private readonly _threshHi = uniform(0.81)
+  private readonly _invSmooth = uniform(100)
   private _lastRad = Number.NaN
   private _lastStr = Number.NaN
-  private _lastThresh = Number.NaN
   private _lastSmooth = Number.NaN
   private readonly _textureOutput: N
 
@@ -181,12 +180,10 @@ export class FastBloomNode extends Node {
       this._upWeights.value.set(1 - w, w * 0.25)
       this._finalWeights.value.set((1 - w) * str * 0.25, w * str * 0.25)
     }
-    const thresh = Number(this.threshold?.value ?? 0.8)
     const smooth = Number(this.smoothWidth.value ?? 0.01)
-    if (thresh !== this._lastThresh || smooth !== this._lastSmooth) {
-      this._lastThresh = thresh
+    if (smooth !== this._lastSmooth) {
       this._lastSmooth = smooth
-      this._threshHi.value = thresh + smooth
+      this._invSmooth.value = 1 / Math.max(1e-5, smooth)
     }
 
     // 1. Bright-pass extraction at base bloom resolution.
@@ -224,7 +221,8 @@ export class FastBloomNode extends Node {
     const brightFn = Fn(() => {
       const c = max(this.inputNode.rgb, vec3(0)).toVar()
       const v = luminance(c)
-      const alpha = smoothstep(this.threshold, this._threshHi, v)
+      const t = clamp(v.sub(this.threshold).mul(this._invSmooth), 0, 1).toVar()
+      const alpha = t.mul(t).mul(float(3).sub(t.mul(2)))
       return vec4(c.mul(alpha), 1)
     })
     const brightMat = new NodeMaterial()
