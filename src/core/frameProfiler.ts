@@ -30,6 +30,7 @@ export class FrameProfiler {
   private readonly groups = new WeakMap<System, Phase>()
   readonly history = phases.map(() => new Float32Array(profileLength).fill(NaN))
   sequence = 0
+  private slot = profileLength - 1
   readonly gpuPasses = new Float32Array(1024)
   passCount = 0
   gpuAvailable = false
@@ -44,22 +45,25 @@ export class FrameProfiler {
   }
 
   begin(): void {
-    const slot = this.sequence++ % profileLength
+    this.sequence++
+    let slot = this.slot + 1
+    if (slot === profileLength) slot = 0
+    this.slot = slot
     const history = this.history
     for (let i = 0; i < history.length; i++) history[i][slot] = 0
     history[Phase.GPU][slot] = this.latestGpu
   }
 
   latest(index: number): number {
-    return this.history[index][(this.sequence + profileLength - 1) % profileLength]
+    return this.history[index][this.slot]
   }
 
   add(phase: Phase, ms: number): void {
-    this.history[phase][(this.sequence - 1) % profileLength] += ms
+    this.history[phase][this.slot] += ms
   }
 
   run(systems: readonly System[], hook: Hook, dt: number, alpha = 0): void {
-    const slot = (this.sequence - 1) % profileLength
+    const slot = this.slot
     const history = this.history
     const groupsMap = this.groups
     for (let i = 0; i < systems.length; i++) {
