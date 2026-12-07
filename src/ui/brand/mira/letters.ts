@@ -27,9 +27,9 @@ export function mPointed({ s, k }: CapStyle, W = 250, vy = 128, d = s * 1.05): G
   const yi = meet(l1, l2, [s, 0], [s, CAP])[1]
   const bottom = meet(l1, l2, [W / 2, 0], [W / 2, CAP])[1]
   const flat = 10
-  const mid = (x: number): P => meet(L1, C, [x, 0], [x, CAP])
+  const midY = meet(L1, C, [W / 2 - flat, 0], [W / 2 - flat, CAP])[1]
   return { width: W, contours: [shape([
-    [0, CAP], [0, 0, k], [L1[0], 0], [W / 2 - flat, mid(W / 2 - flat)[1]], [W / 2 + flat, mid(W / 2 - flat)[1]], [W - L1[0], 0], [W, 0, k], [W, CAP],
+    [0, CAP], [0, 0, k], [L1[0], 0], [W / 2 - flat, midY], [W / 2 + flat, midY], [W - L1[0], 0], [W, 0, k], [W, CAP],
     [W - s, CAP], [W - s, yi], [W / 2, Math.min(bottom, CAP)], [s, yi], [s, CAP],
   ])] }
 }
@@ -82,17 +82,29 @@ export function rLow({ s, r }: LowStyle, W = 128): Glyph {
   return { width: W, contours: [shape([[0, CAP], [0, XT, r * 0.35], [W, XT], [W, XT + s], [s, XT + s, Math.min(r, 26)], [s, CAP]])] }
 }
 export function aLow({ s, r }: LowStyle, W = 160): Glyph {
-  const R = Math.min(r * 1.5, 60), h = CAP - XT
+  const R = Math.min(r * 1.5, 60)
+  const innerR = Math.max(1, R - s)
   return { width: W, contours: [
     shape([[0, XT, R], [W, XT], [W, CAP], [0, CAP, R]]),
-    shape([[s, XT + s, Math.max(1, R - s)], [W - s, XT + s], [W - s, CAP - s], [s, CAP - s, Math.max(1, R - s)]]),
-  ].map(c => c), ...(h ? {} : {}) }
+    shape([[s, XT + s, innerR], [W - s, XT + s], [W - s, CAP - s], [s, CAP - s, innerR]]),
+  ] }
 }
 
 /** Lays glyphs out left to right with `gap` between them. */
 export function set(glyphs: Glyph[], gap: number): { contours: Contour[]; width: number; starts: number[] } {
   let x = 0
-  const contours: Contour[] = [], starts: number[] = []
-  for (const g of glyphs) { starts.push(x); for (const c of g.contours) contours.push(c.map(([px, py]): P => [px + x, py])); x += g.width + gap }
+  const contours: Contour[] = [], starts = new Array<number>(glyphs.length)
+  for (let gi = 0; gi < glyphs.length; gi++) {
+    const g = glyphs[gi]
+    starts[gi] = x
+    const gc = g.contours
+    for (let ci = 0; ci < gc.length; ci++) {
+      const c = gc[ci]
+      const shifted = new Array<P>(c.length)
+      for (let pi = 0; pi < c.length; pi++) shifted[pi] = [c[pi][0] + x, c[pi][1]]
+      contours.push(shifted)
+    }
+    x += g.width + gap
+  }
   return { contours, width: x - gap, starts }
 }
