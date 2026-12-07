@@ -47,13 +47,18 @@ export function cloudZenith(sky: CloudSky, out: RGB): RGB {
   return out
 }
 
+/** Fraction of surface moonlight scattered by the cloud at full night, near or far. */
+export function fullNightMoonShare(glow: number): number {
+  return 0.1 * Math.max(0, Math.min(2, glow))
+}
+
 /** Night clouds scatter a fraction of the sky and the surface's moonlight. The glow
  * dial controls moonlit detail; at zero the cloud still silhouettes the sky behind it. */
 export function cloudNightScattering(sunY: number, glow: number, out = { ambient: 1, moon: 1, night: 0 }) {
   const night = nightAmount(sunY)
   const strength = Math.max(0, Math.min(2, glow))
   out.ambient = (1 - night) + night * (0.1 + 0.2 * strength)
-  out.moon = (1 - night) + night * (0.1 * strength)
+  out.moon = (1 - night) + night * fullNightMoonShare(strength)
   out.night = night
   return out
 }

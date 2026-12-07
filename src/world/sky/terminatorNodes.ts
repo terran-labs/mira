@@ -133,12 +133,18 @@ export const drawnSunHeight = (up: N): N => clamp(dot(up, terminatorU.sun), -1, 
  * `ambient` multiplies the camera's sky light there. `night` is that place's night, 0 to 1,
  * and means something only with the gate on: a caller selects between it and its own.
  */
-export function placeLight(h: N, sunlight: N, toward: N): { sunlight: N; toward: N; ambient: N; night: N } {
+export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { sunlight: N; toward: N; ambient: N; night: N } {
   const light = Fn(() => {
     const out = vec3(sunlight).toVar()
     If(terminatorOn, () => {
       // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      out.assign(mix(lightAt(h), sunlight, near(h)))
+      let remote = lightAt(h)
+      // The lookup describes light on the ground. A distant cloud scatters only a
+      // fraction of the moonlight, just like the cloud beside the camera.
+      if (fullNightMoon !== undefined) {
+        remote = remote.mul(select(sunLitNode(h), float(1), mix(float(1), fullNightMoon, nightAtNode(h))))
+      }
+      out.assign(mix(remote, sunlight, near(h)))
     })
     return out
   })()

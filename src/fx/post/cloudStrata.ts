@@ -44,7 +44,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, nightColumnGain,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare, nightColumnGain,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
@@ -293,6 +293,7 @@ export function cloudVolumeStrata(
   const lightStepUniform = frameNumber(f => f.lightStep)
   const lightKUniform = frameNumber(f => f.lightK)
   const night = frameNumber(f => f.night)
+  const fullNightMoon = live(() => fullNightMoonShare(nightClouds.value))
   const roundness = frameNumber(f => f.roundness)
   const anvil = frameNumber(f => f.anvil)
   // The shells thin with the planet's coverage, cirrus less than the mid layer.
@@ -672,7 +673,7 @@ export function cloudVolumeStrata(
         // The light of the layer's own place (sky.orbitalTerminator); off, the camera's as it was.
         const sunHere = float(0).toVar()
         If(terminatorOn, () => { sunHere.assign(drawnSunHeight(point.sub(centre).normalize())) })
-        const here = placeLight(sunHere, sunlight, lightDir)
+        const here = placeLight(sunHere, sunlight, lightDir, fullNightMoon)
         const lightHere = here.sunlight.toVar()
         const direct = vec3(0).toVar()
         If(max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001), () => {
@@ -826,7 +827,7 @@ export function cloudVolumeStrata(
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
           If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
-          const deck = placeLight(sunDeck, lowSun, lowDir)
+          const deck = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
           const deckSun = deck.sunlight.toVar(), deckDir = deck.toward.toVar()
           const cos = dot(direction, deckDir).toVar()
           // Light scattered once keeps its direction: the forward lobe and the silver lining
@@ -957,9 +958,14 @@ export function cloudVolumeStrata(
         if (!options.skipHighLayers) If(transmission.greaterThan(0.02), () => { drawHigh(false) })
         // The deck and both shells now form one column. Scale their premultiplied
         // light and opacity together so thin clouds still transmit the aurora.
-        const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
-        const gain = mix(float(1), deepGain, night).toVar()
-        out.assign(vec4(radiance.mul(gain), float(1).sub(transmission).mul(gain).min(1)))
+        if (options.skipHighLayers) {
+          // The full-resolution shell pass still needs the original deck transmission.
+          out.assign(vec4(radiance, float(1).sub(transmission)))
+        } else {
+          const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
+          const gain = mix(float(1), deepGain, night).toVar()
+          out.assign(vec4(radiance.mul(gain), float(1).sub(transmission).mul(gain).min(1)))
+        }
       })
     })
     return out
