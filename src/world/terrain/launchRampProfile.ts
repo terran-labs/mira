@@ -2,23 +2,23 @@ import type { GroundFn } from './monumentShapes'
 
 /** The launch deck in unscaled local metres. The builder continues the same random stream. */
 export function launchRampProfile(ground: GroundFn, next: () => number) {
-  const between = (lo: number, hi: number) => lo + (hi - lo) * next()
-  const halfW = between(5.8, 6.6)
-  const endZ = between(15.5, 17.5)
+  const halfW = 5.8 + (6.6 - 5.8) * next()
+  const endZ = 15.5 + (17.5 - 15.5) * next()
   const startZ = -endZ
-  const entryGround = Math.min(ground(-halfW, startZ), ground(0, startZ), ground(halfW, startZ))
+  const g0 = ground(-halfW, startZ), g1 = ground(0, startZ), g2 = ground(halfW, startZ)
+  const entryGround = Math.min(g0, g1, g2)
   const apexGround = Math.max(ground(-halfW, endZ), ground(0, endZ), ground(halfW, endZ))
-  const riseBase = between(8.2, 10.6)
+  const riseBase = 8.2 + (10.6 - 8.2) * next()
   const rawTop = Math.max(riseBase, apexGround + 6.4)
-  const totalRise = rawTop - (entryGround - 0.55)
-  const zs = [
-    startZ,
-    startZ + (endZ - startZ) * 0.21,
-    startZ + (endZ - startZ) * 0.47,
-    startZ + (endZ - startZ) * 0.74,
-    endZ,
+  const baseY = entryGround - 0.55
+  const totalRise = rawTop - baseY
+  const spanZ = endZ - startZ
+  const samples = [
+    { z: startZ, y: baseY },
+    { z: startZ + spanZ * 0.21, y: baseY + totalRise * 0.08 },
+    { z: startZ + spanZ * 0.47, y: baseY + totalRise * 0.25 },
+    { z: startZ + spanZ * 0.74, y: baseY + totalRise * 0.56 },
+    { z: endZ, y: baseY + totalRise },
   ]
-  const fracs = [0, 0.08, 0.25, 0.56, 1.0]
-  const samples = zs.map((z, idx) => ({ z, y: (entryGround - 0.55) + totalRise * fracs[idx] }))
   return { halfW, endZ, samples }
 }
