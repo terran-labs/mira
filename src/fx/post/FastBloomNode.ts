@@ -30,7 +30,6 @@ import {
   float,
   luminance,
   max,
-  mix,
   nodeObject,
   passTexture,
   smoothstep,
@@ -78,8 +77,8 @@ export class FastBloomNode extends Node {
   private readonly _baseHalfInvSize: { value: Vector2 } = uniform(new Vector2(0.5, 0.5))
   private readonly _downInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upInvSizes: Array<{ value: Vector2 }> = []
-  private readonly _upWeight = uniform(0.675)
-  private readonly _finalWeights = uniform(new Vector2(0.325, 0.675))
+  private readonly _upWeights = uniform(new Vector2(0.325, 0.675 * 0.25))
+  private readonly _finalWeights = uniform(new Vector2(0.325 * 0.25, 0.675 * 0.25))
   private readonly _threshHi = uniform(0.81)
   private _lastRad = Number.NaN
   private _lastStr = Number.NaN
@@ -156,7 +155,8 @@ export class FastBloomNode extends Node {
   updateBefore(frame: N): boolean | undefined {
     const renderer = frame.renderer as WebGPURenderer | null
     if (!renderer || !this._highPassFilterMaterial) return undefined
-    const active = Number(this.strength?.value ?? 1) > 1e-4
+    const str = Number(this.strength?.value ?? 1)
+    const active = str > 1e-4
     if (!active && !this._wasActive) return undefined
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
 
@@ -174,13 +174,12 @@ export class FastBloomNode extends Node {
     }
     this._wasActive = true
     const rad = Number(this.radius?.value ?? 0.5)
-    const str = Number(this.strength?.value ?? 1)
     if (rad !== this._lastRad || str !== this._lastStr) {
       this._lastRad = rad
       this._lastStr = str
       const w = Math.min(0.85, Math.max(0.35, rad * 0.45 + 0.45))
-      this._upWeight.value = w
-      this._finalWeights.value.set((1 - w) * str, w * str)
+      this._upWeights.value.set(1 - w, w * 0.25)
+      this._finalWeights.value.set((1 - w) * str * 0.25, w * str * 0.25)
     }
     const thresh = Number(this.threshold?.value ?? 0.8)
     const smooth = Number(this.smoothWidth.value ?? 0.01)
@@ -267,7 +266,7 @@ export class FastBloomNode extends Node {
     // Passes 5..7: 4-tap Kawase tent upsample + energy-conserving blend with matching mip.
     // On the final mip (i === 0), baseTex is the raw bright-pass (d0), so we sample it with
     // a 4-tap half-texel tent to soften single-pixel specular highlights cleanly.
-    const upWeight = this._upWeight as N
+    const upWeights = this._upWeights as N
     const finalWeights = this._finalWeights as N
     const baseHalfInv = this._baseHalfInvSize as N
     for (let i = 0; i < downCount; i++) {
@@ -289,17 +288,17 @@ export class FastBloomNode extends Node {
         const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
         const s2 = lowerTex.sample(vec2(vLower.x, vLower.w)).level(float(0)).rgb
         const s3 = lowerTex.sample(vLower.zw).level(float(0)).rgb
-        const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
+        const lowerSum = s0.add(s1).add(s2).add(s3)
         if (isFinal) {
           const b0 = baseTex.sample(vBase.xy).level(float(0)).rgb
           const b1 = baseTex.sample(vec2(vBase.z, vBase.y)).level(float(0)).rgb
           const b2 = baseTex.sample(vec2(vBase.x, vBase.w)).level(float(0)).rgb
           const b3 = baseTex.sample(vBase.zw).level(float(0)).rgb
-          const baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
-          return vec4(baseSample.mul(finalWeights.x).add(upsampled.mul(finalWeights.y)), 1)
+          const baseSum = b0.add(b1).add(b2).add(b3)
+          return vec4(baseSum.mul(finalWeights.x).add(lowerSum.mul(finalWeights.y)), 1)
         }
         const baseSample = baseTex.sample(vBase).level(float(0)).rgb
-        return vec4(mix(baseSample, upsampled, upWeight), 1)
+        return vec4(baseSample.mul(upWeights.x).add(lowerSum.mul(upWeights.y)), 1)
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
