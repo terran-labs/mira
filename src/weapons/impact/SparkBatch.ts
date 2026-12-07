@@ -21,11 +21,16 @@
  * that (1), so the look is a switch and never a rebuild.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
+
+const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
+  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 
 export interface SparkSpec {
   /** Seconds it lives. */
@@ -134,7 +139,7 @@ export class SparkBatch {
     const corner: N = positionGeometry
     const u: N = t.div(life).clamp(0, 1).toVar()
     const tint: N = attribute('sparkTint', 'vec3')
-    const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
+    const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, hermite(u, 0, 5)), tint.mul(vec3(0.9, 0.35, 0.25)), hermite(u, 0.45, 1 / 0.55)), this.heat)
     // Skip hotExposure / colour ramp evaluation on expired ring-buffer spark slots.
     const vertColor: N = Fn(() => {
       const c = vec3(0, 0, 0).toVar()
@@ -223,7 +228,7 @@ export class SparkBatch {
             const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
             const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
             const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
-            sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), smoothstep(1.2, 3, vAspect)))
+            sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), hermite(vAspect, 1.2, 1 / 1.8)))
           })
           return sh
         })().toVarying(half === 'far' ? 'vSparkFarSh' : 'vSparkNearSh')
@@ -234,9 +239,9 @@ export class SparkBatch {
             // Its own shimmer, and a sputter as it dies: no two stars burn alike.
             const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
             const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
-            const vFlicker: N = shimmer.mul(mix(float(1), gutter, smoothstep(0.7, 1, u).mul(0.6)))
+            const vFlicker: N = shimmer.mul(mix(float(1), gutter, hermite(u, 0.7, 1 / 0.3).mul(0.6)))
             const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
-            lf.assign(vec4(vFlicker, vFade, smoothstep(0.5, 1, u), smoothstep(0.35, 0.95, u)))
+            lf.assign(vec4(vFlicker, vFade, hermite(u, 0.5, 2), hermite(u, 0.35, 1 / 0.6)))
           })
           return lf
         })().toVarying(half === 'far' ? 'vSparkFarLf' : 'vSparkNearLf')
