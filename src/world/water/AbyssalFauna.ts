@@ -362,6 +362,11 @@ export class AbyssalField {
     return i0 === this.emptyI0 && i1 === this.emptyI1 && j0 === this.emptyJ0 && j1 === this.emptyJ1
   }
 
+  /** Advance internal animation time on frames where the visible cell window is already known empty. */
+  advanceEmpty(dt: number): void {
+    this.time += Math.max(0, Math.min(0.1, dt))
+  }
+
   private resize(size: number): void {
     this.size = size
     this.perSide = Math.max(1, Math.round(size / CELL))
@@ -1060,6 +1065,20 @@ export class AbyssalFauna {
       return
     }
     const eye = this.camera.position
+    const tileSize = this.terrain.wrapSize ?? this.terrain.size ?? 2048
+    // Skip stimulus copying, step() setup, and upload checks when the camera remains in a known-empty window.
+    if (
+      this.field.jellyCount === 0 &&
+      this.field.mantaCount === 0 &&
+      this.jellies.geometry.instanceCount === 0 &&
+      this.mantas.geometry.instanceCount === 0 &&
+      this.field.isWindowKnownEmpty(eye, tileSize)
+    ) {
+      this.field.advanceEmpty(dt)
+      if (this.jelliesWarmed) this.jellies.visible = false
+      if (this.mantasWarmed) this.mantas.visible = false
+      return
+    }
     const level = knownWaterLevel !== undefined
       ? knownWaterLevel
       : (this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN)
@@ -1070,7 +1089,7 @@ export class AbyssalFauna {
     for (let i = 0; i < stimuli.length; i++) all.push(stimuli[i])
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
-    this.field.step(dt, eye, all, Math.min(1, share), this.terrain.wrapSize ?? this.terrain.size ?? 2048)
+    this.field.step(dt, eye, all, Math.min(1, share), tileSize)
     this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
     this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
   }
