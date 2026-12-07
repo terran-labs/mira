@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
@@ -418,7 +418,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          const summit = smoothstep(bankTop, bankTop.add(banks.height.max(valleyFalloff).mul(3)), y)
+          const st = clamp(y.sub(bankTop).div(banks.height.max(valleyFalloff).mul(3)), 0.0, 1.0).toVar() as N
+          const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
           out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
         })
       })
@@ -457,9 +458,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
 
   // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
   // using the CPU-normalized tintNormU and skipping fog colour + tint on zero-haze/airless pixels).
+  const hasHaze = tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999).toVar() as N
   let fogged = Fn(() => {
     const out = vec3(0).toVar() as N
-    If(tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999), () => {
+    If(hasHaze, () => {
       const baseCol = (color as N).toVar() as N
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
@@ -478,7 +480,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const sunGlow = Fn(([sDir, sCol]: [N, N]) => {
       const out = vec3(0).toVar() as N
       // Guard skips c^8, share division, and sun.lit when aerial is off, haze is zero, or c1 <= 0.25.
-      If((aerialDensity as N).greaterThan(1e-7).and(tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999)), () => {
+      If((aerialDensity as N).greaterThan(1e-7).and(hasHaze), () => {
         const c1 = dot(view, sDir).toVar() as N
         If(c1.greaterThan(0.25), () => {
           // The eighth power as three squarings: pow costs a log and an exp per pixel.
