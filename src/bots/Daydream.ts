@@ -26,8 +26,6 @@ import type { Navigator, Pilot } from './pilot/types'
 /** Lively by design: the owner asked for rambunctious and playful. */
 export const DAYDREAM_PERSONALITY: Personality = { boldness: 0.7, curiosity: 0.85, sociability: 0.5, mischief: 0.7, patience: 0.35, archetype: 'explorer' }
 
-const AXES = ['x', 'y', 'z', 'w'] as const
-
 export interface DaydreamOptions {
   /** UI state that must not allow automatic driving, including settings and text entry. */
   blocked?: () => boolean
@@ -104,19 +102,24 @@ export class Daydream implements System {
 
   update(dt: number): void {
     const input = this.game.input
-    const playing = !input.suspended && !this.blocked?.() && (typeof document === 'undefined' || !document.hidden)
-    if (!playing || !this.pilot || !(daydreamSeconds.value > 0) || this.player.detached || !this.player.body.isValid()) {
+    const limit = daydreamSeconds.value
+    if (
+      input.suspended || !this.pilot || !(limit > 0) || this.player.detached
+      || this.blocked?.() || (typeof document !== 'undefined' && document.hidden)
+      || !this.player.body.isValid()
+    ) {
       this.idleFor = 0; this.touched = false
       if (this.active) this.release()
       return
     }
-    let human = this.touched || this.gamepadBusy()
-    // While it is not driving, anything in the polled state is the player's own doing:
-    // a key held down for a minute sends no new events but is certainly not idle.
-    if (!this.active) {
+    // Check cheap touch/keyboard flags before polling navigator.getGamepads(): while actively
+    // driving with keyboard or touch, we skip gamepad reads altogether.
+    let human = this.touched
+    if (!human && !this.active) {
       const s = input.state
-      human ||= s.x !== 0 || s.y !== 0 || s.z !== 0 || s.w !== 0 || s.brakes || s.fire
+      human = s.x !== 0 || s.y !== 0 || s.z !== 0 || s.w !== 0 || s.brakes || s.fire
     }
+    if (!human) human = this.gamepadBusy()
     this.touched = false
     if (human) {
       this.idleFor = 0
@@ -124,7 +127,7 @@ export class Daydream implements System {
       return
     }
     this.idleFor += dt
-    if (!this.active && this.idleFor >= daydreamSeconds.value) this.engage()
+    if (!this.active && this.idleFor >= limit) this.engage()
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
     if (this.active && this.pill && this.mind) {
@@ -170,9 +173,16 @@ export class Daydream implements System {
     // Hand back only what this class put there: a thumb already on the touch stick has
     // written its own values by now, and those are the player's.
     const { state, external } = this.game.input
-    for (const axis of AXES) { state[axis] = 0; if (external && external[axis] === this.auto[axis]) external[axis] = 0 }
+    const auto = this.auto
+    state.x = 0; state.y = 0; state.z = 0; state.w = 0
     state.brakes = false; state.special = this.specialBefore
-    if (external && external.brakes === this.auto.brakes) external.brakes = false
+    if (external) {
+      if (external.x === auto.x) external.x = 0
+      if (external.y === auto.y) external.y = 0
+      if (external.z === auto.z) external.z = 0
+      if (external.w === auto.w) external.w = 0
+      if (external.brakes === auto.brakes) external.brakes = false
+    }
     this.pilot?.reset()
     if (this.pill) this.pill.hidden = true
     this.announce()
