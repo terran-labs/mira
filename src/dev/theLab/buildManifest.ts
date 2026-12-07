@@ -11,6 +11,12 @@
  *    a fresh private room on the planet named, in the vehicle named; `galaxy` goes back to the
  *    lobby. A playtest's `settings` must be world settings: the room carries them.
  *
+ * `status` tells the owner what kind of answer a card wants:
+ *  - `Live in Beta`: a fix or change that is simply on in this build.
+ *  - `Needs Sign-Off`: on in this beta as a preview, off in production until he approves it.
+ *  - `Perf Fix`: a smoothness or frame-cost change; judge it by feel.
+ *  - `Void Study`: not in the game. A study inside the Void waiting for his design pick.
+ *
  * `tests/dev/buildManifest.test.ts` holds that every `inspect` opens a study that exists and
  * every `playtest` launches the world it says.
  */
@@ -60,7 +66,7 @@ const study = (section: InspectAction['section'], query: Record<string, string>,
 
 export const buildManifest: readonly BuildFeature[] = [
   {
-    id: 'underwater-caustics', title: 'Organic underwater caustics and deep clarity', issues: [391], status: 'Needs Sign-Off', category: 'Water', print: 'wake',
+    id: 'underwater-caustics', title: 'Organic underwater caustics and deep clarity', issues: [391], status: 'Live in Beta', category: 'Water', print: 'wake',
     working: 'The light net on the seabed is being redrawn as soft, irregular cells, and deep water is being cleared so far reefs stay readable.',
     lookFor: ['Caustics that look like moving light, with no grid or repeating tile.', 'Kelp and reef outlines that stay readable well past the headlights.', 'Colour that deepens smoothly from turquoise to indigo as you dive.'],
     actions: [world('alpine', 391, 'hovercraft', DAY)],
@@ -142,6 +148,30 @@ export const buildManifest: readonly BuildFeature[] = [
     working: 'The buggy’s drag while skipping across water is being retuned, and the HUD now shows when the throttle is latched.',
     lookFor: ['A fast buggy that skims shallow water and slows believably.', 'A clear mark on the HUD while the throttle is latched.', 'No sudden stop at the shoreline.'],
     actions: [world('archipelago', 397, 'buggy', DAY)],
+  },
+  {
+    id: 'hover-turn-lean', title: 'Hovercraft turn-lean and brake-spin rocking', issues: [409], status: 'Needs Sign-Off', category: 'Handling', print: 'hull',
+    working: 'The hovercraft now banks into its turns and rocks harder when you spin it on the brakes.',
+    lookFor: ['A hull that leans into a turn and settles level when you straighten.', 'A stronger roll when you brake and spin, with no wobble left over afterwards.', 'A horizon that stays comfortable from the cockpit.'],
+    actions: [world('archipelago', 409, 'hovercraft', DAY)],
+  },
+  {
+    id: 'night-aurora-clouds', title: 'Night aurora clouds fix', issues: [410], status: 'Live in Beta', category: 'Sky', print: 'orb',
+    working: 'Clouds under an aurora at night were lit wrongly at Ultra, and their light now follows the aurora’s own strength.',
+    lookFor: ['Night clouds that take a soft aurora tint and never glow like daylight.', 'An Ultra screenshot at night that matches what you see in play.'],
+    actions: [world('alpine', 410, 'jet', NIGHT, 'Playtest Alpine at Night')],
+  },
+  {
+    id: 'lobby-planet-tooltips', title: 'Holographic lobby planet tooltips', issues: [411], status: 'Needs Sign-Off', category: 'Lobby', print: 'orb',
+    working: 'Hovering a planet in the galaxy now raises a holographic card with what the world is like.',
+    lookFor: ['A card that appears beside the planet without moving anything else on screen.', 'Text that stays readable over the starfield and the Sun.', 'No card left behind when the pointer moves away.'],
+    actions: [{ kind: 'galaxy', label: 'Return to Galaxy and hover planets' }],
+  },
+  {
+    id: 'phone-resolution-slider', title: 'Truthful phone resolution slider', issues: [412], status: 'Live in Beta', category: 'Performance', print: 'orb',
+    working: 'The resolution slider on a phone now shows the resolution the game is really drawing at.',
+    lookFor: ['Open Settings, then Performance: the slider’s number matches the sharpness you see.', 'Moving the slider changes sharpness at once, and it stays where you leave it.'],
+    actions: [world('alpine', 412, 'buggy', DAY, 'Playtest, then Settings, Performance')],
   },
 ]
 

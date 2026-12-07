@@ -19,8 +19,8 @@ const original = params.snapshot('world')
 afterEach(() => params.applySnapshot(original, 'preset'))
 
 describe('In This Build', () => {
-  it('has the fourteen cards, each its own, each written for someone about to judge it', () => {
-    expect(buildManifest).toHaveLength(14)
+  it('has the eighteen cards, each its own, each written for someone about to judge it', () => {
+    expect(buildManifest).toHaveLength(18)
     expect(new Set(buildManifest.map(f => f.id)).size).toBe(buildManifest.length)
     expect(new Set(buildManifest.map(f => f.title)).size).toBe(buildManifest.length)
     for (const f of buildManifest) {
@@ -38,7 +38,7 @@ describe('In This Build', () => {
     }
     // Every issue the coordinator listed has a card.
     const issues = new Set(buildManifest.flatMap(f => f.issues))
-    for (const n of [391, 406, 408, 407, 373, 380, 379, 384, 385, 386, 358, 357, 360, 400, 401, 402, 398, 399, 397]) expect(issues.has(n), `#${n}`).toBe(true)
+    for (const n of [391, 406, 408, 407, 373, 380, 379, 384, 385, 386, 358, 357, 360, 400, 401, 402, 398, 399, 397, 409, 410, 411, 412]) expect(issues.has(n), `#${n}`).toBe(true)
     expect(issueURL(407)).toBe('https://github.com/terran-labs/mira/issues/407')
   })
 
