@@ -36,11 +36,19 @@ export function createClipmapLattice() {
   for (const r of TERRAIN_LOD_RADII) {
     const hole = 6 * r * r, full = 4 * hole
     const ranges = [{ start: hole, count: full - hole }]
+    const halfR = r * 0.5
     for (let trim = 1; trim <= 3; trim++) {
       const hx = trim & 1, hz = trim >> 1
+      const minX = hx - halfR, maxX = hx + halfR
+      const minZ = hz - halfR, maxZ = hz + halfR
       ranges.push({ start: written, count: full - hole })
-      for (let z = -r; z < r; z++) for (let x = -r; x < r; x++) {
-        if (x < hx - r / 2 || x >= hx + r / 2 || z < hz - r / 2 || z >= hz + r / 2) cell(x, z)
+      for (let z = -r; z < r; z++) {
+        if (z < minZ || z >= maxZ) {
+          for (let x = -r; x < r; x++) cell(x, z)
+        } else {
+          for (let x = -r; x < minX; x++) cell(x, z)
+          for (let x = maxX; x < r; x++) cell(x, z)
+        }
       }
     }
     ranges.push({ start: 0, count: full })
