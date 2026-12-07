@@ -112,6 +112,7 @@ export class BotManager implements System {
   /** The player's own vehicle driving itself after a spell of no input. See Daydream.ts. */
   readonly daydream: Daydream
   readonly races: BotRaces
+  private readonly offWorld?: () => void
   private readonly offParams: () => void
   /** The race hooks last given, kept while the bots are remote so they apply on becoming host. */
   private raceHooks: BotRaceHooks | null = null
@@ -130,7 +131,7 @@ export class BotManager implements System {
     // One route planner per terrain, shared by every mind: its caches are megabytes.
     this.navigator = createNavigator(terrain)
     this.races = new BotRaces(terrain, this.navigator, this.places)
-    terrain.onRegenerate?.(() => {
+    this.offWorld = terrain.onRegenerate?.(() => {
       this.sights = null; this.races.cancel('world-changed')
       // A new world: the bots of the old one go (the world is rebuilt under cover), and the
       // new world's arrive one at a time near the player once they can drive.
@@ -809,6 +810,7 @@ export class BotManager implements System {
   }
   dispose() {
     this.disposed = true
+    this.offWorld?.()
     this.offParams()
     this.covered.dispose()
     this.races.setHooks(null)

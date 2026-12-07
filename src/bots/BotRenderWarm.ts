@@ -51,7 +51,7 @@ export class BotRenderWarm {
   /**
    * One parked model per kind kept for drawing every look at a quality climb, never lent to a bot:
    * once every kind is on the road the lending pool can be empty, and a climb would draw no look a
-   * bot is not showing at that moment. The model the first warm draws; released with the world.
+   * bot is not showing at that moment. Keep each submitted render graph alive until manager disposal.
    */
   private readonly reserve = new Map<VehicleKind, Vehicle>()
   private readonly checkedOut = new WeakMap<Vehicle, number>()
@@ -69,6 +69,7 @@ export class BotRenderWarm {
   constructor(private readonly game: Game, private readonly terrain: Terrain) {}
 
   worldChanged(): void {
+    // ProceduralTerrain regenerates in place. Reserves still read that same live terrain.
     this.generation++
     this.disposeParked()
   }
@@ -172,45 +173,48 @@ export class BotRenderWarm {
     const current = () => !this.disposed && generation === this.generation
     try {
       for (const { kind } of VEHICLE_KINDS) {
+        const poses = kind === 'jet' ? jetLooks : looks
+        const key = (look: Look) => `bot:${kind}:${look.name}`
+        if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         await warm.yieldFrame(`Bot ${kind} setup`)
         if (!current()) break
-        const vehicle = this.reserve.get(kind) ?? this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
-        vehicle.isLocal = false
-        vehicle.setParked(true)
+        let vehicle = this.reserve.get(kind)
+        if (!vehicle) {
+          vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
+          vehicle.isLocal = false
+          vehicle.setParked(true)
+          this.reserve.set(kind, vehicle)
+        }
         try {
-          if (vehicle instanceof MiraBuggy && !(await vehicle.waitForCoveredBody())) continue
-          for (const look of kind === 'jet' ? jetLooks : looks) {
+          if (vehicle instanceof MiraBuggy) {
+            const body = vehicle.waitForCoveredBody()
+            const ready = await (warm.wait ? warm.wait(body) : body)
+            if (!current()) break
+            if (!ready) continue
+          }
+          for (const look of poses) {
+            const lookKey = key(look)
+            if (warm.prepared?.(lookKey)) continue
             await warm.yieldFrame(`Bot ${kind} ${look.name}`)
             if (!current()) break
             try {
-              this.draw(vehicle, look, warm)
+              this.draw(vehicle, look, warm, lookKey)
             } catch (error) {
               recordEntryWarmIssue('Bot warm draw failed')
               console.warn('Covered bot draw failed', kind, look.name, error)
             }
           }
         } finally {
-          if (!current()) { if (this.reserve.get(kind) === vehicle) this.reserve.delete(kind); vehicle.dispose() }
-          else {
-            try {
-              this.reset(vehicle)
-              // The kind's reserve if it has none yet; otherwise lent out as before.
-              if (!this.reserve.has(kind)) this.reserve.set(kind, vehicle)
-              else if (this.reserve.get(kind) !== vehicle) this.park(vehicle, -Infinity)
-            } catch (error) {
-              if (this.reserve.get(kind) === vehicle) this.reserve.delete(kind)
-              vehicle.dispose()
-              throw error
-            }
-          }
+          if (!this.disposed) this.reset(vehicle)
         }
+        if (!current()) break
       }
     } finally {
       this.running = false
     }
   }
 
-  private draw(vehicle: Vehicle, look: Look, warm: CoveredWarm): void {
+  private draw(vehicle: Vehicle, look: Look, warm: CoveredWarm, lookKey?: string): void {
     const camera = this.game.camera
     const pos = vehicle.object.position, sc = vehicle.object.scale
     const px = pos.x, py = pos.y, pz = pos.z, sx = sc.x, sy = sc.y, sz = sc.z
@@ -261,7 +265,7 @@ export class BotRenderWarm {
           }
         })
       }
-      const draw = () => warm.draw(vehicle.kind, vehicle.object)
+      const draw = () => warm.draw(vehicle.kind, vehicle.object, lookKey)
       if (look.distance === near.distance) {
         const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
         if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
@@ -319,12 +323,12 @@ export class BotRenderWarm {
   dispose(): void {
     this.disposed = true
     this.disposeParked()
+    for (const vehicle of this.reserve.values()) vehicle.dispose()
+    this.reserve.clear()
   }
 
   private disposeParked(): void {
     for (const entries of this.parked.values()) for (const { vehicle } of entries) vehicle.dispose()
     this.parked.clear()
-    for (const vehicle of this.reserve.values()) vehicle.dispose()
-    this.reserve.clear()
   }
 }

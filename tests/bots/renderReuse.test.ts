@@ -1,12 +1,47 @@
 import { beforeAll, expect, it, vi } from 'vitest'
-import { Mesh, Object3D, Scene, Vector3, type Material } from 'three/webgpu'
+import { Mesh, Object3D, PerspectiveCamera, Scene, Vector3, type Material } from 'three/webgpu'
 import { BotRenderWarm } from '../../src/bots/BotRenderWarm'
 import type { Game } from '../../src/core/Game'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { emptyInput } from '../../src/core/Input'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
 
 beforeAll(initPhysics)
+
+it('keeps a real reserve body through regeneration during setup and frees it once on final disposal', async () => {
+  const world = createWorld(9.81), scene = new Scene()
+  const game = { world, scene, camera: new PerspectiveCamera(), tick: 0, frames: 1, precompile() {},
+    input: { state: emptyInput(), external: {}, suspended: false } } as unknown as Game
+  const terrain: Terrain = { size: 200, heightAt: () => 0, normalAt: (_x, _z, out) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }), dispose() {} }
+  const pool = new BotRenderWarm(game, terrain)
+  const bodies = () => Array.from(world.bodies.getAll(), body => body.handle)
+  try {
+    let reserved: number[] = []
+    const pending = pool.warm({
+      yieldFrame: async () => {},
+      draw() { throw new Error('A changing world must not draw the loading skin') },
+      wait: async body => {
+        reserved = bodies()
+        pool.worldChanged()
+        return body
+      },
+    })
+    await pending
+    expect(reserved.length).toBeGreaterThan(0)
+    expect(bodies()).toEqual(reserved)
+    pool.worldChanged()
+    expect(bodies()).toEqual(reserved)
+    const live = pool.acquire('buggy', new Vector3(), 0)
+    try {
+      expect(reserved).not.toContain(live.body.handle)
+      pool.dispose()
+      pool.dispose()
+      expect(bodies()).toEqual([live.body.handle])
+    } finally { live.dispose() }
+  } finally { pool.dispose(); world.free() }
+})
 
 function firstMaterial(vehicle: Vehicle): Material | Material[] {
   let mesh: Mesh | undefined

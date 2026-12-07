@@ -190,6 +190,59 @@ describe('showroom vehicle shading',()=>{
    expect(proxies()?.map(proxy => (proxy as T.Mesh).geometry)).toContain(body.geometry)
   } finally { dispose() }
  })
+ it('fresh bots reuse real draws with matching vertex and shadow layouts while a source still owns them',()=>{
+  params.set(vehicleShading.def.id, 2)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), decorate = () => {}
+  const make = (geometry = box(), cast = false, receive = false, instanceCount?: number) => {
+   const owner = new T.Group(), root = new T.Group()
+   scene.add(owner); owner.add(root)
+   let tick: (distance: number, remote: boolean, level: number) => void = () => {}
+   owner.userData.registerVehicleDetail = (fn: typeof tick) => { tick = fn; return () => {} }
+   const paint = setRole(std('Body'), 'paint')
+   const body = instanceCount === undefined ? new T.Mesh(geometry, paint) : new T.InstancedMesh(geometry, paint, instanceCount)
+   body.castShadow = cast; body.receiveShadow = receive; root.add(body)
+   const dispose = applyShowroom(root, decorate)
+   return { root, body, far: () => tick(80, true, graphicsLevel.value), dispose: () => { dispose(); owner.removeFromParent() } }
+  }
+  const first = make(), second = make()
+  const submit = (model: typeof first) => drawCoveredShowroom(model.root, scene, camera, () => {
+   const mesh = model.body
+   mesh.onAfterRender({} as Parameters<typeof mesh.onAfterRender>[0], scene, camera, mesh.geometry, mesh.material,
+    {} as Parameters<typeof mesh.onAfterRender>[5])
+  })
+  const requiresWarm = (geometry = box(), cast = false, receive = false, instanceCount?: number) => {
+   const live = make(geometry, cast, receive, instanceCount)
+   try {
+    live.far()
+    return scene.children.some(o => o.name === 'Showroom warm')
+   } finally { live.dispose() }
+  }
+  try {
+   expect(second.body.geometry).not.toBe(first.body.geometry)
+   expect(second.body.material).toBe(first.body.material)
+   submit(first); submit(second)
+   expect(requiresWarm()).toBe(false)
+   const indexed32 = box()
+   indexed32.setIndex(new T.Uint32BufferAttribute(indexed32.index!.array, 1))
+   expect(requiresWarm(indexed32)).toBe(true)
+   const packed = box()
+   packed.setAttribute('uv', new T.Uint16BufferAttribute(packed.attributes.uv.array, 2, true))
+   expect(requiresWarm(packed)).toBe(true)
+   expect(requiresWarm(box(), true)).toBe(true)
+   expect(requiresWarm(box(), false, true)).toBe(true)
+   const wheels = make(box(), false, false, 4)
+   try {
+    submit(wheels)
+    expect(requiresWarm(box(), false, false, 4)).toBe(false)
+    // Three's instance uniform array length enters the shader.
+    expect(requiresWarm(box(), false, false, 6)).toBe(true)
+   } finally { wheels.dispose() }
+   first.dispose()
+   expect(requiresWarm()).toBe(false)
+   second.body.geometry.dispose()
+   expect(requiresWarm()).toBe(true)
+  } finally { second.dispose() }
+ })
  it('keeps reduced showroom material selection without building a separate approach proxy',()=>{
   params.set(vehicleShading.def.id, 2)
   const scene = new T.Scene(), owner = new T.Group(), root = new T.Group()
