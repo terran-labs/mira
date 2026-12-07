@@ -158,21 +158,24 @@ export function buildAtmoLut(shape: AtmoShape, out?: AtmoLut): AtmoLut {
     for (let i = 0; i < n; i++) {
       const r0 = R + i * invNMinus1
       const r02 = r0 * r0
-      const b = r0 * mu
+      const b = r0 * mu, b2 = 2 * b
       const reach = Math.max(0, -b + Math.sqrt(Math.max(0, b * b - r02 + top2)))
       const ds = reach * invSteps
-      let colR = 0, colM = 0
-      for (let k = 0; k < STEPS && colR < maxColR; k++) {
-        const s = (k + 0.5) * ds
-        const h = Math.sqrt(r02 + s * (s + 2 * b)) - R
-        const eR = Math.exp(-h * invHr)
-        colR += eR * ds
-        const eR2 = eR * eR
-        colM += (exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)) * ds
+      let sumR = 0, sumM = 0
+      if (ds > 0) {
+        const maxSumR = maxColR / ds
+        for (let k = 0; k < STEPS && sumR < maxSumR; k++) {
+          const s = (k + 0.5) * ds
+          const h = Math.sqrt(r02 + s * (s + b2)) - R
+          const eR = Math.exp(-h * invHr)
+          sumR += eR
+          const eR2 = eR * eR
+          sumM += exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)
+        }
       }
       const o = (j * n + i) * 4
-      lut.data[o] = Math.min(colR * invHr, ATMO_COLUMN_MAX)
-      lut.data[o + 1] = Math.min(colM * invHm, ATMO_COLUMN_MAX)
+      lut.data[o] = Math.min(sumR * ds * invHr, ATMO_COLUMN_MAX)
+      lut.data[o + 1] = Math.min(sumM * ds * invHm, ATMO_COLUMN_MAX)
       // The sun's strength where its height is mu, for sky.orbitalTerminator. Read only with that on.
       lut.data[o + 2] = localSunlight(mu)
       lut.data[o + 3] = 1
@@ -184,16 +187,15 @@ export function buildAtmoLut(shape: AtmoShape, out?: AtmoLut): AtmoLut {
 
 /** Read the table as the GPU does: bilinear, clamped at its edges. */
 export function sampleAtmoLut(lut: AtmoLut, altitudeFrac: number, sunCos: number, out: [number, number] = [0, 0]): [number, number] {
-  const n = ATMO_LUT_SIZE
-  const x = clamp(altitudeFrac, 0, 1) * (n - 1), y = clamp(sunCos * 0.5 + 0.5, 0, 1) * (n - 1)
-  const x0 = Math.min(n - 2, Math.floor(x)), y0 = Math.min(n - 2, Math.floor(y))
-  const fx = x - x0, fy = y - y0
+  const n = ATMO_LUT_SIZE, nm1 = n - 1, nm2 = n - 2
+  const x = clamp(altitudeFrac, 0, 1) * nm1, y = clamp(sunCos * 0.5 + 0.5, 0, 1) * nm1
+  const x0 = Math.min(nm2, Math.floor(x)), y0 = Math.min(nm2, Math.floor(y))
+  const fx = x - x0, fy = y - y0, omx = 1 - fx, omy = 1 - fy
+  const w00 = omx * omy, w10 = fx * omy, w01 = omx * fy, w11 = fx * fy
   const d = lut.data
-  for (let c = 0; c < 2; c++) {
-    const a = d[(y0 * n + x0) * 4 + c], b = d[(y0 * n + x0 + 1) * 4 + c]
-    const e = d[((y0 + 1) * n + x0) * 4 + c], f = d[((y0 + 1) * n + x0 + 1) * 4 + c]
-    out[c] = (a + (b - a) * fx) * (1 - fy) + (e + (f - e) * fx) * fy
-  }
+  const i00 = (y0 * n + x0) * 4, i10 = i00 + 4, i01 = i00 + n * 4, i11 = i01 + 4
+  out[0] = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
+  out[1] = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
   return out
 }
 
@@ -468,24 +470,28 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
   const sunlight = a.local > 0 ? 1 : atmoSunlight(sun[1], a.shape, altitude)
   const grade = lowSunGrade(sun[1])
   const tint = grade > 0 ? glowTint(p, _glow) : _glow
+  const airFloorScale = 0.1 * SKY_SCALE * air
   if (sunlight > 0 && a.sunScale > 0) {
     const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
-    for (let i = 0; i < 3; i++) {
-      const v = Math.max(0, ray.light[i] * sunlight)
-      const pwr = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
-      out[i] = a.sunScale * pwr * (grade > 0 ? 1 + (tint[i] * tint[i] - 1) * warm : 1)
-    }
+    const v0 = Math.max(0, ray.light[0] * sunlight)
+    const v1 = Math.max(0, ray.light[1] * sunlight)
+    const v2 = Math.max(0, ray.light[2] * sunlight)
+    const p0 = ATMO_POWER === 1.5 ? v0 * Math.sqrt(v0) : Math.pow(v0, ATMO_POWER)
+    const p1 = ATMO_POWER === 1.5 ? v1 * Math.sqrt(v1) : Math.pow(v1, ATMO_POWER)
+    const p2 = ATMO_POWER === 1.5 ? v2 * Math.sqrt(v2) : Math.pow(v2, ATMO_POWER)
+    out[0] = a.sunScale * p0 * (grade > 0 ? 1 + (tint[0] * tint[0] - 1) * warm : 1)
+    out[1] = a.sunScale * p1 * (grade > 0 ? 1 + (tint[1] * tint[1] - 1) * warm : 1)
+    out[2] = a.sunScale * p2 * (grade > 0 ? 1 + (tint[2] * tint[2] - 1) * warm : 1)
     const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
     const paleK = ATMO_DEEP_PALE * deep * (1 - grade)
     const gainK = 1 + (ATMO_DEEP_GAIN - 1) * deep
-    for (let i = 0; i < 3; i++) {
-      out[i] = (out[i] + (grey - out[i]) * paleK) * gainK
-        + (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
-    }
+    out[0] = (out[0] + (grey - out[0]) * paleK) * gainK + airFloorScale * ray.through[0] + SKY_FLOOR[0] * air
+    out[1] = (out[1] + (grey - out[1]) * paleK) * gainK + airFloorScale * ray.through[1] + SKY_FLOOR[1] * air
+    out[2] = (out[2] + (grey - out[2]) * paleK) * gainK + airFloorScale * ray.through[2] + SKY_FLOOR[2] * air
   } else {
-    for (let i = 0; i < 3; i++) {
-      out[i] = (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
-    }
+    out[0] = airFloorScale * ray.through[0] + SKY_FLOOR[0] * air
+    out[1] = airFloorScale * ray.through[1] + SKY_FLOOR[1] * air
+    out[2] = airFloorScale * ray.through[2] + SKY_FLOOR[2] * air
   }
   return grade > 0 ? gradeGlow(out, grade, tint) : out
 }
