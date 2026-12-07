@@ -1745,6 +1745,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    this.pointAt(undefined)
     this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined

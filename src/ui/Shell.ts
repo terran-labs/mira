@@ -3311,6 +3311,7 @@ export class Shell implements System {
       !this.menuVisible || this.overlay.inert || !this.element.classList.contains('galaxy-open') ||
       this.lobbySheets.some(sheet => sheet.isOpen)) return
     this.creationOpen = true
+    const restoreKey = document.activeElement === opener
     this.overlay.inert = true
     const signal = this.abort.signal
     const output = this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
@@ -3326,7 +3327,7 @@ export class Shell implements System {
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false
         galaxy.enabled = true
-        opener.focus({ preventScroll: true })
+        if (restoreKey) opener.focus({ preventScroll: true })
       }
     }
   }
