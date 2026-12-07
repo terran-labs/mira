@@ -51,14 +51,18 @@ function stats(): PhaseStats {
 const phases = [stats(), stats()] as const
 /** Number of completed synchronous graph builds and pipeline requests since startup. */
 export function shaderWorkCount(): number {
-  let count = 0
-  for (const phase of phases) for (const kind of work) count += phase.totals[kind].calls
-  return count
+  const t0 = phases[0].totals
+  const t1 = phases[1].totals
+  return (
+    t0['Node build'].calls + t0['Render pipeline'].calls + t0['Compute pipeline'].calls
+    + t1['Node build'].calls + t1['Render pipeline'].calls + t1['Compute pipeline'].calls
+  )
 }
 
 /** Completed CPU build calls since the first gameplay overlay faded. */
 export function lateShaderWorkCount(): number {
-  return work.reduce((total, kind) => total + phases[1].totals[kind].calls, 0)
+  const t1 = phases[1].totals
+  return t1['Node build'].calls + t1['Render pipeline'].calls + t1['Compute pipeline'].calls
 }
 
 let revealAt = Infinity
@@ -116,8 +120,15 @@ export function endShaderTiming(kind: ShaderWork, phase: Phase, start: number, e
   // Calls are synchronous and paired in finally. Only the outer span contributes to
   // wall time. Counts and inclusive totals belong to the phase in which a call started.
   if (--depth === 0) {
-    phases[0].wallMs += Math.max(0, Math.min(end, revealAt) - start)
-    phases[1].wallMs += Math.max(0, end - Math.max(start, revealAt))
+    if (revealAt === Infinity) {
+      if (end > start) phases[0].wallMs += end - start
+    } else if (start >= revealAt) {
+      if (end > start) phases[1].wallMs += end - start
+    } else {
+      const preEnd = end < revealAt ? end : revealAt
+      if (preEnd > start) phases[0].wallMs += preEnd - start
+      if (end > revealAt) phases[1].wallMs += end - revealAt
+    }
   }
 
   const row = phases[phase]
