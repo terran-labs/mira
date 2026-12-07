@@ -5,6 +5,9 @@ const segA: Point = { x: 0, y: 0, z: 0 }
 const segB: Point = { x: 0, y: 0, z: 0 }
 const cuts: number[] = []
 const compareAsc = (a: number, b: number) => a - b
+let lastSize = -1
+let lastInvSize = 0
+let lastHalfSize = 0
 
 /**
  * Split a sight line at tile boundaries. The physics terrain is canonical, while the camera
@@ -13,7 +16,22 @@ const compareAsc = (a: number, b: number) => a - b
  */
 export function wrappedOccluded(from: Point, to: Point, size: number, hit: (a: Point, b: Point) => boolean): boolean {
   if (!(size > 0)) return hit(from, to)
-  const invSize = 1 / size
+  if (size !== lastSize) {
+    lastSize = size
+    lastInvSize = 1 / size
+    lastHalfSize = size * 0.5
+  }
+  const half = lastHalfSize
+  // Canonical-tile fast path avoids four Math.floor calls for rays staying inside the home tile.
+  if (
+    from.x >= -half && from.x < half &&
+    to.x >= -half && to.x < half &&
+    from.z >= -half && from.z < half &&
+    to.z >= -half && to.z < half
+  ) {
+    return hit(from, to)
+  }
+  const invSize = lastInvSize
   const tx0 = Math.floor(from.x * invSize + .5), tx1 = Math.floor(to.x * invSize + .5)
   const tz0 = Math.floor(from.z * invSize + .5), tz1 = Math.floor(to.z * invSize + .5)
   // Fast path: endpoints stay in the same tile (no seam crossing), zero allocations.
