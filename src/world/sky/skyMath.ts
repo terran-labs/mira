@@ -127,16 +127,21 @@ export function atmosphereOpticalScale(atmosphere = 1): number {
 }
 
 export function betaR(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
-  const air = atmosphereOpticalScale(p.atmosphere)
-  for (let i = 0; i < 3; i++) out[i] = Math.max(0, p.rayleighColor[i]) * 1e-6 * Math.max(0, p.rayleigh) * air
+  const k = 1e-6 * Math.max(0, p.rayleigh) * atmosphereOpticalScale(p.atmosphere)
+  const rc = p.rayleighColor
+  out[0] = Math.max(0, rc[0]) * k
+  out[1] = Math.max(0, rc[1]) * k
+  out[2] = Math.max(0, rc[2]) * k
   return out
 }
 
 export function betaM(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   const a = atmosphereOpticalScale(p.atmosphere)
   const mieAir = a <= 1 ? a : 1 + (a - 1) * 0.65
-  const c = 0.2 * p.turbidity * 10e-18
-  for (let i = 0; i < 3; i++) out[i] = Math.max(0, 0.434 * c * MIE_CONST[i] * p.mieCoefficient) * mieAir
+  const k = Math.max(0, 0.434 * 0.2 * p.turbidity * 10e-18 * p.mieCoefficient) * mieAir
+  out[0] = MIE_CONST[0] * k
+  out[1] = MIE_CONST[1] * k
+  out[2] = MIE_CONST[2] * k
   return out
 }
 
@@ -163,8 +168,10 @@ export function opticalInverse(dirY: number): number {
  */
 export function nightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   const r = p.rayleighColor
-  const m = Math.max(r[0], r[1], r[2], BETA_EPSILON)
-  for (let i = 0; i < 3; i++) out[i] = 0.25 + 0.75 * Math.max(0, r[i]) / m
+  const invM = 0.75 / Math.max(r[0], r[1], r[2], BETA_EPSILON)
+  out[0] = 0.25 + Math.max(0, r[0]) * invM
+  out[1] = 0.25 + Math.max(0, r[1]) * invM
+  out[2] = 0.25 + Math.max(0, r[2]) * invM
   return out
 }
 /** Night sky radiance at the zenith when nightBrightness is 1. */
@@ -308,9 +315,11 @@ export function gradeGlow(c: RGB, w: number, tint: RGB = GLOW_WARM): RGB {
   const hi = Math.max(c[0], c[1], c[2]), lo = Math.min(c[0], c[1], c[2])
   const sat = hi > 0 ? (hi - lo) / hi : 0
   const lean = Math.min(1, 1.5 * w) * Math.max(GLOW_DESAT * smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, L), SAT_LEAN * smoothstep(0.15, 0.6, sat) * coolness(c))
-  const invL = (1 - lean) / L
+  const scale = (1 - lean) * graded / L
   const tintScaled = lean * graded
-  for (let i = 0; i < 3; i++) c[i] = c[i] * invL * graded + tint[i] * tintScaled
+  c[0] = c[0] * scale + tint[0] * tintScaled
+  c[1] = c[1] * scale + tint[1] * tintScaled
+  c[2] = c[2] * scale + tint[2] * tintScaled
   return c
 }
 
@@ -353,9 +362,52 @@ export function forwardGlow(dir: Vec3, sun: Vec3, p: SkyParams, out: RGB = [0, 0
   const cosTheta = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
   out[0] = out[1] = out[2] = 0
   if (!(cosTheta > GLOW_CAP_COS) || !(share > 0)) return out
-  scatterGraded(dir, sun, p, 1, out)
-  const capped = scatterGraded(dir, sun, p, GLOW_CAP_COS, _capped)
-  for (let i = 0; i < 3; i++) out[i] = Math.max(0, out[i] - capped[i]) * share
+  const E = sunE(sun[1])
+  if (E <= 0) return out
+  // Fuse full and capped scatter evaluations to share betaR/betaM, optical air mass, exp(), and tint.
+  const bR = betaR(p, _bR)
+  const bM = betaM(p, _bM)
+  const inv = opticalInverse(dir[1])
+  const sR = RAYLEIGH_ZENITH_LENGTH * inv
+  const sM = MIE_ZENITH_LENGTH * inv
+  const c = cosTheta * 0.5 + 0.5
+  const rPhase = THREE_OVER_SIXTEENPI * (1 + c * c)
+  const g = clamp(p.mieDirectionalG, 0, 0.9999)
+  const g2 = g * g
+  const mieNum = ONE_OVER_FOURPI * (1 - g2)
+  const mDen1 = Math.max(1e-6, 1 - 2 * g * cosTheta + g2)
+  const mPhase1 = mieNum / (mDen1 * Math.sqrt(mDen1))
+  const mDen2 = Math.max(1e-6, 1 - 2 * g * GLOW_CAP_COS + g2)
+  const mPhase2 = mieNum / (mDen2 * Math.sqrt(mDen2))
+  const hb = Math.max(0, 1 - sun[1])
+  const hb2 = hb * hb
+  const horizonBlend = clamp(hb2 * hb2 * hb, 0, 1)
+  const capped = _capped
+  for (let i = 0; i < 3; i++) {
+    const br = bR[i], bm = bM[i]
+    const fex = Math.exp(-(br * sR + bm * sM))
+    const invSum = 1 / Math.max(br + bm, BETA_EPSILON)
+    const eOneMinus = E * (1 - fex), l0 = 0.1 * fex, floor = SKY_FLOOR[i]
+    const ratio1 = (br * rPhase + bm * mPhase1) * invSum
+    const linBase1 = Math.max(0, eOneMinus * ratio1)
+    let lin1 = linBase1 * Math.sqrt(linBase1)
+    if (horizonBlend > 0) lin1 *= 1 + (Math.sqrt(E * ratio1 * fex) - 1) * horizonBlend
+    out[i] = (lin1 + l0) * SKY_SCALE + floor
+    const ratio2 = (br * rPhase + bm * mPhase2) * invSum
+    const linBase2 = Math.max(0, eOneMinus * ratio2)
+    let lin2 = linBase2 * Math.sqrt(linBase2)
+    if (horizonBlend > 0) lin2 *= 1 + (Math.sqrt(E * ratio2 * fex) - 1) * horizonBlend
+    capped[i] = (lin2 + l0) * SKY_SCALE + floor
+  }
+  const w = lowSunGrade(sun[1])
+  if (w > 0) {
+    const tint = glowTint(p, _glow)
+    gradeGlow(out, w, tint)
+    gradeGlow(capped, w, tint)
+  }
+  out[0] = Math.max(0, out[0] - capped[0]) * share
+  out[1] = Math.max(0, out[1] - capped[1]) * share
+  out[2] = Math.max(0, out[2] - capped[2]) * share
   return out
 }
 const _capped: RGB = [0, 0, 0]
@@ -369,10 +421,10 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
   const sR = RAYLEIGH_ZENITH_LENGTH * inv
   const sM = MIE_ZENITH_LENGTH * inv
   if (E <= 0) {
-    for (let i = 0; i < 3; i++) {
-      const fex = Math.exp(-(bR[i] * sR + bM[i] * sM))
-      out[i] = 0.1 * fex * SKY_SCALE + SKY_FLOOR[i]
-    }
+    const k = 0.1 * SKY_SCALE
+    out[0] = Math.exp(-(bR[0] * sR + bM[0] * sM)) * k + SKY_FLOOR[0]
+    out[1] = Math.exp(-(bR[1] * sR + bM[1] * sM)) * k + SKY_FLOOR[1]
+    out[2] = Math.exp(-(bR[2] * sR + bM[2] * sM)) * k + SKY_FLOOR[2]
   } else {
     const cosTheta = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
     const c = cosTheta * 0.5 + 0.5
@@ -385,8 +437,9 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
     const hb2 = hb * hb
     const horizonBlend = clamp(hb2 * hb2 * hb, 0, 1)
     for (let i = 0; i < 3; i++) {
-      const fex = Math.exp(-(bR[i] * sR + bM[i] * sM))
-      const ratio = (bR[i] * rPhase + bM[i] * mPhase) / Math.max(bR[i] + bM[i], BETA_EPSILON)
+      const br = bR[i], bm = bM[i]
+      const fex = Math.exp(-(br * sR + bm * sM))
+      const ratio = (br * rPhase + bm * mPhase) / Math.max(br + bm, BETA_EPSILON)
       const linBase = Math.max(0, E * ratio * (1 - fex))
       let lin = linBase * Math.sqrt(linBase)
       if (horizonBlend > 0) lin *= 1 + (Math.sqrt(E * ratio * fex) - 1) * horizonBlend
@@ -442,12 +495,20 @@ export function sunlightColor(sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RG
   const inv = opticalInverse(sun[1])
   const sR = RAYLEIGH_ZENITH_LENGTH * inv
   const sM = MIE_ZENITH_LENGTH * inv
-  for (let i = 0; i < 3; i++) out[i] = Math.exp(-(bR[i] * sR + bM[i] * sM)) * fade
+  out[0] = Math.exp(-(bR[0] * sR + bM[0] * sM)) * fade
+  out[1] = Math.exp(-(bR[1] * sR + bM[1] * sM)) * fade
+  out[2] = Math.exp(-(bR[2] * sR + bM[2] * sM)) * fade
   // Low sun: keep the light's brightness, give most of its colour to the planet's glow tint.
-  const w = lowSunGrade(sun[1]) * SUN_DESAT * coolness(out), L = luminance(out)
-  if (w > 0 && L > 1e-9) {
-    const tint = glowTint(p, _glow)
-    for (let i = 0; i < 3; i++) out[i] = out[i] * (1 - w) + tint[i] * L * w
+  const grade = lowSunGrade(sun[1])
+  if (grade > 0) {
+    const w = grade * SUN_DESAT * coolness(out), L = luminance(out)
+    if (w > 0 && L > 1e-9) {
+      const tint = glowTint(p, _glow)
+      const keep = 1 - w, lw = L * w
+      out[0] = out[0] * keep + tint[0] * lw
+      out[1] = out[1] * keep + tint[1] * lw
+      out[2] = out[2] * keep + tint[2] * lw
+    }
   }
   return out
 }
@@ -522,6 +583,8 @@ export function autoExposure(skyLuminance: number, strength: number): number {
 
 /** Replace non finite channels with 0 and clamp to [0, max]. Keeps GPU uniforms sane. */
 export function sanitizeRGB(c: RGB, max = 1e3): RGB {
-  for (let i = 0; i < 3; i++) c[i] = Number.isFinite(c[i]) ? clamp(c[i], 0, max) : 0
+  c[0] = Number.isFinite(c[0]) ? clamp(c[0], 0, max) : 0
+  c[1] = Number.isFinite(c[1]) ? clamp(c[1], 0, max) : 0
+  c[2] = Number.isFinite(c[2]) ? clamp(c[2], 0, max) : 0
   return c
 }
