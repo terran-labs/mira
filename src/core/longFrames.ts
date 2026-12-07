@@ -79,6 +79,7 @@ export class LongFrames {
   private readonly starts = new Float64Array(128)
   private readonly ends = new Float64Array(this.starts.length)
   private regions = 0
+  private maxTouchedLabel = -1
 
   private makeTop() {
     return Array.from({ length: 10 }, () => ({
@@ -122,9 +123,11 @@ export class LongFrames {
       if (this.labels.length >= this.current.ms.length) id = 0
       else { id = this.labels.length; this.labels.push(name); this.ids.set(name, id) }
     }
-    this.current.ms[id] += end - start
-    this.coverOutsideCallback(start, end)
-    this.current.counts[id]++
+    const row = this.current
+    row.ms[id] += end - start
+    if (this.finishedCallback) this.coverOutsideCallback(start, end)
+    row.counts[id]++
+    if (id > this.maxTouchedLabel) this.maxTouchedLabel = id
   }
 
   event(name: string) {
@@ -142,75 +145,77 @@ export class LongFrames {
   begin(now: number, frame: number, backend: string, quality: number, vehicle: string) {
     const row = this.current
     this.lastIntervalForeground = this.active && row.focus === 'foreground'
-    if (this.active) row.intervalMs = now - row.startMs
-    if (this.active && row.focus === 'foreground' && row.view === 'playing') {
-      const at = this.played++ & PLAY_MASK
-      this.playFrames[at] = row.frame
-      this.playStarts[at] = row.startMs
-      if (row.intervalMs > 1000) this.freezes++
-      this.playEnds[at] = now
-      this.playDurations[at] = now - row.startMs
-    }
-    if (this.active && now - row.startMs > THRESHOLD_MS) {
-      const saved = this.ring[this.sequence++ & CAPACITY_MASK]
-      copyContext(saved, row)
-      saved.trailCount = 0
-      if (row.intervalMs >= SPIKE_MS) {
-        for (let i = Math.max(0, this.recentCount - TRAIL); i < this.recentCount; i++) {
-          const previous = this.recent[i % TRAIL]
-          const index = saved.trailCount++
-          const copy = saved.trail[index] ?? (saved.trail[index] = crumb())
-          copyContext(copy, previous)
-          copy.spanCount = previous.spanCount; copy.eventCount = previous.eventCount
-          copyValues(copy.events, previous.events, copy.eventCount); copyValues(copy.ids, previous.ids, copy.spanCount)
-          copyValues(copy.ms, previous.ms, copy.spanCount); copyValues(copy.calls, previous.calls, copy.spanCount)
-        }
+    if (this.active) {
+      const intervalMs = now - row.startMs
+      row.intervalMs = intervalMs
+      if (row.focus === 'foreground' && row.view === 'playing') {
+        const at = this.played++ & PLAY_MASK
+        this.playFrames[at] = row.frame
+        this.playStarts[at] = row.startMs
+        if (intervalMs > 1000) this.freezes++
+        this.playEnds[at] = now
+        this.playDurations[at] = intervalMs
       }
-      saved.frame = row.frame; saved.callbackMs = row.callbackMs
-      saved.backend = row.backend; saved.quality = row.quality; saved.vehicle = row.vehicle; saved.view = row.view; saved.warmVehicle = row.warmVehicle
-      saved.focus = row.focus
-      saved.partialCoverage = row.partialCoverage
-      let accounted = row.callbackMs
-      for (let i = 0; i < this.regions; i++) accounted += this.ends[i] - this.starts[i]
-      saved.accountedMs = Math.min(saved.intervalMs, accounted)
-      const labelCount = this.labels.length
-      if (row.focus !== 'foreground') this.excluded++
-      else {
-        const group = row.view === 'playing' ? 0 : 1
-        this.longCounts[group]++
-        const list = this.top[group]
-        let lowest = list[0]
-        for (let i = 1; i < list.length; i++) if (list[i].duration < lowest.duration) lowest = list[i]
-        if (saved.intervalMs > lowest.duration) {
-          lowest.duration = saved.intervalMs
-          lowest.frame = row.frame
-          lowest.trigger = row.eventCount ? row.events[0] : 'unknown'
-          lowest.span = 'unattributed'
-          lowest.spanMs = 0
-          lowest.accounted = saved.accountedMs
-          lowest.partial = row.partialCoverage
-          for (let i = 0; i < labelCount; i++) {
-            if (row.ms[i] > lowest.spanMs) {
-              lowest.spanMs = row.ms[i]
-              lowest.span = this.labels[i]
+      if (intervalMs > THRESHOLD_MS) {
+        const saved = this.ring[this.sequence++ & CAPACITY_MASK]
+        copyContext(saved, row)
+        saved.trailCount = 0
+        if (intervalMs >= SPIKE_MS) {
+          for (let i = Math.max(0, this.recentCount - TRAIL); i < this.recentCount; i++) {
+            const previous = this.recent[i % TRAIL]
+            const index = saved.trailCount++
+            const copy = saved.trail[index] ?? (saved.trail[index] = crumb())
+            copyContext(copy, previous)
+            copy.spanCount = previous.spanCount; copy.eventCount = previous.eventCount
+            copyValues(copy.events, previous.events, copy.eventCount); copyValues(copy.ids, previous.ids, copy.spanCount)
+            copyValues(copy.ms, previous.ms, copy.spanCount); copyValues(copy.calls, previous.calls, copy.spanCount)
+          }
+        }
+        saved.frame = row.frame; saved.callbackMs = row.callbackMs
+        saved.backend = row.backend; saved.quality = row.quality; saved.vehicle = row.vehicle; saved.view = row.view; saved.warmVehicle = row.warmVehicle
+        saved.focus = row.focus
+        saved.partialCoverage = row.partialCoverage
+        let accounted = row.callbackMs
+        for (let i = 0; i < this.regions; i++) accounted += this.ends[i] - this.starts[i]
+        saved.accountedMs = Math.min(intervalMs, accounted)
+        const labelCount = this.labels.length
+        if (row.focus !== 'foreground') this.excluded++
+        else {
+          const group = row.view === 'playing' ? 0 : 1
+          this.longCounts[group]++
+          const list = this.top[group]
+          let lowest = list[0]
+          for (let i = 1; i < list.length; i++) if (list[i].duration < lowest.duration) lowest = list[i]
+          if (intervalMs > lowest.duration) {
+            lowest.duration = intervalMs
+            lowest.frame = row.frame
+            lowest.trigger = row.eventCount ? row.events[0] : 'unknown'
+            lowest.span = 'unattributed'
+            lowest.spanMs = 0
+            lowest.accounted = saved.accountedMs
+            lowest.partial = row.partialCoverage
+            for (let i = 0; i < labelCount; i++) {
+              if (row.ms[i] > lowest.spanMs) {
+                lowest.spanMs = row.ms[i]
+                lowest.span = this.labels[i]
+              }
             }
           }
         }
+        for (let i = 0; i < labelCount; i++) {
+          saved.ms[i] = row.ms[i]
+          saved.counts[i] = row.counts[i]
+        }
+        saved.lastEvent = this.lastEvent; saved.lastEventMs = this.lastEventMs
+        saved.eventCount = row.eventCount; saved.eventsTruncated = row.eventsTruncated
+        for (let i = 0; i < row.eventCount; i++) saved.events[i] = row.events[i]
       }
-      for (let i = 0; i < labelCount; i++) {
-        saved.ms[i] = row.ms[i]
-        saved.counts[i] = row.counts[i]
-      }
-      saved.lastEvent = this.lastEvent; saved.lastEventMs = this.lastEventMs
-      saved.eventCount = row.eventCount; saved.eventsTruncated = row.eventsTruncated
-      for (let i = 0; i < row.eventCount; i++) saved.events[i] = row.events[i]
-    }
-    if (this.active) {
       const slot = this.recent[this.recentCount++ % TRAIL]
       copyContext(slot, row)
       copyValues(slot.events, row.events, row.eventCount)
       slot.spanCount = 0; slot.eventCount = row.eventCount
-      for (let i = 0; i < this.labels.length; i++) {
+      const spanEnd = this.maxTouchedLabel + 1
+      for (let i = 0; i < spanEnd; i++) {
         if (row.ms[i] > 2) {
           const j = slot.spanCount++
           slot.ids[j] = i; slot.ms[j] = row.ms[i]; slot.calls[j] = row.counts[i]
@@ -226,7 +231,11 @@ export class LongFrames {
     row.focus = !this.foreground ? 'background' : now < this.settlingUntil ? 'returning to foreground' : 'foreground'
     row.frame = frame; row.startMs = now; row.callbackMs = 0
     row.backend = backend; row.quality = quality; row.vehicle = vehicle; row.view = 'unknown'; row.warmVehicle = ''
-    row.ms.fill(0, 0, this.labels.length); row.counts.fill(0, 0, this.labels.length)
+    if (this.maxTouchedLabel >= 0) {
+      const clearEnd = this.maxTouchedLabel + 1
+      row.ms.fill(0, 0, clearEnd); row.counts.fill(0, 0, clearEnd)
+      this.maxTouchedLabel = -1
+    }
     row.eventCount = 0; row.eventsTruncated = false
     this.active = true
   }
@@ -273,7 +282,7 @@ export class LongFrames {
     const first = Math.max(0, this.sequence - CAPACITY)
     const frames = []
     for (let i = Math.max(first, Math.trunc(after)); i < this.sequence; i++) {
-      const s = this.ring[i % CAPACITY]
+      const s = this.ring[i & CAPACITY_MASK]
       const spans = []
       for (let j = 0; j < this.labels.length; j++) {
         if (s.counts[j]) spans.push({ name: this.labels[j], calls: s.counts[j], ms: s.ms[j] })
@@ -331,9 +340,10 @@ export class LongFrames {
     const intervals: number[] = []
     const first = Math.max(0, this.played - this.playEnds.length)
     let total = 0
+    const cutoff = now - 60000
     for (let i = this.played - 1; i >= first; i--) {
-      const at = i % this.playEnds.length
-      if (this.playEnds[at] <= now - 60000) break
+      const at = i & PLAY_MASK
+      if (this.playEnds[at] <= cutoff) break
       intervals.push(this.playDurations[at])
       total += this.playDurations[at]
     }
@@ -372,7 +382,7 @@ export class LongFrames {
 
   summary() {
     if (!this.sequence) return 'No game-frame intervals over 33.3 ms recorded.'
-    const last = this.ring[(this.sequence - 1) % CAPACITY]
+    const last = this.ring[(this.sequence - 1) & CAPACITY_MASK]
     const name = last.eventCount ? last.events.slice(0, last.eventCount).join(', ') : 'trigger unknown'
     let largest = -1
     for (let i = 0; i < this.labels.length; i++) {
