@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, mx_fractal_noise_float, renderGroup,
-  select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  select, sin, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { applyCurve } from '../curve'
@@ -31,6 +31,13 @@ export interface Fall {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, lo: number, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: N, lo: number, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
 
 /** Stable hash to [0, 1). */
 function hash(i: number): number {
@@ -305,9 +312,9 @@ export class WaterfallMist {
     const fadeFwd = Fn(() => {
       const out = vec2(0, 0).toVar()
       If(active, () => {
-        const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
-        const nearFade = smoothstep(2, 7, dist)
-        const farFade = float(1).sub(smoothstep(130, 240, dist))
+        const lifeFade = hermite(age, 0, 1 / 0.16).mul(invHermite(age, 0.38, 1 / 0.62))
+        const nearFade = hermite(dist, 2, 1 / 5)
+        const farFade = invHermite(dist, 130, 1 / 110)
         const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
         const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
         out.assign(vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter))
@@ -339,7 +346,7 @@ export class WaterfallMist {
         )
         const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5).toVar()
         const radialDist = r2.sqrt().add(coarse.sub(0.5).mul(0.42))
-        const sd = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0).toVar()
+        const sd = invHermite(radialDist, 0.08, 1 / 0.9).max(0).toVar()
         If(sd.greaterThan(0.001), () => {
           const fine = float(0.5).toVar()
           // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
@@ -350,7 +357,7 @@ export class WaterfallMist {
             ).mul(0.5).add(0.5))
           })
           const fbm = coarse.mul(0.62).add(fine.mul(0.38))
-          const wispMask = smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7)))
+          const wispMask = hermite(fbm.mul(sd.pow(0.7)), 0.18, 1 / 0.6)
           const zBulge = float(0.28284271).toVar()
           const invNorm = float(1).toVar()
           // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08): skip inverseSqrt on the 92% interior
@@ -362,7 +369,7 @@ export class WaterfallMist {
           })
           const nLocal = vec3(q.x, q.y, zBulge).mul(invNorm).toVar()
           const ndotl = nLocal.dot(vMistSunDots).clamp(-1, 1)
-          const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
+          const wrapDiffuse = hermite(ndotl, -0.35, 1 / 1.2)
           const normalY = nLocal.dot(vMistYBasis)
           const hemiFactor = normalY.mul(0.5).add(0.5)
           const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
