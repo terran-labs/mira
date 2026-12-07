@@ -64,6 +64,7 @@ const lines = new WeakMap<Vehicle, Set<DuckFollower>>()
 export class DuckFollower {
   private readonly crumbX = new Float64Array(CRUMBS)
   private readonly crumbZ = new Float64Array(CRUMBS)
+  private readonly crumbStep = new Float64Array(CRUMBS)
   private crumbHead = 0
   private crumbCount = 0
   private leader: Vehicle | null = null
@@ -100,8 +101,10 @@ export class DuckFollower {
 
   /** Place in line among everyone following the same leader: lower spawn index goes first. */
   private rank(): number {
+    const set = lines.get(this.leader!)
+    if (!set) return 0
     let rank = 0
-    for (const other of lines.get(this.leader!) ?? []) if (other !== this && other.active && other.vehicle.body.isValid() && other.index < this.index) rank++
+    for (const other of set) if (other !== this && other.active && other.vehicle.body.isValid() && other.index < this.index) rank++
     return rank
   }
 
@@ -133,6 +136,7 @@ export class DuckFollower {
       if (lastDistSq > 900) { this.crumbHead = 0; this.crumbCount = 0 }
     }
     if (this.crumbCount === 0 || lastDistSq >= CRUMB * CRUMB) {
+      const stepDist = this.crumbCount === 0 ? 0 : Math.sqrt(lastDistSq)
       let writeIdx: number
       if (this.crumbCount < CRUMBS) {
         writeIdx = (this.crumbHead + this.crumbCount) % CRUMBS
@@ -143,6 +147,7 @@ export class DuckFollower {
       }
       this.crumbX[writeIdx] = leaderAt.x
       this.crumbZ[writeIdx] = leaderAt.z
+      this.crumbStep[writeIdx] = stepDist
     }
     this.stoppedFor = speed < STOPPED_SPEED ? this.stoppedFor + dt : 0
     const rank = this.rank(), a = this.aim
@@ -170,8 +175,9 @@ export class DuckFollower {
       // Gather in an arc behind the leader, alternating sides outwards, never in front.
       const ring = Math.floor(rank / 5), slot = rank % 5
       const turn = Math.min(Math.PI - GATHER_FRONT_CLEAR, Math.ceil(slot / 2) * 0.6) * (slot % 2 ? 1 : -1)
-      const angle = Math.atan2(-nz, -nx) + turn, radius = GATHER_RADIUS + ring * 5
-      let x = leaderAt.x + Math.cos(angle) * radius, z = leaderAt.z + Math.sin(angle) * radius
+      const ct = Math.cos(turn), st = Math.sin(turn), radius = GATHER_RADIUS + ring * 5
+      // Rotate unit (-nx, -nz) by turn without atan2.
+      let x = leaderAt.x + (-nx * ct + nz * st) * radius, z = leaderAt.z + (-nz * ct - nx * st) * radius
       if (!ok(x, z)) { x = leaderAt.x - nx * radius; z = leaderAt.z - nz * radius }
       a.x = x; a.z = z; a.mode = 'gather'
       const dgx = x - here.x, dgz = z - here.z, d = Math.sqrt(dgx * dgx + dgz * dgz)
@@ -190,17 +196,20 @@ export class DuckFollower {
     }
     this.arrived = false
 
-    // In line: walk back along the leader's track to this follower's place.
+    // In line: walk back along the leader's track to this follower's place using cached segment lengths.
     const want = LINE_START + rank * LINE_SPACING
     const count = this.crumbCount, head = this.crumbHead
     let x = leaderAt.x - nx * want, z = leaderAt.z - nz * want, walked = 0, placeAt = count - 1
     for (let i = count - 1; i > 0; i--) {
       const pi = (head + i) % CRUMBS, oi = (head + i - 1) % CRUMBS
-      const px = this.crumbX[pi], pz = this.crumbZ[pi], ox = this.crumbX[oi], oz = this.crumbZ[oi]
-      const sdx = px - ox, sdz = pz - oz, step = Math.sqrt(sdx * sdx + sdz * sdz)
-      if (walked + step >= want) { const t = (want - walked) / (step || 1); x = px + (ox - px) * t; z = pz + (oz - pz) * t; placeAt = i; walked = want; break }
+      const step = this.crumbStep[pi]
+      if (walked + step >= want) {
+        const px = this.crumbX[pi], pz = this.crumbZ[pi], ox = this.crumbX[oi], oz = this.crumbZ[oi]
+        const t = (want - walked) / (step || 1)
+        x = px + (ox - px) * t; z = pz + (oz - pz) * t; placeAt = i; walked = want; break
+      }
       walked += step
-      if (i === 1) { x = ox; z = oz; placeAt = 0 }
+      if (i === 1) { x = this.crumbX[oi]; z = this.crumbZ[oi]; placeAt = 0 }
     }
     const dlx = x - here.x, dlz = z - here.z, d = Math.sqrt(dlx * dlx + dlz * dlz)
     a.mode = 'line'; a.far = d > 25
@@ -209,23 +218,27 @@ export class DuckFollower {
     // Steer along the track, not across to the place: aiming straight at a point twenty
     // metres on round a switchback cuts the corner and goes over the edge. Aim a short look
     // ahead of the nearest breadcrumb, never past the place itself.
-    let near = -1, nearD2 = Infinity
-    for (let i = 0; i < count; i++) {
-      const idx = (head + i) % CRUMBS
-      const cdx = this.crumbX[idx] - here.x, cdz = this.crumbZ[idx] - here.z, e2 = cdx * cdx + cdz * cdz
-      if (e2 < nearD2) { nearD2 = e2; near = i }
-    }
-    let ownSpeed = knownOwnSpeed
-    if (ownSpeed === undefined) {
-      const own = this.vehicle.body.linvel()
-      ownSpeed = Math.sqrt(own.x * own.x + own.z * own.z)
-    }
-    const look = Math.max(8, Math.min(16, ownSpeed * 1.2))
-    const ahead = near + Math.ceil(look / CRUMB)
-    if (near >= 0 && nearD2 < 144 && ahead < placeAt) {
-      const aIdx = (head + ahead) % CRUMBS
-      a.x = this.crumbX[aIdx]; a.z = this.crumbZ[aIdx]
-      return this.flourishing(dt, a)
+    if (count > 1 && placeAt > 0) {
+      let near = -1, nearD2 = Infinity
+      for (let i = 0; i < count; i++) {
+        const idx = (head + i) % CRUMBS
+        const cdx = this.crumbX[idx] - here.x, cdz = this.crumbZ[idx] - here.z, e2 = cdx * cdx + cdz * cdz
+        if (e2 < nearD2) { nearD2 = e2; near = i }
+      }
+      if (near >= 0 && nearD2 < 144) {
+        let ownSpeed = knownOwnSpeed
+        if (ownSpeed === undefined) {
+          const own = this.vehicle.body.linvel()
+          ownSpeed = Math.sqrt(own.x * own.x + own.z * own.z)
+        }
+        const look = Math.max(8, Math.min(16, ownSpeed * 1.2))
+        const ahead = near + Math.ceil(look / CRUMB)
+        if (ahead < placeAt) {
+          const aIdx = (head + ahead) % CRUMBS
+          a.x = this.crumbX[aIdx]; a.z = this.crumbZ[aIdx]
+          return this.flourishing(dt, a)
+        }
+      }
     }
     // At its place: loose, not regimented. Alternate a step to either side, more for a
     // playful one, where the ground there will take it. On a narrow road that falls back to

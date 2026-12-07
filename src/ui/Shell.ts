@@ -3991,6 +3991,9 @@ export class Shell implements System {
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
   private bootSettled = false
+  private lastLobbySeed: number | null = null
+  private lastLobbyTime = NaN
+  private lastLobbyClockMin = -1
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
@@ -4074,13 +4077,24 @@ export class Shell implements System {
     this.lobbySettings.update()
     this.mobileNudge.sync()
     const dom = this.lobbyDom
-    if (document.activeElement !== dom.seed && dom.seed.dataset.dirty !== 'true') assign(dom.seed, 'value', String(worldSeed.value))
+    const seedVal = worldSeed.value
+    if (document.activeElement !== dom.seed && dom.seed.dataset.dirty !== 'true' && seedVal !== this.lastLobbySeed) {
+      this.lastLobbySeed = seedVal
+      assign(dom.seed, 'value', String(seedVal))
+    }
     const time = currentHour()
     // This block runs every frame while the lobby shows, so each write below happens only on a
     // change: a same-value write of a reflected attribute (disabled, hidden, min, max) still counts
     // as an attribute change and restyles the page through the shell's :has() rules (liveText.ts).
-    assign(dom.skyTime, 'value', String(time))
-    setLiveText(dom.skyTimeValue, `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`)
+    if (time !== this.lastLobbyTime) {
+      this.lastLobbyTime = time
+      assign(dom.skyTime, 'value', String(time))
+      const hh = Math.floor(time) % 24, mm = Math.floor((time % 1) * 60), clockMin = hh * 60 + mm
+      if (clockMin !== this.lastLobbyClockMin) {
+        this.lastLobbyClockMin = clockMin
+        setLiveText(dom.skyTimeValue, `${hh < 10 ? '0' : ''}${hh}:${mm < 10 ? '0' : ''}${mm}`)
+      }
+    }
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
