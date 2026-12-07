@@ -44,17 +44,21 @@ export async function createScene(
   signal: AbortSignal,
 ) {
   const renderer = new T.WebGPURenderer({ canvas, antialias: true, forceWebGL: webgl })
-  const disposeRenderer = async () => {
-    await renderer.dispose()
-    // Three releases contexts for canvases it creates. The terrain workbench
-    // supplies its own canvas, so release that WebGL context explicitly too.
-    const context = renderer.getContext()
-    if (context instanceof WebGL2RenderingContext && !context.isContextLost())
-      context.getExtension('WEBGL_lose_context')?.loseContext()
+  let gl: WebGL2RenderingContext | undefined
+  const disposeRenderer = () => {
+    void renderer.dispose()
+    // Three releases only contexts on its own canvas. The frame can disappear
+    // before an awaited disposer resumes, so release our canvas now.
+    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
   signal.addEventListener('abort', disposeRenderer, { once: true })
   await renderer.init()
-  if (signal.aborted) return
+  const context = renderer.getContext()
+  if (context instanceof WebGL2RenderingContext) gl = context
+  if (signal.aborted) {
+    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return
+  }
   signal.removeEventListener('abort', disposeRenderer)
   canvas.dataset.backend = renderer.backend.constructor.name
   renderer.toneMapping = T.ACESFilmicToneMapping
