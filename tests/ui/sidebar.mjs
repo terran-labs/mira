@@ -14,6 +14,41 @@ const SECTIONS = ['game', 'players', 'world', 'performance', 'chat']
 const openSections = page => page.evaluate(() => [...document.querySelectorAll('.world-inspector .wi-card.is-open')].map(c => c.dataset.section))
 const settled = page => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations().some(a => a.playState === 'running'))
 
+const meets = (a, b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
+
+async function checkDrivingChat(page, tag) {
+  // Touch driving shows the instruments when the panels close. Desktop uses Driving mode.
+  if (tag === 'phone') {
+    // New chat over the game is opt-in on touch. Portrait chat yields to system toasts.
+    await page.evaluate(() => window.mira.params.set('chat.overlay', true, 'local'))
+    await page.locator('.shell-toast').waitFor({ state: 'hidden' })
+  } else await page.evaluate(() => window.mira.params.set('hud.mode', 1))
+  await page.waitForFunction(() => !window.mira.shell.inspector.element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    document.querySelector('.focus-hud')?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+  const message = 'race you to the volcano, then back round the long way'
+  await page.evaluate(text => window.miraNet.chat.receive({ type: 'chat', from: 4242, text }), message)
+  await page.waitForFunction(text => [...document.querySelectorAll('.chat-strip .chat-line')].some(line =>
+    line.textContent.includes(text) && line.checkVisibility({ opacityProperty: true, visibilityProperty: true })), message, { timeout: 15000 })
+  const driving = await page.evaluate(() => {
+    const bounds = el => {
+      const { left, right, top, bottom } = el.getBoundingClientRect()
+      if (right <= left || bottom <= top) throw new Error(`Empty HUD bounds for ${el.className}`)
+      return { left, right, top, bottom }
+    }
+    const painted = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    const readouts = ['world', 'speed', 'altitude'].map(key => {
+      const value = document.querySelector(`.focus-hud [data-t="${key}"]`)
+      if (!value?.textContent.trim() || !painted(value)) throw new Error(`Missing visible ${key} readout in Driving mode`)
+      return { key, ...bounds(value.closest('.fh-read')) }
+    })
+    return { readouts, lines: [...document.querySelectorAll('.chat-strip .chat-line')].filter(painted).map(bounds) }
+  })
+  assert.ok(driving.lines.length, `${tag}: incoming chat is visible in Driving mode`)
+  for (const line of driving.lines) for (const readout of driving.readouts) {
+    assert.ok(!meets(line, readout), `${tag}: chat overlaps ${readout.key} ${JSON.stringify([line, readout])}`)
+  }
+}
+
 for (const mode of ['desktop', 'phone']) {
   const touch = mode === 'phone'
   const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
@@ -52,15 +87,29 @@ for (const mode of ['desktop', 'phone']) {
 
     // Search finds each section, and the vehicle controls by what a player would type.
     const header = rail.locator('.rail-command'), search = header.locator('.wi-search')
-    for (const section of SECTIONS) {
-      // Old card names still find the card that took them over.
-      await search.fill(section === 'players' ? 'Players' : section)
-      // A search may finish on the next frame: wait for it, briefly.
-      assert.ok(await page.locator(`.wi-cards > [data-section=${section}]`).waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false), `${mode}: ${section} is found by search`)
+    async function findBySearch(query, selector) {
+      await search.fill(query)
+      // Search coalesces input within a frame. A card still visible from the
+      // previous query cannot establish that this query has been applied.
+      try {
+        await page.waitForFunction(async ({ query, selector }) => {
+          await new Promise(requestAnimationFrame)
+          const inspector = window.mira.shell.inspector.element
+          const result = inspector.querySelector(selector)
+          return inspector.querySelector('.wi-search').value === query &&
+            inspector.classList.contains('is-searching') === Boolean(query) &&
+            result?.checkVisibility({ visibilityProperty: true }) && result.getBoundingClientRect().height > 0
+        }, { query, selector }, { timeout: 2000 })
+      } catch (cause) {
+        throw new Error(`${mode}: search ${JSON.stringify(query)} did not show ${selector} within two seconds`, { cause })
+      }
     }
-    await search.fill('vehicle')
-    assert.ok(await page.locator('.wi-vehicle-picker').first().waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false), `${mode}: "vehicle" finds the vehicle picker`)
-    await search.fill(''); await search.blur()
+    for (const section of SECTIONS) {
+      await findBySearch(section === 'players' ? 'Players' : section, `.wi-cards > .wi-card.is-open[data-section="${section}"]`)
+    }
+    await findBySearch('vehicle', '.wi-vehicle-picker')
+    await findBySearch('', '.wi-search')
+    await search.blur()
     if (!touch) {
       await page.keyboard.press('Control+f')
       assert.ok(await search.evaluate(el => el === document.activeElement), 'Ctrl+F reaches the search')
@@ -130,6 +179,7 @@ for (const mode of ['desktop', 'phone']) {
     // Read from the inspector itself: once the cursor is captured again the panels close, and a
     // closed inspector is out of the page (Inspector.park), where a locator would wait for it.
     assert.equal(await page.evaluate(() => mira.shell.inspector.element.getAnimations().length), 0, `${mode}: reduced motion skips the panels' animation`)
+    if (touch) { await closePanels(); await checkDrivingChat(page, mode) }
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: sidebar ok`)
   } finally { await browser.close() }
@@ -172,29 +222,12 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1700, 1100]]) {
       const others = [...document.querySelectorAll('.bottom-stack > *, .focus-hud .fh-top, .focus-hud .fh-left, .focus-hud .fh-right, .gear-selector, .shell-minimap')].filter(shown).map(el => ({ name: el.id || el.className.split(' ').slice(0, 2).join('.'), ...box(el) }))
       return { rail: box(document.querySelector('.world-inspector')), width: Math.round(document.querySelector('.world-inspector').getBoundingClientRect().width), others }
     })
-    const meets = (a, b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
+
     for (const other of found.others) assert.ok(!meets(found.rail, other), `${tag}: the sidebar at its widest (${found.width}px) covers ${other.name} ${JSON.stringify([found.rail, other])}`)
     assert.ok(found.others.some(o => o.name === 'mira-build-notice'), `${tag}: the notice was measured (${found.others.map(o => o.name)})`)
     // Beside the column the instruments are gone (they show only with the cursor captured).
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.focus-hud')).opacity), '0', `${tag}: no instruments beside the sidebar`)
-    // Incoming chat in the driving view (the cursor captured, the sidebar gone): the notification
-    // cards at the upper right meet neither the world name nor the sidebar, at the width the
-    // player chose (ui/hud-messages-and-help moved them there, 25 November 2026).
-    await page.evaluate(() => window.miraNet.chat.receive({ type: 'chat', from: 4242, text: 'race you to the volcano, then back round the long way' }))
-    await page.evaluate(() => window.mira.params.set('hud.mode', 1))
-    await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-focus') && [...document.querySelectorAll('.chat-strip .chat-line')].some(l => l.checkVisibility({ opacityProperty: true })), null, { timeout: 15000 })
-    await page.waitForTimeout(800)
-    const driving = await page.evaluate(() => {
-      const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
-      const seen = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-      const rail = document.querySelector('.world-inspector'), name = document.querySelector('.focus-hud .fh-top')
-      return { lines: [...document.querySelectorAll('.chat-strip .chat-line')].filter(seen).map(box), rail: seen(rail) ? box(rail) : null, name: name && seen(name) ? box(name) : null }
-    })
-    assert.ok(driving.lines.length > 0, `${tag}: a chat card shows in the driving view`)
-    for (const line of driving.lines) {
-      if (driving.rail) assert.ok(!meets(line, driving.rail), `${tag}: a chat card meets the sidebar ${JSON.stringify([line, driving.rail])}`)
-      if (driving.name) assert.ok(!meets(line, driving.name), `${tag}: a chat card meets the world name ${JSON.stringify([line, driving.name])}`)
-    }
+    await checkDrivingChat(page, tag)
     await page.evaluate(() => window.mira.params.set('hud.mode', 0))
     await page.waitForFunction(() => !document.querySelector('.mira-shell').classList.contains('is-focus'), null, { timeout: 15000 })
     await settled(page)
