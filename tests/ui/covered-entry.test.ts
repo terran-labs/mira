@@ -232,6 +232,32 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   expect(game.incompleteEntryLevel).toBeUndefined()
 })
 
+it('finishes progressing vehicle poses before starting the separate scenery budget', async () => {
+  const seen: string[] = [], vehicle = new Mesh()
+  const { entering } = entry([{
+    warmInLobby: true,
+    async warmEntryFleet(warm) {
+      for (const kind of ['buggy', 'jet', 'hovercraft']) {
+        await warm.yieldFrame(kind)
+        await new Promise(resolve => setTimeout(resolve, 8_000))
+        warm.draw(kind, vehicle, 'bot:' + kind)
+        seen.push(kind)
+      }
+    },
+    async warmCovered(warm) {
+      for (let i = 0; i < 3; i++) {
+        await warm.yieldFrame('Remaining vehicle pose')
+        await new Promise(resolve => setTimeout(resolve, 8_000))
+        warm.draw('jet', vehicle, 'bot:jet:' + i)
+        seen.push('pose')
+      }
+    },
+  }, { async warmCovered() { seen.push('scenery') } }], async () => {})
+  await vi.runAllTimersAsync()
+  await entering
+  expect(seen).toEqual(['buggy', 'jet', 'hovercraft', 'pose', 'pose', 'pose', 'scenery'])
+})
+
 it('prepares the entry preset again before revealing a manual return to an unfinished fleet', async () => {
   vi.useFakeTimers()
   const level = 2

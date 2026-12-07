@@ -276,8 +276,9 @@ pass (issues #398 and #399, 6 December 2026).
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. World materials are prepared under entry cover
   and quality changes use the settings veil (`src/core/Game.ts`, issue #408, 7 December 2026).
-- Covered entry allows 15 seconds without progress. Its total budget is 45 seconds on
-  WebGPU and 90 seconds on WebGL 2, where a cold link can occupy the browser thread.
+- Covered entry allows 15 seconds without progress. It submits the available vehicles and
+  their equipment before scenery and alternate quality levels. The scenery and quality
+  sweeps then get 45 seconds on WebGPU and 90 seconds on WebGL 2.
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).

@@ -235,6 +235,10 @@ export function createVehicleSwapper(
       detach = () => {}
     },
   }
+  const prepareFleet = (warm: CoveredWarm): Promise<void> => {
+    if (disposed) return Promise.resolve()
+    return warming ??= warmVehicles(warm).finally(() => { warming = null })
+  }
   game.add({
     warmInLobby: true,
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
@@ -259,10 +263,8 @@ export function createVehicleSwapper(
       }
       submit()
     },
-    warmCovered(warm: CoveredWarm): Promise<void> {
-      if (disposed) return Promise.resolve()
-      return warming ??= warmVehicles(warm).finally(() => { warming = null })
-    },
+    warmEntryFleet: prepareFleet,
+    warmCovered: prepareFleet,
     // The parked player vehicles at a manual climb's new level, as at entry: the first switch to
     // one after a level change otherwise built its pipelines in play.
     warmClimbLooks(warm: CoveredWarm): Promise<void> {

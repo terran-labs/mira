@@ -133,6 +133,42 @@ it('leaves vehicle work under cover when the driver lacks parallel compilation',
   expect(game.confirmedVehicleLooks().size).toBe(0)
 })
 
+it('prepares a real idle look while the first world pipelines are pending and confirms it only after readiness', async () => {
+  lobbyVehiclePreload.value = true
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { hidden: false })
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
+  const game = flightGame(), vehicle = new Mesh()
+  let ready!: () => void
+  Object.assign(game, {
+    view: () => 'covered', paused: false, startupWarmPasses: 1, startupFrames: 0,
+    startupWarm: new Promise<void>(resolve => { ready = resolve }),
+    postChain: { activeGraphKey: 'cinematic', vehicleWarmContext: null, render: vi.fn() },
+  })
+  game.scene.add(vehicle)
+  game.systems = [{ warmInLobby: true, async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
+    if (warm.prepared?.('player:jet')) return
+    await warm.yieldFrame('Jet')
+    warm.draw('jet', vehicle, 'player:jet')
+  } }]
+  const phases: boolean[] = []
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue({
+    run(discover: boolean, submit: () => void) { phases.push(discover); submit(); return !discover },
+    ready: async () => true,
+  } as unknown as CoveredPipelines)
+  game.requestStartupPipelines(16, 0, 'vehicles')
+  expect(game.lobbyWarm).toBeUndefined()
+  game.postChain.vehicleWarmContext = {}
+  game.requestStartupPipelines(16, 0, 'vehicles')
+  await vi.advanceTimersByTimeAsync(7000)
+  expect(phases).toEqual([true])
+  expect(game.confirmedVehicleLooks().has('player:jet')).toBe(false)
+  ready()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(phases).toEqual([true, false])
+  expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
+})
+
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
   lobbyVehiclePreload.value = true
   vi.useFakeTimers()

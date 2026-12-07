@@ -1,5 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
-import { drawLobbyLook, LobbyWarm, tracksLobbyLook } from './lobbyWarm'
+import { drawLobbyLook, LobbyWarm, warmVehicleLooks } from './lobbyWarm'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches } from './flashSwitches'
@@ -51,6 +51,8 @@ export interface CoveredWarm {
 }
 
 export interface System {
+  /** Prepare the nearest real body of each available kind before the remaining distance poses. */
+  warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
@@ -667,13 +669,14 @@ export class Game {
     // the async build window (water effects, shadows, sprites), keeping frame 1 free of sync stalls.
     let requested = false
     if (draw && this.startupFrames === 0 && view === 'covered' && !this.startupWarm && this.startupWarmPasses < 2) {
-      this.startupWarm = this.requestStartupPipelines(frameMs, alpha, this.startupWarmPasses > 0)
+      this.startupWarm = this.requestStartupPipelines(frameMs, alpha, this.startupWarmPasses > 0 ? 'catch-up' : 'world')
       requested = this.startupWarm !== null
       if (requested) draw = false
       else this.startupWarmPasses = 2
-    } else if (lobbyVehiclePreload.value && view === 'covered' && this.startupFrames >= 3 && !this.holdDraws &&
-        !this.quality.isLoading && !this.lobbyWarm?.pending && !this.lobbyWarm?.complete) {
-      this.requestStartupPipelines(frameMs, alpha)
+    }
+    if (lobbyVehiclePreload.value && view === 'covered' && !this.holdDraws &&
+        !this.lobbyWarm?.pending && !this.lobbyWarm?.finished) {
+      this.requestStartupPipelines(frameMs, alpha, 'vehicles')
     }
     this.renderDt += frameDt
     if (draw) {
@@ -1251,18 +1254,20 @@ export class Game {
     const start = performance.now()
     const stop = new AbortController()
     const limit = 15_000
-    // Both backends prepare the full fleet through the driver. A slow but advancing
-    // sweep must keep its cover. Still bound both a stalled operation and the whole entry.
-    // A cold WebGL discovery can spend a full preparation budget linking passes.
-    // Allow the same budget again for their real draws, while bounding an idle driver.
-    const hardDeadline = start + MANUAL_PREPARE_HARD_MS * (this.backend === 'webgl' ? 2 : 1)
+    // A finite set of required vehicle poses can take longer than the scenery budget.
+    // Each operation must still make progress within 15 seconds, including skin and GPU waits.
+    const sceneryBudget = MANUAL_PREPARE_HARD_MS * (this.backend === 'webgl' ? 2 : 1)
+    let hardDeadline = Infinity
     let deadline = start + limit
     const phase = (label?: string) => {
       deadline = Math.min(hardDeadline, performance.now() + limit)
       if (label !== undefined) progress?.(label)
     }
     try {
-      const work = this.warmEntry(stop.signal, () => deadline, phase)
+      const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
+        hardDeadline = performance.now() + sceneryBudget
+        phase()
+      })
       let result = await withDeadline(work, limit)
       while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
         result = await withDeadline(work, Math.max(1, deadline - performance.now()))
@@ -1282,7 +1287,7 @@ export class Game {
     }
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -1319,8 +1324,7 @@ export class Game {
       }
       check()
     }
-    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D,
-      omit?: THREE.Object3D[], track?: ReturnType<typeof tracksLobbyLook>): boolean => {
+    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -1351,16 +1355,14 @@ export class Game {
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
         const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
-        let submitted = false
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-          if (batch) submitted = batch.run(discover, submit, track)
+          if (batch) batch.run(discover, submit)
           else submit()
         })
         if (!discover) confirmationDraws++
         // A synchronous driver link can outlast the idle guard. A returned draw is
         // progress, even when the browser could not paint a new status in between.
         progress?.()
-        return submitted
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
@@ -1423,18 +1425,13 @@ export class Game {
           draw()
         }
       }
-      const looks = this.confirmedVehicleLooks()
       const warm: CoveredWarm = {
-        prepared: key => looks.has(key),
-        draw: (kind, root, key, parts) => {
-          const submitted = draw(kind, 'all', root, undefined, key ? tracksLobbyLook(root, parts) : undefined)
-          if (submitted && key) looks.add(key)
-        },
+        draw: (kind, root) => draw(kind, 'all', root),
         yieldFrame,
       }
       for (const [index, system] of [...this.systems].entries()) {
         check()
-        if (!system.warmCovered) continue
+        if (!system.warmCovered || system.warmInLobby) continue
         try {
           await system.warmCovered(warm)
         } catch (error) {
@@ -1524,6 +1521,37 @@ export class Game {
       try { drawPriority() }
       finally { discover = true }
     }
+    // A full world or an adjacent preset can spend its entire budget before the
+    // last parked vehicle is reached. Prepare the finite fleet first on its real target.
+    const fleet = this.systems.filter(system => system.warmInLobby)
+    const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
+      check()
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
+    for (const priority of [true, false]) {
+      for (const system of fleet) {
+        const prepare = priority ? system.warmEntryFleet : system.warmCovered
+        if (!prepare) continue
+        if (!priority && system.warmEntryFleet === prepare) continue
+        check()
+        const fleetBatch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+        const ok = await warmVehicleLooks(warm => prepare.call(system, warm), this.confirmedVehicleLooks(),
+          async label => {
+            check()
+            progress?.(label)
+            await nextFrame()
+            check()
+          }, wait, fleetBatch, (kind, root, _key, parts) => {
+            check()
+            this.drawVehicleLook(16, kind, root, parts)
+            progress?.()
+          }, () => this.startupWarm)
+        if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
+      }
+    }
+    beginScenery?.()
     await sweep()
     if (batch) {
       const ready = await batch.ready()
@@ -1630,6 +1658,20 @@ export class Game {
   private startupWarmPasses = 0
   private lobbyWarm?: LobbyWarm
 
+  private drawVehicleLook(frameMs: number, kind?: string, root?: THREE.Object3D, parts: readonly THREE.Object3D[] = []): void {
+    const start = performance.now()
+    for (const system of this.systems) system.prepareCoveredDraw?.()
+    for (const system of this.systems) system.prepareWorldDraw?.()
+    try {
+      this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+      drawLobbyLook(this.scene, root, parts, () => runGuarded(this.renderer as unknown as GuardedRenderer,
+        () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)))
+    } finally {
+      this.postChain?.setCovered?.(false)
+      if (kind) recordCoveredVehicleDraw(kind, performance.now() - start)
+    }
+  }
+
   private confirmedVehicleLooks(): Set<string> {
     const lobby = this.lobbyWarm ??= new LobbyWarm()
     const context = this.postChain?.vehicleWarmContext ?? this.renderer
@@ -1648,24 +1690,22 @@ export class Game {
    * (worldDrawDue); the three startup draws then find their pipelines built. Returns null when the
    * path is unavailable (WebGL 2) or nothing was pending: the real draws follow this frame as before.
    */
-  private requestStartupPipelines(frameMs: number, alpha: number, catchUp = false): Promise<void> | null {
+  private requestStartupPipelines(frameMs: number, alpha: number,
+    phase: 'vehicles' | 'world' | 'catch-up' = this.startupFrames >= 3 ? 'vehicles' : 'world'): Promise<void> | null {
     if (this.holdDraws) return null
-    if (this.startupFrames >= 3) {
-      if (!lobbyVehiclePreload.value) return null
+    if (phase === 'vehicles') {
+      if (!lobbyVehiclePreload.value || (!this.startupWarmPasses && !this.startupFrames) ||
+          (this.postChain && this.postChain.activeGraphKey !== 'off' && !this.postChain.vehicleWarmContext)) return null
       const confirmed = this.confirmedVehicleLooks()
       const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
-        this.view() === 'covered' && !this.quality.isLoading &&
+        this.view() === 'covered' &&
         !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
       // A reserve can register equipment as it is made. Visit gear after the actual vehicles.
       const systems = this.systems.filter(system => system.warmInLobby && !system.drawCoveredGear)
       const gear = this.systems.find(system => system.warmInLobby && system.drawCoveredGear)
       if (gear) systems.push(gear)
-      this.lobbyWarm!.start(systems, confirmed, idle, () => CoveredPipelines.forRenderer(this.renderer, this.scene), (_kind, root, _look, parts = []) => {
-        // Warm only the real pose exposed by the current system; the ordinary loop stays hidden.
-        for (const system of this.systems) system.prepareCoveredDraw?.()
-        for (const system of this.systems) system.prepareWorldDraw?.()
-        drawLobbyLook(this.scene, root, parts, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
-      })
+      this.lobbyWarm!.start(systems, confirmed, idle, () => CoveredPipelines.forRenderer(this.renderer, this.scene),
+        (kind, root, _look, parts) => this.drawVehicleLook(frameMs, kind, root, parts), () => this.startupWarm)
       return null
     }
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
@@ -1677,7 +1717,7 @@ export class Game {
     this.quality.takePixelRatio(); this.viewFit?.fit()
     for (const system of this.systems) system.prepareCoveredDraw?.()
     for (const system of this.systems) system.prepareWorldDraw?.()
-    if (catchUp) {
+    if (phase === 'catch-up') {
       batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
       if (batch.pendingCount === 0) return null
       recordStartupPhase('frame 1 straggler pipelines requested asynchronously', start, `${batch.pendingCount} pipelines`)

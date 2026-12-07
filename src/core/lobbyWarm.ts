@@ -40,12 +40,48 @@ export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts
   }
 }
 
+/** A pose can expose multiple real variants in one slice (for example a hovercraft's submerged fittings). */
+export async function warmVehicleLooks(prepare: (warm: CoveredWarm) => Promise<void>, confirmed: Set<string>,
+  yieldFrame: CoveredWarm['yieldFrame'], wait: NonNullable<CoveredWarm['wait']>, batch: CoveredPipelines | null,
+  draw: CoveredWarm['draw'], beforeConfirmation?: () => Promise<void> | null | undefined): Promise<boolean> {
+  const requested = new Set<string>()
+  const sweep = async (discover: boolean) => {
+    const outcomes = new Map<string, boolean>()
+    const finishPose = () => {
+      for (const [key, submitted] of outcomes) {
+        if (submitted) confirmed.add(key)
+        else if (discover) requested.add(key)
+      }
+      outcomes.clear()
+    }
+    await prepare({
+      prepared: key => confirmed.has(key) || (!!batch && !discover && !requested.has(key)),
+      yieldFrame: label => { finishPose(); return yieldFrame(label) }, wait,
+      draw(kind, root, key, parts) {
+        const submit = () => draw(kind, root, key, parts)
+        if (!batch) { submit(); return }
+        const submitted = batch.run(discover, submit, key ? tracksLobbyLook(root, parts) : undefined)
+        if (key) outcomes.set(key, outcomes.get(key) !== false && submitted)
+      },
+    })
+    finishPose()
+  }
+  await sweep(!!batch)
+  if (!batch) return true
+  if (!await wait(batch.ready())) return false
+  const world = beforeConfirmation?.()
+  if (world) await wait(world)
+  if (requested.size) await sweep(false)
+  return [...requested].every(key => confirmed.has(key))
+}
+
 /** Confirmed real looks belong to the scene pass that owns their render objects. */
 export class LobbyWarm {
   private readonly contexts = new WeakMap<object, { settings: string; looks: Set<string> }>()
   private stop?: AbortController
   pending?: Promise<void>
   complete = false
+  finished = false
 
   looks(context: object, settings: string): Set<string> {
     let stored = this.contexts.get(context)
@@ -59,8 +95,8 @@ export class LobbyWarm {
   cancel(): void { this.stop?.abort() }
 
   start(systems: System[], confirmed: Set<string>, idle: () => boolean,
-    batchFor: () => CoveredPipelines | null, draw: CoveredWarm['draw']): void {
-    if (this.pending || this.complete || !idle()) return
+    batchFor: () => CoveredPipelines | null, draw: CoveredWarm['draw'], beforeConfirmation?: () => Promise<void> | null | undefined): void {
+    if (this.pending || this.finished || !idle()) return
     const stop = this.stop = new AbortController()
     const signal = stop.signal
     const check = () => {
@@ -81,35 +117,26 @@ export class LobbyWarm {
     }
     const run = async () => {
       await yieldFrame()
+      let allSubmitted = true
       for (const system of systems) {
         if (!system.warmCovered) continue
         const batch = batchFor()
         // Without parallel driver compilation, a cold program link would block lobby input.
-        if (!batch) { this.complete = true; return }
-        const requested = new Set<string>()
-        const sweep = (discover: boolean) => system.warmCovered!({
-          yieldFrame, wait,
-          prepared: key => confirmed.has(key) || (!discover && !requested.has(key)),
-          draw(kind, root, key, parts) {
-            check()
-            const submitted = batch.run(discover, () => draw(kind, root, key, parts), key ? tracksLobbyLook(root, parts) : undefined)
-            if (key && submitted) confirmed.add(key)
-            else if (key && discover) requested.add(key)
-          },
-        })
-        await sweep(true)
-        check()
-        if (!await wait(batch.ready())) continue
-        check()
-        if (requested.size && batch.needsConfirmation) await sweep(false)
+        if (!batch) { this.finished = true; return }
+        const submitted = await warmVehicleLooks(warm => system.warmCovered!(warm), confirmed, yieldFrame, wait, batch, (...args) => {
+          check()
+          draw(...args)
+        }, beforeConfirmation)
+        if (!submitted) allSubmitted = false
       }
       check()
-      this.complete = true
+      this.complete = allSubmitted
+      this.finished = true
     }
     this.pending = run().catch(error => {
       if (!signal.aborted) {
         // Covered entry will retry. Do not spin a failing renderer in the idle lobby.
-        this.complete = true
+        this.finished = true
         console.warn('Lobby vehicle preparation failed', error)
       }
     }).finally(() => { this.stop = undefined; this.pending = undefined })
