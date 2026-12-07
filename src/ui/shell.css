@@ -481,7 +481,11 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .lobby-unsupported { max-width: 420px; margin: 0 auto; font-size: 17px; line-height: 1.4; text-align: center; color: var(--s3-ink); }
 /* The galaxy would not start: its labels become a row of buttons above the help line. */
 .galaxy-flat .galaxy-labels { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin-block: auto; align-self: center; pointer-events: auto; overflow: visible; }
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; translate: none; transform: none; will-change: auto; contain: none; opacity: .92; }
+/* The reset of the caption's parked `translate: -200px -200px` is written as a length and in a
+   rule of its own: the build's CSS minifier dropped `translate: none` when it shared a block with
+   `transform: none`, which left five of the nine buttons off the left edge of a phone (#413). */
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; transform: none; will-change: auto; contain: none; opacity: .92; }
+.mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { translate: 0px 0px; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { opacity: .72; transition: opacity .35s ease-out; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { color: var(--caption-accent); opacity: 1; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; }
