@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, attribute, float, fract, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, attribute, float, fract, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -35,6 +35,14 @@ interface PlacedCollider {
 
 const MOTE_COUNT = 28
 const BOLT_STEP = 100 / MOTE_COUNT
+
+const hermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, lo, invSpan))
 
 interface ArchEntry {
   placement: ArchitecturePlacement
@@ -141,8 +149,8 @@ export class Monument implements System {
     const matt = float(1).sub(polish).toVar()
     // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
     const vMonVert = vec3(
-      float(1).sub(smoothstep(70, 140, positionView.length())),
-      smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72),
+      invHermite(positionView.length(), 70, 1 / 70),
+      hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72),
       mix(float(1 / 2.3), float(1).div(this.finish.y.max(0.01)), archV),
     ).toVarying('vMonVert')
     const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
@@ -165,8 +173,8 @@ export class Monument implements System {
       const c = course.toVar()
       If(c.greaterThan(0.001), () => {
         const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-        out.x.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
-        out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs())).mul(c).mul(0.22))
+        out.x.assign(invHermite(row.sub(0.5).abs(), 0.012, 1 / 0.016).mul(c).mul(0.4))
+        out.y.assign(invHermite(fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs(), 0.02, 25).mul(c).mul(0.22))
       })
       return out
     })().toVar()
@@ -270,21 +278,21 @@ export class Monument implements System {
       const out = float(0).toVar()
       const rSq = moteUv.dot(moteUv).toVar()
       If(rSq.lessThan(0.25), () => {
-        const d = float(1).sub(smoothstep(0.05, 0.5, rSq.sqrt())).toVar()
+        const d = invHermite(rSq.sqrt(), 0.05, 1 / 0.45).toVar()
         out.assign(d.mul(d))
       })
       return out
     }
-    const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
+    const fade = hermite(age, 0, 1 / 0.18).mul(invHermite(age, 0.55, 1 / 0.45))
     // The foot of a ring is buried: its light fades out before the ground.
-    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
+    const clear = mix(float(1), hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
     fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
       const opacity = float(0).toVar()
       If(this.bolt.greaterThan(0), () => {
         const cross = uv().x.sub(0.5).abs().mul(2).toVar()
-        const core = float(1).sub(smoothstep(0.05, 0.32, cross))
-        const halo = float(1).sub(smoothstep(0.05, 1, cross)).mul(0.35)
+        const core = invHermite(cross, 0.05, 1 / 0.27)
+        const halo = invHermite(cross, 0.05, 1 / 0.95).mul(0.35)
         opacity.assign(core.add(halo).mul(this.bolt))
       }).Else(() => {
         const alphaW = moteAlpha.add(this.pillar.mul(0.65)).toVar()
