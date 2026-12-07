@@ -98,12 +98,21 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.microDisplacementScale', 'gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
   levels: () => levelsTable(read('src/core/quality.ts')),
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),
+  terrainRings: () => {
+    const radii = arrayLiteral(read('shared/terrainLod.ts'), 'TERRAIN_LOD_RADII')
+    if (!radii?.length || radii.some(r => !Number.isInteger(Number(r)))) throw new Error('Missing terrain radius ladder')
+    return [
+      '| Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |',
+      '|---:|---:|---:|---:|',
+      ...radii.map(r => `| ${r} | ${2 * r} m | ${8 * r * r} | ${6 * r * r} |`),
+    ].join('\n')
+  },
 }
 
 /** A whole `<!-- generated:name -->` ... `<!-- /generated:name -->` block, empty ones included. */

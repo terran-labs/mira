@@ -1,10 +1,12 @@
 import { expect, it } from 'vitest'
-import { MeshBasicMaterial, Vector3 } from 'three/webgpu'
+import { Mesh, MeshBasicMaterial, Vector3 } from 'three/webgpu'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
-import { params } from '../../shared/params'
+import { adaptiveTerrainDetail, params, terrainLodBias, terrainLodMaxStep, terrainLodRadius } from '../../shared/params'
+import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
+import { createClipmapLattice } from '../../src/world/terrain/clipmapLattice'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
-import { RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from '../../src/world/terrain/clipmapGrid'
+import { RING_RADIUS as R, ClipmapCutover, ringHole, ringVertex, ringVertexInto, snapRing } from '../../src/world/terrain/clipmapGrid'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
@@ -34,15 +36,7 @@ it('matches the child boundary to the parent hole across positive and negative c
       expect(point(side*R,i,s)).toEqual(point(hx+side*R/2,hz+parent,2*s))
     }
   }
-  for (const hx of [0,1]) for (const hz of [0,1]) {
-    const indices = ringIndices({ x: hx, z: hz })
-    const cells = new Set<number>()
-    for (let i = 0; i < indices.length; i += 6) cells.add(indices[i])
-    for (let z = -R; z < R; z++) for (let x = -R; x < R; x++) {
-      const hole = x >= hx-R/2 && x < hx+R/2 && z >= hz-R/2 && z < hz+R/2
-      expect(cells.has((z+R)*(2*R+1)+x+R)).toBe(!hole)
-    }
-  }
+
 })
 
 it('keeps the drivable surface within a centimetre through moving fine-ring transitions and tile wraps', () => {
@@ -76,4 +70,169 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
     meshes.dispose()
     material.dispose()
   }
+})
+
+it('draws every ring cell once and leaves exactly the snapped child hole at every rung', () => {
+  const { grid, index, rings } = createClipmapLattice()
+  for (const radius of TERRAIN_LOD_RADII) {
+    for (const [trim, range] of rings.get(radius)!.entries()) {
+      const side = 2 * radius, cells = new Uint8Array(side * side)
+      let valid = true
+      for (let k = range.start; k < range.start + range.count; k += 6) {
+        const a = index.getX(k), x = grid.getX(a), z = grid.getZ(a)
+        valid &&= x >= -radius && x < radius && z >= -radius && z < radius
+        cells[(z + radius) * side + x + radius]++
+      }
+      for (let z = -radius; z < radius; z++) for (let x = -radius; x < radius; x++) {
+        const hole = trim < 4 && x >= (trim & 1) - radius / 2 && x < (trim & 1) + radius / 2 &&
+          z >= (trim >> 1) - radius / 2 && z < (trim >> 1) + radius / 2
+        valid &&= cells[(z + radius) * side + x + radius] === (hole ? 0 : 1)
+      }
+      expect(valid, `radius ${radius}, trim ${trim}`).toBe(true)
+    }
+  }
+})
+
+it('covers a wrapped planet with capped cells and samples its rendered triangles as the camera moves', () => {
+  const size = 4096, n = 257, cell = size / (n - 1), half = size / 2
+  const data = { size, resolution: n, cell, heights: Float32Array.from({ length: n*n }, (_, i) =>
+    21 * Math.sin((i % n) * Math.PI / 8) * Math.cos(Math.floor(i / n) * Math.PI / 16)),
+    roadDist: new Float32Array(n*n), volcanic: new Float32Array(n*n) } as TerrainData
+  const field = new ClipmapField(), material = new MeshBasicMaterial()
+  let now = 0
+  const terrain = createClipmap(data, material, field, () => now), sampler = new HeightSampler(data)
+  const controls = [adaptiveTerrainDetail, clipmapSpacing, terrainLodRadius, terrainLodMaxStep, terrainLodBias]
+  const previous = controls.map(p => p.value)
+  const camera = new Vector3()
+  try {
+    params.set(adaptiveTerrainDetail.def.id, true)
+    params.set(clipmapSpacing.def.id, 4)
+    const pool = terrain.group.children as Mesh[]
+    const index = pool[0].geometry.index!, position = pool[0].geometry.getAttribute('position')
+    const initial = pool.slice()
+    for (const radius of TERRAIN_LOD_RADII) for (const cap of [16, 32, 64]) {
+      params.set(terrainLodRadius.def.id, radius)
+      params.set(terrainLodMaxStep.def.id, cap)
+      params.set(terrainLodBias.def.id, radius % 32 ? 0.5 : 2)
+      for (const cx of [-half - 0.2, 0.3, half + 1.1]) {
+        camera.set(cx, 20, -cx * 0.7)
+        for (let frame = 0; frame < 120; frame++) { now += 17; terrain.updateLod(camera) }
+        expect(terrain.group.userData.radius).toBe(radius)
+        let area = 0, drawn = 0
+        for (const mesh of pool) {
+          expect(mesh.geometry.index).toBe(index)
+          expect(mesh.geometry.getAttribute('position')).toBe(position)
+          if (!mesh.visible) continue
+          const step = mesh.scale.x
+          expect(step).toBeLessThanOrEqual(cap)
+          const { start, count } = mesh.geometry.drawRange
+          drawn += count / 3
+          const coords = (k: number) => {
+            const v = index.getX(k), ix = position.getX(v), iz = position.getZ(v)
+            const x = mesh.position.x + ix*step, z = mesh.position.z + iz*step
+            const d = Math.max(Math.abs(x - camera.x), Math.abs(z - camera.z)) / step
+            const { x: from, y: to } = field.morphBand.value
+            const t = step * 2 > cap ? 0 : Math.min(1, Math.max(0, (d-from)/(to-from)))
+            const blend = t * t * (3-2*t)
+            return {
+              x: Math.max(camera.x-half, Math.min(camera.x+half, x-(ix & 1)*(1-2*(iz & 1))*blend*step)),
+              z: Math.max(camera.z-half, Math.min(camera.z+half, z-(iz & 1)*blend*step)),
+            }
+          }
+          // Integrate projected quad areas. Clamped fringe cells may have zero area.
+          const loc = mesh.position
+          for (let k = start; k < start + count; k += 6) {
+            const a = index.getX(k), x = loc.x + position.getX(a)*step, z = loc.z + position.getZ(a)*step
+            area += Math.max(0, Math.min(x+step,camera.x+half)-Math.max(x,camera.x-half)) *
+              Math.max(0, Math.min(z+step,camera.z+half)-Math.max(z,camera.z-half))
+          }
+          for (let k = start; k < start + count; k += 3 * Math.max(1,Math.floor(count/93))) {
+            const a = coords(k), b = coords(k+1), c = coords(k+2)
+            const det = (b.x-a.x)*(c.z-a.z) - (c.x-a.x)*(b.z-a.z)
+            if (Math.abs(det) < 1e-8) continue
+            const x = (a.x+b.x+c.x)/3, z = (a.z+b.z+c.z)/3
+            const y = (sampler.heightAt(a.x,a.z)+sampler.heightAt(b.x,b.z)+sampler.heightAt(c.x,c.z))/3
+            const actual = terrain.heightAt(x,z)
+            if (Math.abs(actual-y) > 1e-6 || Math.abs(terrain.heightAt(x+size,z-size)-y) > 1e-6)
+              throw new Error(`Ground effect missed a rendered triangle: R${radius}, cap ${cap}, step ${step}, ${x}/${z}`)
+          }
+        }
+        expect(area).toBeCloseTo(size * size, 4)
+        expect(terrain.stats().drawn).toBe(drawn)
+        expect(pool.length).toBe(initial.length)
+      }
+    }
+    params.set(adaptiveTerrainDetail.def.id, false)
+    terrain.updateLod(camera)
+    expect(terrain.group.userData.radius).toBe(R)
+    expect(terrain.group.userData.maxStep).toBe(0)
+  } finally {
+    controls.forEach((p, i) => params.set(p.def.id, previous[i]))
+    terrain.dispose()
+    material.dispose()
+  }
+})
+
+it('exchanges radius rungs only when the old and new topology have the same surface', () => {
+  const size = 1024, n = 257, cell = 4
+  const data = { size, resolution: n, cell, heights: Float32Array.from({ length: n*n }, (_, i) =>
+    11 * Math.sin(i%n*Math.PI/8) * Math.cos(Math.floor(i/n)*Math.PI/8)),
+    roadDist: new Float32Array(n*n), volcanic: new Float32Array(n*n) } as TerrainData
+  const material = new MeshBasicMaterial(), field = new ClipmapField()
+  const camera = new Vector3(-27.125, 0, 36.375)
+  const controls = [adaptiveTerrainDetail, clipmapSpacing, terrainLodRadius, terrainLodMaxStep, terrainLodBias]
+  const previous = controls.map(p => p.value)
+  let now = 0
+  params.set(adaptiveTerrainDetail.def.id, true)
+  params.set(clipmapSpacing.def.id, 2)
+  params.set(terrainLodRadius.def.id, 32)
+  params.set(terrainLodMaxStep.def.id, 16)
+  params.set(terrainLodBias.def.id, 2)
+  const terrain = createClipmap(data, material, field, () => now)
+  terrain.updateLod(camera)
+  const heights = () => Array.from({ length: 160 }, (_, i) =>
+    terrain.heightAt(camera.x + (i-80)*5.8, camera.z + (i%17-8)*29.4))
+  try {
+    for (const target of [96, 32]) {
+      params.set(terrainLodRadius.def.id, target)
+      let swaps = 0
+      for (let i = 0; i < 140; i++) {
+        const old = terrain.group.userData.radius, band = field.morphBand.value.clone(), before = heights()
+        now += 17
+        terrain.updateLod(camera)
+        if (old === terrain.group.userData.radius) continue
+        swaps++
+        expect(field.morphBand.value).toEqual(band)
+        expect(Math.max(...heights().map((h, j) => Math.abs(h-before[j])))).toBeLessThan(1e-7)
+      }
+      expect(terrain.group.userData.radius).toBe(target)
+      expect(swaps).toBe(TERRAIN_LOD_RADII.length - 1)
+    }
+  } finally {
+    controls.forEach((p, i) => params.set(p.def.id, previous[i]))
+    terrain.dispose()
+    material.dispose()
+  }
+})
+
+it('welds each transitioning edge to both a normal parent and a capped apron at every radius', () => {
+  const band = new ClipmapCutover(), child = {x: 0,z: 0}, parent = {x: 0,z: 0}
+  let worst = 0
+  for (const radius of TERRAIN_LOD_RADII) for (const bias of [0.5, 1, 2]) {
+    band.settle(radius, bias)
+    for (const step of [0.5, 8]) for (const eye of [-1024.01, -0.01, 15.99, 1024.2]) {
+      const cx = eye, cz = -eye, px = snapRing(cx,step), pz = snapRing(cz,step)
+      for (const cap of [false,true]) for (const side of [-1,1]) for (let i = -radius; i <= radius; i++) {
+        const ox = cap ? px : snapRing(cx, 2*step), oz = cap ? pz : snapRing(cz, 2*step)
+        const hx = cap ? 0 : ringHole(cx,2*step), hz = cap ? 0 : ringHole(cz,2*step)
+        for (const vertical of [false,true]) {
+          const ix = vertical ? radius*side : i, iz = vertical ? i : radius*side
+          ringVertexInto(ix,iz,step,px,pz,cx,cz,2048,child,band.start,band.end)
+          ringVertexInto(hx+Math.floor(ix/2), hz+Math.floor(iz/2), 2*step, ox,oz,cx,cz,2048,parent,band.start,band.end,!cap)
+          worst = Math.max(worst, Math.abs(child.x-parent.x), Math.abs(child.z-parent.z))
+        }
+      }
+    }
+  }
+  expect(worst).toBe(0)
 })

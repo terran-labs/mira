@@ -12,6 +12,7 @@
  */
 
 import type { Channel } from './channel'
+import { TERRAIN_LOD_CAPS, TERRAIN_LOD_RADII } from './terrainLod'
 
 export type ParamValue = number | boolean
 
@@ -33,6 +34,8 @@ export interface ParamDef<T extends ParamValue = ParamValue> {
   min?: number
   max?: number
   step?: number
+  /** Numeric settings backed by discrete resources. Snap presets and local edits alike. */
+  choices?: readonly [number, ...number[]]
   /** Apply when the slider is released, not while dragging (e.g. terrain regeneration). */
   deferred?: boolean
   /** Synced and saved like any other, but no settings panel shows it: bookkeeping, not a knob. */
@@ -90,6 +93,7 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
     const hi = Math.max(def.min, def.max)
     n = Math.min(hi, Math.max(lo, n))
   }
+  if (def.choices) return def.choices.reduce((best, choice) => Math.abs(choice - n) < Math.abs(best - n) ? choice : best)
   return n
 }
 
@@ -115,6 +119,25 @@ export const voiceVolume = defineParam<number>({
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
+})
+
+export const adaptiveTerrainDetail = defineParam({
+  id: 'terrain.adaptiveDetail', label: 'Adaptive terrain detail distance', group: 'Terrain', scope: 'client', default: false, betaDefault: true,
+})
+export const autoTerrainDetail = defineParam({
+  id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,
+})
+export const terrainLodRadius = defineParam<number>({
+  id: 'terrain.lodRadius', label: 'Terrain ring radius (cells)', group: 'Terrain', scope: 'client',
+  default: 32, min: 32, max: 96, step: 16, choices: TERRAIN_LOD_RADII,
+})
+export const terrainLodMaxStep = defineParam<number>({
+  id: 'terrain.lodMaxStep', label: 'Coarsest terrain cell (m, 0 uncapped)', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 64, step: 16, choices: TERRAIN_LOD_CAPS,
+})
+export const terrainLodBias = defineParam<number>({
+  id: 'terrain.lodBias', label: 'Terrain cutover blend width', group: 'Terrain', scope: 'client',
+  default: 1, min: 0.5, max: 2, step: 0.1,
 })
 /** Room voice, the host's switch (src/voice/VoiceControl.ts). Off ends everyone's voice in the room. */
 export const voiceOn = defineParam({

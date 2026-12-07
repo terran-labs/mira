@@ -160,7 +160,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
   if (snapshot) {
     const quality = snapshot.quality
     const level = LEVELS[quality.level]?.name ?? unavailable
-    const easing = mapped({ base: 'None', post: 'Post effects', resolution: 'Resolution' }, quality.kind) ?? unavailable
+    const easing = mapped({ base: 'None', post: 'Post effects', resolution: 'Resolution', terrain: 'Terrain detail' }, quality.kind) ?? unavailable
     const reason = mapped(qualityReasons, snapshot.qualityReason) ?? unavailable
     lines.push(`Graphics quality: ${level} (level ${quality.level}); auto ${quality.auto ? 'on' : 'off'}; level ${snapshot.levelPinned ? 'pinned' : 'unpinned'}`)
     lines.push(`Quality easing: ${easing}; rung ${quality.rung + 1} of ${quality.rungs}; target ${quality.targetFps} FPS`)

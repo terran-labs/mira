@@ -99,6 +99,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
 | `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 1 | 0.5 |
+| `terrain.lodRadius` | 32 | 32 | 48 | 64 | 80 | 96 |
+| `terrain.lodMaxStep` | 0 | 0 | 64 | 32 | 16 | 16 |
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
@@ -165,6 +167,13 @@ How the governor applies them:
   status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
   climbs at the hold status and drops a level at each step to the drop status and past it. A
   browser reports no thermal status, and there the governor works from frame times alone.
+- **High-res distance shares the render-scale governor in the terrain preview.** Once post
+  effects have eased, sustained slow draws shorten the radius one rung at a time before the
+  governor lowers resolution. Both axes use the same frame windows, settling period and
+  climb probation. With sustained headroom, the radius can climb one rung beyond its level's
+  starting distance. When physics alone exceeds the target on most frames, shrinking terrain
+  would leave that bottleneck in place. Dragging the distance slider pins the radius across
+  reloads. Turning terrain Auto back on returns it to the governor.
 - **A feature joins the levels through a parameter.** A level owns a setting through a row in
   `PRESET_TABLE`, one value per level, `D` where the level keeps the parameter's own default.
   The feature reads its parameter from the registry (`shared/params.ts`) and never asks the
@@ -177,8 +186,38 @@ How the governor applies them:
 
 Owner's decision, 4 December 2026: an object has a number of discrete levels of detail, and
 the game switches between them per object by proximity and graphics level. Do not make one
-mesh and thin it by graphics level. The implementation that exists today is the other
-vehicles' detail distance (section 3).
+mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
+
+**Terrain rings.** In the beta clipmap, High-res distance controls the half-width of the
+central grid around the camera. Its displayed reach is the ring radius times the selected
+finest cell spacing. The grid snaps to the terrain physics lattice and blends into the next
+ring before that outside edge. When the radius changes, the outgoing and incoming grids
+first meet on the same surface. Ground effects sample that moving surface. Advanced LOD
+also controls the width of this blend and the
+largest permitted outer cell. Setting a cap extends the outer grid at its final spacing
+to the world's wrap boundary. The shipped clipmap setting uses a radius of 32 with no cap.
+
+<!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
+| Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |
+|---:|---:|---:|---:|
+| 32 | 64 m | 8192 | 6144 |
+| 48 | 96 m | 18432 | 13824 |
+| 64 | 128 m | 32768 | 24576 |
+| 80 | 160 m | 51200 | 38400 |
+| 96 | 192 m | 73728 | 55296 |
+<!-- /generated:terrainRings -->
+
+All rungs draw from a single position buffer and a single index buffer. On the M2 Max
+checkout on 6 December 2026, the position array occupied 446,988 bytes (37,249 XYZ
+vertices) and the 16-bit index array occupied 3,729,456 bytes, including indices for the
+capped outer grid. Their combined GPU buffer payload is 4,176,444 bytes per clipmap, up
+3,929,136 bytes from the fixed-radius buffers. JavaScript retains one typed-array copy.
+Driver allocation overhead is implementation-dependent. The height and surface atlas
+still costs 16 bytes per terrain cell, or 4 MiB on the 2 km, 512-cell-wide terrain.
+The 2,048 m Cinematic world submits 204,800 terrain triangles at its beta preset, compared
+with 45,056 at the shipped radius and spacing. At 4,096 m the same two configurations
+submit 286,728 and 51,200. The measurements count the clipmap draw ranges, including the
+clamped cells at the wrap boundary.
 
 ## 5. Transparency
 
