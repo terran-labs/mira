@@ -25,12 +25,18 @@ export interface HeartbeatHooks {
   clearInterval?: (handle: unknown) => void
 }
 
+const defaultSetInterval = (fn: () => void, ms: number): unknown => setInterval(fn, ms)
+const defaultClearInterval = (h: unknown): void => { clearInterval(h as ReturnType<typeof setInterval>) }
+
 export class PausedHeartbeat {
   private timer: unknown = null
   /** `setPaused` has been called: the pause state decides, not the page's visibility. */
   private driven = false
+  private readonly tick: () => void
 
-  constructor(private readonly hooks: HeartbeatHooks) {}
+  constructor(private readonly hooks: HeartbeatHooks) {
+    this.tick = () => this.hooks.send()
+  }
 
   /** True while heartbeats stand in for the stopped game. */
   get paused(): boolean {
@@ -51,14 +57,14 @@ export class PausedHeartbeat {
   /** Stop for good (the client is being disposed). Does not count as resuming. */
   stop(): void {
     if (this.timer === null) return
-    ;(this.hooks.clearInterval ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>)))(this.timer)
+    ;(this.hooks.clearInterval ?? defaultClearInterval)(this.timer)
     this.timer = null
   }
 
   private apply(paused: boolean): void {
     if (paused) {
       if (this.timer !== null) return
-      this.timer = (this.hooks.setInterval ?? ((fn, ms) => setInterval(fn, ms)))(() => this.hooks.send(), this.hooks.interval)
+      this.timer = (this.hooks.setInterval ?? defaultSetInterval)(this.tick, this.hooks.interval)
       // At once as well, so the others stop extrapolating us within a frame, not a second.
       this.hooks.send()
     } else {
