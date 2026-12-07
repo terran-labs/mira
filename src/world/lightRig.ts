@@ -43,8 +43,10 @@ let cachedAlbedoB = 0
  */
 export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColor: THREE.Color, sunY: number): void {
   const bounce = lightBounce.value
-  ground.copy(skyGround)
-  if (!(bounce > 0)) return
+  if (!(bounce > 0)) {
+    ground.copy(skyGround)
+    return
+  }
   if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
   const look = Number(terrainLookParam?.value ?? 0)
   if (look !== cachedLook) {
@@ -60,10 +62,9 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   }
   // Irradiance on flat ground from the sun is its colour times the sine of its height; the
   // ground reflects albedo of it back up. The old sky term fades as the bounce takes over.
-  const irradiance = Math.max(0, sunY)
-  ground.multiplyScalar(1 - 0.5 * Math.min(1, bounce))
-  const scale = irradiance * bounce
-  ground.r += cachedAlbedoR * sunColor.r * scale
-  ground.g += cachedAlbedoG * sunColor.g * scale
-  ground.b += cachedAlbedoB * sunColor.b * scale
+  const skyScale = 1 - 0.5 * (bounce < 1 ? bounce : 1)
+  const scale = (sunY > 0 ? sunY : 0) * bounce
+  ground.r = skyGround.r * skyScale + cachedAlbedoR * sunColor.r * scale
+  ground.g = skyGround.g * skyScale + cachedAlbedoG * sunColor.g * scale
+  ground.b = skyGround.b * skyScale + cachedAlbedoB * sunColor.b * scale
 }
