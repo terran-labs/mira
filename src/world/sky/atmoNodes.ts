@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -94,7 +94,7 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
  */
-export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): void {
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N): void {
   const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   const mu = direction.y as N
@@ -111,7 +111,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
     const t1 = rootTop.sub(b).toVar() as N
     If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
-      const cosTheta = dot(direction, sunDir).toVar() as N
+      const cosTheta = (cosThetaIn ?? dot(direction, sunDir).toVar()) as N
       const c = cosTheta.mul(0.5).add(0.5).toVar() as N
       const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
       const g2 = g.mul(g).toVar() as N
@@ -158,10 +158,14 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
         const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
         const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
-        const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-        const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
         // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
-        light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(mix(1.0, toSun.z, localU)))
+        // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
+        const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+        If(stepSun.greaterThan(1e-4), () => {
+          const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
+          const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
+          light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+        })
         colR.addAssign(dR)
         colM.addAssign(dM)
         t.addAssign(ds)
@@ -208,7 +212,8 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
           const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL).toVar()
           const grazing = abs(t.add(b)).mul(invShell) as N
-          out.assign(vec4(ground2.x, cloud, ground2.y, smoothstep(0.0, 0.16, grazing)))
+          const gt = clamp(grazing.mul(1 / 0.16), 0.0, 1.0).toVar() as N
+          out.assign(vec4(ground2.x, cloud, ground2.y, gt.mul(gt).mul(float(3.0).sub(gt.mul(2.0)))))
         })
       })
     })
