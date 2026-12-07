@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, smoothstep, varying, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -100,7 +100,8 @@ const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
 const INV_FADE_FAR = 1 / FADE_FAR
 const INV_MAX_CELLS_M1 = 1 / (MAX_CELLS - 1)
 const INV_LN2 = 1 / Math.LN2
-const local = new T.Vector3(), lamp = new T.Vector3(), axis = new T.Vector3(), lower = new T.Vector3(), along = new T.Vector3(), q = new T.Quaternion()
+const lamp = new T.Vector3(), lower = new T.Vector3()
+let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSpread = 0
 
 export class GroundPools {
   readonly mesh: T.Mesh
@@ -181,54 +182,78 @@ export class GroundPools {
       const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
       const strength = s.strength * fade
       if (!(strength > 0.002)) continue
-      // The lamp's place and axis in the world, from its one pose.
+      // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
+      // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
       const pose = s.pose
-      lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
+      const qx = o.quaternion.x, qy = o.quaternion.y, qz = o.quaternion.z, qw = o.quaternion.w
+      const uyX = 2 * (qx * qy - qw * qz), uyY = 1 - 2 * (qx * qx + qz * qz), uyZ = 2 * (qy * qz + qw * qx)
+      const uzX = 2 * (qx * qz + qw * qy), uzY = 2 * (qy * qz - qw * qx), uzZ = 1 - 2 * (qx * qx + qy * qy)
+      const py = pose.y * s.size, pz = pose.z * s.size
+      const lx = o.position.x + uyX * py + uzX * pz
+      const ly = o.position.y + uyY * py + uzY * pz
+      const lz = o.position.z + uyZ * py + uzZ * pz
+      lamp.set(lx, ly, lz)
       let scale = 1
       if (underwaterReachScale.value > 1 && groundAt) {
-        const level = heightAt(lamp.x, lamp.z)
-        if (level > lamp.y && level > groundAt(lamp.x, lamp.z) + .01) scale = lampRangeScale(level - lamp.y)
+        const level = heightAt(lx, lz)
+        if (level > ly && level > groundAt(lx, lz) + .01) scale = lampRangeScale(level - ly)
       }
       const reach = pose.reach * scale
-      lampAxis(pose, axis, scale).applyQuaternion(o.quaternion)
+      lampAxis(pose, lower, scale)
+      const lay = lower.y, laz = lower.z
+      const ax = uyX * lay + uzX * laz, ay = uyY * lay + uzY * laz, az = uyZ * lay + uzZ * laz
       // Light falls on the bed under transparent water, never on the water's surface, whether the
       // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
       // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
       const surfaceAt = groundAt ?? heightAt
       // No pool unless the lower edge of the light reaches the ground within the reach.
-      local.set(1, 0, 0).applyQuaternion(o.quaternion)
-      lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread))
+      if (pose.spread !== cachedSpread) {
+        cachedSpread = pose.spread
+        cachedCosSpread = Math.cos(pose.spread)
+        cachedSinSpread = Math.sin(pose.spread)
+        cachedTanSpread = cachedSinSpread / cachedCosSpread
+      }
+      const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
+      // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
+      const lowLocalY = lay * cosSpread + laz * sinSpread
+      const lowLocalZ = -lay * sinSpread + laz * cosSpread
+      lower.set(uyX * lowLocalY + uzX * lowLocalZ, uyY * lowLocalY + uzY * lowLocalZ, uyZ * lowLocalY + uzZ * lowLocalZ)
       if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
       // nearly straight down), as wide as the spread at each distance.
-      along.set(axis.x, 0, axis.z)
-      if (along.lengthSq() < .04) along.set(0, 0, -1).applyQuaternion(o.quaternion).setY(0)
-      along.normalize()
+      let alongX = ax, alongZ = az
+      let alongLenSq = alongX * alongX + alongZ * alongZ
+      if (alongLenSq < .04) {
+        alongX = -uzX; alongZ = -uzZ
+        alongLenSq = alongX * alongX + alongZ * alongZ
+      }
+      if (alongLenSq > 0) {
+        const invAlong = 1 / Math.sqrt(alongLenSq)
+        alongX *= invAlong; alongZ *= invAlong
+      }
       // Bound the cone projected onto the horizontal plane, including a lamp aimed down.
-      const radius = reach * Math.tan(pose.spread)
-      const endX = lamp.x + axis.x * reach, endZ = lamp.z + axis.z * reach
-      const rx = radius * Math.sqrt(Math.max(0, 1 - axis.x * axis.x))
-      const rz = radius * Math.sqrt(Math.max(0, 1 - axis.z * axis.z))
-      const minX = Math.min(lamp.x, endX - rx), maxX = Math.max(lamp.x, endX + rx)
-      const minZ = Math.min(lamp.z, endZ - rz), maxZ = Math.max(lamp.z, endZ + rz)
+      const radius = reach * cachedTanSpread
+      const endX = lx + ax * reach, endZ = lz + az * reach
+      const rx = radius * Math.sqrt(Math.max(0, 1 - ax * ax))
+      const rz = radius * Math.sqrt(Math.max(0, 1 - az * az))
+      const minX = Math.min(lx, endX - rx), maxX = Math.max(lx, endX + rx)
+      const minZ = Math.min(lz, endZ - rz), maxZ = Math.max(lz, endZ + rz)
       const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
       const pitch = minPitch <= cell ? cell : cell * (1 << Math.ceil(Math.log(minPitch / cell) * INV_LN2))
       const invPitch = 1 / pitch
       const left = origin + pitch * Math.floor((minX - origin) * invPitch)
       const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
       const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
-      const tx = lamp.x + along.x * 8, tz = lamp.z + along.z * 8
+      const tx = lx + alongX * 8, tz = lz + alongZ * 8
       tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
-      const cosSpread = Math.cos(pose.spread)
       const first = vertexCount
       const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
-      const lx = lamp.x, ly = lamp.y, lz = lamp.z, ax = axis.x, ay = axis.y, az = axis.z
+      let v3 = vertexCount * 3, v4 = vertexCount * 4
       for (let j = 0; j < rows; j++) {
         const z = back + j * pitch
         for (let i = 0; i < cols; i++) {
           const x = left + i * pitch
           const v = vertexCount++
-          const v3 = v * 3, v4 = v * 4
           const y = surfaceAt(x, z)
           positions[v3] = x; positions[v3 + 1] = y + LIFT; positions[v3 + 2] = z
           strengths[v] = strength
@@ -237,6 +262,7 @@ export class GroundPools {
           tints[v3] = tr; tints[v3 + 1] = tg; tints[v3 + 2] = tb
           lamps[v4] = lx; lamps[v4 + 1] = ly; lamps[v4 + 2] = lz; lamps[v4 + 3] = cosSpread
           axes[v4] = ax; axes[v4 + 1] = ay; axes[v4 + 2] = az; axes[v4 + 3] = reach
+          v3 += 3; v4 += 4
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
@@ -306,34 +332,36 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
   const under = attribute('poolBeneath', 'float') as N
   const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
-  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight) and lamp-tinted ground color to vertex varyings.
-  const vPoolSt = varying((attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK), 'vPoolSt') as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
+  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight) and 1/reach^2 to one vertex varying.
+  const vPoolParams = varying(vec2(
+    (attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK),
+    float(1).div(max(axisA.w.mul(axisA.w), float(1e-6))),
+  ), 'vPoolParams') as N
   const slope = attribute('poolSlope', 'vec3') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
   const vPoolBase = varying(lamp.mul(tint), 'vPoolBase') as N
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    const st = vPoolSt.toVar()
+    const st = vPoolParams.x.toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
-      // Compare squared distance against reach^2 before taking sqrt for the cone falloff.
+      // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.
       const toLamp = lampA.xyz.sub(positionGeometry).toVar() as N
       const distSq = dot(toLamp, toLamp).toVar() as N
-      If(distSq.lessThan(axisA.w.mul(axisA.w)), () => {
+      const dRatio2 = distSq.mul(vPoolParams.y).toVar() as N
+      If(dRatio2.lessThan(float(1)), () => {
         const invDist = inverseSqrt(max(distSq, float(1e-10))).toVar() as N
-        const distance = distSq.mul(invDist).toVar() as N
         const l = toLamp.mul(invDist).toVar() as N
         const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)).toVar() as N
         If(spot.greaterThan(0.001), () => {
           // A rising slope can face the lamp even above its elevation.
           const facing = max(l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))), float(0)) as N
-          const dRatio = distance.div(axisA.w).toVar() as N
-          const dRatio2 = dRatio.mul(dRatio).toVar() as N
           const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
           const cutoff = cutBase.mul(cutBase) as N
           // decay 1, as the player's own spots: a linear fall with distance.
+          const distance = distSq.mul(invDist) as N
           const rangeGain = grazingGain(distance, slope.z).mul(mix(float(1), under, smoothstep(1, 1.25, slope.z)))
           const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
           out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
