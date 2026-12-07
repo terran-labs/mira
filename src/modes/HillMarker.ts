@@ -26,6 +26,7 @@ const BANDS: [number, number, number][] = [[0, 25, 0.8], [25, 50, 0.6], [50, HEI
 /** Walls vanish as the camera comes within this range of them (start, fully gone). */
 const FADE_FAR = 55
 const FADE_NEAR = 15
+const INV_FADE_SPAN = 1 / (FADE_FAR - FADE_NEAR)
 /** Ground posts along both edges: spacing in metres, height, and a cap on how many. */
 const POST_SPACING = 14
 const POST_HEIGHT = 7
@@ -58,18 +59,23 @@ export class HillMarker implements System {
   private readonly image = new THREE.Vector2()
 
   constructor(private readonly game: Game, private readonly ground: HillGround) {
+    // Share the three band cylinder geometries between inner and outer walls.
+    const bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
     for (let w = 0; w < 2; w++) {
       const wall = new THREE.Group()
-      const mats = BANDS.map(([, , alpha]) => new THREE.MeshBasicMaterial({
-        color: TINTS.free.clone(), transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide,
-      }))
-      BANDS.forEach(([lo, hi], i) => {
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true), mats[i])
-        band.position.y = (lo + hi) / 2
+      const mats: THREE.MeshBasicMaterial[] = []
+      for (let i = 0; i < BANDS.length; i++) {
+        const [lo, hi, alpha] = BANDS[i]
+        const mat = new THREE.MeshBasicMaterial({
+          color: TINTS.free.clone(), transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide,
+        })
+        mats.push(mat)
+        const band = new THREE.Mesh(bandGeos[i], mat)
+        band.position.y = (lo + hi) * 0.5
         band.frustumCulled = false
         band.renderOrder = 10 + i
         wall.add(band)
-      })
+      }
       this.wallMaterials.push(mats)
       this.walls.push(wall)
       this.group.add(wall)
@@ -140,22 +146,30 @@ export class HillMarker implements System {
     const dx = this.cam.x - zone.x - this.image.x
     const dz = this.cam.z - zone.z - this.image.y
     const d = Math.sqrt(dx * dx + dz * dz)
-    const invFadeSpan = 1 / (FADE_FAR - FADE_NEAR)
     const target = TINTS[this.tint]
+    const tr = target.r, tg = target.g, tb = target.b
+    const pCol = this.postMaterial.color
+    const tintSettled = pCol.r === tr && pCol.g === tg && pCol.b === tb
     for (let w = 0; w < 2; w++) {
       // A landmark from afar; out of the way up close, where the posts mark the edge instead.
       const near = Math.abs(d - (w === 0 ? zone.inner : zone.outer))
-      const fade = smooth((near - FADE_NEAR) * invFadeSpan)
+      const fade = smooth((near - FADE_NEAR) * INV_FADE_SPAN)
       const visible = fade > 0.01 && (w === 1 || zone.inner > 1)
-      this.walls[w].visible = visible
+      if (this.walls[w].visible !== visible) this.walls[w].visible = visible
       const mats = this.wallMaterials[w]
       for (let i = 0; i < mats.length; i++) {
         const m = mats[i]
-        m.color.lerp(target, k)
+        if (!tintSettled) {
+          m.color.lerp(target, k)
+          if (Math.abs(m.color.r - tr) + Math.abs(m.color.g - tg) + Math.abs(m.color.b - tb) < 1e-4) m.color.setRGB(tr, tg, tb)
+        }
         if (visible) m.opacity = BANDS[i][2] * breathe * fade
       }
     }
-    this.postMaterial.color.lerp(target, k)
+    if (!tintSettled) {
+      pCol.lerp(target, k)
+      if (Math.abs(pCol.r - tr) + Math.abs(pCol.g - tg) + Math.abs(pCol.b - tb) < 1e-4) pCol.setRGB(tr, tg, tb)
+    }
   }
 
   dispose(): void {
