@@ -22,7 +22,7 @@ import { auroraNoise as unit } from './auroraNoise'
  * lowest graphics levels.
  */
 import { Vector2 } from 'three/webgpu'
-import { Fn, If, abs, dot, exp, float, mix, normalize, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, clamp, dot, exp, float, mix, normalize, sin, uniform, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
 const S = { group: 'Sky', scope: 'world' } as const
@@ -63,13 +63,25 @@ export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
  * false where the device's level is too low for a new treatment (the old curtains are not
  * drawn in its place: the room asked for something this device does not draw).
  */
-export function auroraStyleFor(look: number, style: number, level: number, seed: number, night: number): { style: number; drawn: boolean } {
+export function auroraStyleFor(look: number, style: number, level: number, seed: number, night: number, out?: { style: number; drawn: boolean }): { style: number; drawn: boolean } {
   const wanted = Math.max(0, Math.min(4, Math.round(style)))
   const rounded = Math.round(look)
-  if (wanted === 0 || (rounded !== 2 && rounded !== 4)) return { style: 0, drawn: true }
-  // Each world starts on its own parity. Both renderers receive the same concrete style.
-  const resolved = wanted === 4 ? 1 + ((Math.round(seed) ^ night) & 1) : wanted
-  return { style: resolved, drawn: level >= AURORA_MIN_LEVEL }
+  let resolved: number
+  let drawn: boolean
+  if (wanted === 0 || (rounded !== 2 && rounded !== 4)) {
+    resolved = 0
+    drawn = true
+  } else {
+    // Each world starts on its own parity. Both renderers receive the same concrete style.
+    resolved = wanted === 4 ? 1 + ((Math.round(seed) ^ night) & 1) : wanted
+    drawn = level >= AURORA_MIN_LEVEL
+  }
+  if (out) {
+    out.style = resolved
+    out.drawn = drawn
+    return out
+  }
+  return { style: resolved, drawn }
 }
 
 /** The number of the night at `days` (days on the world's clock, noon to noon is one night). */
@@ -121,6 +133,10 @@ type N = any
  */
 export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N): N {
   return Fn(() => {
+    const hermite = (x: N, lo: number, invSpan: number): N => {
+      const s = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0.0, 1.0).toVar() as N
+      return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
+    }
     const t = u.clock as N
     // Elevation in the display's own terms. Defer plane projection, normalize, and pole dot inside active branches.
     const y = direction.y.div(u.height as N).toVar() as N
@@ -153,14 +169,14 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           If(d.greaterThan(-0.01), () => {
             above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
           })
-          const band = mix(below, above, smoothstep(-0.01, 0.01, d)).toVar() as N
+          const band = mix(below, above, hermite(d, -0.01, 50.0)).toVar() as N
           // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
           If(band.greaterThan(0.001), () => {
             const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
             const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
-            const reach = smoothstep(0.05, 0.6, toward)
+            const reach = hermite(toward, 0.05, 1 / 0.55)
             const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
-            light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+            light.assign(mix(low, high, hermite(d, 0.02, 5.0).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
           })
         })
       })
@@ -172,7 +188,8 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const q = p.mul(0.9).toVar() as N
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
-        const rise = smoothstep(hem, hem.add(0.07), y).toVar() as N
+        const dy = y.sub(hem).toVar() as N
+        const rise = hermite(dy, 0, 1 / 0.07).toVar() as N
         If(rise.greaterThan(0.001), () => {
           const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
           const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
@@ -186,33 +203,32 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           If(sheets.greaterThan(0.001), () => {
             const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
             const toward = dot(flat, pole) as N
-            const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
-            const dy = y.sub(hem).toVar() as N
+            const poleSide = hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)
             const fall = exp(dy.max(0.0).mul(-2.2))
             // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
             const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
             const rays = mix(float(0.55), float(1.0), fine)
-            light.assign(mix(low, high, smoothstep(0.1, 0.6, dy)).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+            light.assign(mix(low, high, hermite(dy, 0.1, 2.0)).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
           })
         })
       })
     }).Else(() => {
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       If(y.greaterThan(0.03).and(y.lessThan(0.95)), () => {
-        const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y))).toVar() as N
+        const veil = hermite(y, 0.03, 1 / 0.19).mul(float(1.0).sub(hermite(y, 0.35, 1 / 0.6))).toVar() as N
         If(veil.greaterThan(0.001), () => {
           const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
           const q = p.mul(0.45).toVar() as N
           const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01))))).toVar() as N
           const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))
           const g2 = noise(q.mul(2.7).sub(warp).add(vec2(t.mul(-0.02), 3.1)))
-          const gas = smoothstep(-0.25, 0.75, g1.mul(0.7).add(g2.mul(0.3))).toVar() as N
+          const gas = hermite(g1.mul(0.7).add(g2.mul(0.3)), -0.25, 1.0).toVar() as N
           // Skip normalize/poleSide and colour mix when gas^2 < 1e-4.
           If(gas.greaterThan(0.01), () => {
             const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
             const toward = dot(flat, pole) as N
-            const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
-            light.assign(mix(low, high, gas.mul(0.35).add(smoothstep(0.3, 0.8, y).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
+            const poleSide = hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)
+            light.assign(mix(low, high, gas.mul(0.35).add(hermite(y, 0.3, 2.0).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
           })
         })
       })
@@ -220,7 +236,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     // Washed out close to the moon. Skip moon dot + smoothstep when no aurora light was emitted.
     const out = vec3(0.0).toVar() as N
     If(light.x.add(light.y).add(light.z).greaterThan(1e-4), () => {
-      const nearMoon = smoothstep(0.9, 1.0, dot(direction, moonDir))
+      const nearMoon = hermite(dot(direction, moonDir), 0.9, 10.0)
       out.assign(light.mul(u.gate as N).mul(float(1.0).sub(nearMoon.mul(0.6))))
     })
     return out
