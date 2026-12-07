@@ -146,11 +146,12 @@ void main() {
   b = clamp(b, 0.0, 1.0);
   // Brightest at the letter, falling smoothly to nothing at the rim; the bands also carry
   // the glow further out where they are bright.
-  float d = min(1.0, vReach / (0.35 + 0.65 * b));
-  float falloff = d < 1.0 ? exp(-1.8 * d) * (1.0 - d * d * (3.0 - 2.0 * d)) : 0.0;
+  float d = vReach / (0.35 + 0.65 * b);
+  if (d >= 1.0) { color = vec4(0.0); return; }
+  float falloff = exp(-1.8 * d) * (1.0 - d * d * (3.0 - 2.0 * d));
   float a = clamp(uStrength * falloff * mix(0.3, 1.0, b), 0.0, 1.0) * uOpacity;
   // Warm corona with blue highlights near the letters, warming toward the outer edge.
-  vec3 c = mix(mix(uGlow, vec3(143.0, 227.0, 255.0) / 255.0, 0.25), uGlowEdge, smoothstep(0.0, 0.6, d));
+  vec3 c = mix(mix(uGlow, vec3(0.5607843, 0.8901961, 1.0), 0.25), uGlowEdge, smoothstep(0.0, 0.6, d));
   color = vec4(c * a, a);
 }`
 
@@ -302,6 +303,9 @@ export class LogoRenderer {
   private introStart: number | null = null
   /** The caller's opacity was zero at the last draw: when it returns, the fade replays. */
   private hidden = false
+  private lastParticleCount = -1
+  private cachedGrow = 1
+  private cachedStrengthMul = 1
 
   constructor(private readonly gl: WebGL2RenderingContext, look: Partial<LogoLook> = {}) {
     this.look = { ...DEFAULT_LOGO_LOOK, ...look }
@@ -410,7 +414,8 @@ export class LogoRenderer {
     if (typeof s.activeTexture === 'number') gl.activeTexture(s.activeTexture)
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
     if (s.colorMask) gl.colorMask(s.colorMask[0], s.colorMask[1], s.colorMask[2], s.colorMask[3])
-    for (const [cap, on] of s.enabled) { if (on) gl.enable(cap); else gl.disable(cap) }
+    const enabled = s.enabled
+    for (let i = 0; i < enabled.length; i++) { const e = enabled[i]; if (e[1]) gl.enable(e[0]); else gl.disable(e[0]) }
     gl.blendFuncSeparate(s.blend[0], s.blend[1], s.blend[2], s.blend[3]); gl.blendEquationSeparate(s.blend[4], s.blend[5])
   }
 
@@ -497,6 +502,13 @@ export class LogoRenderer {
       // 3. The particles, screened on: it brightens what is there but never past white, so where
       // many overlap it saturates gently instead of blowing out.
       const count = Math.min(Math.round(look.particles), this.builtParticles)
+      if (count !== this.lastParticleCount) {
+        this.lastParticleCount = count
+        const share = DESIGN_PARTICLES / Math.max(1, count)
+        const grow = Math.min(1.5, Math.max(0.8, Math.sqrt(Math.sqrt(share))))
+        this.cachedGrow = grow
+        this.cachedStrengthMul = Math.min(3, Math.max(0.5, share / (grow * grow)))
+      }
       const up = this.uPlasma
       gl.useProgram(this.plasma!)
       gl.uniform2f(up.uTarget, view.width, view.height)
@@ -508,16 +520,15 @@ export class LogoRenderer {
       // Smaller budgets draw each particle a little larger, so they still overlap into one
       // glow instead of showing their spacing; the fill still falls, as the square root of
       // the count. Each also shines brighter, so every budget gives about the same light.
-      const share = DESIGN_PARTICLES / Math.max(1, count), grow = Math.min(1.5, Math.max(0.8, Math.sqrt(Math.sqrt(share))))
-      gl.uniform1f(up.uSize, look.plasmaSize * grow)
+      gl.uniform1f(up.uSize, look.plasmaSize * this.cachedGrow)
       gl.uniform3f(up.uGlowEdge, glowEdge[0], glowEdge[1], glowEdge[2])
-      gl.uniform1f(up.uStrength, 0.14 * look.glowStrength * breath * Math.min(3, Math.max(0.5, share / (grow * grow))))
+      gl.uniform1f(up.uStrength, 0.14 * look.glowStrength * breath * this.cachedStrengthMul)
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.bindVertexArray(this.plasmaVao); gl.drawArrays(gl.POINTS, 0, count)
 
       // 4. The wordmark: face and edge line in one quad, from the distance field.
       if (!look.drawMark) return
-      const um = this.uMark, face = look.face
+      const um = this.uMark, face = look.face, invHeight = 1 / height
       gl.useProgram(this.mark!)
       gl.uniform2f(um.uTarget, view.width, view.height)
       gl.uniform3f(um.uBox, cx, cy, height)
@@ -525,10 +536,10 @@ export class LogoRenderer {
       gl.uniform3f(um.uGlow, glow[0], glow[1], glow[2])
       gl.uniform3f(um.uFace, face[0], face[1], face[2])
       // About 2.7 path units wide, but never thinner than one and a half pixels.
-      gl.uniform1f(um.uEdge, Math.max(0.012, 1.5 / height))
+      gl.uniform1f(um.uEdge, Math.max(0.012, 1.5 * invHeight))
       // The box, and three pixels round it for the antialiased edge.
-      const margin = 3 / height
-      gl.uniform2f(um.uHalf, ASPECT / 2 + margin, 0.5 + margin)
+      const margin = 3 * invHeight
+      gl.uniform2f(um.uHalf, ASPECT * 0.5 + margin, 0.5 + margin)
       this.distanceField!.bind(this.markLoc)
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.bindVertexArray(this.markVao); gl.drawArrays(gl.TRIANGLES, 0, 6)
