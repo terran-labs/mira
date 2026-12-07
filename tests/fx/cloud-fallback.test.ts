@@ -3,54 +3,101 @@ import * as THREE from 'three/webgpu'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 
-const capture = vi.hoisted(() => vi.fn())
-vi.mock('three/webgpu', async importOriginal => {
-  const original = await importOriginal<typeof import('three/webgpu')>()
-  return { ...original, PMREMGenerator: class {
-    fromScene(...args: unknown[]) { return capture(...args) }
-    dispose() {}
-  } }
-})
-
 function fixture() {
   const scene = new THREE.Scene()
+  scene.environment = new THREE.Texture()
   const sky = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial()) as unknown as AlienSkyMesh
-  Object.assign(sky, { sunDirection: { value: new THREE.Vector3(1, 0, 0) } })
-  sky.cloudLayerVisible = false
-  const target = { texture: new THREE.Texture(), dispose: vi.fn() }
-  capture.mockReset().mockImplementation(() => {
-    expect(sky.cloudLayerVisible).toBe(true)
-    return target
-  })
-  const reflections = new SkyEnvironmentMap(scene, {} as THREE.WebGPURenderer, sky)
-  return { sky, reflections, target, scene }
+  Object.assign(sky, { sunDirection: { value: new THREE.Vector3(1, 0, 0) }, cloudLayerVisible: false })
+  const caller = { target: new THREE.CubeRenderTarget(8), face: 2, mip: 1 }
+  const callerMrt = {}
+  let mrt: object | null = callerMrt
+  const state = { ...caller }
+  const draws: { target: THREE.CubeRenderTarget; face: number; mip: number; object: THREE.Object3D }[] = []
+  const renderer = {
+    coordinateSystem: THREE.WebGPUCoordinateSystem, xr: { enabled: true }, autoClear: false, autoClearColor: false,
+    getMRT: () => mrt,
+    setMRT: (next: object | null) => { mrt = next },
+    getRenderTarget: () => state.target,
+    getActiveMipmapLevel: () => state.mip,
+    getActiveCubeFace: () => state.face,
+    setRenderTarget(target: THREE.CubeRenderTarget, face: number, mip: number) { Object.assign(state, { target, face, mip }) },
+    render: vi.fn((object: THREE.Object3D) => {
+      expect(mrt).toBeNull()
+      if (object instanceof THREE.Scene) {
+        expect(sky.cloudLayerVisible).toBe(true)
+        expect((object.children[0] as THREE.Mesh).material).toBe(sky.material)
+      }
+      draws.push({ ...state, object })
+    }),
+  }
+  const map = new SkyEnvironmentMap(scene, renderer as unknown as THREE.WebGPURenderer, sky)
+  return { scene, sky, map, caller, callerMrt, draws, renderer, state }
 }
 
-describe('cloud reflection fallback', () => {
-  it('captures sky clouds without changing camera visibility or the capture schedule', () => {
-    const { sky, reflections, scene, target } = fixture()
-    reflections.update(1, 2)
+describe('sky reflections', () => {
+  it('publishes complete roughness levels and bounds each periodic callback to one cube', () => {
+    const { map, scene, draws, sky } = fixture()
+    map.update(0, 2)
+    const texture = scene.environment as THREE.CubeTexture
+    expect(texture).toMatchObject({ isPMREMTexture: true, generateMipmaps: false })
+    const levels = texture.mipmaps!
+    expect(levels.length).toBeGreaterThan(1)
+    const faceOrder = [0, 1, 2, 3, 4, 5]
+    for (let mip = 0; mip < levels.length; mip++) {
+      expect(levels[mip]).toMatchObject({ width: map.stats.size >> mip, height: map.stats.size >> mip })
+      expect(draws.filter(d => d.target.texture === texture && d.mip === mip).map(d => d.face)).toEqual(faceOrder)
+    }
     expect(sky.cloudLayerVisible).toBe(false)
-    expect(scene.environment).toBe(target.texture)
-    sky.cloudLayerVisible = true
-    reflections.update(1, 2)
-    sky.cloudLayerVisible = false
-    reflections.update(1, 2)
-    expect(capture).toHaveBeenCalledTimes(1)
-    reflections.dispose()
+    draws.length = 0
+    map.update(10, 2)
+    expect(draws).toHaveLength(0)
+    sky.sunDirection.value.set(0, 1, 0)
+    for (let stage = 0; stage <= levels.length; stage++) {
+      draws.length = 0
+      map.update(1, 2)
+      map.update(0, 2)
+      expect(draws.map(d => d.face)).toEqual(faceOrder)
+      expect(draws.every(d => stage === 0 ? d.target.texture !== texture : d.target.texture === texture && d.mip === stage - 1)).toBe(true)
+      expect(scene.environment).toBe(texture)
+      expect(map.stats.captures).toBe(stage === levels.length ? 2 : 1)
+    }
+    map.dispose()
   })
-  it('restores camera fallback after a failed capture and allows a later retry', () => {
-    const { sky, reflections } = fixture()
-    capture.mockImplementationOnce(() => {
-      expect(sky.cloudLayerVisible).toBe(true)
-      throw new Error('Injected capture failure')
-    })
-    expect(() => reflections.update(1, 2)).toThrow('Injected capture failure')
-    expect(sky.cloudLayerVisible).toBe(false)
-    expect(reflections.stats.captures).toBe(0)
-    reflections.update(1, 2)
-    expect(sky.cloudLayerVisible).toBe(false)
-    expect(reflections.stats.captures).toBe(1)
-    reflections.dispose()
+
+  it('restores caller state after failures, retries the interrupted stage and releases owned resources once', () => {
+    const { map, sky, scene, caller, callerMrt, state, renderer, draws } = fixture()
+    const previous = scene.environment
+    const fail = () => { throw new Error('Injected face failure') }
+    function verifyFailure() {
+      renderer.render.mockImplementationOnce(fail)
+      expect(() => map.update(1, 2)).toThrow('Injected face failure')
+      expect(renderer.getMRT()).toBe(callerMrt)
+      expect(state.target).toBe(caller.target)
+      expect([state.face, state.mip]).toEqual([caller.face, caller.mip])
+      expect(renderer.xr.enabled).toBe(true)
+      expect(renderer.autoClear).toBe(false)
+      expect(renderer.autoClearColor).toBe(false)
+      expect(sky.cloudLayerVisible).toBe(false)
+    }
+    verifyFailure()
+    expect(scene.environment).toBe(previous)
+    map.update(1, 2)
+    map.invalidate()
+    map.update(1, 2)
+    verifyFailure()
+    for (let i = 0; i < scene.environment!.mipmaps!.length; i++) map.update(1, 2)
+    expect(map.stats.captures).toBe(2)
+    const targets = [...new Set(draws.map(d => d.target))]
+    expect(targets).toHaveLength(2)
+    const filter = draws.find(d => d.object instanceof THREE.Mesh)!.object as THREE.Mesh<THREE.BoxGeometry, THREE.NodeMaterial>
+    const own = [...targets, filter.material, filter.geometry].map(o => vi.spyOn(o, 'dispose'))
+    const borrowed = [vi.spyOn(sky.material as THREE.Material, 'dispose'), vi.spyOn(sky.geometry, 'dispose')]
+    map.dispose()
+    map.dispose()
+    expect(scene.environment).toBe(previous)
+    expect(scene.environmentIntensity).toBe(1)
+    expect(scene.userData.skyEnvironment).toBeUndefined()
+    for (const spy of own) expect(spy).toHaveBeenCalledTimes(1)
+    for (const spy of borrowed) expect(spy).not.toHaveBeenCalled()
   })
 })

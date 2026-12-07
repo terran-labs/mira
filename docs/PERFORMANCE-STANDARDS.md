@@ -342,6 +342,12 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   checks the cap itself in headless Chrome.
 - **In play**, the Performance panel and the Diagnostics HUD show the same frame, GPU, physics,
   draw-call and thermal readings the governor acts on.
+- **Periodic freezes.** `tools/hitch-bench.mjs` drives Alpine with bots and a moving sun for
+  75 seconds by default. Match the browser, renderer, graphics level, governor mode, display
+  density and seed before comparing runs. Each interval over 100 ms includes the preceding
+  five frames when available. The GPU queue probe measures time until JavaScript observes
+  completion. It includes scheduling delays. Players can add `?hitchTrace=1` and export
+  the same frame evidence from Settings > Diagnostics.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,

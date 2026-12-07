@@ -8,6 +8,7 @@
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
 import { bankGround } from './lavaBanks'
+import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
@@ -205,6 +206,7 @@ export class RoadField {
       && Math.abs(nx - this.ox) < ROAD_TEX_HYSTERESIS
       && Math.abs(nz - this.oz) < ROAD_TEX_HYSTERESIS
     ) return
+    const start = longFrames.start()
     const dx = nx - this.ox
     const dz = nz - this.oz
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= ROAD_TEX_N || Math.abs(dz) >= ROAD_TEX_N) {
@@ -222,6 +224,7 @@ export class RoadField {
     this.ox = nx
     this.oz = nz
     this.texture.needsUpdate = true
+    longFrames.end('terrain.roadField', start)
   }
 
   private stampRect(ix0: number, iz0: number, ix1: number, iz1: number): void {

@@ -64,6 +64,7 @@ export interface FlashSwitches {
   freeze: boolean
   uiFlat: boolean
   frameCanary: boolean
+  hitchTrace: boolean
   frameProbe: boolean
   canvasOpaque: boolean
   presentHold: boolean
@@ -117,6 +118,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     // The post chain draws the Liquid glass; without it the interface takes Flat glass.
     uiFlat: q.get('ui') === 'flat' || post === 'off',
     frameCanary: on(q, 'frameCanary'),
+    hitchTrace: on(q, 'hitchTrace'),
     frameProbe: on(q, 'frameProbe'),
     canvasOpaque: q.get('canvasAlpha') === 'opaque',
     presentHold: on(q, 'presentHold'),
@@ -160,6 +162,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.uiFlat) out.push('ui=flat')
   if (s.frameCanary) out.push('frameCanary=1')
   if (s.frameProbe) out.push('frameProbe=1')
+  if (s.hitchTrace) out.push('hitchTrace=1')
   if (s.canvasOpaque) out.push('canvasAlpha=opaque')
   if (s.presentHold) out.push('presentHold=1')
   if (s.canvasBackdrop) out.push('canvasBackdrop=1')

@@ -433,6 +433,8 @@ export class PostChain {
   sceneSamples(): number | null { return this.built?.scenePass?.renderTarget?.samples ?? null }
   /** The scene pass colour this frame's graph drew, or null when the frame did not go through a graph (?frameProbe=1, core/frameProbe.ts). */
   drawnSceneTexture(): THREE.Texture | null { return this.drewGraph ? (this.built?.scenePass as { renderTarget?: { texture?: THREE.Texture } } | null)?.renderTarget?.texture ?? null : null }
+  /** The graph used for the live scene, excluding parked and warm-up graphs. */
+  get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   private drewGraph = false
   private cleanFrame = false
   private cleanDraw = <T>(draw: () => T): T => {

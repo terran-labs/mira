@@ -65,5 +65,17 @@ test('pins snapshot, serves cache policy and rejects escaped files', async () =>
         assert.deepEqual(JSON.parse(message.toString()), [channel, channel]);
       } finally { ws.close(); }
     }
+    // A caller may also name the channel outright (tools/hitch-bench.mjs), whatever the host.
+    async function roomChannel(server) {
+      const ws = new WebSocket('ws://127.0.0.1:' + server.address().port + '/ws?room=channel');
+      try {
+        const [data] = await once(ws, 'message', { signal: AbortSignal.timeout(5000) });
+        return JSON.parse(data.toString())[0];
+      } finally { ws.close(); }
+    }
+    assert.equal(await roomChannel(app.server), 'production');
+    await app.close();
+    app = await serveStable({ dir: current, port: 0, channel: 'beta' });
+    assert.equal(await roomChannel(app.server), 'beta');
   } finally { if (app) await app.close(); await rm(root, { recursive: true, force: true }); }
 });

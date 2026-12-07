@@ -1,3 +1,4 @@
+import { downloadShot } from './screenshot'
 import { formatDecimal, formatInt } from './formatNumber'
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
@@ -15,7 +16,7 @@ import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendin
 import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
-import { betaPreviewSummary } from '../core/diagnosticSystem'
+import { betaPreviewSummary, systemReportLines } from '../core/diagnosticSystem'
 import { highResDistanceRow, terrainAdvancedRows } from './terrainDetailSettings'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? formatDecimal(value, digits) : 'Unavailable'
@@ -152,7 +153,7 @@ export class PerformancePanel {
       <details class="wi-group performance-diagnostics"><summary><span>Diagnostics</span><small></small></summary>
       <div class="performance-body">
       <svg class="performance-chart" viewBox="0 0 288 64" role="img" aria-label="Frame time history"><path d="M0 63H288"/><polyline class="performance-frame-line" fill="none"/><polyline class="performance-thermal-line" fill="none" stroke="rgba(255, 168, 92, 0.85)" stroke-width="1.25"/></svg>
-      <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
+      <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-hitch">Copy Hitch Log</button><button type="button" class="panel-action" data-performance="download-hitch">Download Hitch JSON</button></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
@@ -262,15 +263,14 @@ export class PerformancePanel {
     this.reloadBtn.addEventListener('click', () => location.reload(), { signal })
     // Report a bug (src/ui/report): Shell pauses, then opens the sheet with a picture and this report.
     this.element.querySelector('[data-performance=report-bug]')!.addEventListener('click', () => this.element.dispatchEvent(new CustomEvent('mira:report-bug', { bubbles: true })), { signal })
-    this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', async () => {
+    const copy = async (report: string | undefined, success: string) => {
       const status = this.copyStatusEl
       const fallback = this.copyTextEl
-      const report = this.source?.diagnosticReport?.()
       fallback.hidden = true
       if (!report) { status.textContent = 'Diagnostics are initializing.'; return }
       try {
         await navigator.clipboard.writeText(report)
-        status.textContent = 'Diagnostics copied.'
+        status.textContent = success
       } catch {
         fallback.value = report
         fallback.hidden = false
@@ -278,6 +278,22 @@ export class PerformancePanel {
         fallback.select()
         status.textContent = 'Select and copy the report below.'
       }
+    }
+    this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', () =>
+      void copy(this.source?.diagnosticReport?.(), 'Diagnostics copied.'), { signal })
+    const hitchContext = () => [
+      ...systemReportLines(this.source?.getPerformanceSnapshot() ?? null).filter(line =>
+        /^(Version|Freeze build ID|Source commit|Renderer|Graphics quality|Screen):/.test(line)),
+      `Viewport: ${window.innerWidth} × ${window.innerHeight} CSS px`,
+      `Hitch trace: ${longFrames.tracing ? 'on' : 'off'}`,
+    ]
+    this.element.querySelector('[data-performance=copy-hitch]')!.addEventListener('click', () =>
+      void copy([...hitchContext(), ...longFrames.playReportLines()].join('\n'), 'Hitch log copied.'), { signal })
+    this.element.querySelector('[data-performance=download-hitch]')!.addEventListener('click', () => {
+      const json = JSON.stringify({ ...longFrames.hitchReport(), context: hitchContext() }, null, 2)
+      downloadShot(new Blob([json], { type: 'application/json' }), 'mira-hitches.json')
+      this.copyTextEl.hidden = true
+      this.copyStatusEl.textContent = 'Hitch log download started.'
     }, { signal })
     const check = this.element.querySelector<HTMLButtonElement>('[data-performance=run-check]')!
     check.addEventListener('click', async () => {

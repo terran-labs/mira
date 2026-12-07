@@ -1,4 +1,5 @@
 /** Tab-local recovery. Read before building terrain; restore only after room welcome. */
+import { longFrames } from './longFrames'
 import { Vector3, Quaternion } from 'three/webgpu'
 import { params, worldSeed, type ParamValue } from '../../shared/params'
 import type { Game, System } from './Game'
@@ -175,6 +176,7 @@ export class ResumeSession implements System {
   }
   save(): void {
     if (!this.settled) return
+    const start = longFrames.start()
     const o = this.options, state = o.player.getState()
     const entrySeed = this.fixedEntrySeed !== undefined
       ? this.fixedEntrySeed
@@ -188,6 +190,7 @@ export class ResumeSession implements System {
       cameraMode: Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
+    longFrames.end('session.autosave', start)
   }
   dispose(): void {
     this.save(); this.unsubscribe()

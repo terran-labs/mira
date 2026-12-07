@@ -25,6 +25,7 @@
  *
  * Deterministic: no clocks, no random numbers, fixed tie breaking.
  */
+import { longFrames } from '../../core/longFrames'
 import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
 import type { Terrain, TerrainStaticObstacle } from '../../world/Terrain'
 import { wrapDelta } from '../../../shared/wrap'
@@ -586,7 +587,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const goalUsable = goal >= 0
     if (!goalUsable) goal = snap(to.x, to.z, L, GOAL_SNAP_CELLS)
     if (goal < 0) goal = cellOf(to.z) * nc + cellOf(to.x)
+    const searchStart = longFrames.start()
     const found = search(start, goal, L, edgesFor(profile))
+    longFrames.end('bots.pathfinding', searchStart)
     const reached = found.reached && goalUsable
     const cells: number[] = []
     for (let c = found.end; c !== -1; c = parent[c]) cells.push(c)

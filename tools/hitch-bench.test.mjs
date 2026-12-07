@@ -1,0 +1,237 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { compare, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+
+test('default fixture and explicit single-renderer controls', () => {
+  const defaults = options([])
+  assert.deepEqual(defaults.backends, ['webgpu', 'webgl'])
+  assert.deepEqual([defaults.seconds, defaults.gfx, defaults.seed, defaults.auto], [75, 4, 4, false])
+  assert.equal(defaults.dpr, 1)
+  assert.equal(options(['--dpr', '1.25']).dpr, 1.25)
+  assert.equal(defaults.channel, 'production')
+  const explicit = options(['--channel', 'beta', '--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
+  assert.equal(explicit.channel, 'beta')
+  assert.deepEqual(explicit.backends, ['webgl'])
+  assert.deepEqual([explicit.seconds, explicit.gfx, explicit.seed, explicit.auto], [90, 0, 123, true])
+  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--dpr', '0'], ['--dpr', 'Infinity'], ['--dpr', 'bad'], ['--fail-on-periodic=false'], ['--unknown']]) {
+    assert.throws(() => options(args))
+  }
+})
+
+test('all frames determine percentiles and thresholds, long rows carry separate synchronous and correlated evidence', () => {
+  const intervals = [8, 12, 16, 100, 101, 150, 151].map((intervalMs, i) => ({ intervalMs, frame: i + 1 }))
+  const prior = { frame: 5, events: ['capture'], spans: [{ name: 'sky.pmrem', ms: 19 }], gpuQueueMs: 42, gpuQueueFrame: 5 }
+  const entry = { type: 'long-animation-frame', startMs: 111, durationMs: 151 }
+  const rows = intervals.slice(-2).map(f => ({ ...f, browserEntries: [entry], breadcrumbs: [prior], events: [],
+    spans: [{ name: 'outer', ms: 8 }, { name: 'inner', ms: 6 }], unaccountedMs: 100 }))
+  const result = summarize(intervals, rows)
+  assert.deepEqual(result.percentilesMs, { p50: 100, p95: 151, p99: 151, max: 151 })
+  assert.equal(result.countsOverMs[100], 3)
+  assert.equal(result.countsOverMs[150], 1)
+  assert.equal(result.hitches[0].cause, 'unknown')
+  assert.deepEqual(result.hitches[0].breadcrumbs, [prior])
+  assert.deepEqual(result.hitches[0].evidence.synchronous[0], { frame: 5, relation: 'preceding', name: 'sky.pmrem', ms: 19 })
+  assert.equal(result.hitches[0].evidence.events[0].name, 'capture')
+  assert.equal(result.hitches[2].missingDetail, true)
+  assert.equal(result.rankedInclusiveSpans[0].inclusiveMs, 16)
+  assert.deepEqual(result.browserEntriesOnLongFrames, [entry])
+  assert.deepEqual(result.gpuQueueSamplesOnLongFramesAndBreadcrumbs, [{ frame: 5, latencyMs: 42 }])
+  assert.equal(summarize([], []).percentilesMs.p99, null)
+  const boundary = summarize([200, 201, 500, 501].map((intervalMs, frame) => ({ frame, intervalMs })), [])
+  assert.equal(boundary.countsOverMs[200], 3)
+  assert.equal(boundary.countsOverMs[500], 1)
+})
+
+test('comparison uses matched fixtures and complete renderer runs', () => {
+  const base = { config: options([]), chrome: 'x', viewport: { width: 1440, height: 900 }, runs: [
+    { backend: 'webgl', complete: true, display: { dpr: 1, cssWidth: 1440, cssHeight: 900, width: 1440, height: 900, rendererRatio: 1, governorRatio: 1 }, percentilesMs: { p99: 54 }, countsOverMs: { 100: 4 }, elapsedMs: 75000, driveMeters: 20 },
+  ] }
+  const after = structuredClone(base)
+  after.runs[0].countsOverMs[100] = 1
+  assert.equal(compare(base, after)[0].countDeltas[100], -3)
+  assert.match(compare(base, after)[0].entryWarmth.warning, /unavailable/)
+  base.runs[0].entry = { warmComplete: false, warmReasons: ['Entry warm-up timed out x1'] }
+  after.runs[0].entry = { warmComplete: true, warmReasons: [] }
+  assert.deepEqual(compare(base, after)[0].entryWarmth, { before: false, after: true, beforeReasons: ['Entry warm-up timed out x1'],
+    afterReasons: [], warning: 'Entry warmth differs between drives' })
+  after.config.dpr = 2
+  assert.throws(() => compare(base, after), /dpr/)
+  after.config.dpr = 1
+  const display = after.runs[0].display
+  after.runs[0].display = { ...display, width: 720, height: 450, rendererRatio: 0.5, governorRatio: 0.5 }
+  assert.throws(() => compare(base, after), /backing/)
+  after.runs[0].display = undefined
+  assert.throws(() => compare(base, after), /backing/)
+  after.runs[0].display = display
+  after.config.auto = true
+  assert.throws(() => compare(base, after), /auto/)
+  after.config.auto = false
+  after.runs[0].complete = false
+  assert.throws(() => compare(base, after), /complete/)
+})
+
+test('identifies ordinary dist by its index and preserves optional release metadata', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mira-bench-dist-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, 'dist'))
+  const index = join(dir, 'dist/index.html')
+  await writeFile(index, '<script src="/assets/main-a.js"></script>')
+  const first = await identifyBuild(dir)
+  assert.match(first.indexSha256, /^[a-f0-9]{64}$/)
+  assert.equal(first.release, null)
+  await writeFile(index, '<script src="/assets/main-b.js"></script>')
+  const second = await identifyBuild(dir)
+  assert.notEqual(first.indexSha256, second.indexSha256)
+  const metadata = join(dir, 'dist/build.json')
+  await writeFile(metadata, '{"id":"release"}')
+  assert.deepEqual(await identifyBuild(dir), { ...second, release: { id: 'release' } })
+  await writeFile(metadata, 'invalid')
+  await assert.rejects(identifyBuild(dir), SyntaxError)
+})
+
+test('recurrence groups adjacent spikes and uses successive episode onsets with inclusive gap boundaries', () => {
+  const rows = [
+    [1, 0, 200], [2, 200, 201], [3, 401, 550], [4, 951, 16],
+    [100, 10200, 250], [101, 10450, 16], [200, 40200, 300], [201, 40500, 16],
+    [300, 70200.1, 201], [301, 70401.1, 16], [400, 80200, 201],
+  ].map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const { periodicStalls: finding, hitches } = summarize(rows, [])
+  assert.equal(finding.detected, true)
+  assert.equal(finding.episodes.length, 5)
+  assert.deepEqual(finding.episodes[0], { firstFrame: 2, lastFrame: 3, startMs: 200, peakMs: 550 })
+  assert.deepEqual(finding.matchingGaps.map(g => g.gapMs), [10000, 30000])
+  assert.equal(finding.longestRunEpisodes, 3)
+  assert.ok(hitches.every(h => h.cause === 'unknown'))
+  assert.equal(summarize(rows.slice(0, 4), []).periodicStalls.detected, false)
+  assert.equal(summarize([], []).periodicStalls.longestRunEpisodes, 0)
+})
+
+test('recurrence exits only on request, after completeness is checked across renderers', () => {
+  const repeat = { complete: true, periodicStalls: { detected: true } }
+  const clean = { complete: true, periodicStalls: { detected: false } }
+  assert.equal(runExitCode([repeat], options([]).failOnPeriodic), 0)
+  assert.equal(runExitCode([repeat, clean], options(['--fail-on-periodic']).failOnPeriodic), 2)
+  assert.equal(runExitCode([clean], true), 0)
+  assert.equal(runExitCode([repeat, { complete: false }], true), 1)
+  assert.equal(runExitCode([], true), 1)
+})
+
+test('checks the actual Retina canvas against the renderer and the requested display', () => {
+  const retina = { dpr: 2, cssWidth: 1440, cssHeight: 900, width: 2160, height: 1350, rendererRatio: 1.5, governorRatio: 1.5 }
+  assert.equal(validDisplay(retina, 2), true)
+  assert.equal(validDisplay(retina, 1), false)
+  assert.equal(validDisplay({ ...retina, height: 1800 }, 2), false)
+  assert.equal(validDisplay({ ...retina, governorRatio: 1 }, 2), false)
+  assert.equal(validDisplay({ ...retina, governorRatio: 1 }, 2, false), true)
+})
+
+test('apparent sun travel normalizes each direction and stays separate from room clock rotation', () => {
+  const state = { player: [0, 0, 0], bots: [], anchorSeconds: 10, anchorHour: 9, dayLength: 360 }
+  const states = [[10, [3, 0, 0]], [15, [0, 4, 0]], [20, [2, 0, 0]]]
+    .map(([roomSeconds, sun]) => ({ ...state, roomSeconds, sun }))
+  assert.ok(Math.abs(travel(states).sunDegrees - 180) < 1e-10)
+  assert.equal(travel(states).clockRotationDegrees, 10)
+  assert.equal(travel(states).roomElapsedSeconds, 10)
+  states[1].anchorSeconds++
+  assert.equal(travel(states).clockRotationDegrees, null)
+})
+
+test('readiness separates the selected preset, veil, host and materialized driven bot', () => {
+  const playing = { level: 4, ceiling: 2, auto: false, applying: false, veil: null, transitioning: false,
+    playing: true, host: true, readyBots: 0, brains: 4, vehicles: 4 }
+  const fixed = { gfx: 4, auto: false, playing: true }
+  assert.deepEqual(missingReadiness(playing, fixed), [])
+  assert.deepEqual(missingReadiness(playing, { ...fixed, bots: true }), ['materialized bot with its own brain'])
+  assert.deepEqual(missingReadiness({ ...playing, readyBots: 1 }, { ...fixed, bots: true }), [])
+  assert.deepEqual(missingReadiness({ ...playing, readyBots: 1, remoteBots: true }, { ...fixed, bots: true }), ['materialized bot with its own brain'])
+  assert.deepEqual(missingReadiness({ ...playing, level: 2, auto: true, applying: true, host: false }, fixed),
+    ['requested level', 'governor setting', 'graphics preparation', 'room host'])
+  assert.deepEqual(missingReadiness({ ...playing, veil: '' }, fixed), ['graphics preparation'])
+  assert.deepEqual(missingReadiness({ ...playing, playing: false, host: false }, { ...fixed, playing: false }), [])
+})
+
+test('stock warm-up status survives a qualified live drive', () => {
+  const start = 'Covered entry precompile (elapsed) 90001 ms', end = 'Covered vehicle draws (synchronous) unavailable'
+  const reason = 'Entry warm-up timed out x1'
+  const timeout = entryWarmth(4, 4, [start, reason, end].join('\n'))
+  assert.deepEqual(timeout, { warmComplete: false, warmReasons: [reason] })
+  assert.equal(runExitCode([{ complete: true, entry: timeout, periodicStalls: { detected: false } }], true), 0)
+  assert.deepEqual(entryWarmth(4, undefined, [start, end].join('\n')), { warmComplete: true, warmReasons: [] })
+  assert.equal(entryWarmth(4, 4, '').warmComplete, false)
+  assert.equal(entryWarmth(4, undefined, '').warmComplete, null)
+})
+
+test('pipeline trace forwards backend calls and records bounded measured-frame identities', () => {
+  const object = { id: 10, type: 'Mesh', isQuadMesh: true, name: 'TAAU', parent: { id: 1, type: 'Scene' } }
+  const material = { id: 24, type: 'NodeMaterial', name: 'resolve' }
+  const ro = { object, material, context: { id: 7, renderTarget: { id: 8 }, textures: [{ id: 9, name: 'history' }] },
+    pipeline: { cacheKey: '12,13,', fragmentProgram: { id: 13, name: 'resolve fragment' } } }
+  const promises = [], token = Promise.resolve(), failure = Error('compile failed')
+  const backend = { createRenderPipeline(actual, arg) {
+    assert.equal(this, backend)
+    assert.equal(arg, promises)
+    if (actual === null) throw failure
+    return token
+  } }
+  const game = { frames: 10, renderer: { backend } }
+  const trace = installPipelineTrace({ game, limit: 2 })
+  assert.equal(backend.createRenderPipeline(ro, promises), token)
+  assert.equal(trace.total, 0)
+  trace.active = true
+  game.frames = 11
+  assert.equal(backend.createRenderPipeline(ro, promises), token)
+  assert.throws(() => backend.createRenderPipeline(null, promises), err => err === failure)
+  const rows = trace.entries.splice(0)
+  assert.deepEqual(rows.map(r => [r.sequence, r.frame, r.returned]), [[1, 11, true], [2, 11, false]])
+  assert.deepEqual(rows[0].parents[0], { id: 1, type: 'Scene', name: null })
+  assert.equal(rows[0].object.name, 'TAAU')
+  assert.equal(rows[0].material.name, 'resolve')
+  assert.equal(rows[0].pass.quad, 'TAAU')
+  assert.equal(rows[0].pass.contextId, 7)
+  assert.equal(rows[0].pass.textures[0].name, 'history')
+  assert.equal(rows[0].fragment.id, 13)
+  assert.equal(rows[0].pipelineKey, '12,13,')
+  assert.ok(rows[0].syncMs >= 0)
+  assert.equal(rows[1].object, null)
+  game.frames++
+  backend.createRenderPipeline(ro, promises)
+  trace.active = false
+  backend.createRenderPipeline(ro, promises)
+  assert.deepEqual([trace.total, trace.omitted, trace.entries.length], [3, 1, 0])
+})
+
+test('measured window keeps both real edge frames, full hitch durations and their evidence', () => {
+  const rows = [[1, 1000, 1000], [2, 2000, 6000], [3, 8000, 100], [4, 8100, 400], [5, 8500, 10]]
+    .map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const details = rows.map(row => ({ ...row, focus: 'foreground', view: 'playing', spans: [], breadcrumbs: [{ frame: row.frame - 1 }] }))
+  const result = driveWindow(rows, details, 2490, 8300)
+  assert.deepEqual(result.intervals.map(f => f.frame), [2, 3, 4])
+  assert.deepEqual(result.coverage.edges, [
+    { frame: 2, beforeMs: 490, insideMs: 5510, afterMs: 0 },
+    { frame: 4, beforeMs: 0, insideMs: 200, afterMs: 200 },
+  ])
+  assert.equal(result.coverage.coveredMs, 5810)
+  assert.deepEqual(result.coverage.gaps, [])
+  const stats = summarize(result.intervals, result.longFrames)
+  assert.deepEqual(stats.hitches.map(f => [f.frame, f.intervalMs, f.edge.insideMs, f.breadcrumbs[0].frame]), [[2, 6000, 5510, 1], [4, 400, 200, 3]])
+  const single = driveWindow(rows, details, 3000, 4000)
+  assert.deepEqual(single.coverage.edges, [{ frame: 2, beforeMs: 1000, insideMs: 1000, afterMs: 4000 }])
+  assert.equal(single.intervals.length, 1)
+  assert.deepEqual(driveWindow(rows, details, 8000, 8100).intervals.map(f => f.frame), [3])
+})
+
+test('coverage uses the union without filling hidden gaps or inventing a final game frame', () => {
+  const rows = [[1, 0, 1500], [2, 1000, 500], [6, 2000, 300]].map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const { coverage, intervals, longFrames } = driveWindow(rows, [{ frame: 5, focus: 'background', view: 'playing' }], 0, 2400)
+  assert.deepEqual(intervals.map(f => f.frame), [1, 2, 6])
+  assert.deepEqual(longFrames, [])
+  assert.equal(coverage.coveredMs, 1800)
+  assert.equal(coverage.uncoveredMs, 600)
+  assert.deepEqual(coverage.gaps, [{ startMs: 1500, endMs: 2000 }, { startMs: 2300, endMs: 2400 }])
+  const none = driveWindow([], [], 100, 190)
+  assert.equal(none.intervals.length, 0)
+  assert.equal(none.coverage.uncoveredMs, 90)
+})

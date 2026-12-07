@@ -26,6 +26,7 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { longFrames } from '../../core/longFrames'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
 import { forestOccupancy } from './forest'
@@ -628,6 +629,7 @@ class Layer {
     }
     let sinceClock = 0
     const hasWork = this.fullLeft > 0 || this.qCount > 0
+    const plantStart = hasWork ? longFrames.start() : 0
     const rivers = hasWork ? getRivers() : undefined
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
       this.refreshNearClearances(lowX, lowZ)
@@ -676,6 +678,7 @@ class Layer {
         }
       }
     }
+    if (hasWork) longFrames.end('terrain.groundCover', plantStart)
     const done = this.fullLeft === 0 && this.qCount === 0
     if (done) this.filled = true
     // The instances are written when a lap that replanted something finishes. They are also
@@ -689,7 +692,9 @@ class Layer {
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
+    const compactStart = longFrames.start()
     this.compact(camX, camZ)
+    longFrames.end('terrain.groundCover', compactStart)
     return changed
   }
 

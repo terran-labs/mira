@@ -63,13 +63,44 @@ try{
   const {SkyEnvironmentMap}=await import('/src/world/sky/SkyEnvironmentMap.ts')
   const map=new SkyEnvironmentMap(g.scene,g.renderer,d.sky),coverage=d.sky.cloudCoverage.value,original=d.sky.cloudLayerVisible
   const diff=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length
+  const recapture=()=>{
+   const before=map.stats.captures
+   map.invalidate()
+   for(let frame=0;frame<12&&map.stats.captures===before;frame++) map.update(1,12)
+   if(map.stats.captures===before) throw Error('Reflection refresh did not finish')
+  }
   try{
    d.sky.cloudLayerVisible=false;map.update(1,12);const hidden=await d.read(map.target),restoredAfterHidden=d.sky.cloudLayerVisible
-   d.sky.cloudLayerVisible=true;map.invalidate();map.update(1,12);const visible=await d.read(map.target)
-   d.sky.cloudCoverage.value=0;map.invalidate();map.update(1,12);const clear=await d.read(map.target)
-   return {hiddenVsVisible:diff(hidden,visible),cloudyVsClear:diff(hidden,clear),restoredAfterHidden,finite:hidden.every(Number.isFinite)}
+   d.sky.cloudLayerVisible=true;recapture();const visible=await d.read(map.target)
+   d.sky.cloudCoverage.value=0;recapture();const clear=await d.read(map.target)
+   // Sample the published cubemap through the backend sampler. A framebuffer read alone
+   // can succeed on WebGL even when a mip-incomplete texture samples as black.
+   const N=await import(performance.getEntriesByType('resource').find(r=>r.name.includes('/three_tsl.js')).name)
+   const lod=N.uniform(0), direction=N.vec3(N.uv().x.mul(2).sub(1),N.uv().y,N.float(1)).normalize()
+   const material=new d.T.NodeMaterial(), probe=new d.T.RenderTarget(16,16,{type:d.T.HalfFloatType,depthBuffer:false})
+   material.fragmentNode=N.cubeTexture(g.scene.environment).sample(direction).level(lod)
+   const quad=new d.T.QuadMesh(material), previous=g.renderer.getRenderTarget()
+   const face=g.renderer.getActiveCubeFace(), mip=g.renderer.getActiveMipmapLevel(), mrt=g.renderer.getMRT()
+   const samples=[]
+   try{
+    g.renderer.setMRT(null)
+    g.renderer.setRenderTarget(probe)
+    for(let level=0;level<g.scene.environment.mipmaps.length;level++){
+     lod.value=level
+     quad.render(g.renderer)
+     samples.push((await d.read(probe)).filter((_,i)=>i%4!==3))
+    }
+   }finally{
+    g.renderer.setRenderTarget(previous,face,mip)
+    g.renderer.setMRT(mrt)
+    material.dispose();probe.dispose()
+   }
+   return {litMips:samples.map(rgb=>rgb.every(Number.isFinite)&&rgb.some(x=>x>0)),
+    sharpVsRough:diff(samples[0],samples.at(-1)),hiddenVsVisible:diff(hidden,visible),cloudyVsClear:diff(hidden,clear),restoredAfterHidden,finite:hidden.every(Number.isFinite)}
   }finally{d.sky.cloudCoverage.value=coverage;d.sky.cloudLayerVisible=original;map.dispose()}
  })
+ assert.ok(results.reflections.litMips.length>1&&results.reflections.litMips.every(Boolean),'every sampled roughness mip contains sky radiance')
+ assert.ok(results.reflections.sharpVsRough>0,'sharp and rough sky reflections differ')
  assert.equal(results.reflections.finite,true);assert.equal(results.reflections.restoredAfterHidden,false)
  assert.ok(results.reflections.hiddenVsVisible<.001,'camera visibility does not remove reflection clouds')
  assert.ok(results.reflections.cloudyVsClear>.00001,'reflection capture contains cloud radiance')

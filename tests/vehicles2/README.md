@@ -80,14 +80,11 @@ dune approach, crosses slopes, leaves its support height, turns and brakes.
 Run these with `tools/drive-capture.mjs --url ... --vehicle jet|hovercraft`.
 Contact sheets and telemetry are under `/tmp/syn3h-vehicles2/`.
 
-The shared scene now uses a 64 px sky-only PMREM with the live sky material.
-It captures no terrain, vehicle or shadow passes. It refreshes after sky edits
-(debounced to at most twice per second), or six simulated minutes of day progression.
-Environment intensity is 0.15 because the existing hemisphere light already supplies
-sky ambient. `environment-smoke.mjs` verifies one capture while unchanged and one
-additional capture after changing the hour. The first measured CPU submission took
-31 ms, the warmed refresh 4 ms; these are CPU costs, not GPU timer measurements.
-The same target is reused. Both vehicles apply replicated body/accent colours,
+Vehicles share a 64 px sky cubemap with the live scattering and cloud material.
+The initial capture fills every roughness level before the map is displayed.
+After a sky edit or sufficient sun movement, one draw captures six sky faces
+and each of the next four draws refreshes one roughness level. The texture
+identity and environment intensity (0.15) stay stable. Both vehicles apply replicated body/accent colours,
 and the jet updates gear animation even when a remote proxy becomes kinematic.
 
 ## Tank

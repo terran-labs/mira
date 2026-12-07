@@ -35,6 +35,7 @@
  * light.landShadow is the preview switch (0 in production, 1 in beta) and PRESET_TABLE keeps it
  * off at Minimal and Low.
  */
+import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { float, max, positionWorld, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -345,6 +346,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       }
       tex.needsUpdate = true
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
+      longFrames.end('weather.terrainShade', now)
     },
     cast(light) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
