@@ -115,8 +115,9 @@ export function blendHull(spec: BlendSpec): TankHull {
       dzB2Arr[i] = dzB * dzB
       open[i] = g > 1e-4 ? 1 : 0
     }
-    const paintRole = () => 'paint' as const
-    const underRole = () => (level === 2 ? 'paint' : 'frame') as const
+    const paintRole = (): Surface => 'paint'
+    const underSurface: Surface = level === 2 ? 'paint' : 'frame'
+    const underRole = (): Surface => underSurface
     for (const sx of [1, -1]) {
       const up: T.Vector3[][] = new Array(rows + 1)
       const under: T.Vector3[][] = new Array(rows + 1)
