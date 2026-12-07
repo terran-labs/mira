@@ -21,8 +21,10 @@ export const wetGrip = defineParam({ ...P, id: 'surface.grip.wet', label: 'Tyre 
 
 /** The grip multiplier for a tyre touching the ground at (x, z). 1 where nothing is known. */
 export function gripAt(terrain: Terrain, x: number, z: number): number {
-  const kind = terrain.surfaceAt?.(x, z)
-  let g = kind ? surfaceGrip[kind].value : 1
-  if (terrain.liquidKindAt?.(x, z) === 'water') g *= wetGrip.value
+  const surfaceAt = terrain.surfaceAt
+  const kind = surfaceAt !== undefined ? surfaceAt.call(terrain, x, z) : undefined
+  let g = kind !== undefined ? surfaceGrip[kind].value : 1
+  const liquidKindAt = terrain.liquidKindAt
+  if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') g *= wetGrip.value
   return g
 }
