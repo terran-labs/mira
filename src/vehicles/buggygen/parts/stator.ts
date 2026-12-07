@@ -31,29 +31,77 @@ export const STATOR_STATIONS: number[][] = [
 export const STATOR_CHROME_FROM = 3
 
 /** One section ring: 14 points round, starting at the open face on +X. */
-function section(row: number[]): [number, number, number][] {
+function buildSection(row: number[]): readonly [number, number, number][] {
   const [zc, zs, zh, ze, yc, ys, yh, ye, xs, xh, xe] = row
-  const q: [number, number, number][] = [[xe, ye, ze], [xh, yh, zh], [xs, ys, zs], [0, yc, zc]]
-  const top = [...q, ...q.slice(0, 3).reverse().map(([x, y, z]) => [-x, y, z] as [number, number, number])]
-  return [...top, ...top.map(([x, y, z]) => [x, -y, z] as [number, number, number]).reverse()]
+  return [
+    [xe, ye, ze], [xh, yh, zh], [xs, ys, zs], [0, yc, zc],
+    [-xs, ys, zs], [-xh, yh, zh], [-xe, ye, ze],
+    [-xe, -ye, ze], [-xh, -yh, zh], [-xs, -ys, zs], [0, -yc, zc],
+    [xs, -ys, zs], [xh, -yh, zh], [xe, -ye, ze],
+  ]
 }
+
+const STATOR_SECTIONS = STATOR_STATIONS.map(buildSection)
+const ROWS_LOD2 = [0, 3, 4] as const
+const ROWS_LOD1 = [0, 1, 3, 4] as const
+const ROWS_LOD0 = [0, 1, 2, 3, 4] as const
 
 export function buildStator(detail: 0 | 1 | 2): { part: 'stator'; role: string; geometry: THREE.BufferGeometry }[] {
   // Further away the in-between stations go: hub, wing end and tip still make the bow tie.
-  const rows = detail === 2 ? [0, 3, 4] : detail === 1 ? [0, 1, 3, 4] : [0, 1, 2, 3, 4]
-  // Stations from one tip through the hub to the other, as [row, side].
-  const order = [...rows.slice(1).reverse().map(i => [i, -1]), ...rows.map(i => [i, 1])]
+  const rows = detail === 2 ? ROWS_LOD2 : detail === 1 ? ROWS_LOD1 : ROWS_LOD0
+  const rowCount = rows.length
+  const orderLen = rowCount * 2 - 1
+  const orderRow = new Int32Array(orderLen)
+  const orderSide = new Int32Array(orderLen)
+  let o = 0
+  for (let idx = rowCount - 1; idx >= 1; idx--) {
+    orderRow[o] = rows[idx]
+    orderSide[o] = -1
+    o++
+  }
+  for (let idx = 0; idx < rowCount; idx++) {
+    orderRow[o] = rows[idx]
+    orderSide[o] = 1
+    o++
+  }
   const metal = new Mesh(), chrome = new Mesh()
-  const ring = (m: Mesh, [i, side]: number[]) => section(STATOR_STATIONS[i]).map(([x, y, z]) => m.vert(x, y, z * side))
-  for (let k = 0; k + 1 < order.length; k++) {
+  const metalRings = new Map<number, number[]>()
+  const chromeRings = new Map<number, number[]>()
+  const ring = (m: Mesh, cache: Map<number, number[]>, i: number, side: number): number[] => {
+    const key = (i << 1) | (side > 0 ? 1 : 0)
+    let verts = cache.get(key)
+    if (!verts) {
+      const pts = STATOR_SECTIONS[i]
+      verts = new Array<number>(pts.length)
+      for (let p = 0; p < pts.length; p++) {
+        const pt = pts[p]
+        verts[p] = m.vert(pt[0], pt[1], pt[2] * side)
+      }
+      cache.set(key, verts)
+    }
+    return verts
+  }
+  for (let k = 0; k + 1 < orderLen; k++) {
     // Each ring is CCW seen from +Z, so skinning toward +Z faces outward.
-    const m = Math.min(order[k][0], order[k + 1][0]) >= STATOR_CHROME_FROM ? chrome : metal
-    m.skin(ring(m, order[k]), ring(m, order[k + 1]))
+    const r0 = orderRow[k], r1 = orderRow[k + 1]
+    const useChrome = (r0 < r1 ? r0 : r1) >= STATOR_CHROME_FROM
+    const m = useChrome ? chrome : metal
+    const cache = useChrome ? chromeRings : metalRings
+    m.skin(ring(m, cache, r0, orderSide[k]), ring(m, cache, r1, orderSide[k + 1]))
   }
   // Tip faces: the section is a concave bow tie, so fan it from its middle.
-  for (const end of [order[0], order[order.length - 1]]) {
-    const r = ring(chrome, end), c = chrome.vert(0, 0, STATOR_STATIONS[end[0]][0] * end[1])
-    for (let j = 0; j < r.length; j++) if (end[1] > 0) chrome.tri(r[j], r[(j + 1) % r.length], c); else chrome.tri(r[(j + 1) % r.length], r[j], c)
+  const ends = [0, orderLen - 1]
+  for (let e = 0; e < 2; e++) {
+    const idx = ends[e]
+    const rowIdx = orderRow[idx], side = orderSide[idx]
+    const r = ring(chrome, chromeRings, rowIdx, side)
+    const c = chrome.vert(0, 0, STATOR_STATIONS[rowIdx][0] * side)
+    const len = r.length
+    for (let j = 0; j < len; j++) {
+      const next = j + 1 === len ? 0 : j + 1
+      if (side > 0) chrome.tri(r[j], r[next], c)
+      else chrome.tri(r[next], r[j], c)
+    }
   }
   // Flat panels: unshared corners, so each face keeps its own normal.
   const flat = (m: Mesh) => { const g = m.geometry().toNonIndexed(); g.computeVertexNormals(); return g }
