@@ -237,7 +237,7 @@ export class Underwater {
       // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
       // light reaches the undersides of what hangs over them. Added as light of the surface's own,
       // so the water between it and the lens dims and tints it like anything else.
-      const hermite = (x: N, lo: number, invSpan: number): N => {
+      const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
         const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
         return s.mul(s).mul(float(3).sub(s.mul(2)))
       }
