@@ -37,11 +37,13 @@ export class WordmarkOverlay {
   update(box: PixelRect, opacity: number): void {
     const s = this.shown, style = this.element.style
     if (box.x !== s.x || box.y !== s.y) { style.transform = `translate(${box.x}px, ${box.y}px)`; s.x = box.x; s.y = box.y }
-    if (box.width !== s.width || box.height !== s.height) {
-      style.width = `${box.width}px`; style.height = `${box.height}px`; s.width = box.width; s.height = box.height
+    if (box.width !== s.width) { style.width = `${box.width}px`; s.width = box.width }
+    if (box.height !== s.height) {
+      style.height = `${box.height}px`; s.height = box.height
       // As the GL mark in the lobby: 0.012 box heights, never under one CSS pixel (its 1.5
       // canvas pixels); doubled, half clipped away.
-      const edge = Math.max(0.012, 1 / Math.max(1, box.height)) * WORDMARK_HEIGHT
+      const invH = 1 / (box.height > 1 ? box.height : 1)
+      const edge = (invH > 0.012 ? invH : 0.012) * WORDMARK_HEIGHT
       this.line.setAttribute('stroke-width', (edge * 2).toFixed(3))
     }
     const o = Math.round(opacity * 1000) / 1000
@@ -49,6 +51,11 @@ export class WordmarkOverlay {
   }
 
   /** Hidden at once, as when the canvas under it loses its context. */
-  hide(): void { this.element.style.opacity = '0'; this.shown.opacity = 0 }
+  hide(): void {
+    if (this.shown.opacity !== 0) {
+      this.element.style.opacity = '0'
+      this.shown.opacity = 0
+    }
+  }
   remove(): void { this.element.remove() }
 }
