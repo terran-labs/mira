@@ -40,6 +40,8 @@ export const traces = [
 ]
 const SAMPLES = 240
 const WIDTH = 150, HEIGHT = 40, SCALE_MS = 50
+const INV_WIDTH = 1 / WIDTH, INV_HEIGHT = 1 / HEIGHT
+const PLOT_BOTTOM = HEIGHT - 1, PLOT_HEIGHT = HEIGHT - 2
 const STEP_X = WIDTH / (SAMPLES - 1)
 const GUIDE_Y_60 = HEIGHT - Math.min(1, (1000 / 60) / SCALE_MS) * HEIGHT + .5
 const GUIDE_Y_30 = HEIGHT - Math.min(1, (1000 / 30) / SCALE_MS) * HEIGHT + .5
@@ -137,12 +139,17 @@ export class FpsMeter {
     if (this.last) {
       const dt = sampleInterval(this, now - this.last, this.metrics)
       if (dt > 0 && dt <= 1000) {
-        this.times[this.head] = dt
+        const head = this.head
+        const series = this.series
+        const metrics = this.metrics
+        const profiler = this.profiler
+        this.times[head] = dt
         for (let i = 0; i < traces.length; i++) {
-          this.series[i][this.head] = traces[i].read(dt, this.metrics, this.profiler) ?? NaN
+          series[i][head] = traces[i].read(dt, metrics, profiler) ?? NaN
         }
-        this.head = (this.head + 1) % SAMPLES
-        this.count = Math.min(SAMPLES, this.count + 1)
+        const nextHead = head + 1
+        this.head = nextHead === SAMPLES ? 0 : nextHead
+        if (this.count < SAMPLES) this.count++
       }
     }
     this.last = now
@@ -150,27 +157,31 @@ export class FpsMeter {
   }
 
   private draw(): void {
-    const recentCount = Math.min(this.count, 30)
+    const count = this.count, head = this.head
+    const recentCount = count < 30 ? count : 30
+    const recentStart = count - recentCount
+    let startIdx = head - count
+    if (startIdx < 0) startIdx += SAMPLES
     let recentSum = 0
-    for (let i = 0; i < recentCount; i++) {
-      recentSum += this.times[(this.head - recentCount + i + SAMPLES * 2) % SAMPLES]
+    let worst = 0
+    const times = this.times
+    for (let i = 0, idx = startIdx; i < count; i++) {
+      const ms = times[idx]
+      if (ms > worst) worst = ms
+      if (i >= recentStart) recentSum += ms
+      if (++idx === SAMPLES) idx = 0
     }
     const mean = recentCount ? recentSum / recentCount : 0
-    let worst = 0
-    for (let i = 0; i < this.count; i++) {
-      const ms = this.times[(this.head - this.count + i + SAMPLES * 2) % SAMPLES]
-      if (ms > worst) worst = ms
-    }
     setLiveText(this.label, mean > 0 ? `${formatInt(1000 / mean)} FPS · ${formatDecimal(mean, 1)} ms · worst ${formatInt(worst)} ms` : 'FPS')
     const g = this.ctx
     if (!g) return
-    const sx = this.canvas.width / WIDTH, sy = this.canvas.height / HEIGHT
+    const sx = this.canvas.width * INV_WIDTH, sy = this.canvas.height * INV_HEIGHT
     g.setTransform(sx, 0, 0, sy, 0, 0)
     g.clearRect(0, 0, WIDTH, HEIGHT)
     g.strokeStyle = 'rgb(255 255 255 / .25)'; g.lineWidth = 1
     g.beginPath(); g.moveTo(0, GUIDE_Y_60); g.lineTo(WIDTH, GUIDE_Y_60); g.moveTo(0, GUIDE_Y_30); g.lineTo(WIDTH, GUIDE_Y_30); g.stroke()
     const mask = meterSeries.value
-    const count = this.count, head = this.head
+    const startX = WIDTH - (count - 1) * STEP_X
     for (let index = 0; index < traces.length; index++) {
       const trace = traces[index]
       const chip = this.chips[index]
@@ -191,11 +202,12 @@ export class FpsMeter {
       if (chip.textContent !== caption) chip.textContent = caption
       g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
       let connected = false
-      for (let i = 0; i < count; i++) {
-        const value = values[(head - count + i + SAMPLES) % SAMPLES]
+      for (let i = 0, idx = startIdx, x = startX; i < count; i++, x += STEP_X) {
+        const value = values[idx]
+        if (++idx === SAMPLES) idx = 0
         if (!Number.isFinite(value)) { connected = false; continue }
-        const x = WIDTH - (count - 1 - i) * STEP_X
-        const height = HEIGHT - 1 - Math.min(1, value * invScale) * (HEIGHT - 2)
+        const norm = value * invScale
+        const height = PLOT_BOTTOM - (norm < 1 ? norm : 1) * PLOT_HEIGHT
         if (connected) g.lineTo(x, height); else g.moveTo(x, height)
         connected = true
       }
