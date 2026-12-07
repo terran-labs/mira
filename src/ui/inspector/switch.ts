@@ -25,6 +25,8 @@ export interface SwitchInput {
   click(): void
 }
 
+const SWITCH_CLASS_RE = /\bs3-switch\b/
+
 /**
  * Make a checkbox a switch: role, class, aria-checked in step with checked, and Enter toggles.
  * Returns `set`, which updates the checked state and aria-checked together without firing change.
@@ -32,8 +34,14 @@ export interface SwitchInput {
 export function bindSwitch<T extends SwitchInput>(input: T, options: { signal?: AbortSignal } = {}): (on: boolean) => void {
   input.type = 'checkbox'
   input.setAttribute('role', 'switch')
-  if (!/\bs3-switch\b/.test(input.className)) input.className = `${input.className} s3-switch`.trim()
-  const reflect = () => input.setAttribute('aria-checked', String(input.checked))
+  if (!SWITCH_CLASS_RE.test(input.className)) input.className = `${input.className} s3-switch`.trim()
+  let lastAria: boolean | null = null
+  const reflect = () => {
+    const checked = !!input.checked
+    if (checked === lastAria) return
+    lastAria = checked
+    input.setAttribute('aria-checked', checked ? 'true' : 'false')
+  }
   input.addEventListener('change', reflect, { signal: options.signal })
   input.addEventListener('keydown', event => {
     // Space is handled by the checkbox itself; Enter becomes a click, which fires change.
@@ -69,7 +77,16 @@ export function createSwitch(text: string, options: { checked?: boolean; onChang
   const word = document.createElement('span'); word.className = 's3-switch-word'; word.setAttribute('aria-hidden', 'true')
   const lockNote = document.createElement('span'); lockNote.className = 's3-switch-lock'; lockNote.hidden = true
   const set = bindSwitch(input, { signal: options.signal })
-  const show = () => { word.textContent = switchWord(input.checked); element.classList.toggle('is-checked', input.checked) }
+  let lastShown: boolean | null = null
+  let lastLocked: boolean | null = null
+  let lastReason = ''
+  const show = () => {
+    const checked = !!input.checked
+    if (checked === lastShown) return
+    lastShown = checked
+    word.textContent = switchWord(checked)
+    element.classList.toggle('is-checked', checked)
+  }
   input.addEventListener('change', () => { show(); options.onChange?.(input.checked) }, { signal: options.signal })
   element.append(name, input)
   if (options.word !== false) element.append(word)
@@ -80,6 +97,8 @@ export function createSwitch(text: string, options: { checked?: boolean; onChang
     get checked() { return input.checked },
     set(on) { set(on); show() },
     lock(locked, reason = 'host') {
+      if (locked === lastLocked && reason === lastReason) return
+      lastLocked = locked; lastReason = reason
       input.disabled = locked; element.classList.toggle('is-locked', locked)
       lockNote.hidden = !locked; lockNote.textContent = reason
       if (locked) input.setAttribute('aria-description', `locked by ${reason}`); else input.removeAttribute('aria-description')
