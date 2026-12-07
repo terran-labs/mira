@@ -95,8 +95,9 @@ export class BotGear {
   }
 
   private aim(): void {
-    if (!this.target) return
-    const to = this.target.body.translation()
+    const target = this.target
+    if (!target) return
+    const to = target.body.translation()
     const bungee = this.selected === 'bungee'
     // The gear leaves the cockpit (weapons/cockpit.ts); the old fixed muzzle only without one.
     const from = muzzleWorld(this.vehicle.body, this.aimFromScratch, bungee ? BUNGEE_MUZZLE_UP : 0.4, bungee ? BUNGEE_MUZZLE_AHEAD : 2.4)
@@ -106,25 +107,31 @@ export class BotGear {
     let dz = to.z - from.z
     if (size > 0) {
       const half = size * 0.5
-      if (dx > half || dx < -half) dx -= Math.round(dx / size) * size
-      if (dz > half || dz < -half) dz -= Math.round(dz / size) * size
+      if (dx > half || dx < -half || dz > half || dz < -half) {
+        const invSize = 1 / size
+        if (dx > half || dx < -half) dx -= Math.round(dx * invSize) * size
+        if (dz > half || dz < -half) dz -= Math.round(dz * invSize) * size
+      }
     }
     const lenSq = dx * dx + dy * dy + dz * dz
     const inv = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 0
-    this.control.direction[0] = dx * inv
-    this.control.direction[1] = dy * inv
-    this.control.direction[2] = dz * inv
+    const dir = this.control.direction
+    dir[0] = dx * inv
+    dir[1] = dy * inv
+    dir[2] = dz * inv
   }
 
   private valid(vehicle: Vehicle): boolean {
-    return this.game.world.getRigidBody(vehicle.body.handle) === vehicle.body
-      && this.hooks.idOfBody(vehicle.body.handle) !== null
+    const body = vehicle.body
+    return this.game.world.getRigidBody(body.handle) === body
+      && this.hooks.idOfBody(body.handle) !== null
   }
 
   fixedUpdate(dt: number): void {
     if (!this.valid(this.vehicle) || (this.target && !this.valid(this.target))) this.cancel()
-    if (this.selected && !isBotGearAllowed(this.selected)) this.cancel()
-    this.aim()
+    const selected = this.selected
+    if (selected && !isBotGearAllowed(selected)) this.cancel()
+    if (this.target) this.aim()
     this.bungee.fixedUpdate(dt)
     this.yoink.fixedUpdate(dt)
     this.red.fixedUpdate(dt)
