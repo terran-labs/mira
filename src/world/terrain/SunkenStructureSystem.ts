@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -56,6 +56,14 @@ const GATE_AURA_RADIUS = 12.2
 /** Sheets of aura, set this far apart along the bore so the light has depth from the side. */
 const GATE_AURA_SHEETS = 2
 const GATE_AURA_GAP = 1.5
+
+const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, lo, invSpan))
 
 /**
  * The light inside a ring gate: sheets across the bore, each a disc of rings fine enough for
@@ -241,7 +249,7 @@ export class SunkenStructures implements System {
       float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
       mix(float(0.82), float(0.3), surf.y),
       mix(float(0.1), float(0.45), surf.y),
-      float(1).sub(smoothstep(65, 130, positionView.length())),
+      invHermite(positionView.length(), 65, 1 / 65),
     ).toVarying('vSunkenSurf')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
@@ -250,17 +258,17 @@ export class SunkenStructures implements System {
       return out
     })().toVar()
     const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine).toVar()
-    const submerged = float(1).sub(smoothstep(this.seaUniform.sub(0.8), this.seaUniform.add(0.4), positionWorld.y))
+    const submerged = invHermite(positionWorld.y, this.seaUniform.sub(0.8), 1 / 1.2)
     const growthMask = vSurf.x.mul(submerged)
     const growth = Fn(() => {
       const out = float(0).toVar()
       const gm = growthMask.toVar()
-      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> smoothstep(0.35, 0.95) === 0:
+      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> hermite(settled, 0.35, 1/0.6) === 0:
       // skip 3D Perlin noise on all vertical walls and undersides (>60% of sunken structure surfaces).
       If(gm.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)), () => {
         const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
-        const settled = smoothstep(0.15, 0.85, normalWorld.y).mul(0.75).add(patch.mul(0.35))
-        out.assign(smoothstep(0.35, 0.95, settled).mul(gm))
+        const settled = hermite(normalWorld.y, 0.15, 1 / 0.7).mul(0.75).add(patch.mul(0.35))
+        out.assign(hermite(settled, 0.35, 1 / 0.6).mul(gm))
       })
       return out
     })().toVar()
@@ -303,11 +311,11 @@ export class SunkenStructures implements System {
       const out = float(0).toVar()
       If(vBeamScale.greaterThan(0.001), () => {
         const p = uv().toVar()
-        const uEdge = float(1).sub(smoothstep(float(0), float(0.5), p.x.sub(0.5).abs()))
-        const vTop = float(1).sub(smoothstep(float(0.18), float(1), p.y))
+        const uEdge = invHermite(p.x.sub(0.5).abs(), 0, 2)
+        const vTop = invHermite(p.y, 0.18, 1 / 0.82)
         const uvMask = uEdge.mul(vTop).toVar()
         If(uvMask.greaterThan(0.001), () => {
-          const vBottom = smoothstep(float(0), float(0.08), p.y)
+          const vBottom = hermite(p.y, 0, 12.5)
           const beamPulse = sin(this.clock.mul(1.25).sub(p.y.mul(2.4))).mul(0.16).add(0.84)
           out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
         })
@@ -330,7 +338,7 @@ export class SunkenStructures implements System {
       side: THREE.DoubleSide,
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float')
-    const vAuraFade = smoothstep(0.4, 3.2, positionGeometry.y).mul(smoothstep(2.5, 10, positionView.z.negate())).toVarying('vSunkenAuraFade')
+    const vAuraFade = hermite(positionGeometry.y, 0.4, 1 / 2.8).mul(hermite(positionView.z.negate(), 2.5, 1 / 7.5)).toVarying('vSunkenAuraFade')
     // auraGain is purely uniform per draw: evaluate directly instead of spending a varying slot.
     const auraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25)))
     const auraOut = Fn(() => {
@@ -338,7 +346,7 @@ export class SunkenStructures implements System {
       const r2 = disc.dot(disc).toVar()
       If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(auraGain.greaterThan(0.001)), () => {
         const r = r2.sqrt().toVar()
-        const within = float(1).sub(smoothstep(0.35, 1.0, r)).toVar()
+        const within = invHermite(r, 0.35, 1 / 0.65).toVar()
         const m = within.mul(vAuraFade).toVar()
         If(m.greaterThan(0.001), () => {
           const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(r.mul(1.1)).toVar()
@@ -346,7 +354,7 @@ export class SunkenStructures implements System {
           const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)).toVar(), turnedY = disc.x.mul(sn).add(disc.y.mul(cs)).toVar()
           const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3)))).toVar()
           const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
-          const w = smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5))).toVar()
+          const w = hermite(broad.mul(0.65).add(fine.mul(0.5)), -0.25, 1 / 1.05).toVar()
           res.assign(vec2(w.mul(within).mul(0.3), w.mul(m).mul(within.mul(0.6).add(0.4))))
         })
       })
