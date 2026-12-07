@@ -16,13 +16,19 @@ export const CRACK_REST_SPEED = 0.6
 /** The longest wake, metres, whatever the speed. */
 export const CRACK_WAKE_MAX = 14
 
-const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+const smooth = (a: number, b: number, x: number): number => {
+  const raw = (x - a) / (b - a)
+  if (!(raw > 0)) return 0
+  if (raw >= 1) return 1
+  return raw * raw * (3 - 2 * raw)
+}
 
 /**
  * Advance one vehicle's wake by `dt` seconds from its horizontal velocity and write it to its
  * contact. Sideways drift counts as much as driving: it is the hull moving through the skin.
  */
 const CRACK_REST_SPEED_SQ = CRACK_REST_SPEED * CRACK_REST_SPEED
+const CRACK_SPEED_FLOOR = CRACK_REST_SPEED + 0.1
 
 export function stepLavaWake(state: LavaWakeState, vx: number, vz: number, dt: number, out: LavaContact): void {
   if (!Number.isFinite(vx) || !Number.isFinite(vz)) { vx = 0; vz = 0 }
@@ -30,16 +36,22 @@ export function stepLavaWake(state: LavaWakeState, vx: number, vz: number, dt: n
     out.wx = 0; out.wz = 0; out.motion = 0
     return
   }
-  const k = dt > 0 ? 1 - Math.exp(-dt / Math.max(1e-3, p.crackSettle.value)) : 0
-  state.vx += (vx - state.vx) * k
-  state.vz += (vz - state.vz) * k
-  const speedSq = state.vx * state.vx + state.vz * state.vz
+  if (dt > 0) {
+    const settle = p.crackSettle.value
+    const k = 1 - Math.exp(-dt / (settle > 1e-3 ? settle : 1e-3))
+    state.vx += (vx - state.vx) * k
+    state.vz += (vz - state.vz) * k
+  }
+  const svx = state.vx, svz = state.vz
+  const speedSq = svx * svx + svz * svz
   if (speedSq <= CRACK_REST_SPEED_SQ) { out.wx = 0; out.wz = 0; out.motion = 0; return }
   const speed = Math.sqrt(speedSq)
-  const motion = smooth(CRACK_REST_SPEED, Math.max(CRACK_REST_SPEED + 0.1, p.crackSpeed.value), speed)
+  const crackSpeed = p.crackSpeed.value
+  const motion = smooth(CRACK_REST_SPEED, crackSpeed > CRACK_SPEED_FLOOR ? crackSpeed : CRACK_SPEED_FLOOR, speed)
   if (!(motion > 0)) { out.wx = 0; out.wz = 0; out.motion = 0; return }
-  const reach = Math.min(CRACK_WAKE_MAX, speed * p.crackWake.value) / speed
-  out.wx = -state.vx * reach
-  out.wz = -state.vz * reach
+  const wake = p.crackWake.value
+  const reach = speed * wake > CRACK_WAKE_MAX ? CRACK_WAKE_MAX / speed : wake
+  out.wx = -svx * reach
+  out.wz = -svz * reach
   out.motion = motion
 }
