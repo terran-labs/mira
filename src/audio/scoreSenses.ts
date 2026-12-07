@@ -28,22 +28,31 @@ export const RELIEF_STEP = 10
 const byDistance = (a: ConvoyVoice, b: ConvoyVoice) => a.distance - b.distance
 
 export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Point, forward: Point, up: Point, others: readonly T[], where: (other: T) => Point, memory: WeakMap<T, number>, seconds: number): ConvoyVoice[] {
+  const n = others.length
+  if (n === 0) { out.length = 0; return out }
   // right = forward x up
   let rx = forward.y * up.z - forward.z * up.y, ry = forward.z * up.x - forward.x * up.z, rz = forward.x * up.y - forward.y * up.x
-  const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; const invRl = 1 / rl; rx *= invRl; ry *= invRl; rz *= invRl
+  const rlSq = rx * rx + ry * ry + rz * rz
+  if (rlSq > 0) { const invRl = 1 / Math.sqrt(rlSq); rx *= invRl; ry *= invRl; rz *= invRl }
   const lx = listener.x, ly = listener.y, lz = listener.z
   const invSec = seconds > 0 ? 1 / seconds : 0
   let count = 0
-  for (let i = 0; i < others.length; i++) {
+  for (let i = 0; i < n; i++) {
     const other = others[i]
     const p = where(other), dx = p.x - lx, dy = p.y - ly, dz = p.z - lz
-    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    if (!Number.isFinite(distance)) continue
+    const distSq = dx * dx + dy * dy + dz * dz
+    if (!Number.isFinite(distSq)) continue
+    const distance = Math.sqrt(distSq)
     const before = memory.get(other)
     memory.set(other, distance)
     const voice = out[count] ?? (out[count] = { distance: 0, pan: 0, closing: 0 })
     voice.distance = distance
-    voice.pan = distance > 0.001 ? Math.max(-1, Math.min(1, (dx * rx + dy * ry + dz * rz) / distance)) : 0
+    if (distance > 0.001) {
+      const rawPan = (dx * rx + dy * ry + dz * rz) / distance
+      voice.pan = rawPan < -1 ? -1 : rawPan > 1 ? 1 : rawPan
+    } else {
+      voice.pan = 0
+    }
     voice.closing = before === undefined || invSec === 0 ? 0 : (before - distance) * invSec
     count++
   }
