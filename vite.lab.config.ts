@@ -36,8 +36,7 @@ export default defineConfig({
           const asset = bundle[page]
           if (asset?.type !== 'asset') this.error(`Missing Creation Void document: ${page}`)
           const path = `assets/creation-${commit}/${page}`
-          asset.fileName = path
-          bundle[path] = asset
+          this.emitFile({ type: 'asset', fileName: path, source: asset.source })
           delete bundle[page]
         }
       },
