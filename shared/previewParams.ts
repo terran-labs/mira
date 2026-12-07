@@ -107,6 +107,16 @@ export const postCloudLook = defineParam<number>({
   group: 'Post', scope: 'client', default: 0, betaDefault: 2, min: 0, max: 2, step: 1, deferred: true,
 })
 
+/**
+ * Issue 386. Shadows of the low cloud deck on the ground and the sea: 0 none, 1 full. They are
+ * drawn only under cloud look 2 (post.cloudLook), whose weather map and noise they are cut from,
+ * and only where a quality level draws the volumetric clouds (PRESET_TABLE).
+ */
+export const weatherCloudShadows = defineParam<number>({
+  id: 'weather.cloudShadows', label: 'Cloud shadows on the ground and sea (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow, 4 alternate low arc and tall curtains',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 4, min: 0, max: 4, step: 1,

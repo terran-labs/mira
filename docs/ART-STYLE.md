@@ -117,6 +117,15 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - The sun models a cloud. Its sunlit side is bright, the side turned away falls to about half of that and takes the sky's colour, and a thick body stays lit inside by light scattered many times (`multiScatter` in `src/fx/post/cloudLook.ts`). A base glows with the horizon's light and the sunlit ground's and is never flat grey.
 - Nothing is downloaded. The noise is two small 3D textures baked once at start, and the weather is one 256 by 256 map built with the terrain.
 
+**The low deck throws its shadow on the land and the sea (owner approved, 6 December 2026, `#386`; beta preview `weather.cloudShadows`).** With cloud look 2 drawn and the preview on (`src/world/weather/cloudShadow.ts`):
+
+- A shadow lies under the cloud that throws it, set off toward the sun as the sun's height asks, and moves when the cloud moves. It is cut from the same weather map and noise as the deck.
+- Its edge is soft and wide. Sunlit ground beside it stays bright, so the land reads as light and shade drifting across it.
+- It dims the sun's own light and nothing else. Sky fill, headlights, lava's glow and anything that shines keep their light, and the deepest shadow still passes more than a third of the sun: shaded ground is dimmed, never black.
+- On the sea the sun's glint goes out under a shadow and the water's body darkens by half as much as the land's sunlight does.
+- It fades out as the light nears the horizon and is gone at the horizon, so a low sun throws no shadow from beyond the horizon and nothing flickers at dusk. By night the moon's light is shaded the same way.
+- A world with no air or no cloud has none, and neither does a sky drawn without the volumetric clouds.
+
 In the confluence preview, most dark nights pass without an aurora. Short substorms share their timing across a room. The magnetic oval brightens toward high latitudes and fades through twilight or cloud. Ice Moon, Alpine and Obsidian show the strongest displays, each in its own colours. Volcanic, Archipelago and Mire glow during stronger storms. Desert, Badlands and the barren Moon show light only at extreme peaks (owner, 5 December 2026, #317).
 
 On Alpine and Ice Moon, the beta alternates low arcs and tall curtains on successive world nights, both on the sky dome and in the ionosphere. The world seed sets which comes first. Everyone in a room sees the same form when a substorm appears (owner, 6 December 2026, #374).

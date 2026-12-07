@@ -260,6 +260,19 @@ export function cloudAtlas(): CloudAtlas {
   return atlas
 }
 
+/** The atlas if a cloud graph has baked it, else null. Never bakes. */
+export function bakedCloudAtlas(): CloudAtlas | null { return atlas }
+
+let blank: Data3DTexture | null = null
+/**
+ * One voxel of no cloud, with the atlas textures' own settings: what a shader that reads the
+ * shape noise is built with before the atlas exists, so the atlas can take its place later
+ * without the shader changing.
+ */
+export function blankCloudVolume(): Data3DTexture {
+  return blank ??= volumeTexture(new Uint8Array(4), 1, 'Cloud noise, not yet baked')
+}
+
 /** What the bake cost, for the Diagnostics report and tools; null before the first cloud graph. */
 export function cloudAtlasStats(): { bakeMs: number; bytes: number } | null {
   return atlas ? { bakeMs: atlas.bakeMs, bytes: atlas.bytes } : null

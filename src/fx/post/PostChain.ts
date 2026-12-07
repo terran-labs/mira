@@ -64,7 +64,8 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getPrePassSkip } from '../../core/prePassSkip'
-import { cloudVolume, sampleCompositeCloud } from './clouds'
+import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
+import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -200,6 +201,8 @@ interface GraphSpec {
   cloudSteps: number
   /** post.cloudLook and its shadow samples: 0 is the one layer as shipped. */
   cloudLook: number
+  cloudHighRes: boolean
+  cloudTemporal: boolean
   cloudLightTaps: number
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
@@ -244,6 +247,7 @@ interface Built {
   giNode: N | null
   temporalNode: N | null
   hasVelocityMrt: boolean
+  cloudHistory?: CloudTemporal
   clouds: boolean
   /** The scene pass, for its render target's sample count (blank frame report). */
   scenePass: { renderTarget?: { samples?: number } } | null
@@ -262,7 +266,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, flareOn: false,
     aoOn: false, focusScale: 0.5, focusOn: false, light: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, temporalOn: false, aaMode: 0, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, temporalOn: false, aaMode: 0, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -798,6 +802,8 @@ export class PostChain {
     const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20)) : 0.5
     const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
+    const cloudHighRes = !!cloudLook && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
+    const cloudTemporal = !!cloudLook && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
     const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
@@ -818,7 +824,7 @@ export class PostChain {
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
     let historyKey = ''
-    if (temporalOn) {
+    if (temporalOn || cloudTemporal) {
       const cameraModeP = this.cameraModeParam ?? (this.cameraModeParam = params.get('camera.mode'))
       const worldCurveP = this.worldCurveParam ?? (this.worldCurveParam = params.get('world.curve'))
       const worldSeedP = this.worldSeedParam ?? (this.worldSeedParam = params.get('world.seed'))
@@ -827,18 +833,18 @@ export class PostChain {
       const cameraHistory = hoverSubMode.value ? '' : preset?.value('camera.mode') ?? cameraModeP?.value
       historyKey = `${preset?.value('world.curve') ?? worldCurveP?.value}|${preset?.value('world.seed') ?? worldSeedP?.value}|${preset?.value('terrain.kind') ?? terrainKindP?.value}|${preset?.value('terrain.planetSize') ?? planetSizeP?.value}|${cameraHistory}`
     }
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn
       s.flareOn = flareOn; s.aoOn = aoOn; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
-      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.temporalOn = temporalOn; s.aaMode = aaMode
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       return s
     }
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -949,6 +955,7 @@ export class PostChain {
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
       if (active) {
         // A same-graph draw can contain parked actors. Discard its history before gameplay.
+        graph.cloudHistory?.resetHistory()
         if (graph.temporalNode) { graph.temporalNode.setSize(1, 1); this.historyResets++ }
       } else if (drew && this.isNeighborKey(graph.key)) {
         this.park(graph)
@@ -1097,6 +1104,7 @@ export class PostChain {
     this.prevCameraMode = cameraMode
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
+    if (jumped) this.built?.cloudHistory?.resetHistory()
     if (jumped && this.built?.temporalNode) {
       if (hoverSubMode.value) this.built.temporalNode.resetHistory()
       else this.built.temporalNode.setSize(1, 1)
@@ -1184,7 +1192,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1345,14 +1353,22 @@ export class PostChain {
       })
     }
 
+    let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N; visibility: N } | null = null
     if (cloudsOn) {
-      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps })
+      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
-      const averaged: N = cloudLook ? filterCloudVolume(marched, depth, u.projInv, cloudScale) : marched
-      const volume: N = cloudLook ? filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross') : marched
-      if (cloudLook) disposables.push(marched, averaged)
+      let volume: N = marched
+      if (cloudTemporal) {
+        cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!)
+        volume = cloudHistory.outputTexture
+        disposables.push(marched, cloudHistory)
+      } else if (cloudLook) {
+        const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
+        volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
+        disposables.push(marched, averaged)
+      }
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
       // Surface crossings update only uniforms and preserve the pipeline graph. At a surface the
@@ -1450,7 +1466,9 @@ export class PostChain {
     }
     if (inlineCloud) {
       const compositeCloud = Fn(([inHdr]: [N]) => {
-        const cloud = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, inlineCloud.visibility).toVar()
+        const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
+        const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
+        const cloud = layers.mul(inlineCloud.visibility).toVar()
         return inHdr.mul(float(1).sub(cloud.a)).add(cloud.rgb)
       })
       hdr = compositeCloud(hdr)
@@ -1957,7 +1975,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 

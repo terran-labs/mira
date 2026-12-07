@@ -174,6 +174,39 @@ export function multiScatter(cos: number, tau: number, amount = 1): number {
   return sum
 }
 
+/**
+ * Look 2's cover, shared by the deck (cloudStrata.ts) and its shadows on the ground
+ * (src/world/weather/cloudShadow.ts), so a shadow lies under the cloud that throws it.
+ *
+ * ATLAS_CELLS_PER_TILE: lattice cells (about 120 m each) one tile of the shape noise spans; its
+ * largest heads are a quarter of that. A whole number of tiles fits the world, so the deck wraps.
+ * COVER_FILL: share of the deck's volume that is cloud at full cover, low in the deck. The shape
+ * noise is spread evenly (cloudAtlas.ts), so the threshold a sample must clear is one less that.
+ * COVER_MOST: most cover a place takes; above it the deck closes into one mass with no heads.
+ * LIFT_COVER: cover the weather map adds where the land lifts the air.
+ */
+export const ATLAS_CELLS_PER_TILE = 4, COVER_FILL = 0.75, COVER_MOST = 0.8, LIFT_COVER = 0.3
+
+/** Whole tiles of the shape noise across a world of `cells` lattice cells. */
+export function atlasTiles(cells: number): number {
+  return Math.max(1, Math.round(cells / ATLAS_CELLS_PER_TILE))
+}
+
+/**
+ * Cover at a place, 0 to COVER_MOST: the deck's own cover shaped by the weather map's coverage
+ * and lift there. `weather` 0 ignores the map (even cover everywhere).
+ */
+export function localCover(cover: number, planetCover: number, coverage: number, lift: number, weather = 1): number {
+  const w = Math.max(0, Math.min(1, weather))
+  const shaped = cover * (1 + (coverage * 1.8 + 0.1 - 1) * w) + lift * w * LIFT_COVER * Math.min(1, planetCover)
+  return Math.max(0, Math.min(COVER_MOST, shaped))
+}
+
+/** The share of the shape noise a sample must clear to be cloud, low in the deck. */
+export function coverNeed(local: number): number {
+  return 1 - local * COVER_FILL
+}
+
 /** Top of a cloud of each kind, as a share of the deck: a sheet, fair-weather cumulus, a tower. */
 export const KIND_TOP = { sheet: 0.32, cumulus: 0.66, tower: 1 } as const
 /** How much of the deck a moist column adds to its top. */
