@@ -13,6 +13,8 @@ const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 const phone = process.argv[4] === 'phone'
 const graphics = process.argv[4] ? `&gfx=${phone ? 2 : 4}` : ''
 const fromLobby = process.argv[5] === 'from-lobby'
+// The world probed: Alpine unless MIRA_PROBE_PLANET names another (volcanic for lava and its banks).
+const planet = process.env.MIRA_PROBE_PLANET || 'alpine'
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -56,7 +58,7 @@ await page.addInitScript(() => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=alpine&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 await page.waitForFunction(() => window.mira?.game.renderer.backend, null, { timeout: 90000 })
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline

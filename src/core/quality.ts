@@ -193,6 +193,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
+  // Lava banks (src/world/terrain/lavaBanks.ts, issue 401; read only with lava.bankStyle on). The
+  // scorch, glow and crust are in the ground's and the lava's own shaders at every level. The
+  // stones (LavaBankRocks.ts) and the embers and fumes (LavaBankEmbers.ts) are extra draws: none
+  // at Minimal and Low, fewer at Medium. Each is a share its shader or its count reads, so a
+  // change of level builds nothing.
+  'lava.bankRocks': [0, 0, 0.6, D, D, D],
+  'lava.bankEmbers': [0, 0, 0.5, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],

@@ -1,7 +1,7 @@
 import type { Node, Texture } from 'three/webgpu'
 import { Color, FrontSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, exp, float, floor, fract, length, max, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
+  Fn, If, attribute, cameraPosition, exp, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
@@ -11,6 +11,7 @@ import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
 import { qualityLevel } from '../core/quality'
 import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
+import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../world/terrain/lavaBanks'
 
 /** Smooth value noise keeps both backends on ordinary arithmetic and interpolation. */
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
@@ -142,6 +143,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const haloOn = uniform(0), crackOn = uniform(0)
   let anyContact = false, anyMotion = false
   const contactGlow = uniform(1), crackWiden = uniform(0), crackGlow = uniform(0)
+  // The bank (issue 401, lava.bankStyle; lavaBanks.ts BANK_LOOKS): (crust depth m, cover, warp,
+  // fissure width), (fissure light, 1 while on, 0, 0) and the crust's colour in this light.
+  // All uniforms: the shipped edge with the second at 0, and a change of look builds nothing.
+  const bankA = uniform(new Vector4()), bankB = uniform(new Vector4()), bankCrustCol = uniform(new Vector3())
+  const bankLook: BankLook = bankLookNow()
   // Swell: (kx, kz, phase, amplitude) per component, precomputed wavelengths on CPU, and shoaling.
   const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
   const swellLen = uniform(new Vector4(1000, 1000, 1000, 1000))
@@ -384,6 +390,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // their seams still glowing, and right at the contact a thread of fresh melt laps in and out.
     // The thread is broken along the shore by noise, so no pool wears an even bright ring.
     let rim: Node<'float'> = float(0), margin: Node<'float'> = float(0)
+    // (share of the bank's crust here, light of its fissures): both 0 with lava.bankStyle off.
+    const bankEdge = vec2(0, 0).toVar()
     if (shoreDepth) {
       const depth = shoreDepth
       // Guard shoreline noises behind exact depth bounds: creep >= -0.12 means rim == 0 for d >= 0.46,
@@ -400,6 +408,26 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
           const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
           shore.y.assign(float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin))
         })
+      })
+      // The bank (issue 401): no thread of bright melt at the contact. The lava's edge has cooled
+      // to crust, its inner edge wandering by two scales of noise so the bank's straight triangle
+      // edges are lost in it, and the melt just inside the crust has dulled to cherry red.
+      // A river also cools inward from its ribbon's edge, where it stands above its bank as a low
+      // slab and is deep right to the rim: `edge` is metres in from the ribbon's edge (surface.ts).
+      // (Not where the river lies in a lake or pool: there it is that still lava, and has no edge of its own.)
+      const inStill = river && o.confluence ? attribute<'vec2'>('confluence', 'vec2').x.mul(6) : float(0)
+      const cool = (river ? min(d, attribute<'float'>('edge', 'float').mul(0.26).add(inStill)) : d).toVar()
+      If(bankB.y.greaterThan(0.5).and(cool.lessThan(bankA.x.mul(2.6))).and(d.greaterThan(-0.4)), () => {
+        const w1 = noise(metres.mul(0.38).add(vec2(3.7, 9.1))), w2 = noise(metres.mul(1.35).add(vec2(-5.3, 2.2)))
+        const warped = cool.add(w1.sub(0.5).mul(1.1).add(w2.sub(0.5).mul(0.45)).mul(bankA.z).mul(bankA.x)).toVar()
+        const share = float(1).sub(smoothstep(bankA.x.mul(0.5), bankA.x, warped)).mul(bankA.y).toVar()
+        // Fissures: thin level lines of a field carried by the flow, in the stretches where the
+        // crust is still parting, and dying toward the cold bank.
+        const line = float(1).sub(smoothstep(float(0), bankA.w, noise(q.mul(2.6).add(vec2(13.1, -7.7))).sub(0.5).abs()))
+        const parting = smoothstep(0.42, 0.7, noise(q.mul(0.55).add(vec2(-9.3, 4.4))))
+        bankEdge.assign(vec2(share, line.mul(parting).mul(smoothstep(float(0), bankA.x.mul(0.7), warped)).mul(share)))
+        shore.x.assign(0)
+        shore.y.assign(max(shore.y, float(1).sub(smoothstep(bankA.x, bankA.x.mul(2.6), warped))))
       })
       rim = shore.x
       margin = shore.y
@@ -426,6 +454,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const en2 = en.mul(en).toVar()
       const crustColour = crustFloorCol.add(crustEmberCol.mul(en2.mul(en2).mul(en)))
       out.assign(mix(lit, crustColour, cm))
+    })
+    // The bank's crust over whatever the surface was: its colour is the ground's sintered contact.
+    If(bankEdge.x.greaterThan(0.001), () => {
+      const grain = noise(q.mul(4.3).add(vec2(1.9, 6.7))).mul(0.5).add(0.75)
+      const ember = mix(hotCol.mul(0.55), amberCol, bankEdge.y).mul(bankEdge.y).mul(bankB.x)
+      out.assign(mix(out, bankCrustCol.mul(grain).add(ember), bankEdge.x))
     })
     return out
   })()
@@ -570,6 +604,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     crustGlowU.value = p.crustGlow.value
     fissureGap.value = p.fissureSpacing.value
     contactGlow.value = p.contactGlow.value
+    bankLookNow(bankLook)
+    bankA.value.set(bankLook.crustDepth, bankLook.crustCover, bankLook.crustWarp, bankLook.fissureWidth)
+    bankB.value.set(bankLook.fissureGlow, bankLook.crustDepth > 0 && bankLook.crustCover > 0 ? 1 : 0, 0, 0)
+    // The crust is unlit like the rest of the lava, so it is given the light the ground beside it has.
+    const bankLight = bankLightNow(), sheen = 1 + bankLook.crustSheen * 6
+    bankCrustCol.value.set(BANK_CRUST_RGB[0] * bankLight.x * sheen, BANK_CRUST_RGB[1] * bankLight.y * sheen, BANK_CRUST_RGB[2] * bankLight.z * sheen)
     crackWiden.value = p.crackWiden.value
     crackGlow.value = p.crackGlow.value
     // Preview on (lava.crustCracks): no collar at all, and the wake only while something moves.

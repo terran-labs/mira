@@ -42,6 +42,8 @@ import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
+import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
+import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin } from './noise'
@@ -1027,6 +1029,30 @@ class Layer {
     this.hasNearLava = nearLake || nearPools.length > 0 || nearRivers.length > 0
   }
 
+  /** Metres from (x, z) to the edge of the nearest lake, pool or river in reach, or `reach` when none is. */
+  private lavaEdgeNear(x: number, z: number, reach: number): number {
+    let best = reach
+    const lake = this.sampler.data.lava.lake
+    if (lake) {
+      const d = Math.hypot(lake.x - x, lake.z - z) - lake.radius
+      if (d < best) best = d
+    }
+    const pools = this.nearPools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      const d = Math.hypot(p.x - x, p.z - z) - p.radius
+      if (d < best) best = d
+    }
+    const rivers = this.nearRivers
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i], b = r.bounds, span = best + r.width * 0.5
+      if (x < b.minX - span || x > b.maxX + span || z < b.minZ - span || z > b.maxZ + span) continue
+      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      if (d < best) best = d
+    }
+    return Math.max(0, best)
+  }
+
   private flowAtNear(x: number, z: number, aboveSea: number): number {
     let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
     if (best <= 0) return 1
@@ -1177,6 +1203,14 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return false
+    // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
+    // a few metres and thinned plant by plant, so the bare ground has no drawn outline.
+    // (Motes are the embers in the air there: they stay.)
+    const bankMargin = this.hasNearLava && this.kind !== 'motes' ? bankMarginNow() : 0
+    if (bankMargin > 0 && data.settings.kind === KIND_VOLCANIC) {
+      const ragged = 0.6 * unit(hash2(Math.floor(wx * 0.3), Math.floor(wz * 0.3), this.seed + 11), 4) + 0.4 * unit(phash2(cx, cz, this.seed + 13, cells), 6)
+      if (!bankAllowsPlant(this.lavaEdgeNear(wx, wz, bankMargin * 1.3), bankMargin, ragged)) return false
+    }
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
@@ -1633,6 +1667,7 @@ export class GroundCover implements System {
   private amount = -1
   /** The sliders the planting was last done for: a change in any replants. */
   private plantedCover = Number.NaN
+  private plantedBankMargin = Number.NaN
   private plantedRoad = Number.NaN
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
@@ -1844,6 +1879,7 @@ export class GroundCover implements System {
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
+    this.plantedBankMargin = bankMarginNow()
     this.puddlesStale = true
   }
 
@@ -1888,6 +1924,7 @@ export class GroundCover implements System {
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
+      || bankMarginNow() !== this.plantedBankMargin
   }
 
   private lastHeading = NaN

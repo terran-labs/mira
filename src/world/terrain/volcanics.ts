@@ -23,6 +23,9 @@ import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
 import { weatherTime } from '../weather/wind'
 import { createLavaMaterial, getLavaContacts } from '../../fx/material'
+import { type BankDisc, type BankStrip, LavaBankField, bankLightNow, bankStyleNow, setBankLight } from './lavaBanks'
+import { LavaBankRocks } from './LavaBankRocks'
+import { LavaBankEmbers } from './LavaBankEmbers'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
@@ -255,6 +258,36 @@ export class Volcanics implements System {
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
   private readonly lavaStill = createLavaMaterial({ shoreline: true })
   private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true, confluence: true })
+  /** Where the lava rivers, pools and lake are, for everything that shades their banks (lavaBanks.ts, issue 401). */
+  readonly banks = new LavaBankField()
+  private banksEver = false
+  /** Cooled lobes and clinker along the banks, and the embers and fumes off them: made the first time the banks are wanted. */
+  private bankRocks: LavaBankRocks | null = null
+  private bankEmbers: LavaBankEmbers | null = null
+  /** The world the stones were planted for (its terrain data), so a rebuilt world replants. */
+  private stonesFor: TerrainData | null = null
+  private makeBankDress(): void {
+    if (!this.banksWanted) return
+    this.bankRocks ??= new LavaBankRocks(this.group)
+    this.bankEmbers ??= new LavaBankEmbers(this.group)
+    const data = this.sampler.data
+    if (this.stonesFor === data) return
+    this.stonesFor = data
+    const res = data.resolution, half = data.size / 2, inv = 1 / data.cell
+    this.bankRocks.rebuild(this.banks.current, {
+      size: data.size,
+      heightAt: (x, z) => this.sampler.heightAt(x, z),
+      roadDistanceAt: (x, z) => {
+        const ix = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(x, data.size) + half) * inv)))
+        const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
+        return data.roadDist[iz * res + ix]
+      },
+    }, data.seed)
+  }
+  /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */
+  get banksWanted(): boolean {
+    return this.banksEver ||= this.banks.active && bankStyleNow() > 0
+  }
   // The sea/still/river water material in three modes.
   private readonly newSea = createWaterSurface('sea')
   private readonly newStill = createWaterSurface('still')
@@ -362,6 +395,10 @@ export class Volcanics implements System {
     if (this.flowsAreLava && !settings.dry && lava.lake) {
       yield* this.geyser.precompileMeshes()
     }
+    // The banks' stones, embers and fumes are hidden until the camera is near: build them now.
+    this.makeBankDress()
+    if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
+    if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -469,6 +506,9 @@ export class Volcanics implements System {
       this.group.add(mesh)
     }
     if (!hot) {
+      this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
+      this.stonesFor = null
+      this.bankRocks?.rebuild(this.banks.current, { size: data.size, heightAt: () => 0, roadDistanceAt: () => 1e6 }, data.seed)
       // Water: still surfaces with the bed under them, rivers at their true surface.
       const still = this.newStill.material
       if (lava.lake) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
@@ -531,10 +571,15 @@ export class Volcanics implements System {
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
     const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea)
+    // The banks' field: every river as it is drawn, and the lake and pools.
+    const strips: BankStrip[] = []
+    const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
+    if (lava.lake) discs.push({ x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface })
     for (const [ri, r] of lava.rivers.entries()) {
       if (r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
+        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
         const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
         ribbon.computeVertexNormals()
         add(ribbon, this.lavaRiver.material, false, riverStep)
@@ -542,11 +587,15 @@ export class Volcanics implements System {
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
+      strips.push({ points: r.points, half: (r.width + 1.5) * 0.5 })
       const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
       ribbon.computeVertexNormals()
       add(ribbon, this.lavaRiver.material, false, riverStep)
       this.hasRiverMesh = true
     }
+    this.banks.setSources({ strips, discs, worldSize: data.size })
+    this.stonesFor = null
+    this.makeBankDress()
     this.placedVents = []
     this.placedCamX = NaN
     this.placedCamZ = NaN
@@ -774,6 +823,7 @@ export class Volcanics implements System {
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
+    if (this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
       if (this.hasStillMesh) this.lavaStill.update(dt, 0, dim, crustDim)
       if (this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
@@ -782,6 +832,12 @@ export class Volcanics implements System {
     this.emitters.update(dt)
     const cam = this.camera?.position
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
+    if (this.banksWanted) {
+      // A setting turned on in play (the first time): plant then.
+      this.makeBankDress()
+      if (cam) this.bankRocks?.update(cam.x, cam.z)
+      if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
+    }
     this.ambient.update(dt, level, dim, this.wind, lavaSeaLive ? liquidWaves(LAVA_BODY) : null, lavaSeaLive)
     if (flowsAreLava || this.geyserActive) {
       const nowSec = weatherTime()
@@ -796,6 +852,30 @@ export class Volcanics implements System {
         this.geyserActive = false
       }
     }
+  }
+
+  private bankSun: THREE.DirectionalLight | null = null
+  private bankSky: THREE.HemisphereLight | null = null
+  /**
+   * The light a level dark surface returns now: the lava's crust is unlit, and this is what makes
+   * it the colour of the lit ground it meets (lavaBanks.ts setBankLight). Lambert: irradiance / pi.
+   */
+  private lightBanks(): void {
+    if (!this.bankSun || this.bankSun.parent !== this.scene || !this.bankSky || this.bankSky.parent !== this.scene) {
+      this.bankSun = null; this.bankSky = null
+      for (const o of this.scene.children) {
+        if (!this.bankSun && o instanceof THREE.DirectionalLight) this.bankSun = o
+        else if (!this.bankSky && o instanceof THREE.HemisphereLight) this.bankSky = o
+      }
+    }
+    let r = 0, g = 0, b = 0
+    const sun = this.bankSun, sky = this.bankSky
+    if (sun) {
+      const p = sun.position, up = Math.max(0, p.y / (p.length() || 1)) * sun.intensity
+      r += sun.color.r * up; g += sun.color.g * up; b += sun.color.b * up
+    }
+    if (sky) { r += sky.color.r * sky.intensity; g += sky.color.g * sky.intensity; b += sky.color.b * sky.intensity }
+    setBankLight(r / Math.PI, g / Math.PI, b / Math.PI)
   }
 
   private clear(): void {
@@ -830,6 +910,9 @@ export class Volcanics implements System {
     this.bed?.texture.dispose()
     this.emitters.dispose()
     this.ambient.dispose()
+    this.banks.dispose()
+    this.bankRocks?.dispose()
+    this.bankEmbers?.dispose()
     this.scene.remove(this.group)
     for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
     this.seaIce.dispose()

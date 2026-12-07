@@ -489,3 +489,30 @@ export const lavaCrustCracks = defineParam<number>({
   id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 401 (the owner, 6 December 2026: all six techniques). How a lava river, pool or lake
+ * meets the ground (src/world/terrain/lavaBanks.ts). 0 is the shipped bank: a bright thread of
+ * melt lapping at the contact and untouched ground beside it. 1 to 3 cool the lava's edge to
+ * dark crust cut by ember fissures, scorch the ground beside it to basalt, light slopes that face
+ * the lava with its glow, set cooled lobes and clinker along the bank, clear plants from the hot
+ * margin and raise sparse embers and fumes:
+ *   1 Pahoehoe Crust: balanced ropy crust, amber fissures, natural levees.
+ *   2 Obsidian Scorch: glassy black crust, sharp bright veins, stronger glow on the banks.
+ *   3 Smoldering Caldera: wide ember banks, denser clinker, more fumes and shimmer.
+ * A look and nothing else: colliders, the ground's heights and where lava burns are unchanged.
+ * A client setting, and the three looks differ by uniforms alone.
+ */
+export const lavaBankStyle = defineParam<number>({
+  id: 'lava.bankStyle', label: 'Lava banks (preview): 0 shipped edge, 1 pahoehoe crust, 2 obsidian scorch, 3 smoldering caldera',
+  group: 'Lava', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+/** Scales on the chosen look (1 is the look's own). */
+export const lavaBankCrust = defineParam<number>({ id: 'lava.bankCrust', label: 'Lava banks: chilled crust width', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const lavaBankScorch = defineParam<number>({ id: 'lava.bankScorch', label: 'Lava banks: scorched ground', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const lavaBankBounce = defineParam<number>({ id: 'lava.bankBounce', label: 'Lava banks: glow on facing slopes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
+export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label: 'Lava banks: plant-free margin', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05, deferred: true })
+/** Cooled lobes and clinker along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
+export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
+export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })

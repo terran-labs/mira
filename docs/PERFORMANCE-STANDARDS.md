@@ -130,6 +130,17 @@ copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 
 
 Underwater focus uses the channel default from High upward. The beta enables it and production keeps it opt-in. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
+Lava banks (beta preview `lava.bankStyle`, issue #401, 6 December 2026; `src/world/terrain/lavaBanks.ts`) are on volcanic worlds only, where a lava river, pool or lake is. Its three looks and every slider under it are uniforms: choosing a look builds nothing. What it adds:
+
+- Two rolling half-float textures round the camera, 256 by 256 with four channels each (512 KB each, 1 MB together): one at half a metre a texel, one at four metres. Each is rewritten on the main thread in strips as the camera crosses 16 texels (8 m and 64 m), as the road field is.
+- In the ground's shader, one read of those textures on fragments within 440 m of the camera, two noise reads within the scorch's reach of lava, and nine hashes for the cooling cracks within 38 m of the camera on the sintered contact alone. The read goes into the ground's shader the first time the setting is on in a page and stays, gated by a uniform, so a change of quality level or of look builds nothing for it; a page that never has it on (production today) and a world with no lava keep the shipped shader.
+- In the lava's shader, one uniform branch on shore fragments; inside it, with the setting on, four noise reads on the cooling edge. It is in the shipped shader at every level.
+- Cooled lobes and clinker (`LavaBankRocks.ts`): one lit material, instanced, in blocks of 48 m. A block draws 1,280 triangles a stone within 40 m of the camera, 80 a stone out to 230 m and nothing beyond. Which stones draw is a uniform (`lava.bankRocks`, none at Minimal and Low, 0.6 at Medium), read in the vertex stage: a stone that does not draw is collapsed, not removed, so its vertices are still processed. They cast no shadow.
+- Embers and fumes (`LavaBankEmbers.ts`): two additive instanced draws of at most 72 and 18 quads, written on the main thread each frame; none at Minimal and Low (`lava.bankEmbers`).
+- Ground cover asks one more distance question of a cell beside lava when it is planted.
+
+Its frame cost has not been measured on the reference phone or on an idle desktop.
+
 Volumetric fog (`post.volumetricFogSteps`, beta preview `post.volumetricFog`, issue #328, 5 December 2026) runs at Cinematic and Ultra only; below them the level gives it no steps and the post graph is the one without it. Where it runs it is three passes at 0.3 of the frame's resolution (0.35 at Ultra): the march, 12 steps a pixel (16 at Ultra), and two 3x3 filters, plus a four-sample depth-aware read in the final pass. A step reads the terrain shade once, the fog bank map once where a bank lies in shadow, and one sun shadow cascade. It draws no shadow map of its own. The terrain shade (`src/world/weather/terrainShade.ts`) is a 256 by 256 half-float texture swept on the main thread when the light has moved a third of a degree, at most five times a second, and only while the fog draws. Its frame cost has not been measured on an idle machine or on the reference phone: the one desktop run (`tools/quality-frame-cost.mjs`, M2 Max, Chrome 158, 1280 by 720, 5 December 2026) was taken at a machine load of 7.6 to 26, where the GPU time of Cinematic and Ultra moved by -1.8 to +1.0 ms with the fog on, no more than levels that never draw it moved between the two runs.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
