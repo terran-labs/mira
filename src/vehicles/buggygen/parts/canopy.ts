@@ -39,10 +39,21 @@ export const CANOPY_STATIONS: number[][] = [
   [.9, 0, .872, .878, 1.25, .75],
 ]
 
-function cr(keys: number[][], u: number): number[] {
-  const K = keys.length - 1, x = Math.min(Math.max(u, 0), 1) * K, i = Math.min(Math.floor(x), K - 1), f = x - i
-  const a = keys[Math.max(i - 1, 0)], b = keys[i], c = keys[i + 1], d = keys[Math.min(i + 2, K)]
-  return b.map((_, k) => .5 * (2 * b[k] + (-a[k] + c[k]) * f + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * f * f + (-a[k] + 3 * b[k] - 3 * c[k] + d[k]) * f * f * f))
+const DOWN_RAY: [number, number, number] = [0, -1, 0]
+
+function crInto(keys: number[][], u: number, out: Float64Array): Float64Array {
+  const K = keys.length - 1
+  const clamped = u < 0 ? 0 : u > 1 ? 1 : u
+  const x = clamped * K
+  const fl = Math.floor(x)
+  const i = fl < K - 1 ? fl : K - 1
+  const f = x - i, f2 = f * f, f3 = f2 * f
+  const a = keys[i > 0 ? i - 1 : 0], b = keys[i], c = keys[i + 1], d = keys[i + 2 < K ? i + 2 : K]
+  for (let k = 0; k < 6; k++) {
+    const ak = a[k], bk = b[k], ck = c[k], dk = d[k]
+    out[k] = .5 * (2 * bk + (-ak + ck) * f + (2 * ak - 5 * bk + 4 * ck - dk) * f2 + (-ak + 3 * bk - 3 * ck + dk) * f3)
+  }
+  return out
 }
 
 /**
@@ -68,27 +79,44 @@ const tailZ = (z: number) => {
 export function buildCanopy(detail: 0 | 1 | 2, body?: Surface): { part: 'canopy'; role: string; geometry: THREE.BufferGeometry }[] {
   const dome = detail === 0 ? 14 : detail === 1 ? 8 : 6, rings = detail === 0 ? 15 : detail === 1 ? 9 : 5
   const m = new Mesh()
+  const rayOrigin: [number, number, number] = [0, 0, 0]
   const seat = (x: number, z: number, base: number) => {
-    const deck = body?.ray([x, base + .4, z], [0, -1, 0], .6)?.point[1]
+    if (!body) return base
+    rayOrigin[0] = x; rayOrigin[1] = base + .4; rayOrigin[2] = z
+    const deck = body.ray(rayOrigin, DOWN_RAY, .6)?.point[1]
     return deck === undefined ? base : Math.min(base, deck - CANOPY_SINK)
   }
-  const ringAt = (u: number) => {
-    const [z0, w, stored, top, p, q] = cr(CANOPY_STATIONS, u), z = tailZ(z0)
+  const cosTable = new Float64Array(dome + 1)
+  const absCosTable = new Float64Array(dome + 1)
+  const domeStep = Math.PI / dome
+  for (let k = 0; k <= dome; k++) {
+    const c = Math.cos(domeStep * k)
+    cosTable[k] = c
+    absCosTable[k] = c < 0 ? -c : c
+  }
+  const st = new Float64Array(6)
+  // Rings between the tips, spaced more closely toward the ends where the plan turns fastest.
+  const list = new Array<number[]>(rings)
+  const ringStep = Math.PI / (rings + 1)
+  for (let r = 0; r < rings; r++) {
+    crInto(CANOPY_STATIONS, (1 - Math.cos(ringStep * (r + 1))) * 0.5, st)
+    const w = st[1], stored = st[2], top = st[3], p = st[4], q = st[5], z = tailZ(st[0])
     // The deck under both feet (the body is symmetric, but an edited one need not be).
     const base = Math.min(seat(w * .97, z, stored), seat(-w * .97, z, stored))
-    const pts: number[] = []
+    const rise = top - base
+    const pts = new Array<number>(dome + 1)
     // Dome from the right foot over the crown to the left foot.
     for (let k = 0; k <= dome; k++) {
-      const c = Math.cos(Math.PI * k / dome)
-      pts.push(m.vert(w * c, base + (top - base) * Math.max(0, 1 - Math.abs(c) ** p) ** q, z))
+      const inner = 1 - Math.pow(absCosTable[k], p)
+      pts[k] = m.vert(w * cosTable[k], base + rise * (inner > 0 ? Math.pow(inner, q) : 0), z)
     }
-    return pts
+    list[r] = pts
   }
-  const first = cr(CANOPY_STATIONS, 0), last = cr(CANOPY_STATIONS, 1)
-  // Rings between the tips, spaced more closely toward the ends where the plan turns fastest.
-  const list = Array.from({ length: rings }, (_, k) => ringAt((1 - Math.cos(Math.PI * (k + 1) / (rings + 1))) / 2))
+  const first = CANOPY_STATIONS[0], last = CANOPY_STATIONS[CANOPY_STATIONS.length - 1]
   m.begin()
-  const nose = m.vert(0, seat(0, first[0], first[2]), first[0]), tail = m.vert(0, seat(0, tailZ(last[0]), last[2]), tailZ(last[0]))
+  const nose = m.vert(0, seat(0, first[0], first[2]), first[0])
+  const lastZ = tailZ(last[0])
+  const tail = m.vert(0, seat(0, lastZ, last[2]), lastZ)
   const n = list[0].length
   for (let k = 0; k + 1 < n; k++) m.tri(nose, list[0][k + 1], list[0][k])
   for (let j = 0; j + 1 < list.length; j++) m.skin(list[j], list[j + 1], false)
