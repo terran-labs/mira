@@ -29,16 +29,23 @@ const finishes: readonly Finish[] = [
 
 export const architectureFinish = (look: number): Finish => finishes[look] ?? finishes[0]
 
+const coloursCache: (Colours | undefined)[] = []
+
 export function architectureColours(look: number): Colours {
-  const f = architectureFinish(look)
+  const idx = look >= 0 && look < finishes.length ? look : 0
+  const cached = coloursCache[idx]
+  if (cached) return cached
+  const f = finishes[idx]
   const p: Palette = paletteFor(look)
   const face = rgb(p[f.face]), trim = rgb(p[f.trim]), dark = rgb(p.darkRockA)
-  return {
+  const result: Colours = {
     body: face, pale: trim,
     obsidian: mixc(dark, rgb(0x101219), 0.64),
     paving: mixc(face, trim, 0.29), rim: mixc(trim, dark, 0.55),
     inlay: rgb(f.lamp),
   }
+  if (idx === look) coloursCache[idx] = result
+  return result
 }
 
 const tuning = { group: 'Graphics', scope: 'client', min: 0, max: 2, step: 0.05, default: 1 } as const
