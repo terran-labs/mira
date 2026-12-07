@@ -797,12 +797,13 @@ class VehicleEffects {
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
-    // Share one liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;
+    // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;
     // check liquidKindAt first so dry-ground vehicles skip wave-height evaluation.
     const wt=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    const liquid=far||(wt.liquidKindAt&&!wt.liquidKindAt(p.x,p.z))?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
+    const centerKind=far?null:(wt.liquidKindAt?wt.liquidKindAt(p.x,p.z):undefined)
+    const liquid=far||centerKind===null?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
     // Lava burns a sealed zorb as it burns anything else, so this runs before the zorb's early out.
-    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale)
+    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale,centerKind)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
     if(v.zorbed){this.reset();return}
@@ -820,7 +821,7 @@ class VehicleEffects {
     }
     this.pendingLanding=0
     const inside=p.y<liquid+.15
-    if(inside&&!this.inLiquid){const kind=(this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}).liquidKindAt?.(p.x,p.z)
+    if(inside&&!this.inLiquid){const kind=centerKind!==undefined?centerKind:wt.liquidKindAt?.(p.x,p.z)
       w.puff(at.set(p.x,liquid+.2,p.z),1.5,splashColor.setRGB(kind==='water'?.5:.65,kind==='water'?.7:.6,kind==='water'?.8:.55))}
     this.inLiquid=inside
     this.wasGrounded=grounded;this.lastVertical=raw.y
@@ -845,8 +846,8 @@ class VehicleEffects {
           else if(!grounded){this.endMark(i);continue}
           else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
           else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
-          const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
-          // A grounded wheel ray contact already gives the ground height `wp.y`; skip heightAt() on dry land.
+          // A grounded wheel ray contact already gives the ground height `wp.y`; skip heightAt() on dry land,
+          // and reject airborne non-contact wheels before querying liquidHeightAt().
           let y:number,submerged=false
           if(contact){
             y=wp.y
@@ -854,6 +855,7 @@ class VehicleEffects {
             y=this.terrain.heightAt(wp.x,wp.z)
             if(!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
           }
+          const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
           if(Number.isFinite(wheelLiq)&&wheelLiq>=y-.01){
             submerged=true
             if(liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
@@ -1020,7 +1022,7 @@ class VehicleEffects {
     out.y=(Number.isFinite(h)?h:surface)+.06
     return out
   }
-  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number){
+  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number,knownKind?:string|null){
     const v=this.vehicle,w=this.world,p=v.object.position
     const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
     const zorb=v.zorbed?Math.max(1,v.zorb?.radius??1.8):0
@@ -1030,7 +1032,8 @@ class VehicleEffects {
     if(!(sunk>0)||!Number.isFinite(surface)){this.inLava=false;return}
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const amount=contactFire.value,sparks=contactSparks.value
-    if(!(amount>0||sparks>0)||t.liquidKindAt?.(p.x,p.z)!=='lava'){this.inLava=false;return}
+    const kind=knownKind!==undefined?knownKind:t.liquidKindAt?.(p.x,p.z)
+    if(!(amount>0||sparks>0)||kind!=='lava'){this.inLava=false;return}
     const depth=clamp(sunk/(belly*1.8),0,1)
     const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
     const tall=flameHeight.value
