@@ -197,7 +197,7 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const d = Math.sqrt(dx * dx + dz * dz)
   if (d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
   const t = Math.min(d * invR, Math.PI)
-  const r = (bend === state && curveR > 0 ? curveR : 1 / invR) + y
+  const r = 1 / invR + y
   const k = r * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
