@@ -30,15 +30,33 @@ const MAX_REST_HEIGHT = 3
 export class HeightAboveGround {
   /** Per vehicle: how far its origin was above the ground when it last touched it. */
   private readonly rest = new WeakMap<object, number>()
+  private lastVehicle: GroundedVehicle | null = null
+  private lastKind = ''
+  private lastCounts = false
+  private lastRest = 0
 
   /** Call each frame with the body origin's height and the ground height beneath it. Allocates nothing. */
   read(vehicle: GroundedVehicle, originY: number, groundY: number): number {
     const measured = vehicle.heightAboveSurface?.()
-    if (typeof measured === 'number' && Number.isFinite(measured)) return Math.max(0, measured)
+    if (typeof measured === 'number' && Number.isFinite(measured)) return measured > 0 ? measured : 0
     const gap = originY - groundY
     if (!Number.isFinite(gap)) return 0
-    if (!COUNTS_CONTACT.has(vehicle.kind)) return Math.max(0, gap)
-    if (vehicle.wheelsGrounded > 0) { this.rest.set(vehicle, Math.min(MAX_REST_HEIGHT, Math.max(0, gap))); return 0 }
-    return Math.max(0, gap - (this.rest.get(vehicle) ?? 0))
+    if (vehicle !== this.lastVehicle || vehicle.kind !== this.lastKind) {
+      this.lastVehicle = vehicle
+      this.lastKind = vehicle.kind
+      this.lastCounts = COUNTS_CONTACT.has(vehicle.kind)
+      this.lastRest = this.lastCounts ? (this.rest.get(vehicle) ?? 0) : 0
+    }
+    if (!this.lastCounts) return gap > 0 ? gap : 0
+    if (vehicle.wheelsGrounded > 0) {
+      const clamped = gap <= 0 ? 0 : gap >= MAX_REST_HEIGHT ? MAX_REST_HEIGHT : gap
+      if (clamped !== this.lastRest) {
+        this.lastRest = clamped
+        this.rest.set(vehicle, clamped)
+      }
+      return 0
+    }
+    const height = gap - this.lastRest
+    return height > 0 ? height : 0
   }
 }
