@@ -40,6 +40,7 @@ const MIXED_FLEET = ['buggy', 'hovercraft', 'buggy', 'jet'] as const
 export type ArrivalGate = 'playing' | 'idle' | 'closed'
 
 export class BotManager implements System {
+  readonly warmInLobby = true
   private readonly bots: Vehicle[] = []
   private readonly covered: BotRenderWarm
   private readonly brains: BotBrain[] = []

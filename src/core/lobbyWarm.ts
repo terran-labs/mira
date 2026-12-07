@@ -1,5 +1,30 @@
 import type { CoveredWarm, System } from './Game'
 import type { CoveredPipelines } from './coveredPipelines'
+import type { Object3D } from 'three/webgpu'
+
+/** Preserve light and scene identity while submitting only the selected vehicle or equipment. */
+export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts: readonly Object3D[], draw: () => void): void {
+  const keep = new Set<Object3D>()
+  const unculled: Object3D[] = []
+  const include = (object: Object3D) => {
+    keep.add(object)
+    if (object.frustumCulled) { unculled.push(object); object.frustumCulled = false }
+  }
+  root?.traverseVisible(include)
+  for (const part of parts) part.traverseVisible(include)
+  const masked: Object3D[] = [], masks: number[] = []
+  try {
+    scene.traverseVisible(object => {
+      if (!('material' in object) || keep.has(object) || !object.layers.mask) return
+      masked.push(object); masks.push(object.layers.mask)
+      object.layers.disableAll()
+    })
+    draw()
+  } finally {
+    for (let i = 0; i < masked.length; ++i) masked[i].layers.mask = masks[i]
+    for (const object of unculled) object.frustumCulled = true
+  }
+}
 
 /** Confirmed real looks belong to the scene pass that owns their render objects. */
 export class LobbyWarm {
@@ -49,10 +74,10 @@ export class LobbyWarm {
         const sweep = (discover: boolean) => system.warmCovered!({
           yieldFrame, wait,
           prepared: key => confirmed.has(key) || (!discover && batch !== null && !requested.has(key)),
-          draw(kind, root, key) {
+          draw(kind, root, key, parts) {
             check()
-            if (batch) batch.run(discover, () => draw(kind, root))
-            else draw(kind, root)
+            if (batch) batch.run(discover, () => draw(kind, root, key, parts))
+            else draw(kind, root, key, parts)
             if (key) (discover ? requested : confirmed).add(key)
           },
         })

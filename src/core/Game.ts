@@ -1,5 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
-import { LobbyWarm } from './lobbyWarm'
+import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches } from './flashSwitches'
@@ -42,7 +42,7 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
-  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string): void
+  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
   yieldFrame(label: string): Promise<void>
   /** True for a real look already confirmed in this scene pass. */
   prepared?(look: string): boolean
@@ -52,6 +52,8 @@ export interface CoveredWarm {
 
 export interface System {
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** This session retains the real vehicle or equipment that this system prepares. */
+  readonly warmInLobby?: boolean
   /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
@@ -1661,14 +1663,14 @@ export class Game {
         this.view() === 'covered' && !this.quality.isLoading &&
         !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
       // A reserve can register equipment as it is made. Visit gear after the actual vehicles.
-      const systems = this.systems.filter(system => system.warmCovered && !system.drawCoveredGear)
-      const gear = this.systems.find(system => system.drawCoveredGear)
+      const systems = this.systems.filter(system => system.warmInLobby && !system.drawCoveredGear)
+      const gear = this.systems.find(system => system.warmInLobby && system.drawCoveredGear)
       if (gear) systems.push(gear)
-      this.lobbyWarm!.start(systems, confirmed, idle, () => CoveredPipelines.forRenderer(this.renderer, this.scene), () => {
+      this.lobbyWarm!.start(systems, confirmed, idle, () => CoveredPipelines.forRenderer(this.renderer, this.scene), (_kind, root, _look, parts = []) => {
         // Warm only the real pose exposed by the current system; the ordinary loop stays hidden.
         for (const system of this.systems) system.prepareCoveredDraw?.()
         for (const system of this.systems) system.prepareWorldDraw?.()
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+        drawLobbyLook(this.scene, root, parts, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
       })
       return null
     }

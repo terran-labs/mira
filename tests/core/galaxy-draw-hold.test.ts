@@ -63,12 +63,20 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
   Object.assign(game, { view: () => 'covered', paused: false, startupFrames: 3 })
   game.quality.isLoading = false
   const draws: string[] = []
-  game.systems = [{
+  const terrain = new Mesh(), vehicle = new Mesh()
+  game.scene.add(terrain, vehicle)
+  game.renderer.render.mockImplementation(() => {
+    expect(terrain.layers.mask).toBe(0)
+    expect(vehicle.layers.mask).not.toBe(0)
+  })
+  const unrelated = vi.fn()
+  game.systems = [{ warmCovered: unrelated }, {
+    warmInLobby: true,
     async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
       for (const key of ['player:jet', 'player:tank']) {
         if (warm.prepared?.(key)) continue
         await warm.yieldFrame(key)
-        warm.draw(key, undefined, key)
+        warm.draw(key, vehicle, key)
         draws.push(key)
       }
     },
@@ -85,6 +93,8 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
   await vi.advanceTimersByTimeAsync(100)
   expect(draws).toEqual(['player:jet', 'player:tank'])
   expect(game.renderer.render).toHaveBeenCalledTimes(2)
+  expect(terrain.layers.mask).not.toBe(0)
+  expect(unrelated).not.toHaveBeenCalled()
 })
 
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
@@ -98,6 +108,7 @@ it('releases an unfinished skin load on a planet tap without submitting its stal
   const skin = new Promise<void>(resolve => { finishSkin = resolve })
   let waiting = false
   game.systems = [{
+    warmInLobby: true,
     async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
       waiting = true
       await warm.wait!(skin)

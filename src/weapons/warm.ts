@@ -80,6 +80,7 @@ interface GearLook {
 }
 
 class GearWarm implements System {
+  readonly warmInLobby = true
   readonly looks = new Set<GearLook>()
   left = 0
   stats = { armed: 0, frames: 0 }
@@ -102,7 +103,7 @@ class GearWarm implements System {
   }
 
   // The real gear layouts exist in the scene only during this synchronous covered draw.
-  private draw(looks: Iterable<GearLook>, draw: () => void): void {
+  private draw(looks: Iterable<GearLook>, draw: (parts: THREE.Object3D[]) => void): void {
     const attached: THREE.Group[] = []
     const exposed: ExposedBatch[] = []
     try {
@@ -114,7 +115,7 @@ class GearWarm implements System {
         }
         for (const mesh of look.batches?.() ?? []) exposeBatch(mesh, exposed)
       }
-      draw()
+      draw([...attached, ...exposed.map(record => record.mesh)])
     } finally {
       restoreExposed(exposed)
       for (const group of attached) group.removeFromParent()
@@ -130,7 +131,7 @@ class GearWarm implements System {
       if (warm.prepared?.(key)) continue
       await warm.yieldFrame('Preparing gear effects')
       if (!this.looks.has(look)) continue
-      this.draw([look], () => warm.draw(undefined, undefined, key))
+      this.draw([look], parts => warm.draw(undefined, undefined, key, parts))
       this.stats.frames++
     }
     this.left = 0

@@ -1375,6 +1375,7 @@ export function warmZorbShields(game: Game): System {
   }
   return {
     // The first Zorb can open on either the full or the reduced post target.
+    warmInLobby: true,
     precompileFirstMeshes: prepare,
     precompileQualityMeshes: prepare,
     precompileMeshes() {

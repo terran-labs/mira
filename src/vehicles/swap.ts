@@ -236,6 +236,7 @@ export function createVehicleSwapper(
     },
   }
   game.add({
+    warmInLobby: true,
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current
       if (hoverSubMode.value && player instanceof Hovercraft) player.drawCoveredSub(() => draw(player.object), true)
