@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, identifyBuild, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, entryWarmth, identifyBuild, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -52,6 +52,11 @@ test('comparison uses matched fixtures and complete renderer runs', () => {
   const after = structuredClone(base)
   after.runs[0].countsOverMs[100] = 1
   assert.equal(compare(base, after)[0].countDeltas[100], -3)
+  assert.match(compare(base, after)[0].entryWarmth.warning, /unavailable/)
+  base.runs[0].entry = { warmComplete: false, warmReasons: ['Entry warm-up timed out x1'] }
+  after.runs[0].entry = { warmComplete: true, warmReasons: [] }
+  assert.deepEqual(compare(base, after)[0].entryWarmth, { before: false, after: true, beforeReasons: ['Entry warm-up timed out x1'],
+    afterReasons: [], warning: 'Entry warmth differs between drives' })
   after.config.dpr = 2
   assert.throws(() => compare(base, after), /dpr/)
   after.config.dpr = 1
@@ -146,4 +151,15 @@ test('readiness separates the selected preset, veil, host and materialized drive
     ['requested level', 'governor setting', 'graphics preparation', 'room host'])
   assert.deepEqual(missingReadiness({ ...playing, veil: '' }, fixed), ['graphics preparation'])
   assert.deepEqual(missingReadiness({ ...playing, playing: false, host: false }, { ...fixed, playing: false }), [])
+})
+
+test('stock warm-up status survives a qualified live drive', () => {
+  const start = 'Covered entry precompile (elapsed) 90001 ms', end = 'Covered vehicle draws (synchronous) unavailable'
+  const reason = 'Entry warm-up timed out x1'
+  const timeout = entryWarmth(4, 4, [start, reason, end].join('\n'))
+  assert.deepEqual(timeout, { warmComplete: false, warmReasons: [reason] })
+  assert.equal(runExitCode([{ complete: true, entry: timeout, periodicStalls: { detected: false } }], true), 0)
+  assert.deepEqual(entryWarmth(4, undefined, [start, end].join('\n')), { warmComplete: true, warmReasons: [] })
+  assert.equal(entryWarmth(4, 4, '').warmComplete, false)
+  assert.equal(entryWarmth(4, undefined, '').warmComplete, null)
 })

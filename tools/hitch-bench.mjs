@@ -15,7 +15,8 @@ const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [
 Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
 1440x900 CSS pixels at DPR 1 (use --dpr 2 for Retina), real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. WebGL starts at level 2 or below. For higher levels the rig
-selects the requested preset in the lobby, then enters through normal covered preparation. With --out the terminal prints a summary and the file holds
+selects the requested preset in the lobby, then enters through normal covered preparation.
+A drive can qualify after a stock warm-up timeout. Reports retain the entry warnings. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
 successive episode starts 10 to 30 seconds apart, inclusive. The finding describes timing.
@@ -232,6 +233,19 @@ export function travel(states) {
   return { driveMeters, sunDegrees, botMeters, roomElapsedSeconds, clockRotationDegrees }
 }
 
+export function entryWarmth(entryLevel, incompleteLevel, diagnostics) {
+  // The stock startup section lists its recorded issues between these timing rows.
+  const lines = (diagnostics ?? '').split('\n')
+  const start = lines.findIndex(line => line.startsWith('Covered entry precompile (elapsed)'))
+  const end = lines.findIndex((line, i) => i > start && line.startsWith('Covered vehicle draws (synchronous)'))
+  const hasSection = start >= 0 && end > start
+  const warmReasons = hasSection ? lines.slice(start + 1, end).map(line => line.trim()).filter(Boolean) : []
+  if (incompleteLevel != null && !warmReasons.length) warmReasons.push('Game marked entry preparation incomplete at level ' + incompleteLevel)
+  if (warmReasons.length) return { warmComplete: false, warmReasons }
+  if (entryLevel == null || !hasSection) return { warmComplete: null, warmReasons: ['Stock entry warmth evidence unavailable'] }
+  return { warmComplete: true, warmReasons }
+}
+
 // Snapshot the stock controls without changing the governor, materialization or bot pacer.
 function readReadiness() {
   const { game, shell, bots, materialize } = window.mira ?? {}
@@ -323,7 +337,15 @@ async function run(browser, port, backend, config) {
     phase = 'covered entry and host connection'
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost,
       null, { timeout: 180000 })
-    report.entry = await page.evaluate(() => ({ firstFrameMs: window.mira.game.performance.firstFrameMs, elapsedToPlayMs: performance.now(), level: window.mira.game.quality.governor.level }))
+    const entry = await page.evaluate(() => {
+      const { game, shell } = window.mira
+      return { firstFrameMs: game.performance.firstFrameMs, elapsedToPlayMs: performance.now(), level: game.quality.governor.level,
+        preparedLevel: game.entryQualityLevel, incompleteLevel: game.incompleteEntryLevel,
+        precompileMs: window.miraStartup?.entryPrecompileMs, diagnostics: shell.performanceSource?.diagnosticReport?.() }
+    })
+    const { diagnostics, ...entryTiming } = entry
+    report.entry = { ...entryTiming, ...entryWarmth(entry.preparedLevel, entry.incompleteLevel, diagnostics) }
+    if (report.entry.warmComplete !== true) report.preparationWarnings.push(...report.entry.warmReasons)
     await page.evaluate(backend => {
       const { game } = window.mira
       if (game.backend !== backend) throw Error(`Requested ${backend}, entry reached ${game.backend}`)
@@ -331,10 +353,9 @@ async function run(browser, port, backend, config) {
       if (game.quality.governor.auto) game.quality.setAuto(false)
     }, backend)
     const entered = await page.evaluate(readReadiness)
-    report.entry.preparedLevel = entered.entryLevel
     report.entry.manualFallbacks = entered.manualFallbacks
-    if (lobbySelection && (entered.entryLevel !== config.gfx || entered.incompleteEntryLevel === config.gfx)) {
-      throw Error('Covered entry did not finish preparing the requested WebGL level')
+    if (lobbySelection && report.entry.preparedLevel !== config.gfx) {
+      throw Error('Covered entry targeted a different WebGL level')
     }
     const fixed = { gfx: config.gfx, auto: false, playing: true }
     await waitReady('disable automatic quality', { ...fixed, gfx: entered.level }, 90000)
@@ -424,7 +445,8 @@ function printSummary(r) {
     }
     console.error('  Events and observations', [...h.evidence.events, ...h.evidence.observations].map(e => e.name + ' @' + e.frame).join(', ') || 'none')
   }
-  if (r.failedPhase) console.error('Failed phase', r.failedPhase, 'state', r.failureState ?? r.preparation.at(-1)?.last, 'warnings', r.preparationWarnings)
+  if (r.preparationWarnings.length) console.error('Stock preparation warnings', r.preparationWarnings)
+  if (r.failedPhase) console.error('Failed phase', r.failedPhase, 'state', r.failureState ?? r.preparation.at(-1)?.last)
   for (const issue of [...r.issues, ...r.errors]) console.error(issue)
 }
 
@@ -443,7 +465,11 @@ export function compare(before, after) {
       base.display.width !== run.display.width || base.display.height !== run.display.height ||
       base.display.rendererRatio !== run.display.rendererRatio) throw Error('Verified initial backing dimensions and render scale must match')
     const delta = key => Object.fromEntries(Object.entries(run[key]).map(([k, v]) => [k, v - base[key][k]]))
-    return { backend: run.backend, percentilesDeltaMs: delta('percentilesMs'), countDeltas: delta('countsOverMs'),
+    const beforeWarm = base.entry?.warmComplete ?? null, afterWarm = run.entry?.warmComplete ?? null
+    const entryWarmth = { before: beforeWarm, after: afterWarm, beforeReasons: base.entry?.warmReasons ?? [], afterReasons: run.entry?.warmReasons ?? [],
+      warning: beforeWarm === null || afterWarm === null ? 'Entry warmth unavailable for at least one drive'
+        : beforeWarm !== afterWarm ? 'Entry warmth differs between drives' : null }
+    return { backend: run.backend, entryWarmth, percentilesDeltaMs: delta('percentilesMs'), countDeltas: delta('countsOverMs'),
       firstFrameDeltaMs: difference(run.entry?.firstFrameMs, base.entry?.firstFrameMs),
       elapsedToPlayDeltaMs: difference(run.entry?.elapsedToPlayMs, base.entry?.elapsedToPlayMs),
       elapsedDeltaMs: run.elapsedMs - base.elapsedMs, driveDeltaMeters: run.driveMeters - base.driveMeters }
