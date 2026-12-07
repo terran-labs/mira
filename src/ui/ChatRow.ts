@@ -57,19 +57,29 @@ export class ChatRow {
     if (!shown) this.hideTip()
   }
 
-  private label(): string {
-    const n = chatLink.unread
+  private lastUnread = -1
+  private lastFromPerson: boolean | null = null
+
+  private label(n = chatLink.unread): string {
     return n ? `Chat, ${n} unread` : 'Chat'
   }
 
   private sync(): void {
     const n = chatLink.unread
-    this.count.hidden = n === 0
-    this.count.textContent = n > 99 ? '99+' : String(n)
-    this.count.classList.toggle('from-person', chatLink.fromPerson)
-    this.button.classList.toggle('is-on', n > 0)
-    this.button.setAttribute('aria-label', `${this.label()}. Key Y.`)
-    if (!this.tip.hidden) this.fillTip()
+    const fromPerson = chatLink.fromPerson
+    if (n === this.lastUnread && fromPerson === this.lastFromPerson) return
+    if (n !== this.lastUnread) {
+      this.lastUnread = n
+      this.count.hidden = n === 0
+      this.count.textContent = n > 99 ? '99+' : String(n)
+      this.button.classList.toggle('is-on', n > 0)
+      this.button.setAttribute('aria-label', `${this.label(n)}. Key Y.`)
+      if (!this.tip.hidden) this.fillTip()
+    }
+    if (fromPerson !== this.lastFromPerson) {
+      this.lastFromPerson = fromPerson
+      this.count.classList.toggle('from-person', fromPerson)
+    }
   }
 
   private fillTip(): void {
