@@ -21,36 +21,42 @@ float vapor(vec3 p) {
              mix(mix(hash3(c+vec3(0,0,1)), hash3(c+vec3(1,0,1)),f.x),
                  mix(hash3(c+vec3(0,1,1)), hash3(c+vec3(1)),f.x),f.y),f.z);
 }
+float hermite(float x, float e0, float invSpan) { float t = clamp((x - e0) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 void main() {
   float t = travel;
   vec2 pixel = gl_FragCoord.xy / size;
-  vec2 centre = mix(origin,vec2(.5),smoothstep(.0,.7,t));
+  vec2 centre = mix(origin,vec2(.5),hermite(t,0.0,1.0/0.7));
   vec2 ray = (pixel-centre)*size/min(size.x,size.y);
   float r = length(ray);
   float radius = sunRadius * exp(6.0*t);
   float limb = r/max(.001,radius);
   vec2 point = ray / max(r,.0001);
   float angle = atan(point.y,point.x);
+  float logLimb = log(1.0+limb);
+  float turnBase = angle + .17*logLimb;
+  float tubeZ = .22*logLimb - .65*t;
   float gas = 0., thread = 0.;
   for(int i=0; i<9; ++i) {
-    float z = (float(i)+.5)/9.;
+    float z = (float(i)+.5)*(1.0/9.0);
     vec3 drift = vec3(ray * (2.8+3.*z), 3.*z-2.7*t);
     float curl = vapor(drift * 2.) + .32*vapor(4.8*drift+4.);
-    float turn = angle + .48*curl + .3*z + .17*log(1.0+limb);
-    vec3 tube = vec3(cos(turn),sin(turn),.22*log(1.+limb)-.65*t);
+    float turn = turnBase + .48*curl + .3*z;
+    vec3 tube = vec3(cos(turn),sin(turn),tubeZ);
     float haze = vapor(5.5*tube + curl) + .30*vapor(14.*tube+vec3(curl,z,0.));
     float filament = 8.0*turn + 5.4*haze + 1.6*curl;
     // A folded sheet glows along the tangent; noise softens and breaks each arc.
     float ribbon = exp(-8.*abs(sin(filament)));
-    float wisps = smoothstep(.32,1.02,haze);
-    gas += (.12 + .68*wisps)*(.7 + .3*curl)/9.;
-    thread += ribbon*wisps/9.;
+    float wisps = hermite(haze,.32,1.0/0.7);
+    gas += (.12 + .68*wisps)*(.7 + .3*curl);
+    thread += ribbon*wisps;
   }
+  gas *= 1.0/9.0; thread *= 1.0/9.0;
   float corona = exp(-.54*limb) * (1.3*gas+3.8*thread);
   float flare = exp(-1.65*limb) + .34*exp(-.28*limb)*gas;
-  float surface = 1.-smoothstep(.48,1.10,limb + .20*gas);
-  float entry = smoothstep(0.,.17,t);
-  float emergence = smoothstep(.71,1.,t);
+  float surface = invHermite(limb + .20*gas,1.10,1.0/0.62);
+  float entry = hermite(t,0.0,1.0/0.17);
+  float emergence = hermite(t,.71,1.0/0.29);
   vec3 gold = vec3(1.,.53,.19), ivory = vec3(1.,.95,.80);
   vec3 light = gold*(corona*1.9 + flare*.30) + ivory*(flare*.68 + surface*(.60+.9*gas));
   vec3 color = mix(1.-exp(-light*1.58), vec3(1.,.976,.924), emergence);
