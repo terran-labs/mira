@@ -55,7 +55,9 @@ export function tailFoldWanted(q: TailFoldQuery): boolean {
  */
 export function stepTailFold(fold: number, stow: boolean, dt: number, time = jetTailFoldTime.value): number {
   const goal = stow ? 1 : 0
-  if (!Number.isFinite(fold)) return goal
-  const step = Math.max(0, Math.min(Number.isFinite(dt) ? dt : 0, .1)) / Math.max(.05, time)
+  if (fold === goal || !Number.isFinite(fold)) return goal
+  const clampedDt = Number.isFinite(dt) ? (dt <= 0 ? 0 : dt > .1 ? .1 : dt) : 0
+  if (clampedDt === 0) return fold
+  const step = clampedDt / (time > .05 ? time : .05)
   return goal > fold ? Math.min(goal, fold + step) : Math.max(goal, fold - step)
 }
