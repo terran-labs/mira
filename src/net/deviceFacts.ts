@@ -87,14 +87,25 @@ const FPS = [30, 60, 90, 120, 144]
 
 /** Median of the windows' p50 (0.5 ms buckets) and 95th percentile of their p95 (1 ms). */
 export function frameSummary(points: readonly { p50Ms: number; p95Ms: number }[]): { medianMs: number; p95Ms: number; windows: number; fps: number } {
-  const p50 = points.map((p) => p.p50Ms).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
-  const p95 = points.map((p) => p.p95Ms).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
+  const p50: number[] = []
+  const p95: number[] = []
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i]
+    if (Number.isFinite(pt.p50Ms) && pt.p50Ms > 0) p50.push(pt.p50Ms)
+    if (Number.isFinite(pt.p95Ms) && pt.p95Ms > 0) p95.push(pt.p95Ms)
+  }
   if (!p50.length) return { medianMs: 0, p95Ms: 0, windows: 0, fps: 0 }
-  const at = (a: number[], q: number) => a[Math.min(a.length - 1, Math.floor(q * a.length))]
+  p50.sort((a, b) => a - b)
+  p95.sort((a, b) => a - b)
+  const med = p50[Math.min(p50.length - 1, Math.floor(0.5 * p50.length))]
+  const hi = p95.length ? p95[Math.min(p95.length - 1, Math.floor(0.95 * p95.length))] : 0
   const best = 1000 / p50[0]
   // The observed ceiling: the highest common refresh rate the best window reached (within 10%).
-  const fps = [...FPS].reverse().find((f) => best >= f * 0.9) ?? 30
-  return { medianMs: Math.max(0.5, Math.round(at(p50, 0.5) * 2) / 2), p95Ms: Math.max(1, Math.round(at(p95, 0.95))), windows: p50.length, fps }
+  let fps = 30
+  for (let i = FPS.length - 1; i >= 0; i--) {
+    if (best >= FPS[i] * 0.9) { fps = FPS[i]; break }
+  }
+  return { medianMs: Math.max(0.5, Math.round(med * 2) / 2), p95Ms: Math.max(1, Math.round(hi)), windows: p50.length, fps }
 }
 
 /** How the game ran this page, from what the quality governor already measured. */
