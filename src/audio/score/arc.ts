@@ -10,8 +10,17 @@
 import type { Role } from './Composer'
 import { currentHour } from '../../world/sky/dayCycle'
 
-const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+const INV_TRANSITION = 1 / 2.5
+const smoothWindow = (a: number, v: number) => {
+  const raw = (v - a) * INV_TRANSITION
+  const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+  return t * t * (3 - 2 * t)
+}
 const finite = (v: number, fallback: number) => Number.isFinite(v) ? v : fallback
+const clamp01 = (v: number) => {
+  if (!Number.isFinite(v) || v <= 0) return 0
+  return v >= 1 ? 1 : v
+}
 
 /**
  * The world's hour, 0..24, as the score hears it: the hour now on the day clock
@@ -29,7 +38,10 @@ export const THEME_PRESENCE = 0.2
  * to move at about half a minute, bass and drums arrive after a minute and a half, and a full
  * chase is possible only near the end.
  */
-export const intensityCeiling = (growth: number) => 0.08 + 0.92 * Math.min(1, Math.max(0, finite(growth, 0))) ** 1.5
+export const intensityCeiling = (growth: number) => {
+  const g = clamp01(growth)
+  return 0.08 + 0.92 * g * Math.sqrt(g)
+}
 
 /**
  * 0 by day, 1 by night, eased across dawn (05:00 to 07:30) and dusk (17:30 to 20:00).
@@ -37,7 +49,7 @@ export const intensityCeiling = (growth: number) => 0.08 + 0.92 * Math.min(1, Ma
  */
 export function nightness(hour: number): number {
   const h = ((finite(hour, 12) % 24) + 24) % 24
-  return h < 12 ? 1 - smooth(5, 7.5, h) : smooth(17.5, 20, h)
+  return h < 12 ? 1 - smoothWindow(5, h) : smoothWindow(17.5, h)
 }
 
 /**
@@ -45,10 +57,10 @@ export function nightness(hour: number): number {
  * share of it heard in full daylight, `lobby` its level in the lobby (0 is silent there).
  */
 export function leadPresence(playing: boolean, hour: number, level: number, day: number, lobby: number): number {
-  const clamp = (v: number) => Math.min(1, Math.max(0, finite(v, 0)))
-  if (!playing) return clamp(lobby) * clamp(level)
-  const share = clamp(day) + (1 - clamp(day)) * nightness(hour)
-  return clamp(level) * share
+  const lvl = clamp01(level)
+  if (!playing) return clamp01(lobby) * lvl
+  const d = clamp01(day)
+  return lvl * (d + (1 - d) * nightness(hour))
 }
 
 /**
