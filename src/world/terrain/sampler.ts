@@ -50,10 +50,9 @@ export class HeightSampler {
     const data = this.data
     if (data !== this._data) this._sync(data)
     const half = this._half
-    const size = this._size
     const invCell = this._invCell
-    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
-    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const wx = x >= -half && x < half ? x : wrapCoord(x, this._size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, this._size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     // Rounding can land exactly on the far edge; the last cell covers it.
@@ -81,10 +80,9 @@ export class HeightSampler {
     if (data !== this._data) this._sync(data)
     const c = this._cell
     const half = this._half
-    const size = this._size
     const invCell = this._invCell
-    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
-    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const wx = x >= -half && x < half ? x : wrapCoord(x, this._size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, this._size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     const maxIdx = this._maxIdx
@@ -119,10 +117,9 @@ export class HeightSampler {
     if (data !== this._data) this._sync(data)
     const c = this._cell
     const half = this._half
-    const size = this._size
     const invCell = this._invCell
-    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
-    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const wx = x >= -half && x < half ? x : wrapCoord(x, this._size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, this._size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     const maxIdx = this._maxIdx
