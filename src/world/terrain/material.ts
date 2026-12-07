@@ -312,20 +312,20 @@ export class RoadField {
         const segInvLen2 = seg.invLen2
         const phase0 = seg.along0 * seg.phaseScale
         const phaseLen = seg.len * seg.phaseScale
-        const pxStart = (tx0 + 0.5) * ROAD_TEX_CELL
+        const pxAxStart = (tx0 + 0.5) * ROAD_TEX_CELL - ax
         const dxInvLen2 = segDx * segInvLen2
         const dzInvLen2 = segDz * segInvLen2
         const tStep = ROAD_TEX_CELL * dxInvLen2
-        const tX0 = (pxStart - ax) * dxInvLen2
+        const tX0 = pxAxStart * dxInvLen2
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
           let tRaw = tX0 + pzAz * dzInvLen2
-          let px = pxStart
+          let pxAx = pxAxStart
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-          for (let ix = tx0; ix <= tx1; ix++, px += ROAD_TEX_CELL, tRaw += tStep) {
+          for (let ix = tx0; ix <= tx1; ix++, pxAx += ROAD_TEX_CELL, tRaw += tStep) {
             const t = tRaw < 0 ? 0 : tRaw > 1 ? 1 : tRaw
-            const rx = ax + segDx * t - px
+            const rx = segDx * t - pxAx
             const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
             const slot = row + (ix & ROAD_TEX_MASK)
@@ -1250,7 +1250,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
-  const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
+  const snowSkyShadow = vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(snowShadowAmt)
   const baseEmissive: GroundNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
     // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
     .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
@@ -1336,9 +1336,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
         })
         // Subtle road track grooves, expansion seams, and cleat impressions in surface normal;
-        // skipped on >90% of off-road terrain pixels.
+        // skipped on >90% of off-road terrain pixels and on Alpine causeway/decking looks.
         const roadMicro = float(0).toVar()
-        If(pavedLocal.greaterThan(0.001), () => {
+        If(pavedLocal.greaterThan(0.001).and(uLegacyDetail.greaterThan(0.001)), () => {
           const rutRelief = mix(guideChannel, rut, track)
           const trackWeight = track
           roadMicro.assign(
@@ -1346,13 +1346,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
               .sub(slabJoint.mul(0.045).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
               .sub(padSeam.mul(0.035).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
-              .mul(pavedLocal),
+              .mul(pavedLocal).mul(uLegacyDetail),
           )
         })
-        roadMicro.mulAssign(uLegacyDetail)
-        // Guard Alpine road-look normal recess behind uLookOn > 0.5 and dist < 60 so non-look biomes
-        // and all distant terrain skip lookRecess and resolved(1.2) completely.
-        If(uLookOn.greaterThan(0.5), () => {
+        // Guard Alpine road-look normal recess behind uLookOn > 0.5 and lookPat.y > 0.001 so non-look
+        // biomes and all off-road Alpine pixels skip lookRecess and resolved(1.2) completely.
+        If(uLookOn.greaterThan(0.5).and(lookPat.y.greaterThan(0.001)), () => {
           const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
           roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
         })
@@ -1543,9 +1542,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
       roughness = mix(roughness, float(0.42), g.snow)
-      let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
-
-  return { col: g.col, roughness }
+      return { col: g.col, roughness }
     },
     setDetail(share) {
       const next = groundTier(share)
