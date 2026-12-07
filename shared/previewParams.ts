@@ -465,6 +465,21 @@ export const hoverStunts = defineParam<number>({
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 409. The hovercraft leans into its turns (src/vehicles/Hovercraft.ts): degrees of bank
+ * at a full steady turn, and the further degrees a brake turn at full spin adds. 0 and 0 is the
+ * flat-turning craft as shipped. World settings: the lean is physics, the same for everyone in
+ * a room. Whatever they are set to, the bank asked for never passes HOVER_BANK_MOST.
+ */
+export const hoverTurnBank = defineParam<number>({
+  id: 'hover.turnBank', label: 'Lean into a turn (deg at full turn)', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 13, min: 0, max: 25, step: 0.5,
+})
+export const hoverBrakeTurnBank = defineParam<number>({
+  id: 'hover.brakeTurnBank', label: 'Further lean in a brake turn (deg at full spin)', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 15, min: 0, max: 25, step: 0.5,
+})
+
 export const hoverSubMode = defineParam<number>({
   id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
