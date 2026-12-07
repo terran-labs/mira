@@ -10,6 +10,7 @@ export type AudioTerrain = Terrain & {
 /** The landmark's chord is its own voice since 3 December 2026 (landmarkVoice.ts). */
 export interface WorldAudioMix { waterfall?: number; archDraft?: number }
 const RING_RADII = [0, 12, 32, 70] as const
+const RING_RADII_SQ = [0, 144, 1024, 4900] as const
 const INV_70 = 1 / 70
 const RING_COS = Array.from({ length: 8 }, (_, i) => Math.cos((i * Math.PI) / 4))
 const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4))
@@ -25,8 +26,9 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
     const liquidHeightAt=terrain.liquidHeightAt
     let bestD2=10000
     for(let r=0;r<RING_RADII.length;r++){
-      const radius=RING_RADII[r],r2=radius*radius
+      const r2=RING_RADII_SQ[r]
       if(r2>=bestD2)break
+      const radius=RING_RADII[r]
       const n=radius?8:1
       for(let i=0;i<n;i++){
         const x=px+RING_COS[i]*radius,z=pz+RING_SIN[i]*radius
@@ -43,7 +45,7 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
   const vents=terrain.vents?.()
   if(vents){
     let bestVentD2=4900
-    for(let i=0;i<vents.length;i++){
+    for(let i=0,n=vents.length;i<n;i++){
       const v=vents[i],dx=v.x-px
       const dx2=dx*dx
       if(dx2>=bestVentD2)continue
@@ -52,7 +54,10 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
       const dy=v.y-py,d2=h2+dy*dy
       if(d2<bestVentD2)bestVentD2=d2
     }
-    if(bestVentD2<4900)near=Math.max(near,unit(1-Math.sqrt(bestVentD2)*INV_70))
+    if(bestVentD2<4900){
+      const ventNear=unit(1-Math.sqrt(bestVentD2)*INV_70)
+      if(ventNear>near)near=ventNear
+    }
   }
   return near
 }
@@ -90,12 +95,12 @@ export class WorldAudio {
   }
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix,knownNow?:number):void{
     const prox=unit(proximity),level=enabled?prox*.3:0
-    const falls=enabled?unit(extras?.waterfall??0):0
-    const draft=enabled?unit(extras?.archDraft??0):0
-    const levelChanged=!(Math.abs(level-this.lastLevel)<=1e-4)
-    const proxChanged=!(Math.abs(prox-this.lastProx)<=1e-4)
-    const fallsChanged=!(Math.abs(falls-this.lastFalls)<=1e-4)
-    const draftChanged=!(Math.abs(draft-this.lastDraft)<=1e-4)
+    const falls=enabled&&extras?.waterfall?unit(extras.waterfall):0
+    const draft=enabled&&extras?.archDraft?unit(extras.archDraft):0
+    const dL=level-this.lastLevel,levelChanged=!(dL<=1e-4&&dL>=-1e-4)
+    const dP=prox-this.lastProx,proxChanged=!(dP<=1e-4&&dP>=-1e-4)
+    const dF=falls-this.lastFalls,fallsChanged=!(dF<=1e-4&&dF>=-1e-4)
+    const dD=draft-this.lastDraft,draftChanged=!(dD<=1e-4&&dD>=-1e-4)
     if(!levelChanged&&!proxChanged&&!fallsChanged&&!draftChanged)return
     const now=knownNow ?? this.context.currentTime
     if(levelChanged){
