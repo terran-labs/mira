@@ -1,11 +1,19 @@
 import { planetById } from '../../world/planets'
 import { savedName, type SavedWorld } from './savedWorlds'
 interface Place { id: string; x: number; y: number; radius: number; visible: boolean }
+const DEG_TO_RAD = Math.PI / 180
+const ATTEMPT_STEP_RAD = Math.PI / 6
 /** Small procedural buttons follow the recipe orbits; the Worlds list remains fully accessible. */
 export class SavedMoons {
   readonly element = document.createElement('div')
   private entries: SavedWorld[] = []
   private buttons: HTMLButtonElement[] = []
+  private buttonHidden: boolean[] = []
+  private buttonLeft: number[] = []
+  private buttonTop: number[] = []
+  private elementHidden = false
+  private readonly occupiedX: number[] = []
+  private readonly occupiedY: number[] = []
   constructor(host: HTMLElement, private readonly enter: (entry: SavedWorld) => void) {
     this.element.className = 'saved-moons'; this.element.setAttribute('aria-label', 'Saved worlds')
     this.element.style.cssText = 'position:absolute;inset:0;pointer-events:none'
@@ -13,6 +21,9 @@ export class SavedMoons {
   }
   set(entries: SavedWorld[]): void {
     this.entries = entries; this.element.replaceChildren()
+    this.buttonHidden = new Array(entries.length).fill(true)
+    this.buttonLeft = new Array(entries.length).fill(NaN)
+    this.buttonTop = new Array(entries.length).fill(NaN)
     this.buttons = entries.map(entry => {
       const button = document.createElement('button'), recipe = planetById(entry.recipeId)!
       const title = `${savedName(entry)} · ${recipe.label} · Saved on this device`
@@ -28,26 +39,74 @@ export class SavedMoons {
     })
   }
   layout(places: readonly Place[], bounds: { width: number; top: number; bottom: number }, hidden: boolean): void {
-    this.element.hidden = hidden
-    if (hidden) return
-    const occupied: { x: number; y: number }[] = []
-    this.entries.forEach((entry, i) => {
-      const button = this.buttons[i], parent = places.find(place => place.id === entry.recipeId)
-      button.hidden = true
-      if (!parent?.visible) return
-      for (let attempt = 0; attempt < 24; attempt++) {
-        const angle = ((entry.seed % 360) / 180 * Math.PI) + attempt * Math.PI / 6
-        const radius = parent.radius + 32 + Math.floor(attempt / 12) * 48
-        const x = parent.x + Math.cos(angle) * radius, y = parent.y + Math.sin(angle) * radius
-        if (x < 24 || x > bounds.width - 24 || y < bounds.top + 24 || y > bounds.bottom - 24) continue
-        if (occupied.some(p => { const dx = p.x - x, dy = p.y - y; return dx * dx + dy * dy < 2304 })) continue
-        if (places.some(p => { if (!p.visible || p.id === parent.id) return false; const dx = p.x - x, dy = p.y - y, r = p.radius + 24; return dx * dx + dy * dy < r * r })) continue
-        // Recipe captions generally sit above or below the globe. Leave their central band clear.
-        if (places.some(p => p.visible && Math.abs(p.x - x) < 100 && Math.abs(p.y - y) > p.radius && Math.abs(p.y - y) < p.radius + 65)) continue
-        button.style.left = `${x - 22}px`; button.style.top = `${y - 22}px`; button.hidden = false
-        occupied.push({ x, y }); break
+    if (this.elementHidden !== hidden) {
+      this.elementHidden = hidden
+      this.element.hidden = hidden
+    }
+    const entryCount = this.entries.length
+    if (hidden || entryCount === 0) return
+    const placeCount = places.length
+    const maxX = bounds.width - 24
+    const minY = bounds.top + 24
+    const maxY = bounds.bottom - 24
+    const occupiedX = this.occupiedX
+    const occupiedY = this.occupiedY
+    let occupiedCount = 0
+    for (let i = 0; i < entryCount; i++) {
+      const entry = this.entries[i]
+      const button = this.buttons[i]
+      let parent: Place | undefined
+      for (let j = 0; j < placeCount; j++) {
+        if (places[j].id === entry.recipeId) { parent = places[j]; break }
       }
-    })
+      if (!parent || !parent.visible) {
+        if (!this.buttonHidden[i]) { this.buttonHidden[i] = true; button.hidden = true }
+        continue
+      }
+      const baseAngle = (entry.seed % 360) * DEG_TO_RAD
+      const baseRadius = parent.radius + 32
+      let placed = false
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const angle = baseAngle + attempt * ATTEMPT_STEP_RAD
+        const radius = attempt < 12 ? baseRadius : baseRadius + 48
+        const x = parent.x + Math.cos(angle) * radius
+        const y = parent.y + Math.sin(angle) * radius
+        if (x < 24 || x > maxX || y < minY || y > maxY) continue
+        let blocked = false
+        for (let k = 0; k < occupiedCount; k++) {
+          const dx = occupiedX[k] - x, dy = occupiedY[k] - y
+          if (dx * dx + dy * dy < 2304) { blocked = true; break }
+        }
+        if (blocked) continue
+        for (let j = 0; j < placeCount; j++) {
+          const p = places[j]
+          if (!p.visible) continue
+          const dx = p.x - x, dy = p.y - y
+          if (p.id !== parent.id) {
+            const r = p.radius + 24
+            if (dx * dx + dy * dy < r * r) { blocked = true; break }
+          }
+          // Recipe captions generally sit above or below the globe. Leave their central band clear.
+          const adx = dx < 0 ? -dx : dx
+          const ady = dy < 0 ? -dy : dy
+          if (adx < 100 && ady > p.radius && ady < p.radius + 65) { blocked = true; break }
+        }
+        if (blocked) continue
+        const left = x - 22, top = y - 22
+        if (this.buttonLeft[i] !== left) { this.buttonLeft[i] = left; button.style.left = `${left}px` }
+        if (this.buttonTop[i] !== top) { this.buttonTop[i] = top; button.style.top = `${top}px` }
+        if (this.buttonHidden[i]) { this.buttonHidden[i] = false; button.hidden = false }
+        occupiedX[occupiedCount] = x
+        occupiedY[occupiedCount] = y
+        occupiedCount++
+        placed = true
+        break
+      }
+      if (!placed && !this.buttonHidden[i]) {
+        this.buttonHidden[i] = true
+        button.hidden = true
+      }
+    }
   }
   dispose(): void { this.element.remove() }
 }
