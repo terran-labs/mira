@@ -79,14 +79,16 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     const small = clamp(float(30).sub(radius).mul(1 / 6), 0, 1).toVar()
     const reach = radius.mul(mix(.767, 1.4, small)).toVar()
     // Skip refraction pow() and UV offset inside flat card interiors where depth >= reach (shift == 0).
-    const invSize = (knownInvSize ?? vec2(1).div(size)).toVar()
+    // When a pre-blurred backdrop is supplied, invSize is only needed on refracted border pixels.
+    const invSize = blurred ? null : (knownInvSize ?? vec2(1).div(size)).toVar()
     const at = vec2(screen).toVar()
     If(depth.lessThan(reach), () => {
       const absNy = normal.y.abs().toVar()
       const amplitude = mix(.743, float(.832).add(absNy.mul(.044)), small)
       const power = mix(4.28, float(8.75).sub(absNy.mul(.34)), small)
       const shift = radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power))
-      at.assign(clamp(screen.sub(normal.mul(shift).mul(invSize)), 0, 1))
+      const borderInvSize = invSize ?? (knownInvSize ?? vec2(1).div(size))
+      at.assign(clamp(screen.sub(normal.mul(shift).mul(borderInvSize)), 0, 1))
     })
     const detail = (filtered ? filtered(at, float(1.15)) : sample(at)).toVar()
     const wide = vec3(0).toVar()
@@ -95,13 +97,13 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     } else if (filtered) {
       // Four broad footprint samples approximate the second moment of the native
       // 15.5 point Gaussian. Width describes one mip texel in logical pixels.
-      const step11 = invSize.mul(11).toVar()
+      const step11 = invSize!.mul(11).toVar()
       for (const x of [-1, 1]) for (const y of [-1, 1]) {
         wide.addAssign(filtered(clamp(screen.add(vec2(x, y).mul(step11)), 0, 1), float(24)))
       }
       wide.mulAssign(0.25)
     } else {
-      const step15 = invSize.mul(15.5).toVar()
+      const step15 = invSize!.mul(15.5).toVar()
       for (const [x, y] of wideOffsets) {
         wide.addAssign(sample(clamp(screen.add(vec2(x, y).mul(step15)), 0, 1)))
       }
@@ -160,7 +162,8 @@ export function regularResponse(detail: N, wide: N, dark: N, panel?: N, tuning?:
   const darkTone = luma2.mul(-.39).add(luma.mul(.99)).add(32 / 255)
   const controlTone = mix(lightTone, darkTone, dark)
   // Large Regular panel over native black and white fields, in both appearances.
-  const panelTone = mix(luma.mul(118 / 255).add(136 / 255), luma.mul(90 / 255).add(32 / 255), dark)
-  const tone = panel ? mix(controlTone, panelTone, panel) : controlTone
+  const tone = panel
+    ? mix(controlTone, mix(luma.mul(118 / 255).add(136 / 255), luma.mul(90 / 255).add(32 / 255), dark), panel)
+    : controlTone
   return { tone, chroma }
 }

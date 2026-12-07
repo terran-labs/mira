@@ -88,15 +88,20 @@ export class Connection {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) { this.ws.send(data); this.lastTx = performance.now() }
   }
 
+  /** Record a handler throw (logged first time, counted thereafter). */
+  private recordHandlerError(name: Handler, error: unknown): void {
+    const n = (this.handlerErrors[name] ?? 0) + 1
+    this.handlerErrors[name] = n
+    if (n === 1) console.error(`Connection: the ${name} handler threw; the connection carries on.`, error)
+  }
+
   /** Run a handler; a throw is reported (first time) and counted, never propagated. */
   private guard(name: Handler, fn: () => void): boolean {
     try {
       fn()
       return true
     } catch (error) {
-      const n = (this.handlerErrors[name] ?? 0) + 1
-      this.handlerErrors[name] = n
-      if (n === 1) console.error(`Connection: the ${name} handler threw; the connection carries on.`, error)
+      this.recordHandlerError(name, error)
       return false
     }
   }
@@ -143,15 +148,16 @@ export class Connection {
     ws.onmessage = (e) => {
       if (this.ws !== ws || this.stopped) return
       this.lastRx = performance.now()
-      if (typeof e.data === 'string') {
-        const text = e.data
+      const raw = e.data
+      if (typeof raw === 'string') {
         const start = longFrames.start()
-        try { this.guard('text', () => this.onText(text)) }
+        try { this.onText(raw) }
+        catch (error) { this.recordHandlerError('text', error) }
         finally { longFrames.end('network.text', start) }
-      } else if (e.data instanceof ArrayBuffer) {
-        const data = e.data
+      } else if (raw instanceof ArrayBuffer) {
         const start = longFrames.start()
-        try { this.guard('binary', () => this.onBinary(data)) }
+        try { this.onBinary(raw) }
+        catch (error) { this.recordHandlerError('binary', error) }
         finally { longFrames.end('network.binary', start) }
       }
     }

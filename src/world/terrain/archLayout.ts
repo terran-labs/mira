@@ -79,28 +79,37 @@ function archSlipstreamSample(
 ): number {
   if (!worldArches.value || !(strength > 0) || !data.arches?.length) return 0
   const sClamped = Math.min(2, strength)
+  const arches = data.arches
+  const size = data.size
+  const safeVx = Number.isFinite(vx) ? vx : 0
+  const safeVz = Number.isFinite(vz) ? vz : 0
   let peak = 0
-  for (const a of data.arches) {
+  for (let i = 0; i < arches.length; i++) {
+    const a = arches[i]
     const relY = y - a.y
-    if (relY < -1.0 || relY > a.archHeight * 0.94) continue
-    const dx = wrapDelta(a.x, x, data.size)
-    const dz = wrapDelta(a.z, z, data.size)
+    const topY = a.archHeight * 0.94
+    if (relY < -1.0 || relY > topY) continue
+    const dx = wrapDelta(a.x, x, size)
+    const dz = wrapDelta(a.z, z, size)
+    const maxAlong = Math.max(12, a.pierRadius * 2.4 + 6)
+    const maxAcross = a.halfSpan * 0.85
+    if (dx * dx + dz * dz >= maxAlong * maxAlong + maxAcross * maxAcross) continue
     const sinY = Math.sin(a.yaw)
     const cosY = Math.cos(a.yaw)
     const along = dx * sinY + dz * cosY
-    const maxAlong = Math.max(12, a.pierRadius * 2.4 + 6)
-    if (Math.abs(along) >= maxAlong) continue
+    const absAlong = along < 0 ? -along : along
+    if (absAlong >= maxAlong) continue
     const across = dx * cosY - dz * sinY
-    const maxAcross = a.halfSpan * 0.85
-    if (Math.abs(across) >= maxAcross) continue
+    const absAcross = across < 0 ? -across : across
+    if (absAcross >= maxAcross) continue
 
-    const vAlong = (Number.isFinite(vx) ? vx : 0) * sinY + (Number.isFinite(vz) ? vz : 0) * cosY
-    const speedAlong = Math.abs(vAlong)
+    const vAlong = safeVx * sinY + safeVz * cosY
+    const speedAlong = vAlong < 0 ? -vAlong : vAlong
     if (speedAlong < 2.5) continue
 
-    const axial = smoothstep(maxAlong, maxAlong * 0.25, Math.abs(along))
-    const lateral = smoothstep(maxAcross, maxAcross * 0.2, Math.abs(across))
-    const vert = smoothstep(a.archHeight * 0.94, a.archHeight * 0.55, relY)
+    const axial = smoothstep(maxAlong, maxAlong * 0.25, absAlong)
+    const lateral = smoothstep(maxAcross, maxAcross * 0.2, absAcross)
+    const vert = smoothstep(topY, a.archHeight * 0.55, relY)
     const speedScale = smoothstep(2.5, 14, speedAlong)
     const env = axial * lateral * vert * speedScale
     if (env <= 0) continue
