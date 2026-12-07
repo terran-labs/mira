@@ -1048,18 +1048,23 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = underside.rgb
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
-  // The land's shadow on the water (weather/terrainShade.ts, issue 357): one lookup, skipped while it is off.
+  // The land's shadow on the water (weather/terrainShade.ts, issue 357): one lookup shared by body and sun path.
   const landLit = Fn(() => {
     const out = float(1).toVar()
     If(landShadowNow.greaterThan(0.001).and(faceDirection.greaterThan(0)), () => { out.assign(landSunlight(p)) })
     return out
-  })()
+  })().toVar()
+  const waterCloudLit = Fn(() => {
+    const out = float(1).toVar()
+    If(faceDirection.greaterThan(0), () => { out.assign(cloudShade()) })
+    return out
+  })().toVar()
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
     // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the
     // share of the body's light that is the sun's by day (weather/cloudShadow.ts).
-    If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(cloudShade()).mul(WATER_BODY_SUN)))) })
+    If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(waterCloudLit).mul(WATER_BODY_SUN)))) })
     return out
   })()
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
@@ -1096,7 +1101,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
           // The sun's own light on the water: under a cloud's shadow the glint goes with it (weather/cloudShadow.ts).
           // No sun path on water that lies in the planet's night (sky.orbitalTerminator): 1 with it off and round the camera.
-          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))).mul(landLit.mul(landLit)).mul(cloudShade()))
+          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))).mul(landLit.mul(landLit)).mul(waterCloudLit))
         })
       })
     })
