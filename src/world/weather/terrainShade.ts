@@ -18,6 +18,7 @@
  * when the light has moved a third of a degree, and uploaded as one small texture. Nothing is
  * shipped as an image, and nothing is computed unless something asks (refresh).
  */
+import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { texture, uniform } from 'three/tsl'
 import type { Terrain } from '../Terrain'
@@ -201,6 +202,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       for (let i = 0; i < shade.length; i++) data[i] = THREE.DataUtils.toHalfFloat(shade[i])
       tex.needsUpdate = true
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
+      longFrames.end('weather.terrainShade', now)
     },
     dispose() { unsubscribe(); tex.dispose() },
   }

@@ -1,3 +1,4 @@
+import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
@@ -47,6 +48,7 @@ export class SkyEnvironmentMap {
     try {
       this.target=this.generator.fromScene(this.capture,0,.1,20000,{size:this.stats.size,renderTarget:this.target})
     } finally {
+      longFrames.end('sky.pmrem', start)
       this.sky.cloudLayerVisible=visible
     }
     this.scene.environment=this.target.texture

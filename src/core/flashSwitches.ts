@@ -64,6 +64,7 @@ export interface FlashSwitches {
   freeze: boolean
   uiFlat: boolean
   frameCanary: boolean
+  hitchTrace: boolean
   frameProbe: boolean
   canvasOpaque: boolean
   presentHold: boolean
@@ -116,6 +117,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     // The post chain draws the Liquid glass; without it the interface takes Flat glass.
     uiFlat: q.get('ui') === 'flat' || post === 'off',
     frameCanary: on(q, 'frameCanary'),
+    hitchTrace: on(q, 'hitchTrace'),
     frameProbe: on(q, 'frameProbe'),
     canvasOpaque: q.get('canvasAlpha') === 'opaque',
     presentHold: on(q, 'presentHold'),
@@ -150,7 +152,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   return [
     s.blank && 'blank=1', s.shadows0 && 'shadows=0', s.shadows1 && 'shadows=1', s.shading0 && 'shading=0', s.post && 'post=' + s.post,
     s.samples1 && 'samples=1', s.lowRest && 'lowrest=1', s.freeze && 'freeze=1', s.uiFlat && 'ui=flat',
-    s.frameCanary && 'frameCanary=1', s.frameProbe && 'frameProbe=1', s.canvasOpaque && 'canvasAlpha=opaque', s.presentHold && 'presentHold=1', s.canvasBackdrop && 'canvasBackdrop=1', s.shadowCascades && 'shadowCascades=' + s.shadowCascades, s.shadowMap && 'shadowMap=' + s.shadowMap,
+    s.frameCanary && 'frameCanary=1', s.frameProbe && 'frameProbe=1', s.hitchTrace && 'hitchTrace=1', s.canvasOpaque && 'canvasAlpha=opaque', s.presentHold && 'presentHold=1', s.canvasBackdrop && 'canvasBackdrop=1', s.shadowCascades && 'shadowCascades=' + s.shadowCascades, s.shadowMap && 'shadowMap=' + s.shadowMap,
     s.shadowColor0 && 'shadowColor=0', s.shadowHard && 'shadowFilter=hard', s.shadowFade0 && 'shadowFade=0',
     s.presentLate && 'presentLate=1', s.frameCap30 && 'frameCap=30', s.shadowOnce && 'shadowUpdate=once', s.shadowEvery2 && 'shadowUpdate=2',
     s.gfx !== undefined && 'gfx=' + s.gfx, s.diag && 'diag=1', s.webgl && 'webgl=1',
