@@ -17,11 +17,12 @@ export function covered(a: { x: number; y: number; radius: number }, b: { x: num
   if (d2 >= sum * sum) return 0
   const diff = Math.abs(s - r)
   if (d2 <= diff * diff) return s >= r ? 1 : (s * s) / (r * r)
+  const r2 = r * r, s2 = s * s
   const d = Math.sqrt(d2)
   // The lens where two circles cross, as a share of the first circle's area.
-  const lens = r * r * Math.acos((d2 + r * r - s * s) / (2 * d * r)) + s * s * Math.acos((d2 + s * s - r * r) / (2 * d * s))
+  const lens = r2 * Math.acos((d2 + r2 - s2) / (2 * d * r)) + s2 * Math.acos((d2 + s2 - r2) / (2 * d * s))
     - 0.5 * Math.sqrt((-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
-  return lens / (Math.PI * r * r)
+  return lens / (Math.PI * r2)
 }
 
 /**
@@ -49,6 +50,7 @@ function coversDisc(body: ScreenDisc, place: ScreenDisc): boolean {
 export interface ScreenBox { left: number; top: number; right: number; bottom: number }
 
 const CONTROL_MARGIN = 8
+const INV_APPROACH_SPAN = 1 / (CONTROL_MARGIN * 3)
 /** The least gap between a caption and the screen's edge, px. */
 export const CAPTION_INSET = 6
 
@@ -80,11 +82,15 @@ export function captionBlocked(box: ScreenBox, blockers: readonly ScreenBox[], m
 }
 
 function boxesOverlap(a: ScreenBox, b: ScreenBox, margin: number): boolean {
-  return boxClearance(a, b) < margin
+  return a.left - b.right < margin && b.left - a.right < margin && a.top - b.bottom < margin && b.top - a.bottom < margin
 }
 
 function boxClearance(a: ScreenBox, b: ScreenBox): number {
-  return Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)
+  let m = a.left - b.right
+  const t1 = b.left - a.right; if (t1 > m) m = t1
+  const t2 = a.top - b.bottom; if (t2 > m) m = t2
+  const t3 = b.top - a.bottom; if (t3 > m) m = t3
+  return m
 }
 
 /** Signed distance from the printed caption box to the closest foreground limb. */
@@ -104,14 +110,30 @@ export function captionClearance(box: ScreenBox, place: LabelPlace, places: read
 }
 
 function discClearance(box: ScreenBox, disc: ScreenDisc): number {
-  const dx = Math.max(box.left - disc.x, disc.x - box.right, 0)
-  const dy = Math.max(box.top - disc.y, disc.y - box.bottom, 0)
+  let dx = box.left - disc.x
+  const dx2 = disc.x - box.right
+  if (dx2 > dx) dx = dx2
+  if (dx < 0) dx = 0
+  let dy = box.top - disc.y
+  const dy2 = disc.y - box.bottom
+  if (dy2 > dy) dy = dy2
+  if (dy < 0) dy = 0
+  if (dx === 0) return dy - disc.radius
+  if (dy === 0) return dx - disc.radius
   return Math.sqrt(dx * dx + dy * dy) - disc.radius
 }
 
 function screenDiscClearance(width: number, height: number, disc: ScreenDisc): number {
-  const dx = Math.max(-disc.x, disc.x - width, 0)
-  const dy = Math.max(-disc.y, disc.y - height, 0)
+  let dx = -disc.x
+  const dx2 = disc.x - width
+  if (dx2 > dx) dx = dx2
+  if (dx < 0) dx = 0
+  let dy = -disc.y
+  const dy2 = disc.y - height
+  if (dy2 > dy) dy = dy2
+  if (dy < 0) dy = 0
+  if (dx === 0) return dy - disc.radius
+  if (dy === 0) return dx - disc.radius
   return Math.sqrt(dx * dx + dy * dy) - disc.radius
 }
 
@@ -125,26 +147,36 @@ export function captionBox(place: LabelPlace, top: number, size: CaptionSize, wi
 
 function placeCaption(x: number, top: number, size: CaptionSize, width: number, height: number, blockers: readonly ScreenBox[]): ScreenBox | undefined {
   const inset = CAPTION_INSET
-  if (size.width > width - 2 * inset || size.height > height - 2 * inset) return
-  const left = Math.max(inset, Math.min(width - inset - size.width, x - size.width / 2))
-  top = Math.max(inset, Math.min(height - inset - size.height, top))
-  const bottom = top + size.height
+  const sw = size.width, sh = size.height
+  if (sw > width - 2 * inset || sh > height - 2 * inset) return
+  const halfW = sw * 0.5
+  const left = Math.max(inset, Math.min(width - inset - sw, x - halfW))
+  top = Math.max(inset, Math.min(height - inset - sh, top))
+  const bottom = top + sh
+  const right = left + sw
   let pushRight = 0, pushLeft = 0
-  for (const blocker of blockers) {
+  for (let i = 0; i < blockers.length; i++) {
+    const blocker = blockers[i]
     const min = blocker.left - CONTROL_MARGIN, max = blocker.right + CONTROL_MARGIN
-    if (left >= max || left + size.width <= min) continue
-    const verticalGap = Math.max(blocker.top - CONTROL_MARGIN - bottom, top - blocker.bottom - CONTROL_MARGIN, 0)
+    if (left >= max || right <= min) continue
+    let verticalGap = blocker.top - CONTROL_MARGIN - bottom
+    const vg2 = top - blocker.bottom - CONTROL_MARGIN
+    if (vg2 > verticalGap) verticalGap = vg2
+    if (verticalGap < 0) verticalGap = 0
     // Ease into the side clearance before reaching the control's corner.
-    const approach = Math.max(0, 1 - verticalGap / CONTROL_MARGIN / 3)
+    const approach = 1 - verticalGap * INV_APPROACH_SPAN
+    if (approach <= 0) continue
     if (blocker.left + blocker.right > width) {
-      pushLeft = Math.max(pushLeft, approach * (left + size.width - min))
+      const p = approach * (right - min)
+      if (p > pushLeft) pushLeft = p
     } else {
-      pushRight = Math.max(pushRight, approach * (max - left))
+      const p = approach * (max - left)
+      if (p > pushRight) pushRight = p
     }
   }
-  const offset = Math.max(-size.width / 2, Math.min(size.width / 2, pushRight - pushLeft))
-  const shifted = Math.max(inset, Math.min(width - inset - size.width, left + offset))
-  const box = { left: shifted, top, right: shifted + size.width, bottom }
+  const offset = Math.max(-halfW, Math.min(halfW, pushRight - pushLeft))
+  const shifted = Math.max(inset, Math.min(width - inset - sw, left + offset))
+  const box = { left: shifted, top, right: shifted + sw, bottom }
   return captionBlocked(box, blockers) ? undefined : box
 }
 
@@ -372,12 +404,15 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     return false
   }
   let placed = new Map<CaptionCandidate, CaptionOption>()
-  for (const caption of [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)) {
-    const occupied = [...placed.values()]
+  const occupied: CaptionOption[] = []
+  const sorted = [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)
+  for (let ci = 0; ci < sorted.length; ci++) {
+    const caption = sorted[ci]
     const separation = caption.moon ? MOON_CLEARANCE : CAPTION_SEPARATION
-    const free = (options: readonly CaptionOption[]): CaptionOption | undefined => {
+    const free = (options: readonly CaptionOption[], clearOnly: boolean): CaptionOption | undefined => {
       for (let i = 0; i < options.length; i++) {
         const option = options[i]
+        if (clearOnly && option.inGlare) continue
         if (hitsReserved(caption.id, option.box, separation)) continue
         let overlap = false
         for (let j = 0; j < occupied.length; j++) {
@@ -387,10 +422,16 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       }
       return undefined
     }
-    const clear = caption.options.filter(option => !option.inGlare)
-    const clearSpot = free(clear)
-    if (clearSpot) { placed.set(caption, clearSpot); continue }
+    const clearSpot = free(caption.options, true)
+    if (clearSpot) { placed.set(caption, clearSpot); occupied.push(clearSpot); continue }
     if (caption.moon) continue // A moon cannot move or compact a planet's name.
+
+    let hasClear = false
+    let hasGlare = false
+    for (let i = 0; i < caption.options.length; i++) {
+      if (caption.options[i].inGlare) hasGlare = true
+      else hasClear = true
+    }
 
     let budget = 96
     const relocate = (
@@ -412,14 +453,30 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
         if (result) return result
       }
     }
-    const clearLayout = clear.length && relocate([caption], placed, new Set(), 3, true)
-    if (clearLayout) { placed = clearLayout; continue }
-    const brightSpot = free(caption.options)
-    if (brightSpot) { placed.set(caption, brightSpot); continue }
-    if (budget > 0 && (caption.options.some(option => option.inGlare) ||
-        [...placed.keys()].some(other => other.options.some(option => option.inGlare)))) {
-      placed = relocate([caption], placed, new Set(), 3, false) ?? placed
+    const syncOccupied = () => {
+      occupied.length = 0
+      for (const opt of placed.values()) occupied.push(opt)
+    }
+    const clearLayout = hasClear && relocate([caption], placed, new Set(), 3, true)
+    if (clearLayout) { placed = clearLayout; syncOccupied(); continue }
+    const brightSpot = free(caption.options, false)
+    if (brightSpot) { placed.set(caption, brightSpot); occupied.push(brightSpot); continue }
+    if (budget > 0) {
+      let anyGlare = hasGlare
+      if (!anyGlare) {
+        outer: for (const other of placed.keys()) {
+          for (let i = 0; i < other.options.length; i++) {
+            if (other.options[i].inGlare) { anyGlare = true; break outer }
+          }
+        }
+      }
+      if (anyGlare) {
+        const relocated = relocate([caption], placed, new Set(), 3, false)
+        if (relocated) { placed = relocated; syncOccupied() }
+      }
     }
   }
-  return new Map([...placed].map(([caption, option]) => [caption.id, option]))
+  const out = new Map<string, CaptionOption>()
+  for (const [caption, option] of placed) out.set(caption.id, option)
+  return out
 }
