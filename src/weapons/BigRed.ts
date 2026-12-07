@@ -109,8 +109,11 @@ export class BigRed implements System {
     else if (body && this.game.world) this.aim.copy(aimFrom(this.game, body, 400, 0.4, 2.4, 0, true).d)
     else this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
     const lenSq = this.aim.lengthSq()
-    if (!(lenSq > 1e-8) || !Number.isFinite(lenSq)) this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
-    this.aim.normalize()
+    if (!(lenSq > 1e-8) || !Number.isFinite(lenSq)) {
+      this.aim.set(0, 0, -1).applyQuaternion(o.quaternion).normalize()
+    } else if (Math.abs(lenSq - 1) > 1e-5) {
+      this.aim.multiplyScalar(1 / Math.sqrt(lenSq))
+    }
   }
 
   /** True when a full charge is waiting for release. */
@@ -123,7 +126,8 @@ export class BigRed implements System {
     let fire: boolean, start: boolean, released: boolean
     if (control) {
       // A bot: a press starts a charge if it is ready, as always.
-      fire = bigRedAllowed.value && this.hooks.inHand() && control.fire
+      fire = control.fire && bigRedAllowed.value && this.hooks.inHand()
+      if (!fire && !this.fireWas && this.charge < 0) return
       start = fire && !this.fireWas
       released = !fire && this.fireWas
       this.fireWas = fire
@@ -138,9 +142,12 @@ export class BigRed implements System {
       if (o) this.hooks.cue?.('bigRedCharge', o.position)
     }
     if (fire && this.charge >= 0 && this.charge < 1) {
-      this.charge = Math.min(1, this.charge + dt / Math.max(0.05, bigRedCharge.value))
-      const o = this.hooks.object()
-      if (this.charge >= 1 && o) this.hooks.cue?.('bigRedReady', o.position)
+      const chargeTime = bigRedCharge.value
+      this.charge = Math.min(1, this.charge + dt / (chargeTime > 0.05 ? chargeTime : 0.05))
+      if (this.charge >= 1) {
+        const o = this.hooks.object()
+        if (o) this.hooks.cue?.('bigRedReady', o.position)
+      }
     }
     if (released && this.charge >= 0) this.letGo()
   }
@@ -183,6 +190,7 @@ export class BigRed implements System {
   }
 
   private wasCharging = true
+  private lastOwner: THREE.Object3D | null = null
 
   update(): void {
     if (this.charge < 0) {
@@ -200,21 +208,25 @@ export class BigRed implements System {
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
     if (o) {
-      setCurveOwner(this.glow, o)
-      setCurveOwner(this.motes.mesh, o)
+      if (o !== this.lastOwner) {
+        this.lastOwner = o
+        setCurveOwner(this.glow, o)
+        setCurveOwner(this.motes.mesh, o)
+      }
+      this.takeAim(body, o)
     }
-    const charging = this.charge >= 0 && Boolean(o)
-    if (charging && o) this.takeAim(body, o)
     // The plasma look draws the funnel along the aim and nothing else; without it, the flecks
     // and the glow as before. Both are prepared at entry, so the switch builds nothing.
     const plasma = thunderPlasmaLook.value
-    if (plasma && charging) {
+    if (plasma && o) {
       this.slot ??= this.field.look.claim()
       this.slot?.set(this.offset, this.aim, this.charge, this.game.time)
     } else this.dropSlot()
     this.motes.update(this.offset, o && !plasma ? this.charge : -1, this.game.time, o?.quaternion)
-    const camClose = Boolean(this.game.camera && this.offset.distanceToSquared(this.game.camera.position) < 0.2025)
-    if (this.charge < 0 || !o || camClose || (plasma && this.slot)) { this.glow.visible = false; return }
+    if (!o || (plasma && this.slot) || (this.game.camera && this.offset.distanceToSquared(this.game.camera.position) < 0.2025)) {
+      if (this.glow.visible) this.glow.visible = false
+      return
+    }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     if (dim !== this.shared.look.lastDim) {
       this.shared.look.lastDim = dim
@@ -225,7 +237,7 @@ export class BigRed implements System {
     const pulse = this.charge >= 1 ? 1 + 0.18 * Math.sin(t * 22) : 1 + 0.05 * Math.sin(t * 40)
     this.glow.scale.setScalar((0.16 + 0.34 * this.charge) * pulse)
     this.glow.position.copy(this.offset)
-    this.glow.visible = true
+    if (!this.glow.visible) this.glow.visible = true
   }
 
   dispose(): void {
