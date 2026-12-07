@@ -249,19 +249,65 @@ export const TERRAIN_PARAM_IDS: ReadonlySet<string> = new Set<string>([
 ])
 
 export function defaultTerrainSettings(): TerrainSettings {
-  const out = {} as TerrainSettings
-  for (const k in TERRAIN_PARAMS) {
-    const key = k as keyof TerrainSettings
-    out[key] = TERRAIN_PARAMS[key].def.default
+  return {
+    planetRouteStyles: planetRouteStyles.def.default,
+    massifStyle: massifStyle.def.default,
+    macroShapes: macroShapes.def.default,
+    riverSeating: riverSeating.def.default,
+    caves: terrainCaves.def.default,
+    volcanoHeight: terrainVolcanoHeight.def.default,
+    volcanoRadius: terrainVolcanoRadius.def.default,
+    calderaSize: terrainCalderaSize.def.default,
+    duneHeight: terrainDuneHeight.def.default,
+    roughness: terrainRoughness.def.default,
+    mesaHeight: terrainMesaHeight.def.default,
+    islandRadius: terrainIslandRadius.def.default,
+    coastWobble: terrainCoastWobble.def.default,
+    cragDensity: terrainCragDensity.def.default,
+    spireHeight: terrainSpireHeight.def.default,
+    kind: terrainKind.def.default,
+    look: terrainLook.def.default,
+    snowLine: terrainSnowLine.def.default,
+    dry: terrainDry.def.default,
+    craters: terrainCraters.def.default,
+    landShare: terrainLandShare.def.default,
+    landforms: terrainLandforms.def.default,
+    isles: terrainIsles.def.default,
+    planetSize: terrainPlanetSize.def.default,
+    treeCover: terrainTreeCover.def.default,
+    fords: terrainFords.def.default,
+    hillRoads: terrainHillRoads.def.default,
   }
-  return out
 }
 
 export function currentTerrainSettings(): TerrainSettings {
-  const out = {} as TerrainSettings
-  for (const k in TERRAIN_PARAMS) {
-    const key = k as keyof TerrainSettings
-    out[key] = TERRAIN_PARAMS[key].value as number
+  return {
+    planetRouteStyles: planetRouteStyles.value,
+    massifStyle: massifStyle.value,
+    macroShapes: macroShapes.value,
+    riverSeating: riverSeating.value,
+    caves: terrainCaves.value,
+    volcanoHeight: terrainVolcanoHeight.value,
+    volcanoRadius: terrainVolcanoRadius.value,
+    calderaSize: terrainCalderaSize.value,
+    duneHeight: terrainDuneHeight.value,
+    roughness: terrainRoughness.value,
+    mesaHeight: terrainMesaHeight.value,
+    islandRadius: terrainIslandRadius.value,
+    coastWobble: terrainCoastWobble.value,
+    cragDensity: terrainCragDensity.value,
+    spireHeight: terrainSpireHeight.value,
+    kind: terrainKind.value,
+    look: terrainLook.value,
+    snowLine: terrainSnowLine.value,
+    dry: terrainDry.value,
+    craters: terrainCraters.value,
+    landShare: terrainLandShare.value,
+    landforms: terrainLandforms.value,
+    isles: terrainIsles.value,
+    planetSize: terrainPlanetSize.value,
+    treeCover: terrainTreeCover.value,
+    fords: terrainFords.value,
+    hillRoads: terrainHillRoads.value,
   }
-  return out
 }
