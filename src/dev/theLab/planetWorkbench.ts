@@ -83,12 +83,13 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     q.set(key, value)
     history.replaceState(null, '', '?' + q)
   }
-  const scene = await createScene(canvas, q.has('webgl'), (pose) => save('pose', pose))
-  if (signal.aborted) { scene.dispose(); return }
+  const prepared = await createScene(canvas, q.has('webgl'), (pose) => save('pose', pose), signal)
+  if (!prepared || signal.aborted) return
+  const scene = prepared
   const worker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
   signal.addEventListener('abort', () => {
+    worker.onmessage = worker.onerror = null
     worker.terminate()
-    scene.dispose()
   }, { once: true })
   let busy = false,
     queued = false,

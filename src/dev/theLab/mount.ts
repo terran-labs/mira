@@ -1,3 +1,4 @@
+import { disposeLabFrame } from './lifetime'
 import { copyLabVisitSwitches } from './visitURL'
 
 declare const __MIRA_COMMIT__: string
@@ -24,10 +25,13 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
   }
   url.searchParams.set('portal', '1')
   frame.src = url.href
+  let disposed = false
   const dispose = () => {
+    if (disposed) return
+    disposed = true
     window.removeEventListener('message', receive)
     callbacks.signal?.removeEventListener('abort', dispose)
-    frame.remove()
+    disposeLabFrame(frame)
   }
   function receive(event: MessageEvent) {
     if (event.source !== frame.contentWindow || event.origin !== location.origin) return

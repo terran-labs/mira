@@ -154,10 +154,6 @@ body.still #side,body.still #status,body.still #hud{display:none}
 .creation-studio #side{border-radius:12px;border:1px solid #e7dbc744;overflow:hidden}
 .creation-studio .tree-item[aria-current=true],.creation-studio .seg-track input:checked+label{background:#575043}
 .creation-studio #status{color:#3e362b;text-shadow:none}
-@media(prefers-reduced-motion:no-preference){
-  .creation-studio.specimen-ready #view::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 55% 58%,#fffdf2 0%,#fff4d8db 34%,#ffedcd00 72%);animation:vehicle-appear .95s ease-out forwards}
-  @keyframes vehicle-appear{from{opacity:1}to{opacity:0}}
-}
 </style></head><body>
 <div id="view"></div>
 <aside id="side" aria-label="Vehicle lab">

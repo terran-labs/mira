@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { manifestSpecimen } from './manifestation'
 import { freeRetired, type RetireRenderer } from '../../core/retire'
 import { paletteFor } from '../../world/terrain/palettes'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
@@ -34,7 +35,7 @@ export class Stage {
 
   private disposed = false
 
-  constructor(private grid: HTMLElement) {
+  constructor(private grid: HTMLElement, signal: AbortSignal) {
     this.renderer.shadowMap.enabled = true
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.ready = this.renderer.init()
@@ -43,19 +44,19 @@ export class Stage {
       if (!(event.target instanceof HTMLCanvasElement)) return
       drag = { x: event.clientX, y: event.clientY, id: event.pointerId }
       event.target.setPointerCapture(event.pointerId)
-    })
+    }, { signal })
     grid.addEventListener('pointermove', event => {
       if (drag?.id !== event.pointerId) return
       this.yaw -= (event.clientX - drag.x) * .013
       this.pitch = THREE.MathUtils.clamp(this.pitch + (event.clientY - drag.y) * .008, .06, 1.45)
       drag = { x: event.clientX, y: event.clientY, id: event.pointerId }
-    })
-    grid.addEventListener('lostpointercapture', () => { drag = undefined })
+    }, { signal })
+    grid.addEventListener('lostpointercapture', () => { drag = undefined }, { signal })
     grid.addEventListener('wheel', event => {
       if (this.tiles.length !== 1 || !(event.target instanceof HTMLCanvasElement)) return
       event.preventDefault()
       this.zoom = THREE.MathUtils.clamp(this.zoom * Math.exp(event.deltaY * .001), .45, 3)
-    }, { passive: false })
+    }, { passive: false, signal })
     void this.ready.then(() => {
       if (!this.disposed) void this.renderer.setAnimationLoop(() => this.draw())
     }, () => {})
@@ -75,10 +76,11 @@ export class Stage {
   }
 
   dispose() {
+    if (this.disposed) return
     this.disposed = true
     ++this.version
     this.clear()
-    void this.ready.then(() => { void this.renderer.setAnimationLoop(null); this.renderer.dispose() }, () => {})
+    void this.renderer.dispose()
   }
 
   async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]) {
@@ -189,7 +191,10 @@ export class Stage {
     liquidDaylight.value = tile.underwater ? .15 : 1
     this.renderer.render(tile.scene, camera)
     tile.surface.drawImage(backing, 0, 0)
-    canvas.dataset.drawn = 'true'
+    if (!canvas.dataset.drawn) {
+      canvas.dataset.drawn = 'true'
+      if (this.tiles.length === 1) manifestSpecimen(canvas.parentElement!)
+    }
     freeRetired(this.renderer as unknown as RetireRenderer)
   }
 }

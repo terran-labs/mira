@@ -135,13 +135,3 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   .bench fieldset { grid-template-columns:1fr 1fr;column-gap:16px }
   #showroom iframe { height:calc(100svh - 112px) }
 }
-@media(prefers-reduced-motion:no-preference) {
-  /* A broad luminous veil parts above the first real specimen frame. */
-  .landscape:has(canvas[data-drawn])::after,figure:has(canvas[data-drawn])::after {
-    content:'';position:absolute;inset:0;pointer-events:none;background:
-      radial-gradient(ellipse 19% 86% at 48% 57%,#fffdf0d9,transparent),
-      repeating-radial-gradient(ellipse at 52% 120%,transparent 0 3%,#ffefbe44 4%,transparent 6% 13%),
-      linear-gradient(114deg,#fff8e4,#ffedc9);animation:manifest 1.05s ease-out forwards
-  }
-  @keyframes manifest { from { opacity:1 } to { opacity:0 } }
-}

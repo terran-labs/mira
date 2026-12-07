@@ -8,7 +8,7 @@ function open() {
   const origin = 'https://beta.mira.cc'
   vi.stubGlobal('window', window)
   vi.stubGlobal('location', new URL(origin))
-  const frame = { contentWindow: {}, style: {}, src: '', remove: vi.fn() }
+  const frame = { contentWindow: {}, contentDocument: new EventTarget(), style: {}, src: '', remove: vi.fn() }
   vi.stubGlobal('document', { createElement: () => frame })
   const signal = new AbortController()
   const callbacks = { onClose: vi.fn(), onPlaytest: vi.fn(), onReady: vi.fn(), signal: signal.signal,
@@ -32,7 +32,10 @@ it('removes the isolated document and detaches its messages when the portal clos
   expect(frame.remove).not.toHaveBeenCalled()
   message({ type: 'mira-lab-ready' })
   expect(callbacks.onReady).toHaveBeenCalledOnce()
+  const release = vi.fn(() => expect(frame.remove).not.toHaveBeenCalled())
+  frame.contentDocument.addEventListener('mira-lab-dispose', release)
   signal.abort()
+  expect(release).toHaveBeenCalledOnce()
   expect(frame.remove).toHaveBeenCalledOnce()
   message({ type: 'mira-lab-close' })
   expect(callbacks.onClose).not.toHaveBeenCalled()

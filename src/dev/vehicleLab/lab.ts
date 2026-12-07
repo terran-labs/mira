@@ -24,6 +24,8 @@ import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
 import type { LabControl, LabDesignInfo, LabExhibit, LabModel, LabState, LabStats } from './types'
+import { manifestSpecimen } from '../theLab/manifestation'
+import { labLifetime } from '../theLab/lifetime'
 import * as ui from './ui'
 import { lampAngle, lampControls, saveLampOption, type Angle } from './headlights/controls'
 import { pass } from 'three/tsl'
@@ -101,6 +103,7 @@ interface Entry {
 interface Session { exhibit: LabExhibit; group?: string; designs: LabDesignInfo[]; entries: Entry[]; dead: boolean }
 
 async function main(): Promise<void> {
+  const signal = labLifetime()
   const status = $('status')
   const creation = new URLSearchParams(location.search).get('studio') === 'creation'
   document.body.classList.toggle('creation-studio', creation)
@@ -111,7 +114,7 @@ async function main(): Promise<void> {
     addEventListener('keydown', event => {
       if (event.key === 'Escape' && !event.defaultPrevented)
         parent.postMessage({ type: 'mira-lab-close' }, location.origin)
-    })
+    }, { signal })
   }
   document.body.classList.toggle('still', params.still)
 
@@ -123,7 +126,15 @@ async function main(): Promise<void> {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.05
   $('view').append(renderer.domElement)
+  let releaseStudio: (() => void) | undefined
+  let releaseSession: (() => void) | undefined
+  signal.addEventListener('abort', () => {
+    releaseSession?.()
+    releaseStudio?.()
+    void renderer.dispose()
+  }, { once: true })
   await renderer.init()
+  if (signal.aborted) return
   // The standalone studio has no game QualityController. Start at the same device cap,
   // while retaining the shading slider so reviewers can inspect every quality tier.
   const nav = navigator as Navigator & { deviceMemory?: number }
@@ -135,6 +146,7 @@ async function main(): Promise<void> {
   const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5, luminous: creation })
   const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, .1, 300)
   const controls = new OrbitControls(camera, renderer.domElement)
+  releaseStudio = () => { studio.dispose(); controls.dispose() }
   controls.enableDamping = true
   const orbitLimits = () => {
     controls.minDistance = 1.5; controls.maxDistance = 150
@@ -166,6 +178,7 @@ async function main(): Promise<void> {
       return { exhibit, designs }
     } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
   }))
+  if (signal.aborted) return
   const tree: TreeSection[] = buildTree(listed)
   const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on) }
 
@@ -213,6 +226,7 @@ async function main(): Promise<void> {
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null
   let currentView: ViewName = params.view ?? 'Front'
   const lampStudy = () => session?.exhibit.id === 'jet-headlights'
+  let revealSpecimen = false
   let paired = false
   const visible = () => {
     if (side) return entries
@@ -288,7 +302,10 @@ async function main(): Promise<void> {
     renderTree()
     if (next.design === 'all') {
       side = true
-      for (const e of entries) await ensure(s, e)
+      for (const e of entries) {
+        if (s.dead || selection !== next) return
+        await ensure(s, e)
+      }
     } else {
       side = false
       current = Math.max(0, entries.findIndex(e => e.info.id === next.design))
@@ -299,6 +316,7 @@ async function main(): Promise<void> {
     if (paired) await ensure(s, entries.find(e=>e.info.id==='stock')!)
     if (s.dead || selection !== next) return
     status.textContent = ''
+    revealSpecimen = creation
     layout(); frame(); renderOptions()
     if (lampStudy() && !side) void inspectLamp(lampAngle())
   }
@@ -642,7 +660,7 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix()
   }
   new ResizeObserver(() => viewport()).observe(sidebar)
-  SHEET.addEventListener('change', () => viewport())
+  SHEET.addEventListener('change', () => viewport(), { signal })
   // Phones start with the sheet closed so the vehicle shows first.
   setCollapsed(SHEET.matches)
 
@@ -932,7 +950,15 @@ async function main(): Promise<void> {
 
   // First selection, then the URL's initial state.
   viewport()
+  releaseSession = () => {
+    void renderer.setAnimationLoop(null)
+    setMotor(false)
+    if (sound) { sound.out.disconnect(); void sound.context.close() }
+    unsubscribe()
+    teardown()
+  }
   await select(selectionFromSearch(location.search))
+  if (signal.aborted) return
   if (params.night) api.setNight(true)
   if (params.headlights !== undefined) api.setHeadlights(params.headlights)
   if (params.floor) api.setFloor(params.floor)
@@ -940,6 +966,7 @@ async function main(): Promise<void> {
   if (params.stress && params.stress > 1) await api.stress(params.stress)
   if (params.az !== undefined || params.el !== undefined || params.dist !== undefined) api.orbit(params.az ?? 36, params.el ?? 16, params.dist)
   else if (params.view) api.view(params.view)
+  if (signal.aborted) return
   // Not awaited: the move eases over frames, and the render loop has not started yet.
   if (params.cockpit) void setCockpit(true)
   if (params.still) motionOn = false
@@ -957,10 +984,10 @@ async function main(): Promise<void> {
   let lastInput = performance.now(), idleAmount = 0, idleTime = 0, idlePhi = 0
   const touched = () => { lastInput = performance.now() }
   const typing = (e: Event) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
-  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const) addEventListener(type, touched, { passive: true })
-  addEventListener('keydown', e => { touched(); if (!typing(e) && !e.metaKey && !e.ctrlKey && !e.altKey) keys.add(e.code) })
-  addEventListener('keyup', e => keys.delete(e.code))
-  addEventListener('blur', () => keys.clear())
+  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const) addEventListener(type, touched, { passive: true, signal })
+  addEventListener('keydown', e => { touched(); if (!typing(e) && !e.metaKey && !e.ctrlKey && !e.altKey) keys.add(e.code) }, { signal })
+  addEventListener('keyup', e => keys.delete(e.code), { signal })
+  addEventListener('blur', () => keys.clear(), { signal })
   const key = (negative: string, negative2: string, positive: string, positive2: string) =>
     (keys.has(positive) || (positive2 !== '' && keys.has(positive2)) ? 1 : 0) - (keys.has(negative) || (negative2 !== '' && keys.has(negative2)) ? 1 : 0)
   const dead = (v: number) => Math.abs(v) < .15 ? 0 : v
@@ -1040,20 +1067,13 @@ async function main(): Promise<void> {
     } else renderer.render(scene, camera)
     cpuTime.push(performance.now() - t0)
     frames++
-    if (!api.ready && frames > 3 && session && entries[current]?.model) {
+    if (frames > 3 && session && entries[current]?.model) {
       api.ready = true
-      if (creation) document.body.classList.add('specimen-ready')
+      if (revealSpecimen) { revealSpecimen = false; manifestSpecimen($('view')) }
     }
     for (let i = waiters.length - 1; i >= 0; i--) if (frames >= waiters[i].frame) { waiters[i].resolve(); waiters.splice(i, 1) }
   })
-  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() })
-  addEventListener('pagehide', () => {
-    renderer.setAnimationLoop(null)
-    setMotor(false); void sound?.context.close()
-    unsubscribe()
-    teardown()
-    studio.dispose(); controls.dispose(); renderer.dispose()
-  }, { once: true })
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() }, { signal })
 }
 
 main().catch(error => { $('status').textContent = String(error); console.error(error) })

@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
 const views = vi.hoisted(() => ({ planet: vi.fn(), collection: vi.fn() }))
+vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
 vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))

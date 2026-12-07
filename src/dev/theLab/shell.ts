@@ -1,3 +1,4 @@
+import { disposeLabFrame, labLifetime } from './lifetime'
 import { CARD_CLOSE, trackFocusModality } from '../../ui/cardClose'
 import { mountScrollBoundaryFades } from '../../ui/scrollBoundaryFade'
 import { sections, sectionFromQuery, sectionLink } from './routes'
@@ -5,8 +6,7 @@ import { sections, sectionFromQuery, sectionLink } from './routes'
 async function mount() {
   const query = new URLSearchParams(location.search)
   const portal = query.get('portal') === '1' && parent !== window
-  const listeners = new AbortController()
-  const { signal } = listeners
+  const signal = labLifetime()
   const main = document.querySelector('main')!
   const close = document.querySelector<HTMLButtonElement>('.card-close')!
   const finish = () => {
@@ -19,9 +19,6 @@ async function mount() {
   close.addEventListener('click', finish, { signal })
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented) finish()
-  }, { signal })
-  window.addEventListener('pagehide', event => {
-    if (!event.persisted) listeners.abort()
   }, { signal })
 
   let section = sectionFromQuery(query)
@@ -51,11 +48,14 @@ async function mount() {
   if (section === 'In This Build') {
     document.getElementById('showcase')!.hidden = false
     const { mountShowcase } = await import('./showcaseView')
+    if (signal.aborted) return
     mountShowcase(query, portal)
   } else if (section === 'Planets') {
     const panel = document.querySelector<HTMLElement>('#planet-panel')!
     panel.hidden = false
-    await (await import('./planetWorkbench')).mountPlanet(panel, query, signal)
+    const { mountPlanet } = await import('./planetWorkbench')
+    if (signal.aborted) return
+    await mountPlanet(panel, query, signal)
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false
@@ -76,10 +76,13 @@ async function mount() {
       if (portal) state.set('portal', '1')
       history.replaceState(null, '', '?' + state)
     }, { signal })
+    signal.addEventListener('abort', () => disposeLabFrame(frame), { once: true })
     panel.append(frame)
   } else {
     document.getElementById('collection')!.hidden = false
-    ;(await import('./page')).mountCollection(section === 'Effects' ? 'FX' : section, signal)
+    const { mountCollection } = await import('./page')
+    if (signal.aborted) return
+    mountCollection(section === 'Effects' ? 'FX' : section, signal)
   }
   main.dataset.ready = 'true'
   if (portal && !signal.aborted) parent.postMessage({ type: 'mira-lab-ready' }, location.origin)
