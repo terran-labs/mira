@@ -26,6 +26,7 @@ import './water/params'
 import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
+const RECIPE_KEYS: readonly string[] = [...recipeKeys]
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
 export function randomSeed(): number {
@@ -47,8 +48,8 @@ export function applyPlanet(
   const source = options.source ?? 'local'
   // One snapshot: defaults for everything a recipe could have moved, then this recipe.
   const values: Record<string, ParamValue> = {}
-  for (let i = 0; i < recipeKeys.length; i++) {
-    const k = recipeKeys[i]
+  for (let i = 0; i < RECIPE_KEYS.length; i++) {
+    const k = RECIPE_KEYS[i]
     const def = params.get(k)?.def
     if (def) values[k] = def.default as ParamValue
   }
