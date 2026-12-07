@@ -51,6 +51,8 @@ const DESERT = 1, ALPINE = 2, ARCHIPELAGO = 3, ICE = 4, OBSIDIAN = 5, MOON = 7, 
 
 /** The bare ground of each look, away from cliffs, snow, shore and roads. */
 const BASE: readonly SurfaceKind[] = ['dust', 'sand', 'grass', 'grass', 'ice', 'glass', 'dust', 'regolith', 'mud']
+const HALF_ROAD_WIDTH = ROAD_WIDTH * 0.5
+const INV_BASALT_SLOPE = 1 / 0.17
 
 export function classifySurface(i: SurfaceInput): SurfaceKind {
   if (i.padDist !== undefined && i.padDist < PAD_SURFACE_RADIUS) {
@@ -58,7 +60,7 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   }
   // Roads are painted over everything else, snow included.
   if (i.madeRoad) {
-    if (i.roadDist < ROAD_WIDTH / 2) return 'road'
+    if (i.roadDist < HALF_ROAD_WIDTH) return 'road'
   } else if (i.roadDist < 2.4) {
     // The worn band is the two ruts at 1.3 m and the strip between and beside them.
     return 'track'
@@ -67,8 +69,13 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   if (i.height > i.snowHeight + 22 && i.slope < 0.36) return 'snow'
   // Cliff rock from a slope of 0.16 to 0.38.
   if (i.slope > 0.27) return 'rock'
-  // Basalt: the volcanic mask, stronger where it is not flat.
-  if (i.volcanic * (0.5 + 0.4 * Math.min(1, Math.max(0, (i.slope - 0.03) / 0.17))) > 0.45) return 'rock'
+  // Basalt: the volcanic mask, stronger where it is not flat (max factor is 0.9, so volcanic <= 0.5 cannot exceed 0.45).
+  if (i.volcanic > 0.5) {
+    let slopeFactor = (i.slope - 0.03) * INV_BASALT_SLOPE
+    if (slopeFactor < 0) slopeFactor = 0
+    else if (slopeFactor > 1) slopeFactor = 1
+    if (i.volcanic * (0.5 + 0.4 * slopeFactor) > 0.45) return 'rock'
+  }
   // The shore band, strongest within a few metres of the waterline.
   if (i.height - i.sea < 5) {
     if (i.lavaSea) return 'rock'
@@ -79,11 +86,16 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   return BASE[i.look] ?? 'dust'
 }
 
+let lastGridCell = -1
+let lastGridInvCell = 0
+
 /** Bilinear read of a per-sample grid (roadDist, volcanic) at a world position, wrapped. */
 export function sampleGrid(data: TerrainData, grid: Float32Array, x: number, z: number): number {
-  const { cell, resolution: n, size } = data
+  const cell = data.cell
+  if (cell !== lastGridCell) { lastGridCell = cell; lastGridInvCell = 1 / cell }
+  const n = data.resolution, size = data.size
   const half = size * 0.5
-  const invCell = 1 / cell
+  const invCell = lastGridInvCell
   const wx = x >= -half && x < half ? x : wrapCoord(x, size)
   const wz = z >= -half && z < half ? z : wrapCoord(z, size)
   const gx = (wx + half) * invCell
