@@ -104,6 +104,7 @@ const on = (q: URLSearchParams, name: string, value = '1') => q.get(name) === va
 export function readFlashSwitches(search: string): FlashSwitches {
   const q = new URLSearchParams(search)
   const post = q.get('post')
+  const shadowMap = q.get('shadowMap')
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -121,7 +122,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     presentHold: on(q, 'presentHold'),
     canvasBackdrop: on(q, 'canvasBackdrop'),
     shadowCascades: on(q, 'shadowCascades') ? 1 : null,
-    shadowMap: q.get('shadowMap') === '512' ? 512 : q.get('shadowMap') === '1024' ? 1024 : q.get('shadowMap') === '2048' ? 2048 : null,
+    shadowMap: shadowMap === '512' ? 512 : shadowMap === '1024' ? 1024 : shadowMap === '2048' ? 2048 : null,
     shadowColor0: on(q, 'shadowColor', '0'),
     shadowHard: q.get('shadowFilter') === 'hard',
     shadowFade0: on(q, 'shadowFade', '0'),
@@ -138,23 +139,43 @@ export function readFlashSwitches(search: string): FlashSwitches {
 
 /** Parameters held at a value for this visit, whatever the level says. */
 export function pinnedParams(s: FlashSwitches): Record<string, ParamValue> {
-  return {
-    ...(s.shadows0 ? { 'gfx.shadowQuality': 0 } : {}),
-    ...(s.shading0 ? { 'gfx.vehicleShading': 0 } : {}),
-    ...(s.lowRest ? LOW_REST : {}),
-  }
+  const out: Record<string, ParamValue> = {}
+  if (s.shadows0) out['gfx.shadowQuality'] = 0
+  if (s.shading0) out['gfx.vehicleShading'] = 0
+  if (s.lowRest) Object.assign(out, LOW_REST)
+  return out
 }
 
 /** For the copied report: which switches were on. */
 export function flashSwitchNames(s: FlashSwitches): string[] {
-  return [
-    s.blank && 'blank=1', s.shadows0 && 'shadows=0', s.shadows1 && 'shadows=1', s.shading0 && 'shading=0', s.post && 'post=' + s.post,
-    s.samples1 && 'samples=1', s.lowRest && 'lowrest=1', s.freeze && 'freeze=1', s.uiFlat && 'ui=flat',
-    s.frameCanary && 'frameCanary=1', s.frameProbe && 'frameProbe=1', s.canvasOpaque && 'canvasAlpha=opaque', s.presentHold && 'presentHold=1', s.canvasBackdrop && 'canvasBackdrop=1', s.shadowCascades && 'shadowCascades=' + s.shadowCascades, s.shadowMap && 'shadowMap=' + s.shadowMap,
-    s.shadowColor0 && 'shadowColor=0', s.shadowHard && 'shadowFilter=hard', s.shadowFade0 && 'shadowFade=0',
-    s.presentLate && 'presentLate=1', s.frameCap30 && 'frameCap=30', s.shadowOnce && 'shadowUpdate=once', s.shadowEvery2 && 'shadowUpdate=2',
-    s.gfx !== undefined && 'gfx=' + s.gfx, s.diag && 'diag=1', s.webgl && 'webgl=1',
-  ].filter((name): name is string => !!name)
+  const out: string[] = []
+  if (s.blank) out.push('blank=1')
+  if (s.shadows0) out.push('shadows=0')
+  if (s.shadows1) out.push('shadows=1')
+  if (s.shading0) out.push('shading=0')
+  if (s.post) out.push('post=' + s.post)
+  if (s.samples1) out.push('samples=1')
+  if (s.lowRest) out.push('lowrest=1')
+  if (s.freeze) out.push('freeze=1')
+  if (s.uiFlat) out.push('ui=flat')
+  if (s.frameCanary) out.push('frameCanary=1')
+  if (s.frameProbe) out.push('frameProbe=1')
+  if (s.canvasOpaque) out.push('canvasAlpha=opaque')
+  if (s.presentHold) out.push('presentHold=1')
+  if (s.canvasBackdrop) out.push('canvasBackdrop=1')
+  if (s.shadowCascades) out.push('shadowCascades=' + s.shadowCascades)
+  if (s.shadowMap) out.push('shadowMap=' + s.shadowMap)
+  if (s.shadowColor0) out.push('shadowColor=0')
+  if (s.shadowHard) out.push('shadowFilter=hard')
+  if (s.shadowFade0) out.push('shadowFade=0')
+  if (s.presentLate) out.push('presentLate=1')
+  if (s.frameCap30) out.push('frameCap=30')
+  if (s.shadowOnce) out.push('shadowUpdate=once')
+  if (s.shadowEvery2) out.push('shadowUpdate=2')
+  if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
+  if (s.diag) out.push('diag=1')
+  if (s.webgl) out.push('webgl=1')
+  return out
 }
 
 export const flashSwitches: FlashSwitches = readFlashSwitches(typeof location === 'undefined' ? '' : location.search)
@@ -200,7 +221,11 @@ export function pins(s: FlashSwitches = flashSwitches): Record<string, Pin> {
 }
 
 /** The value a level-owned parameter is held at for this visit, or undefined when it is free. */
-export function pinnedValue(id: string): ParamValue | undefined { return pins()[id]?.value }
+export function pinnedValue(id: string): ParamValue | undefined {
+  if (Object.hasOwn(flashPins, id)) return flashPins[id]
+  if (shadowsGated && id === 'gfx.shadowQuality') return 0
+  return undefined
+}
 
 /** For the copied report. */
 export function sunShadowsLine(s: FlashSwitches = flashSwitches): string {

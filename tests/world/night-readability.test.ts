@@ -17,6 +17,8 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
   const terrain = { size: 2048, heightAt: () => 0 }
   const env = createEnvironment(game as unknown as Game, terrain as unknown as Terrain)
   const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
+  // Freeze wall-clock time so spaceWeather(dayNow()) does not drift between phase samples.
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
   const basalt = new Color(paletteFor(Number(recipe.values['terrain.look'])).darkRockA)
   const hemi = scene.children.find(o => o instanceof HemisphereLight)!
   try {
@@ -43,6 +45,7 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
       else expect(samples[1]).toBe(samples[0]) // Legacy sky has a fixed moon.
     }
   } finally {
+    nowSpy.mockRestore()
     orbitSpy.mockRestore()
     env.dispose?.()
     params.applySnapshot(saved)
@@ -57,6 +60,7 @@ it.each(PLANETS)('lights the road through dusk on $label', recipe => {
   const game = { scene, camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
   const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
   try {
     for (const y of [1, 0.02, 0, -0.105, -0.208, -1]) {
       orbitSpy.mockImplementation((_id, _time, _hour, _lat, _az, sun) => {
@@ -79,6 +83,7 @@ it.each(PLANETS)('lights the road through dusk on $label', recipe => {
       } else expect(level).toBe(1)
     }
   } finally {
+    nowSpy.mockRestore()
     orbitSpy.mockRestore()
     env.dispose?.()
     params.applySnapshot(saved)

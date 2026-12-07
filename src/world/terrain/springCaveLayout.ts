@@ -131,32 +131,47 @@ export const springCavesPass: TerrainPass = {
       if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
 
       if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < 48) continue
-      if (lake && Math.hypot(p0.x - lake.x, p0.z - lake.z) < lake.radius + 22) continue
-      if (data.layout.spawns.some((pad) => Math.hypot(p0.x - pad.x, p0.z - pad.z) < spawnClear)) continue
+      if (lake) {
+        const ldx = p0.x - lake.x, ldz = p0.z - lake.z, lr = lake.radius + 22
+        if (ldx * ldx + ldz * ldz < lr * lr) continue
+      }
+      const spawnClearSq = spawnClear * spawnClear
+      let nearSpawn = false
+      const spawns = data.layout.spawns
+      for (let si = 0; si < spawns.length; si++) {
+        const sdx = p0.x - spawns[si].x, sdz = p0.z - spawns[si].z
+        if (sdx * sdx + sdz * sdz < spawnClearSq) { nearSpawn = true; break }
+      }
+      if (nearSpawn) continue
 
       const backX = p0.x - dirX * (depthBack + 4)
       const backZ = p0.z - dirZ * (depthBack + 4)
       const sideX = dirZ * (halfWidth + wallThick * 0.5)
       const sideZ = -dirX * (halfWidth + wallThick * 0.5)
-      const checkPts: [number, number][] = [
-        [p0.x, p0.z],
-        [backX, backZ],
-        [p0.x + sideX, p0.z + sideZ],
-        [p0.x - sideX, p0.z - sideZ],
-      ]
+      const s1x = p0.x + sideX, s1z = p0.z + sideZ
+      const s2x = p0.x - sideX, s2z = p0.z - sideZ
       let roadOk = true
-      for (const road of data.roads) {
-        for (const [qx, qz] of checkPts) {
-          if (distanceToPolyline(road.points, road.closed, qx, qz) < roadClear) {
-            roadOk = false
-            break
-          }
+      const roads = data.roads
+      for (let rdi = 0; rdi < roads.length; rdi++) {
+        const road = roads[rdi]
+        if (
+          distanceToPolyline(road.points, road.closed, p0.x, p0.z) < roadClear ||
+          distanceToPolyline(road.points, road.closed, backX, backZ) < roadClear ||
+          distanceToPolyline(road.points, road.closed, s1x, s1z) < roadClear ||
+          distanceToPolyline(road.points, road.closed, s2x, s2z) < roadClear
+        ) {
+          roadOk = false
+          break
         }
-        if (!roadOk) break
       }
       if (!roadOk) continue
 
-      if (caves.some((other) => Math.hypot(p0.x - other.x, p0.z - other.z) < 30)) continue
+      let nearCave = false
+      for (let ci = 0; ci < caves.length; ci++) {
+        const cdx = p0.x - caves[ci].x, cdz = p0.z - caves[ci].z
+        if (cdx * cdx + cdz * cdz < 900) { nearCave = true; break }
+      }
+      if (nearCave) continue
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
       const clearRadius = Math.max(halfWidth + wallThick + 3, Math.max(depthBack, depthFront) + 4)
@@ -195,6 +210,13 @@ export const springCavesPass: TerrainPass = {
       const minLz = -(c.depthBack + 4.5)
       const maxLz = c.depthFront + 2.5
       const maxLx = c.halfWidth + 5.5
+      const latLo = c.halfWidth + 4.5
+      const latHi = c.halfWidth * 0.72
+      const rearLo = -(c.depthBack + 4.0)
+      const rearHi = -(c.depthBack - 1.2)
+      const frontLo = c.depthFront + 2.2
+      const roadDist = data.roadDist
+      const volcanic = data.volcanic
 
       for (let iz = minIz; iz <= maxIz; iz++) {
         const z = -half + iz * cell
@@ -205,13 +227,14 @@ export const springCavesPass: TerrainPass = {
           const dx = x - c.x
           const lx = dx * c.dirZ - dz * c.dirX
           const lz = dx * c.dirX + dz * c.dirZ
-          if (lz < minLz || lz > maxLz || Math.abs(lx) > maxLx) continue
+          const absLx = lx < 0 ? -lx : lx
+          if (lz < minLz || lz > maxLz || absLx > maxLx) continue
 
           const i = row + ix
-          const lat = smoothstep(c.halfWidth + 4.5, c.halfWidth * 0.72, Math.abs(lx))
-          const rear = smoothstep(-(c.depthBack + 4.0), -(c.depthBack - 1.2), lz)
-          const front = smoothstep(c.depthFront + 2.2, 0.8, lz)
-          const roadGuard = smoothstep(guardLo, guardHi, data.roadDist[i])
+          const lat = smoothstep(latLo, latHi, absLx)
+          const rear = smoothstep(rearLo, rearHi, lz)
+          const front = smoothstep(frontLo, 0.8, lz)
+          const roadGuard = smoothstep(guardLo, guardHi, roadDist[i])
           const mask = lat * rear * front * roadGuard
           if (mask <= 0) continue
 
@@ -220,7 +243,7 @@ export const springCavesPass: TerrainPass = {
           if (target < h[i]) h[i] = target
 
           const dark = 0.65 * mask
-          if (dark > data.volcanic[i]) data.volcanic[i] = dark
+          if (dark > volcanic[i]) volcanic[i] = dark
         }
       }
     }

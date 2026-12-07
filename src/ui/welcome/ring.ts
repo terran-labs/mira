@@ -65,9 +65,12 @@ export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?:
   const cards = [...root.querySelectorAll<HTMLElement>('.welcome-ring-card')]
   const dots = [...root.querySelectorAll<HTMLButtonElement>('.welcome-ring-dot')]
   const caption = root.querySelector<HTMLElement>('.welcome-ring-caption')!
+  const captionTitle = caption.querySelector('strong')!
+  const captionBody = caption.querySelector('span')!
   const status = root.querySelector<HTMLElement>('.welcome-ring-status')!
   const count = cards.length
-  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+  const still = () => motionQuery ? motionQuery.matches : false
   // `position` is unwrapped, so the ring always turns the short way and never spins back round.
   let position = 0
   const lastOff = new Array<number>(count).fill(NaN)
@@ -121,8 +124,8 @@ export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?:
     }
     dots.forEach((dot, i) => { if (i === current) dot.setAttribute('aria-current', 'true'); else dot.removeAttribute('aria-current') })
     const shot = shots[current]!
-    caption.querySelector('strong')!.textContent = shot.title
-    caption.querySelector('span')!.textContent = shot.caption
+    captionTitle.textContent = shot.title
+    captionBody.textContent = shot.caption
     if (!moved) return
     // Screen readers hear the move; the visible caption is the front figure's own, so it is not read twice.
     status.textContent = `${formatInt(current + 1)} of ${formatInt(count)}: ${shot.title}`

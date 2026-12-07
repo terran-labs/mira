@@ -198,13 +198,13 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   // On the tunnel's own floor line, so the two floors are one plane where they meet.
   const chamberFloor = floor
   const es = (s - c.length) / c.chamberLong, et = (t - c.bend) / c.chamberWide
-  const plan = Math.sqrt(es * es + et * et)
+  const plan2 = es * es + et * et
   const planScale = Math.min(c.chamberLong, c.chamberWide)
   let chamber: number
   if (y >= chamberFloor + FLOOR_LIFT) {
     const ey = (y - chamberFloor - FLOOR_LIFT) / c.chamberHeight
-    chamber = (Math.sqrt(plan * plan + ey * ey) - 1) * Math.min(planScale, c.chamberHeight)
-  } else chamber = (plan - 1) * planScale
+    chamber = (Math.sqrt(plan2 + ey * ey) - 1) * Math.min(planScale, c.chamberHeight)
+  } else chamber = (Math.sqrt(plan2) - 1) * planScale
 
   // One floor under both, cut after they are joined: rounding two floors together would dig a
   // trench across the chamber's doorway.
@@ -221,11 +221,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
 
   // A pillar left standing in the chamber, flared into floor and roof.
   const ps = s - (c.length + c.chamberLong * 0.22), pt = t - (c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3)
-  let pu = (y - chamberFloor) / c.chamberHeight
-  pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
-  const flare = (2 * pu - 1) * (2 * pu - 1)
-  const pr = Math.sqrt(ps * ps + pt * pt)
-  if (pr < 9) {
+  const pr2 = ps * ps + pt * pt
+  if (pr2 < 81) {
+    const pr = Math.sqrt(pr2)
+    let pu = (y - chamberFloor) / c.chamberHeight
+    pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+    const flare = (2 * pu - 1) * (2 * pu - 1)
     const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 311) - pr
     cavity = smoothMax(cavity, pillar, 2)
   }

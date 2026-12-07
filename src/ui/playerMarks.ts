@@ -39,19 +39,37 @@ export interface MarkedPlayer {
   role?: 'creator'
 }
 
+let botTemplate: SVGSVGElement | null = null
+let creatorTemplate: SVGSVGElement | null = null
+let dotTemplate: SVGSVGElement | null = null
+let templateDoc: Document | null = null
+
+function ensureTemplates(): void {
+  if (templateDoc === document) return
+  templateDoc = document
+  botTemplate = null
+  creatorTemplate = null
+  dotTemplate = null
+}
+
 /** The bot mark alone. Without a colour it takes the text colour around it. */
 export function botMark(color?: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG, 'svg')
-  svg.setAttribute('class', 'bot-mark')
-  svg.setAttribute('viewBox', '0 0 16 14')
-  svg.setAttribute('role', 'img')
-  svg.setAttribute('aria-label', 'Bot')
+  ensureTemplates()
+  if (!botTemplate) {
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('class', 'bot-mark')
+    svg.setAttribute('viewBox', '0 0 16 14')
+    svg.setAttribute('role', 'img')
+    svg.setAttribute('aria-label', 'Bot')
+    const path = document.createElementNS(SVG, 'path')
+    path.setAttribute('d', HEAD)
+    path.setAttribute('fill', 'currentColor')
+    path.setAttribute('fill-rule', 'evenodd')
+    svg.append(path)
+    botTemplate = svg
+  }
+  const svg = botTemplate.cloneNode(true) as SVGSVGElement
   if (color) svg.style.color = legibleTint(color)
-  const path = document.createElementNS(SVG, 'path')
-  path.setAttribute('d', HEAD)
-  path.setAttribute('fill', 'currentColor')
-  path.setAttribute('fill-rule', 'evenodd')
-  svg.append(path)
   return svg
 }
 
@@ -59,37 +77,47 @@ let creatorShape: ReturnType<typeof creatorMarkShape> | null = null
 
 /** The creator mark alone, in the bot mark's slot and colour rule. */
 export function creatorMark(color?: string): SVGSVGElement {
-  creatorShape ??= creatorMarkShape()
-  const svg = document.createElementNS(SVG, 'svg')
-  svg.setAttribute('class', 'bot-mark creator-mark')
-  svg.setAttribute('viewBox', CREATOR_MARK_VIEWBOX)
-  svg.setAttribute('role', 'img')
-  svg.setAttribute('aria-label', 'Creator')
+  ensureTemplates()
+  if (!creatorTemplate) {
+    creatorShape ??= creatorMarkShape()
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('class', 'bot-mark creator-mark')
+    svg.setAttribute('viewBox', CREATOR_MARK_VIEWBOX)
+    svg.setAttribute('role', 'img')
+    svg.setAttribute('aria-label', 'Creator')
+    const orbits = document.createElementNS(SVG, 'path')
+    orbits.setAttribute('d', creatorShape.orbits)
+    orbits.setAttribute('fill', 'none')
+    orbits.setAttribute('stroke', 'currentColor')
+    orbits.setAttribute('stroke-width', String(CREATOR_MARK_STROKE_PX))
+    orbits.setAttribute('stroke-linecap', 'round')
+    orbits.setAttribute('vector-effect', 'non-scaling-stroke')
+    const solids = document.createElementNS(SVG, 'path')
+    solids.setAttribute('d', creatorShape.solids)
+    solids.setAttribute('fill', 'currentColor')
+    svg.append(orbits, solids)
+    creatorTemplate = svg
+  }
+  const svg = creatorTemplate.cloneNode(true) as SVGSVGElement
   if (color) svg.style.color = legibleTint(color)
-  const orbits = document.createElementNS(SVG, 'path')
-  orbits.setAttribute('d', creatorShape.orbits)
-  orbits.setAttribute('fill', 'none')
-  orbits.setAttribute('stroke', 'currentColor')
-  orbits.setAttribute('stroke-width', String(CREATOR_MARK_STROKE_PX))
-  orbits.setAttribute('stroke-linecap', 'round')
-  orbits.setAttribute('vector-effect', 'non-scaling-stroke')
-  const solids = document.createElementNS(SVG, 'path')
-  solids.setAttribute('d', creatorShape.solids)
-  solids.setAttribute('fill', 'currentColor')
-  svg.append(orbits, solids)
   return svg
 }
 
 /** A filled circle glyph in the player's tint for 3D nameplates and player lists. */
 export function tintDot(color?: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG, 'svg')
-  svg.setAttribute('class', 'tint-dot')
-  svg.setAttribute('viewBox', '0 0 10 10')
-  svg.setAttribute('aria-hidden', 'true')
+  ensureTemplates()
+  if (!dotTemplate) {
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('class', 'tint-dot')
+    svg.setAttribute('viewBox', '0 0 10 10')
+    svg.setAttribute('aria-hidden', 'true')
+    const dot = document.createElementNS(SVG, 'circle')
+    dot.setAttribute('cx', '5'); dot.setAttribute('cy', '5'); dot.setAttribute('r', '5'); dot.setAttribute('fill', 'currentColor')
+    svg.append(dot)
+    dotTemplate = svg
+  }
+  const svg = dotTemplate.cloneNode(true) as SVGSVGElement
   if (color) svg.style.color = legibleTint(color)
-  const dot = document.createElementNS(SVG, 'circle')
-  dot.setAttribute('cx', '5'); dot.setAttribute('cy', '5'); dot.setAttribute('r', '5'); dot.setAttribute('fill', 'currentColor')
-  svg.append(dot)
   return svg
 }
 
@@ -128,16 +156,30 @@ export function markedName(player: MarkedPlayer, shown = player.name): Node[] {
  * creator's mark set before its name. Names are matched whole and longest first, so "Ann" never
  * marks "Annika".
  */
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
+const HEX6_RE = /^#([0-9a-f]{6})$/i
+
 export function markedText(text: string, players: readonly MarkedPlayer[]): Node[] {
-  const bots = players.filter(p => hasMark(p) && p.name).sort((a, b) => b.name.length - a.name.length)
+  const bots: MarkedPlayer[] = []
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i]
+    if (hasMark(p) && p.name) bots.push(p)
+  }
   if (!bots.length) return [document.createTextNode(text)]
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${bots.map(b => escape(b.name)).join('|')})(?![\\p{L}\\p{N}])`, 'gu')
+  bots.sort((a, b) => b.name.length - a.name.length)
+  const byName = new Map<string, MarkedPlayer>()
+  const parts: string[] = []
+  for (let i = 0; i < bots.length; i++) {
+    const b = bots[i]
+    if (!byName.has(b.name)) byName.set(b.name, b)
+    parts.push(b.name.replace(ESCAPE_RE, '\\$&'))
+  }
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${parts.join('|')})(?![\\p{L}\\p{N}])`, 'gu')
   const out: Node[] = []
   let at = 0
   for (const match of text.matchAll(pattern)) {
     if (match.index > at) out.push(document.createTextNode(text.slice(at, match.index)))
-    out.push(...markedName(bots.find(b => b.name === match[0])!))
+    out.push(...markedName(byName.get(match[0])!))
     at = match.index + match[0].length
   }
   if (at < text.length) out.push(document.createTextNode(text.slice(at)))
@@ -170,7 +212,7 @@ const CHAT_NAME_SURFACE_LUM = luminance(CHAT_NAME_SURFACE)
 export function legibleTint(color: string): string {
   const cached = LEGIBLE_TINT_CACHE.get(color)
   if (cached !== undefined) return cached
-  const m = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  const m = HEX6_RE.exec(color.trim())
   if (!m) return color
   const n = parseInt(m[1], 16)
   const r0 = (n >> 16) & 255, g0 = (n >> 8) & 255, b0 = n & 255
