@@ -25,6 +25,8 @@ import './weather/params'
 import './water/params'
 import '../fx/params'
 
+const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
+
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
 export function randomSeed(): number {
   return 1 + Math.floor(Math.random() * 999998)
@@ -45,14 +47,16 @@ export function applyPlanet(
   const source = options.source ?? 'local'
   // One snapshot: defaults for everything a recipe could have moved, then this recipe.
   const values: Record<string, ParamValue> = {}
-  for (const id of recipeKeys) {
-    const def = params.get(id)?.def
-    if (def) values[id] = def.default as ParamValue
+  for (let i = 0; i < recipeKeys.length; i++) {
+    const k = recipeKeys[i]
+    const def = params.get(k)?.def
+    if (def) values[k] = def.default as ParamValue
   }
-  const timeOverride = options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)
-    ? { 'sun.timeOfDay': wrapHour(options.timeOfDay) }
-    : {}
-  params.applySnapshot({ ...values, ...recipe.values, ...timeOverride }, source)
+  Object.assign(values, recipe.values)
+  if (options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
+    values['sun.timeOfDay'] = wrapHour(options.timeOfDay)
+  }
+  params.applySnapshot(values, source)
   if (options.size) params.set('terrain.islandRadius', ISLAND_SIZES[options.size], source)
   params.set(worldSeed.def.id, seed, source)
   params.set(worldNameSeed.def.id, nameSeed, source)
@@ -72,7 +76,7 @@ export function currentPlanet(): PlanetRecipe {
   const look = cachedLookParam?.value
   if (look !== cachedPlanetLook) {
     cachedPlanetLook = look
-    cachedPlanetRecipe = PLANETS.find((p) => p.id === recipeIdForLook(look)) ?? PLANETS[0]
+    cachedPlanetRecipe = planetById(recipeIdForLook(look)) ?? PLANETS[0]
   }
   return cachedPlanetRecipe
 }
@@ -122,14 +126,13 @@ export function encodeWorld(): string {
       def.betaDefault !== defaultForChannel(def, 'production')
     if (world[id] !== (recipeValue ?? def.default) || variesByChannel) changed.push(`${id}=${world[id]}`)
   }
-  return [recipe.id, worldSeed.value, ...(changed.length ? [changed.join(',')] : [])].join('.')
-    // The overrides contain dots (parameter ids): keep the first two fields unambiguous.
-    .replace(/^([^.]+)\.(\d+)\./, '$1.$2~')
+  const base = `${recipe.id}.${worldSeed.value}`
+  return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
 /** Apply a world link and return its explicit preview values for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
-  const m = /^([a-z]+)\.(\d+)(?:~(.*))?$/.exec(text.trim())
+  const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
   const recipe = planetById(m[1])
   if (!recipe) return null
