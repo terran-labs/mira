@@ -36,28 +36,35 @@ export function drapeRiver(
   const dense: Point[] = []
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i], b = points[i + 1]
-    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / DRAPE_STEP))
-    for (let k = 0; k < n; k++) dense.push(lerp(a, b, k / n))
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+    const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / DRAPE_STEP))
+    const invN = 1 / n
+    for (let k = 0; k < n; k++) {
+      const t = k * invN
+      dense.push({ x: a.x + dx * t, y: a.y + dy * t, z: a.z + dz * t })
+    }
   }
   dense.push(points[points.length - 1])
   const out: Point[] = []
-  const held = (p: Point, y: number) => {
-    const bed = ground.heightAt(p.x, p.z)
-    return Math.max(bed + 0.15, Math.min(y, Math.max(bed + RIVER_DRAPE_DEPTH, standAt(p.x, p.z), floor)))
+  const heldAt = (x: number, z: number, y: number) => {
+    const bed = ground.heightAt(x, z)
+    return Math.max(bed + 0.15, Math.min(y, Math.max(bed + RIVER_DRAPE_DEPTH, standAt(x, z), floor)))
   }
-  for (const p of dense) {
-    const y = held(p, p.y)
+  for (let i = 0; i < dense.length; i++) {
+    const p = dense[i]
+    const y = heldAt(p.x, p.z, p.y)
     const prev = out[out.length - 1]
     const upstream = out[out.length - 2]
     const enteredFromLevelWater = !upstream || !prev || prev.y >= upstream.y - 0.25
     if (prev && enteredFromLevelWater && prev.y - y > RIVER_DRAPE_DEPTH) {
       // Support ends somewhere in this step: carry the water level to that edge, the lip.
+      const stepDx = p.x - prev.x, stepDz = p.z - prev.z
       let lo = 0, hi = 1
       for (let k = 0; k < 8; k++) {
-        const t = (lo + hi) / 2
-        if (held(lerp(prev, p, t), prev.y) >= prev.y - .05) lo = t; else hi = t
+        const t = (lo + hi) * 0.5
+        if (heldAt(prev.x + stepDx * t, prev.z + stepDz * t, prev.y) >= prev.y - .05) lo = t; else hi = t
       }
-      if (lo > .02) out.push({ ...lerp(prev, p, lo), y: prev.y })
+      if (lo > .02) out.push({ x: prev.x + stepDx * lo, y: prev.y, z: prev.z + stepDz * lo })
     }
     out.push({ x: p.x, y, z: p.z })
     // Once the river reaches still water it has arrived: stop one point inside.
@@ -74,10 +81,25 @@ const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
 export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: number) => number {
-  const bodies = lava.lake ? [lava.lake, ...lava.pools] : lava.pools
+  const count = (lava.lake ? 1 : 0) + lava.pools.length
+  const bx = new Float64Array(count)
+  const bz = new Float64Array(count)
+  const br2 = new Float64Array(count)
+  const bsurf = new Float64Array(count)
+  let o = 0
+  if (lava.lake) {
+    bx[o] = lava.lake.x; bz[o] = lava.lake.z; br2[o] = lava.lake.radius * lava.lake.radius; bsurf[o] = lava.lake.surface; o++
+  }
+  for (let i = 0; i < lava.pools.length; i++) {
+    const b = lava.pools[i]
+    bx[o] = b.x; bz[o] = b.z; br2[o] = b.radius * b.radius; bsurf[o] = b.surface; o++
+  }
   return (x, z) => {
     let y = sea
-    for (const b of bodies) if ((x - b.x) ** 2 + (z - b.z) ** 2 < b.radius ** 2) y = Math.max(y, b.surface)
+    for (let i = 0; i < count; i++) {
+      const dx = x - bx[i], dz = z - bz[i]
+      if (dx * dx + dz * dz < br2[i] && bsurf[i] > y) y = bsurf[i]
+    }
     return y
   }
 }
@@ -178,8 +200,11 @@ const IN_STILL = 0.3
 export function confluenceLine(points: readonly Point[], stillAt: (x: number, z: number) => number, reach?: (x: number, z: number) => number): ConfluencePoint[] {
   const n = points.length
   if (n < 2) return points.map((p) => ({ ...p, blend: 0, fade: 1 }))
-  const along = [0]
-  for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z))
+  const along = new Float64Array(n)
+  for (let i = 1; i < n; i++) {
+    const dx = points[i].x - points[i - 1].x, dz = points[i].z - points[i - 1].z
+    along[i] = along[i - 1] + Math.sqrt(dx * dx + dz * dz)
+  }
   const ease = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c) }
   const inStill = (p: Point) => p.y <= stillAt(p.x, p.z) + IN_STILL
   // The head: the leading points that lie in still liquid (a river out of the summit lake).
@@ -189,19 +214,25 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
   // The mouth: a drape ends on the liquid it reaches (drapeRiver), so its last point is in it.
   const last = points[n - 1], level = stillAt(last.x, last.z)
   const arrived = inStill(last)
-  const out: ConfluencePoint[] = points.map((p, i) => {
-    const fromHead = head > 0 ? 1 - ease((along[i] - headEnd) / CONFLUENCE_RUN) : 0
-    const fromMouth = arrived ? 1 - ease((along[n - 1] - along[i]) / CONFLUENCE_RUN) : 0
+  const invRun = 1 / CONFLUENCE_RUN
+  const totalAlong = along[n - 1]
+  const invHeadFade = reach && headEnd > 1 ? 1 / Math.min(headEnd, CONFLUENCE_REACH) : 0
+  const out: ConfluencePoint[] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const p = points[i]
+    const fromHead = head > 0 ? 1 - ease((along[i] - headEnd) * invRun) : 0
+    const fromMouth = arrived ? 1 - ease((totalAlong - along[i]) * invRun) : 0
     // Thin in from the start across the stretch that lies in the lake.
-    const fade = reach && headEnd > 1 ? ease(along[i] / Math.min(headEnd, CONFLUENCE_REACH)) : 1
-    return { x: p.x, y: p.y, z: p.z, blend: Math.max(fromHead, fromMouth), fade }
-  })
+    const fade = invHeadFade > 0 ? ease(along[i] * invHeadFade) : 1
+    out[i] = { x: p.x, y: p.y, z: p.z, blend: fromHead > fromMouth ? fromHead : fromMouth, fade }
+  }
   if (reach && arrived && Number.isFinite(level) && reach(last.x, last.z) >= level - 0.01) {
     // On over the still water, as far as it is still that water, thinning to nothing.
     let dx = 0, dz = 0
     for (let i = n - 2; i >= 0 && dx === 0 && dz === 0; i--) {
-      const l = Math.hypot(last.x - points[i].x, last.z - points[i].z)
-      if (l > 1e-6) { dx = (last.x - points[i].x) / l; dz = (last.z - points[i].z) / l }
+      const rx = last.x - points[i].x, rz = last.z - points[i].z
+      const l = Math.sqrt(rx * rx + rz * rz)
+      if (l > 1e-6) { const invL = 1 / l; dx = rx * invL; dz = rz * invL }
     }
     const added: Point[] = []
     for (let d = REACH_STEP; d <= CONFLUENCE_REACH + 1e-6 && (dx !== 0 || dz !== 0); d += REACH_STEP) {
@@ -209,17 +240,16 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
       if (reach(x, z) < level - 0.01) break
       added.push({ x, y: level, z })
     }
-    const total = added.length * REACH_STEP
-    added.forEach((p, i) => out.push({ ...p, blend: 1, fade: 1 - ease(((i + 1) * REACH_STEP) / total) }))
+    const invTotal = added.length > 0 ? 1 / (added.length * REACH_STEP) : 0
+    for (let i = 0; i < added.length; i++) {
+      const p = added[i]
+      out.push({ x: p.x, y: p.y, z: p.z, blend: 1, fade: 1 - ease(((i + 1) * REACH_STEP) * invTotal) })
+    }
   }
   return out
 }
 
 const REACH_STEP = 1.5
-
-function lerp(a: Point, b: Point, t: number): Point {
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
-}
 
 export interface RiverPieces {
   /** The draped centre line for the ribbon. */
@@ -284,37 +314,48 @@ export function buildFallSheet(
   lip: Point, foot: Point, width: number, gravity: number, maxSpeed: number,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
-  const run = Math.hypot(dx, dz), drop = lip.y - foot.y
+  const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
   if (!Number.isFinite(run) || !Number.isFinite(drop) || !Number.isFinite(width) || !Number.isFinite(gravity) || !Number.isFinite(maxSpeed) ||
       run < .1 || drop < 2 || drop / run < .8 || width <= 0 || gravity <= 0) return null
   const duration = Math.sqrt(2 * drop / gravity)
   if (run / duration > maxSpeed) return null
-  const sx = -dz / run, sz = dx / run
-  const positions: number[] = [], uvs: number[] = [], indices: number[] = []
-  const segments = Math.min(96, Math.max(12, Math.ceil(Math.hypot(run, drop) * 2)))
+  const invRun = 1 / run
+  const sx = -dz * invRun, sz = dx * invRun
+  const segments = Math.min(96, Math.max(12, Math.ceil(Math.sqrt(run * run + drop * drop) * 2)))
+  const positions = new Float32Array((segments + 1) * 6)
+  const uvs = new Float32Array((segments + 1) * 4)
+  const indices = new Uint16Array(segments * 6)
+  const invSegments = 1 / segments
+  let pOff = 0, uOff = 0, iOff = 0
   for (let i = 0; i <= segments; i++) {
-    const t = i / segments
+    const t = i * invSegments
     const x = lip.x + dx * t, z = lip.z + dz * t, y = lip.y - drop * t * t
     // A slight narrowing suggests acceleration without opening holes at either end.
     const half = width * .5 * (1 - .2 * Math.sin(Math.PI * t))
     // A ridge inside the channel can clear both banks and still pierce the sheet.
     const intervals = Math.max(2, 2 * Math.ceil(half))
+    const invIntervals = 2 / intervals
     for (let j = 0; j <= intervals; j++) {
-      const offset = half * (2 * j / intervals - 1)
+      const offset = half * (j * invIntervals - 1)
       if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
     }
-    for (const sign of [-1, 1]) {
-      const px = x + sx * half * sign, pz = z + sz * half * sign
-      positions.push(px, y + .04, pz)
-      uvs.push((sign + 1) / 2, t * duration)
+    const yOut = y + .04, vCoord = t * duration
+    const sxh = sx * half, szh = sz * half
+    positions[pOff++] = x - sxh; positions[pOff++] = yOut; positions[pOff++] = z - szh
+    positions[pOff++] = x + sxh; positions[pOff++] = yOut; positions[pOff++] = z + szh
+    uvs[uOff++] = 0; uvs[uOff++] = vCoord
+    uvs[uOff++] = 1; uvs[uOff++] = vCoord
+    if (i < segments) {
+      const a = i * 2
+      indices[iOff++] = a; indices[iOff++] = a + 2; indices[iOff++] = a + 1
+      indices[iOff++] = a + 1; indices[iOff++] = a + 2; indices[iOff++] = a + 3
     }
-    if (i < segments) { const a = i * 2; indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3) }
   }
   const geometry = new THREE.BufferGeometry()
   geometry.name = 'waterfall-sheet'
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.setIndex(indices)
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
   return geometry
 }
