@@ -56,11 +56,32 @@ export function startHudReveal(root: HTMLElement): void {
   root.setAttribute(HUD_REVEAL_ATTRIBUTE, '')
   // Whether the panels show as the reveal starts. Opened or closed after that by the player, they
   // are not part of the arrival: they appear at once, with their own motion, if any.
-  const groups = [...root.querySelectorAll(OPENABLE)]
-  const start = new Map(groups.map(e => [e, shown(e)]))
-  const watch = new MutationObserver(() => {
+  const openables = root.querySelectorAll(OPENABLE)
+  const groups: Element[] = new Array(openables.length)
+  const start = new Map<Element, boolean>()
+  for (let i = 0; i < openables.length; i++) {
+    const e = openables[i]
+    groups[i] = e
+    start.set(e, shown(e))
+  }
+  const watch = new MutationObserver(records => {
     if (!root.classList.contains('is-playing')) { end(); return }
-    for (const [e, was] of start) if (shown(e) !== was) { e.setAttribute(HUD_REVEAL_SKIP, ''); start.delete(e) }
+    if (start.size === 0) return
+    let rootMutated = false
+    for (let i = 0; i < records.length; i++) {
+      if (records[i].target === root) { rootMutated = true; break }
+    }
+    for (const [e, was] of start) {
+      if (!rootMutated) {
+        let relevant = false
+        for (let i = 0; i < records.length; i++) {
+          const target = records[i].target
+          if (target === e || (target instanceof Element && target.contains(e))) { relevant = true; break }
+        }
+        if (!relevant) continue
+      }
+      if (shown(e) !== was) { e.setAttribute(HUD_REVEAL_SKIP, ''); start.delete(e) }
+    }
   })
   const timer = setTimeout(() => end(), hudRevealTotal() + 50)
   const off = params.onChange(id => { if (id === hudRevealOn.def.id && !hudRevealOn.value) end() })
