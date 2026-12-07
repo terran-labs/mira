@@ -3,18 +3,20 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, identifyBuild, options, runExitCode, summarize } from './hitch-bench.mjs'
+import { compare, identifyBuild, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
   assert.deepEqual(defaults.backends, ['webgpu', 'webgl'])
   assert.deepEqual([defaults.seconds, defaults.gfx, defaults.seed, defaults.auto], [75, 4, 4, false])
+  assert.equal(defaults.dpr, 1)
+  assert.equal(options(['--dpr', '1.25']).dpr, 1.25)
   assert.equal(defaults.channel, 'production')
   const explicit = options(['--channel', 'beta', '--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
   assert.equal(explicit.channel, 'beta')
   assert.deepEqual(explicit.backends, ['webgl'])
   assert.deepEqual([explicit.seconds, explicit.gfx, explicit.seed, explicit.auto], [90, 0, 123, true])
-  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--fail-on-periodic=false'], ['--unknown']]) {
+  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--dpr', '0'], ['--dpr', 'Infinity'], ['--dpr', 'bad'], ['--fail-on-periodic=false'], ['--unknown']]) {
     assert.throws(() => options(args))
   }
 })
@@ -45,11 +47,20 @@ test('all frames determine percentiles and thresholds, long rows carry separate 
 
 test('comparison uses matched fixtures and complete renderer runs', () => {
   const base = { config: options([]), chrome: 'x', viewport: { width: 1440, height: 900 }, runs: [
-    { backend: 'webgl', complete: true, percentilesMs: { p99: 54 }, countsOverMs: { 100: 4 }, elapsedMs: 75000, driveMeters: 20 },
+    { backend: 'webgl', complete: true, display: { dpr: 1, cssWidth: 1440, cssHeight: 900, width: 1440, height: 900, rendererRatio: 1, governorRatio: 1 }, percentilesMs: { p99: 54 }, countsOverMs: { 100: 4 }, elapsedMs: 75000, driveMeters: 20 },
   ] }
   const after = structuredClone(base)
   after.runs[0].countsOverMs[100] = 1
   assert.equal(compare(base, after)[0].countDeltas[100], -3)
+  after.config.dpr = 2
+  assert.throws(() => compare(base, after), /dpr/)
+  after.config.dpr = 1
+  const display = after.runs[0].display
+  after.runs[0].display = { ...display, width: 720, height: 450, rendererRatio: 0.5, governorRatio: 0.5 }
+  assert.throws(() => compare(base, after), /backing/)
+  after.runs[0].display = undefined
+  assert.throws(() => compare(base, after), /backing/)
+  after.runs[0].display = display
   after.config.auto = true
   assert.throws(() => compare(base, after), /auto/)
   after.config.auto = false
@@ -101,4 +112,24 @@ test('recurrence exits only on request, after completeness is checked across ren
   assert.equal(runExitCode([clean], true), 0)
   assert.equal(runExitCode([repeat, { complete: false }], true), 1)
   assert.equal(runExitCode([], true), 1)
+})
+
+test('checks the actual Retina canvas against the renderer and the requested display', () => {
+  const retina = { dpr: 2, cssWidth: 1440, cssHeight: 900, width: 2160, height: 1350, rendererRatio: 1.5, governorRatio: 1.5 }
+  assert.equal(validDisplay(retina, 2), true)
+  assert.equal(validDisplay(retina, 1), false)
+  assert.equal(validDisplay({ ...retina, height: 1800 }, 2), false)
+  assert.equal(validDisplay({ ...retina, governorRatio: 1 }, 2), false)
+  assert.equal(validDisplay({ ...retina, governorRatio: 1 }, 2, false), true)
+})
+
+test('apparent sun travel normalizes each direction and stays separate from room clock rotation', () => {
+  const state = { player: [0, 0, 0], bots: [], anchorSeconds: 10, anchorHour: 9, dayLength: 360 }
+  const states = [[10, [3, 0, 0]], [15, [0, 4, 0]], [20, [2, 0, 0]]]
+    .map(([roomSeconds, sun]) => ({ ...state, roomSeconds, sun }))
+  assert.ok(Math.abs(travel(states).sunDegrees - 180) < 1e-10)
+  assert.equal(travel(states).clockRotationDegrees, 10)
+  assert.equal(travel(states).roomElapsedSeconds, 10)
+  states[1].anchorSeconds++
+  assert.equal(travel(states).clockRotationDegrees, null)
 })

@@ -11,9 +11,9 @@ import { wrapDistance } from '../shared/wrap.ts'
 import { serveStable } from './serve-stable.mjs'
 
 const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [--backend webgpu|webgl|both]
-  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
+  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--dpr FACTOR] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
 Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
-1440x900, real Chrome, held W, moving sun and live host bots. Use --auto to release
+1440x900 CSS pixels at DPR 1 (use --dpr 2 for Retina), real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
@@ -23,7 +23,7 @@ all complete runs if any contains a repeat. An incomplete run or tool error exit
 Compare identical arguments on two built checkouts, adding --compare before.json to print after minus before.`
 
 export function options(args) {
-  const strings = ['dir', 'backend', 'channel', 'seconds', 'gfx', 'seed', 'out', 'compare']
+  const strings = ['dir', 'backend', 'channel', 'seconds', 'gfx', 'dpr', 'seed', 'out', 'compare']
   const { values } = parseArgs({ args, options: {
     ...Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
     auto: { type: 'boolean' }, 'fail-on-periodic': { type: 'boolean' }, help: { type: 'boolean' },
@@ -33,11 +33,13 @@ export function options(args) {
     if (values[key]?.trim() === '' || !Number.isInteger(value) || value < min || value > max) throw Error(`--${key} requires an integer from ${min} to ${max}`)
     return value
   }
+  const dpr = Number(values.dpr ?? 1)
+  if (!Number.isFinite(dpr) || dpr <= 0) throw Error('--dpr requires a positive finite number')
   const channel = values.channel ?? 'production'
   if (!['production', 'beta'].includes(channel)) throw Error('Expected --channel production or beta')
   const backend = values.backend ?? 'both'
   if (!['webgpu', 'webgl', 'both'].includes(backend)) throw Error('Expected --backend webgpu, webgl or both')
-  return { dir: resolve(values.dir ?? '.'), channel, backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
+  return { dir: resolve(values.dir ?? '.'), channel, dpr, backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
     seconds: number('seconds', 75, 60, 90), gfx: number('gfx', 4, 0, 5), seed: number('seed', 4, 1, 999999),
     auto: values.auto ?? false, failOnPeriodic: values['fail-on-periodic'] ?? false, out: values.out, compare: values.compare, help: values.help }
 }
@@ -172,10 +174,18 @@ function poll({ intervalCursor, longCursor, init }) {
   }
   const intervals = game.readHitchIntervals(intervalCursor)
   const long = game.readLongFrames(longCursor)
-  const sun = game.systems.find(s => s.sunDirection?.isVector3)?.sunDirection
+  const environment = game.systems.find(s => s.sunDirection?.isVector3 && Number.isFinite(s.hour))
+  const sun = environment?.sunDirection
+  const canvas = game.canvas
+  const display = { dpr: window.devicePixelRatio, cssWidth: canvas.clientWidth, cssHeight: canvas.clientHeight,
+    width: canvas.width, height: canvas.height, rendererRatio: game.renderer.getPixelRatio(), governorRatio: g.settings.pixelRatio,
+    backingScaleX: canvas.width / canvas.clientWidth, backingScaleY: canvas.height / canvas.clientHeight }
   const xyz = p => [p.x, p.y, p.z]
   const snap = game.quality.getPerformanceSnapshot()
   const state = { atMs: performance.now(), frame: game.frames, backend: game.backend, level: g.level, rung: g.rung,
+    display, roomSeconds: window.miraNet.roomNow(), localSolarHour: environment?.hour,
+    anchorHour: params.get('sun.timeOfDay').value, anchorSeconds: params.get('sun.dayEpoch').value,
+    cameraX: game.camera.position.x, cameraZ: game.camera.position.z, solarTurnsPerTile: params.get('sun.spatialScale').value,
     auto: g.auto, foreground: !document.hidden && document.hasFocus(), playing: shell.playing && !shell.transitioning,
     wrapSize: window.mira.terrain.wrapSize, seed: params.get('world.seed').value, player: xyz(player.body.translation()), sun: sun && xyz(sun),
     dayLength: params.get('sun.dayLength').value, bots: bots.vehicles.map(v => ({ id: v.object.id, position: xyz(v.body.translation()) })),
@@ -187,22 +197,42 @@ function poll({ intervalCursor, longCursor, init }) {
 }
 
 const distance = (a, b, size) => size ? wrapDistance(a[0], a[2], b[0], b[2], size) : Math.hypot(a[0] - b[0], a[2] - b[2])
-function travel(states) {
+export function sunArcDegrees(a, b) {
+  // The chord on the unit sphere remains accurate for small per-poll angles.
+  const la = Math.hypot(...a), lb = Math.hypot(...b)
+  if (!(la > 0 && lb > 0 && Number.isFinite(la) && Number.isFinite(lb))) return NaN
+  const chord = Math.hypot(...b.map((v, j) => v / lb - a[j] / la))
+  return 2 * Math.asin(Math.min(1, chord / 2)) * 180 / Math.PI
+}
+
+export function validDisplay(d, dpr, settled = true) {
+  if (!d || !Number.isFinite(dpr) || !(d.dpr > 0)) return false
+  return Math.abs(d.dpr - dpr) < 0.000001 && d.cssWidth === viewport.width && d.cssHeight === viewport.height &&
+    d.rendererRatio > 0 && d.width > 0 && d.height > 0 &&
+    (!settled || Math.abs(d.rendererRatio - d.governorRatio) < 0.0001) &&
+    Math.abs(d.width - d.cssWidth * d.rendererRatio) < 1 && Math.abs(d.height - d.cssHeight * d.rendererRatio) < 1
+}
+
+export function travel(states) {
   let driveMeters = 0, sunDegrees = 0, botMeters = 0
   for (let i = 1; i < states.length; i++) {
     const a = states[i - 1], b = states[i]
     driveMeters += distance(a.player, b.player, b.wrapSize)
-    if (a.sun && b.sun) sunDegrees += 2 * Math.asin(Math.min(1, Math.hypot(...b.sun.map((v, j) => v - a.sun[j])) / 2)) * 180 / Math.PI
+    if (a.sun && b.sun) sunDegrees += sunArcDegrees(a.sun, b.sun)
     for (const bot of a.bots) {
       const next = b.bots.find(v => v.id === bot.id)
       if (next) botMeters += distance(bot.position, next.position, b.wrapSize)
     }
   }
-  return { driveMeters, sunDegrees, botMeters }
+  const first = states[0], last = states.at(-1)
+  const roomElapsedSeconds = last.roomSeconds - first.roomSeconds
+  const fixedClock = states.every(s => s.dayLength === first.dayLength && s.anchorSeconds === first.anchorSeconds && s.anchorHour === first.anchorHour)
+  const clockRotationDegrees = fixedClock && first.dayLength > 0 ? roomElapsedSeconds * 360 / first.dayLength : null
+  return { driveMeters, sunDegrees, botMeters, roomElapsedSeconds, clockRotationDegrees }
 }
 
 async function run(browser, port, backend, config) {
-  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 })
+  const page = await browser.newPage({ viewport, deviceScaleFactor: config.dpr })
   const issues = [], errors = [], states = [], transitions = [], intervals = [], longFrames = []
   const report = { backend, issues, errors, states, transitions, hostBefore: host() }
   const lost = { intervals: 0, long: 0 }
@@ -268,6 +298,10 @@ async function run(browser, port, backend, config) {
       pmremCaptures: last.pmrem && first.pmrem ? last.pmrem.captures - first.pmrem.captures : null,
       pmremCpuMs: last.pmrem && first.pmrem ? last.pmrem.totalCpuMs - first.pmrem.totalCpuMs : null,
       resourceRequestsDuringDrive: last.resourceCount - first.resourceCount })
+    report.display = first.display
+    if (states.some((s, i) => !validDisplay(s.display, config.dpr, !config.auto || i === 0))) issues.push('Browser DPR, canvas dimensions or render scale did not match the fixture')
+    if (!config.auto && states.some(s => s.display.width !== first.display.width || s.display.height !== first.display.height)) issues.push('Fixed backing dimensions changed during the drive')
+    if (!(report.clockRotationDegrees > 0)) issues.push('Could not verify forward motion on a stable planet clock')
     if (!intervals.length || coveredMs < elapsedMs - 2000) issues.push('Foreground intervals cover less than the drive window (2 s edge allowance)')
     if (elapsedMs > config.seconds * 1000 + 2000) issues.push('Drive exceeded the requested window by over 2 s')
     if (lost.intervals || lost.long) issues.push('Frame recorder overran a cursor')
@@ -293,6 +327,7 @@ function printSummary(r) {
   console.error(`${r.backend} ${r.complete ? 'complete' : 'INCOMPLETE'}, ${n(r.elapsedMs / 1000)} s, ${r.frames} foreground frames, ${n(r.driveMeters)} m driven, sun ${n(r.sunDegrees)}°, bots ${n(r.botMeters)} m`)
   const cadence = r.periodicStalls
   console.error(`Recurring >200 ms stalls: ${cadence.detected ? 'observed' : 'none observed'}, ${cadence.episodes.length} episodes, longest run ${cadence.longestRunEpisodes}, qualifying onset gaps (s): ${cadence.matchingGaps.map(g => (g.gapMs / 1000).toFixed(3)).join(', ') || 'none'}`)
+  console.error('Planet clock rotation (degrees)', n(r.clockRotationDegrees), 'room seconds', n(r.roomElapsedSeconds), 'initial display', r.display)
   console.error('Entry timings', r.entry)
   console.error('Interval ms', r.percentilesMs, 'counts above thresholds', r.countsOverMs)
   console.error('Largest inclusive synchronous spans on >100 ms frames', r.rankedInclusiveSpans.slice(0, 5))
@@ -316,13 +351,16 @@ function printSummary(r) {
 const difference = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a - b : null
 
 export function compare(before, after) {
-  for (const key of ['gfx', 'auto', 'seconds', 'seed', 'channel']) {
+  for (const key of ['gfx', 'auto', 'seconds', 'seed', 'channel', 'dpr']) {
     if (before.config[key] !== after.config[key]) throw Error('Cannot compare different --' + key)
   }
   if (before.chrome !== after.chrome || JSON.stringify(before.viewport) !== JSON.stringify(after.viewport)) throw Error('Chrome or viewport differs between reports')
   return after.runs.map(run => {
     const base = before.runs.find(r => r.backend === run.backend)
     if (!base?.complete || !run.complete) throw Error('Comparison requires two complete ' + run.backend + ' drives')
+    if (!validDisplay(base.display, before.config.dpr) || !validDisplay(run.display, after.config.dpr) ||
+      base.display.width !== run.display.width || base.display.height !== run.display.height ||
+      base.display.rendererRatio !== run.display.rendererRatio) throw Error('Verified initial backing dimensions and render scale must match')
     const delta = key => Object.fromEntries(Object.entries(run[key]).map(([k, v]) => [k, v - base[key][k]]))
     return { backend: run.backend, percentilesDeltaMs: delta('percentilesMs'), countDeltas: delta('countsOverMs'),
       firstFrameDeltaMs: difference(run.entry?.firstFrameMs, base.entry?.firstFrameMs),
