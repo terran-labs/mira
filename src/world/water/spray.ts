@@ -54,6 +54,13 @@ export const waterSplashDepthGain=defineParam({id:'water.splash.depthGain',label
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const hermite = (x: N, lo: N, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: N, lo: N, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
+
 /**
  * The light white water sends back: what a white diffuse surface would, lit by the scene's own
  * sun (or moon) and sky. Spray is unlit geometry, so it is given the scene's actual radiance
@@ -162,7 +169,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vCover = vGeomRQ.x, vDist = vGeomRQ.y, vRQ = vGeomRQ.zw
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3).toVar()
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
-  const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
+  const vShape = vec4(hermite(size, 0.05, 1 / 0.09), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
   const bigDrop = vShape.x, vLength = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
@@ -175,9 +182,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Skip noise, trig, and pow on near-camera/faded mist and on outer quad corners (qLen >= 1.1045 -> mistEnv == 0).
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(4.0)).and(qLenSq.lessThan(1.22)), () => {
         const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
-        const mistEnv = float(1).sub(smoothstep(.04, .92, qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)))).max(1e-4).pow(1.8)
+        const mistEnv = invHermite(qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)), 0.04, 1 / 0.88).max(1e-4).pow(1.8)
         const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
-        const alpha = rawAlpha.mul(smoothstep(4.0, 10.0, vDist))
+        const alpha = rawAlpha.mul(hermite(vDist, 4.0, 1 / 6.0))
         if (lava) {
           const heat = rawAlpha.clamp(0, 1)
           out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
@@ -200,23 +207,25 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
         If(radial.lessThan(1.12), () => {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
-          const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))).toVar()
+          const envelope = invHermite(radial.add(coarse.sub(.5).mul(.32)), 0.08, 1 / 0.88).toVar()
           If(envelope.greaterThan(0.001), () => {
             const fine = mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
             const tex = coarse.mul(.48).add(fine.mul(.58))
             const cut = ageFrac.mul(.26).add(.26).toVar()
-            const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65))).toVar()
-            const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76).toVar()
-            const alpha = rawAlpha.mul(smoothstep(3.0, 7.5, vDist))
-            if (lava) {
-              const heat = rawAlpha.clamp(0, 1).toVar()
-              const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
-              out.assign(vec4(molten.mul(wispAlpha.mul(.6).add(.4)), wispAlpha.mul(alpha)))
-            } else {
-              const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
-              const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
-              out.assign(vec4(wispLit, wispAlpha.mul(alpha)))
-            }
+            const lacy = hermite(tex.mul(envelope.max(1e-4).pow(.65)), cut.sub(.14), 1 / 0.36).toVar()
+            If(lacy.greaterThan(0.001), () => {
+              const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76).toVar()
+              const alpha = rawAlpha.mul(hermite(vDist, 3.0, 1 / 4.5))
+              if (lava) {
+                const heat = rawAlpha.clamp(0, 1).toVar()
+                const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), hermite(heat, 0.15, 1 / 0.45))
+                out.assign(vec4(molten.mul(wispAlpha.mul(.6).add(.4)), wispAlpha.mul(alpha)))
+              } else {
+                const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+                const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), hermite(lacy.mul(.55).add(uv().y.mul(.45)), 0.22, 1 / 0.6))
+                out.assign(vec4(wispLit, wispAlpha.mul(alpha)))
+              }
+            })
           })
         })
       })
@@ -262,7 +271,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           } else {
             If(bigVis, () => {
               coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
-              envelope.assign(float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))))
+              envelope.assign(invHermite(radial.add(coarse.sub(.5).mul(.32)), 0.08, 1 / 0.88))
             })
             // Only evaluate fine FBM when either the stretched bead is inside rs < 1 or the wisp envelope is non-zero.
             const needFine = rs.lessThan(1).and(vLength.greaterThan(1.3)).or(envelope.greaterThan(0.001))
@@ -273,30 +282,30 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const core = float(0).toVar()
           const tailFade = float(0).toVar()
           if (lava) {
-            core.assign(float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9))
+            core.assign(invHermite(rs, 0, 1).max(1e-4).pow(1.9))
             tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
           } else {
             // Skip pow(1.6) tailFade on outer large-splash wisp pixels where core and sparkle are both zero.
             If(inBead, () => {
               If(rs.lessThan(1), () => {
-                core.assign(float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9))
+                core.assign(invHermite(rs, 0, 1).max(1e-4).pow(1.9))
               })
               tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
             })
           }
-          const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength))).toVar()
-          const nearDrop = smoothstep(1.5, 4.5, vDist).toVar()
+          const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), hermite(vLength, 1.3, 1 / 1.7))).toVar()
+          const nearDrop = hermite(vDist, 1.5, 1 / 3.0).toVar()
           if (lava) {
-            const nearFactor = mix(nearDrop, smoothstep(3.0, 7.5, vDist), big)
+            const nearFactor = mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big)
             const alpha = rawAlpha.mul(nearFactor)
             const heat = rawAlpha.clamp(0, 1).toVar()
-            const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
+            const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), hermite(heat, 0.15, 1 / 0.45))
             out.assign(vec4(molten.mul(bead.mul(.6).add(.4)), bead.mul(alpha).mul(vCover.mul(.75).add(.25)).mul(.95)))
           } else {
             const sparkle = float(0).toVar()
-            // Guard sqrt + smoothstep to the 0.45 specular highlight disc (~20% of droplet quad).
+            // Guard sqrt + Hermite to the 0.45 specular highlight disc (~20% of droplet quad).
             If(spDistSq.lessThan(0.2025), () => {
-              sparkle.assign(float(1).sub(smoothstep(0, .45, spDistSq.sqrt())))
+              sparkle.assign(invHermite(spDistSq.sqrt(), 0, 1 / 0.45))
             })
             const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
             const water = mix(tint, vec3(.80, .92, .99), .48)
@@ -311,14 +320,16 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
               If(envelope.greaterThan(0.001), () => {
                 const tex = coarse.mul(.48).add(fine.mul(.58))
                 const cut = ageFrac.mul(.26).add(.26).toVar()
-                const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65))).toVar()
-                wispAlpha.assign(lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76))
+                const lacy = hermite(tex.mul(envelope.max(1e-4).pow(.65)), cut.sub(.14), 1 / 0.36).toVar()
+                If(lacy.greaterThan(0.001), () => {
+                  wispAlpha.assign(lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76))
+                })
                 const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
-                wispLit.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45)))))
+                wispLit.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), hermite(lacy.mul(.55).add(uv().y.mul(.45)), 0.22, 1 / 0.6)))
               })
               col.assign(mix(baseCol, wispLit, big))
               op.assign(mix(baseOp, wispAlpha, big))
-              nearFactor.assign(mix(nearDrop, smoothstep(3.0, 7.5, vDist), big))
+              nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
             })
             out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
           }
@@ -364,7 +375,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   m.positionNode = select(ringRaw, disc, strip)
   // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, age, and blanket to vertex varying.
   const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t)).toVar()
-  const blanketRaw = float(1).sub(smoothstep(0, .22, ageRaw))
+  const blanketRaw = invHermite(ageRaw, 0, 1 / 0.22)
   const vFoam = vec4(kindLenSqRaw, fadeRaw, ageRaw, blanketRaw).toVarying('vFoam')
   const kindLenSq = vFoam.x, fade = vFoam.y, age = vFoam.z, blanket = vFoam.w
   const ring = kindLenSq.lessThan(.25)
@@ -388,35 +399,35 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
           If(collar, () => {
             // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
             const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
-            const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18)))).toVar()
+            const boilEdge = invHermite(rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18)), 0.15, 1 / 0.77).toVar()
             If(boilEdge.greaterThan(0.001), () => {
               lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
-              const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
-              const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
-              opacity.assign(boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72))
+              const centreHole = hermite(rr.add(age.mul(.35)), 0.08, 1 / 0.47)
+              const boilWeb = hermite(flecks.mul(.55).add(lace.mul(.55)), age.mul(.42).add(.26), 1 / 0.3)
+              opacity.assign(boilEdge.mul(boilWeb.max(invHermite(age, 0, 1 / 0.28).mul(.35))).mul(mix(float(1), centreHole, hermite(age, 0.15, 1 / 0.6))).mul(.72))
             })
           }).ElseIf(ripplet, () => {
-            const patchBase = float(1).sub(smoothstep(0, .95, rr)).toVar()
+            const patchBase = invHermite(rr, 0, 1 / 0.95).toVar()
             If(patchBase.greaterThan(0.001), () => {
               const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5)
               lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
-              opacity.assign(patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6))
+              opacity.assign(patchBase.mul(patchBase.sqrt()).mul(hermite(flecks.mul(.6).add(lace.mul(.5)), 0.3, 1 / 0.4)).mul(.6))
             })
           }).Else(() => {
             const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6)).toVar()
             const centreR = float(.8)
             const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs())).toVar()
             const outerEdge = centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).toVar()
-            const outerGone = smoothstep(outerEdge, outerEdge.add(.12), rr)
+            const outerGone = hermite(rr, outerEdge, 1 / 0.12)
             const bandMask = band.mul(float(1).sub(outerGone)).toVar()
             const ringFoam = float(0).toVar()
             // Skip flecks FBM on the empty inner hole and outside the ring annulus (~65% of circle).
             If(bandMask.greaterThan(0.001), () => {
               const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
-              const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
+              const arcs = hermite(around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)), 0.4, 1 / 0.18)
               ringFoam.assign(bandMask.mul(arcs).mul(flecks.mul(.6).add(.55)))
             })
-            const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
+            const inside = invHermite(rr, 0.3, 1 / 0.45).mul(invHermite(age, 0, 1 / 0.35)).mul(.12)
             opacity.assign(ringFoam.add(inside))
             lift.assign(ringFoam.mul(.12).add(1))
             // Lace only tints visible pixels; skip its 3D FBM wherever the ring is transparent.
@@ -424,7 +435,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
               lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
             })
           })
-          alpha.assign(opacity.mul(float(1).sub(smoothstep(.92, 1, qLen))).mul(fade).clamp(0, 1))
+          alpha.assign(opacity.mul(invHermite(qLen, 0.92, 1 / 0.08)).mul(fade).clamp(0, 1))
         })
       }).Else(() => {
         // Along the strip in metres, across it in its own proportions: patches spread as it widens.
@@ -432,25 +443,25 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5).toVar()
         // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
         const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
-        const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs()))).toVar()
+        const profile = invHermite(edge, 0.12, 1 / 0.88).pow(1.3).mul(invHermite(q.x.abs(), 0.82, 1 / 0.18)).toVar()
         If(profile.greaterThan(0.001), () => {
           lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
           // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
           const open = age.mul(.85).add(.08).toVar()
-          const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
-          const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
+          const patches = hermite(patchy.mul(.62).add(lace.mul(.5)), open.sub(.13), 1 / 0.26)
+          const torn = hermite(patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)), 0.47, 1 / 0.21)
           alpha.assign(profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade).clamp(0, 1))
         })
       })
-      // Skip lighting mixes and age smoothsteps on all transparent corners and empty ring interiors.
+      // Skip lighting mixes and age Hermite curves on all transparent corners and empty ring interiors.
       If(alpha.greaterThan(0.001), () => {
         if (lava) {
           // Churned lava: bright where the crust was broken, crusting over dark as it ages.
-          const col = mix(vec3(3.2, 1.25, .2).mul(lace.mul(.4).add(.8)), vec3(.07, .035, .025), smoothstep(.15, .85, age)).add(vec3(2.5, .9, .1).mul(blanket.mul(.6)))
+          const col = mix(vec3(3.2, 1.25, .2).mul(lace.mul(.4).add(.8)), vec3(.07, .035, .025), hermite(age, 0.15, 1 / 0.7)).add(vec3(2.5, .9, .1).mul(blanket.mul(.6)))
           out.assign(vec4(col, alpha))
         } else {
           // Fresh foam is white with air; as it settles it takes the liquid's own colour.
-          const fresh = float(1).sub(smoothstep(.05, .7, age))
+          const fresh = invHermite(age, 0.05, 1 / 0.65)
           const col = mix(mix(tint, vec3(1, 1, 1), .55), vec3(.95, .98, 1), fresh).mul(light).mul(lace.mul(.15).add(.95)).mul(lift)
           out.assign(vec4(col, alpha.mul(.95)))
         }
