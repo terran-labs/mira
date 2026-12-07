@@ -20,13 +20,31 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly invCellSize: number
   private readonly halfWorld: number
   private readonly buckets: (T[] | undefined)[]
+  private readonly terrainHalf: number
+  private readonly terrainInvCell: number
+  private readonly terrainRes: number
+  private readonly terrainSize: number
+  private readonly terrainRoadDist: Float32Array | undefined
   private count = 0
-  constructor(readonly worldSize: number, private readonly terrain?: TerrainData) {
+  constructor(readonly worldSize: number, terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
     this.cellSize = worldSize / this.cells
     this.invCellSize = 1 / this.cellSize
     this.halfWorld = worldSize * 0.5
     this.buckets = new Array<T[] | undefined>(this.cells * this.cells)
+    if (terrain) {
+      this.terrainHalf = terrain.size * 0.5
+      this.terrainInvCell = 1 / terrain.cell
+      this.terrainRes = terrain.resolution
+      this.terrainSize = terrain.size
+      this.terrainRoadDist = terrain.roadDist
+    } else {
+      this.terrainHalf = 0
+      this.terrainInvCell = 0
+      this.terrainRes = 0
+      this.terrainSize = 0
+      this.terrainRoadDist = undefined
+    }
   }
 
   /** Every registered disc touching the query's cell. Callers narrow against the actual shape. */
@@ -50,22 +68,30 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     const right = Math.min(left + n - 1, Math.floor((f.x + reach) * inv))
     const bottom = Math.min(top + n - 1, Math.floor((f.z + reach) * inv))
     this.count++
+    const buckets = this.buckets
+    let startBi = left % n; if (startBi < 0) startBi += n
+    let bj = top % n; if (bj < 0) bj += n
     for (let j = top; j <= bottom; j++) {
-      const row = (((j % n) + n) % n) * n
+      const row = bj * n
+      let bi = startBi
       for (let i = left; i <= right; i++) {
-        const key = row + (((i % n) + n) % n)
-        const bucket = this.buckets[key]
+        const key = row + bi
+        const bucket = buckets[key]
         if (bucket) bucket.push(f)
-        else this.buckets[key] = [f]
+        else buckets[key] = [f]
+        if (++bi === n) bi = 0
       }
+      if (++bj === n) bj = 0
     }
   }
 
   overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
-    if (this.terrain) {
-      const { resolution, cell, size, roadDist } = this.terrain
-      const half = size * 0.5
-      const invCell = 1 / cell
+    const roadDist = this.terrainRoadDist
+    if (roadDist) {
+      const half = this.terrainHalf
+      const size = this.terrainSize
+      const invCell = this.terrainInvCell
+      const resolution = this.terrainRes
       const wx = x >= -half && x < half ? x : wrapDelta(0, x, size)
       const wz = z >= -half && z < half ? z : wrapDelta(0, z, size)
       let ix = Math.round((wx + half) * invCell)
@@ -92,36 +118,44 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
       if (!bucket) return false
       for (let k = 0; k < bucket.length; k++) {
         const f = bucket[k]
+        const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
         let dx = x - f.x
         if (dx > halfWorld) { dx -= worldSize; if (dx > halfWorld) dx = wrapDelta(x, f.x, worldSize) }
         else if (dx < -halfWorld) { dx += worldSize; if (dx < -halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+        if (dx >= reach || dx <= -reach) continue
         let dz = z - f.z
         if (dz > halfWorld) { dz -= worldSize; if (dz > halfWorld) dz = wrapDelta(z, f.z, worldSize) }
         else if (dz < -halfWorld) { dz += worldSize; if (dz < -halfWorld) dz = wrapDelta(z, f.z, worldSize) }
-        const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
+        if (dz >= reach || dz <= -reach) continue
         if (dx * dx + dz * dz < reach * reach) return true
       }
       return false
     }
+    let startBi = left % n; if (startBi < 0) startBi += n
+    let bj = top % n; if (bj < 0) bj += n
     for (let j = top; j <= bottom; j++) {
-      let bj = j % n; if (bj < 0) bj += n
       const row = bj * n
+      let bi = startBi
       for (let i = left; i <= right; i++) {
-        let bi = i % n; if (bi < 0) bi += n
         const bucket = buckets[row + bi]
-        if (!bucket) continue
-        for (let k = 0; k < bucket.length; k++) {
-          const f = bucket[k]
-          let dx = x - f.x
-          if (dx > halfWorld) { dx -= worldSize; if (dx > halfWorld) dx = wrapDelta(x, f.x, worldSize) }
-          else if (dx < -halfWorld) { dx += worldSize; if (dx < -halfWorld) dx = wrapDelta(x, f.x, worldSize) }
-          let dz = z - f.z
-          if (dz > halfWorld) { dz -= worldSize; if (dz > halfWorld) dz = wrapDelta(z, f.z, worldSize) }
-          else if (dz < -halfWorld) { dz += worldSize; if (dz < -halfWorld) dz = wrapDelta(z, f.z, worldSize) }
-          const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
-          if (dx * dx + dz * dz < reach * reach) return true
+        if (bucket) {
+          for (let k = 0; k < bucket.length; k++) {
+            const f = bucket[k]
+            const reach = radius + f.radius + (clearance > f.clearance ? clearance : f.clearance)
+            let dx = x - f.x
+            if (dx > halfWorld) { dx -= worldSize; if (dx > halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+            else if (dx < -halfWorld) { dx += worldSize; if (dx < -halfWorld) dx = wrapDelta(x, f.x, worldSize) }
+            if (dx >= reach || dx <= -reach) continue
+            let dz = z - f.z
+            if (dz > halfWorld) { dz -= worldSize; if (dz > halfWorld) dz = wrapDelta(z, f.z, worldSize) }
+            else if (dz < -halfWorld) { dz += worldSize; if (dz < -halfWorld) dz = wrapDelta(z, f.z, worldSize) }
+            if (dz >= reach || dz <= -reach) continue
+            if (dx * dx + dz * dz < reach * reach) return true
+          }
         }
+        if (++bi === n) bi = 0
       }
+      if (++bj === n) bj = 0
     }
     return false
   }
