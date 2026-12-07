@@ -36,6 +36,7 @@ export interface BeginAudio {
 
 /** Query keys that mean the visitor came to enter somewhere: no extra tap on the way. */
 const ENTERING = ['world', 'room', 'planet', 'seed', 'autoplay'] as const
+const IGNORED_KEYS = new Set(['Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta'])
 /**
  * The query the page was opened with. The lobby tidies the address bar before loading ends,
  * so read the navigation's own record of it, which that does not change.
@@ -58,7 +59,9 @@ export function mayHold(search: string, automated: boolean): boolean {
   const asked = query.get('tap')
   if (asked === '0') return false
   if (asked === '1') return true
-  return !automated && !ENTERING.some(key => query.has(key))
+  if (automated) return false
+  for (let i = 0; i < ENTERING.length; i++) if (query.has(ENTERING[i])) return false
+  return true
 }
 
 /**
@@ -134,7 +137,7 @@ async function hold(audio: BeginAudio, lift: () => void): Promise<void> {
   window.addEventListener('keydown', event => {
     // Tab moves focus, a modifier alone is half a shortcut, Escape is not a gesture: none begin.
     if (event.key === 'Tab') gate.classList.add('is-keyed')
-    if (event.key === 'Tab' || event.key === 'Escape' || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
+    if (IGNORED_KEYS.has(event.key)) return
     // The lobby's own keys wait for the lobby: this press only begins.
     event.preventDefault(); event.stopPropagation()
     tapped()
