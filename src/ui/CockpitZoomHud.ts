@@ -11,6 +11,8 @@ export class CockpitZoomHud {
   private readonly tape = document.createElement('div')
   private readonly readout = document.createElement('span')
   private offset = NaN
+  private lastFov = NaN
+  private lastLabel = ''
   private shown = false
   private active?: HTMLButtonElement
   private stops: HTMLButtonElement[] = []
@@ -57,17 +59,19 @@ export class CockpitZoomHud {
   update(playing: boolean, mode: number, fov: number): void {
     const visible = playing && mode === 1
     if (visible !== this.shown) { this.shown = visible; this.element.hidden = !visible }
-    if (!visible) return
+    if (!visible || fov === this.lastFov) return
+    this.lastFov = fov
     const zoom = opticalZoom(fov)
     const octave = Math.log2(zoom)
-    const offset = Math.round(-octave * octaveWidth * 100) / 100
+    const offset = Math.round(-octave * octaveWidth * 100) * 0.01
     if (offset === this.offset) return
     this.offset = offset
     this.tape.style.transform = `translate3d(${offset}px,0,0)`
     const label = `${formatDecimal(zoom, 1)}×`
-    if (this.readout.textContent !== label) this.readout.textContent = label
+    if (this.lastLabel !== label) { this.lastLabel = label; this.readout.textContent = label }
     const stop = Math.round(octave)
-    const active = Math.abs(octave - stop) < 0.035 ? this.stops[stop + 1] : undefined
+    const diff = octave - stop
+    const active = (diff < 0 ? -diff : diff) < 0.035 ? this.stops[stop + 1] : undefined
     if (active !== this.active) {
       this.active?.classList.remove('active')
       active?.classList.add('active')
