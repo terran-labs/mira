@@ -125,6 +125,7 @@ const WAKE_PRESENCE = 0.24
 /** Seconds for stirred light to fade to about a third. */
 const WAKE_LINGER = 1.1
 const INV_WAKE_LINGER = 1 / WAKE_LINGER
+const INV_WAKE_SPAN = 1 / (WAKE_FULL_SPEED - WAKE_MIN_SPEED)
 const INV_WAKE_DECAY = 1 / 0.6
 const INV_CONDUIT_SEGMENT = 1 / 2.3
 const INV_CONDUIT_LAP = 1 / 48
@@ -161,7 +162,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   const dt = Number.isFinite(wakeTime) ? Math.max(0, Math.min(0.25, now - wakeTime)) : 0
   wakeTime = now
   wakeWorld = worldSize
-  const k = Math.max(0, Math.min(1, (speed - WAKE_MIN_SPEED) / (WAKE_FULL_SPEED - WAKE_MIN_SPEED)))
+  const k = Math.max(0, Math.min(1, (speed - WAKE_MIN_SPEED) * INV_WAKE_SPAN))
   const want = Math.max(0, Math.min(2, waterBioWake.value)) * Math.max(WAKE_PRESENCE, k * k * (3 - 2 * k))
   wakeHead = Math.max(want, wakeHead * Math.exp(-dt * INV_WAKE_DECAY))
   if (!Number.isFinite(wakeHead)) wakeHead = 0
@@ -185,8 +186,12 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
     if (i - 1 < wakeDropCount) {
       const d = wakeDrops[i - 1]
       const decayArg = (now - d.born) * INV_WAKE_LINGER
-      // exp(-8) < 0.00034 (well below shader u.w > 0.001 cutoff): skip Math.exp on expired wake drops.
-      wakeVecs[i].set(d.x, d.y, d.z, decayArg > 8 ? 0 : d.strength * Math.exp(-decayArg))
+      // exp(-8) < 0.00034 (well below shader u.w > 0.001 cutoff): skip Math.exp and redundant writes on expired drops.
+      if (decayArg > 8) {
+        if (wakeVecs[i].w !== 0) wakeVecs[i].set(d.x, d.y, d.z, 0)
+      } else {
+        wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-decayArg))
+      }
     } else if (wakeVecs[i].w !== 0) {
       wakeVecs[i].set(0, -1e5, 0, 0)
     }
@@ -229,12 +234,11 @@ function wakeSum(pos: N, reach: number, rings: boolean): N {
       If(u.w.greaterThan(0.001), () => {
         const dy = pos.y.sub(u.y).mul(0.7).toVar()
         const dy2 = dy.mul(dy).toVar()
-        // Reject vertically out-of-reach wake points before both torus-wrap floor() chains.
+        // Reject vertically out-of-reach wake points before the vectorized vec2 torus-wrap floor().
         If(dy2.lessThan(r2), () => {
-          const rx = pos.x.sub(u.x).toVar(), rz = pos.z.sub(u.z).toVar()
-          const dx = rx.sub(floor(rx.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
-          const dz = rz.sub(floor(rz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
-          const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy2).toVar()
+          const rxz = pos.xz.sub(u.xz).toVar()
+          const dxz = rxz.sub(floor(rxz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
+          const d2 = dxz.dot(dxz).add(dy2).toVar()
           If(d2.lessThan(r2), () => {
             const near = u.w.mul(fall(r2 * 0.05, r2, d2))
             sum.addAssign(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
@@ -511,7 +515,7 @@ export function mineralGlow(o: MineralInputs): N {
           })
           deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
         })
-        glowLevel.assign(seam.mul(0.75).mul(charge).add(deepTerm).add(core.mul(0.2).mul(charge)).add(0.03))
+        glowLevel.assign(seam.mul(0.75).add(core.mul(0.2)).mul(charge).add(deepTerm).add(0.03))
       }).Else(() => {
         const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
         const heat = unit(mx_noise_float(heatAt)).toVar()
@@ -735,7 +739,7 @@ export function crystalGlow(o: CrystalInputs): N {
       const into = o.facing.clamp(0, 1).toVar()
       const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
       const g = float(1).sub(into).toVar()
-      const level = seam.mul(0.75).mul(charge).mul(surge.mul(0.9).add(0.55)).add(deepLight).add(core.mul(0.2).mul(charge)).add(g.mul(g).mul(0.1).mul(charge)).add(0.03)
+      const level = seam.mul(0.75).mul(surge.mul(0.9).add(0.55)).add(core.mul(0.2)).add(g.mul(g).mul(0.1)).mul(charge).add(deepLight).add(0.03)
       const bloom = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRYSTAL.dayLift))
       out.assign(swellTint(o.color, rise).mul(m).mul(level).mul(crystalLightNode).mul(bloom))
     })
@@ -819,7 +823,7 @@ export function veinGlow(o: VeinInputs): N {
         If(line.greaterThan(0.001), () => {
           const sap = sharedSap ?? computeSap()
           const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
-          vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(mask.mul(2.2)))
+          vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).add(0.1).mul(level).add(sap.mul(1.3))).mul(mask.mul(2.2)))
         })
         const dropLight = float(0).toVar()
         If(drop.greaterThan(0.001), () => {
@@ -965,12 +969,17 @@ export function conduitGlow(o: ConduitInputs): N {
       const joint = smoothstep(0.012, 0.03, min(f, float(1).sub(f))).toVar()
       If(joint.greaterThan(0.001), () => {
         const site = o.site.toVar()
-        const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
-        const level = floor(hash1(seg.add(tick.mul(13.7)).add(site.mul(31))).mul(3)).mul(0.5)
-        const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
-        const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(site)).mul(48)))))
+        const pulseVal = float(0.6).toVar()
+        // When bioPulseNode == 0, still(level, 0.5)*0.3 + 0.45 + still(mark, 0)*0.7 === 0.6: skip 2x hash1 and lap/mark.
+        If(bioPulseNode.greaterThan(0.001), () => {
+          const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
+          const level = floor(hash1(seg.add(tick.mul(13.7)).add(site.mul(31))).mul(3)).mul(0.5)
+          const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
+          const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(site)).mul(48)))))
+          pulseVal.assign(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7)))
+        })
         const hum = unit(sin(time.mul(0.33).add(site.mul(TAU)))).mul(0.12).add(0.88)
-        const light = joint.mul(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7))).mul(hum)
+        const light = joint.mul(pulseVal).mul(hum)
         const woken = o.near ? light.add(joint.mul(o.near).mul(0.8)) : light
         out.assign(o.color.mul(m).mul(woken).mul(nightBloomNode))
       })
