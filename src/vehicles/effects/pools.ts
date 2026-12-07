@@ -43,7 +43,6 @@ import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
-import { grazingGain } from './headlightSpot'
 import { underwaterReachScale } from '../../../shared/previewParams'
 
 type N = any // TSL node
@@ -272,14 +271,13 @@ export class GroundPools {
         const hasN = j > 0, hasS = j + 1 < rows
         const scaleZ = hasN && hasS ? inv2Pitch : invPitch
         const rowBase = first + j * cols
-        const northOff = hasN ? -cols : 0, southOff = hasS ? cols : 0
-        for (let i = 0; i < cols; i++) {
-          const v = rowBase + i
+        const northOff3 = hasN ? -cols * 3 : 0, southOff3 = hasS ? cols * 3 : 0
+        for (let i = 0, v = rowBase, v3 = rowBase * 3; i < cols; i++, v++, v3 += 3) {
           const hasW = i > 0, hasE = i + 1 < cols
-          const west = hasW ? v - 1 : v, east = hasE ? v + 1 : v
-          slopes[v * 3] = (positions[east * 3 + 1] - positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
-          slopes[v * 3 + 1] = (positions[(v + southOff) * 3 + 1] - positions[(v + northOff) * 3 + 1]) * scaleZ
-          slopes[v * 3 + 2] = scale
+          const west3 = hasW ? v3 - 3 : v3, east3 = hasE ? v3 + 3 : v3
+          slopes[v3] = (positions[east3 + 1] - positions[west3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+          slopes[v3 + 1] = (positions[v3 + southOff3 + 1] - positions[v3 + northOff3 + 1]) * scaleZ
+          slopes[v3 + 2] = scale
           if (!hasE || !hasS) continue
           indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
           indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
@@ -361,8 +359,15 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
           const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
           const cutoff = cutBase.mul(cutBase) as N
           // decay 1, as the player's own spots: a linear fall with distance.
-          const distance = distSq.mul(invDist) as N
-          const rangeGain = grazingGain(distance, slope.z).mul(mix(float(1), under, smoothstep(1, 1.25, slope.z)))
+          // Skip underwater grazing gain and both smoothsteps on dry-land pools (slope.z <= 1).
+          const rangeGain = float(1).toVar() as N
+          If(slope.z.greaterThan(1.001), () => {
+            const farT = clamp(distSq.mul(invDist).sub(3).mul(1 / 9), 0, 1).toVar() as N
+            const far = farT.mul(farT).mul(float(3).sub(farT.mul(2)))
+            const depthT = clamp(slope.z.sub(1).mul(4), 0, 1).toVar() as N
+            const depthMix = depthT.mul(depthT).mul(float(3).sub(depthT.mul(2)))
+            rangeGain.assign(mix(float(1), slope.z, far).pow2().mul(mix(float(1), under, depthMix)))
+          })
           const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
           out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
         })
