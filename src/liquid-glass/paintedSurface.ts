@@ -1,14 +1,36 @@
+const INSET_RE = /^inset\(([^)]*)\)$/
+const ROUND_RE = /\s+round\s+/
+const WS_RE = /\s+/
+const MOTION_PROPERTIES = [
+  'transform', 'scale', 'translate', 'opacity', 'clipPath', 'height', 'width', 'flexBasis', 'borderRadius',
+] as const
+
+function parseInsetLength(value: string, extent: number, scale: number): number {
+  return value.endsWith('%') ? parseFloat(value) * extent * 0.01 : parseFloat(value) * scale
+}
+
+function hasMotionProperty(keyframes: ComputedKeyframe[]): boolean {
+  for (let i = 0; i < keyframes.length; i++) {
+    const frame = keyframes[i]
+    for (let j = 0; j < MOTION_PROPERTIES.length; j++) {
+      if (MOTION_PROPERTIES[j] in frame) return true
+    }
+  }
+  return false
+}
+
 // Inspector.openPanel animates a rounded inset independently of the layout
 // border box. Read the resolved inset on the same draw as the transformed box.
 export function paintedInset(rect: DOMRect, clip: string, sx: number, sy: number): DOMRect {
-  const inset = /^inset\(([^)]*)\)$/.exec(clip)
+  const inset = INSET_RE.exec(clip)
   if (!inset) return rect
-  const sides = inset[1].split(/\s+round\s+/)[0].trim().split(/\s+/)
-  const [t, r = t, b = t, l = r] = sides
-  const length = (value: string, extent: number, scale: number) =>
-    value.endsWith('%') ? parseFloat(value) * extent / 100 : parseFloat(value) * scale
-  const left = length(l, rect.width, sx), right = length(r, rect.width, sx)
-  const top = length(t, rect.height, sy), bottom = length(b, rect.height, sy)
+  const sides = inset[1].split(ROUND_RE)[0].trim().split(WS_RE)
+  const t = sides[0]
+  const r = sides[1] ?? t
+  const b = sides[2] ?? t
+  const l = sides[3] ?? r
+  const left = parseInsetLength(l, rect.width, sx), right = parseInsetLength(r, rect.width, sx)
+  const top = parseInsetLength(t, rect.height, sy), bottom = parseInsetLength(b, rect.height, sy)
   return new DOMRect(rect.left + left, rect.top + top,
     Math.max(0, rect.width - left - right), Math.max(0, rect.height - top - bottom))
 }
@@ -20,14 +42,14 @@ export class GlassMotionClock {
   private readonly running = new Map<Animation, { start: number; initial: number; end: number }>()
 
   follow(element: Element, now: number): void {
-    for (const animation of element.getAnimations()) {
+    const animations = element.getAnimations()
+    for (let i = 0; i < animations.length; i++) {
+      const animation = animations[i]
       if (this.running.has(animation) || animation.playState !== 'running') continue
       const effect = animation.effect
       if (!(effect instanceof KeyframeEffect) || animation.playbackRate <= 0) continue
       const end = Number(effect.getComputedTiming().endTime)
-      if (!Number.isFinite(end) || !effect.getKeyframes().some(frame =>
-        ['transform', 'scale', 'translate', 'opacity', 'clipPath', 'height', 'width', 'flexBasis', 'borderRadius']
-          .some(property => property in frame))) continue
+      if (!Number.isFinite(end) || !hasMotionProperty(effect.getKeyframes())) continue
       const initial = Number(animation.currentTime ?? 0)
       animation.pause()
       animation.currentTime = initial
@@ -38,7 +60,7 @@ export class GlassMotionClock {
   get active(): boolean { return this.running.size > 0 }
 
   advance(now: number): boolean {
-    const wasMoving = this.running.size > 0
+    if (this.running.size === 0) return false
     for (const [animation, state] of this.running) {
       if (animation.playState === 'paused') {
         const time = state.initial + (now - state.start) * animation.playbackRate
@@ -47,10 +69,11 @@ export class GlassMotionClock {
       }
       this.running.delete(animation)
     }
-    return wasMoving
+    return true
   }
 
   release(): void {
+    if (this.running.size === 0) return
     for (const animation of this.running.keys()) if (animation.playState === 'paused') animation.play()
     this.running.clear()
   }
