@@ -13,8 +13,11 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const clampRange = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
+const INV_GEAR_OPEN = 1 / .3
+const INV_GEAR_SWING = 1 / .6
+const INV_GEAR_EXTEND = 1 / .4
 
-interface BuiltLeg { spec: Leg; pivot: THREE.Group; piston: THREE.Group; foot: THREE.Group; doors: { group: THREE.Group; axis: 'x' | 'z'; sign: number }[]; upper: number; travel: number }
+interface BuiltLeg { spec: Leg; pivot: THREE.Group; piston: THREE.Group; foot: THREE.Group; doors: { group: THREE.Group; axis: 'x' | 'z'; sign: number }[]; upper: number; travel: number; axis: 'x' | 'z'; stowed: number }
 
 /**
  * One generated jet: five merged meshes (paint, chrome, glass, dark, glow) plus three
@@ -41,7 +44,7 @@ export class NextJet {
   private flapBatches: MovingBatch[] = []
   private lastBatchedGear = -1
   /** Control surfaces: a handle at the hinge, the hinge axis, and which way the trailing edge moves. */
-  private readonly flaps: { group: THREE.Group; axis: THREE.Vector3; normal: THREE.Vector3; side: number; tail?: true }[] = []
+  private readonly flaps: { group: THREE.Group; axis: THREE.Vector3; normal: THREE.Vector3; side: number; tail?: true; lastAngle?: number }[] = []
   /** The tail ring as parts that stow for hover (TailFold.ts), when the jet was built with `tail`. */
   tail?: TailFold
   /** Current control deflection, each -1..1: x is pitch, y is roll, z is yaw. */
@@ -263,7 +266,9 @@ export class NextJet {
         doors.push({ group, axis: 'x', sign: -side })
       }
     }
-    return { spec, pivot, piston, foot, doors, upper, travel }
+    const axis: 'x' | 'z' = spec.fold === 'in' ? 'z' : 'x'
+    const stowed = spec.fold === 'aft' ? -1.62 : spec.fold === 'fore' ? 1.62 : -Math.sign(hx) * 1.62
+    return { spec, pivot, piston, foot, doors, upper, travel, axis, stowed }
   }
 
   /** 0 is stowed and hidden, 1 is down and locked: doors open, strut swings, oleo extends. */
@@ -272,18 +277,23 @@ export class NextJet {
     if (this.gearSet && g === this.gearAmount) return
     this.gearSet = true
     this.gearAmount = g
-    this.gear.visible = g > .001
-    const open = ease(g / .3), swing = ease((g - .12) / .6), extend = ease((g - .6) / .4)
+    const vis = g > .001
+    if (this.gear.visible !== vis) this.gear.visible = vis
+    const open = ease(g * INV_GEAR_OPEN), swing = 1 - ease((g - .12) * INV_GEAR_SWING), retract = 1 - ease((g - .6) * INV_GEAR_EXTEND)
+    const doorOpen = 1.5 * open
     const legs = this.legs
     for (let i = 0; i < legs.length; i++) {
       const l = legs[i]
-      const axis = l.spec.fold === 'in' ? 'z' : 'x'
-      const stowed = l.spec.fold === 'aft' ? -1.62 : l.spec.fold === 'fore' ? 1.62 : -Math.sign(l.spec.hinge[0]) * 1.62
-      const angle = stowed * (1 - swing)
-      l.pivot.rotation[axis] = angle; l.foot.rotation[axis] = -angle
-      l.piston.position.y = -l.upper + (1 - extend) * l.travel
+      const angle = l.stowed * swing
+      if (l.axis === 'x') { l.pivot.rotation.x = angle; l.foot.rotation.x = -angle }
+      else { l.pivot.rotation.z = angle; l.foot.rotation.z = -angle }
+      l.piston.position.y = -l.upper + retract * l.travel
       const doors = l.doors
-      for (let j = 0; j < doors.length; j++) { const d = doors[j]; d.group.rotation[d.axis] = d.sign * 1.5 * open }
+      for (let j = 0; j < doors.length; j++) {
+        const d = doors[j]
+        if (d.axis === 'x') d.group.rotation.x = d.sign * doorOpen
+        else d.group.rotation.z = d.sign * doorOpen
+      }
     }
     this.updateGearBatches()
   }
@@ -317,9 +327,10 @@ export class NextJet {
     }
     // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
     const podList = this.pods
+    const yPods = y * pods
     for (let i = 0; i < podList.length; i++) {
       const p = podList[i]
-      p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, y * pods, 0, 'YXZ')
+      p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, yPods, 0, 'YXZ')
     }
     this.nozzleBatch?.update()
   }
@@ -347,11 +358,17 @@ export class NextJet {
     const gain = this.tail?.controlGain ?? 1
     if (controlsChanged || gain !== this.lastFlapGain) {
       this.lastFlapGain = gain
+      const travel = this.travel
       const flaps = this.flaps
       for (let i = 0; i < flaps.length; i++) {
         const f = flaps[i]
+        if (!controlsChanged && !f.tail) continue
         const wanted = f.normal.y * (p + r * f.side) + f.normal.x * y
-        f.group.quaternion.setFromAxisAngle(f.axis, this.travel * clampRange(wanted, -1, 1) * (f.tail ? gain : 1))
+        const angle = travel * clampRange(wanted, -1, 1) * (f.tail ? gain : 1)
+        if (angle !== f.lastAngle) {
+          f.lastAngle = angle
+          f.group.quaternion.setFromAxisAngle(f.axis, angle)
+        }
       }
     }
     const batches = this.flapBatches
@@ -377,7 +394,11 @@ export class NextJet {
   }
 
   /** Glow strength for the nozzles and hover ports, 0..1. */
-  setThrottle(amount: number): void { if (this.glowMesh) this.glowMesh.userData.glow = .2 + .6 * clamp01(amount) }
+  setThrottle(amount: number): void {
+    if (!this.glowMesh) return
+    const g = .2 + .6 * clamp01(amount)
+    if (this.glowMesh.userData.glow !== g) this.glowMesh.userData.glow = g
+  }
 
   setColors(paint: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
     this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(accent); this.glow.color.set(accent)
