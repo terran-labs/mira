@@ -78,18 +78,19 @@ export function renderedEnvelope(vehicle: Pick<Vehicle, 'object' | 'kind' | 'zor
   const b = BODY_BOX[vehicle.kind] ?? BODY_BOX.buggy
   const cx = b[0], cy = b[1], cz = b[2], hx = b[3], hy = b[4], hz = b[5]
   const qx = rotation.x, qy = rotation.y, qz = rotation.z, qw = rotation.w
-  const xx = 2 * qx * qx, yy = 2 * qy * qy, zz = 2 * qz * qz
-  const xy = 2 * qx * qy, xz = 2 * qx * qz, yz = 2 * qy * qz
-  const wx = 2 * qw * qx, wy = 2 * qw * qy, wz = 2 * qw * qz
+  const qx2 = qx + qx, qy2 = qy + qy, qz2 = qz + qz
+  const xx = qx * qx2, yy = qy * qy2, zz = qz * qz2
+  const xy = qx * qy2, xz = qx * qz2, yz = qy * qz2
+  const wx = qw * qx2, wy = qw * qy2, wz = qw * qz2
   const r00 = 1 - (yy + zz), r01 = xy - wz, r02 = xz + wy
   const r10 = xy + wz, r11 = 1 - (xx + zz), r12 = yz - wx
   const r20 = xz - wy, r21 = yz + wx, r22 = 1 - (xx + yy)
   center.x += r00 * cx + r01 * cy + r02 * cz
   center.y += r10 * cx + r11 * cy + r12 * cz
   center.z += r20 * cx + r21 * cy + r22 * cz
-  const ehx = Math.abs(r00) * hx + Math.abs(r01) * hy + Math.abs(r02) * hz
-  const ehy = Math.abs(r10) * hx + Math.abs(r11) * hy + Math.abs(r12) * hz
-  const ehz = Math.abs(r20) * hx + Math.abs(r21) * hy + Math.abs(r22) * hz
+  const ehx = (r00 < 0 ? -r00 : r00) * hx + (r01 < 0 ? -r01 : r01) * hy + (r02 < 0 ? -r02 : r02) * hz
+  const ehy = (r10 < 0 ? -r10 : r10) * hx + (r11 < 0 ? -r11 : r11) * hy + (r12 < 0 ? -r12 : r12) * hz
+  const ehz = (r20 < 0 ? -r20 : r20) * hx + (r21 < 0 ? -r21 : r21) * hy + (r22 < 0 ? -r22 : r22) * hz
   out.radius = ehx + margin
   out.reach = ehz + margin
   out.rise = ehy + margin
