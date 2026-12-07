@@ -16,7 +16,7 @@
  * compiles nothing. The shaders compile while the world appears (../warm.ts).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -47,6 +47,7 @@ export class PesterCloud {
   readonly hazeBeyond: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
   private readonly clock: N = uniform(0)
   private readonly color: N = uniform(new THREE.Color())
+  private readonly hazeColor: N = uniform(new THREE.Color())
   private readonly size: N = uniform(1)
   /** Per Pester: centre and brightness; velocity and how far it has scattered (0 to 1). */
   private readonly centre = new Float32Array(CLOUD_ORBS * 4)
@@ -77,7 +78,12 @@ export class PesterCloud {
     this.hazeMotion = dynamic(CLOUD_ORBS)
     // Fixed per slot: two random numbers, the role (0 core, 1 mote, -1 unused at this
     // graphics level) and how far the mote lags behind the centre (0 to 1).
-    this.role = new THREE.InstancedBufferAttribute(new Float32Array(CLOUD_ORBS * STRIDE * 4), 4)
+    const roleData = new Float32Array(CLOUD_ORBS * STRIDE * 4)
+    for (let i = 0; i < CLOUD_ORBS * STRIDE; i++) {
+      roleData[i * 4] = hash(i, 1)
+      roleData[i * 4 + 1] = hash(i, 2)
+    }
+    this.role = new THREE.InstancedBufferAttribute(roleData, 4)
     lightGeo.setAttribute('pcCentre', this.lightCentre)
     lightGeo.setAttribute('pcMotion', this.lightMotion)
     lightGeo.setAttribute('pcRole', this.role)
@@ -161,12 +167,12 @@ export class PesterCloud {
         If(live.greaterThan(0.5), () => { out.assign(waterHalfWeight(lightPos, half)) })
         return out
       })().toVar()
-      const vCol: N = this.color.mul(bright).mul(hotExposureNode()).toVarying(half === 'far' ? 'vPesterFarCol' : 'vPesterNearCol')
-      const vInfo: N = vec3(coreFlag as N, moteWeight as N, fade.mul(hw) as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
+      // Pack per-instance brightness into vInfo.w to drop the separate vCol vec3 varying.
+      const vInfo: N = vec4(coreFlag as N, moteWeight as N, fade.mul(hw) as N, bright as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
       const sideScaled: N = side.mul(hw).toVar()
       m.positionNode = lightPos
       m.scaleNode = vec2(sideScaled, sideScaled)
-      m.colorNode = vCol
+      m.colorNode = this.color.mul(hotExposureNode()).mul(vInfo.w)
       m.opacityNode = lightOpacity(vInfo)
       return m
     }
@@ -193,12 +199,12 @@ export class PesterCloud {
         If(hazeCentre.w.greaterThan(0), () => { out.assign(waterHalfWeight(hazeCentre.xyz, half)) })
         return out
       })().toVar()
-      const vHazeCol: N = this.color.mul(0.45).toVarying(half === 'far' ? 'vPesterHazeFarCol' : 'vPesterHazeNearCol')
       const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
       const hSide: N = hazeSide.mul(hw).toVar()
       m.positionNode = hazeCentre.xyz
       m.scaleNode = vec2(hSide, hSide)
-      m.colorNode = vHazeCol
+      // Use CPU-premultiplied hazeColor uniform instead of a uniform-only vec3 varying.
+      m.colorNode = this.hazeColor
       m.opacityNode = hazeOpacity(vAlpha)
       return m
     }
@@ -273,6 +279,7 @@ export class PesterCloud {
       this.glow = pesterGlow.value
       // Full saturation and a modest brightness: brighter than this tone maps to white, not blue.
       this.color.value.setHSL(this.hue / 360, 1, 0.55).multiplyScalar(1.5 * this.glow)
+      this.hazeColor.value.copy(this.color.value).multiplyScalar(0.45)
     }
     if (this.level !== levelNumber(graphicsLevel.value)) this.retier()
     // Copy only live orbs and active tier motes (freed orbs already have zeroed energy).
@@ -310,15 +317,15 @@ export class PesterCloud {
   private retier(): void {
     this.level = levelNumber(graphicsLevel.value)
     const motes = CLOUD_MOTES[this.level]
+    const invMotes = 1 / Math.max(1, motes - 1)
     const r = this.role.array as Float32Array
     for (let o = 0; o < CLOUD_ORBS; o++) {
+      const base = o * STRIDE * 4
       for (let k = 0; k < STRIDE; k++) {
-        const i = o * STRIDE + k, d = i * 4
-        r[d] = hash(i, 1)
-        r[d + 1] = hash(i, 2)
+        const d = base + k * 4
         r[d + 2] = k === 0 ? 0 : k <= motes ? 1 : -1
         // Spread the lag evenly over the motes drawn, so a thin swarm still has a wake.
-        r[d + 3] = k === 0 ? 0 : (k - 1) / Math.max(1, motes - 1)
+        r[d + 3] = k === 0 ? 0 : (k - 1) * invMotes
       }
     }
     this.role.needsUpdate = true
