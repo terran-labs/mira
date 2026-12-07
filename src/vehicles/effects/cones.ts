@@ -19,7 +19,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
-  positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4,
+  positionGeometry, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
@@ -141,13 +141,17 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
+    const hermite = (x: N, lo: number, invSpan: number): N => {
+      const t = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0, 1).toVar() as N
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
     // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
     // camera is submerged (halfWeight == 0), skip surfaceOffsetNode (10 wave sines), depth copy,
     // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
     const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
     const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
     const hasAirHaze = hasHeightHaze.or(hasBankHaze)
-    const waterDensity = water.x.mul(wetScatter).mul(.006)
+    const waterDensity = water.x.mul(wetScatter).mul(.006).toVar() as N
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
     const activeHalf = half === 'far' ? hasMedium.and(cameraInWaterNode.lessThan(0.999)) : hasMedium
     If(activeHalf, () => {
@@ -158,15 +162,15 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
       const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
       const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
       const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
-      const up = smoothstep(-0.2, 1.0, radial.y)
+      const up = hermite(radial.y, -0.2, 1 / 1.2)
       const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
       If(rim.greaterThan(0.0001), () => {
-        const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
+        const fall = pow(float(1).sub(along), float(2.6)).mul(hermite(along, 0, 1 / CONE_ROOT))
         const rf = rim.mul(fall).toVar()
         If(rf.greaterThan(0.0001), () => {
           // The sea surface here: whether one is live, and how far above it this fragment is.
           const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
-          const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)).toVar() as N
+          const below = float(1).sub(hermite(side.y, -SIDE_BAND, 1 / (2 * SIDE_BAND))).toVar() as N
           // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
           const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
           // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
@@ -175,14 +179,14 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           // Skip depth copy fetch, fog-bank fetch, and 2x exp on the inactive water half.
           If(halfWeight.greaterThan(0.001), () => {
             // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
-            const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
-            const inland = smoothstep(0, SIDE_BAND, water.z.sub(positionWorld.y))
+            const ownSide = mix(hermite(side.y, 0, 1 / CONE_WATERLINE_SOFT), below, water.x) as N
+            const inland = hermite(water.z.sub(positionWorld.y), 0, 1 / SIDE_BAND)
             const kept = mix(float(1), ownSide, side.x.mul(water.y)).mul(inland).toVar() as N
             If(kept.greaterThan(0.001), () => {
               const soft = float(1).toVar()
               If(midPassCopyNode.greaterThan(0.5), () => {
                 const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-                soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+                soft.assign(hermite(positionView.z.sub(sceneZ), 0, 1 / CONE_SOFT_DEPTH))
               })
               const shapeWeight = rf.mul(soft).toVar()
               If(shapeWeight.greaterThan(0.0001), () => {
@@ -193,7 +197,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
                 })
                 const bank = float(0).toVar()
                 If(hasBankHaze, () => {
-                  bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+                  const bm = m.toVar()
+                  bank.assign(bm.r.mul(haze.bankWeights.x).add(bm.g.mul(haze.bankWeights.y)))
                 })
                 const density = max(height.add(bank), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
