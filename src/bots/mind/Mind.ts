@@ -125,6 +125,7 @@ export class Mind {
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
   private readonly followDest: NavPoint = { x: 0, z: 0 }
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
+  private readonly roadTarget = { x: 0, y: 0, z: 0 }
   private readonly clearOut = { x: 0, z: 0, swerved: false }
   private activitySeq = 0
   private readonly minNormalY: number
@@ -234,18 +235,20 @@ export class Mind {
     this.visits.set(cell, (this.visits.get(cell) ?? 0) + dt)
     let trailFar = this.trailCount === 0
     if (!trailFar) {
-      const lastIdx = (this.trailHead + this.trailCount - 1) % 48
+      let lastIdx = this.trailHead + this.trailCount - 1
+      if (lastIdx >= 48) lastIdx -= 48
       const tdx = this.trailX[lastIdx] - here.x, tdz = this.trailZ[lastIdx] - here.z
       trailFar = tdx * tdx + tdz * tdz > 64
     }
     if (trailFar) {
       let writeIdx: number
       if (this.trailCount < 48) {
-        writeIdx = (this.trailHead + this.trailCount) % 48
+        writeIdx = this.trailHead + this.trailCount
+        if (writeIdx >= 48) writeIdx -= 48
         this.trailCount++
       } else {
         writeIdx = this.trailHead
-        this.trailHead = (this.trailHead + 1) % 48
+        this.trailHead = writeIdx + 1 === 48 ? 0 : writeIdx + 1
       }
       this.trailX[writeIdx] = here.x
       this.trailZ[writeIdx] = here.z
@@ -305,10 +308,10 @@ export class Mind {
       }
     }
     const destination = a.destination
-    let distance = Infinity
+    let destDx = 0, destDz = 0, distance = Infinity
     if (destination) {
-      const ddx = destination.x - here.x, ddz = destination.z - here.z
-      distance = Math.sqrt(ddx * ddx + ddz * ddz)
+      destDx = destination.x - here.x; destDz = destination.z - here.z
+      distance = Math.sqrt(destDx * destDx + destDz * destDz)
     }
     // A shore is admired from a little way back, not from the waterline.
     const near = a.kind === 'visit' && this.sight?.kind === 'shore' ? 28 : 10
@@ -414,10 +417,11 @@ export class Mind {
         const other = others[i]
         if (other === this.vehicle || !other.body.isValid()) continue
         const p = other.body.translation()
+        if (Math.abs(p.y - here.y) >= 20) continue
         const ox = wrap ? nearestImage(p.x, here.x, wrap) : p.x
         const oz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
         const odx = ox - here.x, odz = oz - here.z
-        if (odx * odx + odz * odz < 1225 && Math.abs(p.y - here.y) < 20) {
+        if (odx * odx + odz * odz < 1225) {
           this.pushAvoid(ox, p.y, oz)
         }
       }
@@ -474,10 +478,10 @@ export class Mind {
         const threshold = act.kind === 'hold' ? 400 : 180
         if (distance > threshold) {
           // Offer a long aim only when the corridor is clear and the nose is roughly aligned.
-          const dx = destination.x - here.x, dz = destination.z - here.z, d = Math.sqrt(dx * dx + dz * dz) || 1, invD = 1 / d
-          const reach = Math.min(d, 260), x = here.x + dx * invD * reach, z = here.z + dz * invD * reach
+          const d = distance || 1, invD = 1 / d
+          const reach = Math.min(d, 260), x = here.x + destDx * invD * reach, z = here.z + destDz * invD * reach
           const alignMin = act.kind === 'hold' ? 0.85 : 0.72
-          const aligned = (this.forward.x * dx + this.forward.z * dz) * invD > alignMin
+          const aligned = (this.forward.x * destDx + this.forward.z * destDz) * invD > alignMin
           if (aligned && this.crossable(here.x, here.z, x, z, here.y)) {
             goal.x = x; goal.z = z; goal.altitude = Math.max(32, goal.altitude ?? 0); goal.special = true
             if (act.kind !== 'hold') {
@@ -538,9 +542,11 @@ export class Mind {
     if (arrived && this.lastKind !== 'pause' && r() < 0.25 + p.patience * 0.5) {
       return this.commit('pause', null, null, 1.5 + r() * 2.5)
     }
-    const flat = this.terrain.normalAt(here.x, here.z, this.normal).y > 0.96
-    let roomy = flat
-    if (roomy) for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 28, here.z + HEX_SIN[i] * 28)) { roomy = false; break }
+    let roomy = false
+    if (speed < 12 && !this.pilot.profile.flies) {
+      roomy = this.terrain.normalAt(here.x, here.z, this.normal).y > 0.96
+      if (roomy) for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 28, here.z + HEX_SIN[i] * 28)) { roomy = false; break }
+    }
     const leader = this.pickLeader(here)
     const road = this.pickRoadPoint(here)
     const summit = this.pickSummit()
@@ -652,8 +658,11 @@ export class Mind {
 
   /** A place of interest at a sensible distance that it has not been to. */
   private pickSight(here: { x: number; z: number }): Place | null {
+    const places = this.options.places?.()
+    if (!places) return null
     let best: Place | null = null, bestScore = -Infinity
-    for (const place of this.options.places?.() ?? []) {
+    for (let i = 0; i < places.length; i++) {
+      const place = places[i]
       if (place.kind === 'summit' || place.kind === 'road-mid') continue
       const pdx = place.x - here.x, pdz = place.z - here.z, dSq = pdx * pdx + pdz * pdz
       if (dSq < 8100 || dSq > 490000) continue
@@ -678,9 +687,12 @@ export class Mind {
   }
 
   private pickLeader(here: { x: number; z: number }): Vehicle | null {
+    const others = this.options.others?.()
+    if (!others) return null
     let best: Vehicle | null = null, bestDistSq = 160000
     const wrap = this.terrain.wrapSize
-    for (const other of this.options.others?.() ?? []) {
+    for (let i = 0; i < others.length; i++) {
+      const other = others[i]
       if (other === this.vehicle || !other.body.isValid()) continue
       const p = other.body.translation(), v = other.body.linvel()
       if (v.x * v.x + v.z * v.z < 9) continue
@@ -754,7 +766,14 @@ export class Mind {
     this.waypointTime = 0.4
     const fdx = target.x - here.x, fdz = target.z - here.z
     const far = fdx * fdx + fdz * fdz > 324
-    this.waypoint = far && !this.pilot.profile.flies ? roadWaypoint(this.terrain, here, { x: target.x, z: target.z, y: target.y ?? this.terrain.heightAt(target.x, target.z) }, look) : null
+    if (far && !this.pilot.profile.flies) {
+      this.roadTarget.x = target.x
+      this.roadTarget.y = target.y ?? this.terrain.heightAt(target.x, target.z)
+      this.roadTarget.z = target.z
+      this.waypoint = roadWaypoint(this.terrain, here, this.roadTarget, look)
+    } else {
+      this.waypoint = null
+    }
   }
 
   private cruiseSpeed(activity: Activity, distance: number): number {
@@ -992,10 +1011,11 @@ export class Mind {
       const peer = peers[i]
       if (peer === this.vehicle || peer === leader || !peer.body.isValid()) continue
       const rp = peer.body.translation()
+      if (Math.abs(rp.y - here.y) >= 25) continue
       const px = wrap ? nearestImage(rp.x, here.x, wrap) : rp.x
       const pz = wrap ? nearestImage(rp.z, here.z, wrap) : rp.z
       const pdx = px - here.x, pdz = pz - here.z
-      if (pdx * pdx + pdz * pdz < 1600 && Math.abs(rp.y - here.y) < 25) {
+      if (pdx * pdx + pdz * pdz < 1600) {
         this.pushAvoid(px, rp.y, pz)
       }
     }
