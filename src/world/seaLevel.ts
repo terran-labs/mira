@@ -22,41 +22,50 @@ import { params, worldLavaAltitude } from '../../shared/params'
 
 /** How long the sea takes to reach a new level, in seconds. */
 export const GLIDE_SECONDS = 1.5
+const INV_GLIDE_SECONDS = 1 / GLIDE_SECONDS
 
 let clock: () => number = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000
 
 let from: number = worldLavaAltitude.value
 let fromSpeed = 0
+let m0 = 0
 let target: number = worldLavaAltitude.value
 let start = 0
 let moving = false
 let settleTimer: ReturnType<typeof setTimeout> | undefined
 const settled = new Set<() => void>()
 
-/** Where the glide is at time t: level and speed in metres and metres per second. */
-function at(t: number, out: { level: number; speed: number }): { level: number; speed: number } {
-  const s = (t - start) / GLIDE_SECONDS
-  if (!moving || s >= 1) { out.level = target; out.speed = 0; return out }
-  const u = Math.max(0, s)
+let cachedT = NaN
+let cachedLevel = target
+let cachedSpeed = 0
+
+/** Evaluate and cache level and speed at time t for repeated same-tick queries during a glide. */
+function sample(t: number): void {
+  if (t === cachedT) return
+  cachedT = t
+  const s = (t - start) * INV_GLIDE_SECONDS
+  if (!moving || s >= 1) { cachedLevel = target; cachedSpeed = 0; return }
+  const u = s > 0 ? s : 0
   // Cubic Hermite: from `from` with speed `fromSpeed`, to `target` at rest.
-  const m0 = fromSpeed * GLIDE_SECONDS
   const u2 = u * u, u3 = u2 * u
-  out.level = (2 * u3 - 3 * u2 + 1) * from + (u3 - 2 * u2 + u) * m0 + (3 * u2 - 2 * u3) * target
-  out.speed = ((6 * u2 - 6 * u) * from + (3 * u2 - 4 * u + 1) * m0 + (6 * u - 6 * u2) * target) / GLIDE_SECONDS
-  return out
+  const twoU3Minus3U2 = 2 * u3 - 3 * u2
+  cachedLevel = (twoU3Minus3U2 + 1) * from + (u3 - 2 * u2 + u) * m0 - twoU3Minus3U2 * target
+  const sixU2Minus6U = 6 * (u2 - u)
+  cachedSpeed = (sixU2Minus6U * (from - target) + (3 * u2 - 4 * u + 1) * m0) * INV_GLIDE_SECONDS
 }
-const scratch = { level: 0, speed: 0 }
 
 /** The sea level to draw and simulate now, in metres. Equal to the setting once settled. */
 export function seaLevel(): number {
   if (!moving) return target
-  return at(clock(), scratch).level
+  sample(clock())
+  return cachedLevel
 }
 
 /** How fast the sea level is rising now, metres per second (negative while it falls). */
 export function seaLevelSpeed(): number {
   if (!moving) return 0
-  return at(clock(), scratch).speed
+  sample(clock())
+  return cachedSpeed
 }
 
 /** True once the sea has reached the setting. */
@@ -75,7 +84,7 @@ export function onSeaSettled(listener: () => void): () => void {
 export function snapSeaLevel(): void {
   const wasMoving = moving
   target = worldLavaAltitude.value as number
-  from = target; fromSpeed = 0; moving = false
+  from = target; fromSpeed = 0; m0 = 0; moving = false; cachedT = NaN
   clearTimeout(settleTimer)
   if (wasMoving) for (const l of settled) l()
 }
@@ -83,7 +92,7 @@ export function snapSeaLevel(): void {
 function finish(): void {
   if (!moving) return
   moving = false
-  from = target; fromSpeed = 0
+  from = target; fromSpeed = 0; m0 = 0; cachedT = NaN
   clearTimeout(settleTimer)
   for (const l of settled) l()
 }
@@ -91,9 +100,9 @@ function finish(): void {
 /** Start gliding from wherever the sea is now to a new level. */
 function retarget(level: number): void {
   const t = clock()
-  at(t, scratch)
-  from = scratch.level; fromSpeed = scratch.speed
-  target = level; start = t
+  sample(t)
+  from = cachedLevel; fromSpeed = cachedSpeed; m0 = fromSpeed * GLIDE_SECONDS
+  target = level; start = t; cachedT = NaN
   moving = from !== target || fromSpeed !== 0
   clearTimeout(settleTimer)
   if (moving) settleTimer = setTimeout(() => seaSettled(), GLIDE_SECONDS * 1000 + 20)
@@ -103,5 +112,6 @@ params.onChange((id, value) => { if (id === worldLavaAltitude.def.id) retarget(N
 
 /** Tests only: drive the glide from a fake clock in seconds. Pass nothing to restore. */
 export function setSeaClock(next?: () => number): void {
+  cachedT = NaN
   clock = next ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000)
 }
