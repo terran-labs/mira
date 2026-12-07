@@ -60,26 +60,25 @@ export class UnderwaterAmbience {
     this.depth = depth
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
-      this.note('shrimp', 1800 + this.random() * 2400, .012, .12 * layer.shrimp)
+      this.note('shrimp', 1800 + this.random() * 2400, .012, .12 * layer.shrimp, now)
       const rr = this.random()
       this.shrimpAt = now + (.09 + rr * rr * 1.2) / Math.max(.2, layer.shrimp)
     }
     if (!layer.whale) this.whaleAt = Infinity
     else if (!Number.isFinite(this.whaleAt)) this.whaleAt = now + 6 + this.random() * 22
     else if (now >= this.whaleAt) {
-      this.note('whale', 82 + this.random() * 66, 2.5 + this.random() * 2, .09 * layer.whale)
+      this.note('whale', 82 + this.random() * 66, 2.5 + this.random() * 2, .09 * layer.whale, now)
       this.whaleAt = now + 28 + this.random() * 62
     }
     if (layer.creak && now >= this.creakAt) {
-      this.note('creak', 94 + this.random() * 170, .12 + this.random() * .44, .055 * layer.creak)
+      this.note('creak', 94 + this.random() * 170, .12 + this.random() * .44, .055 * layer.creak, now)
       this.creakAt = now + 1.8 + this.random() * 5
     }
   }
 
-  private note(kind: 'shrimp' | 'whale' | 'creak', hz: number, duration: number, gain: number) {
-    const ctx = this.ctx, t = ctx.currentTime
+  private note(kind: 'shrimp' | 'whale' | 'creak', hz: number, duration: number, gain: number, t: number) {
+    const ctx = this.ctx
     const filter = ctx.createBiquadFilter(), envelope = ctx.createGain()
-    const nodes: AudioNode[] = [filter, envelope]
     let source: AudioScheduledSourceNode
     if (kind === 'shrimp') {
       const click = ctx.createBufferSource()
@@ -100,13 +99,14 @@ export class UnderwaterAmbience {
     filter.Q.value = kind === 'creak' ? 4 : .75
     filter.connect(envelope).connect(this.bus)
     let tail = 0
+    let delay: DelayNode | null = null
+    let feedback: GainNode | null = null
     if (kind === 'whale') {
-      const delay = ctx.createDelay(), feedback = ctx.createGain()
+      delay = ctx.createDelay(); feedback = ctx.createGain()
       delay.delayTime.value = .37
       feedback.gain.value = .35
       envelope.connect(delay).connect(feedback).connect(delay)
       feedback.connect(this.bus)
-      nodes.push(delay, feedback)
       tail = 2.6
     }
     envelope.gain.setValueAtTime(0, t)
@@ -116,7 +116,10 @@ export class UnderwaterAmbience {
     const cleanup = () => {
       source.onended = null
       source.disconnect()
-      for (const node of nodes) node.disconnect()
+      filter.disconnect()
+      envelope.disconnect()
+      if (delay) delay.disconnect()
+      if (feedback) feedback.disconnect()
       this.voices.delete(source)
     }
     this.voices.set(source, cleanup)
