@@ -1,4 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
+import { LobbyWarm } from './lobbyWarm'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches } from './flashSwitches'
@@ -41,8 +42,12 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
-  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D): void
+  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string): void
   yieldFrame(label: string): Promise<void>
+  /** True for a real look already confirmed in this scene pass. */
+  prepared?(look: string): boolean
+  /** Let lobby work release an unfinished skin load immediately when a planet is picked. */
+  wait?<T>(work: Promise<T>): Promise<T>
 }
 
 export interface System {
@@ -77,6 +82,8 @@ export interface System {
   prepareClimb?(): void
   /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
   drawCoveredMinimal?(draw: () => void): void
+  /** Submit registered equipment geometry on an alternate covered render target. */
+  drawCoveredGear?(draw: () => void): void
   /** Attach retained player models for the existing Medium to Low preview draw. */
   drawReliefEffects?(level: number, draw: () => void): void
   drawReliefFleet?(allLooks: boolean, draw: () => void): void
@@ -661,6 +668,9 @@ export class Game {
       requested = this.startupWarm !== null
       if (requested) draw = false
       else this.startupWarmPasses = 2
+    } else if (view === 'covered' && this.startupFrames >= 3 && !this.holdDraws &&
+        !this.quality.isLoading && !this.lobbyWarm?.pending && !this.lobbyWarm?.complete) {
+      this.requestStartupPipelines(frameMs, alpha)
     }
     this.renderDt += frameDt
     if (draw) {
@@ -1037,6 +1047,7 @@ export class Game {
     this.setCanvasHidden(held)
     if (held) {
       this.drawHoldGeneration++
+      this.lobbyWarm?.cancel()
       this.abortCoveredClimb()
     } else this.finishHeldClimb()
   }
@@ -1221,6 +1232,10 @@ export class Game {
    * own render context, and materials it built read camera uniforms that never updated.
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
+    if (this.lobbyWarm?.pending) {
+      this.lobbyWarm.cancel()
+      await this.lobbyWarm.pending
+    }
     if (this.holdDraws && this.climbJob) await this.climbJob
     this.finishHeldClimb()
     this.quality?.prepareForEntry?.()
@@ -1349,10 +1364,12 @@ export class Game {
         longFrames.end('Covered precompile', drawStart)
       }
     }
-    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
+    const discoveredLooks = new Map<Set<string>, Set<string>>()
     const bots = this.systems.find(system => system.drawReliefFleet)
     const effects = this.systems.find(system => system.drawReliefEffects)
+    const gear = this.systems.find(system => system.drawCoveredGear)
+    const withGear = (submit: () => void) => gear?.drawCoveredGear ? gear.drawCoveredGear(submit) : submit()
     const drawFleet = (level: number, allLooks: boolean, submit: () => void) => {
       if (!bots?.drawReliefFleet) return submit()
       let firstPose = true
@@ -1375,7 +1392,7 @@ export class Game {
         const shed = this.quality.renderPreset(governor.level, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
           reduced = shed
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
+          await chain.warmCovered({ yieldFrame, draw: () => withGear(() => draw(undefined, 'quality')) }, shed)
         }
       }
       if (discover) {
@@ -1401,6 +1418,22 @@ export class Game {
           draw()
         }
       }
+      const looks = this.confirmedVehicleLooks()
+      const warm: CoveredWarm = {
+        prepared: key => looks.has(key),
+        draw: (kind, root, key) => {
+          draw(kind, 'all', root)
+          if (key) {
+            if (!discover) looks.add(key)
+            else {
+              let requested = discoveredLooks.get(looks)
+              if (!requested) discoveredLooks.set(looks, requested = new Set())
+              requested.add(key)
+            }
+          }
+        },
+        yieldFrame,
+      }
       for (const [index, system] of [...this.systems].entries()) {
         check()
         if (!system.warmCovered) continue
@@ -1416,7 +1449,7 @@ export class Game {
       // exist, draw their actual poses into the reduced target before any bot arrives.
       if (reduced && bots && chain?.warmCovered) {
         const level = reduced.level
-        await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => draw(undefined, 'quality')) }, reduced)
+        await chain.warmCovered({ yieldFrame, draw: () => withGear(() => drawFleet(level, true, () => draw(undefined, 'quality'))) }, reduced)
       }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
@@ -1454,7 +1487,7 @@ export class Game {
           const key = chain.coveredVariantKey?.(target)
           if (key && seen.has(key)) continue
           if (key) seen.add(key)
-          await chain.warmCovered({ yieldFrame, draw: submit }, target)
+          await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
         }
         preparedLevels.add(level)
       }
@@ -1495,12 +1528,16 @@ export class Game {
     }
     await sweep()
     if (batch) {
-      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
+      const ready = await batch.ready()
+      if (!ready) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       discover = false
       // Discovery uses the actual scene and renderer cache. Parked models or changed
       // passes get confirmed again, while an unchanged entry needs only its final draw.
       if (batch.needsConfirmation) await sweep()
+      else if (ready) for (const [looks, requested] of discoveredLooks) {
+        for (const key of requested) looks.add(key)
+      }
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
       batch = null
@@ -1543,6 +1580,7 @@ export class Game {
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
     readonly activeGraphKey?: string | null
+    readonly vehicleWarmContext?: object | null
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
@@ -1595,6 +1633,14 @@ export class Game {
    */
   private startupWarm: Promise<void> | null | undefined
   private startupWarmPasses = 0
+  private lobbyWarm?: LobbyWarm
+
+  private confirmedVehicleLooks(): Set<string> {
+    const lobby = this.lobbyWarm ??= new LobbyWarm()
+    const context = this.postChain?.vehicleWarmContext ?? this.renderer
+    const settings = [this.quality?.governor?.level, vehicleShading.value, this.renderer.samples, params.get('gfx.shadowQuality')?.value].join('/')
+    return lobby.looks(context, settings)
+  }
   /**
    * The first startup frame behind the opaque galaxy drew the world for real, and that draw
    * created every pipeline of the level synchronously: on a Galaxy Z Fold8 at High, 165 draws'
@@ -1609,6 +1655,23 @@ export class Game {
    */
   private requestStartupPipelines(frameMs: number, alpha: number, catchUp = false): Promise<void> | null {
     if (this.holdDraws) return null
+    if (this.startupFrames >= 3) {
+      const confirmed = this.confirmedVehicleLooks()
+      const idle = () => !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
+        this.view() === 'covered' && !this.quality.isLoading &&
+        !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
+      // A reserve can register equipment as it is made. Visit gear after the actual vehicles.
+      const systems = this.systems.filter(system => system.warmCovered && !system.drawCoveredGear)
+      const gear = this.systems.find(system => system.drawCoveredGear)
+      if (gear) systems.push(gear)
+      this.lobbyWarm!.start(systems, confirmed, idle, () => CoveredPipelines.forRenderer(this.renderer, this.scene), () => {
+        // Warm only the real pose exposed by the current system; the ordinary loop stays hidden.
+        for (const system of this.systems) system.prepareCoveredDraw?.()
+        for (const system of this.systems) system.prepareWorldDraw?.()
+        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      })
+      return null
+    }
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
     if (!batch) return null
     this.startupWarmPasses++

@@ -184,7 +184,8 @@ How the governor applies them:
 - **Behind the opaque galaxy the loop ticks about 30 times a second** (`COVERED_TICK_MS` in
   `src/core/renderOptions.ts`, `Game.coveredTickSkipped`), or at the cap when the cap is slower,
   once startup's three world draws are done. The world is simulated for the room in fewer,
-  longer turns (physics catches up in fixed steps) and drawn for nobody. Measured reason: on
+  longer turns (physics catches up in fixed steps). The ordinary frame loop stops drawing
+  the world; the idle lobby can still prepare retained vehicle and equipment looks. On
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
 - **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
@@ -268,9 +269,11 @@ pass (issues #398 and #399, 6 December 2026).
   Enforced by `tools/gl-error-probe.mjs`, one of the release
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. Materials are built during the covered entry preparation
-  (a system's `precompileMeshes`, driven from `src/core/Game.ts`) or behind the settings veil
-  during a quality change (`precompileQualityMeshes`).
+  vehicle switch, and fails on any. After startup, the idle galaxy prepares the available player
+  vehicles, bot reserve looks, Zorb shields and weapons one look per available frame. A
+  planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
+  destination's actual rendering layout. World materials are prepared under entry cover
+  and quality changes use the settings veil (`src/core/Game.ts`, issue #408, 7 December 2026).
 - Covered entry allows 15 seconds without progress. Its total budget is 45 seconds on
   WebGPU and 90 seconds on WebGL 2, where a cold link can occupy the browser thread.
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU

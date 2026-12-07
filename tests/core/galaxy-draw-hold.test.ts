@@ -54,6 +54,68 @@ it('a tap between startup pipeline slices discards the stale meshes even if the 
   expect(game.renderer.render).toHaveBeenCalledTimes(4)
 })
 
+it('warms one real look per idle frame and skips its confirmed draw when the player taps', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { hidden: false })
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
+  vi.stubGlobal('requestIdleCallback', (idle: () => void) => setTimeout(idle, 1))
+  const game = flightGame()
+  Object.assign(game, { view: () => 'covered', paused: false, startupFrames: 3 })
+  game.quality.isLoading = false
+  const draws: string[] = []
+  game.systems = [{
+    async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
+      for (const key of ['player:jet', 'player:tank']) {
+        if (warm.prepared?.(key)) continue
+        await warm.yieldFrame(key)
+        warm.draw(key, undefined, key)
+        draws.push(key)
+      }
+    },
+  }]
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(null)
+  game.requestStartupPipelines(16, 0)
+  await vi.advanceTimersByTimeAsync(34)
+  expect(draws).toEqual(['player:jet'])
+  game.holdDraws = true
+  game.holdDraws = false
+  await vi.advanceTimersByTimeAsync(100)
+  expect(draws).toEqual(['player:jet'])
+  game.requestStartupPipelines(16, 0)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(draws).toEqual(['player:jet', 'player:tank'])
+  expect(game.renderer.render).toHaveBeenCalledTimes(2)
+})
+
+it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { hidden: false })
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
+  const game = flightGame()
+  Object.assign(game, { view: () => 'covered', paused: false, startupFrames: 3 })
+  game.quality.isLoading = false
+  let finishSkin!: () => void
+  const skin = new Promise<void>(resolve => { finishSkin = resolve })
+  let waiting = false
+  game.systems = [{
+    async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
+      waiting = true
+      await warm.wait!(skin)
+      warm.draw('buggy', undefined, 'player:buggy')
+    },
+  }]
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(null)
+  game.requestStartupPipelines(16, 0)
+  await vi.advanceTimersByTimeAsync(17)
+  expect(waiting).toBe(true)
+  game.holdDraws = true
+  await game.lobbyWarm.pending
+  finishSkin()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(game.renderer.render).not.toHaveBeenCalled()
+  expect(game.confirmedVehicleLooks().has('player:buggy')).toBe(false)
+})
+
 it('applies a deferred viewport change before the explicit cloud-covered warmup', async () => {
   const game = flightGame(), phases: string[] = []
   game.quality.governor = { level: 2 }

@@ -1385,13 +1385,19 @@ export function warmZorbShields(game: Game): System {
       return prepare()
     },
     async warmCovered(warm) {
-      await warm.yieldFrame('Preparing Zorb shields')
-      const layouts = prepare()
-      try {
-        for (const mesh of layouts) mesh.visible = true
-        warm.draw()
-      } finally {
-        for (const mesh of meshes) { mesh.visible = false; mesh.removeFromParent() }
+      const variants = levelNumber(graphicsLevel.value) === 0 ? 4 : 6
+      for (let i = 0; i < variants; i++) {
+        const key = `zorb:${variants}:${i}`
+        if (warm.prepared?.(key)) continue
+        await warm.yieldFrame('Preparing Zorb shields')
+        const mesh = prepare()[i]
+        if (!mesh) return
+        try {
+          mesh.visible = true
+          warm.draw(undefined, mesh, key)
+        } finally {
+          for (const shield of meshes) { shield.visible = false; shield.removeFromParent() }
+        }
       }
     },
     dispose() {

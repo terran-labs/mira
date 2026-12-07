@@ -126,6 +126,8 @@ export function createVehicleSwapper(
       for (const kind of order) {
         if (disposed) return
         const key = canonicalVehicleKind(kind)
+        const look = 'player:' + key
+        if (cache.has(key) && warm.prepared?.(look)) continue
         warmStats.current = kind
         let vehicle = cache.get(key)
         if (!vehicle) {
@@ -148,12 +150,15 @@ export function createVehicleSwapper(
             }
           }
         }
-        if (vehicle instanceof MiraBuggy && !(await vehicle.waitForCoveredBody())) continue
+        if (vehicle instanceof MiraBuggy) {
+          const body = vehicle.waitForCoveredBody()
+          if (!(await (warm.wait ? warm.wait(body) : body))) continue
+        }
         if (disposed) return
         await warm.yieldFrame(`Warming ${kind}`)
         if (disposed) return
         try {
-          drawPlayerVehicleWarm(game, slot.current, vehicle, warm)
+          drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: (kind, root) => warm.draw(kind, root, look) })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
           console.warn('Covered vehicle warm draw failed', kind, error)

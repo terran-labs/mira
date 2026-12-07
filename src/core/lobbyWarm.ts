@@ -1,0 +1,78 @@
+import type { CoveredWarm, System } from './Game'
+import type { CoveredPipelines } from './coveredPipelines'
+
+/** Confirmed real looks belong to the scene pass that owns their render objects. */
+export class LobbyWarm {
+  private readonly contexts = new WeakMap<object, { settings: string; looks: Set<string> }>()
+  private stop?: AbortController
+  pending?: Promise<void>
+  complete = false
+
+  looks(context: object, settings: string): Set<string> {
+    let stored = this.contexts.get(context)
+    if (stored?.settings !== settings) {
+      stored = { settings, looks: new Set() }
+      this.contexts.set(context, stored)
+    }
+    return stored.looks
+  }
+
+  cancel(): void { this.stop?.abort() }
+
+  start(systems: System[], confirmed: Set<string>, idle: () => boolean,
+    batchFor: () => CoveredPipelines | null, draw: CoveredWarm['draw']): void {
+    if (this.pending || this.complete || !idle()) return
+    const stop = this.stop = new AbortController()
+    const signal = stop.signal
+    const check = () => {
+      if (!idle()) stop.abort()
+      signal.throwIfAborted()
+    }
+    const cancelled = new Promise<never>((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    const wait = <T>(work: Promise<T>) => Promise.race([work, cancelled])
+    // A new animation frame gives the galaxy and its input a turn even on a fast driver.
+    const yieldFrame = async () => {
+      check()
+      await wait(new Promise<void>(resolve => requestAnimationFrame(() => {
+        if (!signal.aborted && typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 100 })
+        else resolve()
+      })))
+      check()
+    }
+    const run = async () => {
+      await yieldFrame()
+      for (const system of systems) {
+        if (!system.warmCovered) continue
+        const batch = batchFor()
+        const requested = new Set<string>()
+        const sweep = (discover: boolean) => system.warmCovered!({
+          yieldFrame, wait,
+          prepared: key => confirmed.has(key) || (!discover && batch !== null && !requested.has(key)),
+          draw(kind, root, key) {
+            check()
+            if (batch) batch.run(discover, () => draw(kind, root))
+            else draw(kind, root)
+            if (key) (discover ? requested : confirmed).add(key)
+          },
+        })
+        await sweep(batch !== null)
+        check()
+        if (!batch) continue
+        if (!await wait(batch.ready())) continue
+        check()
+        if (batch.needsConfirmation) await sweep(false)
+        else for (const key of requested) confirmed.add(key)
+      }
+      check()
+      this.complete = true
+    }
+    this.pending = run().catch(error => {
+      if (!signal.aborted) {
+        // Covered entry will retry. Do not spin a failing renderer in the idle lobby.
+        this.complete = true
+        console.warn('Lobby vehicle preparation failed', error)
+      }
+    }).finally(() => { this.stop = undefined; this.pending = undefined })
+  }
+}
