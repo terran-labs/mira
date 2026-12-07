@@ -20,6 +20,9 @@ export type NameSource = 'typed' | 'generated'
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 const storage = (): Store | null => { try { return localStorage } catch { return null } }
 
+const CONTROL_OR_BIDI_RE = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿<>]/g
+const SPACE_RE = /\s+/g
+
 /**
  * A name as the room would show it: no control or formatting characters, no angle brackets,
  * single spaces, trimmed, at most MAX_NAME_LENGTH characters. Empty when nothing is left.
@@ -27,8 +30,9 @@ const storage = (): Store | null => { try { return localStorage } catch { return
 export function cleanPlayerName(raw: string): string {
   const s = stripBadgeLookalikes(raw.normalize('NFC'))
     // Control characters and the invisible direction overrides that can scramble a label.
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿<>]/g, '')
-    .replace(/\s+/g, ' ').trim()
+    .replace(CONTROL_OR_BIDI_RE, '')
+    .replace(SPACE_RE, ' ').trim()
+  if (s.length <= MAX_NAME_LENGTH) return s
   return [...s].slice(0, MAX_NAME_LENGTH).join('').trim()
 }
 
@@ -67,8 +71,7 @@ export function savedPlayerName(store: Store | null = storage()): { name: string
 export function restorePlayerName(saved: { name: string | null; source: string | null }, store: (Store & Partial<Pick<Storage, 'removeItem'>>) | null = storage()): void {
   if (!store) return
   try {
-    for (const [key, value] of [[NAME_KEY, saved.name], [SOURCE_KEY, saved.source]] as const) {
-      if (value === null) store.removeItem?.(key); else store.setItem(key, value)
-    }
+    if (saved.name === null) store.removeItem?.(NAME_KEY); else store.setItem(NAME_KEY, saved.name)
+    if (saved.source === null) store.removeItem?.(SOURCE_KEY); else store.setItem(SOURCE_KEY, saved.source)
   } catch { /* Storage is optional. */ }
 }
