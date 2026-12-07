@@ -4,11 +4,11 @@
  * use a horizontal slab. Scene depth clips the march, including when flying inside it.
  * This adds cloud self-shadowing, not cloud shadows on terrain. No textures are downloaded.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { Vector2, Vector3, type Node } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   interleavedGradientNoise, inverseSqrt, max, min, mix, renderGroup, rtt,
-  screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
+  screenCoordinate, select, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -22,6 +22,15 @@ import { cloudVolumeStrata } from './cloudStrata'
 
 type N = any
 export const CLOUD_STEPS = 24
+
+const hermite = (x: N, e0: N | number, invSpan: number): Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> => {
+  const t = clamp(float(e1).sub(x).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
 export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
@@ -65,7 +74,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
         ]
         for (const [tap, td, wx, wy] of taps) {
           const tapDistance = getViewPosition(tap, td, projInv).length()
-          const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).mul(invDistance)))
+          const compatible = invHermite(abs(tapDistance.sub(distance)).mul(invDistance), 0.2, 1 / 0.15)
           const weight = wx.mul(wy).mul(compatible).toVar()
           sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
         }
@@ -225,8 +234,8 @@ export function cloudVolume(
         // defer vertical envelope smoothsteps until the coarse field clears the threshold.
         const approx = oct1.add(0.25).toVar()
         If(approx.greaterThan(threshold), () => {
-          const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
-          result.assign(smoothstep(threshold, threshold.add(0.08), approx).mul(layer).mul(density))
+          const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
+          result.assign(hermite(approx, threshold, 12.5).mul(layer).mul(density))
         })
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
@@ -237,10 +246,10 @@ export function cloudVolume(
           If(oct12.add(0.2).greaterThan(threshold), () => {
             const field = oct12.add(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), cells4, invCells4).mul(0.2)).toVar()
             If(field.greaterThan(threshold), () => {
-              const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
+              const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
               // Sparse coverage must survive integration along a long, grazing ray: a low
               // threshold can fill most of the sky even when each individual sample is sparse.
-              result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
+              result.assign(hermite(field, threshold, 12.5).mul(layer).mul(density))
             })
           })
         })
@@ -316,7 +325,7 @@ export function cloudVolume(
         const invSqrtG = inverseSqrt(gDen).toVar()
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
-        const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y)).toVar()
+        const band = invHermite(direction.y, SKY_HAZE_TOP, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
         const hasHaze = (air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)).toVar()
         // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome and airless worlds.
         const hazeColour = vec3(ambient).toVar()
