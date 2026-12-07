@@ -9,16 +9,23 @@ import type { SceneryOccupancy } from './sceneryOccupancy'
 export interface ThermalVent { x: number; y: number; z: number; height: number }
 const CAPACITY = 12
 const MOUTH_OFFSETS = [0, -1.5, 1.8] as const
+const MOUTH_COS = MOUTH_OFFSETS.map(o => Math.cos(o))
+const MOUTH_SIN = MOUTH_OFFSETS.map(o => Math.sin(o))
+const INV_U32 = 1 / 4294967296
+const INV_9 = 1 / 9
+const INV_3 = 1 / 3
 
 export function placeThermalVents(data: TerrainData, sampler: HeightSampler, sea: number, occupancy: SceneryOccupancy): ThermalVent[] {
   const result: ThermalVent[] = []
   const normal = {x:0,y:1,z:0}
-  const sample = (i: number, axis: number) => (hash2(i, axis, data.seed + 354) >>> 0) / 4294967296
+  const seed = data.seed + 354
+  const size = data.size
   for (let i = 0; i < 800 && result.length < CAPACITY; i++) {
-    const x = (sample(i, 0) - 0.5) * data.size, z = (sample(i, 1) - 0.5) * data.size
+    const x = ((hash2(i, 0, seed) >>> 0) * INV_U32 - 0.5) * size
+    const z = ((hash2(i, 1, seed) >>> 0) * INV_U32 - 0.5) * size
     const y = sampler.heightAt(x, z)
     if (!(sea - y > 12) || sampler.normalAt(x,z,normal).y < 0.91 || occupancy.overlaps(x, z, 3, 4)) continue
-    result.push({ x, y, z, height: 2.2 + 2.6 * sample(i, 2) })
+    result.push({ x, y, z, height: 2.2 + 2.6 * ((hash2(i, 2, seed) >>> 0) * INV_U32) })
     occupancy.register({ x, z, radius: 3, clearance: 4, category: 'thermal vent' })
   }
   return result
@@ -28,7 +35,12 @@ export function placeThermalVents(data: TerrainData, sampler: HeightSampler, sea
 export function ventLift(dx: number, dz: number, aboveBed: number, depth: number): number {
   const radiusSq = dx * dx + dz * dz
   if (!(radiusSq < 9 && aboveBed > 0 && aboveBed < 12 && depth > 0)) return 0
-  return 2.4 * (1 - radiusSq / 9) ** 2 * Math.min(1, aboveBed, depth, (12 - aboveBed) / 3)
+  const radial = 1 - radiusSq * INV_9
+  let edge = aboveBed < 1 ? aboveBed : 1
+  if (depth < edge) edge = depth
+  const topFade = (12 - aboveBed) * INV_3
+  if (topFade < edge) edge = topFade
+  return 2.4 * radial * radial * edge
 }
 
 /** A hollow mineral lip and fluted walls, continuous from the foot into the dark throat. */
@@ -40,14 +52,17 @@ export class Chimneys {
   private readonly endPrepassSkip: () => void
   constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
     const profile = [[1.35,-0.25],[1.2,0.02],[0.77,0.16],[0.62,0.36],[0.7,0.48],[0.57,0.56],[0.49,0.79],[0.53,0.95],[0.47,1],[0.32,0.985],[0.26,0.87],[0.21,0.65]]
-    const g = new T.LatheGeometry(profile.map(([r,y]) => new T.Vector2(r,y)), 28)
+    const pts: T.Vector2[] = new Array(profile.length)
+    for (let i = 0; i < profile.length; i++) pts[i] = new T.Vector2(profile[i][0], profile[i][1])
+    const g = new T.LatheGeometry(pts, 28)
     const pos = g.attributes.position
     const colors = new Float32Array(pos.count * 3)
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
       const angle = Math.atan2(z,x)
       const rib = 1 + 0.09 * Math.cos(7*angle + y) + 0.05 * Math.sin(3*angle - 2*y)
-      const mineral = 0.12 + 0.025 * Math.sin(17*y + 2*angle) + 0.07 * Math.max(0,y)**3
+      const yPos = y > 0 ? y : 0
+      const mineral = 0.12 + 0.025 * Math.sin(17*y + 2*angle) + 0.07 * yPos * yPos * yPos
       const ci = i * 3
       colors[ci] = mineral * 0.97; colors[ci + 1] = mineral * 0.89; colors[ci + 2] = mineral * 0.77
       pos.setXYZ(i, x*rib + 0.22*y*y, y + 0.018*Math.sin(3*angle), z*rib)
@@ -90,7 +105,7 @@ export class Chimneys {
       const x = dsx <= halfSize && dsx >= -halfSize ? site.x : nearestImage(site.x, eye.x, size)
       const z = dsz <= halfSize && dsz >= -halfSize ? site.z : nearestImage(site.z, eye.z, size)
       const dx = x - eye.x, dz = z - eye.z
-      if (dx * dx + dz * dz > 32400) continue
+      if (dx > 180 || dx < -180 || dz > 180 || dz < -180 || dx * dx + dz * dz > 32400) continue
       const angle = site.height * 3
       const cosA = Math.cos(angle), sinA = Math.sin(angle)
       for (let oi = 0; oi < MOUTH_OFFSETS.length; oi++) {
@@ -100,8 +115,9 @@ export class Chimneys {
         const radius = side ? 0.5 : 1
         const py = side ? sampler.heightAt(px, pz) : site.y
         const sy = site.height * (side ? 0.38 : 1)
-        const yaw = angle + offset
-        const cy = Math.cos(yaw) * radius, sya = Math.sin(yaw) * radius
+        const moC = MOUTH_COS[oi], moS = MOUTH_SIN[oi]
+        const cy = (cosA * moC - sinA * moS) * radius
+        const sya = (sinA * moC + cosA * moS) * radius
         const o = (count++) * 16
         matArr[o] = cy; matArr[o + 1] = 0; matArr[o + 2] = -sya; matArr[o + 3] = 0
         matArr[o + 4] = 0; matArr[o + 5] = sy; matArr[o + 6] = 0; matArr[o + 7] = 0
@@ -109,8 +125,9 @@ export class Chimneys {
         matArr[o + 12] = px; matArr[o + 13] = py; matArr[o + 14] = pz; matArr[o + 15] = 1
       }
     }
-    this.mesh.count = Math.max(1,count)
-    this.mesh.visible = count > 0
+    this.mesh.count = count > 1 ? count : 1
+    const vis = count > 0
+    if (this.mesh.visible !== vis) this.mesh.visible = vis
     if (count) {
       this.mesh.instanceMatrix.clearUpdateRanges()
       this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
