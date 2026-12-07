@@ -67,6 +67,7 @@ const LAVA_BODY: LiquidBody = { kind: 'sea', liquid: 'lava', frozen: false }
 
 /** How far past the simulated square the sea is drawn. Beyond the fog in every direction. */
 const SEA_REACH = 24000
+const INV_PI = 1 / Math.PI
 const EMPTY_COMPONENTS: readonly never[] = []
 
 type Ground = { size: number; heightAt(x: number, z: number): number }
@@ -205,7 +206,8 @@ class GeyserPlume {
         const pUv = uv().sub(0.5).toVar()
         const r2 = pUv.dot(pUv).toVar()
         If(r2.lessThan(0.25), () => {
-          const d = float(1).sub(smoothstep(0.06, 0.5, r2.sqrt())).toVar()
+          const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
+          const d = float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))).toVar()
           out.assign(d.mul(d))
         })
         return out
@@ -706,9 +708,12 @@ export class Volcanics implements System {
     const opts = this.drawnSeaOpts
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
-      let reach = VISUAL_DETAIL_MAX
-      for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
-      const nearBand = Boolean(waterUnderwater.value && !SEA_BODY.frozen && Math.abs(cam.y - level) < LENS_BAND + reach)
+      let nearBand = false
+      if (waterUnderwater.value && !SEA_BODY.frozen) {
+        let reach = VISUAL_DETAIL_MAX
+        for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
+        nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
+      }
       opts.level = level
       opts.components = field.components
       opts.cell = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base
@@ -885,12 +890,12 @@ export class Volcanics implements System {
     }
     let r = 0, g = 0, b = 0
     const sun = this.bankSun, sky = this.bankSky
-    if (sun) {
-      const p = sun.position, up = Math.max(0, p.y / (p.length() || 1)) * sun.intensity
+    if (sun && sun.position.y > 0) {
+      const p = sun.position, up = (p.y / (p.length() || 1)) * sun.intensity
       r += sun.color.r * up; g += sun.color.g * up; b += sun.color.b * up
     }
     if (sky) { r += sky.color.r * sky.intensity; g += sky.color.g * sky.intensity; b += sky.color.b * sky.intensity }
-    setBankLight(r / Math.PI, g / Math.PI, b / Math.PI)
+    setBankLight(r * INV_PI, g * INV_PI, b * INV_PI)
   }
 
   private clear(): void {
