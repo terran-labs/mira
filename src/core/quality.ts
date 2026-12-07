@@ -397,6 +397,10 @@ export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
  */
 export const thermalGuard = defineParam({ id: 'gfx.thermalGuard', label: 'Step down when the device is hot', group: 'Graphics', scope: 'client', default: true })
 export const entrySliceMs = defineParam({ id: 'gfx.entrySliceMs', label: 'World entry work per slice (ms)', group: 'Graphics', scope: 'client', default: 80, min: 8, max: 250, step: 1 })
+export const lobbyVehiclePreload = defineParam<boolean>({
+  id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
+  scope: 'client', default: false, betaDefault: true,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'

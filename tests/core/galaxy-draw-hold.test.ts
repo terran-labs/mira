@@ -2,8 +2,13 @@ import { Mesh, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
+import { lobbyVehiclePreload } from '../../src/core/quality'
+import { defaultForChannel } from '../../shared/params'
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => {
+  lobbyVehiclePreload.value = lobbyVehiclePreload.def.default
+  vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
+})
 
 // Exercise a real Game's scheduling and draw methods without opening a GPU device.
 function flightGame() {
@@ -54,7 +59,8 @@ it('a tap between startup pipeline slices discards the stale meshes even if the 
   expect(game.renderer.render).toHaveBeenCalledTimes(4)
 })
 
-it('warms one real look per idle frame and skips its confirmed draw when the player taps', async () => {
+it.each(['tap', 'disable'])('warms one real look per frame and stops queued work on %s', async reason => {
+  lobbyVehiclePreload.value = true
   vi.useFakeTimers()
   vi.stubGlobal('document', { hidden: false })
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
@@ -91,10 +97,13 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
   game.requestStartupPipelines(16, 0)
   await vi.advanceTimersByTimeAsync(34)
   expect(draws).toEqual(['player:jet'])
-  game.holdDraws = true
-  game.holdDraws = false
+  if (reason === 'tap') {
+    game.holdDraws = true
+    game.holdDraws = false
+  } else lobbyVehiclePreload.value = false
   await vi.advanceTimersByTimeAsync(100)
   expect(draws).toEqual(['player:jet'])
+  lobbyVehiclePreload.value = true
   game.requestStartupPipelines(16, 0)
   await vi.advanceTimersByTimeAsync(100)
   expect(draws).toEqual(['player:jet', 'player:hovercraft'])
@@ -104,6 +113,7 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
 })
 
 it('leaves vehicle work under cover when the driver lacks parallel compilation', async () => {
+  lobbyVehiclePreload.value = true
   vi.useFakeTimers()
   vi.stubGlobal('document', { hidden: false })
   vi.stubGlobal('requestAnimationFrame', vi.fn((frame: () => void) => setTimeout(frame, 16)))
@@ -124,6 +134,7 @@ it('leaves vehicle work under cover when the driver lacks parallel compilation',
 })
 
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
+  lobbyVehiclePreload.value = true
   vi.useFakeTimers()
   vi.stubGlobal('document', { hidden: false })
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
@@ -151,6 +162,22 @@ it('releases an unfinished skin load on a planet tap without submitting its stal
   await vi.advanceTimersByTimeAsync(100)
   expect(game.renderer.render).not.toHaveBeenCalled()
   expect(game.confirmedVehicleLooks().has('player:buggy')).toBe(false)
+})
+
+it('enables idle preparation only on beta and still executes covered entry when disabled', async () => {
+  expect(lobbyVehiclePreload.def.scope).toBe('client')
+  expect(defaultForChannel(lobbyVehiclePreload.def, 'beta')).toBe(true)
+  expect(defaultForChannel(lobbyVehiclePreload.def, 'production')).toBe(false)
+  lobbyVehiclePreload.value = false
+  const game = flightGame()
+  Object.assign(game, { startupFrames: 3, view: () => 'covered', paused: false })
+  game.quality.isLoading = false
+  game.quality.governor = { level: 2 }
+  game.warmEntry = vi.fn(async () => {})
+  expect(game.requestStartupPipelines(16, 0)).toBeNull()
+  expect(game.lobbyWarm).toBeUndefined()
+  await game.precompile()
+  expect(game.warmEntry).toHaveBeenCalledOnce()
 })
 
 it('applies a deferred viewport change before the explicit cloud-covered warmup', async () => {

@@ -32,7 +32,7 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapMs, loadingProgress, lobbyVehiclePreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
@@ -311,6 +311,7 @@ export class Game {
     }
     params.onChange((id, value) => {
       if (id === worldGravity.def.id) this.world.gravity = { x: 0, y: -(value as number), z: 0 }
+      if (id === lobbyVehiclePreload.def.id && !value) this.lobbyWarm?.cancel()
     })
     reportLoading('world', 0.7)
     this.buildMark = performance.now()
@@ -670,7 +671,7 @@ export class Game {
       requested = this.startupWarm !== null
       if (requested) draw = false
       else this.startupWarmPasses = 2
-    } else if (view === 'covered' && this.startupFrames >= 3 && !this.holdDraws &&
+    } else if (lobbyVehiclePreload.value && view === 'covered' && this.startupFrames >= 3 && !this.holdDraws &&
         !this.quality.isLoading && !this.lobbyWarm?.pending && !this.lobbyWarm?.complete) {
       this.requestStartupPipelines(frameMs, alpha)
     }
@@ -1650,8 +1651,9 @@ export class Game {
   private requestStartupPipelines(frameMs: number, alpha: number, catchUp = false): Promise<void> | null {
     if (this.holdDraws) return null
     if (this.startupFrames >= 3) {
+      if (!lobbyVehiclePreload.value) return null
       const confirmed = this.confirmedVehicleLooks()
-      const idle = () => !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
+      const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
         this.view() === 'covered' && !this.quality.isLoading &&
         !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
       // A reserve can register equipment as it is made. Visit gear after the actual vehicles.
