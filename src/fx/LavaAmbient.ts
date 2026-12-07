@@ -29,7 +29,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
@@ -51,6 +51,14 @@ const FIRES = 10, FIRE_SPREAD = 5
  * lines, embers, sparks, and the rest smoke wisps.
  */
 const KIND = { great: 0.05, tongue: 0.38, line: 0.5, ember: 0.84, spark: 0.93 } as const
+
+const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> =>
+  float(1).sub(hermite(x, lo, invSpan))
 
 /** Particles to draw for a total lava budget and the two amount sliders, never above the ambient share. */
 export function ambientCount(budget: number, fire = 1, embers = 1): number {
@@ -144,7 +152,7 @@ export class LavaAmbient implements System {
       return { age, own: fract(hop.add(seed.xy)).toVar() }
     }
     const patchAt = (home: T.Node<'vec2'>) =>
-      smoothstep(0.38, 0.56, fireNoise(home.mul(0.022).sub(this.wind.mul(time.mul(0.02)))).mul(0.7).add(fireNoise(home.mul(0.09).add(time.mul(0.05))).mul(0.3)))
+      hermite(fireNoise(home.mul(0.022).sub(this.wind.mul(time.mul(0.02)))).mul(0.7).add(fireNoise(home.mul(0.09).add(time.mul(0.05))).mul(0.3)), 0.38, 1 / 0.18)
 
     // Partitioned vertex paths: each of the 3 meshes holds only its own kind, so flames skip
     // ember curl/pow, embers skip fire-cell gathering, and smoke skips patch noise + curl + pow.
@@ -158,8 +166,8 @@ export class LavaAmbient implements System {
       const gathered = cellOf.add(fireAt).mul(1 / FIRES).add(within.sub(0.5).mul(select(isLine, float((FIRE_SPREAD * 1.6) * invFlameBox), float(FIRE_SPREAD * invFlameBox))))
       const home = fract(gathered.sub(camXZ.mul(invFlameBox))).sub(0.5).mul(flameBox).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
-      const inBox = float(1).sub(smoothstep(float(flameBox * 0.38), float(flameBox * 0.5), offCentre.x.max(offCentre.y))).toVar()
-      // Guard bed texture fetch, patch noise, swell sines, age smoothsteps, breathe, and lean so dry-land and
+      const inBox = invHermite(offCentre.x.max(offCentre.y), flameBox * 0.38, 1 / (flameBox * 0.12)).toVar()
+      // Guard bed texture fetch, patch noise, swell sines, age Hermite curves, breathe, and lean so dry-land and
       // box-culled flame instances skip up to 17 ops and collapse to zero cleanly.
       const flameGeom = Fn(() => {
         const outQuad = vec3(home.x, this.level, home.y).toVar()
@@ -168,15 +176,15 @@ export class LavaAmbient implements System {
         If(fireCap.greaterThan(0.02).and(inBox.greaterThan(0.02)), () => {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12), () => {
-            const open = smoothstep(0.35, 0.8, depth).toVar()
-            const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth))).toVar()
+            const open = hermite(depth, 0.35, 1 / 0.45).toVar()
+            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
             const openWeight = float(0).toVar()
             If(open.greaterThan(0.001), () => {
               openWeight.assign(open.mul(patchAt(home)))
             })
             const where = inBox.mul(openWeight.max(shore.mul(0.85))).mul(fireCap).toVar()
             If(where.greaterThan(0.02), () => {
-              const grow = smoothstep(0, 0.2, age).toVar(), die = float(1).sub(smoothstep(0.68, 1, age)).toVar()
+              const grow = hermite(age, 0, 5).toVar(), die = invHermite(age, 0.68, 1 / 0.32).toVar()
               const basePos = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(swellLift(home)), home.y).toVar()
               const scale = this.fire.max(0.5).min(1.5).toVar()
               const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1))).toVar()
@@ -186,7 +194,7 @@ export class LavaAmbient implements System {
               const h = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe).toVar()
               const lean = this.wind.mul(h).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(h.mul(0.05)))
               outQuad.assign(uprightQuad(basePos, w, h, lean))
-              outStr.assign(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, basePos.sub(cameraPosition).length())))
+              outStr.assign(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(hermite(basePos.sub(cameraPosition).length(), 2.5, 1 / 6.5)))
             })
           })
         })
@@ -223,7 +231,7 @@ export class LavaAmbient implements System {
       const { age, own } = lifeCycle(life)
       const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
-      const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y))).toVar()
+      const inBox = invHermite(offCentre.x.max(offCentre.y), BOX * 0.38, 1 / (BOX * 0.12)).toVar()
       // Guard bed fetch, patch noise, ember curl/pow, and swell sines behind live-box & depth tests,
       // and branch ember vs spark trajectories so sparks skip curl noise + pow(1.6).
       // Returns vec4(worldPos, where) so size and glow skip dead instances with one shared Fn evaluation.
@@ -234,8 +242,8 @@ export class LavaAmbient implements System {
         If(emberCap.greaterThan(0.02).and(inBox.greaterThan(0.02)), () => {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12), () => {
-            const open = smoothstep(0.35, 0.8, depth).toVar()
-            const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
+            const open = hermite(depth, 0.35, 1 / 0.45).toVar()
+            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2))
             const patch = float(0).toVar()
             If(open.greaterThan(0.001), () => {
               patch.assign(patchAt(home))
@@ -276,7 +284,7 @@ export class LavaAmbient implements System {
         const out = vec4(0, 0, 0, 0).toVar()
         const w = emberVert.w.toVar()
         If(w.greaterThan(0.02), () => {
-          const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
+          const fade = hermite(age, 0, 10).mul(invHermite(age, 0.6, 2.5))
           const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
           const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
           out.assign(vec4(glowCol, fade.mul(w)))
@@ -288,8 +296,8 @@ export class LavaAmbient implements System {
         const out = float(0).toVar()
         const r2 = gp.dot(gp).toVar()
         If(vGlow.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
-          const core = float(1).sub(smoothstep(0.08, 0.5, gp.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, gp.y.abs())))
-          const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
+          const core = invHermite(gp.x.abs(), 0.08, 1 / 0.42).mul(invHermite(gp.y.abs(), 0.25, 1 / 0.75))
+          const haloBase = invHermite(r2.sqrt(), 0, 1).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
         })
         return out
@@ -306,7 +314,7 @@ export class LavaAmbient implements System {
       const { age, own } = lifeCycle(life)
       const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ).toVar()
       const offCentre = home.sub(camXZ).abs().toVar()
-      const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y))).toVar()
+      const inBox = invHermite(offCentre.x.max(offCentre.y), BOX * 0.38, 1 / (BOX * 0.12)).toVar()
       // Only shoreline instances (shore > 0.02, ~10% of the box) draw smoke; guard bed fetch, fade, and swell sines.
       const smokeVert = Fn(() => {
         const outPos = vec3(home.x, this.level, home.y).toVar()
@@ -315,9 +323,9 @@ export class LavaAmbient implements System {
         If(emberCap.greaterThan(0.02).and(inBox.greaterThan(0.02)), () => {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12).and(depth.lessThan(0.95)), () => {
-            const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth))).toVar()
+            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
             If(shore.greaterThan(0.02), () => {
-              const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
+              const fade = hermite(age, 0, 10).mul(invHermite(age, 0.6, 2.5))
               const drift = this.wind.mul(age).mul(life).mul(0.6).toVar()
               outPos.assign(vec3(home.x.add(drift.x), this.level.add(0.04).add(swellLift(home)).add(age.mul(3.5)), home.y.add(drift.y)))
               outAlpha.assign(fade.mul(shore).mul(inBox).mul(emberCap).mul(0.26).mul(L.smoke))
@@ -332,7 +340,7 @@ export class LavaAmbient implements System {
       const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(smokeVert.w.greaterThan(0).select(1, 0))
       smoke.scaleNode = vec2(wisp, wisp)
       const q = uv().mul(2).sub(1).toVar()
-      const vSmoke = varying(vec2(smoothstep(0, 0.5, age), smokeVert.w))
+      const vSmoke = varying(vec2(hermite(age, 0, 2), smokeVert.w))
       const vSmokeOff = vec4(
         seed.xy.mul(41).add(vec2(0, time.mul(-0.25))),
         seed.xy.mul(17).add(vec2(time.mul(0.05), time.mul(-0.2))),
@@ -345,11 +353,11 @@ export class LavaAmbient implements System {
         const r2 = float(q.dot(q)).toVar()
         If(vSmoke.y.greaterThan(0.001).and(r2.lessThan(0.8464)), () => {
           const ragged = float(fireNoise(q.mul(1.9).add(vSmokeOff.xy))).toVar()
-          const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
+          const puffBase = invHermite(r2.sqrt().add(ragged.mul(0.35)), 0, 1 / 0.92).toVar()
           If(puffBase.greaterThan(0.001), () => {
             const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
             const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
-            const col = mix(vWarmCol, vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+            const col = mix(vWarmCol, vec3(0.27, 0.25, 0.28), vSmoke.x.max(hermite(q.y, -0.6, 1 / 1.1).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
             out.assign(vec4(col, puff.mul(vSmoke.y)))
           })
         })
