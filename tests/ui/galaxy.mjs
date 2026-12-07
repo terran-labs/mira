@@ -19,6 +19,11 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
 const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+// Entry includes the room, terrain and covered graphics work, even when the flight is skipped.
+const enteredWorld = (page, id) => waitForState(page, `entry into ${id}`, destination =>
+  window.mira.shell.playing && !window.mira.shell.transitioning && window.mira.planets.currentPlanet().id === destination,
+id, 120)
+
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
 async function reachableWorld(page, kind, preferred) {
@@ -127,10 +132,6 @@ async function verifyWorldInput(view) {
       else await page.mouse.click(target.x, target.y)
       return true
     }
-    const enteredMoon = () => waitForState(page, `${view.name}: actual Moon ingress`, () =>
-      window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === 'moon',
-    undefined, 120)
-
     await open('pointer')
     const worlds = await page.evaluate(() => {
       const { shell, planets } = window.mira
@@ -159,7 +160,7 @@ async function verifyWorldInput(view) {
     })
     await page.evaluate(() => { window.mira.shell.tapWorld = window.__worldInput.original })
     assert.ok(await tapDisc('moon'), 'the held alignment offers a Moon disc for the real entry')
-    await enteredMoon()
+    await enteredWorld(page, 'moon')
 
     const omitted = await open('keyboard')
     const keyboardTarget = omitted.includes('moon') ? 'moon' : omitted[0] ?? 'moon'
@@ -167,9 +168,7 @@ async function verifyWorldInput(view) {
       if (omitted.includes(id)) assert.equal(await page.locator(`.galaxy-world-key[data-world="${id}"]:focus`).count(), 1,
         `${view.name}: the real ${id} Tab stop is its separate world button`)
       await page.keyboard.press('Enter')
-      await waitForState(page, `${view.name}: actual ${id} keyboard ingress`, destination =>
-        window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === destination,
-      id, 120)
+      await enteredWorld(page, id)
     })
   } finally {
     await context.close()
@@ -328,8 +327,7 @@ try {
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/${view.name}-flying.png` })
     await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/${view.name}-descent-dive.png` })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${view.name}-descent-arrive.png` })
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 15000 })
-    assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
+    await enteredWorld(page, target.id)
     const drop = await page.evaluate(() => window.__drop)
     assert.ok(drop.blurred, `${view.name}: the unskipped descent showed the blur transition`)
     assert.ok(drop.end > drop.start, `${view.name}: the descent finished`)
@@ -375,27 +373,46 @@ try {
     // Held still or not, a tap is the whole drop, drawn as it goes.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 20000 })
-    assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
+    await enteredWorld(page, target.id)
     await page.close()
   }
   // A returning player: the descent is shorter, and a key lands at once.
   {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
     await page.addInitScript(() => localStorage.setItem('mira.descents', '3'))
-    await page.goto(`${base}?room=galaxy-skip-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
-    await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
+    page.on('pageerror', e => errors.push(`skip: ${e.message}`))
+    await page.goto(`${base}?gfx=2&room=galaxy-skip-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
     const target = await reachableWorld(page, 'caption', 'desert')
+    await page.evaluate(() => {
+      const canvas = document.getElementById('game')
+      const probe = window.__skipEntry = { blurred: false, release: null, warmed: false }
+      const observer = new MutationObserver(records => {
+        if (/blur\(/.test(canvas.style.filter) || records.some(record => /blur\(/.test(record.oldValue ?? ''))) probe.blurred = true
+      })
+      observer.observe(canvas, { attributeFilter: ['style'], attributeOldValue: true })
+      const game = window.mira.game, precompile = game.precompile.bind(game)
+      // Hold the start of the real warmup until the key arrives, regardless of driver speed.
+      game.precompile = async (...args) => {
+        game.precompile = precompile
+        await new Promise(resolve => { probe.release = resolve })
+        await precompile(...args)
+        probe.warmed = true
+      }
+    })
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).click()
-    await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 1000 })
-    // A key lands at once: it skips the blurred fall through the air (Shell.descent), which an
-    // unskipped drop always shows. Watched as state, not timed, so a busy machine cannot fail it.
-    await page.evaluate(() => { const game = document.getElementById('game'); window.__blurred = false; new MutationObserver(() => { if (/blur/.test(game.style.filter)) window.__blurred = true }).observe(game, { attributes: true, attributeFilter: ['style'] }) })
-    // The skip listens from the frame after the drop starts: press after two frames.
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); await page.keyboard.press('w')
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 15000 })
-    assert.equal(await page.evaluate(() => window.__blurred), false, 'a key skips the fall through the air')
-    assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
+    await waitForState(page, 'covered graphics preparation', () => !!window.__skipEntry.release, undefined, 120)
+    await page.keyboard.press('w')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const held = await page.evaluate(() => ({
+      descending: window.mira.shell.element.classList.contains('is-descending'),
+      opaque: getComputedStyle(document.querySelector('.shell-overlay')).opacity === '1',
+      holdingDraws: window.mira.game.holdDraws,
+    }))
+    assert.deepEqual(held, { descending: true, opaque: true, holdingDraws: true }, 'skip keeps the world covered until graphics are ready')
+    await page.evaluate(() => window.__skipEntry.release())
+    await enteredWorld(page, target.id)
+    assert.deepEqual(await page.evaluate(() => [window.__skipEntry.warmed, window.__skipEntry.blurred]), [true, false],
+      'real graphics preparation finishes and the key skips the blurred fall')
     await page.close()
   }
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
@@ -409,8 +426,7 @@ try {
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
   await flat.screenshot({ path: `${out}/flat.png` })
   await flat.locator('.galaxy-label[data-world=desert]').click()
-  await flat.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-playing'), null, { timeout: 20000 })
-  assert.equal(await flat.evaluate(() => window.mira.planets.currentPlanet().id), 'desert')
+  await enteredWorld(flat, 'desert')
   await flat.close()
   // Without WebGL 2 at all the lobby says so plainly (the game cannot draw there either).
   const bare = await browser.newPage({ viewport: { width: 390, height: 844 } })
