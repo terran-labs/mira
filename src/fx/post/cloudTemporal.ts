@@ -96,27 +96,31 @@ export class CloudTemporal extends Node {
     this.material.fragmentNode = Fn(() => {
       const now = this.current.sample(p).level(0).toVar()
       const result = now.toVar()
-      If(this.valid.greaterThan(0), () => {
-        const viewRay = view.normalize().toVar()
-        const worldY = this.camera.camWorld.mul(vec4(viewRay, 0)).y
-        const planeDistance = this.altitude.sub(this.camera.camPos.y).div(worldY).toVar()
-        const sceneDistance = view.length().toVar()
+      If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
+        const viewPos = view.toVar()
+        const sceneDistance = viewPos.length().toVar()
+        const viewRay = viewPos.div(sceneDistance.max(1e-6)).toVar()
+        const worldY = this.camera.camWorld.mul(vec4(viewRay, 0)).y.toVar()
         const distance = sceneDistance.min(10000).toVar()
-        If(abs(worldY).greaterThan(0.001).and(planeDistance.greaterThan(1)), () => {
-          distance.assign(min(distance, planeDistance))
+        If(abs(worldY).greaterThan(0.001), () => {
+          const planeDistance = this.altitude.sub(this.camera.camPos.y).div(worldY).toVar()
+          If(planeDistance.greaterThan(1), () => {
+            distance.assign(min(distance, planeDistance))
+          })
         })
         const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
         const prevUv = getScreenPositionFromClip(clip).toVar()
         const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
           .and(prevUv.x.lessThanEqual(1)).and(prevUv.y.lessThanEqual(1))
         If(clip.w.greaterThan(0).and(validUv), () => {
-          const expected = min(this.camera.prevClipFromView.mul(vec4(view, 1)).w, depthRange)
+          const expected = min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange)
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
             const step = vec2(1).div(vec2(this.current.size())).toVar()
-            const sum = vec4(0).toVar(), squares = vec4(0).toVar()
+            const sum = now.toVar(), squares = now.mul(now).toVar()
             for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-              const tap = x || y ? this.current.sample(p.add(step.mul(vec2(x, y)))).level(0).toVar() : now
+              if (!x && !y) continue
+              const tap = this.current.sample(p.add(step.mul(vec2(x, y)))).level(0).toVar()
               sum.addAssign(tap)
               squares.addAssign(tap.mul(tap))
             }
