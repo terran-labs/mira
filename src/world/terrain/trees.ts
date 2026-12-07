@@ -301,20 +301,21 @@ export class Trees implements System {
     const trees = data.trees
     this.count = trees.length / TREE_STRIDE
     if (!this.count) return
-    const half = data.size / 2
-    const cell = data.size / PATCHES
+    const half = data.size * 0.5
+    const invCell = PATCHES / data.size
     // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * SPECIES_COUNT }, () => [])
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
-      const x = trees[i * TREE_STRIDE]
-      const z = trees[i * TREE_STRIDE + 2]
-      const sp = Math.min(SPECIES_COUNT - 1, Math.max(0, trees[i * TREE_STRIDE + 4] | 0))
-      const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) / cell)))
-      const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
+      const base = i * TREE_STRIDE
+      const x = trees[base]
+      const z = trees[base + 2]
+      const sp = Math.min(SPECIES_COUNT - 1, Math.max(0, trees[base + 4] | 0))
+      const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
+      const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
       buckets[pIdx * SPECIES_COUNT + sp].push(i)
-      if (stems[sp] && !(this.springs && sp === SPECIES.cactus && trees[i * TREE_STRIDE + 3] < 1)) stemLists[pIdx].push(i)
+      if (stems[sp] && !(this.springs && sp === SPECIES.cactus && trees[base + 3] < 1)) stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     const m = new THREE.Matrix4()
@@ -393,16 +394,18 @@ export class Trees implements System {
     const { trees, size, seed } = this.sampler.data
     const half = size * 0.5
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
-    for (const [i, existing] of this.capsules) {
-      const k = i * TREE_STRIDE
-      const tx = trees[k], tz = trees[k + 2]
-      const rdx = tx - px, rdz = tz - pz
-      const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
-      const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
-      const dx = x - px, dz = z - pz
-      if (dx * dx + dz * dz > 4225) {
-        this.world.removeCollider(existing.collider, true)
-        this.capsules.delete(i)
+    if (this.capsules.size > 0) {
+      for (const [i, existing] of this.capsules) {
+        const k = i * TREE_STRIDE
+        const tx = trees[k], tz = trees[k + 2]
+        const rdx = tx - px, rdz = tz - pz
+        const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
+        const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
+        const dx = x - px, dz = z - pz
+        if (dx * dx + dz * dz > 4225) {
+          this.world.removeCollider(existing.collider, true)
+          this.capsules.delete(i)
+        }
       }
     }
     if (!this.stemBuckets.length) return
@@ -416,6 +419,8 @@ export class Trees implements System {
     if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
     // 2. Visit only the 1-4 spatial patch buckets overlapping the 65 m collider radius.
     const patchMask = PATCHES - 1
+    const inv255 = 1 / 255
+    const twoPiOver255 = (Math.PI * 2) / 255
     for (let iz = minIz; iz <= maxIz; iz++) {
       const wz = iz & patchMask
       const row = wz * PATCHES
@@ -437,8 +442,8 @@ export class Trees implements System {
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
           const scale = trees[k + 3], hash = hash2(i, 7, seed)
-          const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
-          const angle = (hash & 255) / 255 * Math.PI * 2
+          const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
+          const angle = (hash & 255) * twoPiOver255
           axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
           pos.x = x + axis.x * 0.5
           pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
