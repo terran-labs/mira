@@ -10,16 +10,6 @@
  */
 import * as T from 'three/webgpu'
 
-/** Build an RGBA8 image of `w` by `h` from `pixel(x, y)` in 0 to 1, row 0 at v = 0. */
-function image(w: number, h: number, pixel: (x: number, y: number) => readonly [number, number, number, number]): Uint8Array {
-  const data = new Uint8Array(w * h * 4)
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const c = pixel((i + .5) / w, (j + .5) / h), o = (j * w + i) * 4
-    for (let k = 0; k < 4; k++) data[o + k] = Math.round(Math.min(1, Math.max(0, c[k])) * 255)
-  }
-  return data
-}
-
 function texture(data: Uint8Array, w: number, h: number, colorSpace: string = T.NoColorSpace): T.DataTexture {
   const t = new T.DataTexture(data, w, h, T.RGBAFormat, T.UnsignedByteType)
   t.wrapS = t.wrapT = T.RepeatWrapping
@@ -38,12 +28,25 @@ const TREAD_W = 8, TREAD_H = 64
  * as the original did, so it suits whatever way the tread mesh lays out u. sRGB, as before.
  */
 export function createTreadMap(): T.DataTexture {
-  treadData ??= image(TREAD_W, TREAD_H, (_x, v) => {
-    const d = Math.min(v, 1 - v)
-    const plate = 1 - smooth(.105, .135, d), bevel = smooth(.02, .1, .135 - d)
-    const bar = 1 - smooth(.01, .03, Math.abs(d - .06))
-    const g = plate * (.42 + .18 * bevel + .2 * bar) + (1 - plate) * .05
-    return [g, g, g, 1]
-  })
+  if (!treadData) {
+    const data = new Uint8Array(TREAD_W * TREAD_H * 4)
+    for (let j = 0; j < TREAD_H; j++) {
+      const v = (j + 0.5) / TREAD_H
+      const d = v < 1 - v ? v : 1 - v
+      const plate = 1 - smooth(.105, .135, d)
+      const bevel = smooth(.02, .1, .135 - d)
+      const bar = 1 - smooth(.01, .03, Math.abs(d - .06))
+      const g = plate * (.42 + .18 * bevel + .2 * bar) + (1 - plate) * .05
+      const byte = Math.round((g <= 0 ? 0 : g >= 1 ? 1 : g) * 255)
+      let o = j * TREAD_W * 4
+      for (let i = 0; i < TREAD_W; i++) {
+        data[o++] = byte
+        data[o++] = byte
+        data[o++] = byte
+        data[o++] = 255
+      }
+    }
+    treadData = data
+  }
   return texture(treadData, TREAD_W, TREAD_H, T.SRGBColorSpace)
 }
