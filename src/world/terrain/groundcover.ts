@@ -277,6 +277,13 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
 const reachScale = uniform(1)
+const invReachScale = uniform(1)
+const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
+  const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
 
 /**
  * The wind the grass leans in: the room's prevailing wind from the weather (its heading,
@@ -1421,6 +1428,9 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
   const drawnReach = reachScale.mul(reach)
+  const invBandReach = invReachScale.mul(5 / reach)
+  const invFarReach = invReachScale.mul(1 / (0.47 * reach))
+  const invShadeSpan = invReachScale.mul(1 / (0.45 * SHADE_REACH))
   const sizeDist = Fn(() => {
     const out = vec2(0, 0).toVar()
     const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1)).toVar()
@@ -1431,7 +1441,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
-        const sz = param.y.mul(float(1).sub(smoothstep(goneAt.sub(dReach.mul(0.2)), goneAt, d)))
+        const sz = param.y.mul(invHermite(d, goneAt.sub(dReach.mul(0.2)), invBandReach))
         out.assign(vec2(sz, d))
       })
     })
@@ -1497,10 +1507,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
           // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
           If(hasSwish, () => {
             const edge = foot.sub(swishCentre).abs().toVar()
-            const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y)).toVar()
+            const inMap = invHermite(edge.x.max(edge.y), SWISH_N * SWISH_CELL * 0.5 - 3, 1 / 3).toVar()
             If(inMap.greaterThan(0.001), () => {
               const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
-              lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+              lying.assign(hermite(track.z.mul(swishTop).min(1), 0, 1).mul(inMap))
               If(lying.greaterThan(0.001), () => {
                 const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
                 const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
@@ -1591,9 +1601,9 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       }).Else(() => {
         const mine = plantColour()
         const dReach = drawnReach.toVar()
-        const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
+        const far = hermite(dist, dReach.mul(0.45), invFarReach)
         const showMine = own.mul(float(1).sub(far.mul(0.55)))
-        const contact = smoothstep(0, 0.22, local.y.mul(sz)).mul(0.45).add(0.55)
+        const contact = hermite(local.y.mul(sz), 0, 1 / 0.22).mul(0.45).add(0.55)
         out.assign(vec4(mix(soilCol, mine, showMine).mul(contact), 1))
       })
     })
@@ -1614,16 +1624,16 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
       const dReach = drawnReach.toVar()
-      const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
+      const far = hermite(dist, dReach.mul(0.45), invFarReach)
       // How dense the growth round the foot is: one blurred read of the coverage map the
       // terrain shades itself with, faded with distance exactly as the terrain's shade is.
       const dense = float(0).toVar()
       if (coverMap) {
         const shadeReach = reachScale.mul(SHADE_REACH).toVar()
-        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist).toVar()
+        const near = invHermite(dist, shadeReach.mul(0.5), invShadeSpan).toVar()
         If(near.greaterThan(0.001), () => {
           const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
-          dense.assign(smoothstep(0.1, 0.8, d).mul(near))
+          dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
         })
       }
       out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
@@ -1663,7 +1673,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
       const dReach = drawnReach.toVar()
-      const far = smoothstep(dReach.mul(0.45), dReach.mul(0.92), dist)
+      const far = hermite(dist, dReach.mul(0.45), invFarReach)
       const g = glow.mul(float(1).sub(far)).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
@@ -1774,16 +1784,16 @@ export class GroundCover implements System {
           const d2 = delta.dot(delta).toVar()
           If(d2.lessThan(maxR.mul(maxR)), () => {
             const dist = d2.sqrt().toVar()
-            const near = smoothstep(maxR, shadeReach.mul(0.5), dist)
+            const near = invHermite(dist, shadeReach.mul(0.5), invReachScale.mul(1 / (0.45 * SHADE_REACH)))
             const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
             const o = 1.6 / SHADE_N
-            const mip = smoothstep(20, 65, dist).mul(1.5).toVar()
+            const mip = hermite(dist, 20, 1 / 45).mul(1.5).toVar()
             const d = texture(t, uv).level(mip).r
               .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(baseCol.mul(mix(vec3(1), shadeTint, smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75))))
+            out.assign(baseCol.mul(mix(vec3(1), shadeTint, hermite(d, 0.1, 1 / 0.7).mul(near).mul(shadeStrength).mul(0.75))))
           })
         })
         // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.
@@ -1833,6 +1843,7 @@ export class GroundCover implements System {
     const replant = was.density !== density || was.flowers !== flowers || was.nightlife !== nightlife
     this.budget = { density, reach, detailNear, flowers, bend, nightlife }
     reachScale.value = reach || 1
+    invReachScale.value = 1 / reachScale.value
     lodNear = detailNear
     this.group.visible = density > 0
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
