@@ -487,9 +487,10 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const raised = Fn(() => {
     const out = float(0).toVar()
     If(fade.greaterThan(0.001), () => {
+      // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
       out.assign(
         smoothstep(half + .07, half - .03, abs(fract(phase).sub(.5)))
-          .mul(smoothstep(0, .06, across)).mul(smoothstep(1, .94, across)),
+          .mul(smoothstep(0, .06, across.min(float(1).sub(across)))),
       )
     })
     return out
@@ -675,14 +676,16 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })(color, flip)
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
+  let seamDark: N | null = null
   if (scales.size) {
     // `seams` 1 is the hard, dark seam of the first version; 0 leaves the relief to speak alone.
-    const seams = paintControls().seams
-    color = color.mul(mix(float(1).sub(seams.mul(.7)), 1, lit))
-    roughness = roughness.add(float(1).sub(lit).mul(seams).mul(.25))
+    // Share (1 - lit) * seams across color, roughness, ao, and clearcoat (exact identity for mix(1 - seams*k, 1, lit)).
+    seamDark = float(1).sub(lit).mul(paintControls().seams).toVar()
+    color = color.mul(float(1).sub(seamDark.mul(.7)))
+    roughness = roughness.add(seamDark.mul(.25))
     // Seams are cavities: without occlusion their steep walls mirror the sky and the
     // pattern reads as bright wire instead of dark seams between scales.
-    material.aoNode = mix(float(1).sub(seams.mul(.9)), 1, lit)
+    material.aoNode = float(1).sub(seamDark.mul(.9))
   }
   if (track) color = color.mul(groove)
   material.colorNode = color
@@ -694,7 +697,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // The lacquer fills the grooves part way: highlights break up over the scales without
     // losing the long, smooth reflection of the sky. It thins out in the seams, which keeps
     // them dark.
-    material.clearcoatNode = scales.size ? coat.mul(mix(float(1).sub(paintControls().seams.mul(.85)), 1, lit)) : coat
+    material.clearcoatNode = seamDark ? coat.mul(float(1).sub(seamDark.mul(.85))) : coat
     material.clearcoatRoughnessNode = coatRoughness
     if (heights.size) {
       material.clearcoatNormalNode = Fn(([base, bump, c]: [N, N, N]) => {
