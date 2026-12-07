@@ -52,9 +52,12 @@ export function cordPull(length: number, rest: number, rate: number, mass: numbe
   if (stretch <= 0) return 0
   // The spring alone is capped; damping keeps half a cap of headroom above it, so a cord
   // pulled to its limit still brakes a separating pair instead of losing all its damping.
-  const spring = Math.min(t.maxAccel, t.omega * t.omega * stretch)
+  const rawSpring = t.omega * t.omega * stretch
+  const spring = rawSpring < t.maxAccel ? rawSpring : t.maxAccel
   const accel = spring + 2 * t.zeta * t.omega * rate
-  return mass * Math.min(t.maxAccel * 1.5, Math.max(0, accel))
+  if (accel <= 0) return 0
+  const cap = t.maxAccel * 1.5
+  return mass * (accel < cap ? accel : cap)
 }
 
 /**
@@ -63,16 +66,18 @@ export function cordPull(length: number, rest: number, rate: number, mass: numbe
  */
 export function cordSag(span: number, rest: number): number {
   if (rest <= span) return 0
-  return Math.sqrt((3 * span * (rest - span)) / 8)
+  return Math.sqrt(0.375 * span * (rest - span))
 }
 
 /** Tension as a 0 to 1 glow: 0 slack, 1 at the cap. */
 export function cordGlow(pull: number, mass: number, t: CordTuning): number {
   if (!(mass > 0) || !(t.maxAccel > 0)) return 0
-  return Math.min(1, pull / (mass * t.maxAccel))
+  const g = pull / (mass * t.maxAccel)
+  return g < 1 ? g : 1
 }
 
 /** Where a late-seen end is now, to first order: position plus velocity times its lag. */
 export function predict(p: number, v: number, lag: number): number {
-  return p + v * Math.max(0, Math.min(0.5, lag))
+  const clamped = lag <= 0 ? 0 : lag >= 0.5 ? 0.5 : lag
+  return p + v * clamped
 }
