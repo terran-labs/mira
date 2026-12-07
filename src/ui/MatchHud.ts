@@ -43,12 +43,12 @@ export class MatchHud {
   readonly element = document.createElement('aside')
   private roster: () => readonly MarkedPlayer[] = () => []
   /** Who is in the room, so a bot's name carries its mark (playerMarks.ts). */
-  setRoster(roster: () => readonly MarkedPlayer[]): void { this.roster = roster; this.signature = '' }
+  setRoster(roster: () => readonly MarkedPlayer[]): void { this.roster = roster; this.rosterDirty = true }
   private readonly announcement = document.createElement('div')
   private previous: MatchState | null = null
   private active = false
   private timer?: ReturnType<typeof setTimeout>
-  private signature = ''
+  private rosterDirty = true
   private roundEnds = 0
   /** `round-end` on the announcement, mirrored as `is-round-end` on the shell for shell.css (no :has()). */
   private startRound(): void { this.announcement.classList.add('round-end'); this.parent.classList.add('is-round-end') }
@@ -66,26 +66,45 @@ export class MatchHud {
     if (!state || state.mode !== 'koth') {
       if (!this.active) return
       this.active = false
-      this.previous = null; this.signature = ''
+      this.previous = null; this.rosterDirty = true
       if (!this.element.hidden) this.element.hidden = true
       if (!this.announcement.hidden) this.announcement.hidden = true
       clearTimeout(this.timer); clearInterval(this.roundTimer); this.endRound(); this.parent.classList.remove('has-match', 'match-announcing', 'is-round-end'); return
     }
     this.active = true
     const target = Math.max(1, Number.isFinite(state.target) ? state.target : 60)
-    let signature = `${state.holderName ?? ''}|${state.holderIsYou ? 1 : 0}|${state.contested ? 1 : 0}|${target}|${state.winner ?? ''}|${state.winnerColor ?? ''}|${state.nextRoundIn ?? ''}`
-    for (let i = 0; i < state.scores.length; i++) {
-      const r = state.scores[i]
-      signature += `;${r.name}:${r.score}:${r.you ? 1 : 0}`
+    const prev = this.previous
+    if (
+      !this.rosterDirty && prev !== null
+      && prev.holderName === state.holderName
+      && prev.holderIsYou === state.holderIsYou
+      && prev.contested === state.contested
+      && prev.target === target
+      && prev.winner === state.winner
+      && prev.winnerColor === state.winnerColor
+      && prev.nextRoundIn === state.nextRoundIn
+      && prev.scores.length === state.scores.length
+    ) {
+      let sameScores = true
+      for (let i = 0; i < state.scores.length; i++) {
+        const a = prev.scores[i], b = state.scores[i]
+        if (a.name !== b.name || a.score !== b.score || Boolean(a.you) !== Boolean(b.you)) { sameScores = false; break }
+      }
+      if (sameScores) return
     }
-    if (signature === this.signature) return
+    this.rosterDirty = false
     // Copy snapshots because callers may reuse their score arrays between frames.
-    const next: MatchState = { ...state, target, scores: state.scores.map(row => ({ ...row })) }
+    const copiedScores: MatchScore[] = new Array(state.scores.length)
+    for (let i = 0; i < state.scores.length; i++) {
+      const row = state.scores[i]
+      copiedScores[i] = { name: row.name, score: row.score, you: row.you }
+    }
+    const next: MatchState = { ...state, target, scores: copiedScores }
     if (next.winner) {
-      if (next.winner !== this.previous?.winner) {this.roundEnds = performance.now() + 6000;this.lastTick=-1}
+      if (next.winner !== prev?.winner) {this.roundEnds = performance.now() + 6000;this.lastTick=-1}
       if (typeof next.nextRoundIn === 'number' && Number.isFinite(next.nextRoundIn)) this.roundEnds = performance.now() + Math.max(0, next.nextRoundIn) * 1000
-    } else { if (this.previous?.winner) { this.announcement.hidden = true; this.parent.classList.remove('match-announcing') } clearInterval(this.roundTimer); this.endRound(); this.announcement.style.removeProperty('--winner-color') }
-    this.signature = signature; this.parent.classList.add('has-match'); if (this.element.hidden) this.element.hidden = false
+    } else { if (prev?.winner) { this.announcement.hidden = true; this.parent.classList.remove('match-announcing') } clearInterval(this.roundTimer); this.endRound(); this.announcement.style.removeProperty('--winner-color') }
+    this.parent.classList.add('has-match'); if (this.element.hidden) this.element.hidden = false
     this.element.classList.toggle('is-contested', next.contested); this.element.classList.toggle('is-yours', next.holderIsYou && !next.contested)
     const title = document.createElement('strong'); title.textContent = 'King of the Hill'
     const holder = document.createElement('p'); holder.className = 'hill-holder'
