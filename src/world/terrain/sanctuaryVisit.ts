@@ -3,6 +3,7 @@ import { params } from '../../../shared/params'
 /** Seconds of activity, in the order offered by the preview selector. */
 const durations = [8, 18, 10, 3, 15, 10]
 const release = 0.8
+const INV_RELEASE = 1 / release
 
 export class SanctuaryVisit {
   private deck: number[] = []
@@ -16,24 +17,34 @@ export class SanctuaryVisit {
   constructor(private readonly random = Math.random) {}
 
   private draw() {
-    if (!this.deck.length) {
-      this.deck = durations.map((_, i) => i)
-      for (let i = this.deck.length - 1; i > 0; i--) {
+    const deck = this.deck
+    if (deck.length === 0) {
+      for (let i = 0; i < durations.length; i++) deck[i] = i
+      for (let i = deck.length - 1; i > 0; i--) {
         const j = Math.floor(this.random() * (i + 1))
-        ;[this.deck[i], this.deck[j]] = [this.deck[j], this.deck[i]]
+        const tmp = deck[i]
+        deck[i] = deck[j]
+        deck[j] = tmp
       }
-      const end = this.deck.length - 1
-      if (this.deck[end] === this.previous) {
-        ;[this.deck[0], this.deck[end]] = [this.deck[end], this.deck[0]]
+      const end = deck.length - 1
+      if (deck[end] === this.previous) {
+        const tmp = deck[0]
+        deck[0] = deck[end]
+        deck[end] = tmp
       }
     }
-    return this.deck.pop()!
+    return deck.pop()!
   }
 
   /** Returns true once at ignition, for one-shot sounds and the lightning strike. */
   step(dt: number, inside: boolean, slow: boolean, delay: number, forced: number) {
     if (this.effect === -1) {
-      this.charge = inside && slow ? Math.min(1, this.charge + dt / delay) : 0
+      if (!inside || !slow) {
+        this.charge = 0
+        return false
+      }
+      const next = this.charge + dt / delay
+      this.charge = next < 1 ? next : 1
       if (this.charge < 1) return false
       this.effect = forced < 0 ? this.draw() : forced
       this.previous = this.effect
@@ -42,10 +53,14 @@ export class SanctuaryVisit {
       return true
     }
     this.elapsed += dt
-    if (!inside && this.effect !== 4) this.remaining = Math.min(this.remaining, release)
-    this.remaining = Math.max(0, this.remaining - dt)
-    this.strength = Math.min(1, this.elapsed / release, this.remaining / release)
-    if (!this.remaining) this.effect = -1
+    if (!inside && this.effect !== 4 && this.remaining > release) this.remaining = release
+    const rem = this.remaining - dt
+    this.remaining = rem > 0 ? rem : 0
+    const fadeIn = this.elapsed * INV_RELEASE
+    const fadeOut = this.remaining * INV_RELEASE
+    const minFade = fadeIn < fadeOut ? fadeIn : fadeOut
+    this.strength = minFade < 1 ? minFade : 1
+    if (this.remaining === 0) this.effect = -1
     return false
   }
 }
