@@ -8,6 +8,16 @@ import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
 
+const hermite=(x:any,lo:number,invSpan:number):T.Node<'float'>=>{
+  const s=(lo===0?x:x.sub(lo)).mul(invSpan).clamp(0,1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermite=(x:any,hi:number,invSpan:number):T.Node<'float'>=>{
+  const diff=float(hi).sub(x)
+  const s=(invSpan===1?diff:diff.mul(invSpan)).clamp(0,1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+
 /**
  * One global capped quad ring, after VhiclSkidmarks.cs 20-24, 96-195. Two uses:
  *
@@ -92,7 +102,7 @@ export class RibbonBatch {
         const r=attribute('fxRun','vec2')
         // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
         const viewDistV=positionView.length().toVar()
-        const vRibbonDistFar=vec2(viewDistV,float(1).sub(smoothstep(70,160,viewDistV))).toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
+        const vRibbonDistFar=vec2(viewDistV,invHermite(viewDistV,160,1/90)).toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const viewDist=vRibbonDistFar.x
         const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under
@@ -114,7 +124,7 @@ export class RibbonBatch {
               const rim=float(0).toVar()
               // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
               If(viewDist.lessThan(70),()=>{
-                const fade70=smoothstep(20,70,viewDist).toVar()
+                const fade70=hermite(viewDist,20,0.02).toVar()
                 filtered.assign(fade70.mix(mark(u.x,u.y,tint.w,viewDist),float(.7)))
                 rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
               })
@@ -146,7 +156,7 @@ export class RibbonBatch {
         const vTrail=Fn(()=>{
           const out=vec4(0,0,0,0).toVar()
           If(trailAlive,()=>{
-            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,trailAge)))
+            const base=d.z.mul(invHermite(trailAge,1,additive?1:1/0.35))
             const a=this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base
             out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
           })
