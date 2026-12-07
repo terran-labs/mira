@@ -43,7 +43,9 @@ export interface CloudSky {
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
 export function cloudZenith(sky: CloudSky, out: RGB): RGB {
-  for (let i = 0; i < 3; i++) out[i] = sky.zenith[i] + 0.6 * sky.aurora[i]
+  out[0] = sky.zenith[0] + 0.6 * sky.aurora[0]
+  out[1] = sky.zenith[1] + 0.6 * sky.aurora[1]
+  out[2] = sky.zenith[2] + 0.6 * sky.aurora[2]
   return out
 }
 
@@ -263,6 +265,8 @@ export function kindTop(kind: number, moisture = 0): number {
   return Math.min(1, top + MOIST_TOP * Math.max(0, Math.min(1, moisture)))
 }
 
+const INV_KIND_BASE = 1 / 0.08
+
 /**
  * How much cloud a kind allows at height `h` in the deck (0 base, 1 top): a flat base, then a
  * body that thins to nothing at the kind's top. A sheet is a low slab; a tower fills the deck.
@@ -270,7 +274,13 @@ export function kindTop(kind: number, moisture = 0): number {
 export function kindProfile(h: number, kind: number, moisture = 0): number {
   if (!(h > 0 && h < 1)) return 0
   const top = kindTop(kind, moisture)
-  return smooth(0, 0.08, h) * (1 - smooth(top * 0.35, top, h))
+  if (h >= top) return 0
+  const tb = h < 0.08 ? h * INV_KIND_BASE : 1
+  const baseFade = tb * tb * (3 - 2 * tb)
+  const w = h / top
+  if (w <= 0.35) return baseFade
+  const tt = (w - 0.35) * (1 / 0.65)
+  return baseFade * (1 - tt * tt * (3 - 2 * tt))
 }
 
 /** The setting sun's colours on cloud, by the sine of its height as the cloud sees it. */
@@ -330,14 +340,10 @@ export function twilightGrade(sunSine: number, strength: number, planet: RGB | n
   return out
 }
 
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
-  return t * t * (3 - 2 * t)
-}
-
 /** The sun's light dies, for a cloud, as its lifted height passes through this. */
 export const SUN_GONE = -0.045
 const INV_HANDOVER = 1 / 0.03
+const INV_SUN_GONE_SPAN = 1 / -SUN_GONE
 
 /**
  * Which light a layer takes: the sun while the layer still sees it, then the moon. The two
@@ -373,8 +379,18 @@ export const LOW_SUN_LEVEL = 0.3
  * which is what sets it alight against a darkening sky. 0 once the layer has lost the sun.
  */
 export function layerSunlight(sun: Vec3, lift: number, p: SkyParams, strength: number, planet: RGB | null, out: RGB = [0, 0, 0]): RGB {
-  const y = Math.max(-1, Math.min(1, sun[1] + lift))
-  const level = y >= 0 ? LOW_SUN_LEVEL + (1 - LOW_SUN_LEVEL) * smooth(0, 0.5, y) : LOW_SUN_LEVEL * smooth(SUN_GONE, 0, y)
+  const rawY = sun[1] + lift
+  const y = rawY < -1 ? -1 : rawY > 1 ? 1 : rawY
+  let level: number
+  if (y >= 0) {
+    const t = y < 0.5 ? y * 2 : 1
+    level = LOW_SUN_LEVEL + (1 - LOW_SUN_LEVEL) * t * t * (3 - 2 * t)
+  } else if (y > SUN_GONE) {
+    const t = (y - SUN_GONE) * INV_SUN_GONE_SPAN
+    level = LOW_SUN_LEVEL * t * t * (3 - 2 * t)
+  } else {
+    level = 0
+  }
   if (!(level > 0)) {
     out[0] = 0; out[1] = 0; out[2] = 0
     return out
