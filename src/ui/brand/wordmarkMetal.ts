@@ -33,13 +33,18 @@ export const METAL = {
   halo: knob('halo', 'Glow round the name', 0.74, 0, 2),
 } as const
 
+const _metalA = [0, 0, 0, 0]
+const _metalB = [0, 0, 0, 0]
+const _metalC = [0, 0, 0, 0]
+const _metalD = [0, 0, 0, 0]
+const _metalPack: [number[], number[], number[], number[]] = [_metalA, _metalB, _metalC, _metalD]
+
 /** The settings packed as the shader's four vec4s (uMetalA to uMetalD). */
 export function metalUniforms(): [number[], number[], number[], number[]] {
   const m = METAL
-  return [
-    [m.white.value, m.brightness.value, m.bevel.value, m.bevelDepth.value],
-    [m.ripple.value, m.rippleScale.value, m.rippleSpeed.value, m.shine.value],
-    [m.rays.value, m.ambient.value, m.glint.value, m.glintSpeed.value],
-    [m.gloss.value, m.shadows.value, m.colour.value, m.halo.value],
-  ]
+  _metalA[0] = m.white.value; _metalA[1] = m.brightness.value; _metalA[2] = m.bevel.value; _metalA[3] = m.bevelDepth.value
+  _metalB[0] = m.ripple.value; _metalB[1] = m.rippleScale.value; _metalB[2] = m.rippleSpeed.value; _metalB[3] = m.shine.value
+  _metalC[0] = m.rays.value; _metalC[1] = m.ambient.value; _metalC[2] = m.glint.value; _metalC[3] = m.glintSpeed.value
+  _metalD[0] = m.gloss.value; _metalD[1] = m.shadows.value; _metalD[2] = m.colour.value; _metalD[3] = m.halo.value
+  return _metalPack
 }
