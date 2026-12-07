@@ -41,7 +41,7 @@ export function resetButton(run: () => void, className = ''): ResetButton {
   // Its plate goes to the left, over its own row, never onto the next control down.
   element.dataset.tipPlace = 'left'
   const text = element.querySelector<HTMLElement>('.reset-default')!
-  let changed = false, last = ''
+  let changed = false, initialized = false, lastDefault = '', lastName = ''
   element.addEventListener('click', event => {
     // A reset is not a press on the row: no row toggles, no tooltip opens.
     event.stopPropagation()
@@ -51,9 +51,8 @@ export function resetButton(run: () => void, className = ''): ResetButton {
     element,
     get changed() { return changed },
     set({ changed: now, defaultText, name }) {
-      const key = `${now}|${defaultText}|${name}`
-      if (key === last) return
-      last = key; changed = now
+      if (initialized && now === changed && defaultText === lastDefault && name === lastName) return
+      initialized = true; changed = now; lastDefault = defaultText; lastName = name
       element.classList.toggle('is-live', now)
       // Inert at the default: still there (its place is held) but not focusable, hit or read.
       element.inert = !now
@@ -108,7 +107,12 @@ export function resetAllButton(options: { label(n: number): string; confirm(n: n
   render()
   return {
     element,
-    count(next) { if (next === n) return; n = next; if (!n) disarm(); render() },
+    count(next) {
+      if (next === n) return
+      n = next
+      if (!n && armed) { clearTimeout(armed); armed = undefined }
+      render()
+    },
     disarm,
   }
 }
