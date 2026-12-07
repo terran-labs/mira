@@ -77,6 +77,16 @@ Recess the jet’s headlights inside the streamlined airframe. Keep the glass fl
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.
 
+**The Mire's water glows by night (owner approved all five techniques, 6 December 2026, `#402`; beta preview `water.mireNightGlow`).** A dive in the Mire after dark was a black screen at 56 m. With the preview on (`src/world/water/mireGlow.ts`, drawn in `src/world/water/underwater.ts` and `src/world/water/motes.ts`):
+
+- The water is never black. Its own faint olive-jade light fills the murk in slow drifting patches, so the bed, slopes and reefs read as silhouettes at any depth.
+- Light gathers by depth: level bands of suspended algae between 15 and 60 m down, and a mist of light over the bed that thins upward and is gone 14 m above it.
+- The bed wears mottled mats of biofilm with bare mud between them, breathing slowly. Their light reaches the undersides of hulls and rock that hang over them.
+- The motes round the lens are plankton: jade, about a quarter of them amber, gathered into drifting clusters with dark water between, each pulsing on its own period of 11 to 29 seconds. They part round a hull.
+- Fissures in the bed breathe wisps of glowing gas that wander as they rise, landmarks from tens of metres away. Looking up, the underside of the surface carries a warm green sheen.
+- The palette is olive, jade and amber only. No blue, violet or neon, and nothing sparkles. Headlights stay the brightest thing in the water.
+- It is the Mire's alone and the night's alone: it rises as daylight goes, and by day, on every other world and in lava the water is exactly as it was.
+
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).

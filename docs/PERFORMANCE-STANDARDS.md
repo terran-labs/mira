@@ -106,6 +106,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
 | `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
+| `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocus` | 0 | 0 | 0 | default | default | default |
@@ -131,6 +132,8 @@ copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
 Volumetric fog (`post.volumetricFogSteps`, setting `post.volumetricFog`, issue #328, 5 December 2026) runs at Cinematic and Ultra only; below them the level gives it no steps and the post graph is the one without it. Where it runs it is three passes at 0.3 of the frame's resolution (0.35 at Ultra): the march, 12 steps a pixel (16 at Ultra), and two 3x3 filters, plus a four-sample depth-aware read in the final pass. A step reads the terrain shade once, the fog bank map once where a bank lies in shadow, and one sun shadow cascade. It draws no shadow map of its own. The terrain shade (`src/world/weather/terrainShade.ts`) is a 256 by 256 half-float texture swept on the main thread when the light has moved a third of a degree, at most five times a second, and only while the fog draws. Its frame cost has not been measured on an idle machine or on the reference phone: the one desktop run (`tools/quality-frame-cost.mjs`, M2 Max, Chrome 158, 1280 by 720, 5 December 2026) was taken at a machine load of 7.6 to 26, where the GPU time of Cinematic and Ultra moved by -1.8 to +1.0 ms with the fog on, no more than levels that never draw it moved between the two runs.
+
+The Mire's night glow (`water.mireNightGlow`, beta preview, issue #402, 6 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 

@@ -450,6 +450,17 @@ export const jetTailFoldTime = defineParam<number>({
   default: 1.2, min: 0.3, max: 4, step: 0.05,
 })
 
+/**
+ * Issue 402. The Mire's water by night: a glowing murk, algal bands and a mist over the bed,
+ * biofilm mats, plankton veils, gas-vent wisps and a sheen under the surface
+ * (src/world/water/mireGlow.ts). 0 is the dark water as shipped, 1 the full glow. It shows only
+ * in the Mire, by night, from under water; a quality level may hold it at 0 (PRESET_TABLE).
+ */
+export const waterMireNightGlow = defineParam<number>({
+  id: 'water.mireNightGlow', label: 'Mire night glow under water (preview)', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+
 export const planktonWake = defineParam<number>({
   id: 'water.planktonWake', label: 'Headlight plankton and wake', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
