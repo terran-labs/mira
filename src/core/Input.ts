@@ -32,6 +32,9 @@ export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
+const HAS_HTML_INPUT = typeof HTMLInputElement !== 'undefined'
+const HAS_HTML_TEXTAREA = typeof HTMLTextAreaElement !== 'undefined'
+
 const HELD_DRIVE_KEYS = new Set([
   'KeyW', 'KeyS', 'KeyA', 'KeyD',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -75,7 +78,7 @@ export class Input {
   pressThrottle(direction: number, timeMs = performance.now()): void {
     if (this.suspended || this.typing || this.state.zorb) return
     if (this.throttlePresses.length >= 2) this.throttlePresses.shift()
-    this.throttlePresses.push({ direction, at: timeMs / 1000 })
+    this.throttlePresses.push({ direction, at: timeMs * 0.001 })
   }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
@@ -83,8 +86,8 @@ export class Input {
     target.addEventListener('keydown', (e) => {
       if (this.typing || e.repeat) return
       const isField =
-        (typeof HTMLInputElement !== 'undefined' && e.target instanceof HTMLInputElement) ||
-        (typeof HTMLTextAreaElement !== 'undefined' && e.target instanceof HTMLTextAreaElement)
+        (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
+        (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)
       if (isField) return
       if (this.suspended) {
         if (HELD_DRIVE_KEYS.has(e.code)) this.keys.add(e.code)
@@ -217,8 +220,10 @@ export class Input {
     } else {
       this.keys.clear()
     }
-    Object.assign(this.state, emptyInput())
-    for (const key of Object.keys(this.external) as (keyof typeof this.external)[]) delete this.external[key]
+    const s = this.state
+    s.x = 0; s.y = 0; s.z = 0; s.w = 0
+    s.brakes = false; s.special = false; s.fire = false; s.zorb = false
+    for (const key in this.external) delete this.external[key as keyof typeof this.external]
     this.mouseFire = false
     this.flipRequested = false
   }
