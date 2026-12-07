@@ -21,13 +21,21 @@ export class GlassTiming {
   ms: number | null = null
   private next = 0
   private pending = false
+  private readonly ids = new Set<string>()
+  private readonly quads: Object3D[] = []
+  private readonly prevHandlers: Object3D['onAfterRender'][] = []
 
   draw(renderer: WebGPURenderer, pipeline: { render(): void }, blurPasses: readonly object[]) {
-    if (blurPasses.length === 0 || (!this.visible && !this.monitoring) || this.pending || frameTimestampOwners.has(renderer) || performance.now() < this.next) {
+    const count = blurPasses.length
+    if (count === 0 || (!this.visible && !this.monitoring) || this.pending || frameTimestampOwners.has(renderer)) {
       pipeline.render()
       return
     }
     const started = performance.now()
+    if (started < this.next) {
+      pipeline.render()
+      return
+    }
     this.next = started + 600
     const backend = renderer.backend as unknown as TimestampBackend
     if (!backend.trackTimestamp && !backend.device?.features.has('timestamp-query') && !backend.disjoint) {
@@ -35,29 +43,34 @@ export class GlassTiming {
       return
     }
     // Only these draws disappear with glass. The game renders its final composite either way.
-    const quads = blurPasses.map(pass => (pass as TimedQuad)._quadMesh)
-    if (quads.some(q => !q)) { pipeline.render(); return }
-    const ids = new Set<string>()
+    const quads = this.quads, prevHandlers = this.prevHandlers
+    quads.length = 0; prevHandlers.length = 0
+    for (let i = 0; i < count; i++) {
+      const quad = (blurPasses[i] as TimedQuad)._quadMesh
+      if (!quad) { quads.length = 0; pipeline.render(); return }
+      quads.push(quad)
+    }
+    const ids = this.ids
+    ids.clear()
     const tracking = backend.trackTimestamp
-    const restore: (() => void)[] = []
     try {
       backend.trackTimestamp = true
-      for (const quad of quads) {
-        if (!quad) continue
+      for (let i = 0; i < count; i++) {
+        const quad = quads[i]
         const previous = quad.onAfterRender
+        prevHandlers.push(previous)
         quad.onAfterRender = function (...args) {
           previous.apply(this, args)
           const context = (renderer as unknown as { _currentRenderContext: unknown })._currentRenderContext
           const uid = backend.getTimestampUID(context)
           if (uid) ids.add(uid)
         }
-        restore.push(() => { quad.onAfterRender = previous })
       }
       pipeline.render()
       this.pending = true
       this.ms = null
       void backend.resolveTimestampsAsync('render').then(() => {
-        if (ids.size !== quads.length) return
+        if (ids.size !== count) return
         let sum = 0
         for (const id of ids) {
           if (!backend.hasTimestampQuery(id)) return
@@ -69,7 +82,8 @@ export class GlassTiming {
         this.sampledAt = started
       }).catch(() => {}).finally(() => { this.pending = false })
     } finally {
-      for (const undo of restore) undo()
+      for (let i = 0; i < prevHandlers.length; i++) quads[i].onAfterRender = prevHandlers[i]
+      quads.length = 0; prevHandlers.length = 0
       backend.trackTimestamp = tracking
     }
   }
