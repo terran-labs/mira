@@ -102,12 +102,16 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
     const centerOwn = kernel === 'cross' ? 2 : 1
     const totalWeight = kernel === 'cross' ? 6 : 9
     const centerCloud = volume.sample(p).level(float(0)).toVar()
+    const uLo = p.x.sub(texel.x).toVar(), uHi = p.x.add(texel.x).toVar()
+    const vLo = p.y.sub(texel.y).toVar(), vHi = p.y.add(texel.y).toVar()
+    const xs = [uLo, p.x, uHi] as const
+    const ys = [vLo, p.y, vHi] as const
     const neighbours: { tap: N; cloud: N }[] = []
     let peak: N = max(centerCloud.a, max(centerCloud.r, max(centerCloud.g, centerCloud.b)))
     for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
       if (!x && !y) continue
       if (kernel === 'cross' && x && y) continue
-      const tap = p.add(texel.mul(vec2(x, y))).toVar()
+      const tap = vec2(xs[x + 1], ys[y + 1])
       const cloud = volume.sample(tap).level(float(0)).toVar()
       neighbours.push({ tap, cloud })
       peak = max(peak, max(cloud.a, max(cloud.r, max(cloud.g, cloud.b))))
@@ -347,19 +351,17 @@ export function cloudVolumeStrata(
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const per = vec2(period)
     const invPer = vec2(invPeriod)
-    const x0: N = cell.x.sub(floor(cell.x.mul(invPer.x)).mul(per.x)).toVar()
-    const x1Next: N = x0.add(1).toVar()
-    const x1: N = select(x1Next.greaterThanEqual(per.x), float(0), x1Next)
-    const z0: N = cell.z.sub(floor(cell.z.mul(invPer.y)).mul(per.y)).toVar()
-    const z1Next: N = z0.add(1).toVar()
-    const z1: N = select(z1Next.greaterThanEqual(per.y), float(0), z1Next)
+    const xz0: N = cell.xz.sub(floor(cell.xz.mul(invPer)).mul(per)).toVar()
+    const xz1Next: N = xz0.add(1).toVar()
+    const xz1: N = select(xz1Next.greaterThanEqual(per), vec2(0, 0), xz1Next).toVar()
     const y0 = cell.y, y1 = cell.y.add(1)
-    const px0 = fract(x0.mul(0.1031)).toVar(), px1 = fract(x1.mul(0.1031)).toVar()
+    const pxz0: N = fract(xz0.mul(vec2(0.1031, 0.13787))).toVar()
+    const pxz1: N = fract(xz1.mul(vec2(0.1031, 0.13787))).toVar()
+    const px0 = pxz0.x, px1 = pxz1.x, pz0 = pxz0.y, pz1 = pxz1.y
     const py0 = fract(y0.mul(0.11369)).toVar(), py1 = fract(y1.mul(0.11369)).toVar()
-    const pz0 = fract(z0.mul(0.13787)).toVar(), pz1 = fract(z1.mul(0.13787)).toVar()
-    const px0_19 = px0.add(19.19).toVar(), px1_19 = px1.add(19.19).toVar()
+    const pxz0_19: N = pxz0.add(19.19).toVar(), pxz1_19: N = pxz1.add(19.19).toVar()
+    const px0_19 = pxz0_19.x, px1_19 = pxz1_19.x, pz0_19 = pxz0_19.y, pz1_19 = pxz1_19.y
     const py0_19 = py0.add(19.19).toVar(), py1_19 = py1.add(19.19).toVar()
-    const pz0_19 = pz0.add(19.19).toVar(), pz1_19 = pz1.add(19.19).toVar()
     const c00 = px0.mul(py0_19).toVar(), s00 = px0.add(py0).toVar()
     const c10 = px1.mul(py0_19).toVar(), s10 = px1.add(py0).toVar()
     const c01 = px0.mul(py1_19).toVar(), s01 = px0.add(py1).toVar()
@@ -381,6 +383,8 @@ export function cloudVolumeStrata(
   const evolve: N = time.mul(speed).mul(300)
   const square: N = vec2(cells, cells)
   const invSquare: N = vec2(invCells, invCells)
+  const square2: N = square.mul(2), invSquare2: N = invSquare.mul(0.5)
+  const square4: N = square.mul(4), invSquare4: N = invSquare.mul(0.25)
   /** Three and four waves to the tile, in radians per lattice cell (precomputed per frame). */
   const wave3 = frameNumber(f => f.wave3)
   const wave4 = frameNumber(f => f.wave4)
@@ -440,10 +444,10 @@ export function cloudVolumeStrata(
           If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
             const ev = evolve.toVar()
             // Folded about its middle, an octave is round bulges with creases between: heaped cloud.
-            const oct12 = oct1.add(billowed(noise(p.mul(2).add(vec3(11.1, ev, 4.7)), square.mul(2), invSquare.mul(0.5))).mul(0.3)).toVar()
+            const oct12 = oct1.add(billowed(noise(p.mul(2).add(vec3(11.1, ev, 4.7)), square2, invSquare2)).mul(0.3)).toVar()
             // Exact early-out: octave 3 and the lift contribute at most 0.3.
             If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
-              const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square.mul(4), invSquare.mul(0.25))).mul(0.2)).toVar()
+              const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square4, invSquare4)).mul(0.2)).toVar()
               If(field.greaterThan(need), () => {
                 const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
                 // Edges soften with height into wisps; tops are denser than bases.
