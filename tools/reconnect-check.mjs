@@ -62,14 +62,20 @@ async function open(name) {
   await page.evaluate(() => { window.mira.shell.play(); window.mira.params.set('gfx.level', 0) })
   return page
 }
-const view = (page) => page.evaluate(() => {
+function readClient(expected) {
   const n = window.miraNet
+  const net = document.getElementById('hud')?.textContent.match(/net:[^\n]*/)?.[0] ?? null
+  const diagnostic = [...document.querySelectorAll('.rail-player-body .score-detail')].find(el =>
+    el.textContent.startsWith('net:') && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))?.textContent ?? null
+  if (expected === 'online' && !(n.connected && net?.includes(' ping ') && diagnostic?.includes(' ping '))) return false
+  if (expected === 'offline' && (n.connected || !/offline|connecting/.test(net ?? '') || !/offline|connecting/.test(diagnostic ?? ''))) return false
   return {
     connected: n.connected, id: n.id, players: [...n.players.values()].map((p) => p.name).sort(), ids: [...n.players.keys()].sort(), remotes: n.remotes.size,
     host: n.game.host, locked: n.game.locked, scores: n.game.scores, comings: window.__comings ?? 0,
-    net: document.getElementById('hud')?.textContent.match(/net:[^\n]*/)?.[0] ?? null,
+    net, diagnostic,
   }
-})
+}
+const view = page => page.evaluate(readClient)
 const results = []
 const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(detail)}`) }
 
@@ -79,14 +85,35 @@ try {
   await a.evaluate(() => window.mira.params.set('bots.count', 0))
   const b = await open('Bob')
   await Promise.all([a, b].map((p) => p.waitForFunction(() => window.miraNet.players.size === 2 && window.miraNet.remotes.size === 1, null, { timeout: 30000 })))
+  await Promise.all([a, b].map(async page => {
+    await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning &&
+      document.querySelector('.mira-shell.is-playing:not(.is-descending)'), null, { timeout: 120000 })
+    await page.evaluate(() => {
+      window.mira.params.set('hud.diagnostics', true, 'local')
+      window.mira.shell.showCard('players')
+    })
+    await page.waitForFunction(readClient, 'online', { timeout: 30000 })
+  }))
   const before = [await view(a), await view(b)]
   check('both joined and see each other', before.every((v) => v.connected && v.players.length === 2), before)
   const posBefore = await a.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.z] })
 
   proxy.kill()
-  await wait(3000)
-  const during = [await view(a), await view(b)]
-  check('both notice the connection is gone', during.every((v) => !v.connected && /offline|connecting/.test(v.net ?? '')), during)
+  // Observe both clients concurrently during the same three-second outage.
+  const [during] = await Promise.all([
+    Promise.all([a, b].map(async page => {
+      try {
+        const observation = await page.waitForFunction(readClient, 'offline', { timeout: 3000 })
+        return { ...await observation.jsonValue(), observed: true }
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error
+        return { ...await view(page), observed: false }
+      }
+    })),
+    wait(3000),
+  ])
+  check('both notice the connection is gone', during.every(v => v.observed && !v.connected && /offline|connecting/.test(v.net ?? '')), during)
 
   proxy = startProxy()
   const t0 = Date.now()
