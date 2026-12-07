@@ -48,8 +48,9 @@ export function computeHillZone(t: HillTerrain, scale = 1): HillZone {
   return finish({ x: p.x, z: p.z, inner: 0, outer: 25 * scale, yMin: h - 6, yMax: h + HEADROOM })
 }
 
+function round2(n: number): number { return Math.round(n * 100) / 100 }
+
 /** Round so tiny float differences between clients never look like a new zone. */
 function finish(z: HillZone): HillZone {
-  const r = (n: number) => Math.round(n * 100) / 100
-  return { x: r(z.x), z: r(z.z), inner: r(z.inner), outer: r(z.outer), yMin: r(z.yMin), yMax: r(z.yMax) }
+  return { x: round2(z.x), z: round2(z.z), inner: round2(z.inner), outer: round2(z.outer), yMin: round2(z.yMin), yMax: round2(z.yMax) }
 }
