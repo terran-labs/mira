@@ -20,10 +20,22 @@ export const SPEED_HEADROOM = 1.15
 /** The old fixed scale, 140 mph in m/s: the fallback for a vehicle with no known top speed. */
 export const FALLBACK_TOP_SPEED = 140 / 2.23694
 
-const value = (id: string, fallback: number): number => {
-  const v = Number(params.get(id)?.value)
+type ParamRef = ReturnType<typeof params.get>
+let buggySpeedP: ParamRef
+let jetDragP: ParamRef
+let jetThrustP: ParamRef
+let hoverTopP: ParamRef
+let tankSpeedP: ParamRef
+
+const readPositive = (p: ParamRef, fallback: number): number => {
+  const v = Number(p?.value)
   return Number.isFinite(v) && v > 0 ? v : fallback
 }
+const buggySpeedVal = () => readPositive(buggySpeedP ??= params.get('buggy.speed'), 30)
+const jetDragVal = () => readPositive(jetDragP ??= params.get('jet.drag'), 0.0029)
+const jetThrustVal = () => readPositive(jetThrustP ??= params.get('jet.flightThrust'), 2)
+const hoverTopVal = () => readPositive(hoverTopP ??= params.get('hover.topSpeed'), 112)
+const tankSpeedVal = () => readPositive(tankSpeedP ??= params.get('tank.speed'), 25)
 
 /**
  * The buggy's top speed per unit of `buggy.speed`: 101.8 m/s at its default of 30 (the handling
@@ -32,6 +44,7 @@ const value = (id: string, fallback: number): number => {
  * report's ratio stands in for a formula; it scales with the parameter.
  */
 export const BUGGY_TOP_PER_SPEED = 101.8 / 30
+const JET_SPEED_COEFF = 19.4 / (2 * 1.225 * 50)
 /**
  * The jet's top speed from its flight drag and thrust (Jet.ts, jet.drag's note): at sea level full
  * thrust, `jet.flightThrust` times weight, balances drag at 19.4 / (drag x 1.225 x 50) m/s for the
@@ -39,8 +52,9 @@ export const BUGGY_TOP_PER_SPEED = 101.8 / 30
  * gives no practical limit) reaches it; the jet-flight retune (about 110 m/s at full throttle)
  * brings the formula well under it.
  */
-export function jetTopSpeed(drag = value('jet.drag', 0.0029), thrust = value('jet.flightThrust', 2)): number {
-  return Math.min(SPEED_CAP, (thrust / 2) * 19.4 / (drag * 1.225 * 50))
+export function jetTopSpeed(drag = jetDragVal(), thrust = jetThrustVal()): number {
+  const s = (thrust * JET_SPEED_COEFF) / drag
+  return s < SPEED_CAP ? s : SPEED_CAP
 }
 /**
  * The fastest the handling report measures anything going: the jet on today's drag stops at
@@ -51,18 +65,18 @@ export const SPEED_CAP = 400
  * The hovercraft's top speed on the flat: its air drag is set so full thrust balances it at
  * hover.topSpeed (Hovercraft.ts), 112 m/s (400 km/h) by default.
  */
-export function hoverTopSpeed(top = value('hover.topSpeed', 112)): number {
-  return Math.min(SPEED_CAP, top)
+export function hoverTopSpeed(top = hoverTopVal()): number {
+  return top < SPEED_CAP ? top : SPEED_CAP
 }
 
 /** Top speed in m/s of the vehicle being driven. */
 export function topSpeed(kind: VehicleKind | string): number {
   switch (kind) {
-    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': return BUGGY_TOP_PER_SPEED * value('buggy.speed', 30)
+    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': return BUGGY_TOP_PER_SPEED * buggySpeedVal()
     case 'jet': return jetTopSpeed()
     case 'hovercraft': return hoverTopSpeed()
     // The tank's speed parameter is its target ground speed in m/s (Tank.ts).
-    case 'tank': return value('tank.speed', 25)
+    case 'tank': return tankSpeedVal()
     default: return FALLBACK_TOP_SPEED
   }
 }
