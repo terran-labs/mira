@@ -42,12 +42,30 @@ const VEHICLE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(PLAY_
 
 /** Chat lines and names on the page right now (src/ui/chat/ChatCard.ts), for sanitizeReport. */
 export function chatOnPage(root: ParentNode = document): Pick<ReportSecrets, 'chat' | 'names'> {
-  const texts = (selector: string, read: (el: HTMLElement) => string | undefined) => [...root.querySelectorAll<HTMLElement>(selector)].map(read).filter((t): t is string => !!t)
-  return { chat: texts('.chat-text', el => el.textContent ?? undefined), names: texts('.chat-name', el => el.dataset.name) }
+  const chat: string[] = []
+  const chatEls = root.querySelectorAll<HTMLElement>('.chat-text')
+  for (let i = 0; i < chatEls.length; i++) {
+    const t = chatEls[i].textContent
+    if (t) chat.push(t)
+  }
+  const names: string[] = []
+  const nameEls = root.querySelectorAll<HTMLElement>('.chat-name')
+  for (let i = 0; i < nameEls.length; i++) {
+    const n = nameEls[i].dataset.name
+    if (n) names.push(n)
+  }
+  return { chat, names }
 }
 
 export class ReportSheet {
   readonly element = document.createElement('dialog')
+  private readonly whatEl: HTMLInputElement
+  private readonly textEl: HTMLElement
+  private readonly statusEl: HTMLElement
+  private readonly howEl: HTMLElement
+  private readonly bodyEl: HTMLElement
+  private readonly headingEl: HTMLElement
+  private readonly thumbEl: HTMLImageElement
   private blob: Blob | null = null
   private thumbUrl = ''
   private saved = false
@@ -61,14 +79,21 @@ export class ReportSheet {
     sheet.setAttribute('aria-labelledby', 'report-title')
     sheet.innerHTML = reportSheetHtml()
     parent.append(sheet)
-    const on = (selector: string, run: () => void) => sheet.querySelector(selector)!.addEventListener('click', run, { signal })
-    on('.report-close', () => this.close())
-    on('.report-save', () => { void this.savePicture() })
-    on('.report-discord', () => this.postInDiscord())
-    on('.report-github', () => this.openIssue())
-    this.what.addEventListener('input', () => this.render(), { signal })
+    this.whatEl = sheet.querySelector<HTMLInputElement>('.report-what')!
+    this.textEl = sheet.querySelector<HTMLElement>('.report-text')!
+    this.statusEl = sheet.querySelector<HTMLElement>('.report-status')!
+    this.howEl = sheet.querySelector<HTMLElement>('.report-how')!
+    this.bodyEl = sheet.querySelector<HTMLElement>('.report-body')!
+    this.headingEl = sheet.querySelector<HTMLElement>('h2')!
+    this.thumbEl = sheet.querySelector<HTMLImageElement>('.report-thumb')!
+    const discordBtn = sheet.querySelector<HTMLButtonElement>('.report-discord')!
+    sheet.querySelector('.report-close')!.addEventListener('click', () => this.close(), { signal })
+    sheet.querySelector('.report-save')!.addEventListener('click', () => { void this.savePicture() }, { signal })
+    discordBtn.addEventListener('click', () => this.postInDiscord(), { signal })
+    sheet.querySelector('.report-github')!.addEventListener('click', () => this.openIssue(), { signal })
+    this.whatEl.addEventListener('input', () => this.render(), { signal })
     // Enter in the field is "done", not a submit: it leaves the text as it is.
-    this.what.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); sheet.querySelector<HTMLButtonElement>('.report-discord')!.focus() } }, { signal })
+    this.whatEl.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); discordBtn.focus() } }, { signal })
     // The dialog's own Escape (cancel) and any other close go through close().
     sheet.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
     sheet.addEventListener('close', () => this.close(), { signal })
@@ -76,36 +101,33 @@ export class ReportSheet {
   }
 
   get isOpen(): boolean { return this.element.open }
-  private get what(): HTMLInputElement { return this.element.querySelector('.report-what')! }
-  /** The exact message, read only: text, not a field, so the touch rule that enlarges fields (index.html) leaves it at the sheet's size. */
-  private get text(): HTMLElement { return this.element.querySelector('.report-text')! }
-  private say(text: string): void { this.element.querySelector('.report-status')!.textContent = text }
+  private say(text: string): void { this.statusEl.textContent = text }
 
   /** Open over the pause screen, capturing the view as it is now. */
   async open(): Promise<void> {
     if (this.isOpen) return
     const generation = ++this.generation
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-    this.release(); this.saved = false; this.what.value = ''; this.say('')
+    this.release(); this.saved = false; this.whatEl.value = ''; this.say('')
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
-    this.element.querySelector('.report-how')!.textContent = touch
+    this.howEl.textContent = touch
       ? `Save the picture, then Post in Discord copies the message and opens ${where}: paste it there and attach the picture.`
       : `Post in Discord copies the message, saves the picture and opens ${where}: paste it there and attach the picture. On GitHub, drag the picture into the issue.`
     this.element.classList.add('is-capturing')
     this.render()
     this.element.showModal()
-    this.element.querySelector<HTMLElement>('.report-body')!.scrollTop = 0
+    this.bodyEl.scrollTop = 0
     // Everything else on screen fades out while the sheet is open (report-sheet.css).
     this.element.parentElement?.classList.add('is-reporting')
-    this.element.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true })
+    this.headingEl.focus({ preventScroll: true })
     const blob = await this.sources.capture()
     if (generation !== this.generation || !this.isOpen) return
     this.element.classList.remove('is-capturing')
     if (!blob) { this.say('The view could not be captured. The message can still be posted.'); return }
     this.blob = blob
     this.thumbUrl = URL.createObjectURL(blob)
-    this.element.querySelector<HTMLImageElement>('.report-thumb')!.src = this.thumbUrl
+    this.thumbEl.src = this.thumbUrl
   }
 
   close(): void {
@@ -122,11 +144,11 @@ export class ReportSheet {
   private release(): void {
     if (this.thumbUrl) URL.revokeObjectURL(this.thumbUrl)
     this.thumbUrl = ''; this.blob = null
-    this.element.querySelector<HTMLImageElement>('.report-thumb')?.removeAttribute('src')
+    this.thumbEl.removeAttribute('src')
   }
 
-  private input() { return { sentence: this.what.value, report: this.report, host: location.hostname } }
-  private render(): void { this.text.textContent = discordMessage(this.input()) }
+  private input() { return { sentence: this.whatEl.value, report: this.report, host: location.hostname } }
+  private render(): void { this.textEl.textContent = discordMessage(this.input()) }
 
   /** The share sheet on a touch screen (the Screenshot button's deliverShot), a download elsewhere. */
   private async savePicture(): Promise<void> {
@@ -141,13 +163,13 @@ export class ReportSheet {
   /** Copy the message, save the picture on a desktop, open the invite: all inside this one press. */
   private postInDiscord(): void {
     const message = discordMessage(this.input())
-    this.text.textContent = message
+    this.textEl.textContent = message
     const copied = navigator.clipboard?.writeText(message) ?? Promise.reject(new Error('No clipboard'))
     if (!this.sources.touch() && this.blob && !this.saved) { downloadShot(this.blob, this.sources.fileName()); this.saved = true }
     window.open(DISCORD_INVITE, '_blank', 'noopener,noreferrer')
     copied.then(
       () => this.say(`Message copied. Paste it in ${where}${this.blob ? ' and attach the picture' : ''}.`),
-      () => { this.text.focus(); const range = document.createRange(); range.selectNodeContents(this.text); getSelection()?.removeAllRanges(); getSelection()?.addRange(range); this.say('Copy the message above, then paste it in Discord.') })
+      () => { this.textEl.focus(); const range = document.createRange(); range.selectNodeContents(this.textEl); getSelection()?.removeAllRanges(); getSelection()?.addRange(range); this.say('Copy the message above, then paste it in Discord.') })
   }
 
   /** A new GitHub issue with the title and body filled in; the picture is dragged in by hand. */
