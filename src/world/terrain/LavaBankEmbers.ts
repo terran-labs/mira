@@ -13,7 +13,7 @@
  * the world, no texture.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, instanceIndex, mx_noise_float, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, instanceIndex, mx_noise_float, uniform, uv, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
 import { lavaBankEmbers } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
@@ -28,6 +28,13 @@ export const EMBER_MAX = 72, FUME_MAX = 18
 export const EMBER_REACH = 62
 /** Metres the camera moves before the places are chosen again. */
 const RESITE = 9
+const RESITE_SQ = RESITE * RESITE
+const INV_EMBER_RISE = 1 / 0.08
+const INV_EMBER_FALL = 1 / 0.65
+const INV_EMBER_CORE = 1 / 0.22
+const INV_FUME_X = 1 / 0.85
+const INV_FUME_Y = 1 / 0.9
+const INV_FUME_N = 1 / 0.6
 
 export interface EmberSite { x: number; y: number; z: number; seed: number; rank: number }
 
@@ -94,11 +101,13 @@ export function emberShareNow(): { embers: number; fumes: number } {
  * It rises fast and slows, sways a little, comes up to full light quickly and dies slowly.
  */
 export function emberAt(age: number, seed: number, out: { x: number; y: number; z: number; light: number }): void {
-  const a = Math.min(1, Math.max(0, age))
-  out.y = (0.25 + 2.3 * (0.5 + 0.5 * seed)) * (1 - (1 - a) * (1 - a))
+  const a = age < 0 ? 0 : age > 1 ? 1 : age
+  const a1 = 1 - a
+  out.y = (0.25 + 2.3 * (0.5 + 0.5 * seed)) * (1 - a1 * a1)
   out.x = Math.sin(a * 5.1 + seed * 40) * 0.22 * a
   out.z = Math.cos(a * 4.3 + seed * 23) * 0.22 * a
-  const rise = Math.min(1, a / 0.08), fall = 1 - Math.max(0, (a - 0.35) / 0.65)
+  const rise = a < 0.08 ? a * INV_EMBER_RISE : 1
+  const fall = a > 0.35 ? 1 - (a - 0.35) * INV_EMBER_FALL : 1
   out.light = rise * fall * fall
 }
 
@@ -125,7 +134,8 @@ export class LavaBankEmbers {
       // Nothing outside the inscribed circle: the corners cost a compare.
       If(d2.lessThan(0.25), () => {
         const d = d2.sqrt().mul(2).toVar()
-        const core = float(1).sub(smoothstep(0.0, 0.22, d))
+        const tc = clamp(d.mul(INV_EMBER_CORE), 0, 1).toVar()
+        const core = float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2))))
         const fade = float(1).sub(d).toVar()
         out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
       })
@@ -136,11 +146,14 @@ export class LavaBankEmbers {
       const out = float(0).toVar()
       const q = (uv() as N).sub(0.5).mul(2).toVar()
       // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
-      const envelope = float(1).sub(smoothstep(0.15, 1, q.x.abs())).mul(float(1).sub(smoothstep(0.1, 1, q.y.abs()))).toVar()
+      const tx = clamp(q.x.abs().sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
+      const ty = clamp(q.y.abs().sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
+      const envelope = float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))).mul(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2))))).toVar()
       If(envelope.greaterThan(0.002), () => {
-        const seed = float(instanceIndex).mul(7.31)
+        const seed = float(instanceIndex).mul(7.31).toVar()
         const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5)
-        out.assign(envelope.mul(envelope).mul(smoothstep(0.25, 0.85, n)))
+        const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
+        out.assign(envelope.mul(envelope).mul(tn.mul(tn).mul(float(3).sub(tn.mul(2)))))
       })
       return out
     })()
@@ -169,19 +182,28 @@ export class LavaBankEmbers {
   update(dt: number, sources: BankSources, camera: THREE.Camera, dim: number, light: { x: number; y: number; z: number }, wind: { x: number; z: number }): void {
     this.time += dt
     this.fumeClock.value = this.time
-    const share = emberShareNow()
-    if (share.embers <= 0 && share.fumes <= 0) { this.embers.count = 0; this.fumes.count = 0; return }
+    const style = bankStyleNow()
+    let shareEmbers = 0, shareFumes = 0
+    if (style > 0) {
+      const raw = Number(lavaBankEmbers.value), amount = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1
+      const look = BANK_LOOKS[style - 1]
+      shareEmbers = Math.min(1, look.embers * amount)
+      shareFumes = Math.min(1, look.fumes * amount)
+    }
+    if (shareEmbers <= 0 && shareFumes <= 0) { this.embers.count = 0; this.fumes.count = 0; return }
     const cx = camera.position.x, cz = camera.position.z
-    if (sources !== this.sitedFor || !(Math.hypot(cx - this.sitedX, cz - this.sitedZ) < RESITE)) {
+    const dcx = cx - this.sitedX, dcz = cz - this.sitedZ
+    if (sources !== this.sitedFor || !(dcx * dcx + dcz * dcz < RESITE_SQ)) {
       emberSites(sources, cx, cz, EMBER_REACH, EMBER_MAX, this.sites)
       this.sitedFor = sources; this.sitedX = cx; this.sitedZ = cz
     }
     // The camera's right and up, for quads that face it.
     const e = camera.matrixWorld.elements
     const rx = e[0], ry = e[1], rz = e[2], ux = e[4], uy = e[5], uz = e[6], fx = e[8], fy = e[9], fz = e[10]
-    const sites = this.sites, at = this.at, colour = this.colour
-    const emberCount = Math.min(sites.length, Math.round(EMBER_MAX * share.embers))
+    const sites = this.sites, at = this.at
+    const emberCount = Math.min(sites.length, Math.round(EMBER_MAX * shareEmbers))
     const em = this.embers.instanceMatrix.array as Float32Array
+    const ec = this.embers.instanceColor?.array as Float32Array | undefined
     let n = 0
     for (let i = 0; i < emberCount; i++) {
       const s = sites[i]
@@ -200,22 +222,28 @@ export class LavaBankEmbers {
       em[o + 12] = x; em[o + 13] = y; em[o + 14] = z; em[o + 15] = 1
       // White-hot amber when young, ember red as it cools, with its own flicker.
       const flicker = 0.8 + 0.2 * Math.sin(this.time * (11 + 9 * s.seed) + s.rank * 50)
-      const gain = at.light * flicker * dim * 5.5, cool = Math.min(1, age * 1.6)
-      this.embers.setColorAt(n, colour.setRGB(gain, gain * (0.62 - 0.4 * cool), gain * (0.2 - 0.17 * cool)))
+      const gain = at.light * flicker * dim * 5.5, cool = age < 0.625 ? age * 1.6 : 1
+      if (ec) {
+        const c3 = n * 3
+        ec[c3] = gain; ec[c3 + 1] = gain * (0.62 - 0.4 * cool); ec[c3 + 2] = gain * (0.2 - 0.17 * cool)
+      }
       n++
     }
     this.embers.count = n
     if (n) { this.embers.instanceMatrix.needsUpdate = true; if (this.embers.instanceColor) this.embers.instanceColor.needsUpdate = true }
 
     // Fumes rise from the lowest-ranked places only, a few at a time.
-    const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * share.fumes))
+    const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * shareFumes))
     const fm = this.fumes.instanceMatrix.array as Float32Array
+    const fc = this.fumes.instanceColor?.array as Float32Array | undefined
+    const lx5 = light.x * 0.5, ly5 = light.y * 0.5, lz5 = light.z * 0.5
     let f = 0
     for (let i = 0; i < fumeCount; i++) {
       const s = sites[i]
       const period = 9 + 7 * s.seed
       const age = (this.time / period + s.seed * 5.7) % 1
-      const fade = Math.min(1, age / 0.2) * (1 - age) * (1 - age)
+      const a1 = 1 - age
+      const fade = (age < 0.2 ? age * 5 : 1) * a1 * a1
       if (fade <= 0.01) continue
       const drift = age * period * 0.5
       const width = 1.6 + 2.2 * age + s.seed, height = 0.7 + 1.3 * age
@@ -226,8 +254,11 @@ export class LavaBankEmbers {
       fm[o + 8] = fx; fm[o + 9] = fy; fm[o + 10] = fz; fm[o + 11] = 0
       fm[o + 12] = x; fm[o + 13] = y; fm[o + 14] = z; fm[o + 15] = 1
       // Warm grey gas in the bank's own light, with the lava's glow under it while it is low.
-      const glow = (1 - age) * 0.5 * dim, lit = 0.5
-      this.fumes.setColorAt(f, colour.setRGB((light.x * lit + glow) * fade * 0.5, (light.y * lit + glow * 0.3) * fade * 0.5, (light.z * lit + glow * 0.06) * fade * 0.5))
+      const glow = a1 * 0.5 * dim, f5 = fade * 0.5
+      if (fc) {
+        const c3 = f * 3
+        fc[c3] = (lx5 + glow) * f5; fc[c3 + 1] = (ly5 + glow * 0.3) * f5; fc[c3 + 2] = (lz5 + glow * 0.06) * f5
+      }
       f++
     }
     this.fumes.count = f
