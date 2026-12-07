@@ -31,14 +31,20 @@ export function heightfieldDesc(data: TerrainData, margin = COLLIDER_MARGIN, shi
   const N = period + 2 * m + 1
   const cols = new Float32Array(N * N)
   // Inside the tile read the grid directly (so an unsealed grid still matches `heightAt`
-  // there); in the margin read the wrapped sample.
-  const wrap = (j: number, shift: number) => {
-    const g = j - m + shift
-    return g >= 0 && g <= period ? g : ((g % period) + period) % period
+  // there); in the margin read the wrapped sample. Precompute row/column index tables once
+  // and write column-major sequentially for cache locality.
+  const zRows = new Int32Array(N)
+  const xCols = new Int32Array(N)
+  for (let j = 0; j < N; j++) {
+    const gz = j - m + shiftZ
+    const wz = gz >= 0 && gz <= period ? gz : ((gz % period) + period) % period
+    zRows[j] = wz * n
+    const gx = j - m + shiftX
+    xCols[j] = gx >= 0 && gx <= period ? gx : ((gx % period) + period) % period
   }
-  for (let jz = 0; jz < N; jz++) {
-    const row = wrap(jz, shiftZ) * n
-    for (let jx = 0; jx < N; jx++) cols[jz + jx * N] = src[row + wrap(jx, shiftX)]
+  for (let jx = 0; jx < N; jx++) {
+    const colBase = jx * N, xIdx = xCols[jx]
+    for (let jz = 0; jz < N; jz++) cols[colBase + jz] = src[zRows[jz] + xIdx]
   }
   const extent = (N - 1) * data.cell
   return RAPIER.ColliderDesc.heightfield(
