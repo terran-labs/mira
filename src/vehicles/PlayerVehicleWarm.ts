@@ -6,6 +6,11 @@ import { MiraBuggy } from './MiraBuggy'
 import { drawCoveredShowroom } from './skins/showroom'
 import type { Vehicle } from './Vehicle'
 
+const _savedPos = new THREE.Vector3()
+const _savedQuat = new THREE.Quaternion()
+const _eye = new THREE.Vector3()
+const _forward = new THREE.Vector3()
+
 /** Draw the actual cached local model at full size in the covered camera's view. */
 export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehicle, warm: Pick<CoveredWarm, 'draw'>): void {
   const parked = vehicle !== player
@@ -26,23 +31,25 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   }
 
   const root = vehicle.object
-  const position = root.position.clone(), rotation = root.quaternion.clone()
+  _savedPos.copy(root.position)
+  _savedQuat.copy(root.quaternion)
   const visible = root.visible
-  const eye = game.camera.getWorldPosition(new THREE.Vector3())
-  const forward = game.camera.getWorldDirection(new THREE.Vector3())
+  game.camera.getWorldPosition(_eye)
+  game.camera.getWorldDirection(_forward)
 
   try {
     // Only the drawable is attached. Its Rapier body and systems stay parked.
     game.scene.add(root)
     vehicle.update(0, 1)
-    root.position.copy(eye).addScaledVector(forward, Math.max(22, game.camera.near * 2))
+    const dist = game.camera.near * 2
+    root.position.copy(_eye).addScaledVector(_forward, dist > 22 ? dist : 22)
     root.quaternion.copy(player.object.quaternion)
     root.visible = true
     bodyDraw()
   } finally {
     root.removeFromParent()
-    root.position.copy(position)
-    root.quaternion.copy(rotation)
+    root.position.copy(_savedPos)
+    root.quaternion.copy(_savedQuat)
     root.visible = visible
     root.updateMatrixWorld(true)
   }
