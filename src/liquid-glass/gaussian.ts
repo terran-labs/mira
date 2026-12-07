@@ -13,16 +13,20 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
   const size = widthScale ? points.div(widthScale) : points
   const invSize = vec2(1).div(size)
   function pass(sample: (at: N) => N, horizontalAxis: boolean) {
-    let value: N = vec3(0)
+    let value: N = null
     const uvCur = uv().toVar()
     const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVar()
-    for (const tap of glassBlurTaps) {
-      const at = horizontalAxis
-        ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
-        : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
-      value = value.add(sample(at).mul(tap.weight))
+    for (let i = 0; i < glassBlurTaps.length; i++) {
+      const tap = glassBlurTaps[i]
+      const at = tap.offset === 0
+        ? uvCur
+        : horizontalAxis
+          ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
+          : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
+      const term = sample(at).mul(tap.weight)
+      value = value ? value.add(term) : term
     }
-    return value
+    return value ?? vec3(0)
   }
   const horizontalRgb = pass(source, true)
   const horizontal = rtt(vec4(horizontalRgb, 1), 1, 1, { depthBuffer: false })
@@ -47,15 +51,22 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
       return vec2(sample.a, dot(sample.rgb, luma))
     },
     update(w: number, h: number, active: boolean) {
+      const sameSize = w === width && h === height
+      if (!active && !last && sameSize) {
+        if (horizontal.autoUpdate) horizontal.autoUpdate = vertical.autoUpdate = false
+        return
+      }
       horizontal.autoUpdate = vertical.autoUpdate = active
       const now = performance.now()
-      step.value = last && w === width && h === height ? tintAdaptation(now - last) : 1
+      step.value = last && sameSize ? tintAdaptation(now - last) : 1
       last = active ? now : 0
-      if (w === width && h === height) return
+      if (sameSize) return
       width = w
       height = h
-      horizontal.setSize(Math.max(1, Math.ceil(w / 4)), Math.max(1, Math.ceil(h / 4)))
-      vertical.setSize(Math.max(1, Math.ceil(w / 4)), Math.max(1, Math.ceil(h / 4)))
+      const qw = Math.max(1, Math.ceil(w * 0.25))
+      const qh = Math.max(1, Math.ceil(h * 0.25))
+      horizontal.setSize(qw, qh)
+      vertical.setSize(qw, qh)
     },
     dispose() { horizontal.dispose(); vertical.dispose() },
   }
