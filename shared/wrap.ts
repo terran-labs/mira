@@ -32,7 +32,10 @@ export function wrapDelta(from: number, to: number, size: number): number {
 
 /** Shortest distance between two points on the wrapping world. */
 export function wrapDistance(ax: number, az: number, bx: number, bz: number, size: number): number {
-  const dx = wrapDelta(ax, bx, size)
-  const dz = wrapDelta(az, bz, size)
+  const half = size * 0.5
+  let dx = bx - ax
+  if (dx < -half || dx >= half) dx -= size * Math.floor(dx / size + 0.5)
+  let dz = bz - az
+  if (dz < -half || dz >= half) dz -= size * Math.floor(dz / size + 0.5)
   return Math.sqrt(dx * dx + dz * dz)
 }
