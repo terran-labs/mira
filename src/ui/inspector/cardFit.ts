@@ -48,14 +48,23 @@ export interface FitCard {
   closable: boolean
 }
 
+const EMPTY_SET: ReadonlySet<string> = new Set()
+const byNaturalAsc = (a: FitCard, b: FitCard): number => a.natural - b.natural
+
 /** The height an open card must be able to keep: OPEN_PX, or all of it when it is shorter. */
-export const comfortable = (card: Pick<FitCard, 'natural' | 'closed'>, floor = OPEN_PX): number =>
-  Math.max(card.closed, Math.min(card.natural, floor))
+export const comfortable = (card: Pick<FitCard, 'natural' | 'closed'>, floor = OPEN_PX): number => {
+  const cap = card.natural < floor ? card.natural : floor
+  return card.closed > cap ? card.closed : cap
+}
 
 /** Height the stack needs with each open card at its floor. */
-export function neededHeight(cards: readonly FitCard[], gap: number, closing: ReadonlySet<string> = new Set(), floor = OPEN_PX): number {
-  let total = Math.max(0, cards.length - 1) * gap
-  for (const card of cards) total += card.open && !closing.has(card.id) ? comfortable(card, floor) : card.closed
+export function neededHeight(cards: readonly FitCard[], gap: number, closing: ReadonlySet<string> = EMPTY_SET, floor = OPEN_PX): number {
+  const len = cards.length
+  let total = len > 1 ? (len - 1) * gap : 0
+  for (let i = 0; i < len; i++) {
+    const card = cards[i]
+    total += card.open && !closing.has(card.id) ? comfortable(card, floor) : card.closed
+  }
   return total
 }
 
@@ -66,16 +75,27 @@ export function neededHeight(cards: readonly FitCard[], gap: number, closing: Re
  */
 export function cardsToClose(cards: readonly FitCard[], order: readonly string[], available: number, gap: number, keep: string | null = null, floor = OPEN_PX, near = NEAR_PX, pair = TWO_CARD_PX): string[] {
   const closing = new Set<string>()
-  const byId = new Map(cards.map(card => [card.id, card]))
-  // With more than one card staying open, each must be able to show the larger pair floor.
-  const staying = () => cards.reduce((n, card) => n + (card.open && !closing.has(card.id) ? 1 : 0), 0)
-  for (const id of order) {
-    if (neededHeight(cards, gap, closing, staying() > 1 ? Math.max(floor, pair) : floor) <= available + near) break
-    const card = byId.get(id)
-    if (!card || !card.open || !card.closable || id === keep) continue
-    closing.add(id)
+  const out: string[] = []
+  const byId = new Map<string, FitCard>()
+  let openCount = 0
+  for (let i = 0; i < cards.length; i++) {
+    const card = cards[i]
+    byId.set(card.id, card)
+    if (card.open) openCount++
   }
-  return [...closing]
+  const pairFloor = floor > pair ? floor : pair
+  const limit = available + near
+  // With more than one card staying open, each must be able to show the larger pair floor.
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i]
+    if (neededHeight(cards, gap, closing, openCount > 1 ? pairFloor : floor) <= limit) break
+    const card = byId.get(id)
+    if (!card || !card.open || !card.closable || id === keep || closing.has(id)) continue
+    closing.add(id)
+    out.push(id)
+    openCount--
+  }
+  return out
 }
 
 /**
@@ -84,14 +104,25 @@ export function cardsToClose(cards: readonly FitCard[], order: readonly string[]
  * (comfortable), so with more open than fit the stack scrolls rather than squeezing one.
  */
 export function shareHeights(cards: readonly FitCard[], available: number, gap: number, floor = OPEN_PX): Map<string, number> {
-  const open = cards.filter(card => card.open).sort((a, b) => a.natural - b.natural)
-  let space = available - Math.max(0, cards.length - 1) * gap
-  for (const card of cards) if (!card.open) space -= card.closed
+  const len = cards.length
+  const open: FitCard[] = []
+  let space = available - (len > 1 ? (len - 1) * gap : 0)
+  for (let i = 0; i < len; i++) {
+    const card = cards[i]
+    if (card.open) open.push(card)
+    else space -= card.closed
+  }
+  if (open.length > 1) open.sort(byNaturalAsc)
   const heights = new Map<string, number>()
-  open.forEach((card, i) => {
-    const share = space / (open.length - i)
-    const height = Math.max(comfortable(card, floor), Math.min(card.natural, Math.floor(share)))
-    heights.set(card.id, height); space -= height
-  })
+  const openLen = open.length
+  for (let i = 0; i < openLen; i++) {
+    const card = open[i]
+    const share = Math.floor(space / (openLen - i))
+    const capped = card.natural < share ? card.natural : share
+    const minH = comfortable(card, floor)
+    const height = minH > capped ? minH : capped
+    heights.set(card.id, height)
+    space -= height
+  }
   return heights
 }
