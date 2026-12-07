@@ -21,14 +21,15 @@ const frame = {} as WindFrame
 export function advanceCloudDrift(offset: { x: number; y: number }, speed: number, dt: number, terrain?: Partial<Terrain> | null): void {
   if (speed === 0 || dt === 0) return
   const f = currentWindFrame(terrain, frame)
+  const step = speed * dt
   if (!(f.atmosphere > 0)) {
     // Today's motion: the shader's old `+ time * cloudSpeed` on both axes.
-    offset.x += speed * dt
-    offset.y += speed * dt
+    offset.x += step
+    offset.y += step
     return
   }
   const a = windHeading(f, weatherTime())
-  const s = Math.SQRT2 * speed * (1 + CLOUD_STORM_SPEEDUP * f.storminess) * dt
+  const s = Math.SQRT2 * step * (1 + CLOUD_STORM_SPEEDUP * f.storminess)
   // Moving the lookup against the wind carries the pattern downwind.
   offset.x -= Math.cos(a) * s
   offset.y -= Math.sin(a) * s
