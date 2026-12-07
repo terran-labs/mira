@@ -30,8 +30,8 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
     If(u.greaterThan(0.001), () => {
       const thickness = half.mul(material.x).mul(float(1).add(state.z.mul(0.08)).sub(state.w.mul(0.23))).toVar()
       const arc = max(float(1).sub(u.mul(u)), 0).sqrt().toVar()
-      const rise = thickness.mul(0.48).toVar()
-      const height = thickness.sub(rise).add(rise.mul(arc)).toVar()
+      const rise = thickness.mul(0.48)
+      const height = thickness.mul(arc.mul(0.48).add(0.52))
       const heightInvSize = invSize.mul(height).toVar()
       // dz/dd = -rise*u/(width*arc). Multiply the normal through by the
       // denominator so the vertical tangent at the edge remains finite.
@@ -55,12 +55,12 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       }).Else(() => {
         through.assign(sample(gUv))
       })
-      const omz = float(1).sub(normal.z).toVar()
+      const omz = float(1).sub(nz).toVar()
       const omz2 = omz.mul(omz).toVar()
       fresnel.assign(f0.add(float(1).sub(f0).mul(omz2.mul(omz2).mul(omz))))
       // A broad window and a dark surround, reflected by the very same surface.
       // reflect((0,0,-1), n) dot w === 2 * n.z * dot(n, w) - w.z for unit normal n.
-      const winDot = normal.z.mul(2).mul(dot(normal, vec3(-0.6209349, -0.7010556, 0.3505278))).sub(0.3505278)
+      const winDot = nz.mul(2).mul(dot(normal, vec3(-0.6209349, -0.7010556, 0.3505278))).sub(0.3505278)
       const window = smoothstep(-0.15, 0.8, winDot)
       environment.assign(mix(vec3(0.12, 0.13, 0.15), vec3(1.12, 1.15, 1.18), window))
     }).Else(() => {
