@@ -158,6 +158,10 @@ const RED_GLOW_SECONDS = 0.28
 const GLOW_LIFT = 0.35
 
 const RED_RING = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]] as const
+const COS_BEAM_OUTER = Math.cos(28 * Math.PI / 180)
+const COS_BEAM_INNER = Math.cos(18 * Math.PI / 180)
+const INV_BEAM_ANGLE = 1 / (COS_BEAM_INNER - COS_BEAM_OUTER)
+const INV_BEAM_DIST = 1 / (45 - 30)
 
 export class Lasers implements System {
   private readonly shots: Projectile[] = []
@@ -211,6 +215,8 @@ export class Lasers implements System {
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })
   private readonly tmp = new THREE.Vector3()
   private readonly look = new THREE.Vector3()
+  private readonly ricoScaled = new THREE.Vector3()
+  private readonly ricoReflected = new THREE.Vector3()
   private readonly wideSide = new THREE.Vector3()
   private readonly wideUp = new THREE.Vector3()
   private readonly wideOrigin = new THREE.Vector3()
@@ -387,6 +393,12 @@ export class Lasers implements System {
     // Remote vehicles are judged by their own clients.
     return !this.hooks.isVehicleBody(parent.handle)
   }
+  private readonly wideFilter = (c: RAPIER.Collider): boolean => {
+    const parent = c.parent()
+    if (!parent || (this.rayShooterHandle !== -1 && parent.handle === this.rayShooterHandle)) return false
+    const judged = this.hooks.judgedId(parent.handle)
+    return judged !== null && judged !== this.rayShooter
+  }
 
   update(dt: number, alpha: number): void {
     this.pulses.update(dt)
@@ -535,9 +547,11 @@ export class Lasers implements System {
     // first skips off the ground; then it falls, so it comes down to skip again.
     if (!p.red) p.vel.y -= laserGravity.value * 20 * dt
     else if (p.skips > 0) p.vel.y -= thunderSkipGravity.value * dt
-    const dist = p.vel.length() * dt
+    const speed = p.vel.length()
+    const dist = speed * dt
     if (dist < 1e-6) return
-    const dir = this.tmp.copy(p.vel).normalize()
+    const invSpeed = 1 / speed
+    const dir = this.tmp.set(p.vel.x * invSpeed, p.vel.y * invSpeed, p.vel.z * invSpeed)
     const ro = this.ray.origin, rd = this.ray.dir
     ro.x = p.pos.x; ro.y = p.pos.y; ro.z = p.pos.z
     rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
@@ -642,9 +656,9 @@ export class Lasers implements System {
       return
     }
     // Rocket.js 107: rico * lerp(scale(v, n), reflect(v, n), rico).
-    const scaled = new THREE.Vector3(p.vel.x * n.x, p.vel.y * n.y, p.vel.z * n.z)
-    const reflected = p.vel.clone().reflect(n)
-    p.vel.copy(scaled.lerp(reflected, rico).multiplyScalar(rico))
+    this.ricoScaled.set(p.vel.x * n.x, p.vel.y * n.y, p.vel.z * n.z)
+    this.ricoReflected.copy(p.vel).reflect(n)
+    p.vel.copy(this.ricoScaled.lerp(this.ricoReflected, rico).multiplyScalar(rico))
     p.pos.copy(point).addScaledVector(n, 0.05)
   }
 
@@ -765,19 +779,17 @@ export class Lasers implements System {
     const o = this.wideOrigin
     const ro = this.ray.origin, rd = this.ray.dir
     rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
+    this.rayShooter = p.shooter
+    this.rayShooterHandle = shooterBody ? shooterBody.handle : -1
     let best: { victim: number; point: THREE.Vector3; toi: number } | null = null
-    for (const [a, b] of RED_RING) {
+    for (let i = 0; i < RED_RING.length; i++) {
+      const a = RED_RING[i][0], b = RED_RING[i][1]
       o.copy(p.pos).addScaledVector(side, a * r).addScaledVector(up, b * r)
       ro.x = o.x; ro.y = o.y; ro.z = o.z
       const hit = this.game.world.castRay(
         this.ray, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
         undefined, shooterBody,
-        (c) => {
-          const parent = c.parent()
-          if (!parent || (shooterBody && parent.handle === shooterBody.handle)) return false
-          const judged = this.hooks.judgedId(parent.handle)
-          return judged !== null && judged !== p.shooter
-        },
+        this.wideFilter,
       )
       if (!hit || (best && hit.timeOfImpact >= best.toi)) continue
       const victim = this.hooks.judgedId(hit.collider.parent()!.handle)!
@@ -803,8 +815,9 @@ export class Lasers implements System {
     const to = this.look.subVectors(at, cam.position), distance = to.length()
     if (distance < 1e-3) return 1
     const ahead = to.dot(cam.getWorldDirection(this.axis)) / distance
-    const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
-    return smooth(Math.cos(28 * Math.PI / 180), Math.cos(18 * Math.PI / 180), ahead) * (1 - smooth(30, 45, distance))
+    const ta = Math.min(1, Math.max(0, (ahead - COS_BEAM_OUTER) * INV_BEAM_ANGLE))
+    const td = Math.min(1, Math.max(0, (distance - 30) * INV_BEAM_DIST))
+    return (ta * ta * (3 - 2 * ta)) * (1 - td * td * (3 - 2 * td))
   }
 
   private lookShot = 0
