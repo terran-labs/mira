@@ -16,6 +16,8 @@ Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4
 1440x900 CSS pixels at DPR 1 (use --dpr 2 for Retina), real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. WebGL starts at level 2 or below. For higher levels the rig
 selects the requested preset in the lobby, then enters through normal covered preparation.
+Measured drives trace backend.createRenderPipeline calls, retaining the first 512 identities
+and counting every request. Durations are synchronous CPU time. Startup calls are excluded.
 A drive can qualify after a stock warm-up timeout. Reports retain the entry warnings. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
@@ -160,8 +162,48 @@ export function summarize(intervals, longFrames) {
 const host = () => ({ loadAverage: loadavg(), freeMemoryBytes: freemem() })
 const viewport = { width: 1440, height: 900 }
 
+// Installed once, after entry. The stock backend hook still owns compilation and
+// shader timing. Only pipeline requests enter this wrapper, including thrown calls.
+export function installPipelineTrace({ game = window.mira.game, limit = 512 } = {}) {
+  const backend = game.renderer.backend
+  const original = backend.createRenderPipeline
+  if (typeof original !== 'function') throw Error('Renderer lacks createRenderPipeline')
+  const trace = { active: false, total: 0, omitted: 0, entries: [] }
+  const identity = value => value ? { id: value.id ?? null, type: value.type ?? null, name: value.name || null } : null
+  backend.createRenderPipeline = function (ro, ...args) {
+    if (!trace.active) return original.call(this, ro, ...args)
+    const sequence = ++trace.total
+    const frame = game.frames
+    const startMs = performance.now()
+    let returned = false
+    try {
+      const result = original.call(this, ro, ...args)
+      returned = true
+      return result
+    } finally {
+      const syncMs = performance.now() - startMs
+      if (sequence > limit) {
+        trace.omitted++
+      } else {
+        const object = ro?.object, material = ro?.material, context = ro?.context, target = context?.renderTarget
+        const parents = []
+        for (let p = object?.parent; p && parents.length < 12; p = p.parent) parents.push(identity(p))
+        trace.entries.push({ sequence, frame, startMs, syncMs, returned, object: identity(object), parents: parents.reverse(),
+          material: identity(material), sourceMaterial: identity(ro?._sourceMaterial), side: material?.side ?? null,
+          pipelineKey: ro?.pipeline?.cacheKey ?? null, geometry: identity(ro?.geometry), scene: identity(ro?.scene), camera: identity(ro?.camera),
+          pass: { shadow: material?.isShadowPassMaterial === true, quad: object?.isQuadMesh ? object.name || null : null, contextId: context?.id ?? null,
+            destination: context ? (target ? 'render target' : 'default framebuffer') : null,
+            target: identity(target), textures: context?.textures?.slice(0, 8).map(identity) ?? [],
+            samples: context?.sampleCount ?? null, cubeFace: context?.activeCubeFace ?? null, mipLevel: context?.activeMipmapLevel ?? null },
+          vertex: identity(ro?.pipeline?.vertexProgram), fragment: identity(ro?.pipeline?.fragmentProgram) })
+      }
+    }
+  }
+  return trace
+}
+
 // Read actual actor and lighting state. Polling once a second avoids per-frame probe callbacks.
-function poll({ intervalCursor, longCursor, init }) {
+function poll({ intervalCursor, longCursor, init, trace, endAtMs }) {
   const { game, player, bots, shell, params } = window.mira
   const g = game.quality.governor
   if (init) {
@@ -194,7 +236,10 @@ function poll({ intervalCursor, longCursor, init }) {
     brains: bots.brainList.length, heapBytes: performance.memory?.usedJSHeapSize ?? null,
     environment: snap.environment, pipelines: snap.pipelines, pmrem: game.scene.userData.skyEnvironment ?? null,
     resourceCount: performance.getEntriesByType('resource').length }
-  return { intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
+  if (init) trace.active = true
+  else if (state.atMs >= endAtMs) trace.active = false
+  const requests = { total: trace.total, omitted: trace.omitted, entries: trace.entries.splice(0) }
+  return { requests, intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
     state, transitions: window.hitchRungs.splice(0) }
 }
 
@@ -372,14 +417,19 @@ async function run(browser, port, backend, config) {
       await waitReady('enable automatic quality', { ...fixed, auto: true, bots: true }, 60000)
     }
     phase = 'measured drive'
+    const trace = await page.evaluateHandle(installPipelineTrace)
     await page.keyboard.down('KeyW')
-    let batch = await page.evaluate(poll, { intervalCursor: 0, longCursor: 0, init: true })
+    let batch = await page.evaluate(poll, { trace, intervalCursor: 0, longCursor: 0, init: true })
     states.push(batch.state)
     const start = batch.state.atMs
+    const requests = report.pipelineRequests = { phase: 'measured drive', limit: 512, ...batch.requests }
     if (batch.state.level !== config.gfx) throw Error('Requested graphics level was not active at drive start')
     do {
       await sleep(Math.min(1000, Math.max(0, start + config.seconds * 1000 - batch.state.atMs)))
-      batch = await page.evaluate(poll, { intervalCursor: batch.intervals.cursor, longCursor: batch.long.cursor, init: false })
+      batch = await page.evaluate(poll, { trace, endAtMs: start + config.seconds * 1000, intervalCursor: batch.intervals.cursor, longCursor: batch.long.cursor, init: false })
+      requests.total = batch.requests.total
+      requests.omitted = batch.requests.omitted
+      requests.entries.push(...batch.requests.entries)
       intervals.push(...batch.intervals.frames.filter(f => f.startMs >= start))
       longFrames.push(...batch.long.frames.filter(f => f.startMs >= start && f.view === 'playing' && f.focus === 'foreground'))
       states.push(batch.state)
@@ -418,6 +468,9 @@ async function run(browser, port, backend, config) {
     await page.close()
   }
   const stats = summarize(intervals, longFrames)
+  for (const hitch of stats.hitches) {
+    hitch.pipelineRequestSequences = report.pipelineRequests?.entries.filter(row => row.frame === hitch.frame).map(row => row.sequence) ?? []
+  }
   if (stats.hitches.some(h => h.missingDetail || !Array.isArray(h.breadcrumbs))) issues.push('Missing long-frame evidence')
   return { ...report, ...stats, lost, intervals, longFrames, hostAfter: host(), complete: !issues.length && !errors.length }
 }
@@ -429,6 +482,12 @@ function printSummary(r) {
   console.error(`Recurring >200 ms stalls: ${cadence.detected ? 'observed' : 'none observed'}, ${cadence.episodes.length} episodes, longest run ${cadence.longestRunEpisodes}, qualifying onset gaps (s): ${cadence.matchingGaps.map(g => (g.gapMs / 1000).toFixed(3)).join(', ') || 'none'}`)
   console.error('Planet clock rotation (degrees)', n(r.clockRotationDegrees), 'room seconds', n(r.roomElapsedSeconds), 'initial display', r.display)
   console.error('Entry timings', r.entry)
+  if (r.pipelineRequests) {
+    const requests = r.pipelineRequests
+    console.error('Measured render pipeline requests', requests.total, 'identities omitted', requests.omitted)
+    const label = v => v ? (v.name || v.type || 'unnamed') + '#' + v.id : 'unavailable'
+    for (const p of requests.entries) console.error(`  frame ${p.frame} request ${p.sequence}, ${n(p.syncMs)} ms: ${p.parents.map(label).concat(label(p.object)).join('/')} / ${label(p.material)}, pass ${p.pass.quad ?? p.pass.destination ?? 'unknown'}, context ${p.pass.contextId}, target ${label(p.pass.target)}, attachments ${p.pass.textures.map(label).join(', ') || 'none'}`)
+  }
   console.error('Interval ms', r.percentilesMs, 'counts above thresholds', r.countsOverMs)
   console.error('Largest inclusive synchronous spans on >100 ms frames', r.rankedInclusiveSpans.slice(0, 5))
   console.error('Ranked correlations (hitch counts)', r.rankedCorrelations, 'PMREM captures', r.pmremCaptures, 'PMREM synchronous ms', n(r.pmremCpuMs))

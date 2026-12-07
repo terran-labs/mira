@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, entryWarmth, identifyBuild, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -162,4 +162,43 @@ test('stock warm-up status survives a qualified live drive', () => {
   assert.deepEqual(entryWarmth(4, undefined, [start, end].join('\n')), { warmComplete: true, warmReasons: [] })
   assert.equal(entryWarmth(4, 4, '').warmComplete, false)
   assert.equal(entryWarmth(4, undefined, '').warmComplete, null)
+})
+
+test('pipeline trace forwards backend calls and records bounded measured-frame identities', () => {
+  const object = { id: 10, type: 'Mesh', isQuadMesh: true, name: 'TAAU', parent: { id: 1, type: 'Scene' } }
+  const material = { id: 24, type: 'NodeMaterial', name: 'resolve' }
+  const ro = { object, material, context: { id: 7, renderTarget: { id: 8 }, textures: [{ id: 9, name: 'history' }] },
+    pipeline: { cacheKey: '12,13,', fragmentProgram: { id: 13, name: 'resolve fragment' } } }
+  const promises = [], token = Promise.resolve(), failure = Error('compile failed')
+  const backend = { createRenderPipeline(actual, arg) {
+    assert.equal(this, backend)
+    assert.equal(arg, promises)
+    if (actual === null) throw failure
+    return token
+  } }
+  const game = { frames: 10, renderer: { backend } }
+  const trace = installPipelineTrace({ game, limit: 2 })
+  assert.equal(backend.createRenderPipeline(ro, promises), token)
+  assert.equal(trace.total, 0)
+  trace.active = true
+  game.frames = 11
+  assert.equal(backend.createRenderPipeline(ro, promises), token)
+  assert.throws(() => backend.createRenderPipeline(null, promises), err => err === failure)
+  const rows = trace.entries.splice(0)
+  assert.deepEqual(rows.map(r => [r.sequence, r.frame, r.returned]), [[1, 11, true], [2, 11, false]])
+  assert.deepEqual(rows[0].parents[0], { id: 1, type: 'Scene', name: null })
+  assert.equal(rows[0].object.name, 'TAAU')
+  assert.equal(rows[0].material.name, 'resolve')
+  assert.equal(rows[0].pass.quad, 'TAAU')
+  assert.equal(rows[0].pass.contextId, 7)
+  assert.equal(rows[0].pass.textures[0].name, 'history')
+  assert.equal(rows[0].fragment.id, 13)
+  assert.equal(rows[0].pipelineKey, '12,13,')
+  assert.ok(rows[0].syncMs >= 0)
+  assert.equal(rows[1].object, null)
+  game.frames++
+  backend.createRenderPipeline(ro, promises)
+  trace.active = false
+  backend.createRenderPipeline(ro, promises)
+  assert.deepEqual([trace.total, trace.omitted, trace.entries.length], [3, 1, 0])
 })
