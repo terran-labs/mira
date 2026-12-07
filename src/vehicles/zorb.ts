@@ -254,7 +254,7 @@ export function zorbSkimAt(terrain: ZorbLiquidTerrain, kind: string, p: { x: num
     skimN,
   )
   const h = r - (p.y - surface) * skimN.y
-  if (!(h > 0) || !(r > 0) || !(g > 0)) return out
+  if (!(h > 0)) return out
   out.depth = h
   skimFlow.x = skimFlow.z = 0
   terrain.liquidFlowAt?.(p.x, p.z, skimFlow)
@@ -686,7 +686,9 @@ export class ZorbBall {
     if (this.buffered > 0) { this.buffered -= dt; if (this.on && !this.airborne() && this.tryHop()) this.buffered = 0 }
     this.lastSpecial = input.special
     this.armed = this.on
-    Object.assign(this.raw, input)
+    const raw = this.raw
+    raw.x = input.x; raw.y = input.y; raw.z = input.z; raw.w = input.w
+    raw.brakes = input.brakes; raw.special = input.special; raw.fire = input.fire; raw.zorb = input.zorb
     input.x = 0; input.y = 0; input.z = 0; input.w = 0
     input.brakes = false; input.special = false
     this.masked = true
@@ -696,7 +698,9 @@ export class ZorbBall {
   release(input: InputState): void {
     if (!this.masked) return
     this.masked = false
-    Object.assign(input, this.raw)
+    const raw = this.raw
+    input.x = raw.x; input.y = raw.y; input.z = raw.z; input.w = raw.w
+    input.brakes = raw.brakes; input.special = raw.special; input.fire = raw.fire; input.zorb = raw.zorb
   }
 
   /** A press inside the ball: hop if on (or near) the ground or a liquid and off cooldown. */
