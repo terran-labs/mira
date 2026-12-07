@@ -18,9 +18,14 @@ const FRAME = (() => {
 
 /** The cage with the shape applied, in the cage lane's integer millimetre format (unrounded). */
 export function shapedCage(s: Shape, base: CageData = cage): CageData {
-  const p = Float64Array.from(base.v, x => x / 1000)
-  deform(p, base === cage ? FRAME : new Uint8Array(p.length / 3), s)
-  return { ...base, v: Array.from(p, x => x * 1000) }
+  const src = base.v
+  const len = src.length
+  const p = new Float64Array(len)
+  for (let i = 0; i < len; i++) p[i] = src[i] / 1000
+  deform(p, base === cage ? FRAME : new Uint8Array(len / 3), s)
+  const v = new Array<number>(len)
+  for (let i = 0; i < len; i++) v[i] = p[i] * 1000
+  return { ...base, v }
 }
 
 export function shapedBody(s: Shape, detail: 0 | 1 | 2 = 0): BodyPart[] {
