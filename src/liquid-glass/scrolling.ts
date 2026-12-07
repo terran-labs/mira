@@ -15,14 +15,16 @@
  * computed overflow on either axis is auto, scroll or overlay. Callers evaluate it when they
  * rebuild their element lists, never per frame.
  */
-const SCROLLING = /^(auto|scroll|overlay)$/
+function isScrollingOverflow(value: string): boolean {
+  return value === 'auto' || value === 'scroll' || value === 'overlay'
+}
 
 /** True when `element` sits inside a scroll container (the page's own root and body excepted). */
 export function insideScroller(element: Element): boolean {
   const body = element.ownerDocument.body
   for (let p = element.parentElement; p && p !== body; p = p.parentElement) {
     const style = getComputedStyle(p)
-    if (SCROLLING.test(style.overflowY) || SCROLLING.test(style.overflowX)) return true
+    if (isScrollingOverflow(style.overflowY) || isScrollingOverflow(style.overflowX)) return true
   }
   return false
 }
