@@ -28,12 +28,14 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
   function add(x: number, y: number, z: number, radius: number, hotSpring = false): void {
     const localized = localizedThermals.value > 0
     if (localized) radius = (20 + (radius - 48) / 3) * thermalRadius.value
-    if (columns.some(c => {
-      const dx = terrain.wrapSize ? wrapDelta(c.x, x, terrain.wrapSize) : x - c.x
-      const dz = terrain.wrapSize ? wrapDelta(c.z, z, terrain.wrapSize) : z - c.z
+    const wrap = terrain.wrapSize
+    for (let i = 0; i < columns.length; i++) {
+      const c = columns[i]
+      const dx = wrap ? wrapDelta(c.x, x, wrap) : x - c.x
+      const dz = wrap ? wrapDelta(c.z, z, wrap) : z - c.z
       const minR = radius + c.radius
-      return dx * dx + dz * dz < minR * minR
-    })) return
+      if (dx * dx + dz * dz < minR * minR) return
+    }
     columns.push({ x, y, z, radius, hotSpring, height: localized ? 120 + 80 * random() : radius * (4 + random() * 2) })
   }
   const world = terrain as Terrain & { data?: { lava: LavaFeatures } }
@@ -53,14 +55,19 @@ const smooth = (x: number): number => {
 }
 
 export function hasThermalAt(columns: readonly ThermalColumn[], size: number | undefined, p: Vec3Like): boolean {
+  const half = size ? size * 0.5 : 0
+  const px = p.x, py = p.y, pz = p.z
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i]
-    const dy = p.y - c.y
+    const dy = py - c.y
     if (dy <= 0 || dy >= c.height) continue
     const r = c.radius
-    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
+    let rawDx = px - c.x
+    if (size && (rawDx > half || rawDx < -half)) rawDx = wrapDelta(c.x, px, size)
     if (rawDx >= r || rawDx <= -r) continue
-    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
+    let rawDz = pz - c.z
+    if (size && (rawDz > half || rawDz < -half)) rawDz = wrapDelta(c.z, pz, size)
+    if (rawDz >= r || rawDz <= -r) continue
     if (rawDx * rawDx + rawDz * rawDz < r * r) return true
   }
   return false
@@ -68,24 +75,29 @@ export function hasThermalAt(columns: readonly ThermalColumn[], size: number | u
 
 export function addThermalWind(columns: readonly ThermalColumn[], size: number | undefined,
   p: Vec3Like, scale: number, out: Vec3Like): void {
+  const half = size ? size * 0.5 : 0
+  const px = p.x, py = p.y, pz = p.z
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i]
-    const dy = p.y - c.y
+    const dy = py - c.y
     if (dy <= 0 || dy >= c.height) continue
     const r = c.radius
-    const rawDx = size ? wrapDelta(c.x, p.x, size) : p.x - c.x
+    let rawDx = px - c.x
+    if (size && (rawDx > half || rawDx < -half)) rawDx = wrapDelta(c.x, px, size)
     if (rawDx >= r || rawDx <= -r) continue
-    const rawDz = size ? wrapDelta(c.z, p.z, size) : p.z - c.z
-    if (rawDx * rawDx + rawDz * rawDz >= r * r) continue
+    let rawDz = pz - c.z
+    if (size && (rawDz > half || rawDz < -half)) rawDz = wrapDelta(c.z, pz, size)
+    if (rawDz >= r || rawDz <= -r) continue
+    const dSq = rawDx * rawDx + rawDz * rawDz
+    if (dSq >= r * r) continue
     const invR = 1 / r
-    const dx = rawDx * invR
-    const dz = rawDz * invR
-    const r2 = dx * dx + dz * dz
+    const r2 = dSq * invR * invR
     const h = dy / c.height
     const lift = scale * (c.hotSpring ? 1.65 : 1) * smooth(1 - r2) * smooth(dy * 0.1) * smooth((1 - h) * 3)
+    const swirl = lift * 0.12 * invR
     out.y += lift
-    out.x -= dz * lift * 0.12
-    out.z += dx * lift * 0.12
+    out.x -= rawDz * swirl
+    out.z += rawDx * swirl
   }
 }
 
@@ -148,10 +160,14 @@ export const SPARKLE = {
 
 /** A repeatable 0..1 number for mote `i`, different for each `salt`. */
 const moteHash = (i: number, salt: number): number => { const v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453; return v - Math.floor(v) }
+const SPARKLE_BASE_WIDTH = Float64Array.from({ length: SPARKLE.count }, (_, i) => SPARKLE.size + SPARKLE.vary * moteHash(i, 1))
+const SPARKLE_TURN_RATE = Float64Array.from({ length: SPARKLE.count }, (_, i) => 1.9 + 1.8 * moteHash(i, 2))
+const SPARKLE_GLINT_RANGE = 1 - SPARKLE.rest
 
 /** How wide mote `i` is, metres. `scale` is the size slider. */
 export function sparkleWidth(i: number, scale: number): number {
-  return (SPARKLE.size + SPARKLE.vary * moteHash(i, 1)) * scale
+  const base = i >= 0 && i < SPARKLE.count && (i | 0) === i ? SPARKLE_BASE_WIDTH[i] : SPARKLE.size + SPARKLE.vary * moteHash(i, 1)
+  return base * scale
 }
 
 /** How wide mote `i` is drawn, metres, `distance` metres from the eye. */
@@ -166,9 +182,10 @@ export function sparkleSize(i: number, distance: number, scale: number): number 
  */
 export function sparkleLight(i: number, time: number, phase: number): number {
   const envelope = Math.sin(Math.PI * Math.min(1, Math.max(0, phase)))
-  const turn = Math.max(0, Math.sin(time * (1.9 + 1.8 * moteHash(i, 2)) + i * 1.3))
-  const glint = turn * turn * turn * turn
-  return envelope * (SPARKLE.rest + (1 - SPARKLE.rest) * glint)
+  const rate = i >= 0 && i < SPARKLE.count && (i | 0) === i ? SPARKLE_TURN_RATE[i] : 1.9 + 1.8 * moteHash(i, 2)
+  const turn = Math.max(0, Math.sin(time * rate + i * 1.3))
+  const t2 = turn * turn
+  return envelope * (SPARKLE.rest + SPARKLE_GLINT_RANGE * t2 * t2)
 }
 
 const cache = new WeakMap<Terrain, { seed: number; radiusScale: number; columns: ThermalColumn[] }>()
