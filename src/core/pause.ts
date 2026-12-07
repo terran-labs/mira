@@ -33,24 +33,35 @@ export class PauseState implements PauseControl {
   get paused(): boolean { return this.reasons.size > 0 }
   get reason(): PauseReason | null { return this.reasons.has('user') ? 'user' : this.reasons.has('hidden') ? 'hidden' : null }
 
-  pause(reason: PauseReason): void { this.change(() => this.reasons.add(reason)) }
-  resume(reason: PauseReason): void { this.change(() => this.reasons.delete(reason)) }
+  pause(reason: PauseReason): void { this.change(reason, true) }
+  resume(reason: PauseReason): void { this.change(reason, false) }
 
   subscribe(listener: PauseListener): () => void {
     this.listeners.push(listener)
     return () => { const i = this.listeners.indexOf(listener); if (i >= 0) this.listeners.splice(i, 1) }
   }
 
-  private change(apply: () => void): void {
+  private change(reasonArg: PauseReason, add: boolean): void {
+    const had = this.reasons.has(reasonArg)
+    if (had === add) return
     const paused = this.paused, reason = this.reason
-    apply()
-    if (paused === this.paused && reason === this.reason) return
+    if (add) this.reasons.add(reasonArg)
+    else this.reasons.delete(reasonArg)
+    const nextPaused = this.paused, nextReason = this.reason
+    if (paused === nextPaused && reason === nextReason) return
+    const count = this.listeners.length
+    if (count === 0) return
     // Every listener hears it even if one throws: a system that fails to pause must not keep
     // the others running, and one that fails to resume must not leave the rest stopped.
     let failure: unknown
-    for (const listener of [...this.listeners]) {
-      try { listener(this.paused, this.reason) } catch (error) { failure ??= error }
+    if (count === 1) {
+      try { this.listeners[0](nextPaused, nextReason) } catch (error) { failure = error }
+    } else {
+      const snapshot = this.listeners.slice()
+      for (let i = 0; i < snapshot.length; i++) {
+        try { snapshot[i](nextPaused, nextReason) } catch (error) { failure ??= error }
+      }
     }
-    if (failure !== undefined) console.error('A system failed to follow the game ' + (this.paused ? 'pausing' : 'resuming'), failure)
+    if (failure !== undefined) console.error('A system failed to follow the game ' + (nextPaused ? 'pausing' : 'resuming'), failure)
   }
 }
