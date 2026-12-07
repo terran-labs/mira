@@ -24,6 +24,10 @@ import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
 import { kRate } from '../kRate'
 
 const BRAAM_RATIOS = [1, 1.5, 1, 2] as const
+const GLASS_PARTIALS = [[1, 1, 0], [1, 0.55, 6], [2, 0.3, -3], [3, 0.06, 0]] as const
+const DEFAULT_ARC: Arc = { tension: 0, release: 0 }
+const SUBMERGE_LN = Math.log(320 / 20000)
+const LN2 = Math.LN2
 
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
@@ -58,7 +62,7 @@ export function whiteNoise(context: BaseAudioContext, seed = 2718): AudioBuffer 
 /** Lowpass that turns the whole mix into what a submerged camera hears. */
 export function applySubmerge(filter: BiquadFilterNode, depth: number, time: number): void {
   const d = unit(depth)
-  filter.frequency.setTargetAtTime(20000 * (320 / 20000) ** d, time, 0.08)
+  filter.frequency.setTargetAtTime(20000 * Math.exp(SUBMERGE_LN * d), time, 0.08)
   filter.Q.setTargetAtTime(0.7 + 3.2 * d, time, 0.08)
 }
 
@@ -464,7 +468,7 @@ export class ScoreSynth {
   }
 
   /** Move every layer toward the levels the mood asks for. Called every frame. */
-  setLevels(level: Levels, depth: number, reverb: number, arc: Arc = { tension: 0, release: 0 }, knownNow?: number): void {
+  setLevels(level: Levels, depth: number, reverb: number, arc: Arc = DEFAULT_ARC, knownNow?: number): void {
     const now = knownNow ?? this.context.currentTime
     if (!this.parked && now > this.parkAt) { this.out.disconnect(); this.parked = true }
     // While unplugged nothing reads these parameters, so nothing clears what is scheduled on them.
@@ -542,23 +546,25 @@ export class ScoreSynth {
     if (this.disposed) return
     const t = time
     if (step.chord) {
-      this.voice(step.chord.pad, t, 0.18)
-      this.drone[0].frequency.setTargetAtTime(midiHz(step.chord.root), t, 0.4)
-      this.drone[1].frequency.setTargetAtTime(midiHz(step.chord.root), t, 0.4)
-      this.drone[2].frequency.setTargetAtTime(midiHz(step.chord.root + 19), t, 0.4)
-      this.choirOscs[0].frequency.setTargetAtTime(midiHz(step.chord.pad[2]), t, 0.3)
-      this.choirOscs[1].frequency.setTargetAtTime(midiHz(step.chord.pad[3]), t, 0.3)
-      this.highChoirOscs[0].frequency.setTargetAtTime(midiHz(step.chord.pad[0] + 12), t, 0.3)
-      this.highChoirOscs[1].frequency.setTargetAtTime(midiHz(step.chord.pad[2] + 12), t, 0.3)
-      this.rootHz = midiHz(step.chord.root)
+      const ch = step.chord
+      this.voice(ch.pad, t, 0.18)
+      const rootHz = this.rootHz = midiHz(ch.root)
+      this.drone[0].frequency.setTargetAtTime(rootHz, t, 0.4)
+      this.drone[1].frequency.setTargetAtTime(rootHz, t, 0.4)
+      this.drone[2].frequency.setTargetAtTime(midiHz(ch.root + 19), t, 0.4)
+      this.choirOscs[0].frequency.setTargetAtTime(this.chordHz[2], t, 0.3)
+      this.choirOscs[1].frequency.setTargetAtTime(this.chordHz[3], t, 0.3)
+      this.highChoirOscs[0].frequency.setTargetAtTime(this.chordHz[0] * 2, t, 0.3)
+      this.highChoirOscs[1].frequency.setTargetAtTime(this.chordHz[2] * 2, t, 0.3)
       // A turn to a dark mode lands with low brass as well as the sub drop.
-      if (step.impact && (step.chord.mode === 'phrygian' || step.chord.mode === 'harmonic')) this.braam(t)
+      if (step.impact && (ch.mode === 'phrygian' || ch.mode === 'harmonic')) this.braam(t)
       // Echoes fall on dotted eighths. Retimed only here so a tempo drift never warbles them.
-      for (const delay of this.delays) delay.delayTime.setTargetAtTime(Math.min(1.4, duration * 3), t, 0.2)
+      const delayTarget = Math.min(1.4, duration * 3)
+      for (let i = 0; i < this.delays.length; i++) this.delays[i].delayTime.setTargetAtTime(delayTarget, t, 0.2)
     }
     if (step.arp) {
       const hz = midiHz(step.arp.midi), gate = duration * step.arp.steps
-      for (const o of this.arpOscs) o.frequency.setValueAtTime(hz, t)
+      for (let i = 0; i < this.arpOscs.length; i++) this.arpOscs[i].frequency.setValueAtTime(hz, t)
       this.arpFilter.frequency.setValueAtTime(350 + this.brightness * 2600 * step.arp.velocity, t)
       this.arpFilter.frequency.setTargetAtTime(180 + this.brightness * 500, t, 0.12)
       this.arpVca.gain.setTargetAtTime(0.5 * step.arp.velocity, t, 0.005)
@@ -566,7 +572,7 @@ export class ScoreSynth {
     }
     if (step.bass) {
       const hz = midiHz(step.bass.midi), gate = duration * step.bass.steps
-      for (const o of this.bassOscs) o.frequency.setValueAtTime(hz, t)
+      for (let i = 0; i < this.bassOscs.length; i++) this.bassOscs[i].frequency.setValueAtTime(hz, t)
       this.bassFilter.frequency.setValueAtTime(350 + this.brightness * 1900 * step.bass.velocity, t)
       this.bassFilter.frequency.setTargetAtTime(130, t, 0.09)
       this.bassVca.gain.setTargetAtTime(step.bass.velocity, t, 0.004)
@@ -575,7 +581,7 @@ export class ScoreSynth {
     if (step.lead) {
       const hz = midiHz(step.lead.midi), hold = duration * step.lead.steps
       // A short glide (less swoop between notes) and a softer onset.
-      for (const o of this.leadOscs) o.frequency.setTargetAtTime(hz, t, 0.035)
+      for (let i = 0; i < this.leadOscs.length; i++) this.leadOscs[i].frequency.setTargetAtTime(hz, t, 0.035)
       this.leadVca.gain.setTargetAtTime(step.lead.velocity, t, 0.16)
       this.leadVca.gain.setTargetAtTime(0, t + hold * 0.9, 0.3)
     }
@@ -585,16 +591,22 @@ export class ScoreSynth {
     if (step.glass) this.glass(midiHz(step.glass.midi), t, step.glass.velocity, duration * step.glass.steps)
     if (step.brass) {
       const hz = midiHz(step.brass.midi), hold = duration * step.brass.steps, v = step.brass.velocity
-      for (const o of this.brassOscs) { o.frequency.setValueAtTime(hz * 0.983, t); o.frequency.exponentialRampToValueAtTime(hz, t + 0.12) }
+      for (let i = 0; i < this.brassOscs.length; i++) {
+        const freq = this.brassOscs[i].frequency
+        freq.setValueAtTime(hz * 0.983, t)
+        freq.exponentialRampToValueAtTime(hz, t + 0.12)
+      }
       this.brassFilter.frequency.setValueAtTime(260, t); this.brassFilter.frequency.linearRampToValueAtTime(700 + 2600 * v, t + 0.28); this.brassFilter.frequency.setTargetAtTime(900, t + 0.28, hold * 0.7)
       this.brassVca.gain.setTargetAtTime(0.5 * v, t, 0.07); this.brassVca.gain.setTargetAtTime(0, t + hold * 0.92, 0.2)
       this.brassWaver.gain.setValueAtTime(0, t); this.brassWaver.gain.linearRampToValueAtTime(13, t + 1)
     }
     if (step.bell && old > 0) {
       const hz = midiHz(step.bell.midi)
-      for (const p of this.bellPartials) {
+      const bellGain = 0.45 * step.bell.velocity
+      for (let i = 0; i < this.bellPartials.length; i++) {
+        const p = this.bellPartials[i]
         p.osc.frequency.setValueAtTime(hz * p.ratio, t)
-        p.vca.gain.setTargetAtTime(p.level * 0.45 * step.bell.velocity, t, 0.002); p.vca.gain.setTargetAtTime(0, t + 0.01, p.ring * 0.45)
+        p.vca.gain.setTargetAtTime(p.level * bellGain, t, 0.002); p.vca.gain.setTargetAtTime(0, t + 0.01, p.ring * 0.45)
       }
     }
     if (step.tag) {
@@ -684,7 +696,7 @@ export class ScoreSynth {
       const entry = rise[n]
       const place = (n + this.risePhase) * invLen
       // A partial that wraps from the top to the bottom is silent at both ends, so it can jump.
-      entry.osc.frequency.setTargetAtTime(27.5 * (2 ** (place * len)), now, place < 0.02 ? 0.001 : 0.05)
+      entry.osc.frequency.setTargetAtTime(27.5 * Math.exp(LN2 * place * len), now, place < 0.02 ? 0.001 : 0.05)
       const s = Math.sin(Math.PI * place)
       entry.vca.gain.setTargetAtTime(0.5 * s * s, now, 0.05)
     }
@@ -743,9 +755,10 @@ export class ScoreSynth {
     const c = this.context, vca = c.createGain(), attack = 1.2, end = t + attack + seconds * 1.5
     vca.gain.setValueAtTime(0, t); vca.gain.linearRampToValueAtTime(0.32 * velocity, t + attack); vca.gain.setTargetAtTime(0, t + attack, seconds / 4)
     vca.connect(this.glassBus)
-    const partials = [[1, 1, 0], [1, 0.55, 6], [2, 0.3, -3], [3, 0.06, 0]] as const
+    const partials = GLASS_PARTIALS
     let playing = partials.length
-    for (const [ratio, level, cents] of partials) {
+    for (let i = 0; i < partials.length; i++) {
+      const [ratio, level, cents] = partials[i]
       const o = c.createOscillator(), g = c.createGain()
       o.frequency.value = hz * ratio; o.detune.value = cents; g.gain.value = level
       o.connect(g).connect(vca); o.start(t); o.stop(end)
@@ -774,7 +787,7 @@ export class ScoreSynth {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    for (const source of this.sources) { try { source.stop() } catch { /* never started in a closed context */ } }
-    for (const node of this.nodes) node.disconnect()
+    for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started in a closed context */ } }
+    for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
   }
 }
