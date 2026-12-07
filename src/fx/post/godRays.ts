@@ -28,7 +28,7 @@
  * builds nothing. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, Loop, dot, exp, float, fract, interleavedGradientNoise, max, screenCoordinate, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, Loop, abs, dot, exp, float, fract, interleavedGradientNoise, max, screenCoordinate, select, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -226,13 +226,19 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
   const warmth = Math.min(2, Math.max(0, finite(tuning.warmth, 1)))
   const corona = Math.max(0, finite(tuning.corona, 1))
   // Warmth 0 is white light, 1 the look's own colour, 2 as far again from white.
-  const tint = [0, 1, 2].map(i => Math.max(0, 1 + (lerp(look.tintHigh[i], look.tintLow[i], low) - 1) * warmth)) as [number, number, number]
+  const th = look.tintHigh, tl = look.tintLow
+  const tint: [number, number, number] = [
+    Math.max(0, 1 + (lerp(th[0], tl[0], low) - 1) * warmth),
+    Math.max(0, 1 + (lerp(th[1], tl[1], low) - 1) * warmth),
+    Math.max(0, 1 + (lerp(th[2], tl[2], low) - 1) * warmth),
+  ]
+  const far = pick(look.far)
   return {
     strength: Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1)),
     tint,
     core: [look.core[0] * corona, look.core[1]],
-    wide: [look.wide[0] * corona * pick(look.far), look.wide[1]],
-    mie: [look.mie[0] * pick(look.far), look.mie[1]],
+    wide: [look.wide[0] * corona * far, look.wide[1]],
+    mie: [look.mie[0] * far, look.mie[1]],
     warm: clamp01(pick(look.warm) * Math.min(1, warmth)),
     lift: pick(look.lift),
     shade: clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air,
@@ -280,14 +286,22 @@ export function createGodRayUniforms(): GodRayUniforms {
   }
 }
 
+let _cascadeTaps = -1, _cascadeLen = NaN, _cascadeFalloff = NaN
+let _cascadeFineStep = 0, _cascadeCoarseStep = 0, _cascadeFineDecay = 1, _cascadeCoarseDecay = 1
+
 /** Write a frame's numbers. `taps` is the built graph's (godRayTaps of its tier). */
 export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: number): void {
   ;(u.tint.value as Vector3).set(frame.tint[0], frame.tint[1], frame.tint[2])
   ;(u.corona.value as Vector4).set(frame.core[0], 1 / frame.core[1], frame.wide[0], 1 / frame.wide[1])
   const g = frame.mie[1]
   ;(u.mie.value as Vector4).set(frame.mie[0], 2 * g, 1 + g * g, (1 - g) ** 3)
-  const cascade = godRayCascade(taps, frame.length, frame.falloff)
-  ;(u.march.value as Vector4).set(cascade.fineStep, cascade.coarseStep, cascade.fineDecay, cascade.coarseDecay)
+  if (taps !== _cascadeTaps || frame.length !== _cascadeLen || frame.falloff !== _cascadeFalloff) {
+    const cascade = godRayCascade(taps, frame.length, frame.falloff)
+    _cascadeTaps = taps; _cascadeLen = frame.length; _cascadeFalloff = frame.falloff
+    _cascadeFineStep = cascade.fineStep; _cascadeCoarseStep = cascade.coarseStep
+    _cascadeFineDecay = cascade.fineDecay; _cascadeCoarseDecay = cascade.coarseDecay
+  }
+  ;(u.march.value as Vector4).set(_cascadeFineStep, _cascadeCoarseStep, _cascadeFineDecay, _cascadeCoarseDecay)
   ;(u.light.value as Vector4).set(frame.strength, frame.shade, frame.warm, frame.cap)
   ;(u.shape.value as Vector4).set(frame.streak, frame.cloudPower, frame.spread, frame.lift)
 }
@@ -300,10 +314,10 @@ export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
 /** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
   // Small angles: the chord is the angle, without acos.
-  const angle = sqrt(max(float(1).sub(cosAngle), 0).mul(2))
+  const negAngle = sqrt(max(float(1).sub(cosAngle), 0).mul(2)).negate().toVar()
   const den = max(g.mie.z.sub(g.mie.y.mul(cosAngle)), 1e-6)
-  return g.corona.x.mul(exp(angle.mul(g.corona.y).negate()))
-    .add(g.corona.z.mul(exp(angle.mul(g.corona.w).negate())))
+  return g.corona.x.mul(exp(negAngle.mul(g.corona.y)))
+    .add(g.corona.z.mul(exp(negAngle.mul(g.corona.w))))
     .add(g.mie.x.mul(g.mie.w).div(den.mul(sqrt(den))))
 }
 
@@ -319,28 +333,38 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: nu
   return Fn(() => {
     const p = uv().toVar()
     const toSun = sunUv.sub(p).toVar()
-    const step = toSun.mul(stepShare)
+    const step = toSun.mul(stepShare).toVar()
     const noise = interleavedGradientNoise(screenCoordinate)
-    if (!spread) p.addAssign(step.mul(noise))
-    // Square to the way to the sun, on a screen that is not square: a turn of one radian.
-    const turn = vec2(toSun.y.negate().div(aspect), toSun.x.mul(aspect))
-    const sum = vec3(0).toVar()
+    const sum = vec2(0).toVar()
     const w = float(1).toVar()
-    Loop({ start: 0, end: taps, type: 'int' }, ({ i }: { i: N }) => {
-      const at = p.toVar()
-      if (spread) {
-        // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
-        const side = fract(float(i).mul(0.6180339887).add(noise)).mul(2).sub(1)
-        const left = float(1).sub(float(i).mul(stepShare))
-        at.addAssign(turn.mul(side.mul(spread).mul(left)))
-      }
-      const s = source.sample(at).level(float(0))
-      sum.addAssign(vec3(s.r, s.g, 1).mul(w))
-      p.addAssign(step)
-      w.mulAssign(decay)
-    })
-    const inv = float(1).div(sum.z)
-    return vec4(sum.x.mul(inv), sum.y.mul(inv), 0, 1)
+    if (spread) {
+      // Square to the way to the sun, on a screen that is not square: a turn of one radian,
+      // pre-scaled by angular spread outside the tap loop.
+      const turnSpread = vec2(toSun.y.negate().div(aspect), toSun.x.mul(aspect)).mul(spread).toVar()
+      // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
+      const sidePhase = noise.toVar()
+      const left = float(1).toVar()
+      Loop({ start: 0, end: taps, type: 'int' }, () => {
+        const side = fract(sidePhase).mul(2).sub(1)
+        const s = source.sample(p.add(turnSpread.mul(side.mul(left)))).level(float(0))
+        sum.addAssign(s.rg.mul(w))
+        p.addAssign(step)
+        w.mulAssign(decay)
+        sidePhase.addAssign(0.6180339887)
+        left.subAssign(stepShare)
+      })
+    } else {
+      p.addAssign(step.mul(noise))
+      Loop({ start: 0, end: taps, type: 'int' }, () => {
+        const s = source.sample(p).level(float(0))
+        sum.addAssign(s.rg.mul(w))
+        p.addAssign(step)
+        w.mulAssign(decay)
+      })
+    }
+    const oneMinusDecay = float(1).sub(decay).toVar()
+    const inv = select(abs(oneMinusDecay).greaterThan(1e-5), oneMinusDecay.div(max(float(1).sub(w), 1e-6)), float(1 / taps))
+    return vec4(sum.mul(inv), 0, 1)
   })()
 }
 
