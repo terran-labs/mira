@@ -4,9 +4,17 @@ import type { SceneryPart } from './sceneryCatalog'
 export interface Lean { x: number; z: number; vx: number; vz: number }
 export const newLean = (): Lean => ({ x: 0, z: 0, vx: 0, vz: 0 })
 
+let lastDecayDt = -1
+let lastDecayDamping = -1
+let lastDecay = 1
+
 /** Fixed-step angular spring, expressed in world axes so wrapping cannot reverse a bend. */
 export function recover(lean: Lean, dt: number, stiffness: number, damping: number, limit: number): boolean {
-  const decay = Math.exp(-damping * dt)
+  if (dt !== lastDecayDt || damping !== lastDecayDamping) {
+    lastDecayDt = dt; lastDecayDamping = damping
+    lastDecay = Math.exp(-damping * dt)
+  }
+  const decay = lastDecay
   lean.vx = (lean.vx - stiffness * lean.x * dt) * decay
   lean.vz = (lean.vz - stiffness * lean.z * dt) * decay
   lean.x += lean.vx * dt
@@ -19,7 +27,8 @@ export function recover(lean: Lean, dt: number, stiffness: number, damping: numb
   }
   if (lenSq > 4e-8) return true
   const velSq = lean.vx * lean.vx + lean.vz * lean.vz
-  if (velSq > 4e-8 || Math.sqrt(lenSq) + Math.sqrt(velSq) > 0.0002) return true
+  if (velSq > 4e-8) return true
+  if (lenSq + velSq > 1e-8 && Math.sqrt(lenSq) + Math.sqrt(velSq) > 0.0002) return true
   lean.x = lean.z = lean.vx = lean.vz = 0
   return false
 }
@@ -29,22 +38,33 @@ export function contact(part: SceneryPart, scale: number, dx: number, dz: number
   const distSq = dx * dx + dz * dz
   if (!(reach > 0 && distSq < reach * reach && scale > 0 && dt > 0) || !Number.isFinite(vx + vz + scale + reach + dt)) return
   const distance = Math.sqrt(distSq)
-  const speed = Math.sqrt(vx * vx + vz * vz)
-  const nx = distance > 0.0001 ? dx / distance : speed ? -vx / speed : 1
-  const nz = distance > 0.0001 ? dz / distance : speed ? -vz / speed : 0
+  let speed = -1
+  let nx: number, nz: number
+  if (distance > 0.0001) {
+    const invDist = 1 / distance
+    nx = dx * invDist; nz = dz * invDist
+  } else {
+    speed = Math.sqrt(vx * vx + vz * vz)
+    if (speed > 0) { const invSpd = 1 / speed; nx = -vx * invSpd; nz = -vz * invSpd }
+    else { nx = 1; nz = 0 }
+  }
   const depth = reach - distance
-  const approach = Math.max(0, -(vx * nx + vz * nz))
+  const approachRaw = -(vx * nx + vz * nz)
+  const approach = approachRaw > 0 ? approachRaw : 0
   if (part.tier === 'springy') {
     const rigidity = scale ** part.restoreScaleExponent
     const push = Math.min(80, sceneryStemStrength.value * rigidity * (part.stiffness * depth + part.damping * approach)) * dt
     const bend = Math.min(12, (approach + depth) * part.stiffness / (1 + scale ** part.massScaleExponent)) * dt
     return { x: nx * push, y: 0, z: nz * push, bendX: -nx * bend, bendZ: -nz * bend }
   }
-  if (part.tier !== 'resistant' || !speed) return
+  if (part.tier !== 'resistant') return
+  if (speed < 0) speed = Math.sqrt(vx * vx + vz * vz)
+  if (!speed) return
+  const clampedSpeed = speed < 10 ? speed : 10
   const share = Math.min(1, depth / reach) * sceneryBrushStrength.value
   const drag = Math.min(0.15, part.drag * share * dt)
-  const push = part.lateralPush * Math.min(speed, 10) * dt * share
-  return { x: nx * push - vx * drag, y: part.verticalPush * Math.min(speed, 10) * dt * share,
+  const push = part.lateralPush * clampedSpeed * dt * share
+  return { x: nx * push - vx * drag, y: part.verticalPush * clampedSpeed * dt * share,
     z: nz * push - vz * drag, bendX: vx * drag - nx * push, bendZ: vz * drag - nz * push }
 }
 
@@ -57,21 +77,25 @@ export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number
   const maxR = radius + 8
   const d2 = dx * dx + dz * dz
   if (d2 > maxR * maxR || !body.isDynamic()) return
-  const distance = Math.sqrt(d2)
   const p = body.translation()
   _probe.x = p.x - dx; _probe.y = p.y; _probe.z = p.z - dz
   let gap = Infinity
-  for (let i = 0; i < body.numColliders(); i++) {
+  const numColliders = body.numColliders()
+  for (let i = 0; i < numColliders; i++) {
     const collider = body.collider(i)
     if (collider.isSensor()) continue
     const hit = collider.projectPoint(_probe, false)
     if (!hit) continue
-    const hx = hit.point.x - _probe.x, hy = hit.point.y - _probe.y, hz = hit.point.z - _probe.z
-    const separation = Math.sqrt(hx * hx + hy * hy + hz * hz)
-    gap = Math.min(gap, hit.isInside ? -separation : separation)
+    const hp = hit.point
+    const hx = hp.x - _probe.x, hy = hp.y - _probe.y, hz = hp.z - _probe.z
+    const sepSq = hx * hx + hy * hy + hz * hz
+    if (!hit.isInside && gap > 0 && sepSq >= gap * gap) continue
+    const separation = Math.sqrt(sepSq)
+    const signed = hit.isInside ? -separation : separation
+    if (signed < gap) gap = signed
   }
   if (gap >= radius) return
-  return contact(part, scale, dx, dz, distance + radius - gap, vx, vz, dt)
+  return contact(part, scale, dx, dz, Math.sqrt(d2) + radius - gap, vx, vz, dt)
 }
 
 export function applyContact(body: RigidBody, force: NonNullable<ReturnType<typeof contact>>) {
