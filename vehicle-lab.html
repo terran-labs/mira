@@ -150,13 +150,21 @@ body.still #side,body.still #status,body.still #hud{display:none}
 .lamp-study label:first-child{flex-grow:1.6}
 #hud .lamp-study{max-width:680px;padding:8px 12px}
 .lamp-study .btn{min-height:34px}
+.creation-studio{--panel:rgba(37,34,30,.91);--raise:#3b3833;--accent:#dcc797;--accent-ink:#2c261f;--line:#514b41;--muted:#d1c7b7;background:#f3e8d2}
+.creation-studio #side{border-radius:12px;border:1px solid #e7dbc744;overflow:hidden}
+.creation-studio .tree-item[aria-current=true],.creation-studio .seg-track input:checked+label{background:#575043}
+.creation-studio #status{color:#3e362b;text-shadow:none}
+@media(prefers-reduced-motion:no-preference){
+  .creation-studio.specimen-ready #view::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 55% 58%,#fffdf2 0%,#fff4d8db 34%,#ffedcd00 72%);animation:vehicle-appear .95s ease-out forwards}
+  @keyframes vehicle-appear{from{opacity:1}to{opacity:0}}
+}
 </style></head><body>
 <div id="view"></div>
 <aside id="side" aria-label="Vehicle lab">
   <div class="handle" aria-hidden="true"></div>
   <div class="side-head">
     <button id="collapse" class="icon" type="button" aria-controls="side-scroll" aria-expanded="true" aria-label="Hide the sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
-    <a class="brand" id="brand" href="/lab.html?item=game-buggy" title="Open The Lab">Mira vehicle lab</a>
+    <a class="brand" id="brand" href="./lab.html?item=game-buggy" title="Open The Lab">Mira vehicle lab</a>
   </div>
   <div class="side-scroll" id="side-scroll">
     <nav id="tree" aria-label="Vehicles"></nav>

@@ -2,10 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
 const views = vi.hoisted(() => ({ planet: vi.fn(), collection: vi.fn() }))
+vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
+vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
+vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
 vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
-class Element {
+class Element extends EventTarget {
+  dataset: Record<string, string> = {}
   hidden = true
   href = ''
   src = ''
@@ -36,7 +40,9 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   }
   const error = vi.spyOn(console, 'error')
   vi.stubGlobal('location', url)
-  vi.stubGlobal('window', new EventTarget())
+  const window = new EventTarget()
+  vi.stubGlobal('window', window)
+  vi.stubGlobal('parent', window)
   vi.stubGlobal('document', {
     querySelector: get,
     getElementById: (id: string) => get('#' + id),
@@ -47,11 +53,11 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
     const panel =
-      section === 'Vehicles' ? '#showroom' : section === 'Planets' ? '#planet-panel' : '#collection'
+      section === 'Vehicles' ? '#showroom' : section === 'Planets' ? '#planet-panel' : section === 'In This Build' ? '#showcase' : '#collection'
     expect(get(panel).hidden).toBe(false)
     if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
     else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
-    else expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section)
+    else if (section !== 'In This Build') expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section, expect.any(AbortSignal))
     expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(
       sections.map((s) => s.toLowerCase()),
     )

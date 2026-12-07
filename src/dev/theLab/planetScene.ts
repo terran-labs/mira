@@ -295,6 +295,20 @@ export async function createScene(
     view,
     light,
     diagnostic,
+    dispose() {
+      void renderer.setAnimationLoop(null)
+      orbit.dispose()
+      ground.dispose()
+      lava.material.dispose()
+      magma.material.dispose()
+      water.material.dispose()
+      wire.dispose(); slope.dispose(); contour.dispose()
+      for (const mesh of [terrain, flow, ocean, sky]) mesh.geometry.dispose()
+      ;(sky.material as T.Material).dispose()
+      key.dispose()
+      scene.clear()
+      renderer.dispose()
+    },
     setFlows(on: boolean) {
       flow.visible = on
     },

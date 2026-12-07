@@ -1,0 +1,51 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { openCreationLab } from '../../src/dev/theLab/mount'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function open() {
+  const window = new EventTarget()
+  const origin = 'https://beta.mira.cc'
+  vi.stubGlobal('window', window)
+  vi.stubGlobal('location', new URL(origin))
+  const frame = { contentWindow: {}, style: {}, src: '', remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => frame })
+  const signal = new AbortController()
+  const callbacks = { onClose: vi.fn(), onPlaytest: vi.fn(), onReady: vi.fn(), signal: signal.signal,
+    entryURL: new URL(origin + '/?webgl=1&room=private-room&creator=secret') }
+  const root = { append: vi.fn() }
+  const dispose = openCreationLab(root as unknown as HTMLElement, callbacks)
+  const message = (data: object, dataOrigin = origin, source = frame.contentWindow) => {
+    const event = Object.assign(new Event('message'), { data, origin: dataOrigin, source })
+    window.dispatchEvent(event)
+  }
+  return { signal, callbacks, frame, dispose, message, root, origin }
+}
+
+it('removes the isolated document and detaches its messages when the portal closes', () => {
+  const { frame, callbacks, root, message, signal } = open()
+  expect(root.append).toHaveBeenCalledWith(frame)
+  expect(new URL(frame.src).searchParams.get('webgl')).toBe('1')
+  expect(frame.src).not.toMatch(/secret|private-room/)
+  message({ type: 'mira-lab-close' }, 'https://example.org')
+  message({ type: 'mira-lab-close' }, undefined, {})
+  expect(frame.remove).not.toHaveBeenCalled()
+  message({ type: 'mira-lab-ready' })
+  expect(callbacks.onReady).toHaveBeenCalledOnce()
+  signal.abort()
+  expect(frame.remove).toHaveBeenCalledOnce()
+  message({ type: 'mira-lab-close' })
+  expect(callbacks.onClose).not.toHaveBeenCalled()
+})
+
+it('tears down the workbench before the one allowed playtest navigation', () => {
+  const { frame, callbacks, message, origin } = open()
+  callbacks.onPlaytest.mockImplementation(() => expect(frame.remove).toHaveBeenCalledOnce())
+  for (const href of ['invalid', 'https://example.org/', origin + '/other']) {
+    message({ type: 'mira-lab-playtest', href })
+  }
+  expect(callbacks.onPlaytest).not.toHaveBeenCalled()
+  message({ type: 'mira-lab-playtest', href: origin + '/?planet=swamp' })
+  message({ type: 'mira-lab-playtest', href: origin + '/' })
+  expect(callbacks.onPlaytest).toHaveBeenCalledExactlyOnceWith(new URL(origin + '/?planet=swamp'))
+})

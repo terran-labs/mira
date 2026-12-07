@@ -19,7 +19,7 @@ biome.value = String(
     RECIPE_IDS.findIndex((name) => name === query.get('biome')),
   ),
 )
-lineup.checked = query.get('lineup') !== '0'
+lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item')
 let request = 0
 
 function showParameters(ids: string[]) {
@@ -85,7 +85,9 @@ async function show() {
   }
 }
 
-export function mountCollection(category: Category) {
+export function mountCollection(category: Category, signal: AbortSignal) {
+  if (signal.aborted) { stage.dispose(); return }
+  signal.addEventListener('abort', () => { ++request; stage.dispose() }, { once: true })
   for (const exhibit of exhibits.filter((e) => e.category === category))
     item.add(new Option(exhibit.label, exhibit.id))
   const selected = query.get('item')

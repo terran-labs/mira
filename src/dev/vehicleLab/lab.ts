@@ -102,6 +102,17 @@ interface Session { exhibit: LabExhibit; group?: string; designs: LabDesignInfo[
 
 async function main(): Promise<void> {
   const status = $('status')
+  const creation = new URLSearchParams(location.search).get('studio') === 'creation'
+  document.body.classList.toggle('creation-studio', creation)
+  if (creation) {
+    const brand = $('brand')
+    brand.removeAttribute('href')
+    brand.textContent = 'Vehicle showroom'
+    addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented)
+        parent.postMessage({ type: 'mira-lab-close' }, location.origin)
+    })
+  }
   document.body.classList.toggle('still', params.still)
 
   // ?webgl=1 forces three's WebGL 2 backend, as the game does (src/core/Game.ts).
@@ -121,7 +132,7 @@ async function main(): Promise<void> {
 
   const scene = new THREE.Scene()
   // Stills get a full resolution mirror; interactive use keeps it at half for speed.
-  const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5 })
+  const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5, luminous: creation })
   const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, .1, 300)
   const controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
@@ -144,9 +155,16 @@ async function main(): Promise<void> {
 
   // Every exhibit's designs, for the tree. One failing exhibit is listed with its error.
   status.textContent = 'Listing vehicles…'
-  void showSources()
-  const listed: ListedExhibit[] = await Promise.all(exhibits.map(async exhibit => {
-    try { return { exhibit, designs: await exhibit.designs() } } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
+  if (!creation) void showSources()
+  // The old buggy comparison needs the artist's source GLBs. Its generated skins,
+  // the in-game vehicle and all other procedural design studies travel with Mira.
+  const available = creation ? exhibits.filter(exhibit => exhibit.id !== 'buggy') : exhibits
+  const listed: ListedExhibit[] = await Promise.all(available.map(async exhibit => {
+    try {
+      let designs = await exhibit.designs()
+      if (creation && exhibit.id === 'buggy-fit') designs = designs.filter(design => design.group === 'Skins')
+      return { exhibit, designs }
+    } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
   }))
   const tree: TreeSection[] = buildTree(listed)
   const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on) }
@@ -1022,7 +1040,10 @@ async function main(): Promise<void> {
     } else renderer.render(scene, camera)
     cpuTime.push(performance.now() - t0)
     frames++
-    if (frames > 3 && session && entries[current]?.model) api.ready = true
+    if (!api.ready && frames > 3 && session && entries[current]?.model) {
+      api.ready = true
+      if (creation) document.body.classList.add('specimen-ready')
+    }
     for (let i = waiters.length - 1; i >= 0; i--) if (frames >= waiters[i].frame) { waiters[i].resolve(); waiters.splice(i, 1) }
   })
   addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() })

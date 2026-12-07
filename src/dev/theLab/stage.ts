@@ -32,6 +32,8 @@ export class Stage {
   private readonly up = new THREE.Vector3()
   private readonly ready: Promise<unknown>
 
+  private disposed = false
+
   constructor(private grid: HTMLElement) {
     this.renderer.shadowMap.enabled = true
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -54,11 +56,12 @@ export class Stage {
       event.preventDefault()
       this.zoom = THREE.MathUtils.clamp(this.zoom * Math.exp(event.deltaY * .001), .45, 3)
     }, { passive: false })
-    void this.ready.then(() => this.renderer.setAnimationLoop(() => this.draw()), () => {})
+    void this.ready.then(() => {
+      if (!this.disposed) void this.renderer.setAnimationLoop(() => this.draw())
+    }, () => {})
   }
 
-  async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]) {
-    const version = ++this.version
+  private clear() {
     for (const tile of this.tiles) {
       tile.model.dispose?.()
       tile.floor?.geometry.dispose()
@@ -69,6 +72,18 @@ export class Stage {
     this.tiles = []
     this.corners = []
     this.grid.replaceChildren()
+  }
+
+  dispose() {
+    this.disposed = true
+    ++this.version
+    this.clear()
+    void this.ready.then(() => { void this.renderer.setAnimationLoop(null); this.renderer.dispose() }, () => {})
+  }
+
+  async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]) {
+    const version = ++this.version
+    this.clear()
     this.grid.classList.toggle('single', looks.length === 1)
     this.zoom = 1
     await this.ready
@@ -82,8 +97,8 @@ export class Stage {
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
       const underwater = (exhibit.category === 'Creatures' && !nightGlade) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
-      scene.background = new THREE.Color(underwater ? palette.seaDeep : palette.groundDark)
-        .lerp(new THREE.Color(underwater ? 0x30595e : 0x737d77), .48)
+      scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
+        .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
       if (nightGlade) scene.background.set(0x111a22)
       scene.fog = new THREE.FogExp2(scene.background, .001)
       scene.add(model.object, new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15))
@@ -121,7 +136,7 @@ export class Stage {
       const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, last: 0 }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(radius * 120, radius * 120),
-          new THREE.MeshStandardMaterial({color: new THREE.Color(palette.groundDark).lerp(new THREE.Color(0x46514a), .5), roughness: 1}))
+          new THREE.MeshStandardMaterial({color: new THREE.Color(0xe8d7b7), roughness: .48}))
         floor.receiveShadow = true
         floor.rotation.x = -Math.PI / 2
         floor.position.y = exhibit.category === 'Structures' ? -.025 : box.min.y - .01

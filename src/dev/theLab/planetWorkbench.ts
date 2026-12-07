@@ -18,7 +18,7 @@ function numberFrom(q: URLSearchParams, key: string, initial: number, min: numbe
     value = Number(raw)
   return raw?.trim() && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : initial
 }
-export async function mountPlanet(panel: HTMLElement, q: URLSearchParams) {
+export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal: AbortSignal) {
   panel.innerHTML = `
     <article class="landscape"><canvas tabindex="0" aria-label="Interactive 3D planet terrain. Drag to orbit, scroll to zoom, or use W A S D to fly."></canvas>
       <div class="scene-title"><small id="world-name"></small><h2 id="study-name"></h2></div>
@@ -84,7 +84,12 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams) {
     history.replaceState(null, '', '?' + q)
   }
   const scene = await createScene(canvas, q.has('webgl'), (pose) => save('pose', pose))
+  if (signal.aborted) { scene.dispose(); return }
   const worker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
+  signal.addEventListener('abort', () => {
+    worker.terminate()
+    scene.dispose()
+  }, { once: true })
   let busy = false,
     queued = false,
     reset = true
@@ -218,11 +223,4 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams) {
   scene.view(camera.value as keyof typeof cameras, true)
   setTime()
   regenerate()
-  window.addEventListener(
-    'pagehide',
-    (e) => {
-      if (!e.persisted) worker.terminate()
-    },
-    { once: true },
-  )
 }
