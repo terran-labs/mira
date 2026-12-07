@@ -108,6 +108,15 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - As the sun sets, cloud turns gold, then peach, coral and rose, then violet, and stays lit after the ground has lost the sun. The low deck loses the sun first and the cirrus keeps it longest. A planet's own twilight colour bends the palette toward that world. By night the moon lights the layers, with a trace of an aurora's colour when one is out.
 - The thin mid and cirrus layers are seen whole from the ground and again from above. They thin to nothing as the camera climbs into them: never a sheet snapping past the lens.
 
+**The low deck is built from baked noise and each world's weather (owner approved, 6 December 2026, `#384`; beta preview `post.cloudLook` 2).** Look 1 stays as it was, so the two can be compared from one camera. With look 2 on (`src/fx/post/cloudStrata.ts`, `src/fx/post/cloudAtlas.ts`, `src/world/weather/weatherMap.ts`):
+
+- A cumulus is a heap of round heads with creases between them, standing on a flat base. It is not a lump of lattice noise.
+- A world has weather: banks, clearings and streets of cloud fixed to the ground, the same for every player on a seed and different on the next. Cloud moves through them on the wind.
+- Cloud gathers on high ground: peaks, calderas and mesas wear caps that the plain around them does not.
+- Kinds differ in height as well as cover. A sheet lies low and flat, fair-weather cumulus tops out about two thirds up the deck, and a tower fills it. Each planet keeps its own usual kind (`CLOUD_STRATA`).
+- The sun models a cloud. Its sunlit side is bright, the side turned away falls to about half of that and takes the sky's colour, and a thick body stays lit inside by light scattered many times (`multiScatter` in `src/fx/post/cloudLook.ts`). A base glows with the horizon's light and the sunlit ground's and is never flat grey.
+- Nothing is downloaded. The noise is two small 3D textures baked once at start, and the weather is one 256 by 256 map built with the terrain.
+
 In the confluence preview, most dark nights pass without an aurora. Short substorms share their timing across a room. The magnetic oval brightens toward high latitudes and fades through twilight or cloud. Ice Moon, Alpine and Obsidian show the strongest displays, each in its own colours. Volcanic, Archipelago and Mire glow during stronger storms. Desert, Badlands and the barren Moon show light only at extreme peaks (owner, 5 December 2026, #317).
 
 On Alpine and Ice Moon, the beta alternates low arcs and tall curtains on successive world nights, both on the sky dome and in the ionosphere. The world seed sets which comes first. Everyone in a room sees the same form when a substorm appears (owner, 6 December 2026, #374).
