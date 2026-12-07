@@ -59,7 +59,7 @@ export class MovingBatch {
       geometries.push(g); source.visible = false
     }
     const geometry = mergeGeometries(geometries)
-    geometries.forEach(g => g.dispose())
+    for (let i = 0; i < geometries.length; i++) geometries[i].dispose()
     this.posAttr = (geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
     this.norAttr = (geometry.attributes.normal as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
     this.posDst = this.posAttr.array as Float32Array
@@ -76,6 +76,7 @@ export class MovingBatch {
   update(): void {
     const posDst = this.posDst, norDst = this.norDst
     const parts = this.parts
+    const root = this.root
     let posFrom = Infinity, posTo = -Infinity
     let norFrom = Infinity, norTo = -Infinity
     for (let pi = 0; pi < parts.length; pi++) {
@@ -83,7 +84,7 @@ export class MovingBatch {
       const { source, offset } = part
       // Check ancestor visibility first so already-hidden stowed parts skip matrix premultiplies.
       let hidden = false
-      for (let o: THREE.Object3D | null = source.parent; o && o !== this.root; o = o.parent) {
+      for (let o: THREE.Object3D | null = source.parent; o && o !== root; o = o.parent) {
         if (!o.visible) { hidden = true; break }
       }
       if (hidden && part.hidden === true) continue
@@ -99,7 +100,7 @@ export class MovingBatch {
       }
       // The handle's transform relative to the root, from local matrices only.
       this.matrix.identity()
-      for (let o: THREE.Object3D | null = source; o && o !== this.root; o = o.parent) {
+      for (let o: THREE.Object3D | null = source; o && o !== root; o = o.parent) {
         if (o.matrixAutoUpdate) o.updateMatrix()
         this.matrix.premultiply(o.matrix)
       }
@@ -131,16 +132,30 @@ export class MovingBatch {
         && Math.abs(m01 * m02 + m11 * m12 + m21 * m22) < 1e-4
       let dst = offset * 3
       if (rigid) {
-        for (let i = 0; i < count; i++, dst += 3) {
-          const src = (idxArr ? idxArr[i] : i) * 3
-          const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
-          posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
-          posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
-          posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
-          const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
-          norDst[dst] = m00 * nx + m01 * ny + m02 * nz
-          norDst[dst + 1] = m10 * nx + m11 * ny + m12 * nz
-          norDst[dst + 2] = m20 * nx + m21 * ny + m22 * nz
+        if (idxArr) {
+          for (let i = 0; i < count; i++, dst += 3) {
+            const src = idxArr[i] * 3
+            const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+            posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+            posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+            posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+            const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+            norDst[dst] = m00 * nx + m01 * ny + m02 * nz
+            norDst[dst + 1] = m10 * nx + m11 * ny + m12 * nz
+            norDst[dst + 2] = m20 * nx + m21 * ny + m22 * nz
+          }
+        } else {
+          const srcEnd = count * 3
+          for (let src = 0; src < srcEnd; src += 3, dst += 3) {
+            const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+            posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+            posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+            posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+            const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+            norDst[dst] = m00 * nx + m01 * ny + m02 * nz
+            norDst[dst + 1] = m10 * nx + m11 * ny + m12 * nz
+            norDst[dst + 2] = m20 * nx + m21 * ny + m22 * nz
+          }
         }
       } else {
         this.normalMatrix.getNormalMatrix(this.matrix)
@@ -148,24 +163,46 @@ export class MovingBatch {
         const n00 = nm[0], n01 = nm[3], n02 = nm[6]
         const n10 = nm[1], n11 = nm[4], n12 = nm[7]
         const n20 = nm[2], n21 = nm[5], n22 = nm[8]
-        for (let i = 0; i < count; i++, dst += 3) {
-          const src = (idxArr ? idxArr[i] : i) * 3
-          const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
-          posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
-          posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
-          posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
-          const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
-          let rx = n00 * nx + n01 * ny + n02 * nz
-          let ry = n10 * nx + n11 * ny + n12 * nz
-          let rz = n20 * nx + n21 * ny + n22 * nz
-          const lenSq = rx * rx + ry * ry + rz * rz
-          if (lenSq > 0) {
-            const invLen = 1 / Math.sqrt(lenSq)
-            rx *= invLen; ry *= invLen; rz *= invLen
+        if (idxArr) {
+          for (let i = 0; i < count; i++, dst += 3) {
+            const src = idxArr[i] * 3
+            const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+            posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+            posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+            posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+            const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+            let rx = n00 * nx + n01 * ny + n02 * nz
+            let ry = n10 * nx + n11 * ny + n12 * nz
+            let rz = n20 * nx + n21 * ny + n22 * nz
+            const lenSq = rx * rx + ry * ry + rz * rz
+            if (lenSq > 0) {
+              const invLen = 1 / Math.sqrt(lenSq)
+              rx *= invLen; ry *= invLen; rz *= invLen
+            }
+            norDst[dst] = rx
+            norDst[dst + 1] = ry
+            norDst[dst + 2] = rz
           }
-          norDst[dst] = rx
-          norDst[dst + 1] = ry
-          norDst[dst + 2] = rz
+        } else {
+          const srcEnd = count * 3
+          for (let src = 0; src < srcEnd; src += 3, dst += 3) {
+            const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+            posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+            posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+            posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+            const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+            let rx = n00 * nx + n01 * ny + n02 * nz
+            let ry = n10 * nx + n11 * ny + n12 * nz
+            let rz = n20 * nx + n21 * ny + n22 * nz
+            const lenSq = rx * rx + ry * ry + rz * rz
+            if (lenSq > 0) {
+              const invLen = 1 / Math.sqrt(lenSq)
+              rx *= invLen; ry *= invLen; rz *= invLen
+            }
+            norDst[dst] = rx
+            norDst[dst + 1] = ry
+            norDst[dst + 2] = rz
+          }
         }
       }
     }
