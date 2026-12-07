@@ -86,15 +86,20 @@ export function sampleBodyHeadlight(object: { userData: Record<string, unknown> 
 
 /** Restore the two personal controls before the first vehicle is drawn. */
 export function restoreHeadlightPreferences(): void {
-  const controls = [headlightsEnabled.def.id, headlightBrightness.def.id]
-  for (const id of controls) {
+  const enabledId = headlightsEnabled.def.id
+  const brightnessId = headlightBrightness.def.id
+  const restore = (id: string, expectedType: string) => {
     try {
-      const saved = JSON.parse(localStorage.getItem('mira.' + id) ?? 'null')
-      if (typeof saved === typeof params.get(id)?.def.default) params.set(id, saved)
+      const raw = localStorage.getItem('mira.' + id)
+      if (raw === null) return
+      const saved: unknown = JSON.parse(raw)
+      if (typeof saved === expectedType) params.set(id, saved)
     } catch { /* Storage is optional. */ }
   }
+  restore(enabledId, typeof headlightsEnabled.def.default)
+  restore(brightnessId, typeof headlightBrightness.def.default)
   params.onChange((id, value) => {
-    if (!controls.includes(id)) return
+    if (id !== enabledId && id !== brightnessId) return
     try { localStorage.setItem('mira.' + id, JSON.stringify(value)) } catch { /* Storage is optional. */ }
   })
 }
