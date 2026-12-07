@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, max, min, smoothstep, uniform, uv } from 'three/tsl'
+import { Fn, If, abs, clamp, float, max, min, uniform, uv } from 'three/tsl'
 import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
@@ -65,6 +65,21 @@ const SP_REST = SPARKLE.rest
 const SP_GLINT_SPAN = 1 - SPARKLE.rest
 const SP_PIXEL = SPARKLE.pixel
 const SP_NEAR = SPARKLE.near
+const BUB_RATE = new Float32Array(8)
+const BUB_OFF = new Float32Array(8)
+const BUB_ANG = new Float32Array(8)
+const BUB_RADIUS = new Float32Array(8)
+const BUB_WSCALE = new Float32Array(8)
+for (let i = 0; i < 8; i++) {
+  BUB_RATE[i] = 0.6 + i * 0.035
+  BUB_OFF[i] = i * 0.618
+  BUB_ANG[i] = i * 2.4
+  BUB_RADIUS[i] = (1 + (i % 4)) * 0.75
+  BUB_WSCALE[i] = 0.12 + (i % 3) * 0.09
+}
+const INV_CORE_R = 1 / 0.3
+const INV_RAY_W = 1 / 0.045
+const INV_WISP_SPAN = 1 / 0.48
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
@@ -94,13 +109,17 @@ export class ThermalPlumes implements System {
           // fine rays, as a point of light has through an eye or a lens.
           const d = d2.sqrt().mul(2).toVar()
           const ax = abs(local.x), ay = abs(local.y)
-          const core = float(1).sub(smoothstep(0.0, 0.3, d))
+          const tc = clamp(d.mul(INV_CORE_R), 0, 1).toVar()
+          const core = float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2))))
           const fade = float(1).sub(d).toVar()
-          const halo = fade.mul(fade).mul(fade).mul(0.07)
-          const ray = float(1).sub(smoothstep(0.0, 0.045, min(ax, ay))).mul(fade.mul(fade)).mul(0.45)
+          const fade2 = fade.mul(fade).toVar()
+          const halo = fade2.mul(fade).mul(0.07)
+          const tr = clamp(min(ax, ay).mul(INV_RAY_W), 0, 1).toVar()
+          const ray = float(1).sub(tr.mul(tr).mul(float(3).sub(tr.mul(2)))).mul(fade2).mul(0.45)
           out.assign(max(core, ray).add(halo).mul(this.plumeGain))
         }).Else(() => {
-          out.assign(float(1).sub(smoothstep(0.02, 0.5, d2.sqrt())).mul(this.plumeGain))
+          const tw = clamp(d2.sqrt().sub(0.02).mul(INV_WISP_SPAN), 0, 1).toVar()
+          out.assign(float(1).sub(tw.mul(tw).mul(float(3).sub(tw.mul(2)))).mul(this.plumeGain))
         })
       })
       return out
@@ -155,6 +174,11 @@ export class ThermalPlumes implements System {
       const look = SPARKLE_TINT[terrainLook.value] ?? SPARKLE_TINT[1]
       const sparkleGain = SPARKLE.gain * thermalSparkle.value * Math.min(1, thermals.value) * (0.35 + 0.65 * day)
       const sparkleScale = thermalSparkleSize.value
+      const nightMix = (1 - day) * 0.6
+      const regTint = this.tint.copy(look).lerp(SPARKLE_NIGHT, nightMix)
+      const regTintR = regTint.r, regTintG = regTint.g, regTintB = regTint.b
+      const steamTint = this.tint.copy(look).lerp(SPARKLE_STEAM, 0.4).lerp(SPARKLE_NIGHT, nightMix)
+      const steamTintR = steamTint.r, steamTintG = steamTint.g, steamTintB = steamTint.b
       const cols = thermalColumns(this.terrain, worldSeed.value)
       for (let ci = 0; ci < cols.length; ci++) {
         const c = cols[ci]
@@ -168,11 +192,12 @@ export class ThermalPlumes implements System {
         if (dx * dx + dz * dz > 78400) continue
         if (c.hotSpring) {
           for (let i = 0; i < 8; i++) {
-            const cycle = this.time * (0.6 + i * 0.035) + i * 0.618
-            const phase = cycle % 1
-            const angle = c.x + i * 2.4 + Math.floor(cycle) * 1.73
-            const radius = (1 + i % 4) * 0.75
-            const width = Math.sin(Math.PI * phase) * (0.12 + (i % 3) * 0.09)
+            const cycle = this.time * BUB_RATE[i] + BUB_OFF[i]
+            const floorCycle = Math.floor(cycle)
+            const phase = cycle - floorCycle
+            const angle = c.x + BUB_ANG[i] + floorCycle * 1.73
+            const radius = BUB_RADIUS[i]
+            const width = Math.sin(Math.PI * phase) * BUB_WSCALE[i]
             const o = bubbleCount++ * 16
             bubMat[o] = width; bubMat[o + 1] = 0; bubMat[o + 2] = 0; bubMat[o + 3] = 0
             bubMat[o + 4] = 0; bubMat[o + 5] = width * 0.45; bubMat[o + 6] = 0; bubMat[o + 7] = 0
@@ -186,10 +211,9 @@ export class ThermalPlumes implements System {
         const offX = x - c.x, offZ = z - c.z
         if (localized) {
           if (sparkleGain <= 0) continue
-          const tint = this.tint.copy(look)
-          if (c.hotSpring) tint.lerp(SPARKLE_STEAM, 0.4)
-          tint.lerp(SPARKLE_NIGHT, (1 - day) * 0.6)
-          const tintR = tint.r, tintG = tint.g, tintB = tint.b
+          const tintR = c.hotSpring ? steamTintR : regTintR
+          const tintG = c.hotSpring ? steamTintG : regTintG
+          const tintB = c.hotSpring ? steamTintB : regTintB
           const tNow = this.time
           const tLocRate = tNow * locRate
           const cRot = c.x + tNow * 0.25
