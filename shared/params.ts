@@ -59,6 +59,8 @@ export type ParamSource = 'local' | 'remote' | 'preset'
 export type ParamListener = (id: string, value: ParamValue, source: ParamSource) => void
 
 const registry = new Map<string, Param<ParamValue>>()
+const registryList: Param<ParamValue>[] = []
+const betaParams: Param<ParamValue>[] = []
 const shippedDefaults = new WeakMap<ParamDef, ParamValue>()
 const explicitValues = new WeakSet<ParamDef>()
 let activeChannel: Channel = 'production'
@@ -74,8 +76,8 @@ export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, channe
 /** Set the client registry's defaults, including definitions loaded later. */
 export function applyChannelDefaults(channel: Channel): void {
   activeChannel = channel
-  for (const p of registry.values()) {
-    if (p.def.betaDefault === undefined) continue
+  for (let i = 0; i < betaParams.length; i++) {
+    const p = betaParams[i]
     const value = defaultForChannel(p.def, channel)
     if (!explicitValues.has(p.def) && p.value === p.def.default) p.value = value
     p.def.default = value
@@ -87,11 +89,13 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
   if (typeof def.default === 'boolean') return Boolean(raw)
   let n = Number(raw)
   if (!Number.isFinite(n)) n = def.default as number
-  if (def.min !== undefined && def.max !== undefined) {
+  const min = def.min, max = def.max
+  if (min !== undefined && max !== undefined) {
     // Some original Mars Explorer sliders run high to low, so order the bounds first.
-    const lo = Math.min(def.min, def.max)
-    const hi = Math.max(def.min, def.max)
-    n = Math.min(hi, Math.max(lo, n))
+    const lo = min < max ? min : max
+    const hi = min < max ? max : min
+    if (n < lo) n = lo
+    else if (n > hi) n = hi
   }
   if (def.choices) return def.choices.reduce((best, choice) => Math.abs(choice - n) < Math.abs(best - n) ? choice : best)
   return n
@@ -101,13 +105,17 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
 export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   const existing = registry.get(def.id)
   if (existing) return existing as unknown as Param<T>
-  if (def.betaDefault !== undefined) {
+  const hasBeta = def.betaDefault !== undefined
+  if (hasBeta) {
     const declaration = def
     def = { ...declaration, default: defaultForChannel(declaration, activeChannel) }
     shippedDefaults.set(def, declaration.default)
   }
   const param = { def, value: def.default } as Param<T>
-  registry.set(def.id, param as unknown as Param<ParamValue>)
+  const entry = param as unknown as Param<ParamValue>
+  registry.set(def.id, entry)
+  registryList.push(entry)
+  if (hasBeta) betaParams.push(entry)
   if (def.scope === 'world') worldParamCount++
   return param
 }
@@ -152,7 +160,7 @@ export const params = {
   get count(): number { return registry.size },
   get worldCount(): number { return worldParamCount },
   all(): Param<ParamValue>[] {
-    return [...registry.values()]
+    return registryList.slice()
   },
   get(id: string): Param<ParamValue> | undefined {
     return registry.get(id)
@@ -165,7 +173,7 @@ export const params = {
     const v = sanitize(p.def, raw)
     if (v === p.value) return false
     p.value = v
-    for (const l of listeners) l(id, v, source)
+    if (listeners.size > 0) for (const l of listeners) l(id, v, source)
     return true
   },
   onChange(listener: ParamListener): () => void {
@@ -175,9 +183,11 @@ export const params = {
   /** All shared values, for late joiners and presets. */
   snapshot(scope: 'world' | 'client' | 'all' = 'world', overridesOnly = false): Record<string, ParamValue> {
     const out: Record<string, ParamValue> = {}
-    for (const p of registry.values()) {
+    const allScopes = scope === 'all'
+    for (let i = 0; i < registryList.length; i++) {
+      const p = registryList[i]
       if (overridesOnly && p.value === p.def.default) continue
-      if (scope === 'all' || p.def.scope === scope) out[p.def.id] = p.value
+      if (allScopes || p.def.scope === scope) out[p.def.id] = p.value
     }
     return out
   },
