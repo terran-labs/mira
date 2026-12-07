@@ -325,6 +325,8 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
     If(y.greaterThan(0.001).and(y.lessThan(0.999)), () => {
       // A fire line samples the noise three times as fast across, which is what makes it many tongues.
       const sp = spread.toVar()
+      const oneMinusY = float(1).sub(y).toVar()
+      const absX = p.x.abs().toVar()
       const wide = p.x.mul(mix(float(1), float(3.1), sp)).toVar()
       const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow))).toVar()
       const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7)))).toVar()
@@ -337,18 +339,18 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
         const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
         const x = p.x.add(curl)
         // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
-        const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
+        const half = smoothstep(-.12, .22, y).mul(.72).mul(oneMinusY.pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
         const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
         bodyShape.addAssign(tongue.mul(float(1).sub(sp)))
       })
       If(sp.greaterThan(0.001), () => {
-        const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
+        const wall = float(1).sub(smoothstep(.6, 1, absX)).mul(big.mul(1.7).sub(.12)).add(oneMinusY.mul(.4)).sub(y.mul(.75)).mul(1.3)
         bodyShape.addAssign(wall.mul(sp))
       })
       const root = float(0).toVar()
       const planted = float(1).sub(loose).toVar()
       If(planted.greaterThan(0.001).and(y.lessThan(0.3)), () => {
-        root.assign(float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted))
+        root.assign(float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(absX)).max(0).mul(.35).mul(planted))
       })
       // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
       // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
@@ -445,8 +447,11 @@ export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLe
         const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())).toVar()
         halo.assign(haloBase.mul(haloBase).mul(.22))
       })
-      const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
-      out.assign(fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker))
+      const weight = core.add(halo).toVar()
+      If(weight.greaterThan(0.0001), () => {
+        const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
+        out.assign(fireRamp(mix(float(1), float(.2), life)).mul(weight).mul(flicker))
+      })
     })
     return out
   })()
