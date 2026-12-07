@@ -48,6 +48,7 @@ const MORE_FONT = '500 10px Barlow', MORE_GAP = 6
  * sooner. Range and fading still use real distance.
  */
 const REFERENCE_SCREEN = [1440, 900] as const, SMALLEST_SCREEN = .4
+const INV_REF_W = 1 / REFERENCE_SCREEN[0], INV_REF_H = 1 / REFERENCE_SCREEN[1]
 /** A label fades out once the point over its vehicle's roof is this many pixels off screen. */
 const OFF_SCREEN = 24
 
@@ -158,6 +159,8 @@ export class VehicleNameplates {
   private stamp = 0
   private last = 0
   private nextAllocation = 0
+  private lastFov = NaN
+  private cachedInvTwoTanHalfFov = 1
   private readonly candidates: Candidate[] = []
   private readonly placedIds = new Map<string, Placement>()
   private readonly scratchRect: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
@@ -234,7 +237,8 @@ export class VehicleNameplates {
     if (list.length === 0 && this.plates.size === 0) { this.stats.drawMs = performance.now() - drawStarted; return }
     const view = viewportSize(), w = view.width, h = view.height, presentation = this.options.presentation(), size = this.options.wrapSize()
     const dpr = globalThis.devicePixelRatio || 1
-    const screenSize = Math.max(SMALLEST_SCREEN, Math.min(1, w / REFERENCE_SCREEN[0], h / REFERENCE_SCREEN[1]))
+    const invDpr = 1 / dpr
+    const screenSize = Math.max(SMALLEST_SCREEN, Math.min(1, w * INV_REF_W, h * INV_REF_H))
     const invScreenSize = 1 / screenSize
     // The camera this frame, after every system has moved it: labels cannot lag their vehicles.
     this.camera.updateMatrixWorld()
@@ -244,7 +248,12 @@ export class VehicleNameplates {
       this.camera.getWorldPosition(this.eye)
     }
     copyCurveState(this.bend) // Snapshot the same state uploaded to applyCurve this render.
-    const focal = h / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2))
+    const fov = this.camera.fov
+    if (fov !== this.lastFov) {
+      this.lastFov = fov
+      this.cachedInvTwoTanHalfFov = 1 / (2 * Math.tan(THREE.MathUtils.degToRad(fov) * 0.5))
+    }
+    const focal = h * this.cachedInvTwoTanHalfFov
     const allocate = now >= this.nextAllocation
     if (allocate) { this.nextAllocation = now + ALLOCATE_MS; this.terrainBudget = 512; this.candidates.length = 0 }
     const instant = this.reducedMotion?.matches === true
@@ -252,7 +261,8 @@ export class VehicleNameplates {
     const nearHemiMaxDistSq = this.bend.z > 0 ? (Math.PI * 0.48 / this.bend.z) ** 2 : Infinity
     const body = this.body
     let shownCount = 0
-    for (const t of list) {
+    for (let li = 0; li < list.length; li++) {
+      const t = list[li]
       const p = this.plates.get(t.id) ?? this.acquire(t.id)
       p.stamp = this.stamp
       if (p.vehicle !== t.vehicle) { p.vehicle = t.vehicle; this.reset(p) }
@@ -274,7 +284,13 @@ export class VehicleNameplates {
       }
       // Network/vehicle interpolation already chose the rendered tile relative to the player.
       renderedEnvelope(t.vehicle, this.center, this.rotation, this.anchor, body)
-      const distance = this.center.distanceTo(this.eye)
+      const cdx = this.center.x - this.eye.x, cdy = this.center.y - this.eye.y, cdz = this.center.z - this.eye.z
+      const distSq = cdx * cdx + cdy * cdy + cdz * cdz
+      if (!p.displayed && distSq >= maxRange * maxRange) {
+        p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
+        continue
+      }
+      const distance = Math.sqrt(distSq)
       this.anchor.set(this.center.x, body.top + ANCHOR_RISE, this.center.z)
       this.projection.project(this.anchor, this.bend, this.camera, w, h, this.projected)
       const x = this.projected.x, y = this.projected.y, depth = this.projected.z
@@ -289,13 +305,13 @@ export class VehicleNameplates {
         x > -OFF_SCREEN && x < w + OFF_SCREEN && y > -OFF_SCREEN && y < h + OFF_SCREEN &&
         // Never a name in empty sky: nothing beyond the far plane or over the planet's curve for bots;
         // people within person.range keep a dimmed marker on the near hemisphere so friends find each other.
-        object.visible && (!beyondHorizon || (!t.bot && nearHemisphere)) && !(mode === 1 && t.bot) && distance < (t.bot ? DISTANCE.bot.range : DISTANCE.person.range) &&
+        object.visible && (!beyondHorizon || (!t.bot && nearHemisphere)) && !(mode === 1 && t.bot) && distance < maxRange &&
         !(t.bot && 2 * Math.max(body.radius, body.reach) * focal < BOT_MIN_PIXELS * depth)
       // The hold restarts from nothing, so the label returns at once when the vehicle does.
       if (!usable) {
         p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
         // While it fades, a label still follows its vehicle when there is a place to follow.
-        if (p.displayed && Number.isFinite(x + y) && depth > 0) this.place(p, x, y, w, dpr, dt, p.candidate.width, p.scale)
+        if (p.displayed && Number.isFinite(x + y) && depth > 0) this.place(p, x, y, w, dpr, invDpr, dt, p.candidate.width, p.scale)
         this.step(p, dt, instant); continue
       }
       // Size: snapped whole-pixel name size; one line past the compact distance.
@@ -329,8 +345,9 @@ export class VehicleNameplates {
       }
       const height = HEIGHT[t.bot ? 'bot' : 'person'][compact || !tag ? 1 : 0]
       const c = p.candidate
+      const scaledW = width * scale
       // The layout tests the plate where it is drawn: its centre, after keeping it on screen.
-      c.bot = t.bot; c.x = plateLeft(x, width * scale, w) + width * scale / 2; c.y = y; c.distance = distance; c.width = width * scale; c.height = height * scale; c.compact = compact
+      c.bot = t.bot; c.x = plateLeft(x, scaledW, w) + scaledW * 0.5; c.y = y; c.distance = distance; c.width = scaledW; c.height = height * scale; c.compact = compact
       if (allocate) {
         // Sight: terrain between the eye and the point just above the roof (a line to the body's
         // middle grazed the slope a car was parked on). Held, so a vehicle running along a ridge
@@ -360,7 +377,7 @@ export class VehicleNameplates {
       if (colorChanged) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
       if (width !== p.width) { p.width = width; p.el.style.width = `${width}px` }
       p.scale = scale
-      if (p.displayed || p.shown.value) this.place(p, x, y, w, dpr, dt, c.width, scale)
+      if (p.displayed || p.shown.value) this.place(p, x, y, w, dpr, invDpr, dt, c.width, scale)
       // Strength: one target from every cause, eased as one value. People and bots are the same
       // strength; they differ by size and form.
       p.target = p.shown.value ? distanceOpacity(distance, t.bot) * (p.behind.value ? BEHIND_OPACITY : 1) : 0
@@ -412,9 +429,9 @@ export class VehicleNameplates {
    * width the draw already holds: reading innerWidth here, inside the render, could force a
    * restyle and layout of the whole page for every plate (viewportSize.ts).
    */
-  private place(p: Plate, x: number, y: number, screenWidth: number, dpr: number, dt: number, width: number, scale: number): void {
+  private place(p: Plate, x: number, y: number, screenWidth: number, dpr: number, invDpr: number, dt: number, width: number, scale: number): void {
     const lift = spring(p.nudge, p.candidate.nudged ? NUDGE : 0, dt)
-    const cx = Math.round((plateLeft(x, width, screenWidth) + width / 2) * dpr) / dpr, by = Math.round((y - GAP - lift) * dpr) / dpr
+    const cx = Math.round((plateLeft(x, width, screenWidth) + width * 0.5) * dpr) * invDpr, by = Math.round((y - GAP - lift) * dpr) * invDpr
     if (cx === p.lastCx && by === p.lastBy && scale === p.lastScale) return
     p.lastCx = cx; p.lastBy = by; p.lastScale = scale
     const transform = `translate(${cx}px,${by}px) scale(${scale}) translate(-50%,-100%)`
