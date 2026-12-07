@@ -80,6 +80,10 @@ export class LavaAmbient implements System {
   private readonly glowPrefix = new Uint16Array(AMBIENT_CAPACITY + 1)
   private readonly smokePrefix = new Uint16Array(AMBIENT_CAPACITY + 1)
   private totalCount = 0
+  private lastFlameCount = 0
+  private lastGlowCount = 0
+  private lastSmokeCount = 0
+  private wasEmptySwell = true
   on = false
 
   constructor(private readonly scene: T.Scene) {
@@ -158,10 +162,7 @@ export class LavaAmbient implements System {
       // Guard bed texture fetch, patch noise, swell sines, age smoothsteps, breathe, and lean so dry-land and
       // box-culled flame instances skip up to 17 ops and collapse to zero cleanly.
       const flameGeom = Fn(() => {
-        const outPos = vec3(home.x, this.level, home.y).toVar()
-        const outW = float(0).toVar()
-        const outH = float(0).toVar()
-        const outLean = vec2(0, 0).toVar()
+        const outQuad = vec3(home.x, this.level, home.y).toVar()
         const outStr = float(0).toVar()
         const fireCap = this.fire.min(1).toVar()
         If(fireCap.greaterThan(0.02).and(inBox.greaterThan(0.02)), () => {
@@ -184,15 +185,12 @@ export class LavaAmbient implements System {
               const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
               const h = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe).toVar()
               const lean = this.wind.mul(h).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(h.mul(0.05)))
-              outPos.assign(basePos)
-              outW.assign(w)
-              outH.assign(h)
-              outLean.assign(lean)
+              outQuad.assign(uprightQuad(basePos, w, h, lean))
               outStr.assign(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, basePos.sub(cameraPosition).length())))
             })
           })
         })
-        return vec4(uprightQuad(outPos, outW, outH, outLean), outStr)
+        return vec4(outQuad, outStr)
       })().toVar()
 
       const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
@@ -289,7 +287,7 @@ export class LavaAmbient implements System {
       const glowShape = Fn(() => {
         const out = float(0).toVar()
         const r2 = gp.dot(gp).toVar()
-        If(r2.lessThan(1.0), () => {
+        If(vGlow.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
           const core = float(1).sub(smoothstep(0.08, 0.5, gp.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, gp.y.abs())))
           const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
@@ -345,7 +343,7 @@ export class LavaAmbient implements System {
       const smokeShade = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         const r2 = float(q.dot(q)).toVar()
-        If(r2.lessThan(0.8464), () => {
+        If(vSmoke.y.greaterThan(0.001).and(r2.lessThan(0.8464)), () => {
           const ragged = float(fireNoise(q.mul(1.9).add(vSmokeOff.xy))).toVar()
           const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
           If(puffBase.greaterThan(0.001), () => {
@@ -386,21 +384,37 @@ export class LavaAmbient implements System {
     const flameCount = count > 0 && lavaFire.value > 0 ? this.flamePrefix[count] : 0
     const glowCount = count > 0 && lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
     const smokeCount = count > 0 && lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
-    this.flames.geometry.instanceCount = flameCount
-    this.flames.visible = flameCount > 0
-    this.glow.geometry.instanceCount = glowCount
-    this.glow.visible = glowCount > 0
-    this.smoke.geometry.instanceCount = smokeCount
-    this.smoke.visible = smokeCount > 0
+    if (flameCount !== this.lastFlameCount) {
+      this.lastFlameCount = flameCount
+      this.flames.geometry.instanceCount = flameCount
+      this.flames.visible = flameCount > 0
+    }
+    if (glowCount !== this.lastGlowCount) {
+      this.lastGlowCount = glowCount
+      this.glow.geometry.instanceCount = glowCount
+      this.glow.visible = glowCount > 0
+    }
+    if (smokeCount !== this.lastSmokeCount) {
+      this.lastSmokeCount = smokeCount
+      this.smoke.geometry.instanceCount = smokeCount
+      this.smoke.visible = smokeCount > 0
+    }
   }
 
   /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
   update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
     this.prepareBatches(this.on && seaActive)
     if (this.totalCount === 0) return
-    for (let i = 0; i < this.swell.length; i++) {
-      const c = swell?.components[i]
-      this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
+    if (swell) {
+      this.wasEmptySwell = false
+      const comps = swell.components
+      for (let i = 0; i < this.swell.length; i++) {
+        const c = comps[i]
+        this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
+      }
+    } else if (!this.wasEmptySwell) {
+      this.wasEmptySwell = true
+      for (let i = 0; i < this.swell.length; i++) this.swell[i].value.set(0, 0, 0, 0)
     }
     this.level.value = level
     this.fire.value = lavaFire.value
