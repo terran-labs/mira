@@ -716,6 +716,7 @@ export class GameAudio implements System {
   private lastLisPx = NaN; private lastLisPy = NaN; private lastLisPz = NaN
   private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
+  private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
   private lastSubmergeDepth = NaN
   private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
@@ -736,7 +737,7 @@ export class GameAudio implements System {
     }
     // A slide is the body moving sideways with at least two wheels down (Engine.ts, slipVoice).
     let slide=0
-    if(groundedCount>=2){
+    if(groundedCount>=2&&(velocity.x!==0||velocity.y!==0||velocity.z!==0)){
       const q=v.object.quaternion
       const rx=1-2*(q.y*q.y+q.z*q.z),ry=2*(q.x*q.y+q.w*q.z),rz=2*(q.x*q.z-q.w*q.y)
       slide=Math.abs(velocity.x*rx+velocity.y*ry+velocity.z*rz)
@@ -847,15 +848,17 @@ export class GameAudio implements System {
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }
-    for (const [vehicle, voice] of this.remote) {
-      if (!alive(vehicle)) {
-        voice.engine.dispose()
-        setTimeout(() => voice.panner.disconnect(), 80)
-        this.remote.delete(vehicle)
-        this.events.delete(vehicle)
-        continue
+    if (this.remote.size > 0) {
+      for (const [vehicle, voice] of this.remote) {
+        if (!alive(vehicle)) {
+          voice.engine.dispose()
+          setTimeout(() => voice.panner.disconnect(), 80)
+          this.remote.delete(vehicle)
+          this.events.delete(vehicle)
+          continue
+        }
+        this.vehicleEvents(vehicle, true, now)
       }
-      this.vehicleEvents(vehicle, true, now)
     }
   }
   private readonly nearestDist = new Float64Array(4)
@@ -879,8 +882,12 @@ export class GameAudio implements System {
     }
     const q = this.rotation
     const qx = q.x, qy = q.y, qz = q.z, qw = q.w
-    this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
-    this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
+    const rotChanged = qx !== this.lastCamQx || qy !== this.lastCamQy || qz !== this.lastCamQz || qw !== this.lastCamQw
+    if (rotChanged) {
+      this.lastCamQx = qx; this.lastCamQy = qy; this.lastCamQz = qz; this.lastCamQw = qw
+      this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
+      this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
+    }
     if(now>=this.nextSpatial){
       this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
@@ -924,17 +931,19 @@ export class GameAudio implements System {
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
-    const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
-    for(const [v,voice] of this.remote){
-      if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
-      if(this.enabled){
-        const p=v.object.position
-        if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
-          voice.px=p.x;voice.py=p.y;voice.pz=p.z
-          voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
+    if (this.remote.size > 0) {
+      const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
+      for(const [v,voice] of this.remote){
+        if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
+        if(this.enabled){
+          const p=v.object.position
+          if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
+            voice.px=p.x;voice.py=p.y;voice.pz=p.z
+            voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
+          }
         }
+        voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
       }
-      voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
@@ -972,7 +981,7 @@ export class GameAudio implements System {
         this.lastLisPx = p.x; this.lastLisPy = p.y; this.lastLisPz = p.z
         l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z
       }
-      if (!(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
+      if (rotChanged && !(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
             Math.abs(u.x - this.lastLisUx) <= 1e-4 && Math.abs(u.y - this.lastLisUy) <= 1e-4 && Math.abs(u.z - this.lastLisUz) <= 1e-4)) {
         this.lastLisFx = f.x; this.lastLisFy = f.y; this.lastLisFz = f.z
         this.lastLisUx = u.x; this.lastLisUy = u.y; this.lastLisUz = u.z
