@@ -121,6 +121,7 @@ export class ChargeField {
   private readonly reach = uniform(thunderChargeLength.value)
   private readonly focusTan = uniform(0.1)
   private lastFocusDeg = Number.NaN
+  private lastTouchTime = Number.NaN
   private readonly slots: (ChargeSlot | null)[] = Array(CHARGE_SLOTS).fill(null)
   private readonly detachHalf: () => void
   private readonly unwarm: () => void
@@ -200,58 +201,75 @@ export class ChargeField {
     })()
 
     // Cross-fade each mote at the ends of its orbit so its return never flashes.
-    const envelope = smoothstep(0, 0.13, run).mul(float(1).sub(smoothstep(0.80, 1, run)))
-    const power = isOrb.select(float(1), isTip.select(float(1).sub(eye), envelope))
-      .mul(charge.mul(0.57).add(0.43)).mul(hotExposureNode()).mul(this.glow)
-    const meta: N = vec4(power, seed.w, eye, seed.z).toVarying('vChargeMeta')
+    const meta: N = Fn(() => {
+      const m = vec4(0, seed.w, 0, seed.z).toVar()
+      If(shown, () => {
+        const envelope = smoothstep(0, 0.13, run).mul(float(1).sub(smoothstep(0.80, 1, run)))
+        const power = isOrb.select(float(1), isTip.select(float(1).sub(eye), envelope))
+          .mul(charge.mul(0.57).add(0.43)).mul(hotExposureNode()).mul(this.glow)
+        m.assign(vec4(power, seed.w, eye, seed.z))
+      })
+      return m
+    })().toVarying('vChargeMeta')
     const xy: N = corner.xy.mul(2)
 
-    const evalCharge = Fn(([weight]: [N]) => {
-      const light = vec3(0).toVar()
-      If(weight.greaterThan(0.001), () => {
+    const evalChargeFor = (half: 'near' | 'far') => Fn(() => {
+      const out = vec4(0, 0, 0, 0).toVar()
+      If(meta.x.greaterThan(0.001), () => {
         If(meta.y.greaterThan(1.5), () => {
-          const end = float(1).sub(smoothstep(-0.65, 1, xy.y))
-          const width = float(1).sub(smoothstep(0, 1, xy.x.abs()))
-          light.assign(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end))
+          const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
+          If(weight.greaterThan(0.001), () => {
+            const end = float(1).sub(smoothstep(-0.65, 1, xy.y))
+            const width = float(1).sub(smoothstep(0, 1, xy.x.abs()))
+            out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
+          })
         }).Else(() => {
           const r2 = xy.dot(xy).toVar()
+          // Reject outer quad corners before evaluating 10-wave-sine waterHalfWeight.
           If(r2.lessThan(1), () => {
-            // Project soft gas lobes through the sphere. Their emission falls continuously
-            // with radius, so even the bright body has no solid silhouette.
-            const fade = float(1).sub(smoothstep(0.60, 1, r2))
-            const halo = exp(r2.mul(-3.9)).mul(fade).toVar()
-            const body = exp(r2.mul(-9)).toVar()
-            const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
-            If(meta.y.greaterThan(0.5), () => {
-              const t = this.clock.mul(0.83)
-              const depth = float(1).sub(r2).sqrt()
-              const fold = sin(xy.y.mul(5.4).add(depth.mul(2.8)).sub(t)).toVar()
-              const filament = xy.x.mul(1.35).add(xy.y.mul(0.55)).add(fold.mul(0.39)).toVar()
-              const eddy = xy.y.sub(sin(xy.x.mul(5.2).add(fold).add(t)).mul(0.38)).toVar()
-              const wisps = exp(filament.mul(filament).mul(-33)).add(exp(eddy.mul(eddy).mul(-42)).mul(0.6))
-              const shell = r2.mul(10).mul(exp(r2.mul(-6.4)))
-              const gas = red.mul(halo.mul(0.48)).add(vec3(1.38, 0.14, 0.075).mul(shell))
-              const core = warm.mul(body.mul(body).mul(1.3))
-              // At the driver's eye, leave the scene visible through the centre. The curved
-              // filaments carry the light around the reticle as well as through the shell.
-              const transmission = mix(float(1), smoothstep(0, 0.19, r2).mul(0.53).add(0.23), meta.z)
-              light.assign(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission))
-            }).Else(() => {
-              const core = body.mul(body)
-              light.assign(red.mul(halo.mul(0.42)).add(mix(red, warm, meta.w.mul(0.65)).mul(body)).add(warm.mul(core)))
+            const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
+            If(weight.greaterThan(0.001), () => {
+              // Project soft gas lobes through the sphere. Their emission falls continuously
+              // with radius, so even the bright body has no solid silhouette.
+              const fade = float(1).sub(smoothstep(0.60, 1, r2))
+              const halo = exp(r2.mul(-3.9)).mul(fade).toVar()
+              const body = exp(r2.mul(-9)).toVar()
+              const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
+              If(meta.y.greaterThan(0.5), () => {
+                const t = this.clock.mul(0.83)
+                const depth = float(1).sub(r2).sqrt()
+                const fold = sin(xy.y.mul(5.4).add(depth.mul(2.8)).sub(t)).toVar()
+                const filament = xy.x.mul(1.35).add(xy.y.mul(0.55)).add(fold.mul(0.39)).toVar()
+                const eddy = xy.y.sub(sin(xy.x.mul(5.2).add(fold).add(t)).mul(0.38)).toVar()
+                const filArg = filament.mul(filament).mul(-33).toVar()
+                const eddyArg = eddy.mul(eddy).mul(-42).toVar()
+                const wisps = float(0).toVar()
+                If(filArg.greaterThan(-12), () => { wisps.addAssign(exp(filArg)) })
+                If(eddyArg.greaterThan(-12), () => { wisps.addAssign(exp(eddyArg).mul(0.6)) })
+                const shell = r2.mul(10).mul(exp(r2.mul(-6.4)))
+                const gas = red.mul(halo.mul(0.48)).add(vec3(1.38, 0.14, 0.075).mul(shell))
+                const core = warm.mul(body.mul(body).mul(1.3))
+                // At the driver's eye, leave the scene visible through the centre. The curved
+                // filaments carry the light around the reticle as well as through the shell.
+                const transmission = mix(float(1), smoothstep(0, 0.19, r2).mul(0.53).add(0.23), meta.z)
+                out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission), weight))
+              }).Else(() => {
+                const core = body.mul(body)
+                out.assign(vec4(red.mul(halo.mul(0.42)).add(mix(red, warm, meta.w.mul(0.65)).mul(body)).add(warm.mul(core)), weight))
+              })
             })
           })
         })
       })
-      return light
-    })
+      return out
+    })()
 
     const material = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'thunder charge beyond water' : 'thunder charge', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
       m.positionNode = positionNode
-      const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
-      m.colorNode = evalCharge(weight)
-      m.opacityNode = weight
+      const res = evalChargeFor(half).toVar()
+      m.colorNode = res.xyz
+      m.opacityNode = res.w
       m.fog = false
       return m
     }
@@ -294,15 +312,18 @@ export class ChargeField {
 
   /** Once per frame from any slot's owner: the clock, the tuning, and whether there is anything to draw. */
   touch(time: number, activated = true): void {
-    this.clock.value = time % 4096
-    this.detail.value = thunderChargeDetail.value
-    // Additive light is weak against a bright sky: by day the funnel burns harder to hold its red.
-    this.glow.value = thunderChargeGlow.value * (1 + 1.6 * (1 - vehicleNightAmount(this.scene)))
-    this.reach.value = thunderChargeLength.value
-    const focusDeg = thunderChargeFocus.value
-    if (focusDeg !== this.lastFocusDeg) {
-      this.lastFocusDeg = focusDeg
-      this.focusTan.value = Math.tan(focusDeg * Math.PI / 180)
+    if (time !== this.lastTouchTime) {
+      this.lastTouchTime = time
+      this.clock.value = time % 4096
+      this.detail.value = thunderChargeDetail.value
+      // Additive light is weak against a bright sky: by day the funnel burns harder to hold its red.
+      this.glow.value = thunderChargeGlow.value * (1 + 1.6 * (1 - vehicleNightAmount(this.scene)))
+      this.reach.value = thunderChargeLength.value
+      const focusDeg = thunderChargeFocus.value
+      if (focusDeg !== this.lastFocusDeg) {
+        this.lastFocusDeg = focusDeg
+        this.focusTan.value = Math.tan(focusDeg * Math.PI / 180)
+      }
     }
     if (activated) this.sync()
   }
