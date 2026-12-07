@@ -48,7 +48,10 @@ export const wordmarkSolid = defineParam({ id: 'lobby.wordmarkSolid', lobbyGroup
  */
 export const PLACEMENTS: readonly (readonly [number, string])[] = [[7, 'Along an orbit'], [0, 'Flat'], [1, 'Behind'], [2, 'Front'], [3, 'Rays'], [4, 'Rays, far'], [6, 'Standing']]
 /** A value the lobby can draw: anything else is the default, Along an orbit. */
-export const placementOf = (value: number) => PLACEMENTS.some(([v]) => v === Math.round(value)) ? Math.round(value) : 7
+export const placementOf = (value: number) => {
+  const r = Math.round(value)
+  return r === 0 || r === 1 || r === 2 || r === 3 || r === 4 || r === 6 || r === 7 ? r : 7
+}
 /**
  * The surface a placement draws on. 0: a flat panel (centre, right, up). +1: concave cylinder
  * curving with the galaxy's orbits; -1: convex cylinder curving away from the galaxy. Carries
@@ -74,10 +77,25 @@ const len3 = (a: Vec3) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
  * none could break between the letters.
  */
 export const BAR_LINE: number = (() => {
-  const boxes = wordmarkContours().map(c => ({ low: Math.min(...c.points.map(p => p[1])), high: Math.max(...c.points.map(p => p[1])) }))
-  const bar = boxes.reduce((a, b) => (b.low < a.low ? b : a))
-  const feet = Math.min(...boxes.filter(b => b !== bar).map(b => b.low))
-  return (bar.high + feet) / 2
+  const contours = wordmarkContours()
+  let barIdx = -1, barLow = Infinity, barHigh = -Infinity
+  const lows: number[] = new Array(contours.length)
+  for (let i = 0; i < contours.length; i++) {
+    const pts = contours[i].points
+    let lo = Infinity, hi = -Infinity
+    for (let j = 0; j < pts.length; j++) {
+      const y = pts[j][1]
+      if (y < lo) lo = y
+      if (y > hi) hi = y
+    }
+    lows[i] = lo
+    if (lo < barLow) { barLow = lo; barHigh = hi; barIdx = i }
+  }
+  let feet = Infinity
+  for (let i = 0; i < lows.length; i++) {
+    if (i !== barIdx && lows[i] < feet) feet = lows[i]
+  }
+  return (barHigh + feet) * 0.5
 })()
 
 /**
@@ -133,8 +151,10 @@ const FLAT: Shape = { kind: 0, radius: 0, bearing: 0, size: 1, offset: 0, flip: 
  */
 function placeInSystem(mode: number, view: View, system: number, below: boolean, rise: number): Placement {
   // Far is away from the camera, along the plane; side is the camera's right, on the plane.
-  const flat = Math.hypot(view.eye[0], view.eye[2]) || 1
-  const far: Vec3 = [-view.eye[0] / flat, 0, -view.eye[2] / flat], side: Vec3 = [-far[2], 0, far[0]]
+  const ex = view.eye[0], ez = view.eye[2]
+  const flat = Math.sqrt(ex * ex + ez * ez) || 1
+  const invFlat = 1 / flat
+  const far: Vec3 = [-ex * invFlat, 0, -ez * invFlat], side: Vec3 = [-far[2], 0, far[0]]
   const sideways = dot(side, view.right) >= 0 ? side : scale(side, -1)
   const up: Vec3 = [0, 1, 0]
   // Which side of the plane the name stands on: the camera's. Seen from below, it floats down
@@ -211,10 +231,11 @@ export function raisePlacement(p: Placement, d: number): Placement {
 
 /** The band of the camera's elevation, in radians either side of edge-on, the name glides through the plane over. */
 export const PLANE_BAND = 0.12
+const INV_2_PLANE_BAND = 1 / (2 * PLANE_BAND)
 /** +1 with the camera above the plane, -1 below, eased through edge-on. */
 export function planeSide(view: View): number {
   const elevation = Math.asin(Math.max(-1, Math.min(1, view.eye[1] / (len3(view.eye) || 1))))
-  const x = Math.max(0, Math.min(1, (elevation + PLANE_BAND) / (2 * PLANE_BAND)))
+  const x = Math.max(0, Math.min(1, (elevation + PLANE_BAND) * INV_2_PLANE_BAND))
   return x * x * (3 - 2 * x) * 2 - 1
 }
 
@@ -263,8 +284,14 @@ export class WordmarkRig {
       this.trail[0] = 0; this.trail[1] = 0
       return false
     }
+    const p = this.pose
+    if (
+      this.trail[0] === 0 && this.trail[1] === 0 && this.speed[0] === 0 && this.speed[1] === 0
+      && goal.yaw === p.yaw && goal.pitch === p.pitch && goal.reach === p.reach
+      && goal.target[0] === p.target[0] && goal.target[1] === p.target[1] && goal.target[2] === p.target[2]
+    ) return false
     const clampedDt = dt > 0 ? dt : 0
-    const p = this.pose, k = 1 - Math.exp(-clampedDt / WordmarkRig.SECONDS)
+    const k = 1 - Math.exp(-clampedDt / WordmarkRig.SECONDS)
     const omega = logoSpring.value, zeta = logoDamping.value, lag0 = logoLag.value, lag1 = lag0 * 0.55
     // How far the goal moved since the last step, distributed evenly across 240 Hz sub-steps.
     let turn = goal.yaw - (p.yaw + this.trail[0]!)
@@ -326,13 +353,15 @@ export const MARK_VERTICAL_LIGHT_RELIEF = 0.35
 
 export function markShaftEffectiveDistance(toSunX: number, toSunY: number, width: number, height: number): number {
   const aspectCompress = height > width && height > 0 ? Math.min(1, width / height) : 1
-  return Math.hypot(toSunX, toSunY * aspectCompress)
+  const sy = toSunY * aspectCompress
+  return Math.sqrt(toSunX * toSunX + sy * sy)
 }
 
 export function markLightVector(at: Vec3): Vec3 {
   const x = -at[0], y = -at[1] * MARK_VERTICAL_LIGHT_RELIEF, z = -at[2]
-  const len = Math.hypot(x, y, z) || 1
-  return [x / len, y / len, z / len]
+  const len = Math.sqrt(x * x + y * y + z * z) || 1
+  const invLen = 1 / len
+  return [x * invLen, y * invLen, z * invLen]
 }
 
 /**
@@ -350,13 +379,14 @@ uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);
   float t = abs(den) > 1e-9 ? dot(uMarkCentre - eye, n) / den : -1.0;
+  if (t <= 0.0) return vec3(0.0, 0.0, t);
   vec3 p = eye + dir * t - uMarkCentre;
   return vec3(dot(p, uMarkRight) / dot(uMarkRight, uMarkRight), dot(p, uMarkUp) / dot(uMarkUp, uMarkUp), t);
 }
 // Where a ray meets the wordmark's surface, whichever shape it is: model x, y and the distance.
 vec3 markSurface(vec3 eye, vec3 dir) {
   if (abs(uMarkShape.x) < 0.5) return markHit(eye, dir);
-  float signK = sign(uMarkShape.x), radius = uMarkShape.y, size = uMarkShape.w;
+  float signK = sign(uMarkShape.x), radius = uMarkShape.y, invSize = 1.0 / uMarkShape.w;
   vec2 e = eye.xz - uMarkShape2.zw;
   // Upright cylinder: far wall when curving with the galaxy (+1), near wall when curving away (-1).
   float a = dot(dir.xz, dir.xz), b = dot(e, dir.xz), c = dot(e, e) - radius * radius, disc = b * b - a * c;
@@ -369,8 +399,8 @@ vec3 markSurface(vec3 eye, vec3 dir) {
   vec3 p = eye + dir * t;
   vec2 rel = p.xz - uMarkShape2.zw;
   float turn = atan(rel.y, rel.x) - uMarkShape.z; turn = mod(turn + 3.14159265, 6.2831853) - 3.14159265;
-  float along = turn * radius / size * uMarkShape2.y;
-  float across = (p.y - uMarkShape2.x) / size;
+  float along = turn * radius * invSize * uMarkShape2.y;
+  float across = (p.y - uMarkShape2.x) * invSize;
   return vec3(along, across, t);
 }
 float markShadow(vec2 from, vec2 to) {
@@ -387,10 +417,10 @@ float markShadow(vec2 from, vec2 to) {
   float blocked = 0.0, span = length(dir), jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   float tStep = (leave - enter) * 0.05;
   float t = enter + jitter * tStep;
-  for (int i = 0; i < 20; i++, t += tStep) {
-    vec2 p = from + dir * t;
+  vec2 p = from + dir * t, dp = dir * tStep;
+  float soft = 0.008 + 0.05 * (1.0 - t) * span, dSoft = -0.05 * tStep * span;
+  for (int i = 0; i < 20; i++, p += dp, soft += dSoft) {
     if (p.y > ${BAR_LINE.toFixed(4)}) {
-      float soft = 0.008 + 0.05 * (1.0 - t) * span;
       blocked = max(blocked, 1.0 - smoothstep(-soft, soft, wordmarkDistance(p)));
       if (blocked >= 0.999) break;
     }
