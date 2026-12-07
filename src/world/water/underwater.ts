@@ -175,7 +175,7 @@ export class Underwater {
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
-      const caustic = vec3(0).toVar()
+      const lit = vec3(output.rgb).toVar()
       if (!waterSurfaceMaterials.has(builder.material)) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
@@ -216,7 +216,7 @@ export class Underwater {
                   const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
                   const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
                   const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
-                  caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
+                  lit.mulAssign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)).add(vec3(1, 1, 1)))
                 })
               })
             })
@@ -225,11 +225,6 @@ export class Underwater {
       }
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
-      // Guard caustic + pixelTransmission modulation so dry-land pixels on non-water worlds skip them.
-      const lit = vec3(output.rgb).toVar()
-      If(below.greaterThan(0.05).and(causticGain.greaterThan(0.002)), () => {
-        lit.mulAssign(caustic.add(vec3(1, 1, 1)))
-      })
       If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
         lit.mulAssign(mix(float(1), pixelTransmission, here))
       })
