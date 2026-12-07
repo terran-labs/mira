@@ -63,7 +63,7 @@ export class HeritageHover {
     }
     for (const part of b.pieces) {
       const mesh = new T.Mesh(part.geometry, materials[part.mat])
-      mesh.name = `heritage-${part.mat}`; mesh.castShadow = mesh.receiveShadow = !['glow', 'glass'].includes(part.mat)
+      mesh.name = `heritage-${part.mat}`; mesh.castShadow = mesh.receiveShadow = part.mat !== 'glow' && part.mat !== 'glass'
       this.object.add(mesh)
     }
     // Large round lenses in chrome rings, and stacked rear bars contained in dark sockets.
@@ -102,6 +102,9 @@ export class HeritageHover {
     this.detach = applyShowroom(this.object, vehicleDecoration)
   }
   private shaded = false
+  private lastThrottle = NaN
+  private lastHeadOn: boolean | null = null
+  private lastTailMode = -1
 
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
     this.paint.color.set(body); this.accent.color.set(accent)
@@ -109,14 +112,24 @@ export class HeritageHover {
   }
   setVector(yaw: number): void { this.thruster.rotation.y = -yaw }
   setThrottle(amount: number): void {
-    const value = .3 + Math.max(0, Math.min(1, amount)) * .7
+    const clamped = amount <= 0 ? 0 : amount >= 1 ? 1 : amount
+    if (clamped === this.lastThrottle) return
+    this.lastThrottle = clamped
+    const value = .3 + clamped * .7
     this.glow.emissiveIntensity = value * 2
-    for (const mesh of this.glowMeshes) mesh.userData.glow = value
+    for (let i = 0; i < this.glowMeshes.length; i++) this.glowMeshes[i].userData.glow = value
   }
   setLights(on: boolean, braking: boolean): void {
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
-    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 : 0)
-    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : on ? .6 : .04)
+    if (on !== this.lastHeadOn) {
+      this.lastHeadOn = on
+      this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 : 0)
+    }
+    const tailMode = braking ? 2 : on ? 1 : 0
+    if (tailMode !== this.lastTailMode) {
+      this.lastTailMode = tailMode
+      this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : on ? .6 : .04)
+    }
   }
   triangles(): number {
     let n = 0
