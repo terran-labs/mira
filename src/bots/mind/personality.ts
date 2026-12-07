@@ -20,20 +20,29 @@ export interface Personality {
   archetype: 'daredevil' | 'explorer' | 'shadow' | 'trickster' | 'cruiser'
 }
 
-const ARCHETYPES = [
-  ['boldness', 'daredevil'], ['curiosity', 'explorer'], ['sociability', 'shadow'],
-  ['mischief', 'trickster'], ['patience', 'cruiser'],
-] as const
+function sampleTrait(random: () => number): number {
+  const v = ((random() + random()) * 0.5 - 0.5) * 1.8 + 0.5
+  return v <= 0 ? 0 : v >= 1 ? 1 : v
+}
 
 export function personalityFor(seed: string, kind?: string): Personality {
   const random = seededRandom(hashString(`personality:${seed}`))
   // Two samples averaged, then stretched: most traits moderate, one or two pronounced.
-  const trait = () => Math.min(1, Math.max(0, ((random() + random()) / 2 - 0.5) * 1.8 + 0.5))
-  const p = { boldness: trait(), curiosity: trait(), sociability: trait(), mischief: trait(), patience: trait(), archetype: 'explorer' as Personality['archetype'] }
+  let boldness = sampleTrait(random)
+  const curiosity = sampleTrait(random)
+  const sociability = sampleTrait(random)
+  let mischief = sampleTrait(random)
+  const patience = sampleTrait(random)
   const bias = kind === 'jet' ? 0.65 : kind === 'hovercraft' ? 0.35 : 0
-  p.boldness += (1 - p.boldness) * bias
-  p.mischief += (1 - p.mischief) * bias
-  let best = -1
-  for (const [key, name] of ARCHETYPES) if (p[key] > best) { best = p[key]; p.archetype = name }
-  return p
+  if (bias > 0) {
+    boldness += (1 - boldness) * bias
+    mischief += (1 - mischief) * bias
+  }
+  let best = boldness
+  let archetype: Personality['archetype'] = 'daredevil'
+  if (curiosity > best) { best = curiosity; archetype = 'explorer' }
+  if (sociability > best) { best = sociability; archetype = 'shadow' }
+  if (mischief > best) { best = mischief; archetype = 'trickster' }
+  if (patience > best) { archetype = 'cruiser' }
+  return { boldness, curiosity, sociability, mischief, patience, archetype }
 }
