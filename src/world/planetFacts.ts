@@ -1,0 +1,150 @@
+/**
+ * What the lobby says about each planet (issue #411): a short history and a card of facts.
+ *
+ * Two kinds of thing, kept apart. Measured facts are read from the planet's own recipe and the
+ * day cycle, so they are what the player will find on landing and move when the recipe does:
+ * gravity (world.gravity), the length of its day (dayCycle.ts), how much cloud and air it has,
+ * and how much of it is sea, lava or ice. Lore is written here: the history, a temperature
+ * range and the kind of weather, chosen to suit the biome. No renderer imports.
+ */
+import { worldGravity } from '../../shared/params'
+import { PLANETS, type PlanetRecipe } from './planetRecipes'
+import { effectiveDayLength, formatDayLength, rotationHours } from './sky/dayCycle'
+import { sunDayLength } from './sky/dayParams'
+
+/** Standard gravity, m/s^2: what "1 g" means on a card. */
+export const EARTH_GRAVITY = 9.80665
+
+export type PlanetFactKey = 'day' | 'gravity' | 'temperature' | 'weather' | 'air' | 'surface'
+export interface PlanetFact {
+  key: PlanetFactKey
+  /** The card's small heading, e.g. "Gravity". */
+  label: string
+  /** The figure, e.g. "1.62 m/s² · 0.17 g". */
+  value: string
+  /** A line under it, e.g. "655 h local day". */
+  detail: string
+}
+export interface PlanetCard {
+  id: string
+  /** The biome's name as players see it. */
+  name: string
+  /** Two sentences. */
+  history: string
+  facts: PlanetFact[]
+  /** The lobby sphere's two colours, 0xRRGGBB: land and sea. The card's sheen takes them. */
+  swatch: readonly [number, number]
+}
+
+interface Lore {
+  history: string
+  /** Coldest and warmest it gets at the surface, Celsius. */
+  temperature: readonly [number, number]
+  /** What falls from its sky, and a line about it. */
+  weather: readonly [string, string]
+}
+
+/** Written for each planet by recipe id. Every recipe must have one (tests/world/planet-facts.test.ts). */
+export const PLANET_LORE: Readonly<Record<string, Lore>> = {
+  volcanic: {
+    history: 'Its crust never finished cooling, so the planet keeps trying. The volcano at its centre has erupted on schedule for longer than anyone has kept a schedule.',
+    temperature: [340, 680], weather: ['Ashfall', 'Grey, warm and constant'],
+  },
+  desert: {
+    history: 'There was an ocean here once, and the dunes are what it left behind when it walked out. One warm shallow sea stayed on, mostly out of stubbornness.',
+    temperature: [18, 54], weather: ['Bone dry', 'Rain is a rumour'],
+  },
+  alpine: {
+    history: 'Two continents collided here long ago and neither would give way, which is where the mountains came from. The snow moved in afterwards and has refused every offer to leave.',
+    temperature: [-22, 14], weather: ['Snowfall', 'Heavy above the tree line'],
+  },
+  archipelago: {
+    history: 'A drowned mountain range with only its summits showing. The islands were peaks once and seem perfectly happy with the demotion.',
+    temperature: [21, 31], weather: ['Warm rain', 'Brief, most afternoons'],
+  },
+  ice: {
+    history: 'It wandered too far from the sun and its sea froze solid in one long winter. You can drive on that sea now, which whatever lives beneath it finds deeply unfair.',
+    temperature: [-140, -45], weather: ['Diamond dust', 'Ice crystals from a clear sky'],
+  },
+  obsidian: {
+    history: 'A firestorm glazed the whole world in black glass and left without cleaning up. The magenta veins are what still glows underneath, and it has not cooled its temper.',
+    temperature: [210, 520], weather: ['Glass rain', 'Fine, sharp and rare'],
+  },
+  badlands: {
+    history: 'Rivers spent ten million years carving these canyons, then mostly dried up, pleased with the work. The banded buttes are the pages they left, one layer for every bad season.',
+    temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
+  },
+  moon: {
+    history: 'Knocked loose from Alpine in an old collision, it has circled its parent ever since without once turning its face away. Nothing weathers here, so every crater is exactly as rude as the day it landed.',
+    temperature: [-173, 127], weather: ['None', 'No air to carry any'],
+  },
+  swamp: {
+    history: 'A warm world that never drained, where the water and the land gave up arguing about the border. Everything here is growing, rotting or glowing, usually all three by nightfall.',
+    temperature: [24, 38], weather: ['Spore mist', 'Green, low and all day'],
+  },
+}
+
+const num = (recipe: PlanetRecipe, id: string, fallback: number): number => {
+  const v = recipe.values[id]
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+}
+
+/** "1.62 m/s² · 0.17 g". */
+export function formatGravity(metresPerSecondSquared: number): string {
+  return `${metresPerSecondSquared.toFixed(2)} m/s² · ${(metresPerSecondSquared / EARTH_GRAVITY).toFixed(2)} g`
+}
+
+/** "-173 to 127 °C". */
+export function formatTemperature(range: readonly [number, number]): string {
+  return `${range[0]} to ${range[1]} °C`
+}
+
+/** A planet's gravity, m/s^2: its recipe's, or the setting's own default. */
+export function planetGravity(recipe: PlanetRecipe): number {
+  return num(recipe, 'world.gravity', worldGravity.def.default)
+}
+
+/** Seconds one day and night take in play on this planet, as its recipe sets the day clock. 0 when stopped. */
+export function planetDaySeconds(recipe: PlanetRecipe): number {
+  return effectiveDayLength(num(recipe, 'sun.dayLength', sunDayLength.def.default), recipe.id)
+}
+
+function airFact(recipe: PlanetRecipe): PlanetFact {
+  const air = num(recipe, 'world.atmosphere', 1), aurora = Math.round(num(recipe, 'sky.aurora', 0) * 100)
+  const value = !(air > 0) ? 'Vacuum' : air >= 1.5 ? `Dense, ${air.toFixed(2)} atm` : air > 1.05 ? `Thick, ${air.toFixed(2)} atm` : `${air.toFixed(2)} atm`
+  return { key: 'air', label: 'Atmosphere', value, detail: !(air > 0) ? 'Black sky, sharp stars' : aurora > 0 ? `Aurora ${aurora}%` : 'No aurora' }
+}
+
+function surfaceFact(recipe: PlanetRecipe): PlanetFact {
+  const land = num(recipe, 'terrain.landShare', 0.5), sea = Math.round((1 - land) * 100)
+  const dry = num(recipe, 'terrain.dry', 0) > 0, lava = num(recipe, 'world.seaKind', 1) === 0, frozen = recipe.values['world.seaFrozen'] === true
+  if (dry) return { key: 'surface', label: 'Surface', value: 'Dust and craters', detail: `${Math.round(num(recipe, 'terrain.craters', 0) * 100)}% cratered` }
+  if (lava) return { key: 'surface', label: 'Surface', value: `${sea}% lava sea`, detail: 'Molten at the shore' }
+  if (frozen) return { key: 'surface', label: 'Surface', value: `${sea}% frozen sea`, detail: 'Thick enough to drive on' }
+  return { key: 'surface', label: 'Surface', value: `${sea}% sea`, detail: recipe.centre }
+}
+
+/** The card for a recipe, or undefined when nothing is written for it (a custom world). */
+export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undefined {
+  const lore = recipe && PLANET_LORE[recipe.id]
+  if (!recipe || !lore) return undefined
+  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id), cloud = Math.round(num(recipe, 'weather.cloudCoverage', 0) * 100)
+  const facts: PlanetFact[] = [
+    // Day and night share the turn: each lasts half of it in play.
+    { key: 'day', label: 'Day / Night', value: seconds > 0 ? `${formatDayLength(seconds / 2)} each` : 'Sun stands still', detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },
+    { key: 'gravity', label: 'Gravity', value: formatGravity(planetGravity(recipe)), detail: planetGravity(recipe) < 4 ? 'Jump. Really.' : 'Feels like home' },
+    { key: 'temperature', label: 'Temperature', value: formatTemperature(lore.temperature), detail: lore.temperature[1] > 100 ? 'Mind the paintwork' : lore.temperature[1] < 0 ? 'Bring a heater' : 'Shirtsleeves, mostly' },
+    { key: 'weather', label: 'Weather', value: lore.weather[0], detail: cloud > 0 ? `${lore.weather[1]} · ${cloud}% cloud` : lore.weather[1] },
+    airFact(recipe),
+    surfaceFact(recipe),
+  ]
+  return { id: recipe.id, name: recipe.label, history: lore.history, facts, swatch: recipe.swatch }
+}
+
+const cards = new Map<string, PlanetCard | undefined>()
+/** The card for a recipe id, worked out once. */
+export function planetCardById(id: string | undefined): PlanetCard | undefined {
+  if (!id) return undefined
+  if (!cards.has(id)) cards.set(id, planetCard(PLANETS.find(p => p.id === id)))
+  return cards.get(id)
+}

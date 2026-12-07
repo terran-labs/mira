@@ -95,6 +95,14 @@ On the airless Moon, stars stay crisp and steady above sunlit ground. At night, 
 
 The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter of 4° to 6° on Alpine and a parent diameter of 14° to 18° on Moon. Moon has pale highlands and darker grey maria. Alpine has blue seas, green land, broken white cloud bands and a thin sunlit atmospheric rim. The dark hemisphere hides the stars. Judge scale in a frame that includes the horizon (owner review of #284, 4 December 2026).
 
+**Each planet in the lobby has a holographic card (owner, 6 December 2026, `#411`; beta preview `lobby.planetCards`).** "Add sexy holographic tooltips to each planet in the lobby, describing with a fun description saying something about its planetary history. Also have structured fact cards for its day/night length, gravity, and any other fun metrics you come up with such as average temperatures, rainfall, etc." With the preview on (`src/ui/galaxy/PlanetTooltip.ts`, `src/world/planetFacts.ts`):
+
+- The card is smoked glass with a hologram's edge: a border sheen that runs from the planet's land colour to its sea colour, fine scan lines and one diagonal glint. All of it is CSS and inline SVG; no image is requested.
+- It stands beside the planet under the pointer, on the side away from the sun, inside the view. It never covers the planet it describes and never takes the pointer, so the one tap that enters a planet is untouched.
+- It says two sentences of the planet's history, dry and specific, and six facts: day and night, gravity, temperature, weather, atmosphere and surface. Gravity, the day's length, cloud, air and the share of sea are read from the planet's own settings; the history, temperatures and weather are written to suit it.
+- Motion is opacity only: a short fade in and out, none under reduced motion, and it is cut at once when a descent begins.
+- Under a finger, which has no hover, it is a compact strip at the far edge of the screen from the planet while the finger rests there.
+
 **The sky is the planet's own air (owner, 4 December 2026, #284; `sky.planetaryAtmo`).** "If I fly up in the air, I don't want to see a giant foggy zone below the center line of the screen with the planet down below me. I want to see the sun above, and I want to see gorgeous atmospheric rendering, including all the glows, Rayleigh scattering, etc., for the planetary surface. And potentially, if I fly high enough, I just want to see the backdrop of space and a little planet with a little glow around it below." With the setting enabled:
 
 - The air is a shell round the sphere the terrain is drawn on (`src/world/sky/planetaryAtmo.ts`): the horizon dips where the land's does, and nothing is drawn level with the eye that is not there.

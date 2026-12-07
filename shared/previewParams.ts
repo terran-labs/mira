@@ -465,6 +465,16 @@ export const hoverStunts = defineParam<number>({
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 411. A holographic card beside the planet under the pointer in the lobby
+ * (src/ui/galaxy/PlanetTooltip.ts): a short history and its facts (src/world/planetFacts.ts).
+ * Off, the lobby is as shipped. A client setting: it is a piece of interface.
+ */
+export const lobbyPlanetCards = defineParam<boolean>({
+  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', scope: 'client',
+  default: false, betaDefault: true,
+})
+
 export const hoverSubMode = defineParam<number>({
   id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
