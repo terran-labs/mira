@@ -7,28 +7,6 @@ import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESE
 import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
-it('holds explicit Auto opt-in at the pinned level until the current preparation succeeds', async () => {
-  const { c } = await boot()
-  c.setAuto(false)
-  c.setLevel(4)
-  const prepare = vi.fn<NonNullable<typeof c.prepareAutoEnable>>()
-  c.prepareAutoEnable = prepare
-  try {
-    c.setAuto(true)
-    const [current, enable] = prepare.mock.calls[0]
-    expect(current()).toBe(true)
-    expect(c.getQualityState()).toMatchObject({ auto: false })
-    expect(params.get('gfx.auto')?.value).toBe(false)
-    c.setLevel(3)
-    expect(current()).toBe(false)
-    enable()
-    expect(c.governor).toMatchObject({ auto: false, level: 3, levelPinned: true })
-    c.setAuto(true)
-    prepare.mock.calls[1][1]()
-    expect(c.governor).toMatchObject({ auto: true, level: 3, levelPinned: false })
-    expect(params.get('gfx.auto')?.value).toBe(true)
-  } finally { c.dispose() }
-})
 type Store = { entries: Map<string, string>; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 const store = (seed: Record<string, string> = {}): Store => {
   const entries = new Map(Object.entries(seed))

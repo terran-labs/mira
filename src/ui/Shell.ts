@@ -627,11 +627,6 @@ export class Shell implements System {
         if (!this.qualityVeil) void this.applyQualityBehindVeil()
       }
       game.quality.needsPostWarm = (shedOverride?: number) => game.postGraphNeedsBuild(shedOverride)
-      game.quality.prepareAutoEnable = (current, enable) => {
-        if (!this.started || this.transitioning) { enable(); return }
-        this.queuedAuto = { current: () => !this.transitioning && current(), enable }
-        if (!this.qualityVeil) void this.applyQualityBehindVeil()
-      }
       game.quality.preparePostChange = (label, apply) => {
         if (!this.started || this.transitioning) { apply(); return }
         const prev = this.queuedPost?.apply
@@ -1736,7 +1731,6 @@ export class Shell implements System {
   private qualityVeil: HTMLDivElement | null = null
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void }
-  private queuedAuto?: { current: () => boolean; enable: () => void }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
   private queuedClimb?: { level: QualityLevel; job: Promise<void> }
   private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
@@ -1759,20 +1753,7 @@ export class Shell implements System {
     this.qualityVeil = veil
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb || this.queuedAuto) && !this.abort.signal.aborted) {
-        if (this.queuedAuto && !this.queuedQuality && !this.queuedPost && !this.queuedGlass && !this.queuedClimb) {
-          const request = this.queuedAuto
-          this.queuedAuto = undefined
-          if (!request.current()) continue
-          title.textContent = 'Enabling automatic quality'
-          const ready = await this.game.prepareManualQuality(() => {}, this.qualityCheckSignal ?? this.abort.signal,
-            phase => { status.textContent = phase }, false, request.current)
-          if (request.current() && !this.abort.signal.aborted) {
-            if (ready) request.enable()
-            else this.toast('Could not prepare automatic quality. Your previous settings are still active.')
-          }
-          continue
-        }
+      while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
         if (this.queuedClimb) {
           const { level, job } = this.queuedClimb
           this.queuedClimb = undefined

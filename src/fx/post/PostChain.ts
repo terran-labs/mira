@@ -254,7 +254,7 @@ interface Built {
 export class PostChain {
   private built: Built | null = null
   private readonly standby = new Map<string, Built>()
-  private readonly shedKeys = new Map<QualityLevel, string>()
+  private shedKey: string | undefined
   private readonly presetKeys = new Map<QualityLevel, string>()
   private lastPruneLevel: QualityLevel | undefined
   private lastPruneKeysSize = -1
@@ -269,7 +269,6 @@ export class PostChain {
   private generation = 0
   private disposed = false
   private warming = false
-  private readonly coveredStandbys = new Set<Built>()
   private covered = false
   private warmPreset: PostGraphPreset | undefined
   private volumetricCloudsActive = false
@@ -462,7 +461,7 @@ export class PostChain {
     if (!scope) return false
     const tier = this.coveredTier(preset)
     const key = tier === 'off' ? 'off' : this.describeGraph(scope.renderer, scope.scene, tier, preset).key
-    if ((preset.shed ? this.shedKeys : this.presetKeys).get(preset.level) !== key) return false
+    if (this.presetKeys.get(preset.level) !== key) return false
     if (key === 'off') return true
     const graph = this.built?.key === key ? this.built : this.standby.get(key)
     return !!graph && (!this.glass || glassStyle.value !== 0 || preset.level < 2 || !!graph.glass)
@@ -498,10 +497,6 @@ export class PostChain {
     } finally {
       this.warmPreset = undefined
       this.warming = false
-      for (const graph of this.coveredStandbys) {
-        if (this.standby.get(graph.key) === graph) this.shrinkStandby(graph)
-      }
-      this.coveredStandbys.clear()
     }
   }
 
@@ -882,7 +877,7 @@ export class PostChain {
     const clouds = this.volumetricCloudsActive
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
-      this.rememberPreset(preset.level, 'off', preset.shed)
+      this.rememberPreset(preset.level, 'off')
       try {
         this.setVolumetricCloudsActive(false)
         renderer.render(scene, camera)
@@ -958,7 +953,7 @@ export class PostChain {
         // A same-graph draw can contain parked actors. Discard its history before gameplay.
         if (graph.temporalNode) { graph.temporalNode.setSize(1, 1); this.historyResets++ }
       } else if (drew && this.isNeighborKey(graph.key)) {
-        this.park(graph, true)
+        this.park(graph)
       } else {
         this.standby.delete(graph.key)
         this.disposeGraph(graph)
@@ -972,14 +967,12 @@ export class PostChain {
   }
 
   private rememberPreset(level: QualityLevel | undefined, key: string, shed = false): void {
-    if (level !== undefined) (shed ? this.shedKeys : this.presetKeys).set(level, key)
+    if (shed) this.shedKey = key
+    else if (level !== undefined) this.presetKeys.set(level, key)
   }
 
   private pruneStandby(level = this.host.quality.getQualityState?.().level): void {
     if (level === undefined) return
-    for (const candidate of this.shedKeys.keys()) {
-      if (Math.abs(candidate - level) > 1) this.shedKeys.delete(candidate)
-    }
     if (this.standby.size === 0 && level === this.lastPruneLevel && this.presetKeys.size === this.lastPruneKeysSize) return
     for (const [candidate, key] of this.presetKeys) {
       if (level > 3 && candidate < level - 1) {
@@ -1002,7 +995,7 @@ export class PostChain {
   }
 
   private isNeighborKey(key: string): boolean {
-    for (const known of this.shedKeys.values()) if (known === key) return true
+    if (key === this.shedKey) return true
     for (const known of this.presetKeys.values()) if (known === key) return true
     return false
   }
@@ -1024,17 +1017,11 @@ export class PostChain {
     this.disposeGraph(graph)
   }
 
-  private shrinkStandby(graph: Built): void {
+  private park(graph: Built): void {
     // Three's render context keys include attachment formats and MRT identity, not dimensions.
     // Shrinking releases full-size backing storage and makes TRAA seed fresh on the next draw.
     graph.glass?.blur?.update(1, 1, false)
     for (const target of graph.targets) target.setSize(1, 1)
-  }
-
-  private park(graph: Built, coveredDraw = false): void {
-    // All parked fleet poses in one covered draw use this same attachment.
-    if (coveredDraw && this.warming) this.coveredStandbys.add(graph)
-    else this.shrinkStandby(graph)
     this.standby.delete(graph.key)
     this.makeStandbyRoom()
     this.standby.set(graph.key, graph)
@@ -1064,7 +1051,7 @@ export class PostChain {
     this.built = null
     this.standby.clear()
     this.presetKeys.clear()
-    this.shedKeys.clear()
+    this.shedKey = undefined
     this.lastPruneLevel = undefined
     this.lastPruneKeysSize = -1
   }

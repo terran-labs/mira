@@ -1057,9 +1057,8 @@ export class Game {
   }
 
   /** The caller installs the opaque veil before starting this operation. */
-  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {}, prepareGlass = false,
-    autoRequest?: () => boolean): Promise<boolean> {
-    if (signal.aborted) return false
+  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {}, prepareGlass = false): Promise<void> {
+    if (signal.aborted) return
     const stop = new AbortController()
     let release!: () => void
     const cancelled = new Promise<void>(resolve => { release = resolve })
@@ -1067,8 +1066,6 @@ export class Game {
     signal.addEventListener('abort', cancel, { once: true })
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let applied = false
-    const until = performance.now() + MANUAL_PREPARE_HARD_MS
-    const autoCurrent = autoRequest && (() => autoRequest() && performance.now() < until)
     // The level this change replaces, for falling back to if the new one cannot be prepared.
     const previous = this.quality.governor.level
     this.applyingQuality = true
@@ -1084,10 +1081,8 @@ export class Game {
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
-        await this.warmVisibleQuality(stop.signal, progress, prepareGlass, autoCurrent)
-        stop.signal.throwIfAborted()
-        if (autoCurrent && !autoCurrent()) throw new Error('Automatic quality preparation expired')
-        if (!autoRequest && this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
+        await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
       // stopping the warm there lowered the veil with looks unbuilt, to compile in view. The veil
@@ -1102,9 +1097,7 @@ export class Game {
       }
       if (!result.ok && !signal.aborted) {
         console.warn('Manual graphics preparation', result.reason, applied ? '- returning to the previous level' : '')
-        if (autoRequest) {
-          if (autoRequest()) this.manualQualityFallbacks++
-        } else if (applied && result.reason === 'timeout') {
+        if (applied && result.reason === 'timeout') {
           stop.abort()
           progress('Could not prepare this level: staying at the previous one')
           this.manualQualityFallbacks++
@@ -1113,7 +1106,6 @@ export class Game {
           this.quality.setLevel(previous)
         } else if (!applied) apply()
       }
-      return result.ok && !signal.aborted && (!autoRequest || autoRequest())
     } finally {
       stop.abort()
       signal.removeEventListener('abort', cancel)
@@ -1121,15 +1113,10 @@ export class Game {
     }
   }
 
-  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
-    autoRequest?: () => boolean): Promise<void> {
+  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean): Promise<void> {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const check = () => {
-      signal.throwIfAborted()
-      if (autoRequest && !autoRequest()) throw new Error('Automatic quality request superseded')
-    }
     const submit = () => {
-      check()
+      signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
       try {
         for (const system of this.systems) {
@@ -1189,17 +1176,6 @@ export class Game {
       signal.throwIfAborted()
       if (batch) await batch.ready()
     }
-    if (autoRequest) {
-      const yieldFrame = async (label: string) => { progress(label); await frame(); check() }
-      const sweep = (discover: boolean) => this.warmAutoRelief({ yieldFrame,
-        draw: () => { check(); if (batch) batch.run(discover, submit); else submit() } }, true)
-      await sweep(!!batch)
-      if (batch) {
-        if (!await batch.ready()) throw new Error('Automatic quality pipeline compilation failed')
-        check()
-        await sweep(false)
-      }
-    }
     progress('Drawing the new level')
     await frame()
     submit()
@@ -1214,42 +1190,6 @@ export class Game {
       await frame()
       signal.throwIfAborted()
       clean = shaderWorkCount() === before ? clean + 1 : 0
-    }
-  }
-
-  /** Draw the fleet in the destination target. A graph cache hit alone only covers its post passes. */
-  private async warmAutoRelief(warm: CoveredWarm, includeRecovery = false): Promise<void> {
-    const chain = this.postChain
-    if (!chain?.warmCovered) return
-    const current = this.quality.governor.level
-    const fleet = this.systems.find(system => system.drawReliefFleet)
-    const effects = this.systems.find(system => system.drawReliefEffects)
-    const targets: AdjacentRenderPreset[] = []
-    for (let level = current; level >= Math.max(0, current - 1); level--) {
-      const reduced = this.quality.renderPreset(level as QualityLevel, true, true)
-      targets.push(reduced)
-      if (includeRecovery) {
-        const full = { ...reduced, shed: false }
-        if (!chain.coveredVariantKey || chain.coveredVariantKey(full) !== chain.coveredVariantKey(reduced)) targets.push(full)
-      }
-    }
-    for (const target of targets) {
-      const shade = Number(target.value(vehicleShading.def.id))
-      let firstPose = true
-      const draw = () => {
-        if (firstPose && effects?.drawReliefEffects) effects.drawReliefEffects(Number(target.value('gfx.level')), warm.draw)
-        else warm.draw()
-        firstPose = false
-        if (target.level !== current && (shade === 0 || shade === 1 || shade === 2)) drawCoveredShowroomVariant(this.scene, shade, warm.draw)
-      }
-      await chain.warmCovered({ yieldFrame: warm.yieldFrame, draw: () => {
-        if (fleet?.drawReliefFleet) fleet.drawReliefFleet(true, draw)
-        else draw()
-      } }, target)
-    }
-    if (includeRecovery && (this.postChain !== chain ||
-      targets.some(target => chain.hasRenderPreset && !chain.hasRenderPreset(target)))) {
-      throw new Error('Automatic quality targets changed during preparation')
     }
   }
 
@@ -1444,13 +1384,13 @@ export class Game {
           check()
           recordEntryWarmIssue('System warm-up failed', index + 1)
           console.warn('Covered system warm-up failed', systemName(system), error)
-          continue
         }
-        if (system === bots && governor?.auto && !governor.levelPinned && chain?.warmCovered) {
-          await this.warmAutoRelief({ yieldFrame, draw: () => draw(undefined, 'quality') })
-        } else if (system === bots && reduced && governor && chain?.warmCovered) {
-          await chain.warmCovered({ yieldFrame, draw: () => drawFleet(governor.level, true, () => draw(undefined, 'quality')) }, reduced)
-        }
+      }
+      // The full and reduced passes can use different sample counts. Now that the parked models
+      // exist, draw their actual poses into the reduced target before any bot arrives.
+      if (reduced && bots && chain?.warmCovered) {
+        const level = reduced.level
+        await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => draw(undefined, 'quality')) }, reduced)
       }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
