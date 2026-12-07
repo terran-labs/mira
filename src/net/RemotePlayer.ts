@@ -10,11 +10,11 @@ import { isBotId, type PlayerInfo, type WireState } from '../../shared/protocol'
 import { RAPIER } from '../core/physics'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { emptySample, type Sample, SnapshotBuffer } from './SnapshotBuffer'
-import { emptyInput } from '../core/Input'
 
 /** Bounds on the learned ride height, metres; see RemotePlayer.clearance. */
 const MIN_CLEARANCE = 0.1
 const MAX_CLEARANCE = 1.5
+const HAS_PERF = typeof performance !== 'undefined'
 
 /** A dynamic proxy farther than this from its target is snapped, not blended. */
 const SNAP_DISTANCE = 15
@@ -90,16 +90,23 @@ export class RemotePlayer {
   }
 
   push(s: WireState, now: number, sendRate: number, measure = true): void {
-    this.lastPushedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    this.lastPushedAt = HAS_PERF ? performance.now() : Date.now()
     let p = s.p
+    const wrap = this.wrapSize
     const head = this.buffer.newest
-    if (this.wrapSize > 0 && head) p = [nearestImage(p[0], head.p[0], this.wrapSize), p[1], nearestImage(p[2], head.p[2], this.wrapSize)]
+    if (wrap > 0 && head) {
+      const half = wrap * 0.5
+      const dx = p[0] - head.p[0], dz = p[2] - head.p[2]
+      if (dx > half || dx < -half || dz > half || dz < -half) {
+        p = [nearestImage(p[0], head.p[0], wrap), p[1], nearestImage(p[2], head.p[2], wrap)]
+      }
+    }
     if (this.groundAt) {
       const above = p[1] - this.groundAt(p[0], p[2])
       // A state at or under the ground teaches nothing (and is lifted like any other sample).
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
-    this.buffer.push({ ...s, p }, now, sendRate, measure)
+    this.buffer.push(p === s.p ? s : { ...s, p }, now, sendRate, measure)
   }
 
   /** Run before the vehicle's own fixed step. */
@@ -200,7 +207,9 @@ export class RemotePlayer {
   reseat(heightAt: (x: number, z: number) => number, entered = false, preserveNewest = !entered): void {
     const newest = this.buffer.newest
     if (entered && !preserveNewest) {
-      Object.assign(this.vehicle.input, emptyInput())
+      const inp = this.vehicle.input
+      inp.x = 0; inp.y = 0; inp.z = 0; inp.w = 0
+      inp.brakes = false; inp.special = false; inp.fire = false; inp.zorb = false
       if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = false
       this.vehicle.zorb.remove()
     }
@@ -211,8 +220,9 @@ export class RemotePlayer {
     const y = preserveNewest && newest
       ? Math.max(newest.p[1], (Number.isFinite(groundY) ? groundY : 0) + 0.25)
       : (Number.isFinite(groundY) ? groundY : 0) + this.vehicle.restHeight()
-    this.vehicle.body.setTranslation({ x: t.x, y, z: t.z }, true)
-    this.vehicle.body.setNextKinematicTranslation({ x: t.x, y, z: t.z })
+    scratchPos.x = t.x; scratchPos.y = y; scratchPos.z = t.z
+    this.vehicle.body.setTranslation(scratchPos, true)
+    this.vehicle.body.setNextKinematicTranslation(scratchPos)
     if (preserveNewest && newest) {
       this.buffer.push({
         ...newest,
