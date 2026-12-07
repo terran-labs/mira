@@ -111,10 +111,37 @@ export const phaseMessages: Readonly<Record<string, readonly string[]>> = {
  */
 export function pickLoadingLine(options: { phase?: string; general: readonly string[]; previous?: string; shown?: ReadonlySet<string>; random?: () => number; phasePools?: Readonly<Record<string, readonly string[]>> }): string {
   const { phase, general, previous, shown, random = Math.random, phasePools = phaseMessages } = options
-  const own = (phase && Object.hasOwn(phasePools, phase) ? phasePools[phase] : []).filter(line => !shown?.has(line) && line !== previous)
-  const pool = own.length ? own : general.filter(line => line !== previous)
-  if (!pool.length) return general[0] ?? previous ?? ''
-  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]
+  let count = 0
+  if (phase && Object.hasOwn(phasePools, phase)) {
+    const pool = phasePools[phase]
+    for (let i = 0; i < pool.length; i++) {
+      const line = pool[i]
+      if (line !== previous && !shown?.has(line)) count++
+    }
+    if (count > 0) {
+      let target = Math.min(count - 1, Math.floor(random() * count))
+      for (let i = 0; i < pool.length; i++) {
+        const line = pool[i]
+        if (line !== previous && !shown?.has(line)) {
+          if (target === 0) return line
+          target--
+        }
+      }
+    }
+  }
+  for (let i = 0; i < general.length; i++) {
+    if (general[i] !== previous) count++
+  }
+  if (count === 0) return general[0] ?? previous ?? ''
+  let target = Math.min(count - 1, Math.floor(random() * count))
+  for (let i = 0; i < general.length; i++) {
+    const line = general[i]
+    if (line !== previous) {
+      if (target === 0) return line
+      target--
+    }
+  }
+  return general[0] ?? previous ?? ''
 }
 
 /**
@@ -128,4 +155,14 @@ export function pickLoadingLine(options: { phase?: string; general: readonly str
 const READY_ONLY = new Set(['Sky attached. Ground attached. Off you go.', 'Handing you the keys to a small planet.'])
 
 /** Everything the general rotation draws on. */
-export const loadingMessages: readonly string[] = [...generalMessages, ...Object.values(phaseMessages).flat().filter(line => !READY_ONLY.has(line))]
+export const loadingMessages: readonly string[] = (() => {
+  const out: string[] = generalMessages.slice()
+  for (const key in phaseMessages) {
+    const list = phaseMessages[key]
+    for (let i = 0; i < list.length; i++) {
+      const line = list[i]
+      if (!READY_ONLY.has(line)) out.push(line)
+    }
+  }
+  return out
+})()
