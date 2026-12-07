@@ -26,7 +26,6 @@ import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './genera
 import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
-import { wrapDelta } from '../../../shared/wrap'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
@@ -72,9 +71,11 @@ const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
 function nearSea(s: HeightSampler, x: number, z: number, r: number): boolean {
-  for (const [dx, dz] of DIRS) {
+  const halfR = r * 0.5
+  for (let i = 0; i < DIRS.length; i++) {
+    const dir = DIRS[i], dx = dir[0], dz = dir[1]
     if (s.heightAt(x + dx * r, z + dz * r) < 0.5) return true
-    if (s.heightAt(x + dx * r * 0.5, z + dz * r * 0.5) < 0.5) return true
+    if (s.heightAt(x + dx * halfR, z + dz * halfR) < 0.5) return true
   }
   return false
 }
@@ -82,7 +83,9 @@ function nearSea(s: HeightSampler, x: number, z: number, r: number): boolean {
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
-  for (const r of data.lava.rivers) {
+  const rivers = data.lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
     const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
@@ -107,7 +110,9 @@ export const forestPass: TerrainPass = {
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
-    const half = data.size / 2
+    const worldSize = data.size
+    const half = worldSize * 0.5
+    const invCell = 1 / data.cell
     // Trees thin out toward the tree line, well below the snow.
     const treeLine = L.summitHeight * 0.3
     const lake = data.lava.lake
@@ -123,7 +128,7 @@ export const forestPass: TerrainPass = {
     }
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
-    const cells = Math.floor(data.size / SPACING)
+    const cells = Math.floor(worldSize / SPACING)
     const reach = L.islandRadius * 1.25
     const reachSq = reach * reach
     const edge0 = 0.62 - cover * 1.1
@@ -131,18 +136,21 @@ export const forestPass: TerrainPass = {
     const sparse = cover * 2
     const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
     const padR2 = padClear * padClear
+    const spawns = L.spawns
+    const pools = data.lava.pools
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
       for (let cx = 0; cx < cells; cx++) {
         const h = hash2(cx, cz, seed)
-        const h2 = hash2(cx, cz, seed + 1)
         const x = -half + (cx + 0.15 + 0.7 * unit(h)) * SPACING
         const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * SPACING
         if (x * x + z * z > reachSq) continue
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
         if (monument) {
-          const mdx = wrapDelta(x, monument.x, data.size)
-          const mdz = wrapDelta(z, monument.z, data.size)
+          let mdx = x - monument.x
+          if (mdx > half) mdx -= worldSize; else if (mdx < -half) mdx += worldSize
+          let mdz = z - monument.z
+          if (mdz > half) mdz -= worldSize; else if (mdz < -half) mdz += worldSize
           if (mdx * mdx + mdz * mdz < monR2) continue
         }
         if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR)) continue
@@ -150,8 +158,10 @@ export const forestPass: TerrainPass = {
           let inCave = false
           for (let ci = 0; ci < caves.length; ci++) {
             const c = caves[ci]
-            const cdx = wrapDelta(x, c.x, data.size)
-            const cdz = wrapDelta(z, c.z, data.size)
+            let cdx = x - c.x
+            if (cdx > half) cdx -= worldSize; else if (cdx < -half) cdx += worldSize
+            let cdz = z - c.z
+            if (cdz > half) cdz -= worldSize; else if (cdz < -half) cdz += worldSize
             if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) { inCave = true; break }
           }
           if (inCave) continue
@@ -160,12 +170,15 @@ export const forestPass: TerrainPass = {
           let inPier = false
           for (let pi = 0; pi < archPiers.length; pi++) {
             const pier = archPiers[pi]
-            const adx = wrapDelta(x, pier.x, data.size)
-            const adz = wrapDelta(z, pier.z, data.size)
+            let adx = x - pier.x
+            if (adx > half) adx -= worldSize; else if (adx < -half) adx += worldSize
+            let adz = z - pier.z
+            if (adz > half) adz -= worldSize; else if (adz < -half) adz += worldSize
             if (adx * adx + adz * adz < pier.pr2) { inPier = true; break }
           }
           if (inPier) continue
         }
+        const h2 = hash2(cx, cz, seed + 1)
         const roll = unit(h >>> 20)
         const pick = unit(h2 >>> 10)
 
@@ -217,19 +230,23 @@ export const forestPass: TerrainPass = {
         }
 
         if (s.normalAt(x, z, n).y < minNormal) continue
-        const i = Math.round((z + half) / data.cell) * data.resolution + Math.round((x + half) / data.cell)
+        const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
         if (lake && y < lake.surface + 0.8 &&
           (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < (lake.radius + 5) * (lake.radius + 5)) continue
         let clear = true
-        for (const p of L.spawns) {
-          const dx = wrapDelta(x, p.x, data.size)
-          const dz = wrapDelta(z, p.z, data.size)
+        for (let si = 0; si < spawns.length; si++) {
+          const p = spawns[si]
+          let dx = x - p.x
+          if (dx > half) dx -= worldSize; else if (dx < -half) dx += worldSize
+          let dz = z - p.z
+          if (dz > half) dz -= worldSize; else if (dz < -half) dz += worldSize
           if (dx * dx + dz * dz < padR2) { clear = false; break }
         }
         if (!clear) continue
-        for (const p of data.lava.pools) {
+        for (let pi = 0; pi < pools.length; pi++) {
+          const p = pools[pi]
           const dx = x - p.x
           const dz = z - p.z
           const r = p.radius + 4
