@@ -12,12 +12,13 @@ const SVG = 'http://www.w3.org/2000/svg'
 
 /** Wire vehicle kinds that share another kind's glyph (older buggies draw as the Buggy). */
 const SAME_AS: Record<string, string> = { buggy: 'buggy-syn3h', 'buggy-classic': 'buggy-syn3h' }
+const GLYPH_BY_ID = new Map<string, { label: string; glyph: string }>()
+for (let i = 0; i < VEHICLE_GLYPHS.length; i++) GLYPH_BY_ID.set(VEHICLE_GLYPHS[i].id, VEHICLE_GLYPHS[i])
 
 /** The glyph and display name for a vehicle kind, or null for a kind with no drawing. */
 export function vehicleGlyph(kind: string | undefined): { label: string; glyph: string } | null {
   if (!kind) return null
-  const id = SAME_AS[kind] ?? kind
-  return VEHICLE_GLYPHS.find(vehicle => vehicle.id === id) ?? null
+  return GLYPH_BY_ID.get(SAME_AS[kind] ?? kind) ?? null
 }
 
 /** A vehicle's white silhouette, labelled for screen readers by its name. */
@@ -62,8 +63,10 @@ export function mutedIcon(label?: string, className = 'muted-mark'): SVGSVGEleme
 export function slottedName(player: MarkedPlayer, shown = player.name): Node[] {
   const nodes = markedName(player, shown)
   const slot = document.createElement('span'); slot.className = 'mark-slot'
+  const text = document.createElement('span'); text.className = 'mark-name'
   const first = nodes[0]
-  if (first instanceof SVGElement) { slot.append(first); nodes.shift() } else slot.append(tintDot(player.color))
-  const text = document.createElement('span'); text.className = 'mark-name'; text.append(...nodes)
+  let start = 0
+  if (first instanceof SVGElement) { slot.append(first); start = 1 } else slot.append(tintDot(player.color))
+  for (let i = start; i < nodes.length; i++) text.append(nodes[i])
   return [slot, text]
 }
