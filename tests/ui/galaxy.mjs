@@ -19,6 +19,8 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
 const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+const landed = page => waitForState(page, 'the prepared world to enter play', () =>
+  window.mira.shell.playing && !window.mira.shell.dropping, undefined, 120)
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
 async function reachableWorld(page, kind, preferred) {
@@ -328,7 +330,7 @@ try {
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/${view.name}-flying.png` })
     await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/${view.name}-descent-dive.png` })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${view.name}-descent-arrive.png` })
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 15000 })
+    await landed(page)
     assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
     const drop = await page.evaluate(() => window.__drop)
     assert.ok(drop.blurred, `${view.name}: the unskipped descent showed the blur transition`)
@@ -375,7 +377,7 @@ try {
     // Held still or not, a tap is the whole drop, drawn as it goes.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 20000 })
+    await landed(page)
     assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
     await page.close()
   }
@@ -388,12 +390,26 @@ try {
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).click()
     await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 1000 })
-    // A key lands at once: it skips the blurred fall through the air (Shell.descent), which an
-    // unskipped drop always shows. Watched as state, not timed, so a busy machine cannot fail it.
-    await page.evaluate(() => { const game = document.getElementById('game'); window.__blurred = false; new MutationObserver(() => { if (/blur/.test(game.style.filter)) window.__blurred = true }).observe(game, { attributes: true, attributeFilter: ['style'] }) })
+    // A skip draws the full cloud on the next Galaxy frame. The covered world can take
+    // longer to warm, so check the flight response separately from the eventual landing.
+    await page.evaluate(() => {
+      const game = document.getElementById('game'), galaxy = window.mira.shell.galaxy
+      window.__blurred = false
+      new MutationObserver(() => { if (/blur/.test(game.style.filter)) window.__blurred = true })
+        .observe(game, { attributes: true, attributeFilter: ['style'] })
+      addEventListener('keydown', () => {
+        const onLayout = galaxy.options.onLayout
+        galaxy.options.onLayout = (...args) => {
+          galaxy.options.onLayout = onLayout
+          window.__skipPaint = Math.fround(galaxy.dive)
+          onLayout?.apply(galaxy.options, args)
+        }
+      }, { once: true, capture: true })
+    })
     // The skip listens from the frame after the drop starts: press after two frames.
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); await page.keyboard.press('w')
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 15000 })
+    await landed(page)
+    assert.equal(await page.evaluate(() => window.__skipPaint), 1, 'the first Galaxy frame after a skip shows full cloud')
     assert.equal(await page.evaluate(() => window.__blurred), false, 'a key skips the fall through the air')
     assert.equal(await page.evaluate(() => window.mira.planets.currentPlanet().id), target.id)
     await page.close()
