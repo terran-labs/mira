@@ -7,11 +7,16 @@
       "generated": [
         "levels",
         "presets",
-        "axis"
+        "axis",
+        "terrainRings"
       ],
       "watches": [
         "src/core/quality.ts",
         "src/core/thermal.ts",
+        "shared/terrainLod.ts",
+        "src/world/terrain/clipmap.ts",
+        "src/world/terrain/clipmapGrid.ts",
+        "src/world/terrain/clipmapLattice.ts",
         "src/core/Game.ts",
         "docs/research/fold-frame-rate.md",
         "tools/device-bench.mjs",

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
-import { params } from '../../shared/params'
+import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
 import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
@@ -31,6 +31,65 @@ function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) {
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
+  it('keeps the shipped terrain mesh at 32 cells and uncapped, and starts beta at its terrain preset', () => {
+    try {
+      applyChannelDefaults('beta')
+      for (let i = 0; i < LEVELS.length; i++) {
+        const preset = presetFor(i as QualityLevel)
+        expect([32, 48, 64, 80, 96]).toContain(preset['terrain.lodRadius'])
+        expect([0, 16, 32, 64]).toContain(preset['terrain.lodMaxStep'])
+      }
+      expect(presetFor(4)['terrain.lodRadius']).toBeGreaterThan(32)
+      expect(presetFor(4)['terrain.lodMaxStep']).toBeGreaterThan(0)
+    } finally { applyChannelDefaults('production') }
+    for (let i = 0; i < LEVELS.length; i++) {
+      expect(presetFor(i as QualityLevel)).toMatchObject({ 'terrain.lodRadius': 32, 'terrain.lodMaxStep': 0 })
+    }
+  })
+  it('keeps a manual terrain distance through a reload and releases it when terrain Auto returns', async () => {
+    // A changed radius owns only the terrain axis. Resolution remains free to ease.
+    applyChannelDefaults('beta')
+    try {
+      const first = await boot()
+      first.c.setLevel(4)
+      const expected = first.c.getQualityState().preset['terrain.lodRadius']
+      expect(params.get('terrain.lodRadius')!.value).toBe(expected)
+      params.set('terrain.lodRadius', 94)
+      expect(params.get('terrain.lodRadius')!.value).toBe(96)
+      expect(params.get('terrain.autoDetail')!.value).toBe(false)
+      play(first.c, 24000, 50)
+      expect(first.c.governor.settings.pixelRatio).toBeLessThan(LEVELS[4].pixelRatio)
+      expect(params.get('terrain.lodRadius')!.value).toBe(96)
+      first.c.dispose()
+      const again = await boot({ local: first.local })
+      try {
+        expect(params.get('terrain.lodRadius')!.value).toBe(96)
+        params.set('terrain.autoDetail', true)
+        expect(params.get('terrain.lodRadius')!.value).toBe(expected)
+        expect(again.c.getQualityState().overrides).not.toHaveProperty('terrain.lodRadius')
+        params.set('terrain.lodMaxStep', 48)
+        expect(params.get('terrain.lodMaxStep')!.value).toBe(32)
+        expect(params.get('terrain.autoDetail')!.value).toBe(true)
+        params.set('terrain.lodRadius', 48)
+        again.c.clearOverride('terrain.lodRadius')
+        expect(params.get('terrain.autoDetail')!.value).toBe(true)
+        expect(params.get('terrain.lodMaxStep')!.value).toBe(32)
+        again.c.clearOverride('terrain.lodMaxStep')
+        expect(params.get('terrain.lodMaxStep')!.value).toBe(again.c.getQualityState().preset['terrain.lodMaxStep'])
+      } finally { again.c.dispose() }
+    } finally { applyChannelDefaults('production') }
+  })
+  it('ignores new mesh controls while the terrain preview is off', async () => {
+    applyChannelDefaults('production')
+    const { c } = await boot()
+    try {
+      params.set('terrain.lodRadius', 96)
+      params.set('terrain.lodMaxStep', 16)
+      expect(params.get('terrain.lodRadius')!.value).toBe(32)
+      expect(params.get('terrain.lodMaxStep')!.value).toBe(0)
+      expect(c.getQualityState().overrides).toEqual({})
+    } finally { c.dispose() }
+  })
   it('enables underwater focus from High upward', () => {
     const focus = params.get('post.underwaterFocus')!.def.default
     expect(focus).toBeGreaterThan(0)

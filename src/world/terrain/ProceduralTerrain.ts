@@ -199,10 +199,13 @@ export class ProceduralTerrain implements Terrain {
     this.collider = createTerrainCollider(game.world, this.data)
     this.syncIce()
     // Level of detail follows the camera once per frame, after the camera has moved.
+    // Warm the actual pool objects so a later rung can reuse their GPU bindings.
+    // An inactive clipmap mesh contributes a single triangle under the entry veil.
+    const warmClipmap = () => this.clip ? this.meshes.group.children as THREE.Mesh[] : []
     this.lodSystem = game.add({
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
-      precompileMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
-      precompileQualityMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
+      precompileMeshes: warmClipmap,
+      precompileQualityMeshes: warmClipmap,
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => this.syncSceneCurve(),
       // Before each physics step, and before the vehicles' own steps: carry things across

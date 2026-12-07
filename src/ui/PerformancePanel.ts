@@ -1,7 +1,8 @@
 import { formatDecimal, formatInt } from './formatNumber'
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
-import { params } from '../../shared/params'
+import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
+import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
 import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
@@ -15,6 +16,7 @@ import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
 import { betaPreviewSummary } from '../core/diagnosticSystem'
+import { highResDistanceRow, terrainAdvancedRows } from './terrainDetailSettings'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? formatDecimal(value, digits) : 'Unavailable'
 /** Set hidden only when it differs (see showRecommendation). */
@@ -39,7 +41,7 @@ export function renderSize(width: number, height: number, pixelRatio: number): [
  * figures (pixel ratio, post budget, whether the level is pinned).
  */
 export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; pixelRatio?: number; post?: number; targetFps?: number }): [string, string] {
-  const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : ''
+  const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : s.easing === 'terrain' ? 'Terrain detail distance reduced automatically' : ''
   const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
   const detail = [
     s.pixelRatio !== undefined ? `Pixel ratio ${number(s.pixelRatio, 2)}` : '',
@@ -78,6 +80,7 @@ export class PerformancePanel {
   private shown?: string
   /** Which fine-tune folds were open, kept across rebuilds. */
   private readonly foldOpen = new Map<string, boolean>()
+  private syncDistance?: () => void
   private readonly select: HTMLSelectElement
   private readonly capSelect: HTMLSelectElement
   private readonly diagnostics: HTMLDetailsElement
@@ -142,6 +145,7 @@ export class PerformancePanel {
         <output class="wi-res-value"></output>
         <button type="button" class="wi-res-auto" aria-pressed="true" disabled>Auto</button>
         <small class="wi-res-size"></small></div>
+      <div class="wi-terrain-detail"></div>
       <p class="performance-quality wi-blurb" aria-live="polite"></p><p class="performance-quality-detail"></p>
       <div class="wi-fine"></div>
       <div class="wi-registry"></div>
@@ -224,6 +228,11 @@ export class PerformancePanel {
     blankRow.before(this.fpsSwitch.element)
     const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value); if (id === fpsMeter.def.id || id === meterSeries.def.id) this.syncGraphSwitches() })
     signal.addEventListener('abort', offFps, { once: true })
+    const offTerrain = params.onChange(id => {
+      if (id === adaptiveTerrainDetail.def.id || id === terrainClipmap.def.id) this.regroup()
+      if (id === terrainLodRadius.def.id || id === clipmapSpacing.def.id) this.syncDistance?.()
+    })
+    signal.addEventListener('abort', offTerrain, { once: true })
     this.blankCount = blankRow.querySelector<HTMLElement>('[data-performance=blank-count]')
     const offBlank = params.onChange(id => { if (id === recordBlankFrames.def.id) { this.blankSwitch.set(recordBlankFrames.value); this.renderBlankFrames() } })
     signal.addEventListener('abort', offBlank, { once: true })
@@ -333,16 +342,44 @@ export class PerformancePanel {
     // An id the registry has not seen yet has no preset value: skip it rather than show it empty.
     return state ? state.presetIds.filter(id => id in state.preset && params.get(id)) : []
   }
-  private owned(): readonly string[] { return this.quality ? [...LEVEL_IDS, ...this.fineIds()] : [] }
+  private owned(): readonly string[] {
+    return this.quality ? [...LEVEL_IDS, ...this.fineIds(), autoTerrainDetail.def.id, ...terrainAdvancedRows.filter(row => row.param !== clipmapSpacing).map(row => row.param.def.id)] : []
+  }
+
+  private fineRow(def: PropertyDef, options: { stops?: readonly number[]; formatStop?: (value: number) => string } = {}): HTMLElement {
+    const row = this.inspector!.row(def, { ...options, reset: def.id in (this.state?.preset ?? {}) ? {
+      value: () => this.state && def.id in this.state.overrides ? presetFor(this.state.level)[def.id] ?? def.default : undefined,
+      apply: () => this.quality?.clearOverride(def.id),
+    } : undefined })
+    row.classList.add('is-fine')
+    return row
+  }
 
   /** Build the fine-tune rows, one fold per group, with the inspector's own row builder. */
   private fill(): void {
-    const host = this.fineHostEl, inspector = this.inspector
-    for (const fold of host.querySelectorAll<HTMLDetailsElement>('details')) this.foldOpen.set(fold.dataset.group!, fold.open)
+    const host = this.fineHostEl, terrain = this.element.querySelector('.wi-terrain-detail')!, inspector = this.inspector
+    for (const fold of this.element.querySelectorAll<HTMLDetailsElement>('.wi-fine details, .wi-terrain-detail details')) this.foldOpen.set(fold.dataset.group!, fold.open)
     host.replaceChildren()
+    terrain.replaceChildren()
+    this.syncDistance = undefined
     if (!inspector || !this.mounted) return
+    const adaptive = adaptiveTerrainDetail.value && terrainClipmap.value
+    if (adaptive) {
+      const distance = highResDistanceRow()
+      this.syncDistance = distance.sync
+      const auto = this.fineRow(autoTerrainDetail.def)
+      auto.dataset.search = 'auto terrain detail distance'
+      const name = 'Advanced LOD'
+      const advanced = inspector.fold(name, terrainAdvancedRows.length, this.foldOpen.get(name) ?? false)
+      for (const { param, label, ...options } of terrainAdvancedRows) advanced.append(this.fineRow({ ...param.def, label }, options))
+      terrain.append(distance.row, auto, advanced)
+    }
     const groups = new Map<string, PropertyDef[]>()
-    for (const id of this.fineIds()) { const def = params.get(id)!.def as PropertyDef; groups.set(def.group, [...groups.get(def.group) ?? [], def]) }
+    for (const id of this.fineIds()) {
+      if (id === autoTerrainDetail.def.id || terrainAdvancedRows.some(row => row.param.def.id === id && (adaptive || row.param !== clipmapSpacing))) continue
+      const def = params.get(id)!.def as PropertyDef
+      groups.set(def.group, [...groups.get(def.group) ?? [], def])
+    }
     let first = true
     for (const [name, defs] of groups) {
       // A group Settings already has a section for (Graphics, Post, Light) takes the level's rows
@@ -365,11 +402,7 @@ export class PerformancePanel {
       for (const def of defs) {
         // The row's shared reset (resetControl.ts) shows once the player sets this by hand, and
         // puts the level's own value back, not the registry's.
-        const row = inspector.row(def, { reset: {
-          value: () => this.state && def.id in this.state.overrides ? presetFor(this.state.level)[def.id] ?? def.default : undefined,
-          apply: () => this.quality?.clearOverride(def.id),
-        } })
-        row.classList.add('is-fine')
+        const row = this.fineRow(def)
         if (at) { at.after(row); at = row } else fold.append(row)
       }
       if (!shared) host.append(fold)

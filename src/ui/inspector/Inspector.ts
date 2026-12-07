@@ -27,6 +27,7 @@ import { currentHour } from '../../world/sky/dayCycle'
 import './inspector.css'
 import './motion.css'
 import { bindSwitch } from './switch'
+import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
@@ -903,7 +904,7 @@ export class Inspector {
     }
   }
   /** One property row: slider, toggle, choice or number, kept in sync with the registry. */
-  row(def: PropertyDef, options: { reset?: ResetTarget; choices?: RowChoices } = {}): HTMLElement {
+  row(def: PropertyDef, options: { reset?: ResetTarget; choices?: RowChoices; stops?: readonly number[]; formatStop?: (value: number) => string } = {}): HTMLElement {
     const explicitChoices = options.choices
     if (def.id === 'post.gi') def = { ...def, label: 'Global illumination (GI)' }
     if (def.id === 'post.giRadius') def = { ...def, label: 'GI light reach (m)' }
@@ -963,6 +964,17 @@ export class Inspector {
       const day = fillDayLengthRow(row, def.id); sync = () => day()
       format = value => Number(value) < 0 ? 'the orbit' : showDay(Number(value))
       track = row.querySelector<HTMLInputElement>('input[type=range]'); notch = value => dayToPosition(effectiveDayLength(Number(value)))
+    } else if (options.stops) {
+      label.textContent = def.label
+      const input = document.createElement('input')
+      input.setAttribute('aria-label', def.label)
+      const formatStop = options.formatStop ?? (value => show(value, def))
+      const range = bindStepRange(input, output, options.stops, formatStop, value => params.set(def.id, value, 'local'))
+      row.append(label, input, output)
+      track = input
+      sync = value => range.sync(Number(value))
+      format = value => formatStop(Number(value))
+      notch = value => range.fraction(Number(value))
     } else if (choices) {
       label.textContent = choices.name
       const seg = document.createElement('div'); seg.className = 'wi-seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', choices.name)
