@@ -61,6 +61,9 @@ export function applyLava(
 
     const n = points.length
     const invN = 1 / n
+    const liftBase = weight * 1.6 * invN
+    const skipBase = 1.8 * invN
+    const dragBase = 200 * invN
     for (let i = 0; i < n; i++) {
       ub.transformPointLocal(points[i], tmpP)
       const depth = liquidAt(tmpP.x, tmpP.z) - tmpP.y
@@ -68,9 +71,9 @@ export function applyLava(
       const v = ub.velocityAtPoint(tmpP, tmpV)
       const speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
       // Static lift by depth (changed), skip force by speed (original), drag (original).
-      const lift = weight * 1.6 * Math.min(1, depth * 2) * invN
-      const skip = 1.8 * speed * (speed > 15 ? 100 : 15) * invN
-      tmpF.set(-v.x * 200 * invN, lift + skip - v.y * 200 * invN, -v.z * 200 * invN)
+      const lift = liftBase * Math.min(1, depth * 2)
+      const skip = skipBase * speed * (speed > 15 ? 100 : 15)
+      tmpF.set(-v.x * dragBase, lift + skip - v.y * dragBase, -v.z * dragBase)
       ub.addForceAtPosition(tmpF, tmpP)
     }
     if (input.y >= 0) {
@@ -244,8 +247,8 @@ function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number,kn
  if(grip>=1)return knownLin
  const F=body.userForce(),T=body.userTorque(),v=knownLin??body.linvel(),w=body.angvel(),a=state.preV,b=state.preW
  body.resetForces(true);body.resetTorques(true)
- scratchVec.x=F.x*grip;scratchVec.y=F.y*grip;scratchVec.z=F.z*grip;body.addForce(scratchVec,true)
- scratchVec.x=T.x*grip;scratchVec.y=T.y*grip;scratchVec.z=T.z*grip;body.addTorque(scratchVec,true)
+ if(F.x!==0||F.y!==0||F.z!==0){scratchVec.x=F.x*grip;scratchVec.y=F.y*grip;scratchVec.z=F.z*grip;body.addForce(scratchVec,true)}
+ if(T.x!==0||T.y!==0||T.z!==0){scratchVec.x=T.x*grip;scratchVec.y=T.y*grip;scratchVec.z=T.z*grip;body.addTorque(scratchVec,true)}
  softenedLin.x=Math.fround(a.x+(v.x-a.x)*grip);softenedLin.y=Math.fround(a.y+(v.y-a.y)*grip);softenedLin.z=Math.fround(a.z+(v.z-a.z)*grip);body.setLinvel(softenedLin,true)
  scratchVec.x=b.x+(w.x-b.x)*grip;scratchVec.y=b.y+(w.y-b.y)*grip;scratchVec.z=b.z+(w.z-b.z)*grip;body.setAngvel(scratchVec,true)
  return softenedLin
@@ -290,20 +293,21 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(buggy&&(lava||waterSinking.value)){
   // The buggy's hull columns reach a metre above its centre, so it feels the liquid before its centre is in.
   if(!Number.isFinite(surface)||p.y>surface+1.2+(wingsOpen?1:0)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0;return}
+  const isKin = knownKinematic ?? body.isKinematic()
+  if(isKin && !(lava && state.lavaDepth>=.3))return
   const v0=body.linvel()
   state.stuck=lava&&state.lavaDepth>=.3&&(v0.x*v0.x+v0.z*v0.z<2.25)
-  const isKin = knownKinematic ?? body.isKinematic()
   if(isKin)return
   if(!cachedRot){cachedRot=body.rotation()}
   // Forces only. Tyres on the bed bite less as the liquid carries the weight; with the wings
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   const grip=wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2)
   const v=softenController(body,state,grip,v0)!
-  const mass=knownMass??body.mass()
+  const mass=knownMass??body.mass(),g=-world.gravity.y
   liquidKnown.pos=p;liquidKnown.rot=cachedRot;liquidKnown.lin=v;liquidKnown.mass=mass;liquidKnown.kinematic=false
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
   const patch=lava?null:planingPatch(body)
-  const profile=lava?lavaProfile():waterProfile(mass,-world.gravity.y,patch)
+  const profile=lava?lavaProfile():waterProfile(mass,g,patch)
   // Water holds a buggy up only while it works to stay up; open wings carry it instead.
   if(!lava)profile.sink=wingsOpen?undefined:waterSink.value
   // Skipping and planing: the shared planing contact on the buggy's own hull, first, so the
@@ -314,10 +318,10 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // wheels' four-wheel steer is larger and is kept.
   const wheel=state.wheel
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
+  const bottom=lava?0:hullBottom(wheel)
+  const spSq=lava?0:v0.x*v0.x+v0.z*v0.z
   if(!lava){
-   const spSq=v0.x*v0.x+v0.z*v0.z
-   const sp=spSq>1?Math.sqrt(spSq):1
-   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/sp))
+   const skipSteer=steerCmd===0?0:0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/(spSq>1?Math.sqrt(spSq):1)))
    skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
    let drive=input.y
    if(drive<0&&buggySkipCoastDrag.value>0){
@@ -329,7 +333,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    }
    skipCoast.drag=buggySkipCoastDrag.value*(1-THREE.MathUtils.clamp(drive,0,1))
    skipCoast.dt=dt
-   state.skipping=applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown,skipCoast)
+   state.skipping=applySkip(body,terrain,g,profile.buoyancy,planingFactor(kind),bottom,state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown,skipCoast)
   } else {
    state.skipping=0
   }
@@ -341,14 +345,17 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
-    const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
-    const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
-    const fl=Math.sqrt(fx*fx+fz*fz),fhx=fl>1e-4?fx/fl:0,fhz=fl>1e-4?fz/fl:-1
-    const fv=v0.x*fhx+v0.z*fhz
-    const hold=flatOut*THREE.MathUtils.smoothstep(fv,(a-.05)*top,a*top)
-    if(hold>0){const pull=mass*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
-     scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
-     body.addForce(scratchVec,true)}
+    const minSkim=(a-.05)*top
+    if(minSkim<=0||spSq>minSkim*minSkim){
+     const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
+     const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
+     const fl=Math.sqrt(fx*fx+fz*fz),fhx=fl>1e-4?fx/fl:0,fhz=fl>1e-4?fz/fl:-1
+     const fv=v0.x*fhx+v0.z*fhz
+     const hold=flatOut*THREE.MathUtils.smoothstep(fv,minSkim,a*top)
+     if(hold>0){const pull=mass*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
+      scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
+      body.addForce(scratchVec,true)}
+    }
    }
   }
   hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava?1:0
@@ -358,7 +365,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    const ownFront=wheel.steerFront,ownRear=wheel.steerRear
    wheel.steerFront=-STEER.angle*profile.steer*steerCmd
    wheel.steerRear=0.5*STEER.angle*profile.steer*steerCmd
-   applyWetGrip(body,terrain,wheel,hullBottom(wheel),state.skipping,dt,profile.planing,liquidKnown)
+   applyWetGrip(body,terrain,wheel,bottom,state.skipping,dt,profile.planing,liquidKnown)
    wheel.steerFront=ownFront;wheel.steerRear=ownRear
   }
   if(wingsOpen){
@@ -393,8 +400,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // (the owner's rule of 18 November 2026, AGENTS.md). Its wheels and thrust along the ground
  // stay replaced by the crawl below, so driving through lava feels the same.
  // The lava already carries the weight (the support below), so only lift beyond it climbs.
- const mass=knownMass??body.mass()
- const ownLift=Math.max(0,body.userForce().y+world.gravity.y*mass)
+ const mass=knownMass??body.mass(),gravUp=-world.gravity.y*mass
+ const ownLift=Math.max(0,body.userForce().y-gravUp)
  body.resetForces(true);body.resetTorques(true)
  const drag=(lava?lavaViscosity.value:1.2)*fraction*(1+Math.min(2,state.lavaDepth))
  const decay=Math.exp(-drag*dt),verticalBlend=1-Math.exp(-Math.max(3,drag*2)*dt)
@@ -410,7 +417,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const acceleration=(lava?lavaCrawlPower.value:4)*throttle
  scratchVec.x=v.x*decay+fwdX*acceleration*dt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+fwdZ*acceleration*dt
  body.setLinvel(scratchVec,true)
- scratchVec.x=0;scratchVec.y=-world.gravity.y*mass;scratchVec.z=0
+ scratchVec.x=0;scratchVec.y=gravUp;scratchVec.z=0
  body.addForce(scratchVec,true)
  // A damped leveller and slow yaw permit deliberate crawling out even after a tumble.
  // upAxis = q * (0,1,0); angular = upAxis x (0,1,0) = (-upAxis.z, 0, upAxis.x).
