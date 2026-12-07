@@ -52,6 +52,9 @@ export function startupFiles(bundle, publicFile) {
     seen.add(name)
     const chunk = byName.get(name)
     if (!chunk || chunk.type !== 'chunk') continue
+    const labModule = Object.keys(chunk.modules ?? {}).find(id =>
+      /\/src\/(?:dev\/(?:theLab|vehicleLab)\/|ui\/galaxy\/(?:creationPortal|solarCorona)\.)/.test(id.replaceAll('\\', '/')))
+    if (labModule) throw new Error(`The Sun must be opened before loading ${labModule}; found it in startup chunk ${name}`)
     add(name, size(chunk))
     queue.push(...chunk.imports)
     for (const css of chunk.viteMetadata?.importedCss ?? []) if (byName.has(css)) add(css, size(byName.get(css)))
