@@ -38,7 +38,7 @@ import {
   waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
-import { bentGrazing, curveInverseRadius } from '../curve'
+import { bentGrazing, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
@@ -320,8 +320,12 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
     const plain = output as THREE.Node<'vec4'>
     const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
     const eased = mix(hazed, plain.rgb, keep)
-    // A small world's tangent can be much closer than the haze's distance scale.
-    const tangent = sea ? float(1).sub(smoothstep(0, 0.18, abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+    // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
+    // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
+    // the camera's height. (A fixed band of grazing angle, 0.18, took in most of the sea in view from a
+    // low camera on a small planet and painted it the horizon's colour: after sunrise, when that colour
+    // is bright and the water dark, the sea read as a window onto the horizon. Issue 414.)
+    const tangent = sea ? float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
       .mul(smoothstep(12, 80, viewDist)) : float(0)
     const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)

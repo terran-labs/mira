@@ -318,7 +318,7 @@ export interface TerrainShade {
    * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
    * keep the shade current while it does. With the switch off nothing is swept.
    */
-  cast(light: THREE.Vector3Like): void
+  cast(light: THREE.Vector3Like, handover?: number): void
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   dispose(): void
@@ -385,9 +385,11 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
       longFrames.end('weather.terrainShade', now)
     },
-    cast(light) {
+    cast(light, handover = 1) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
-      published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) : 0
+      // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
+      // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
+      published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) * Math.min(1, Math.max(0, handover)) : 0
       // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
       published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
       if (!(published.amount > 0)) return

@@ -21,7 +21,7 @@ import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
   sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
@@ -533,6 +533,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     f.setting = weatherCloudShadows.value
     f.lightY = lightDirection.y
+    f.handover = lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
     f.cover = Math.min(1, clouds.coverage * strata.cumulus)
     f.planetCover = clouds.coverage
@@ -1150,7 +1151,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection)
+    terrainShade.cast(lightDirection, lightHandover(sun[1]))
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize

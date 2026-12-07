@@ -41,6 +41,7 @@ import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
+import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
 import { confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
@@ -706,6 +707,8 @@ export class Volcanics implements System {
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
     const opts = this.drawnSeaOpts
+    // The full-screen passes cannot see the sea in the depth buffer (water/seaShield.ts).
+    setSeaShield(this.clip ? level : null)
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
       let nearBand = false
@@ -904,6 +907,7 @@ export class Volcanics implements System {
     this.placedSeaLevel = NaN
     this.clip?.dispose()
     this.clip = null
+    setSeaShield(null)
     if (this.apron) {
       this.group.remove(this.apron)
       this.apron.geometry.dispose()

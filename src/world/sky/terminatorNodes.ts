@@ -19,6 +19,7 @@ import {
   Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
+import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 
 type N = any // TSL node
@@ -98,7 +99,7 @@ export function lightAt(h: N): N {
       const idx = int(i).toVar()
       out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
-      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, -0.04, hs))))
+      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
     })
     return mix(out, terminatorU.camLight, near(height))
   })(h)
@@ -238,8 +239,15 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       const out = vec3(base.lightDirection).toVar()
       If(terminatorOn, () => {
         const frame = flatFrame(world).toVar()
-        const toward = select(sunLitNode(heightIn(frame, terminatorU.sun)), terminatorU.sun, terminatorU.night)
-        out.assign(cameraViewMatrix.transformDirection(directionIn(frame, toward)))
+        const h = heightIn(frame, terminatorU.sun).toVar()
+        // Round the camera the colour is the camera's own light (lightAt mixes it in by `near`), so the
+        // direction is the camera's too. Choosing sun or night by this place's softened height there set
+        // the camera's moonlight along the sun's direction for a band of the dusk, then turned it in one
+        // step (#415). Far round the planet each place keeps its own, as the clouds' placeLight does.
+        If(near(h).lessThan(0.5), () => {
+          const toward = select(sunLitNode(h), terminatorU.sun, terminatorU.night)
+          out.assign(cameraViewMatrix.transformDirection(directionIn(frame, toward)))
+        })
       })
       return out
     })()
