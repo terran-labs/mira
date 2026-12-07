@@ -39,8 +39,7 @@ export interface SwapPlacement {
 }
 
 const finite = (n: number) => (Number.isFinite(n) ? n : 0)
-const forward = new THREE.Vector3()
-const rotation = new THREE.Quaternion()
+const ZERO_VEC = { x: 0, y: 0, z: 0 }
 
 /**
  * The placement rule for a switch, the owner's of 16 November 2026: "switch at their current
@@ -63,10 +62,13 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
-  rotation.set(r.x, r.y, r.z, r.w)
-  forward.set(0, 0, -1).applyQuaternion(rotation)
-  if (forward.x * forward.x + forward.z * forward.z < 0.01) forward.set(0, 1, 0).applyQuaternion(rotation).negate()
-  const heading = Math.atan2(-forward.x, -forward.z)
+  let fx = -2 * (r.w * r.y + r.x * r.z)
+  let fz = -(1 - 2 * (r.x * r.x + r.y * r.y))
+  if (fx * fx + fz * fz < 0.01) {
+    fx = 2 * (r.w * r.z - r.x * r.y)
+    fz = -2 * (r.y * r.z + r.w * r.x)
+  }
+  const heading = Math.atan2(-fx, -fz)
   const x = finite(t.x), z = finite(t.z)
   const surface = seabedFloor(terrain, x, z, t.y)
   const floor = surface + (REST_HEIGHT[canonicalVehicleKind(kind)] ?? 0.7) + SWAP_CLEARANCE
@@ -169,7 +171,8 @@ export function createVehicleSwapper(
       if (disposed) throw new Error('Vehicle swapper disposed')
       const previous = slot.current
       // Aliases and retired names all build the buggy: asking for one while driving it is no change.
-      if (canonicalVehicleKind(kind) === canonicalVehicleKind(previous.kind)) return previous
+      const key = canonicalVehicleKind(kind)
+      if (key === canonicalVehicleKind(previous.kind)) return previous
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')
@@ -178,11 +181,10 @@ export function createVehicleSwapper(
         const held = body.isKinematic()
         const place = swapPlacement({
           position: body.translation(), rotation: body.rotation(),
-          linvel: held ? { x: 0, y: 0, z: 0 } : body.linvel(), angvel: held ? { x: 0, y: 0, z: 0 } : body.angvel(),
-        }, kind, terrain)
+          linvel: held ? ZERO_VEC : body.linvel(), angvel: held ? ZERO_VEC : body.angvel(),
+        }, key, terrain)
         const { position, heading } = place
 
-        const key = canonicalVehicleKind(kind)
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, heading)
         cache.set(key, next)
         next.teleport(position, heading)
