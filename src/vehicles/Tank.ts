@@ -54,9 +54,8 @@ const ROCK_LIMIT=.35
 
 // Scratch for applyForces. One set serves every tank: the step is not re-entrant.
 const Q=new THREE.Quaternion()
-const POSITION=new THREE.Vector3(),UP=new THREE.Vector3(),RIGHT=new THREE.Vector3(),DOWN=new THREE.Vector3(),VELOCITY=new THREE.Vector3(),ANGULAR=new THREE.Vector3()
-const ORIGIN=new THREE.Vector3(),NORMAL=new THREE.Vector3(),POINT=new THREE.Vector3(),POINT_VELOCITY=new THREE.Vector3(),LOCAL=new THREE.Vector3()
-const FORCE=new THREE.Vector3(),FORWARD=new THREE.Vector3(),SIDE=new THREE.Vector3(),APPLICATION=new THREE.Vector3(),AXIS=new THREE.Vector3()
+const POSITION=new THREE.Vector3(),UP=new THREE.Vector3(),DOWN=new THREE.Vector3(),VELOCITY=new THREE.Vector3(),ANGULAR=new THREE.Vector3()
+const ORIGIN=new THREE.Vector3(),FORCE=new THREE.Vector3(),AXIS=new THREE.Vector3()
 const ZERO={x:0,y:0,z:0},WORLD_UP=new THREE.Vector3(0,1,0)
 const COS_35=Math.cos(35*Math.PI/180),COS_130=Math.cos(130*Math.PI/180)
 
@@ -183,19 +182,17 @@ export class Tank extends Vehicle {
     const r02=xz+qwy,r12=yz-qwx,r22=1-(xx+yy)
     const position=POSITION.copy(this.stepPreReady ? this.stepPos : this.body.translation())
     const up=UP.set(r01,r11,r21)
-    const right=RIGHT.set(r00,r10,r20)
     const down=DOWN.set(-r01,-r11,-r21)
     const velocity=VELOCITY.copy(this.stepPreReady ? this.liquidState.preV : this.body.linvel())
-    const speedSq=velocity.lengthSq(),speed=speedSq>0?Math.sqrt(speedSq):0
-    const parked=this.input.brakes&&speed<3
+    const speedSq=velocity.lengthSq()
+    const parked=this.input.brakes&&speedSq<9
     // TankMe.js 7-19: stationary braking differs from the ordinary .01 drag and 2 angular drag.
     const rawW=this.stepPreReady ? this.liquidState.preW : this.body.angvel()
     if(!driven){ANGULAR.copy(rawW)}
     else if(parked){velocity.set(0,0,0);ANGULAR.set(0,0,0);this.body.setLinvel(ZERO,true);this.body.setAngvel(ZERO,true)}
     else{velocity.multiplyScalar(Math.max(0,1-.01*dt));this.body.setLinvel(velocity,true);ANGULAR.copy(rawW).multiplyScalar(Math.max(0,1-2*dt));this.body.setAngvel(ANGULAR,true)}
-    const com=this.body.worldCom()
     const f=Math.fround
-    const comX=f(com.x),comY=f(com.y),comZ=f(com.z)
+    let comX=0,comY=0,comZ=0,comRawX=0,comRawY=0,comRawZ=0,hasCom=false
     const vxF=f(velocity.x),vyF=f(velocity.y),vzF=f(velocity.z)
     const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
     const climbLimit=tankClimb.value,invClimbFade=1/CLIMB_FADE,rad2deg=180/Math.PI
@@ -217,61 +214,76 @@ export class Tank extends Vehicle {
         position.z+r20*lx+r21*CAST_Y+r22*lz,
       )
       const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
-      const normal=hit?NORMAL.copy(hit.normal1):NORMAL.copy(up)
-      if(hit){const nLenSq=normal.lengthSq();if(Math.abs(nLenSq-1)>1e-4&&nLenSq>1e-12)normal.multiplyScalar(1/Math.sqrt(nLenSq))}
-      const touching=!!hit&&normal.dot(up)>=.1
+      let nx=0,ny=0,nz=0,touching=false
+      if(hit){
+        const hn=hit.normal1
+        nx=hn.x;ny=hn.y;nz=hn.z
+        const nLenSq=nx*nx+ny*ny+nz*nz
+        if(Math.abs(nLenSq-1)>1e-4&&nLenSq>1e-12){const invN=1/Math.sqrt(nLenSq);nx*=invN;ny*=invN;nz*=invN}
+        touching=nx*r01+ny*r11+nz*r21>=.1
+      }
       // A pod off the ground droops a little and eases there, instead of snapping to a fixed offset.
-      const podTarget=hit&&touching?.5-hit.time_of_impact:-POD_DROOP
+      const podTarget=touching?.5-hit!.time_of_impact:-POD_DROOP
       this.podLift[i]+=(podTarget-this.podLift[i])*(podTarget<this.podLift[i]?liftDown:liftUp)
       // The pod turns on its arm to lie along the ground: the ground's slope in the hull's frame.
       let rockTarget=0
       if(touching){
-        const lieY=r01*normal.x+r11*normal.y+r21*normal.z
-        const lieZ=r02*normal.x+r12*normal.y+r22*normal.z
+        const lieY=r01*nx+r11*ny+r21*nz
+        const lieZ=r02*nx+r12*ny+r22*nz
         rockTarget=THREE.MathUtils.clamp(Math.atan2(lieZ,lieY),-ROCK_LIMIT,ROCK_LIMIT)
       }
       this.podRock[i]+=(rockTarget-this.podRock[i])*rockBlend
-      if(!hit||!touching)continue
+      if(!touching)continue
       this.groundedTracks++
-      const point=POINT.copy(hit.witness1)
-      const rx=f(f(point.x)-comX),ry=f(f(point.y)-comY),rz=f(f(point.z)-comZ)
+      if(!hasCom){
+        const com=this.body.worldCom()
+        comRawX=com.x;comRawY=com.y;comRawZ=com.z
+        comX=f(comRawX);comY=f(comRawY);comZ=f(comRawZ)
+        hasCom=true
+      }
+      const w1=hit!.witness1,px=w1.x,py=w1.y,pz=w1.z
+      const rx=f(f(px)-comX),ry=f(f(py)-comY),rz=f(f(pz)-comZ)
       const pvX=f(vxF+f(f(wy*rz)-f(wz*ry)))
       const pvY=f(vyF+f(f(wz*rx)-f(wx*rz)))
       const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx)))
-      const pointVelocity=POINT_VELOCITY.set(pvX,pvY,pvZ)
-      const v=LOCAL.set(
-        r00*pvX+r10*pvY+r20*pvZ,
-        r01*pvX+r11*pvY+r21*pvZ,
-        r02*pvX+r12*pvY+r22*pvZ,
-      ).clampLength(0,1000)
+      let lvx=r00*pvX+r10*pvY+r20*pvZ
+      let lvy=r01*pvX+r11*pvY+r21*pvZ
+      let lvz=r02*pvX+r12*pvY+r22*pvZ
+      const lvSq=lvx*lvx+lvy*lvy+lvz*lvz
+      if(lvSq>1e6){const s=1000/Math.sqrt(lvSq);lvx*=s;lvz*=s}
       // The belt runs with the ground under it, as the original scrolled its tread texture.
-      this.podRun[i]-=v.z*dt
+      this.podRun[i]-=lvz*dt
       if(!driven)continue
       // Replaces joint/contact support with a damped spring. Force formula below stays original.
-      const support=Math.max(0,(SPRING_LENGTH-hit.time_of_impact)*SPRING-pointVelocity.dot(normal)*DAMPER)
+      const support=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-(pvX*nx+pvY*ny+pvZ*nz)*DAMPER)
       if(support>0){
-        const sfx=normal.x*support,sfy=normal.y*support,sfz=normal.z*support
-        const srx=point.x-com.x,sry=point.y-com.y,srz=point.z-com.z
+        const sfx=nx*support,sfy=ny*support,sfz=nz*support
+        const srx=px-comRawX,sry=py-comRawY,srz=pz-comRawZ
         sumFx+=sfx;sumFy+=sfy;sumFz+=sfz
         sumTx+=sry*sfz-srz*sfy;sumTy+=srz*sfx-srx*sfz;sumTz+=srx*sfy-sry*sfx
       }
       if(parked&&!this.input.y)continue
-      const climb=normal.y>=cosClimbLimit?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(normal.y,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
+      const climb=ny>=cosClimbLimit?1:THREE.MathUtils.clamp(1-(Math.acos(THREE.MathUtils.clamp(ny,-1,1))*rad2deg-climbLimit)*invClimbFade,0,1)
       // forward and normal are orthogonal unit vectors, so forward x normal is already unit length.
-      const motor=this.motor(i,-v.z,dt,power,maxSpeed,invMaxSpeed,motorDecay)*climb,forward=FORWARD.copy(normal).cross(right).normalize(),side=SIDE.copy(forward).cross(normal)
-      // TankTrack.js 102-109: sideways150, rolling50, lift10, raised application point.
-      const force=side.multiplyScalar(-v.x*150).addScaledVector(normal,10).addScaledVector(forward,Math.abs(motor)>.1?motor:v.z*50)
-      const app=APPLICATION.copy(point).addScaledVector(up,gripHeight)
-      const arx=app.x-com.x,ary=app.y-com.y,arz=app.z-com.z
-      sumFx+=force.x;sumFy+=force.y;sumFz+=force.z
-      sumTx+=ary*force.z-arz*force.y;sumTy+=arz*force.x-arx*force.z;sumTz+=arx*force.y-ary*force.x
+      const motor=this.motor(i,-lvz,dt,power,maxSpeed,invMaxSpeed,motorDecay)*climb
+      let fx=ny*r20-nz*r10,fy=nz*r00-nx*r20,fz=nx*r10-ny*r00
+      const fLenSq=fx*fx+fy*fy+fz*fz
+      if(fLenSq>0){const invF=1/Math.sqrt(fLenSq);fx*=invF;fy*=invF;fz*=invF}
+      const sx=fy*nz-fz*ny,sy=fz*nx-fx*nz,sz=fx*ny-fy*nx
+      const lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      const forceX=sx*lat+nx*10+fx*fwd
+      const forceY=sy*lat+ny*10+fy*fwd
+      const forceZ=sz*lat+nz*10+fz*fwd
+      const arx=px+r01*gripHeight-comRawX,ary=py+r11*gripHeight-comRawY,arz=pz+r21*gripHeight-comRawZ
+      sumFx+=forceX;sumFy+=forceY;sumFz+=forceZ
+      sumTx+=ary*forceZ-arz*forceY;sumTy+=arz*forceX-arx*forceZ;sumTz+=arx*forceY-ary*forceX
     }
     this.wheelsGrounded=this.groundedTracks
     if(!driven)return
     // TankMe.js 26-40: recovery only when the overturned hull touches terrain. TankMe.js 27
     // skips it inside a zorb ball.
-    if(up.y>COS_35||this.zorbed)this.bellyUp=false
-    if(!this.zorbed&&up.y<COS_130&&speed*speed<20&&ANGULAR.lengthSq()<5){
+    if(r11>COS_35||this.zorbed)this.bellyUp=false
+    if(!this.zorbed&&r11<COS_130&&speedSq<20&&ANGULAR.lengthSq()<5){
       this.bellyRay.origin=position
       const hit=this.game.world.castRay(this.bellyRay,1.8,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
       if(hit)this.bellyUp=true
