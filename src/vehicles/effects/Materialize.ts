@@ -144,6 +144,8 @@ export const CLOUD_SLOTS=[32,96,160] as const
 const CLOUD_LIFE=.6,BURST_LIFE=.9
 /** Seconds over which the cloud gathers. */
 const FADE_IN=.2
+const INV_FADE_IN=1/FADE_IN
+const COS_ARC=Math.cos(1.4),SIN_ARC=Math.sin(1.4)
 /** Luminous white with a light blue tint, linear: the hot part of the cloud. */
 const CLOUD_TINT=new T.Color(.82,.92,1),ARC_TINT=new T.Color(.7,.85,1)
 /**
@@ -190,20 +192,14 @@ export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'li
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 /** A soft round puff, white in its body and pale blue at its frayed rim. */
-const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number)=>{
-  // mx_fractal_noise_float >= -1 => n*0.25 >= -0.25, so |p| >= 1.25 (d2 >= 1.5625) always clamps r to 1 with alpha 0.
-  const out = Fn(() => {
-    const res = vec4(0.55, 0.75, 1, 0).toVar()
-    const d2 = p.dot(p).toVar()
-    If(d2.lessThan(1.5625), () => {
-      const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
-      const r=d2.sqrt().add(n.mul(.25)).clamp(0,1).toVar()
-      const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
-      res.assign(vec4(mix(vec3(.55,.75,1),vec3(1,1,1),core),body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)))
-    })
-    return res
-  })().toVar()
-  return {rgb:out.xyz,alpha:out.w}
+const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
+  // ParticleBatch already guards pLenSq < 1.0 and passes pLen = sqrt(pLenSq): reuse pLen to skip
+  // a redundant dot, branch, and sqrt on every cloud particle fragment.
+  const dist:N = pLen ?? p.length()
+  const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
+  const r=dist.add(n.mul(.25)).clamp(0,1).toVar()
+  const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
+  return {rgb:mix(vec3(.55,.75,1),vec3(1,1,1),core),alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
 export function restHeight(vehicle:Vehicle):number {
@@ -359,7 +355,8 @@ export class Materialize implements System {
     const body=vehicle.body
     const carry=options.carry
     // A switch at speed is not held: the vehicle carries on, its cloud travelling with it.
-    const moving=!!carry&&Math.hypot(carry.linvel.x,carry.linvel.y,carry.linvel.z)>Number(materializeMovingSpeed.value)
+    const moveThreshold=Number(materializeMovingSpeed.value)
+    const moving=!!carry&&(moveThreshold<0||(carry.linvel.x*carry.linvel.x+carry.linvel.y*carry.linvel.y+carry.linvel.z*carry.linvel.z)>moveThreshold*moveThreshold)
     const holds=(options.hold??true)&&!moving
     let hold=this.find(vehicle)
     if(hold)this.cue('materializeCancel',hold)
@@ -503,12 +500,14 @@ export class Materialize implements System {
       for(const hold of this.holds){
         if(hold.staged)continue
         hold.shown+=dt
-        hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
+        const ramp=Math.min(1,hold.shown*INV_FADE_IN)
+        hold.owed+=rate*dt*ramp
         const centre=hold.holds?hold.point:hold.vehicle.object.position
         if(pad&&!hold.departing&&hold.seconds>0){
           const size=this.terrain.wrapSize
-          const distance=size ? wrapDistance(centre.x,centre.z,pad.x,pad.z,size) : Math.hypot(centre.x-pad.x,centre.z-pad.z)
-          const edge=Math.min(FADE_IN,hold.seconds/2)
+          const dx=centre.x-pad.x,dz=centre.z-pad.z
+          const distance=size ? wrapDistance(centre.x,centre.z,pad.x,pad.z,size) : Math.sqrt(dx*dx+dz*dz)
+          const edge=Math.min(FADE_IN,hold.seconds*0.5)
           const fade=T.MathUtils.smoothstep(Math.min(hold.elapsed,hold.seconds-hold.elapsed),0,edge)
           if(distance<=PAD_DECK_RADIUS)padGlow=Math.max(padGlow,fade)
         }
@@ -516,7 +515,7 @@ export class Materialize implements System {
         inherited.copy(hold.motion)
         this.colorsOf(hold.vehicle)
         // Arriving, the cloud is drawn in; departing, it drifts out, at half the rate.
-        if(hold.departing)hold.owed-=rate*dt*.5*Math.min(1,hold.shown/FADE_IN)
+        if(hold.departing)hold.owed-=rate*dt*.5*ramp
         while(hold.owed>=1){hold.owed--;this.puff(centre,hold.departing)}
         inherited.set(0,0,0)
         if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
@@ -627,8 +626,10 @@ export class Materialize implements System {
   /** A tiny fast spark for the optional sizzle. */
   private arc(centre:T.Vector3):void {
     const size=Number(materializeCloudSize.value),angle=this.noise()*Math.PI*2,speed=5+this.noise()*5
-    at.set(centre.x+Math.cos(angle)*.8*size,centre.y+(this.noise()-.5)*size,centre.z+Math.sin(angle)*.8*size)
-    velocity.set(Math.cos(angle+1.4)*speed,(this.noise()-.5)*speed,Math.sin(angle+1.4)*speed)
+    const ca=Math.cos(angle),sa=Math.sin(angle)
+    const r=0.8*size
+    at.set(centre.x+ca*r,centre.y+(this.noise()-.5)*size,centre.z+sa*r)
+    velocity.set((ca*COS_ARC-sa*SIN_ARC)*speed,(this.noise()-.5)*speed,(sa*COS_ARC+ca*SIN_ARC)*speed)
     this.cloud.emit(at,velocity,.12,.12*size,-.5,tint.copy(ARC_TINT).multiplyScalar(3*Number(materializeBrightness.value)))
     this.aliveUntil=Math.max(this.aliveUntil,this.clock+.12)
   }
