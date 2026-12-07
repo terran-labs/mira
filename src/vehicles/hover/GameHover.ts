@@ -74,6 +74,8 @@ export const hoverRingBobSeed = defineParam<number>({ id: 'hover.ringBobSeed', l
 /** Lift-pad oval semi-axes tucked cleanly inside Lowwing's four dark pad recesses, metres. */
 const PORT_RX = .135, PORT_RZ = .175
 const HOVER_SHAPE = { main: 4, port: 2.6, ports: 'frustum' as const, portWidth: [.78, 1.04] as const }
+const INV_PORT_DESIGNED = 1 / (HOVER_SHAPE.port * PORT_RX)
+const INV_3 = 1 / 3
 const HOVER_PORT_LOOK = { portRings: 2, portSolid: 0, portSharp: 16, portFade: 2.6 }
 const plumeGeometry = new Map<string, THREE.BufferGeometry>()
 
@@ -109,6 +111,7 @@ export class GameHover {
   }
   /** Each pad's smoothed push, as drawn. */
   private readonly pads = [0, 0, 0, 0]
+  private padsDirty = true
   private readonly subLevels?: [HoverBody, HoverBody, HoverBody]
   private warmingSub = false
   private warmingSubOnly = false
@@ -173,8 +176,12 @@ export class GameHover {
 
   private showLevel(): void {
     const sub = this.showsSub(this.subFold)
-    this.levels.forEach((h, i) => { h.object.visible = (!sub || this.warmingSub) && !this.warmingSubOnly && i === this.level })
-    this.subLevels?.forEach((h, i) => { h.object.visible = (sub || this.warmingSub) && i === this.level })
+    const showMain = (!sub || this.warmingSub) && !this.warmingSubOnly
+    const showSub = sub || this.warmingSub
+    for (let i = 0; i < 3; i++) this.levels[i].object.visible = showMain && i === this.level
+    if (this.subLevels) {
+      for (let i = 0; i < 3; i++) this.subLevels[i].object.visible = showSub && i === this.level
+    }
   }
 
   /** The simulation supplies the target mode and normalized dive trim. */
@@ -259,9 +266,8 @@ export class GameHover {
       this.plume.setLook(look)
     }
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
-    const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
-    const designed = HOVER_SHAPE.port * PORT_RX
-    const reach = (Math.min(hoverLiftReach.value, Math.max(.08, ground * .65)) * (1 + .8 * jumpFlare)) / designed
+    const near = Math.max(0, Math.min(1, 1 - (ground - 1) * INV_3))
+    const reach = Math.min(hoverLiftReach.value, Math.max(.08, ground * .65)) * (1 + .8 * jumpFlare) * INV_PORT_DESIGNED
     const portStrength = (.45 + .45 * throttle) * (.65 + .35 * near) * hoverLiftStrength.value * running * (1 + 1.8 * jumpFlare)
     this.plume.setLevels(rearLength, rearStrength, reach, portStrength)
   }
@@ -281,9 +287,11 @@ export class GameHover {
     const padResp = hoverPadResponse.value
     const padSmooth = hoverPadSmoothing.value
     const upScale = jumpFlare > .2 ? .25 : 1
+    const jumpBoost = 2.8 * jumpFlare
+    let changed = this.padsDirty
     for (let i = 0; i < 4; i++) {
       // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
-      const p = (push?.[i] ?? 0) + 2.8 * jumpFlare, target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
+      const p = (push?.[i] ?? 0) + jumpBoost, target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
       if (step > 0 && target !== pads[i]) {
         let alpha: number
         if (target > pads[i]) {
@@ -300,9 +308,13 @@ export class GameHover {
           alpha = this.cachedDownAlpha
         }
         pads[i] += (target - pads[i]) * alpha
+        changed = true
       }
     }
-    this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
+    if (changed) {
+      this.padsDirty = false
+      this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
+    }
     const h = this.subLevels && this.subFold > 0 && this.level < 2 ? this.subLevels[this.level] : this.levels[this.level]
     if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt * this.airDrive, eased, running) }
     if (running && this.subFold > 0) h.spinSub(step, eased)
