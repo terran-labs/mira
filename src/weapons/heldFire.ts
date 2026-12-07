@@ -18,6 +18,10 @@
  * Players only: a bot's gear keeps its own press logic, unchanged. Client input only: nothing
  * here is sent, and a gear's action is sent exactly as a pressed one always was.
  */
+const EDGE_NONE = Object.freeze({ pressed: false, released: false })
+const EDGE_PRESSED = Object.freeze({ pressed: true, released: false })
+const EDGE_RELEASED = Object.freeze({ pressed: false, released: true })
+
 export class HeldFire {
   /** Set by clear(): the button must be let go before it counts again. */
   private blocked = false
@@ -25,11 +29,13 @@ export class HeldFire {
   held = false
 
   /** One step: the raw button and whether this gear is in hand. Returns `held`'s edges. */
-  step(button: boolean, inHand: boolean): { pressed: boolean; released: boolean } {
+  step(button: boolean, inHand: boolean): { readonly pressed: boolean; readonly released: boolean } {
     const before = this.held
     if (!button) this.blocked = false
-    this.held = button && inHand && !this.blocked
-    return { pressed: this.held && !before, released: before && !this.held }
+    const next = button && inHand && !this.blocked
+    this.held = next
+    if (next === before) return EDGE_NONE
+    return next ? EDGE_PRESSED : EDGE_RELEASED
   }
 
   /** End the intent now; the button must be let go and pressed again to start the next. */
