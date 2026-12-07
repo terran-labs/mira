@@ -11,11 +11,21 @@ export function ringVertexInto(ix: number, iz: number, spacing: number, ox: numb
   eyeX: number, eyeZ: number, halfTile: number, out: { x: number; z: number },
   start = MORPH_START, end = MORPH_END, canMorph = true): void {
   const wx = ox + ix * spacing, wz = oz + iz * spacing
-  const distance = Math.max(Math.abs(wx - eyeX), Math.abs(wz - eyeZ)) / spacing
-  const t = canMorph ? Math.max(0, Math.min(1, (distance - start) / (end - start))) : 0
-  const morph = t * t * (3 - 2 * t)
-  out.x = Math.max(eyeX - halfTile, Math.min(eyeX + halfTile, wx - (ix & 1) * (1 - 2 * (iz & 1)) * spacing * morph))
-  out.z = Math.max(eyeZ - halfTile, Math.min(eyeZ + halfTile, wz - (iz & 1) * spacing * morph))
+  let px = wx, pz = wz
+  if (canMorph) {
+    const dx = Math.abs(wx - eyeX), dz = Math.abs(wz - eyeZ)
+    const distance = (dx > dz ? dx : dz) / spacing
+    if (distance > start) {
+      const t = distance >= end ? 1 : (distance - start) / (end - start)
+      const morph = t * t * (3 - 2 * t) * spacing
+      px -= (ix & 1) * (1 - 2 * (iz & 1)) * morph
+      pz -= (iz & 1) * morph
+    }
+  }
+  const minX = eyeX - halfTile, maxX = eyeX + halfTile
+  const minZ = eyeZ - halfTile, maxZ = eyeZ + halfTile
+  out.x = px < minX ? minX : px > maxX ? maxX : px
+  out.z = pz < minZ ? minZ : pz > maxZ ? maxZ : pz
 }
 
 /** Unbent world position of a morphed vertex. Keep in step with ClipmapField.nodes(). */
