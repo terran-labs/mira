@@ -48,6 +48,7 @@ import {
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
+import { nightAmount } from '../../world/sky/skyMath'
 import { seaLevel } from '../../world/seaLevel'
 import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
@@ -139,6 +140,12 @@ export function marchShare(index: number, steps: number, near: number): number {
 export function fogDensityAt(above: number, density: number, falloff: number): number {
   const h = Math.max(0, above) / Math.max(1, falloff)
   return Math.max(0, density) * (FOG_ALTITUDE_FLOOR + (1 - FOG_ALTITUDE_FLOOR) * Math.exp(-h))
+}
+
+/** The solar shafts fade with the sun even when the scene light turns toward the moon. */
+export function fogSunShaftShare(sunY: number, lightY: number): number {
+  if (!Number.isFinite(sunY) || !Number.isFinite(lightY)) return 0
+  return (1 - nightAmount(sunY)) * Math.max(0, Math.min(1, lightY * 12))
 }
 
 /**
@@ -345,6 +352,7 @@ export function volumetricFog(
   const sunlight = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     const c = source.sunColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
+  const lightUp = synced(0, () => fogSunShaftShare(source.sunDirection.y, (source.lightDirection ?? source.sunDirection).y))
   const skylight = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
@@ -374,8 +382,6 @@ export function volumetricFog(
       const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
       const invSqrtBase = inverseSqrt(base).toVar()
       const phase = float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
-      // The moon lights the fog too; a light at or under the horizon lights none of it.
-      const lightUp = towardLight.y.mul(12).clamp(0, 1).toVar()
       const hasShadow = count.greaterThan(0.5).toVar()
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
       const sunTerm = sunlight.mul(tint).mul(phase).mul(lightUp).mul(hasShadow.select(1, 0)).toVar()

@@ -13,7 +13,7 @@ import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import {
   FOG_ALTITUDE_FLOOR, FOG_BEAM_KNEE, FOG_CASCADE_SLOTS, FOG_PHASE_CAP, FOG_SHADE_MOST, beamShare, fogDensityAt, henyeyGreenstein, marchShare, usableCascades,
-  volumetricFogAmount, volumetricFogSpec,
+  fogSunShaftShare, volumetricFogAmount, volumetricFogSpec,
 } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS, shaftLook } from '../../src/world/weather/shaftLooks'
 import {
@@ -22,6 +22,16 @@ import {
 } from '../../src/world/weather/terrainShade'
 
 const levels = LEVELS.map((_, i) => i as QualityLevel)
+
+it('keeps moonlit mist without projecting daytime sun shafts across a night sky', () => {
+  const moonY = 0.48
+  expect(fogSunShaftShare(-0.756, moonY)).toBe(0)
+  expect(fogSunShaftShare(-0.1, moonY)).toBeGreaterThan(0)
+  expect(fogSunShaftShare(-0.1, moonY)).toBeLessThan(1)
+  expect(fogSunShaftShare(0.5, 0.5)).toBe(1)
+  expect(fogSunShaftShare(0.5, -0.1)).toBe(0)
+  expect(volumetricFogAmount(1, 1, 0)).toBe(1)
+})
 
 describe('volumetric fog quality placement', () => {
   it('gives march steps to Cinematic and Ultra only', () => {

@@ -828,7 +828,12 @@ export function cloudVolumeStrata(
           const sunDeck = float(0).toVar()
           If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
           const deck = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
-          const deckSun = deck.sunlight.toVar(), deckDir = deck.toward.toVar()
+          // Look 2 strengthens sunlight for its multiple scattering octaves. Moonlight
+          // already has its cloud scattering share and needs no daytime boost.
+          const deckSun = atlasLook
+            ? deck.sunlight.mul(mix(float(1), float(1 / SUN_GAIN), select(terminatorOn, deck.night, night))).toVar()
+            : deck.sunlight.toVar()
+          const deckDir = deck.toward.toVar()
           const cos = dot(direction, deckDir).toVar()
           // Light scattered once keeps its direction: the forward lobe and the silver lining
           // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
