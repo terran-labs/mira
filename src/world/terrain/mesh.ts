@@ -96,54 +96,68 @@ export interface TerrainMeshes {
 function chunkIndices(cells: number, stride: number): Uint32Array {
   const v = cells + 1
   const skirtBase = v * v
-  const out: number[] = []
+  const steps = Math.ceil(cells / stride)
+  const out = new Uint32Array(steps * steps * 6 + 4 * steps * 12)
+  let o = 0
+  const strideV = stride * v
   for (let z = 0; z < cells; z += stride) {
+    const row = z * v
     for (let x = 0; x < cells; x += stride) {
-      const a = z * v + x // (x, z)
+      const a = row + x // (x, z)
       const b = a + stride // (x + s, z)
-      const c = a + stride * v // (x, z + s)
+      const c = a + strideV // (x, z + s)
       const e = c + stride // (x + s, z + s)
       // Anti-diagonal b to c, as Rapier splits cells. Counter-clockwise seen from above.
-      out.push(a, c, b, b, c, e)
+      out[o++] = a; out[o++] = c; out[o++] = b
+      out[o++] = b; out[o++] = c; out[o++] = e
     }
   }
-  const border = (edge: number, k: number) =>
-    edge === 0 ? k : edge === 1 ? cells * v + k : edge === 2 ? k * v : k * v + cells
+  const cellsV = cells * v
   for (let edge = 0; edge < 4; edge++) {
+    const skirtRow = skirtBase + edge * v
     for (let k = 0; k < cells; k += stride) {
-      const t0 = border(edge, k)
-      const t1 = border(edge, k + stride)
-      const s0 = skirtBase + edge * v + k
-      const s1 = skirtBase + edge * v + k + stride
-      out.push(t0, s0, t1, t1, s0, s1, t0, t1, s0, t1, s1, s0)
+      const k1 = k + stride
+      const t0 = edge === 0 ? k : edge === 1 ? cellsV + k : edge === 2 ? k * v : k * v + cells
+      const t1 = edge === 0 ? k1 : edge === 1 ? cellsV + k1 : edge === 2 ? k1 * v : k1 * v + cells
+      const s0 = skirtRow + k
+      const s1 = skirtRow + k1
+      out[o++] = t0; out[o++] = s0; out[o++] = t1
+      out[o++] = t1; out[o++] = s0; out[o++] = s1
+      out[o++] = t0; out[o++] = t1; out[o++] = s0
+      out[o++] = t1; out[o++] = s1; out[o++] = s0
     }
   }
-  return new Uint32Array(out)
+  return out
 }
 
 /** RMS + 5% peak vertical deviation (m) of the coarser `stride` mesh vs the full grid. */
 function chunkErrorMetric(P: Float32Array, cells: number, stride: number): number {
   if (cells < stride || stride <= 1) return 0
   const v = cells + 1
+  const invStride = 1 / stride
+  const strideV = stride * v
   let worst = 0
   let sumSq = 0
   let count = 0
   for (let mz = 0; mz + stride <= cells; mz += stride) {
+    const mzV = mz * v
     for (let mx = 0; mx + stride <= cells; mx += stride) {
-      const i00 = mz * v + mx
+      const i00 = mzV + mx
       const h00 = P[i00 * 3 + 1]
       const h10 = P[(i00 + stride) * 3 + 1]
-      const h01 = P[(i00 + stride * v) * 3 + 1]
-      const h11 = P[(i00 + stride * v + stride) * 3 + 1]
+      const h01 = P[(i00 + strideV) * 3 + 1]
+      const h11 = P[(i00 + strideV + stride) * 3 + 1]
+      const d10 = h10 - h00, d01 = h01 - h00
+      const d01_11 = h01 - h11, d10_11 = h10 - h11
       for (let dz = 0; dz <= stride; dz++) {
-        const fz = dz / stride
+        const fz = dz * invStride
         const row = (mz + dz) * v + mx
         for (let dx = 0; dx <= stride; dx++) {
           if ((dx === 0 || dx === stride) && (dz === 0 || dz === stride)) continue
-          const fx = dx / stride
+          const fx = dx * invStride
           const approx = fx + fz <= 1
-            ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
-            : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+            ? h00 + d10 * fx + d01 * fz
+            : h11 + d01_11 * (1 - fx) + d10_11 * (1 - fz)
           const diff = Math.abs(P[(row + dx) * 3 + 1] - approx)
           if (diff > worst) worst = diff
           sumSq += diff * diff
@@ -188,39 +202,46 @@ function fillChunk(
   const roadEdge = ROAD_FLAT_HALF + ROAD_SHOULDER
   let hasRoad = false
   const copy = (to: number, from: number, dy: number) => {
-    P[to * 3] = P[from * 3]
-    P[to * 3 + 1] = P[from * 3 + 1] - dy
-    P[to * 3 + 2] = P[from * 3 + 2]
-    N[to * 3] = N[from * 3]
-    N[to * 3 + 1] = N[from * 3 + 1]
-    N[to * 3 + 2] = N[from * 3 + 2]
+    const to3 = to * 3, from3 = from * 3
+    P[to3] = P[from3]
+    P[to3 + 1] = P[from3 + 1] - dy
+    P[to3 + 2] = P[from3 + 2]
+    N[to3] = N[from3]
+    N[to3 + 1] = N[from3 + 1]
+    N[to3 + 2] = N[from3 + 2]
     V[to] = V[from]
     RD[to] = RD[from]
   }
+  const nM1 = n - 1
+  const nM2 = n - 2
+  const wrapZ = nM2 * n
   let k = 0
+  let pOff = 0
   for (let z = 0; z <= cells; z++) {
     const iz = z0 + z
     const pz = -half + iz * c
     const rowBase = iz * n
-    for (let x = 0; x <= cells; x++, k++) {
+    const downOff = iz > 0 ? -n : wrapZ
+    const upOff = iz < nM1 ? n : -wrapZ
+    for (let x = 0; x <= cells; x++, k++, pOff += 3) {
       const ix = x0 + x
       const i = rowBase + ix
-      P[k * 3] = -half + ix * c
-      P[k * 3 + 1] = h[i]
-      P[k * 3 + 2] = pz
+      P[pOff] = -half + ix * c
+      P[pOff + 1] = h[i]
+      P[pOff + 2] = pz
       // Smooth vertex normals from central differences; the shading looks better than the
       // faceted physics normals and differs from them by a few degrees at most. Neighbours
       // wrap across the seam (sample n - 1 is sample 0), so both sides shade alike.
-      const l = h[ix > 0 ? i - 1 : i + n - 2]
-      const r = h[ix < n - 1 ? i + 1 : i - (n - 2)]
-      const d = h[iz > 0 ? i - n : i + (n - 2) * n]
-      const u = h[iz < n - 1 ? i + n : i - (n - 2) * n]
+      const l = h[ix > 0 ? i - 1 : i + nM2]
+      const r = h[ix < nM1 ? i + 1 : i - nM2]
+      const d = h[i + downOff]
+      const u = h[i + upOff]
       const dx = (r - l) * inv2c
       const dz = (u - d) * inv2c
       const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
-      N[k * 3] = -dx * inv
-      N[k * 3 + 1] = inv
-      N[k * 3 + 2] = -dz * inv
+      N[pOff] = -dx * inv
+      N[pOff + 1] = inv
+      N[pOff + 2] = -dz * inv
       V[k] = volcanicData[i]
       const rd = roadDistData[i]
       RD[k] = rd
@@ -241,8 +262,9 @@ function fillChunk(
   let pIdx = 0
   let cellIdx = 0
   for (let z = 0; z < cells; z++) {
+    const rowBase = z * v
     for (let x = 0; x < cells; x++, cellIdx++) {
-      const a = z * v + x
+      const a = rowBase + x
       const b = a + 1
       const cIdx = a + v
       const e = cIdx + 1
@@ -289,10 +311,6 @@ function fillChunk(
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
 
-  let lastCamX = NaN, lastCamY = NaN, lastCamZ = NaN
-  let lastCurved = false, lastHx = NaN, lastHz = NaN, lastHR = NaN, lastEyeMargin = NaN
-  const invalidateLodCache = () => { lastCamX = NaN }
-
   return {
     err1: chunkErrorMetric(P, cells, Math.min(2, cells)),
     err2: chunkErrorMetric(P, cells, Math.min(4, cells)),
@@ -302,6 +320,8 @@ function fillChunk(
 
 interface Chunk {
   detail?: CliffDetail
+  detailPosArr?: Float32Array
+  detailIdxArr?: THREE.TypedArray
   source: TerrainData
   x0: number
   z0: number
@@ -362,6 +382,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   const applyDetail = (ch: Chunk) => {
     ch.detail?.geometry.dispose()
     ch.detail = subdivide ? refineCliffs(ch.base, ch.source, ch.x0, ch.z0, cells, CLIFF_ROAD_CLEAR, CLIFF_FLIP_NY) : undefined
+    ch.detailPosArr = ch.detail ? (ch.detail.geometry.getAttribute('position').array as Float32Array) : undefined
+    ch.detailIdxArr = ch.detail ? ch.detail.geometry.index!.array : undefined
     ch.levels[0].geometry = ch.detail?.geometry ?? ch.base
   }
 
@@ -511,7 +533,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const cz = Math.min(perSide - 1, Math.floor(gz * invCells))
       const ch = chunks[cz * perSide + cx]
       const stride = Math.min(STRIDES[ch.level], cells)
-      const invStride = 1 / stride
+      const invStride = stride === 1 ? 1 : stride === 2 ? 0.5 : stride === 4 ? 0.25 : 1 / stride
       const lx = gx - ch.x0, lz = gz - ch.z0
       const ix = Math.min(cells - stride, Math.floor(lx * invStride) * stride)
       const iz = Math.min(cells - stride, Math.floor(lz * invStride) * stride)
@@ -521,9 +543,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         if (start >= 0) {
           const sx = Math.min(1, Math.floor(fx * 2)), sz = Math.min(1, Math.floor(fz * 2))
           const u = fx * 2 - sx, v = fz * 2 - sz
-          const geometry = ch.detail.geometry
-          const posArr = geometry.getAttribute('position').array as Float32Array
-          const idxArr = geometry.index!.array
+          const posArr = ch.detailPosArr!
+          const idxArr = ch.detailIdxArr!
           const first = start + (2 * sz + sx) * 6
           if (u + v <= 1) {
             return posArr[idxArr[first] * 3 + 1] * (1 - u - v)
