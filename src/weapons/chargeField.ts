@@ -3,7 +3,7 @@
  * sees a translucent centre, while an observer sees a short tip along the aim.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, cross, exp, float, floor, fract, mix, normalize, positionGeometry, positionWorld, sin, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, cross, exp, float, floor, fract, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -13,6 +13,17 @@ import { thunderChargeFocus, thunderChargeGlow, thunderChargeLength, thunderChar
 import { sharedLook, warmGear } from './warm'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
+
+const hermite = (x: N, e0: number, invSpan: number): T.Node<'float'> => {
+  const scaled = e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)
+  const t = scaled.clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): T.Node<'float'> => {
+  const diff = float(e1).sub(x)
+  const t = (invSpan === 1 ? diff : diff.mul(invSpan)).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 /** Vehicles that can charge in view at once; one more finds no slot and draws nothing. */
 export const CHARGE_SLOTS = 12
@@ -160,7 +171,7 @@ export class ChargeField {
     const corner: N = positionGeometry
     const isOrb: N = seed.w.equal(ORB), isTip: N = seed.w.equal(TIP)
     const charge: N = where.w.clamp(0, 1).toVar(), origin: N = where.xyz
-    const eye: N = float(1).sub(smoothstep(EYE_NEAR, EYE_FAR, cameraPosition.sub(origin).length())).toVar()
+    const eye: N = invHermite(cameraPosition.sub(origin).length(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)).toVar()
     const reach: N = this.reach.mul(charge.mul(0.28).add(0.72)).toVar()
     const run: N = fract(seed.x.add(way.w.mul(0.46))).toVar()
     const rank: N = fract(seed.y)
@@ -204,7 +215,7 @@ export class ChargeField {
     const meta: N = Fn(() => {
       const m = vec4(0, seed.w, 0, seed.z).toVar()
       If(shown, () => {
-        const envelope = smoothstep(0, 0.13, run).mul(float(1).sub(smoothstep(0.80, 1, run)))
+        const envelope = hermite(run, 0, 1 / 0.13).mul(invHermite(run, 1, 5))
         const power = isOrb.select(float(1), isTip.select(float(1).sub(eye), envelope))
           .mul(charge.mul(0.57).add(0.43)).mul(hotExposureNode()).mul(this.glow)
         m.assign(vec4(power, seed.w, eye, seed.z))
@@ -219,8 +230,8 @@ export class ChargeField {
         If(meta.y.greaterThan(1.5), () => {
           const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
           If(weight.greaterThan(0.001), () => {
-            const end = float(1).sub(smoothstep(-0.65, 1, xy.y))
-            const width = float(1).sub(smoothstep(0, 1, xy.x.abs()))
+            const end = invHermite(xy.y, 1, 1 / 1.65)
+            const width = invHermite(xy.x.abs(), 1, 1)
             out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
           })
         }).Else(() => {
@@ -231,7 +242,7 @@ export class ChargeField {
             If(weight.greaterThan(0.001), () => {
               // Project soft gas lobes through the sphere. Their emission falls continuously
               // with radius, so even the bright body has no solid silhouette.
-              const fade = float(1).sub(smoothstep(0.60, 1, r2))
+              const fade = invHermite(r2, 1, 2.5)
               const halo = exp(r2.mul(-3.9)).mul(fade).toVar()
               const body = exp(r2.mul(-9)).toVar()
               const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
@@ -251,7 +262,7 @@ export class ChargeField {
                 const core = warm.mul(body.mul(body).mul(1.3))
                 // At the driver's eye, leave the scene visible through the centre. The curved
                 // filaments carry the light around the reticle as well as through the shell.
-                const transmission = mix(float(1), smoothstep(0, 0.19, r2).mul(0.53).add(0.23), meta.z)
+                const transmission = mix(float(1), hermite(r2, 0, 1 / 0.19).mul(0.53).add(0.23), meta.z)
                 out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission), weight))
               }).Else(() => {
                 const core = body.mul(body)
