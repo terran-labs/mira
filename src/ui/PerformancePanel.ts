@@ -3,7 +3,7 @@ import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
-import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
+import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -431,26 +431,35 @@ export class PerformancePanel {
   }
 
   /**
-   * The resolution row: the player's percentage (or Auto, with what Auto draws now), and the
-   * render size in pixels. `preview` is a value being dragged, not yet applied.
+   * Show the current framebuffer size. While dragging, preview the selectable size until release.
    */
   private renderResolution(preview?: number): void {
     const state = this.state
     if (!state || state.devicePixelRatio === undefined) return
     const dpr = state.devicePixelRatio || 1
+    const range = this.resolutionRange
+    if (preview === undefined && range.matches(':active')) return
+    if (preview !== undefined) preview = renderResolution(preview) ?? RENDER_RESOLUTION.min
     const chosen = preview ?? state.resolution
     const ratio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
-    const share = chosen ?? ratio / dpr
-    const range = this.resolutionRange
-    // A slider in the player's hand keeps its own position.
-    if (preview === undefined && document.activeElement !== range) range.value = String(Math.round(Math.min(1, Math.max(0.5, share)) * 20) * 5)
+    const percent = Math.round((preview ?? ratio / dpr) * 100)
+    // Auto can land below the manual minimum or between selectable steps. A native
+    // range would otherwise clamp its thumb even while its output showed the live value.
+    range.min = String(Math.min(RENDER_RESOLUTION.min * 100, percent))
+    const step = RENDER_RESOLUTION.step * 100
+    range.step = String(percent % step === 0 ? step : 1)
+    range.value = String(percent)
     this.resRow.classList.toggle('is-auto', chosen === null)
     // At Auto the number is what Auto draws now; the filled Auto button says who chose it.
-    this.resValueEl.textContent = `${formatInt(Math.round(share * 100))}%`
+    this.resValueEl.textContent = `${formatInt(percent)}%`
     this.resAutoBtn.setAttribute('aria-pressed', String(chosen === null)); this.resAutoBtn.classList.toggle('is-on', chosen === null)
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'Auto', name: 'Render resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${chosen === null ? ' · set by Auto' : ''}`
+    let detail = chosen === null ? ' · set by Auto' : ''
+    if (preview === undefined && state.resolution !== null && ratio < topRatio(dpr, state.resolution) - 0.005) {
+      detail = ` · Auto reduced from ${formatInt(Math.round(state.resolution * 100))}%`
+    }
+    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${detail}`
   }
 
   private levelName(index: number): string {

@@ -4,7 +4,7 @@
  * a cloud as it sets. No renderer imports, so tests and tools can read it; the shader in
  * cloudStrata.ts builds the same formulas as nodes and takes the per-frame colours from here.
  */
-import { moonAmount, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
+import { moonAmount, nightAmount, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
 
 /** What one planet's sky carries. Every amount is 0 for none. */
 export interface CloudStrata {
@@ -37,8 +37,33 @@ export interface CloudSky {
   toward: RGB
   /** The planet's twilight tint, brightest channel 1. */
   twilight: RGB
-  /** An aurora's colour times how much of it is out, 0 when none. */
+  /** Diffuse sky radiance from the aurora, in the same linear units as zenith. */
   aurora: RGB
+}
+
+/** Overhead light incident on a cloud top, including the diffuse auroral tint. */
+export function cloudZenith(sky: CloudSky, out: RGB): RGB {
+  for (let i = 0; i < 3; i++) out[i] = sky.zenith[i] + 0.6 * sky.aurora[i]
+  return out
+}
+
+/** Night clouds scatter a fraction of the sky and the surface's moonlight. The glow
+ * dial controls moonlit detail; at zero the cloud still silhouettes the sky behind it. */
+export function cloudNightScattering(sunY: number, glow: number, out = { ambient: 1, moon: 1, night: 0 }) {
+  const night = nightAmount(sunY)
+  const strength = Math.max(0, Math.min(2, glow))
+  out.ambient = (1 - night) + night * (0.1 + 0.2 * strength)
+  out.moon = (1 - night) + night * (0.1 * strength)
+  out.night = night
+  return out
+}
+
+/** Gain on premultiplied RGBA when a complete column of transmission T is seen at eight
+ * times its optical depth. (1 − T⁸)/(1 − T) factors without a division at clear sky.
+ * The same product evaluates on numbers or builds the TSL expression once. */
+export function nightColumnGain<T>(t: T, addOne: (a: T) => T, multiply: (a: T, b: T) => T): T {
+  const t2 = multiply(t, t), t4 = multiply(t2, t2)
+  return multiply(multiply(addOne(t), addOne(t2)), addOne(t4))
 }
 
 export const NO_CLOUDS: Readonly<CloudStrata> = Object.freeze({ cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0, ash: 0, tint: [1, 1, 1] as RGB })

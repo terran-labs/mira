@@ -62,7 +62,7 @@ export interface LevelBudget {
  * Levels 0, 2 and 4 carry the budgets of the three earlier tiers unchanged.
  */
 /**
- * `pixelRatio` is where the render scale starts when a level is entered fresh (startup, a level
+ * `pixelRatio` is where automatic render scale starts when a level is entered fresh (startup, a level
  * set by hand, automation switched). From there the governor moves resolution on its own, up to
  * the display's own ratio or gfx.maxPixelRatio and down to the bottom of RESOLUTION_LADDER,
  * whatever the level: resolution is its own axis since 4 December 2026, not a property of the
@@ -406,18 +406,16 @@ export type RungKind = 'post' | 'resolution' | 'terrain'
 export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; vehicleShading: number; particles: number; shadows: number; post: number; terrainRadius?: number }
 /**
  * The resolution axis, as pixel ratios from the richest down, the same for every level: the
- * governor climbs and sheds along it on its own. The top in force is the display's ratio,
- * gfx.maxPixelRatio or the player's render resolution, whichever is lowest; a level only says
- * where on the axis it starts (LEVELS[].pixelRatio).
+ * governor climbs and sheds along it when render resolution is Auto. Its top is the display's
+ * ratio capped by gfx.maxPixelRatio; a level says where it starts (LEVELS[].pixelRatio).
  */
 export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const
 /** @deprecated The old relative steps; kept for callers that read them. Resolution is RESOLUTION_LADDER now. */
 export const RESOLUTION_STEPS = [0.85, 0.7] as const
 /**
  * The player's render resolution, as a fraction of the display's native resolution: 1 is one
- * rendered pixel per physical pixel. null is Auto, the level's budget. A chosen value replaces
- * the level's pixel ratio budget as the ladder's top rung; the governor's resolution rungs may
- * still go below it, never above.
+ * rendered pixel per physical pixel. null is Auto. A chosen fraction fixes the render scale
+ * across quality levels; the governor can still ease effects and lower the level.
  */
 export const RENDER_RESOLUTION = { min: 0.5, max: 1, step: 0.05 } as const
 export const RESOLUTION_KEY = 'mira.graphics.resolution'
@@ -516,7 +514,7 @@ function sameSettings(a: RungSettings, b: RungSettings) { return a.pixelRatio ==
 function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.pixelRatio && a.post <= b.post && (a.terrainRadius ?? 0) <= (b.terrainRadius ?? Infinity) }
 
 /**
- * Effective rungs for one level on this display, richest first. The level's own ratio is the
+ * Automatic rungs for one level on this display, richest first. The level's own ratio is the
  * `base` rung in the middle: above it the boost rungs, resolution the governor may climb to with
  * headroom (up to the display or gfx.maxPixelRatio), the post budget full; below it the post rung
  * (effects faded at the same ratio), then resolution falling along the axis. So a slow device
@@ -534,12 +532,13 @@ export function topRatio(devicePixelRatio = 1, resolution: number | null = null,
   const chosen = renderResolution(resolution)
   return chosen === null ? round2(Math.min(dpr, Math.max(RESOLUTION_LADDER.at(-1)!, Number(maxRatio) || 2))) : round2(dpr * chosen)
 }
-/** Where a level starts on the axis: its own ratio, never above the top in force. */
+/** Every level honours a chosen fraction of native resolution. Auto starts at the level's budget. */
 export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution: number | null = null, maxRatio = maxPixelRatio.value): number {
-  return Math.min(topRatio(devicePixelRatio, resolution, maxRatio), LEVELS[level].pixelRatio)
+  const top = topRatio(devicePixelRatio, resolution, maxRatio)
+  return renderResolution(resolution) === null ? Math.min(top, LEVELS[level].pixelRatio) : top
 }
 export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false): RungSettings[] {
-  const budget = LEVELS[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = Math.min(top, budget.pixelRatio)
+  const budget = LEVELS[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio)
   const baseRadius = Number(PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
   let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
@@ -564,7 +563,10 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
       push(at(start, 0, 'terrain'))
     }
   }
-  for (const step of RESOLUTION_LADDER) if (step < start - 1e-9) push(at(step, 0, 'resolution'))
+  // A chosen render resolution is held: only Auto sheds along the axis.
+  if (renderResolution(resolution) === null) {
+    for (const step of RESOLUTION_LADDER) if (step < start - 1e-9) push(at(step, 0, 'resolution'))
+  }
   return ladder
 }
 
@@ -727,8 +729,8 @@ export class QualityGovernor {
     return this.change('thermal')
   }
   /**
-   * Before entering a world on a hot device (thermal status >= thermalDropAt), ensure the entry
-   * level and render scale stay inside a safe thermal envelope so the first real world frames do
+   * Before entering a world on a hot device (thermal status >= thermalDropAt), cap the automatic
+   * level and, when resolution is Auto, the render scale so the first real world frames do
    * not trip the GPU hang watchdog (GL_GUILTY_CONTEXT_RESET_KHR seen at status 3 on Fold8).
    */
   prepareEntryThermal(status = this.thermal): GovernorChange | null {
@@ -744,10 +746,12 @@ export class QualityGovernor {
       this.rung = this.mapRung(from)
       changed = true
     }
-    const targetRung = this.ladder.findIndex(step => step.pixelRatio <= maxRatio)
-    if (targetRung >= 0 && targetRung > this.rung) {
-      this.rung = targetRung
-      changed = true
+    if (this.resolution === null) {
+      const targetRung = this.ladder.findIndex(step => step.pixelRatio <= maxRatio)
+      if (targetRung > this.rung) {
+        this.rung = targetRung
+        changed = true
+      }
     }
     if (!changed) return null
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
@@ -843,15 +847,15 @@ export class QualityGovernor {
     return this.change('display')
   }
   /**
-   * The player chose a render resolution, or Auto (null). The ladder restarts at its new top,
-   * keeping the post budget; slow frames may shed resolution again below the choice.
+   * Apply the player's fraction of native resolution, or restore the level's Auto start,
+   * keeping the current post budget.
    */
   setResolution(resolution: number | null): GovernorChange | null {
     const next = renderResolution(resolution)
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level)
-    this.rung = this.mapRung({ ...from, pixelRatio: next === null ? startRatio(this.level, this.devicePixelRatio, null, this.maxRatio) : Infinity })
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.maxRatio) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   /** Turning automation off returns to the level's full budget. Turning it on releases a hand-set level. */

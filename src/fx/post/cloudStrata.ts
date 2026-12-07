@@ -37,7 +37,6 @@ import { shellDetail, thinShellIntersection, visitHighLayers } from './cloudHigh
 import { cloudMarchJitter } from './cloudTemporal'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
-import { nightAmount } from '../../world/sky/skyMath'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import { nightClouds } from '../../world/weather/params'
 import { neutralWeatherTexture } from '../../world/weather/weatherMap'
@@ -45,8 +44,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT,
-  deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, nightColumnGain,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
@@ -176,7 +174,7 @@ export function cloudVolumeStrata(
     dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
     zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1, invCells: 1,
     planetCover: 0, cover: 0, density: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
-    night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0,
+    ambient: 1, moon: 1, night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0,
     roundness: 0.3, anvil: 0, midAmount: 0, cirrusAmount: 0, lastCells: -1,
     cirrusPatch: 2, invCirrusPatch: 0.5, warpCells: 2, invWarpCells: 0.5,
     cirrusLong: 3, invCirrusLong: 1 / 3, cirrusAcross: 6, invCirrusAcross: 1 / 6,
@@ -241,10 +239,10 @@ export function cloudVolumeStrata(
     const cf = curveFactor()
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
-    s.night = nightClouds.value > 0 ? nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value : 0
     s.drift.set(clouds.offset.x * 1000, clouds.offset.y * 1000)
     const sunDirection = source.sunDirection, moonDirection = source.lightDirection ?? sunDirection
     const lamp = source.sunColor, horizon = source.horizonColor
+    cloudNightScattering(sunDirection.y, nightClouds.value, s)
     sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
     for (let i = 0; i < 3; i++) {
       layerLightShares(sunDirection.y, lifts[i], shares)
@@ -252,11 +250,10 @@ export function cloudVolumeStrata(
         layerSunlight(sunVec, lifts[i], sky.params, postCloudSunset.value, sky.twilight, rgb)
         const k = sky.intensity * shares.sun
         s.dir[i].copy(sunDirection); s.sun[i].set(rgb[0] * k, rgb[1] * k, rgb[2] * k)
-      } else if (sky) {
-        s.dir[i].copy(moonDirection); s.sun[i].set((lamp?.r ?? 0) * shares.moon, (lamp?.g ?? 0) * shares.moon, (lamp?.b ?? 0) * shares.moon)
       } else {
-        // A source with no sky numbers (a fixture): its one light as it stands.
-        s.dir[i].copy(moonDirection); s.sun[i].set(lamp?.r ?? 0, lamp?.g ?? 0, lamp?.b ?? 0)
+        // A source without a sky supplies its own direct light through dusk.
+        const k = sky ? shares.moon * s.moon : s.moon
+        s.dir[i].copy(moonDirection); s.sun[i].set((lamp?.r ?? 0) * k, (lamp?.g ?? 0) * k, (lamp?.b ?? 0) * k)
       }
     }
     s.lightStep = (s.thickness * 0.25) / Math.max(Math.abs(s.dir[0].y), 0.35)
@@ -264,7 +261,7 @@ export function cloudVolumeStrata(
     s.horizon.set(horizon?.r ?? 0, horizon?.g ?? 0, horizon?.b ?? 0)
     if (sky) {
       // Tops take the zenith, and a trace of an aurora when one is out.
-      s.zenith.set(sky.zenith[0] + sky.aurora[0] * 0.6, sky.zenith[1] + sky.aurora[1] * 0.6, sky.zenith[2] + sky.aurora[2] * 0.6)
+      s.zenith.fromArray(cloudZenith(sky, rgb))
       // Bases take the horizon's glow, half of it from under the sun, and the sunlit ground.
       const ground = Math.max(0, sunDirection.y) * 0.035, low = s.sun[0]
       s.under.set(
@@ -295,6 +292,7 @@ export function cloudVolumeStrata(
   const threshold = frameNumber(f => f.threshold)
   const lightStepUniform = frameNumber(f => f.lightStep)
   const lightKUniform = frameNumber(f => f.lightK)
+  const night = frameNumber(f => f.night)
   const roundness = frameNumber(f => f.roundness)
   const anvil = frameNumber(f => f.anvil)
   // The shells thin with the planet's coverage, cirrus less than the mid layer.
@@ -310,7 +308,7 @@ export function cloudVolumeStrata(
   const albedo = frameVec(f => f.albedo)
   const silver = live(() => postCloudSilver.value)
   const powder = live(() => Math.max(0, Math.min(1, postCloudPowder.value)))
-  const fill = live(() => postCloudFill.value)
+  const fill = frameNumber(f => postCloudFill.value * f.ambient)
 
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
@@ -334,8 +332,6 @@ export function cloudVolumeStrata(
   const drift = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector2 }) => {
     self.value.copy(refresh(frame).drift)
   })
-  const night = frameNumber(f => f.night)
-  const nightGlow = live(() => nightClouds.value)
   const radius = frameNumber(f => f.radius)
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
@@ -652,7 +648,7 @@ export function cloudVolumeStrata(
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
-  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, t, seen, relSq, b, hazeColour, hazeMix, nightBlend]: N[]) => {
+  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, t, seen, relSq, b, hazeColour, hazeMix]: N[]) => {
     const out = vec4(0).toVar()
     const point = origin.add(direction.mul(t))
     const g = tilePlace(point).add(drift.mul(invCells.mul(driftSpeed))).toVar()
@@ -678,15 +674,14 @@ export function cloudVolumeStrata(
         If(terminatorOn, () => { sunHere.assign(drawnSunHeight(point.sub(centre).normalize())) })
         const here = placeLight(sunHere, sunlight, lightDir)
         const lightHere = here.sunlight.toVar()
-        const nightHere = select(terminatorOn, here.night.mul(nightGlow).min(1.5), nightBlend).toVar()
         const direct = vec3(0).toVar()
         If(max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001), () => {
           const cos = dot(direction, here.toward).toVar()
           // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
           const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
-          direct.assign(lightHere.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightHere)))
+          direct.assign(lightHere.mul(shade).mul(directScale(cos)))
         })
-        const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightHere)).mul(here.ambient)
+        const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
         // The horizon's haze lies under the layer: none of it is in the way from above.
         const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
         out.assign(vec4(colour.mul(alpha), alpha))
@@ -804,7 +799,6 @@ export function cloudVolumeStrata(
             farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
           })
         }
-        const nightBlend = night.min(1.5).toVar()
 
         // Layers between the eye and the deck, nearest first: from above the cirrus, both shells.
         const transmission = float(1).toVar(), radiance = vec3(0).toVar()
@@ -820,7 +814,7 @@ export function cloudVolumeStrata(
           const layer = mid ? midLayer : cirrusLayer
           const side = front ? origin.y.greaterThan(altitude) : origin.y.lessThanEqual(altitude)
           If(hits.and(side), () => {
-            behind(layer(direction, mid ? tMid : tCirrus, mid ? midSeen : cirrusSeen, relSq, b, hazeColour, farHaze, nightBlend))
+            behind(layer(direction, mid ? tMid : tCirrus, mid ? midSeen : cirrusSeen, relSq, b, hazeColour, farHaze))
           })
         })
         if (!options.skipHighLayers) drawHigh(true)
@@ -834,15 +828,13 @@ export function cloudVolumeStrata(
           If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
           const deck = placeLight(sunDeck, lowSun, lowDir)
           const deckSun = deck.sunlight.toVar(), deckDir = deck.toward.toVar()
-          const deckNight = select(terminatorOn, deck.night.mul(nightGlow).min(1.5), nightBlend).toVar()
           const cos = dot(direction, deckDir).toVar()
           // Light scattered once keeps its direction: the forward lobe and the silver lining
           // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
           // has lost its direction and comes out of deep cloud too: the backward lobe and the
           // even floor take the deep share and the powder term.
-          const nightDirect = mix(float(1), float(2.5), deckNight).toVar()
-          const forward = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004)).mul(nightDirect)
-          const diffuse = hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05).mul(nightDirect)
+          const forward = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))
+          const diffuse = hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05)
           // Toward the sun the powder term would dull the silver lining: take it looking away.
           const powderShare = powder.mul(float(1).sub(smoothstep(-0.3, 0.7, cos))).toVar()
           // A low sun's light crosses the deck at a slant: the shadow samples reach further.
@@ -852,7 +844,7 @@ export function cloudVolumeStrata(
           const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at).toVar(), share] as const)
           const lightK = select(terminatorOn, lightStep.mul(SUN_EXTINCTION), lightKUniform).toVar()
           const negStepK = step.mul(-EXTINCTION).toVar()
-          const ambientBoost = fill.mul(mix(float(1), float(9), deckNight)).mul(deck.ambient).toVar()
+          const ambientBoost = fill.mul(deck.ambient).toVar()
           const zenithTerm = zenith.mul(0.18).mul(ambientBoost).toVar()
           const horizonTerm = horizon.mul(0.1).mul(ambientBoost).toVar()
           const underTerm = under.mul(0.14).mul(ambientBoost).toVar()
@@ -860,14 +852,14 @@ export function cloudVolumeStrata(
           const lowSunDiffuse = deckSun.mul(diffuse).toVar()
           // Look 2: the later octaves' phases, each lobe MS_ECCENTRICITY times as narrow as the
           // one before and so more even; their shares are a uniform (post.cloudMultiScatter).
-          const octavePhaseNode = (spread: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * spread).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * spread).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).mul(nightDirect)
+          const octavePhaseNode = (spread: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * spread).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * spread).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN)
           const lowSunOctave1: N = atlasLook ? deckSun.mul(octavePhaseNode(MS_ECCENTRICITY)).mul(octave).toVar() : null
           const lowSunOctave2: N = atlasLook ? deckSun.mul(octavePhaseNode(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave).toVar() : null
-          const lowSunFloor: N = atlasLook ? deckSun.mul(nightDirect.mul(0.03 * SUN_GAIN)).toVar() : null
-          const lowSunSingle: N = atlasLook ? deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004)).mul(nightDirect)).toVar() : null
+          const lowSunFloor: N = atlasLook ? deckSun.mul(0.03 * SUN_GAIN).toVar() : null
+          const lowSunSingle: N = atlasLook ? deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar() : null
           const underTerm2: N = atlasLook ? under2.mul(0.2).mul(ambientBoost).toVar() : null
           const fillGain = atlasLook ? FILL_GAIN : 1
-          const bleed: N = atlasLook ? deckSun.mul(BASE_BLEED * SUN_GAIN).mul(nightDirect).toVar() : null
+          const bleed: N = atlasLook ? deckSun.mul(BASE_BLEED * SUN_GAIN).toVar() : null
           const hasPowder = powderShare.greaterThan(0.001).toVar()
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
@@ -963,7 +955,11 @@ export function cloudVolumeStrata(
 
         // Layers beyond the deck, where any light still gets through it.
         if (!options.skipHighLayers) If(transmission.greaterThan(0.02), () => { drawHigh(false) })
-        out.assign(vec4(radiance, float(1).sub(transmission)))
+        // The deck and both shells now form one column. Scale their premultiplied
+        // light and opacity together so thin clouds still transmit the aurora.
+        const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
+        const gain = mix(float(1), deepGain, night).toVar()
+        out.assign(vec4(radiance.mul(gain), float(1).sub(transmission).mul(gain).min(1)))
       })
     })
     return out

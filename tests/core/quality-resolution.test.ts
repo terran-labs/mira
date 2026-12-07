@@ -1,23 +1,20 @@
 /**
- * The player's render resolution. Bugs these catch: drawing more pixels than the player chose
- * or than the display has, Auto changing what every existing player gets, and the choice
- * being forgotten on the next visit.
+ * A hand-set render resolution follows the display across reloads, level changes and pressure.
+ * Auto keeps its independent axis and its display ceiling.
  */
 import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_LADDER, buildLadder, maxPixelRatio, renderResolution, type QualityLevel } from '../../src/core/quality'
+import { GOVERNOR, LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_LADDER, buildLadder, maxPixelRatio, renderResolution, type QualityLevel } from '../../src/core/quality'
 
 const LEVEL_LIST = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 const DPRS = [0.75, 1, 1.25, 1.5, 2, 3]
 const CHOICES: number[] = []
 for (let r = RENDER_RESOLUTION.min; r <= RENDER_RESOLUTION.max + 1e-9; r += RENDER_RESOLUTION.step) CHOICES.push(Math.round(r * 100) / 100)
 
-it('never draws above the player\'s choice or the display\'s own pixel ratio, on any rung', () => {
+it('draws the chosen fraction of native resolution on every rung at every level', () => {
   for (const level of LEVEL_LIST) for (const dpr of DPRS) for (const post of [false, true]) for (const choice of CHOICES) {
     for (const rung of buildLadder(level, dpr, post, choice)) {
-      expect(rung.pixelRatio, `${level} ${dpr} ${choice}`).toBeLessThanOrEqual(dpr * choice + 0.005)
-      expect(rung.pixelRatio).toBeLessThanOrEqual(dpr + 0.005)
-      expect(rung.pixelRatio).toBeGreaterThan(0)
+      expect(rung.pixelRatio, `${level} ${dpr} ${choice}`).toBe(Math.round(dpr * choice * 100) / 100)
     }
   }
 })
@@ -36,15 +33,53 @@ it('keeps the automatic ladder at Auto: the axis below the display or the automa
   }
 })
 
-it('lets the governor go below the choice when frames are slow, never above it', () => {
-  const g = new QualityGovernor({ level: 3, devicePixelRatio: 2, auto: true, levelPinned: true, resolution: 0.75 })
-  const seen: number[] = [g.settings.pixelRatio]
-  for (let t = 0; t < 60_000; t += 40) { g.sample(40); seen.push(g.settings.pixelRatio) }
-  expect(Math.max(...seen)).toBeLessThanOrEqual(1.5)
-  expect(Math.min(...seen)).toBeLessThan(1.5)
-  // Back to Auto: today's top rung for High on this display.
+it('sheds effects and levels under pressure while the chosen 75% stays fixed', () => {
+  const g = new QualityGovernor({ level: 3, devicePixelRatio: 3, resolution: .75 })
+  g.setPostActive(true)
+  const ratios = new Set([g.settings.pixelRatio]), reasons = new Set<string>()
+  for (let t = 0; t < 60_000; t += 40) {
+    const change = g.sample(40)
+    if (change) reasons.add(change.reason)
+    ratios.add(g.settings.pixelRatio)
+  }
+  expect(ratios).toEqual(new Set([2.25]))
+  expect(reasons).toContain('shed')
+  expect(reasons).toContain('level-drop')
+  expect(g.settings.post).toBe(0)
+  g.setResolution(.8)
+  expect(g.settings).toMatchObject({ pixelRatio: 2.4, post: 0 })
+  g.setResolution(.75)
+  expect(g.settings).toMatchObject({ pixelRatio: 2.25, post: 0 })
+  expect(g.restorePostRung()?.settings).toMatchObject({ pixelRatio: 2.25, post: 1 })
   g.setResolution(null)
-  expect(g.settings.pixelRatio).toBeLessThanOrEqual(Math.min(2, LEVELS[3].pixelRatio))
+  expect(g.settings.pixelRatio).toBe(LEVELS[g.level].pixelRatio)
+  const slowFrame = g.targetMs * (GOVERNOR.slowFactor + .5)
+  for (let t = 0; t < 60_000; t += slowFrame) g.sample(slowFrame)
+  expect(g.settings.pixelRatio).toBeLessThan(LEVELS[g.level].pixelRatio)
+})
+
+it('honours manual scale through level changes, quality Auto, an automatic ceiling and a display move', () => {
+  const g = new QualityGovernor({ level: 3, devicePixelRatio: 3, resolution: .75, maxRatio: 1.5 })
+  expect(g.settings.pixelRatio).toBe(2.25)
+  for (const level of LEVEL_LIST) {
+    g.setManualLevel(level)
+    expect(g.settings.pixelRatio).toBe(2.25)
+  }
+  g.setAuto(false); expect(g.settings.pixelRatio).toBe(2.25)
+  g.setAuto(true); expect(g.settings.pixelRatio).toBe(2.25)
+  g.setMaxRatio(1); expect(g.settings.pixelRatio).toBe(2.25)
+  g.setDevicePixelRatio(2); expect(g.settings.pixelRatio).toBe(1.5)
+  g.setDevicePixelRatio(3); expect(g.settings.pixelRatio).toBe(2.25)
+})
+
+it('responds to thermal pressure by lowering the level while honouring manual resolution', () => {
+  const g = new QualityGovernor({ level: 5, devicePixelRatio: 3, resolution: .75 })
+  const drop = g.noteThermal(GOVERNOR.thermalDropAt)
+  expect(drop?.reason).toBe('thermal'); expect(g.level).toBeLessThan(5)
+  expect(g.settings.pixelRatio).toBe(2.25)
+  const entry = g.prepareEntryThermal(GOVERNOR.thermalDropAt + 1)
+  expect(entry?.reason).toBe('thermal'); expect(g.level).toBeLessThan(drop!.level)
+  expect(g.settings.pixelRatio).toBe(2.25)
 })
 
 it('accepts only 50% to 100% in steps, and treats anything else as Auto', () => {
@@ -58,19 +93,26 @@ it('remembers the choice on the device, and Auto forgets it', () => {
   const entries = new Map<string, string>()
   const local = { getItem: (k: string) => entries.get(k) ?? null, setItem: (k: string, v: string) => { entries.set(k, v) }, removeItem: (k: string) => { entries.delete(k) } }
   const boot = () => {
-    vi.stubGlobal('window', { localStorage: local, sessionStorage: null, devicePixelRatio: 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true })
+    vi.stubGlobal('window', { localStorage: local, sessionStorage: null, devicePixelRatio: 3, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true })
     vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
     vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 0 })
     vi.stubGlobal('location', { search: '' })
     return new QualityController()
   }
   const first = boot()
-  first.setResolution(0.7)
-  expect(entries.get(RESOLUTION_KEY)).toBe('0.7'); first.dispose()
+  first.setResolution(.75)
+  expect(entries.get(RESOLUTION_KEY)).toBe('0.75'); first.dispose()
   const second = boot()
-  expect(second.getQualityState().resolution).toBe(0.7)
-  expect(second.getQualityState().pixelRatio).toBeLessThanOrEqual(1.4)
+  const setPixelRatio = vi.fn()
+  second.attachRenderer({ backend: { isWebGPUBackend: false }, setPixelRatio } as unknown as Parameters<QualityController['attachRenderer']>[0])
+  expect(second.getQualityState()).toMatchObject({ resolution: .75, pixelRatio: 2.25 })
+  expect(setPixelRatio).toHaveBeenLastCalledWith(2.25)
+  expect(second.renderPreset(1, true).pixelRatio).toBe(2.25)
+  second.abandonClimb(1, 2, false)
+  expect(second.getQualityState()).toMatchObject({ level: 1, resolution: .75, pixelRatio: 2.25 })
+  expect(setPixelRatio).toHaveBeenLastCalledWith(2.25)
   second.setResolution(null)
   expect(entries.has(RESOLUTION_KEY)).toBe(false); second.dispose()
-  expect(boot().getQualityState().resolution).toBeNull()
+  const automatic = boot()
+  expect(automatic.getQualityState().resolution).toBeNull(); automatic.dispose()
 })

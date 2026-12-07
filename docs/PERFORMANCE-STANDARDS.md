@@ -185,10 +185,11 @@ How the governor applies them:
   longer turns (physics catches up in fixed steps) and drawn for nobody. Measured reason: on
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
-- **Render resolution is the governor's own axis.** It climbs and sheds the pixel ratio along
-  the resolution axis in play, whatever the level; a level only says where on the axis it
-  starts (the table's start pixel ratio). The top in force is the display's ratio, the highest
-  automatic render scale or the player's chosen render resolution, whichever is lowest.
+- **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
+  governor starts at the level's pixel ratio and changes it with frame time and heat, up to
+  the lower of native resolution and the maximum automatic render scale. A manual percentage
+  fixes the ratio at that share of native across levels, reloads and thermal entry. Auto
+  quality can still reduce effects, bot load and graphics level.
 - **Heat is heard before it is felt**, in the Mira app only. The app reports Android's thermal
   status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
   climbs at the hold status and drops a level at each step to the drop status and past it. A
