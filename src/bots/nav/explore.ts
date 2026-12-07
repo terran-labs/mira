@@ -22,18 +22,21 @@ export interface PointOfInterest {
 
 /** Places closer than this to an earlier place are dropped; earlier kinds in the list win. */
 const POI_SPACING = 24
+const POI_SPACING_SQ = POI_SPACING * POI_SPACING
 /** Spacing of the grid local peaks are found on. */
 const PEAK_GRID = 64
 const PEAKS = 6
 const SHORE_DIRECTIONS = 8
+const INV_QUARTER_PI = 4 / Math.PI
+const SHORE_UX = Float64Array.from({ length: SHORE_DIRECTIONS }, (_, q) => Math.sin((q * 2 * Math.PI) / SHORE_DIRECTIONS))
+const SHORE_UZ = Float64Array.from({ length: SHORE_DIRECTIONS }, (_, q) => -Math.cos((q * 2 * Math.PI) / SHORE_DIRECTIONS))
 
 const COMPASS = ['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west']
 
 /** Compass word for a direction. North is -Z, east is +X. */
 function compass(dx: number, dz: number): string {
-  const a = Math.atan2(dx, -dz)
-  const i = Math.round(a / (Math.PI / 4))
-  return COMPASS[(i + 8) % 8]
+  const i = Math.round(Math.atan2(dx, -dz) * INV_QUARTER_PI)
+  return COMPASS[(i + 8) & 7]
 }
 
 function liquidAt(terrain: Terrain, x: number, z: number): number {
@@ -54,7 +57,11 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
   const half = terrain.size / 2 - EDGE_MARGIN
   const add = (x: number, z: number, kind: PoiKind, name?: string, y?: number) => {
     if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > half || Math.abs(z) > half) return
-    for (const p of out) if ((p.x - x) ** 2 + (p.z - z) ** 2 < POI_SPACING * POI_SPACING) return
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i]
+      const dx = p.x - x, dz = p.z - z
+      if (dx * dx + dz * dz < POI_SPACING_SQ) return
+    }
     out.push({ x, z, y: y ?? terrain.heightAt(x, z), kind, name })
   }
 
@@ -84,54 +91,67 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
     }
   }
 
-  roads.forEach((r, i) => {
+  for (let i = 0; i < roads.length; i++) {
+    const r = roads[i]
     const pts = r.points
-    if (pts.length === 0) return
+    if (pts.length === 0) continue
     const label = `${r.kind} road ${i + 1}`
     if (!r.closed) {
       add(pts[0].x, pts[0].z, 'road-end', `Start of ${label}`, pts[0].y)
       const e = pts[pts.length - 1]
       add(e.x, e.z, 'road-end', `End of ${label}`, e.y)
     }
-    const m = pts[Math.floor(pts.length / 2)]
+    const m = pts[pts.length >> 1]
     add(m.x, m.z, 'road-mid', `Middle of ${label}`, m.y)
-  })
+  }
 
-  for (const v of terrain.vents?.() ?? []) add(v.x, v.z, 'vent', `${v.kind} vent`, v.y)
+  const vents = terrain.vents?.()
+  if (vents) for (let i = 0; i < vents.length; i++) { const v = vents[i]; add(v.x, v.z, 'vent', `${v.kind} vent`, v.y) }
 
   // Local peaks on a coarse grid, away from the summit, highest first.
   const n = Math.floor(terrain.size / PEAK_GRID)
-  const at = (i: number) => -terrain.size / 2 + (i + 0.5) * PEAK_GRID
+  const origin = -terrain.size * 0.5 + 0.5 * PEAK_GRID
+  const coords = new Float64Array(n)
+  for (let i = 0; i < n; i++) coords[i] = origin + i * PEAK_GRID
   const heights = new Float64Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) heights[j * n + i] = terrain.heightAt(at(i), at(j))
+  for (let j = 0; j < n; j++) {
+    const z = coords[j], row = j * n
+    for (let i = 0; i < n; i++) heights[row + i] = terrain.heightAt(coords[i], z)
+  }
   const peaks: number[] = []
   const exclusion = summit ? summit.rimRadius * 1.6 : 0
   const exclusionSq = exclusion * exclusion
   for (let j = 1; j < n - 1; j++) {
+    const row = j * n, z = coords[j]
     for (let i = 1; i < n - 1; i++) {
-      const h = heights[j * n + i]
+      const idx = row + i
+      const h = heights[idx]
       let top = true
-      for (let dj = -1; dj <= 1 && top; dj++) for (let di = -1; di <= 1; di++) {
-        if ((di || dj) && heights[(j + dj) * n + i + di] >= h) { top = false; break }
+      for (let dj = -1; dj <= 1 && top; dj++) {
+        const nRow = (j + dj) * n + i
+        for (let di = -1; di <= 1; di++) {
+          if ((di || dj) && heights[nRow + di] >= h) { top = false; break }
+        }
       }
       if (!top) continue
-      const x = at(i), z = at(j)
+      const x = coords[i]
       const dx = x - centreX, dz = z - centreZ
       if (dx * dx + dz * dz < exclusionSq || !dry(terrain, x, z)) continue
-      peaks.push(j * n + i)
+      peaks.push(idx)
     }
   }
   peaks.sort((a, b) => heights[b] - heights[a] || a - b)
-  for (const c of peaks.slice(0, PEAKS)) {
-    const x = at(c % n), z = at(Math.floor(c / n))
+  const peakLimit = Math.min(PEAKS, peaks.length)
+  for (let p = 0; p < peakLimit; p++) {
+    const c = peaks[p]
+    const x = coords[c % n], z = coords[(c / n) | 0]
     add(x, z, 'peak', `${compass(x - centreX, z - centreZ)} peak`)
   }
 
   // Shore points: march in from the world edge until the ground is dry.
   if (terrain.liquidHeightAt) {
     for (let q = 0; q < SHORE_DIRECTIONS; q++) {
-      const a = (q * 2 * Math.PI) / SHORE_DIRECTIONS
-      const ux = Math.sin(a), uz = -Math.cos(a)
+      const ux = SHORE_UX[q], uz = SHORE_UZ[q]
       const far = half / Math.max(Math.abs(ux), Math.abs(uz))
       for (let r = far; r > 0; r -= 4) {
         const x = centreX + ux * r, z = centreZ + uz * r
@@ -266,22 +286,28 @@ export class ExplorationMap {
   pickFrontier(from: NavPoint, profile: NavProfile, navigator: Navigator, random: () => number): Frontier | null {
     const here = this.cellAt(from.x, from.z)
     const scored: { c: number; x: number; z: number; score: number }[] = []
-    const q = this.cell / 4
+    const q = this.cell * 0.25
+    const preferredDist = PREFERRED_CELLS * this.cell
+    const invSixCell = 1 / (6 * this.cell)
+    const fx = from.x, fz = from.z
     for (let c = 0; c < this.land.length; c++) {
       if (!this.land[c] || c === here) continue
-      const poi = this.poiAt[c] >= 0 ? this.points[this.poiAt[c]] : null
+      const poiIdx = this.poiAt[c]
+      const poi = poiIdx >= 0 ? this.points[poiIdx] : null
       let x = poi ? poi.x : this.centreX(c)
       let z = poi ? poi.z : this.centreZ(c)
       if (!navigator.passable(x, z, profile)) {
         // Try a few fixed spots in the cell before giving up on it.
         const cx = this.centreX(c), cz = this.centreZ(c)
-        const spots = [[cx - q, cz - q], [cx + q, cz - q], [cx - q, cz + q], [cx + q, cz + q]]
-        const ok = spots.find(([sx, sz]) => navigator.passable(sx, sz, profile))
-        if (!ok) continue
-        x = ok[0]; z = ok[1]
+        if (navigator.passable(cx - q, cz - q, profile)) { x = cx - q; z = cz - q }
+        else if (navigator.passable(cx + q, cz - q, profile)) { x = cx + q; z = cz - q }
+        else if (navigator.passable(cx - q, cz + q, profile)) { x = cx - q; z = cz + q }
+        else if (navigator.passable(cx + q, cz + q, profile)) { x = cx + q; z = cz + q }
+        else continue
       }
-      const d = Math.hypot(x - from.x, z - from.z)
-      const away = Math.abs(d - PREFERRED_CELLS * this.cell) / (6 * this.cell)
+      const dx = x - fx, dz = z - fz
+      const d = Math.sqrt(dx * dx + dz * dz)
+      const away = Math.abs(d - preferredDist) * invSixCell
       const score = (1 + this.visits[c]) * (1 + 3 * this.failures[c]) * (0.4 + away) * (poi ? 0.5 : 1)
       scored.push({ c, x, z, score })
     }
