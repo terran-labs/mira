@@ -5,8 +5,8 @@
  *
  * Both families of sheets ride in one vec2 through the whole march.
  */
-import { Vector4 } from 'three/webgpu'
-import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Vector4, type Node } from 'three/webgpu'
+import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import {
   IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
@@ -16,6 +16,23 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 const TAU = Math.PI * 2
+
+const hermite = (x: N, lo: number, invSpan: number): Node<'float'> => {
+  const s = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0.0, 1.0).toVar()
+  return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
+}
+const invHermite = (x: N, hi: number, invSpan: number): Node<'float'> => {
+  const s = clamp(float(hi).sub(x).mul(invSpan), 0.0, 1.0).toVar()
+  return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
+}
+const hermite2 = (x: N, lo: number, invSpan: number): Node<'vec2'> => {
+  const s = clamp(x.sub(vec2(lo)).mul(invSpan), vec2(0.0), vec2(1.0)).toVar()
+  return s.mul(s).mul(vec2(3.0).sub(s.mul(2.0)))
+}
+const invHermite2 = (x: N, hi: number, invSpan: number): Node<'vec2'> => {
+  const s = clamp(vec2(hi).sub(x).mul(invSpan), vec2(0.0), vec2(1.0)).toVar()
+  return s.mul(s).mul(vec2(3.0).sub(s.mul(2.0)))
+}
 
 /**
  * What the sky shader reads, written each frame by Environment from an IonoState.
@@ -243,7 +260,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const bend = s1.sub(s0).mul(0.5).toVar() as N
       // How far the piece ranges over the fold: its slope's and its curve's sizes together.
       const range = abs(d.sub(bend)).add(abs(bend))
-      const straight = max(smoothstep(vec2(IONO_CURVED_REACH), vec2(IONO_STRAIGHT_REACH), range), wide).toVar() as N
+      const straight = max(hermite2(range, IONO_CURVED_REACH, 1 / (IONO_STRAIGHT_REACH - IONO_CURVED_REACH)), wide).toVar() as N
       const m0 = vec2(0.0).toVar() as N, m1 = vec2(0.0).toVar() as N, m2 = vec2(0.0).toVar() as N
       // As a curve, for a piece that meets one sheet only (ionosphere.curvedMoments).
       // Guard each family independently so a straight first/second family (or disabled second family) skips curvedMoments.
@@ -302,7 +319,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       // when rays == 0 or when the piece is far enough out that keep fades to 0.
       const rayed = vec2(float(1.0).sub(rays.mul(0.5))).toVar() as N
       If(needRays, () => {
-        const keep = vec2(1.0).sub(smoothstep(vec2(IONO_RAY_FADE_FROM), vec2(IONO_RAY_FADE_TO), dAbs)).toVar() as N
+        const keep = invHermite2(dAbs, IONO_RAY_FADE_TO, 1 / (IONO_RAY_FADE_TO - IONO_RAY_FADE_FROM)).toVar() as N
         If(max(keep.x, keep.y).greaterThan(0.001), () => {
           const cross = nearest.sub(f0).mul(inv).toVar() as N
           const reachRay = widths.mul(abs(inv)).toVar() as N
@@ -387,17 +404,17 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         If(rays.greaterThan(0.001), () => {
           along.assign(alongOrigin.add(alongRate.mul(rho)).add(vec2(waveB.x.mul(3.0), waveA.x.mul(3.0))))
         })
-        const profile = smoothstep(0.0, IONO_HEM, x).mul(exp(max(x, 0.0).mul(fade).negate())).mul(float(1.0).sub(smoothstep(IONO_TOP_FADE, 1.0, x)))
-        // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and smoothstep.
+        const profile = hermite(x, 0, 1 / IONO_HEM).mul(exp(max(x, 0.0).mul(fade).negate())).mul(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE)))
+        // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
         const sideFactor = float(1.0).toVar() as N
         If(poleSide.greaterThan(0.001), () => {
-          const side = smoothstep(-0.55, 0.75, toward.mul(rho).div(rho.add(IONO_POLE_REACH))).mul(0.88).add(0.12)
+          const side = hermite(toward.mul(rho).div(rho.add(IONO_POLE_REACH)), -0.55, 1 / 1.3).mul(0.88).add(0.12)
           sideFactor.assign(mix(1.0, side, poleSide))
         })
         // The light swells and sinks along a sheet, slowly.
         const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
         const lit = profile.mul(sideFactor).mul(swell).toVar() as N
-        const upper = smoothstep(IONO_HIGH_FROM, IONO_HIGH_TO, x).toVar() as N
+        const upper = hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM)).toVar() as N
         const weight = vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)).toVar() as N
 
         If(open.greaterThan(0.5), () => {
