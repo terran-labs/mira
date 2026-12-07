@@ -47,40 +47,62 @@ export function retire(...roots: (Object3D | null | undefined)[]): void {
   if (objects.length) pending.push({ objects, frames: RETIRE_FRAMES })
 }
 
+const EMPTY_USED: ReadonlySet<Used> = new Set()
+
 /** Called once after each drawn frame (Game.step). */
 export function freeRetired(renderer: RetireRenderer): void {
-  let due: Object3D[] | null = null
+  if (pending.length === 0) return
+  let due: Set<Object3D> | null = null
   for (let i = pending.length - 1; i >= 0; i--) {
     const batch = pending[i]
     if (--batch.frames > 0) continue
-    pending.splice(i, 1)
-    ;(due ??= []).push(...batch.objects)
+    if (i === pending.length - 1) pending.pop()
+    else pending.splice(i, 1)
+    due ??= new Set<Object3D>()
+    for (let j = 0; j < batch.objects.length; j++) due.add(batch.objects[j])
   }
   if (!due) return
   // The objects kept last time are looked at again: a rebuild may have given their graphs new users.
-  due.push(...kept)
-  kept = []
+  for (let i = 0; i < kept.length; i++) due.add(kept[i])
+  kept.length = 0
+  // Drop any object put back into a scene before indexing render objects.
+  for (const o of due) if (inScene(o)) due.delete(o)
+  if (due.size === 0) return
   const all = renderer._objects?._renderObjects
   const byObject = new Map<Object3D, RenderObjectLike[]>()
-  if (all) for (const ro of all) { const list = byObject.get(ro.object); if (list) list.push(ro); else byObject.set(ro.object, [ro]) }
+  if (all) {
+    for (const ro of all) {
+      if (!due.has(ro.object)) continue
+      const list = byObject.get(ro.object)
+      if (list) list.push(ro)
+      else byObject.set(ro.object, [ro])
+    }
+  }
   // Only graphs in three's shared cache can be lost and rebuilt; one built for a single object never is.
-  const shared = new Set<Used>(renderer._nodes?.nodeBuilderCache?.values() ?? [])
-  for (const o of new Set(due)) {
-    // An object put back into a scene in the meantime is in use again: leave it.
-    if (inScene(o)) continue
+  const cache = renderer._nodes?.nodeBuilderCache
+  const shared: ReadonlySet<Used> = cache && cache.size > 0 ? new Set<Used>(cache.values()) : EMPTY_USED
+  for (const o of due) {
     const ros = byObject.get(o)
-    if (ros?.some(ro => lastUser(renderer, ro, shared))) kept.push(o)
+    let isLast = false
+    if (ros) {
+      for (let i = 0; i < ros.length; i++) {
+        if (lastUser(renderer, ros[i], shared)) { isLast = true; break }
+      }
+    }
+    if (isLast) kept.push(o)
     else o.dispose()
   }
 }
 
 /** Objects waiting to be freed and objects kept for their graphs, for tests and diagnostics. */
 export function retiredCounts(): { pending: number; kept: number } {
-  return { pending: pending.reduce((n, b) => n + b.objects.length, 0), kept: kept.length }
+  let count = 0
+  for (let i = 0; i < pending.length; i++) count += pending[i].objects.length
+  return { pending: count, kept: kept.length }
 }
 
 /** Whether this render object is the only user of its shared node graph or its pipeline. */
-function lastUser(renderer: RetireRenderer, ro: RenderObjectLike, shared: Set<Used>): boolean {
+function lastUser(renderer: RetireRenderer, ro: RenderObjectLike, shared: ReadonlySet<Used>): boolean {
   const nodes = renderer._nodes, pipelines = renderer._pipelines
   const graph = nodes?.has(ro) ? nodes.get(ro).nodeBuilderState : undefined
   const pipeline = pipelines?.has(ro) ? pipelines.get(ro).pipeline : undefined
