@@ -504,17 +504,19 @@ export class ChaseCamera implements System {
     if (!target) { this.restoreVisibility(); return }
     dt = clamp(dt, 0, 0.25); this.elapsed += dt
     const camera = this.game.camera, vehicle = this.vehicle?.object === target ? this.vehicle : null
-    const displacement = target.position.distanceTo(this.previousPosition)
+    const displacementSq = target.position.distanceToSquared(this.previousPosition)
     // A new target where the last one was is the same player in another vehicle (a switch puts
     // the new one exactly there, swap.ts swapPlacement): a handover. The view carries on as it
     // was, orbit and all (the owner, 25 November 2026: "The camera should instead just continue
     // to smoothly orbit. There should be no hitch."). A new target anywhere else, or the same one
     // far away (a respawn), is a teleport and starts again behind it.
-    const handover = target !== this.previousTarget && this.previousTarget !== null && displacement <= HANDOVER_METRES
-    const reset = (target !== this.previousTarget && !handover) || displacement > 50 || (!vehicle && dt > 0 && displacement / dt > 200)
+    const handover = target !== this.previousTarget && this.previousTarget !== null && displacementSq <= HANDOVER_METRES * HANDOVER_METRES
+    const maxNonVehDist = !vehicle && dt > 0 ? 200 * dt : Infinity
+    const reset = (target !== this.previousTarget && !handover) || displacementSq > 2500 || (!vehicle && dt > 0 && displacementSq > maxNonVehDist * maxNonVehDist)
     this.velocity.copy(vehicle?.body.linvel() ?? this.direction.copy(target.position).sub(this.previousPosition).multiplyScalar(dt > 0 ? 1 / dt : 0))
     if (reset) {
-      this.direction.set(0, 0, -1).applyQuaternion(target.quaternion)
+      const tq = target.quaternion
+      this.direction.set(-2 * (tq.x * tq.z + tq.w * tq.y), -2 * (tq.y * tq.z - tq.w * tq.x), -(1 - 2 * (tq.x * tq.x + tq.y * tq.y)))
       this.yaw = Math.atan2(-this.direction.x, -this.direction.z); this.pitch = 0
       this.shownYaw = this.yaw; this.shownPitch = 0; this.shownRoll = 0; this.lastRotPitch = NaN
       this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ')); this.velocity.set(0, 0, 0)
@@ -563,10 +565,12 @@ export class ChaseCamera implements System {
 
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s.
     if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
-      if (first || flight) this.direction.set(0, 0, -1).applyQuaternion(target.quaternion)
+      const tq = target.quaternion
+      const fwdX = -2 * (tq.x * tq.z + tq.w * tq.y), fwdY = -2 * (tq.y * tq.z - tq.w * tq.x), fwdZ = -(1 - 2 * (tq.x * tq.x + tq.y * tq.y))
+      if (first || flight) this.direction.set(fwdX, fwdY, fwdZ)
       else {
         const pace = Math.sqrt(this.steady.x * this.steady.x + this.steady.z * this.steady.z), slow = clamp(1 - (pace - 1) * 0.25, 0, 1)
-        this.nose.set(0, 0, -1).applyQuaternion(target.quaternion)
+        this.nose.set(fwdX, fwdY, fwdZ)
         this.direction.copy(this.steady).normalize()
         // Backing up is not a change of direction: stay behind the car and look past its
         // nose instead of swinging the whole view round for a three point turn. The weight
@@ -582,7 +586,7 @@ export class ChaseCamera implements System {
         }
       }
       const wantedYaw = Math.atan2(-this.direction.x, -this.direction.z)
-      let wantedPitch = Math.asin(clamp(this.direction.y, -1, 1))
+      let wantedPitch: number
       if (!first && !flight) {
         // On the ground, pitch with the hill, read from the terrain along the way the car is
         // going, not from the car's vertical speed: that is mostly suspension and bumps, and
@@ -593,15 +597,18 @@ export class ChaseCamera implements System {
         const skipLiq = Boolean(uw && this.terrain.hasLava && !this.terrain.hasLava())
         const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw) - 2) * 0.25, 0, 1)
         if (air < 1) {
-          const invFlat = 1 / (Math.sqrt(this.direction.x * this.direction.x + this.direction.z * this.direction.z) || 1)
+          const flatSq = this.direction.x * this.direction.x + this.direction.z * this.direction.z
+          const invFlat = flatSq > 0 ? 1 / Math.sqrt(flatSq) : 1
           const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
           const hAhead = surfaceHeightKnown(this.terrain, p.x + ux * 7, p.z + uz * 7, skipLiq, uw)
           const hBehind = surfaceHeightKnown(this.terrain, p.x - ux * 4, p.z - uz * 4, skipLiq, uw)
           const slope = Math.atan2(hAhead - hBehind, 11)
-          wantedPitch = THREE.MathUtils.lerp(slope, wantedPitch, air) * camPitchDamping.value
+          wantedPitch = (air > 0 ? THREE.MathUtils.lerp(slope, Math.asin(clamp(this.direction.y, -1, 1)), air) : slope) * camPitchDamping.value
         } else {
-          wantedPitch *= camPitchDamping.value
+          wantedPitch = Math.asin(clamp(this.direction.y, -1, 1)) * camPitchDamping.value
         }
+      } else {
+        wantedPitch = Math.asin(clamp(this.direction.y, -1, 1))
       }
       // Turn toward the direction of travel through a critically damped spring on each angle.
       // A plain exponential ease starts turning at full rate the instant the target moves,
