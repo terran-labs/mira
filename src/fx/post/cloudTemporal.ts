@@ -44,6 +44,7 @@ export class CloudTemporal extends Node {
   private readonly history: N
   private readonly historyDepth: N
   private state = {}
+  enabled = true
   private read = 0
   private initialized = false
 
@@ -63,6 +64,7 @@ export class CloudTemporal extends Node {
   resetHistory(): void { this.initialized = false }
 
   updateBefore(frame: N): undefined {
+    if (!this.enabled) return
     const renderer = frame.renderer
     renderer.getDrawingBufferSize(this.size)
     const w = Math.max(1, Math.floor(this.size.x * this.scale)), h = Math.max(1, Math.floor(this.size.y * this.scale))

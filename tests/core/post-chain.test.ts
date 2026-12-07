@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import type { Param, ParamValue } from '../../shared/params'
+import { params, type Param, type ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
 import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
@@ -143,6 +143,87 @@ describe('covered post graphs', () => {
       chain.dispose()
       pipelineDraw.mockRestore()
       patched.forEach(([param], i) => { (param as Param<ParamValue>).value = original[i] })
+    }
+  })
+
+  it.each([false, true])('retains the lit scene pass across Alpine, Volcanic and Moon (cloud history: %s)', (temporal) => {
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as THREE.WebGPURenderer
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const light = new THREE.DirectionalLight()
+    light.castShadow = true
+    scene.add(light)
+    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 }
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: light.position, clouds })
+    const settings: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
+      [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
+    ]
+    const saved = settings.map(([p]) => p.value)
+    const seed = params.get('world.seed')!.value
+    const draw = () => chain.render(renderer, scene, camera)
+    const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      settings.forEach(([p, v]) => { p.value = v })
+      params.set('world.seed', 373048)
+      draw()
+      const graph = chain['built']!
+      const pass = graph.scenePass as ReturnType<typeof import('three/tsl').pass>
+      const mrt = pass.getMRT(), context = pass.contextNode
+      expect(mrt).toBeTruthy()
+      expect(context).toBeTruthy()
+      const resetCloud = graph.cloudHistory && vi.spyOn(graph.cloudHistory, 'resetHistory')
+      expect(Boolean(resetCloud)).toBe(temporal)
+      expect(graph.cloudPasses.length).toBeGreaterThan(0)
+      const resetAA = vi.spyOn(graph.temporalNode, 'resetHistory')
+      const resizeAA = vi.spyOn(graph.temporalNode, 'setSize')
+      // A room snapshot may replace the seed more than once before the next draw.
+      params.set('world.seed', 1)
+      params.set('world.seed', 373048)
+      draw()
+      if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      expect(resetAA).toHaveBeenCalledOnce()
+      for (const [nextSeed, atmosphere] of [[1, 0.8], [42, 0], [373048, 1]]) {
+        resetCloud?.mockClear()
+        resetAA.mockClear()
+        params.set('world.seed', nextSeed)
+        clouds.atmosphere = atmosphere
+        expect(chain.needsLiveBuild()).toBe(false)
+        draw()
+        expect(chain.vehicleWarmContext).toBe(pass)
+        expect(pass.getMRT()).toBe(mrt)
+        expect(pass.contextNode).toBe(context)
+        if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+        expect(resetAA).toHaveBeenCalledOnce()
+        if (graph.cloudHistory) expect(graph.cloudHistory.enabled).toBe(atmosphere > 0)
+        for (const target of graph.cloudPasses) expect(target.autoUpdate).toBe(atmosphere > 0)
+        if (!atmosphere) {
+          // Invoke Three's actual update hooks. Any attempted GPU work would require a renderer.
+          for (const target of graph.cloudPasses) {
+            (target as unknown as { updateBefore(frame: object): void }).updateBefore({})
+          }
+          graph.cloudHistory?.updateBefore({})
+        }
+      }
+      // A clear sky or a density change can park the same cloud graph without a planet switch.
+      for (const [coverage, density] of [[0, 1], [0.45, 1], [0.45, 0], [0.45, 1]]) {
+        resetAA.mockClear()
+        resetCloud?.mockClear()
+        Object.assign(clouds, { coverage, density })
+        draw()
+        expect(graph.clouds).toBe(coverage > 0 && density > 0)
+        expect(resetAA).toHaveBeenCalledOnce()
+        if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      expect(chain.builds).toBe(1)
+      expect(resizeAA).not.toHaveBeenCalled()
+    } finally {
+      chain.dispose()
+      settings.forEach(([p], i) => { p.value = saved[i] })
+      params.set('world.seed', seed)
+      render.mockRestore()
     }
   })
 
