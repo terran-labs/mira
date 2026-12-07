@@ -65,6 +65,8 @@ const CHORD_TONES = [0, 2, 4, 7]
 export const STEPS_PER_BAR = 16
 export const STEPS_PER_CHORD = 32
 export const STEPS_PER_SECTION = 128
+const INV_STEPS_PER_SECTION = 1 / STEPS_PER_SECTION
+const WALK_STEPS = [-2, -1, 1, 1, 2] as const
 
 export interface Note { midi: number; velocity: number; /** Gate length in sixteenths. */ steps: number }
 /** `pad` is root, third (or a suspended fourth), fifth and a colour tone, in that order. `root` is the bass and drone note. */
@@ -183,7 +185,10 @@ export function modeFor(darkness: number, current: number): number {
 }
 
 /** Move a pitch by octaves into [low, low + 12). */
-const fold = (midi: number, low: number) => ((((midi - low) % 12) + 12) % 12) + low
+const fold = (midi: number, low: number) => {
+  const r = (midi - low) % 12
+  return (r < 0 ? r + 12 : r) + low
+}
 
 interface ThemeNote { at: number; offset: number; steps: number }
 
@@ -227,7 +232,7 @@ export class Composer {
   get role(): Role { return ROLES[Math.max(0, this.cycle) % ROLES.length] }
   /** 0..1: rises through the build and the climb, then falls away after the release. Drives filters, halo and shimmer. */
   get tension(): number {
-    const t = Math.min(1, this.position / STEPS_PER_SECTION)
+    const t = Math.min(1, this.position * INV_STEPS_PER_SECTION)
     switch (this.role) {
       case 'build': return 0.5 * t
       case 'climb': return 0.5 + 0.5 * t
@@ -265,14 +270,17 @@ export class Composer {
   }
   /** The nth tone of the chord now sounding, counted upward from `low`. For notes play adds on top, such as tag beams. */
   tone(n: number, low: number): number {
-    const base = fold(this.pitch(this.degree), low) - this.pitch(this.degree)
-    return this.pitch(this.degree + ARP_TONES[((n % ARP_TONES.length) + ARP_TONES.length) % ARP_TONES.length]) + base
+    const degPitch = this.pitch(this.degree)
+    const base = fold(degPitch, low) - degPitch
+    const rem = n % ARP_TONES.length
+    return this.pitch(this.degree + ARP_TONES[rem < 0 ? rem + ARP_TONES.length : rem]) + base
   }
 
   private pick<T>(list: readonly T[]): T { return list[Math.floor(this.random() * list.length)] }
   /** MIDI pitch of a scale degree in the current mode, counted up from the tonic at octave 0. */
   private pitch(degree: number): number {
     const scale = MODES[this.mode]
+    if (degree >= 0) return this.key + scale[degree % 7] + 12 * ((degree / 7) | 0)
     return this.key + scale[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)
   }
 
@@ -309,7 +317,7 @@ export class Composer {
     // One arpeggio in four is a fresh random walk; the rest are shapes that are known to work.
     if (this.random() < 0.25) {
       const walk = [0]
-      for (let i = 1; i < 16; i++) walk.push(Math.min(5, Math.max(0, walk[i - 1] + this.pick([-2, -1, 1, 1, 2]))))
+      for (let i = 1; i < 16; i++) walk.push(Math.min(5, Math.max(0, walk[i - 1] + this.pick(WALK_STEPS))))
       this.arp = walk
     } else this.arp = this.pick(ARPS)
     this.accents = this.pick(BASS_ACCENTS)
@@ -331,7 +339,7 @@ export class Composer {
       // A release that is called for directly still lands with its drop.
       if (this.jump.role === 'release') this.risen = true
       this.position = this.jump.at; this.jump = null
-    } else if (this.position % STEPS_PER_CHORD === 0) {
+    } else if ((this.position & 31) === 0) {
       const target = modeFor(mood.darkness, Math.max(0, this.modeIndex))
       if (this.position >= STEPS_PER_SECTION) this.newSection(target, this.nextOpen())
       else if (target !== this.modeIndex) {
@@ -342,8 +350,8 @@ export class Composer {
       }
     }
     const pos = this.position++, role = this.role
-    const bar = Math.floor(pos / STEPS_PER_BAR), s = pos % STEPS_PER_BAR
-    const chordIndex = Math.floor(pos / STEPS_PER_CHORD), inChord = pos % STEPS_PER_CHORD
+    const bar = pos >> 4, s = pos & 15
+    const chordIndex = pos >> 5, inChord = pos & 31
     const degree = this.degree = this.progression[chordIndex], line = this.contour ?? this.arp
     const rising = role === 'build' || role === 'climb'
     // While the music rises the bass refuses to move: it holds the dominant as the chords change above it.
@@ -351,14 +359,15 @@ export class Composer {
     // The half bar of near silence before the release.
     const breath = role === 'climb' && bar === 7 && s >= 8
     // A seventh, or a ninth in open air. Harmonic minor doubles the root instead: its sevenths grate.
-    const colour = this.mode === 'harmonic' ? 7 : mood.lift > 0.5 || this.bright ? 8 : 6
+    const mode = this.mode
+    const colour = mode === 'harmonic' ? 7 : mood.lift > 0.5 || this.bright ? 8 : 6
     const degPitch = this.pitch(degree)
     // Every second chord arrives with its third suspended a step high and resolves a bar later.
-    const suspended = chordIndex % 2 === 1
+    const suspended = (chordIndex & 1) === 1
 
     if (inChord === 0) {
       out.chord = {
-        mode: this.mode, degree, root, tonic: this.key,
+        mode, degree, root, tonic: this.key,
         pad: [fold(degPitch, 50), fold(this.pitch(degree + (suspended ? 3 : 2)), 50), fold(this.pitch(degree + 4), 50), fold(this.pitch(degree + colour), 50)],
       }
       if (pos === 0 && (this.risen || (turnedDarker && i >= 0.3))) out.impact = true
@@ -372,44 +381,46 @@ export class Composer {
 
     // The sequencer line: quarter notes when calm, eighths at a cruise, sixteenths only in a chase.
     const every = i < 0.3 ? 4 : i < 0.6 ? 2 : 1
-    if (level.arp > 0 && s % every === 0 && !breath) {
+    if (level.arp > 0 && (s & (every - 1)) === 0 && !breath) {
       const base = fold(degPitch, 36) - degPitch
       const midi = this.pitch(degree + ARP_TONES[line[s]]) + base + (mood.lift > 0.6 || role === 'release' ? 12 : 0)
-      out.arp = { midi, velocity: s % 4 === 0 ? 1 : 0.7, steps: every }
-      if (s % 2 === 0) out.pluck = { midi: midi + 12, velocity: out.arp.velocity * 0.8, steps: 8 }
+      out.arp = { midi, velocity: (s & 3) === 0 ? 1 : 0.7, steps: every }
+      if ((s & 1) === 0) out.pluck = { midi: midi + 12, velocity: out.arp.velocity * 0.8, steps: 8 }
     } else if (level.arp === 0 && !breath) {
       // Too calm for the sequencer (in practice, the lobby). A string picks out the chord, one
       // note to a beat; the synth leaves it out in the lobby unless audio.score.lobbyPluck asks.
-      if (s % 4 === 0) {
+      if ((s & 3) === 0) {
         const base = fold(degPitch, 48) - degPitch
         out.pluck = { midi: this.pitch(degree + ARP_TONES[line[s]]) + base, velocity: s === 0 ? 0.7 : 0.45, steps: 16 }
       }
       // A high glass tone swells in on each chord's fifth, and on every second chord a softer
       // third answers it. From the position, not the random stream, so play's music is unchanged.
       if (inChord === 0) out.glass = { midi: fold(this.pitch(degree + 4), 74), velocity: 0.55, steps: STEPS_PER_CHORD }
-      else if (inChord === 20 && chordIndex % 2 === 1) out.glass = { midi: fold(this.pitch(degree + 2), 79), velocity: 0.4, steps: STEPS_PER_CHORD }
+      else if (inChord === 20 && suspended) out.glass = { midi: fold(this.pitch(degree + 2), 79), velocity: 0.4, steps: STEPS_PER_CHORD }
     }
     if (pos === 0 && (role === 'release' || role === 'still')) out.bell = { midi: fold(this.pitch(0), 48), velocity: role === 'release' ? 1 : 0.45, steps: 32 }
 
     // The string section: on the beat through the build, twice as fast in the climb, faster
     // again in its last two bars, driving eighths in the release. Also in any hard chase.
     const pace = role === 'build' ? 4 : role === 'climb' ? (bar >= 6 ? 1 : 2) : role === 'release' || i >= 0.7 ? 2 : 0
-    if (pace && s % pace === 0 && !breath) {
-      const swell = role === 'build' ? 0.35 + 0.25 * (pos / STEPS_PER_SECTION) : role === 'climb' ? 0.55 + 0.45 * (pos / STEPS_PER_SECTION) : role === 'release' ? 0.8 : 0.6
+    if (pace && (s & (pace - 1)) === 0 && !breath) {
+      const swell = role === 'build' ? 0.35 + 0.25 * (pos * INV_STEPS_PER_SECTION) : role === 'climb' ? 0.55 + 0.45 * (pos * INV_STEPS_PER_SECTION) : role === 'release' ? 0.8 : 0.6
       out.strings = {
         midi: [fold(degPitch, 55), fold(this.pitch(degree + 2), 55), fold(this.pitch(degree + 4), 55)],
-        velocity: swell * (s % 4 === 0 ? 1 : 0.75),
+        velocity: swell * ((s & 3) === 0 ? 1 : 0.75),
       }
     }
 
     if (level.bass > 0 && !breath) {
       if (i < 0.6) {
-        if (s % 4 === 0) out.bass = { midi: root + (s === 12 && bar % 2 === 1 ? 12 : 0), velocity: 0.85, steps: 3 }
+        if ((s & 3) === 0) out.bass = { midi: root + (s === 12 && (bar & 1) === 1 ? 12 : 0), velocity: 0.85, steps: 3 }
       } else {
         const span = i < 0.85 ? 2 : 1
-        const walking = i >= 0.8 && bar % 2 === 1 && s >= 13 && !rising
-        const midi = walking ? fold(this.pitch(degree + (s === 14 ? 6 : 4)), 43) : root + (this.accents[s] ? 12 : 0)
-        if (s % span === 0) out.bass = { midi, velocity: s % 4 === 0 ? 1 : 0.72, steps: span }
+        if ((s & (span - 1)) === 0) {
+          const walking = i >= 0.8 && (bar & 1) === 1 && s >= 13 && !rising
+          const midi = walking ? fold(this.pitch(degree + (s === 14 ? 6 : 4)), 43) : root + (this.accents[s] ? 12 : 0)
+          out.bass = { midi, velocity: (s & 3) === 0 ? 1 : 0.72, steps: span }
+        }
       }
     }
 
@@ -417,36 +428,40 @@ export class Composer {
     // bars of nothing, so it is heard as a voice in the distance rather than a constant wail.
     //   theme: phrases one and three.   climb: the rising third phrase over every other chord.
     //   release: all four, an octave up, with brass.   afterglow: only the closing phrase.
-    const phrase = role === 'release' || (role === 'theme' && chordIndex % 2 === 0) ? this.theme[chordIndex]
-      : role === 'climb' ? (chordIndex % 2 === 0 ? this.theme[2] : null)
-      : role === 'afterglow' && chordIndex % 2 === 1 ? this.theme[3]
+    const phrase = role === 'release' || (role === 'theme' && !suspended) ? this.theme[chordIndex]
+      : role === 'climb' ? (!suspended ? this.theme[2] : null)
+      : role === 'afterglow' && suspended ? this.theme[3]
       : null
-    const sings = role === 'release' ? 1 : role === 'climb' ? 0.6 : role === 'afterglow' ? 0.5 : Math.max(0.5, level.lead)
-    if (phrase && !breath) for (const note of phrase) {
-      if (note.at !== inChord) continue
-      const base = fold(degPitch, 65) - degPitch + (role === 'release' ? 12 : 0)
-      out.lead = { midi: this.pitch(degree + note.offset) + base, velocity: sings, steps: note.steps }
-      if (role === 'release') out.brass = { midi: out.lead.midi - 12, velocity: 1, steps: note.steps }
+    if (phrase && !breath) {
+      const sings = role === 'release' ? 1 : role === 'climb' ? 0.6 : role === 'afterglow' ? 0.5 : Math.max(0.5, level.lead)
+      for (let p = 0; p < phrase.length; p++) {
+        const note = phrase[p]
+        if (note.at !== inChord) continue
+        const base = fold(degPitch, 65) - degPitch + (role === 'release' ? 12 : 0)
+        out.lead = { midi: this.pitch(degree + note.offset) + base, velocity: sings, steps: note.steps }
+        if (role === 'release') out.brass = { midi: out.lead.midi - 12, velocity: 1, steps: note.steps }
+      }
     }
 
     if (!breath) {
       const drums = level.drums > 0
+      const oddBar = (bar & 1) === 1
       // A heartbeat once a bar, then twice, and four on the floor only in a full chase.
       // A release always has its heartbeat, however calm the play.
-      if (drums && s % (i < 0.5 ? 16 : i < 0.75 ? 8 : 4) === 0) out.kick = 0.7 + 0.3 * i
-      else if (drums && ((i >= 0.75 && bar % 2 === 1 && s === 14) || (i >= 0.9 && bar % 4 === 3 && s === 10))) out.kick = 0.6
-      else if (role === 'release' && s % 16 === 0) out.kick = 0.8
+      if (drums && (s & (i < 0.5 ? 15 : i < 0.75 ? 7 : 3)) === 0) out.kick = 0.7 + 0.3 * i
+      else if (drums && ((i >= 0.75 && oddBar && s === 14) || (i >= 0.9 && (bar & 3) === 3 && s === 10))) out.kick = 0.6
+      else if (role === 'release' && s === 0) out.kick = 0.8
       // `snare` is a low drum, a taiko more than a snare. Half time: one hit on beat three.
       // The climb ends in a roll that grows into the breath, at any intensity.
       if (role === 'climb' && bar === 7) out.snare = 0.3 + 0.07 * s
       else if (drums && !rising && bar === 7 && i >= 0.5 && s >= 12) out.snare = 0.4 + 0.15 * (s - 12)
       else if ((drums && i >= 0.55 || role === 'release') && s === 8) out.snare = 0.85
-      else if (drums && i >= 0.8 && bar % 2 === 1 && (s === 11 || s === 14)) out.snare = 0.55
-      if (drums && i >= 0.8 && s % 4 === 2) out.hat = 0.5
-      if (drums && i >= 0.8 && bar % 2 === 1 && s === 14) out.openHat = 0.6
+      else if (drums && i >= 0.8 && oddBar && (s === 11 || s === 14)) out.snare = 0.55
+      if (drums && i >= 0.8 && (s & 3) === 2) out.hat = 0.5
+      if (drums && i >= 0.8 && oddBar && s === 14) out.openHat = 0.6
     }
     // Telemetry: four even beeps on the fifth of the key, far away, once per section.
-    if (i < 0.35 && chordIndex === 2 && inChord < 16 && inChord % 4 === 0 && !rising) out.beep = fold(this.pitch(4), 79)
+    if (i < 0.35 && chordIndex === 2 && inChord < 16 && (inChord & 3) === 0 && !rising) out.beep = fold(this.pitch(4), 79)
     // The swell into the release. It plays at any intensity: a quiet climb still needs to arrive somewhere.
     if (role === 'climb' && bar === 6 && s === 0) { out.riser = 24; this.risen = true }
     return out
