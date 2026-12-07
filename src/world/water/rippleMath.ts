@@ -12,9 +12,10 @@ export interface Disturbance { x:number; z:number; radius:number; strength:numbe
 export class DisturbanceQueue {
   readonly events: Disturbance[] = []
   push(x:number,z:number,radius:number,strength:number,hullWake=false) {
-    if (![x,z,radius,strength].every(Number.isFinite) || radius <= 0) return
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || !Number.isFinite(strength) || radius <= 0) return
     if (this.events.length >= 32) this.events.shift()
-    this.events.push({x,z,radius,hullWake,strength:Math.max(-RIPPLE_STRENGTH_MAX,Math.min(RIPPLE_STRENGTH_MAX,strength))})
+    const clamped = strength > RIPPLE_STRENGTH_MAX ? RIPPLE_STRENGTH_MAX : strength < -RIPPLE_STRENGTH_MAX ? -RIPPLE_STRENGTH_MAX : strength
+    this.events.push({x,z,radius,hullWake,strength:clamped})
   }
   drain() { return this.events.splice(0) }
 }
@@ -46,22 +47,33 @@ export class RippleSleep {
  */
 export class RipplePulses {
   private readonly live: { x: number; z: number; radius: number; strength: number; age: number }[] = []
-  constructor(readonly capacity = 12, readonly period = .26, readonly life = 1.2) {}
+  private readonly invLife: number
+  private readonly omega: number
+  constructor(readonly capacity = 12, readonly period = .26, readonly life = 1.2) {
+    this.invLife = 1 / life
+    this.omega = (Math.PI * 2) / period
+  }
   get count() { return this.live.length }
   add(x: number, z: number, radius: number, strength: number) {
-    if (![x, z, radius, strength].every(Number.isFinite) || radius <= 0 || strength === 0) return
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || !Number.isFinite(strength) || radius <= 0 || strength === 0) return
     if (this.live.length >= this.capacity) this.live.shift()
     this.live.push({ x, z, radius, strength, age: 0 })
   }
   step(dt: number, emit: (x: number, z: number, radius: number, strength: number) => void) {
-    dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
+    if (this.live.length === 0) return
+    dt = Number.isFinite(dt) ? (dt <= 0 ? 0 : dt > .1 ? .1 : dt) : 0
     if (dt === 0) return
+    const invLife = this.invLife, omega = this.omega, dt60 = dt * 60
     for (let i = this.live.length - 1; i >= 0; i--) {
       const p = this.live[i]
       p.age += dt
-      if (p.age >= this.life) { this.live.splice(i, 1); continue }
-      const envelope = (1 - p.age / this.life) ** 2
-      emit(p.x, p.z, p.radius, p.strength * envelope * Math.sin(p.age / this.period * Math.PI * 2) * dt * 60)
+      if (p.age >= this.life) {
+        if (i === this.live.length - 1) this.live.pop()
+        else this.live.splice(i, 1)
+        continue
+      }
+      const rem = 1 - p.age * invLife
+      emit(p.x, p.z, p.radius, p.strength * rem * rem * Math.sin(p.age * omega) * dt60)
     }
   }
   clear() { this.live.length = 0 }
