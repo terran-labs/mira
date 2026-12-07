@@ -370,7 +370,8 @@ export abstract class Vehicle implements System {
     const evHorizSq = entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z
     this.liquidState.entrySpeed = evHorizSq > 0 ? Math.sqrt(evHorizSq) : 0
     // The buggy's liquid hull softens what the controller did this step, measured from here.
-    {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
+    this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z)
+    if(!this.zorbed){const w=this.body.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
     if (!entryPos) entryPos = this.body.translation()
     if (!entryRot) entryRot = this.body.rotation()
     this.stepPos.x = entryPos.x; this.stepPos.y = entryPos.y; this.stepPos.z = entryPos.z
@@ -479,7 +480,7 @@ export abstract class Vehicle implements System {
     }
     let v = b.linvel()
     let speedSq = v.x * v.x + v.y * v.y + v.z * v.z
-    if (speedSq > 500 * 500) {
+    if (speedSq > 250000) {
       const sv = this.safetyOut.v
       sv.x = v.x * 0.5; sv.y = v.y * 0.5; sv.z = v.z * 0.5
       b.setLinvel(sv, true)
@@ -802,7 +803,9 @@ export abstract class Vehicle implements System {
       const level = graphicsLevel.value
       for (let i = 0; i < details.length; i++) details[i]!(distance, remote, level)
     }
-    this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
+    if (!this.isLocal || this.remoteShadowOff) {
+      this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
+    }
     this.updateZorbShield(dt,distance)
   }
 
