@@ -75,6 +75,7 @@ export class Monument implements System {
   private readonly solidMaterial = new THREE.MeshStandardNodeMaterial()
   private readonly finish = uniform(new THREE.Vector4())
   private readonly archLamp = uniform(new THREE.Color())
+  private readonly archLampScaled = uniform(new THREE.Color())
   private readonly archTuning = uniform(new THREE.Vector3(1, 1, 1))
   private readonly clock = uniform(0)
   private readonly pillar = uniform(0)
@@ -183,13 +184,13 @@ export class Monument implements System {
     solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
       .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
     solid.roughnessNode = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
-    solid.metalnessNode = mix(float(0), float(0.62), polish)
+    solid.metalnessNode = polish.mul(0.62)
     solid.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
       const glowW = glowAttr.toVar()
       If(glowW.greaterThan(0.001), () => {
         const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
-        out.assign(mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(glowW).mul(wave).mul(this.emissiveGain))
+        out.assign(mix(this.fxColor, this.archLampScaled, arch).mul(glowW).mul(wave).mul(this.emissiveGain))
       })
       return out
     })()
@@ -199,7 +200,13 @@ export class Monument implements System {
     const sanctuaryOptics = this.sanctuaryOptics
     const h = attribute('moteHeight', 'float')
     const ends = attribute('boltEnds', 'vec4')
-    const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy.toVar()
+    const boltDelta = sanctuaryOptics ? Fn(() => {
+      const delta = vec2(0, 1).toVar()
+      If(this.bolt.greaterThan(0), () => {
+        delta.assign(modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy)
+      })
+      return delta
+    })().toVar() : vec2(0, 1)
     const radiusAttr = attribute('moteRadius', 'float')
     const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x)).toVar()
     const fxMat = new THREE.SpriteNodeMaterial({
@@ -734,7 +741,9 @@ export class Monument implements System {
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
     }
     this.syncArchEnabled()
-    this.archTuning.value.set(structureDetail.value, structurePolish.value, structureInlay.value)
+    const inlay = structureInlay.value
+    this.archTuning.value.set(structureDetail.value, structurePolish.value, inlay)
+    this.archLampScaled.value.copy(this.archLamp.value).multiplyScalar(inlay)
     this.clock.value += dt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
