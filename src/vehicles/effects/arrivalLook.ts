@@ -158,8 +158,8 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // Mostly the accent; the body colour only shades the deeper folds.
   const tint = mix(u.accent, u.body, smoothstep(.1, .7, churn).mul(.45))
   const d = vVolA.w
-  m.colorNode = tint.mul(cloud.mul(mix(1.1, .8, d)).add(mix(.35, .3, d))).add(vec3(1, 1, 1).mul(core.mul(mix(1.8, 1.2, d)))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain)
-  m.opacityNode = clamp(cloud.mul(mix(1.5, 2.6, d)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
+  m.colorNode = tint.mul(cloud.mul(float(1.1).sub(d.mul(.3))).add(float(.35).sub(d.mul(.05)))).add(vec3(1, 1, 1).mul(core.mul(float(1.8).sub(d.mul(.6))))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain)
+  m.opacityNode = clamp(cloud.mul(d.mul(1.1).add(1.5)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
   return m
 }
 
@@ -255,9 +255,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const y = positionWorld.y
   // Above the scan line the vehicle is still light; below, it has resolved. Reduced motion
   // cross-fades the whole body instead of sweeping it.
-  const sweep = smoothstep(u.front.sub(.06), u.front.add(.06), y)
-  const still = float(1).sub(u.progress)
-  const relBase = float(1).sub(u.release)
+  const relBase = float(1).sub(u.release).toVar()
   const lineScale = u.motion.greaterThan(.5).select(1, 0).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
   const vGhost: N = vec4(
     u.motion.sub(.25).mul(1 / .75).clamp(0, 1),
@@ -265,22 +263,30 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     lineScale,
     u.strength.mul(hotExposureNode()),
   ).toVarying('vArrGhost')
-  const unresolved = mix(still, sweep, vGhost.x).mul(vGhost.y).toVar()
-  // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
-  const line: N = Fn(() => {
-    const out = float(0).toVar()
-    If(vGhost.z.greaterThan(0.001), () => {
-      const dy = y.sub(u.front).mul(1 / .06).toVar()
-      If(dy.abs().lessThan(4.0), () => {
-        out.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
+  const ghostOut: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const rel = vGhost.y.toVar()
+    If(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001)), () => {
+      const still = float(1).sub(u.progress)
+      const sweep = vGhost.x.greaterThan(0.001).select(smoothstep(u.front.sub(.06), u.front.add(.06), y), float(0))
+      const unresolved = mix(still, sweep, vGhost.x).mul(rel).toVar()
+      // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
+      const line = float(0).toVar()
+      If(vGhost.z.greaterThan(0.001), () => {
+        const dy = y.sub(u.front).mul(1 / .06).toVar()
+        If(dy.abs().lessThan(4.0), () => {
+          line.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
+        })
       })
+      const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
+      const rim = rBase.mul(rBase).mul(rel.mul(rel)).toVar()
+      out.xyz.assign(u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w))
+      out.w.assign(clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
-  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
-  const rim = rBase.mul(rBase).mul(vGhost.y.mul(vGhost.y)).toVar()
-  m.colorNode = u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w)
-  m.opacityNode = clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1))
+  m.colorNode = ghostOut.xyz
+  m.opacityNode = ghostOut.w
   return m
 }
 
@@ -477,20 +483,23 @@ export class ArrivalLook {
     // Seen from far off (another player's arrival), the cloud and beam keep a minimum apparent
     // size, so an arrival 100 m away still reads as one.
     const far = Math.max(1, distance * FAR_SCALE / size)
+    const sqrtFar = Math.sqrt(far)
     this.u.far.value = Math.min(1, Math.max(0, (distance / size - 35) / 25))
-    const radius = size * (r > 0 ? 1.4 + 3.2 * ease(r) : 2.8 - 1.4 * ease(p)) * Math.sqrt(far)
+    const radius = size * (r > 0 ? 1.4 + 3.2 * ease(r) : 2.8 - 1.4 * ease(p)) * sqrtFar
     this.volume.position.copy(this.centre)
     this.volume.scale.set(radius, radius * .8, radius)
     const reach = size * 7
     this.ground.position.set(this.centre.x, surface + .12, this.centre.z)
     this.ground.scale.set(reach, 1, reach)
     if (this.flash.visible) {
-      this.flashStrength.value = strength * (r > 0 ? 1.8 * (1 - r) ** 2 : .35 + .65 * p)
+      const rem = 1 - r
+      this.flashStrength.value = strength * (r > 0 ? 1.8 * rem * rem : .35 + .65 * p)
       this.placeFlash(size * 10, surface, dt)
     }
     this.beam.position.set(this.centre.x, surface, this.centre.z)
     const distant = this.u.far.value as number
-    this.beam.scale.set((.45 + .15 * distant) * size * far, (40 + 20 * distant) * size * Math.sqrt(far), (.45 + .15 * distant) * size * far)
+    const beamW = (.45 + .15 * distant) * size * far
+    this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // The scan line climbs from just under the vehicle to just over it during the hold.
     const bottom = this.centre.y + this.low - .2
     this.u.front.value = bottom + (this.high - this.low + .4) * ease(p)
@@ -514,16 +523,26 @@ export class ArrivalLook {
     const left = origin + pitch * Math.floor((x - reach - origin) / pitch)
     const back = origin + pitch * Math.floor((z - reach - origin) / pitch)
     const {position, uv: coords} = mesh.geometry.attributes
+    const posArr = position.array as Float32Array
+    const uvArr = coords.array as Float32Array
+    const inv2Reach = 0.5 / reach
+    const renderHeightAt = terrain.renderHeightAt
+    const liquidHeightAt = terrain.liquidHeightAt
+    const surfaceAt = terrain.surfaceAt
+    let pOff = 0, uOff = 0
     for (let row = 0; row <= FLASH_SEGMENTS; row++) {
+      const wz = back + row * pitch
+      const dz = wz - z
+      const vCoord = .5 + dz * inv2Reach
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
-        const wx = left + col * pitch, wz = back + row * pitch
-        const ground = terrain.renderHeightAt?.(wx, wz) ?? terrain.heightAt(wx, wz)
-        const liquid = terrain.liquidHeightAt?.(wx, wz) ?? -Infinity
-        const ice = liquid === -Infinity && terrain.surfaceAt?.(wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
+        const wx = left + col * pitch
+        const dx = wx - x
+        const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
+        const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
+        const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
         const height = Math.max(ground, ice, liquid)
-        const i = row * (FLASH_SEGMENTS + 1) + col
-        position.setXYZ(i, wx - x, height - surface + .12, wz - z)
-        coords.setXY(i, .5 + (wx - x) / (2 * reach), .5 + (wz - z) / (2 * reach))
+        posArr[pOff++] = dx; posArr[pOff++] = height - surface + .12; posArr[pOff++] = dz
+        uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }
     }
     position.needsUpdate = coords.needsUpdate = true
