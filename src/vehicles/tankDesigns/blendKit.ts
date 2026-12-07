@@ -51,17 +51,20 @@ const ellipse = (x: number, z: number, long: number, wide: number, turn: number,
 }
 const mirrored = (o: Outline): Outline => o.map(([x, z]) => [-x, z] as [number, number]).reverse()
 
+const _rimNormal = new T.Vector3()
+
 export function blendHull(spec: BlendSpec): TankHull {
-  const p = spec.rim ?? 2.6, length = spec.z1 - spec.z0, bubble = spec.bubble
+  const p = spec.rim ?? 2.6, invP = 1 / p, length = spec.z1 - spec.z0, bubble = spec.bubble
+  const invBubbleA = 1 / bubble.a, invBubbleB = 1 / bubble.b
   // Both skins close at the nose and tail whatever the thickness fields say.
   const ends = (z: number) => Math.max(0, 1 - Math.abs(2 * (z - spec.z0) / length - 1) ** 6) ** (1 / 6)
   const gap = (z: number) => Math.max(0, Math.min(spec.G?.(z) ?? 0, spec.W(z) - .02))
   // A slender prow or tail is shallower than the full body, so it ends in a point and not a blade.
   const slim = (w: number, g: number) => Math.min(1, (w - g) / .5) ** .6
   // The skin rises toward the cockpit rim and levels off under the bubble.
-  const swell = (x: number, z: number) => bubble.swell * (1 - sm(Math.hypot(x / bubble.a, (z - bubble.z) / bubble.b), .95, 2.3))
+  const swell = (x: number, z: number) => bubble.swell * (1 - sm(Math.hypot(x * invBubbleA, (z - bubble.z) * invBubbleB), .95, 2.3))
   const round = (s: number, g: number) => {
-    const outer = Math.max(0, 1 - s ** p) ** (1 / p), inner = Math.max(0, 1 - (1 - s) ** p) ** (1 / p)
+    const outer = Math.max(0, 1 - s ** p) ** invP, inner = Math.max(0, 1 - (1 - s) ** p) ** invP
     return outer * (1 + (inner - 1) * sm(g, 0, .14))
   }
   /** Height of the upper skin over a point in plan. */
@@ -82,27 +85,71 @@ export function blendHull(spec: BlendSpec): TankHull {
   const build = (batch: Batch, level: 0 | 1 | 2): [number, number, number] => {
     const rows = level === 0 ? 30 : level === 1 ? 18 : 9, cols = level === 0 ? 9 : level === 1 ? 5 : 3
     const cut = level === 2 ? [] : patches(level)
+    // Precompute column cosines and power-law rim curves once across all rows and both sides.
+    const sArr = new Float64Array(cols + 1)
+    const outerArr = new Float64Array(cols + 1)
+    const innerMinusOneArr = new Float64Array(cols + 1)
+    for (let j = 0; j <= cols; j++) {
+      const s = .5 - .5 * Math.cos(Math.PI * j / cols)
+      sArr[j] = s
+      outerArr[j] = Math.max(0, 1 - s ** p) ** invP
+      innerMinusOneArr[j] = Math.max(0, 1 - (1 - s) ** p) ** invP - 1
+    }
+    // Precompute row station values once and reuse across right (sx=1) and left (sx=-1) halves.
+    const zArr = new Float64Array(rows + 1)
+    const wgArr = new Float64Array(rows + 1)
+    const gArr = new Float64Array(rows + 1)
+    const cArr = new Float64Array(rows + 1)
+    const eSlimArr = new Float64Array(rows + 1)
+    const gapBlendArr = new Float64Array(rows + 1)
+    const dzB2Arr = new Float64Array(rows + 1)
+    const open = new Uint8Array(rows + 1)
+    for (let i = 0; i <= rows; i++) {
+      // Closer rings where the nose and tail turn in.
+      const z = spec.z0 + length * (.5 - .5 * Math.cos(Math.PI * i / rows))
+      const w = Math.max(.012, spec.W(z)), g = gap(z)
+      const dzB = (z - bubble.z) * invBubbleB
+      zArr[i] = z; gArr[i] = g; wgArr[i] = w - g; cArr[i] = spec.C(z)
+      eSlimArr[i] = ends(z) * slim(w, g)
+      gapBlendArr[i] = sm(g, 0, .14)
+      dzB2Arr[i] = dzB * dzB
+      open[i] = g > 1e-4 ? 1 : 0
+    }
+    const paintRole = () => 'paint' as const
+    const underRole = () => (level === 2 ? 'paint' : 'frame') as const
     for (const sx of [1, -1]) {
-      const up: T.Vector3[][] = [], under: T.Vector3[][] = [], open: boolean[] = []
+      const up: T.Vector3[][] = new Array(rows + 1)
+      const under: T.Vector3[][] = new Array(rows + 1)
       for (let i = 0; i <= rows; i++) {
-        // Closer rings where the nose and tail turn in.
-        const z = spec.z0 + length * (.5 - .5 * Math.cos(Math.PI * i / rows)), w = Math.max(.012, spec.W(z)), g = gap(z), c = spec.C(z), e = ends(z)
-        const a: T.Vector3[] = [], b: T.Vector3[] = []
+        const z = zArr[i], g = gArr[i], wg = wgArr[i], c = cArr[i]
+        const eSlim = eSlimArr[i], gapBlend = gapBlendArr[i], dzB2 = dzB2Arr[i]
+        const a: T.Vector3[] = new Array(cols + 1), b: T.Vector3[] = new Array(cols + 1)
         for (let j = 0; j <= cols; j++) {
           // Closer columns toward both edges, where the skin turns under.
-          const s = .5 - .5 * Math.cos(Math.PI * j / cols), x = sx * (g + s * (w - g)), r = round(s, g) * e * slim(w, g)
-          a.push(v(x, c + (spec.T(x, z) + swell(x, z)) * r, z)); b.push(v(x, c - spec.B(x, z) * r, z))
+          const x = sx * (g + sArr[j] * wg)
+          const r = outerArr[j] * (1 + innerMinusOneArr[j] * gapBlend) * eSlim
+          const dxA = x * invBubbleA
+          const sw = bubble.swell * (1 - sm(Math.sqrt(dxA * dxA + dzB2), .95, 2.3))
+          a[j] = v(x, c + (spec.T(x, z) + sw) * r, z)
+          b[j] = v(x, c - spec.B(x, z) * r, z)
         }
-        up.push(a); under.push(b); open.push(g > 1e-4)
+        up[i] = a; under[i] = b
       }
       const nUp = normals(up, false, sx > 0), nUnder = normals(under, false, sx < 0)
       for (let i = 0; i <= rows; i++) {
         // The two skins meet in one rounded edge, and the two sides in one smooth crown.
-        for (const j of open[i] ? [0, cols] : [cols]) { const n = nUp[i][j].clone().add(nUnder[i][j]); if (n.lengthSq() > 1e-8) { n.normalize(); nUp[i][j].copy(n); nUnder[i][j].copy(n) } }
-        if (!open[i]) { nUp[i][0].setX(0).normalize(); nUnder[i][0].setX(0).normalize() }
+        const uRow = nUp[i], dRow = nUnder[i]
+        if (open[i]) {
+          _rimNormal.copy(uRow[0]).add(dRow[0])
+          if (_rimNormal.lengthSq() > 1e-8) { _rimNormal.normalize(); uRow[0].copy(_rimNormal); dRow[0].copy(_rimNormal) }
+        } else {
+          uRow[0].setX(0).normalize(); dRow[0].setX(0).normalize()
+        }
+        _rimNormal.copy(uRow[cols]).add(dRow[cols])
+        if (_rimNormal.lengthSq() > 1e-8) { _rimNormal.normalize(); uRow[cols].copy(_rimNormal); dRow[cols].copy(_rimNormal) }
       }
-      skin(batch, up, false, sx > 0, () => 'paint', cut, nUp)
-      skin(batch, under, false, sx < 0, () => level === 2 ? 'paint' : 'frame', [], nUnder)
+      skin(batch, up, false, sx > 0, paintRole, cut, nUp)
+      skin(batch, under, false, sx < 0, underRole, [], nUnder)
     }
     const eye = cockpit(batch, bubble, top, level)
     // Each pivot boss starts inside the body's edge.
