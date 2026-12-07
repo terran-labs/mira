@@ -401,8 +401,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // skipping sin() + 3 noises on ~80% of the shallow shore band, and deep lava sea skips all 4.
       const shore = vec2(0, 0).toVar()
       const d = depth.toVar()
+      const inStill = river && o.confluence ? attribute<'vec2'>('confluence', 'vec2').x.mul(6) : float(0)
+      const cool = (river ? min(d, attribute<'float'>('edge', 'float').mul(0.26).add(inStill)) : d).toVar()
+      const bankReach = bankA.x.mul(2.6).toVar()
+      const bankActive = bankB.y.greaterThan(0.5).and(cool.lessThan(bankReach)).toVar()
       If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
-        If(d.lessThan(0.47).and(look.lap.greaterThan(0.001)), () => {
+        // When lava.bankStyle handles this bank, shore.x is zeroed below: skip sin() + 3 noises.
+        If(d.lessThan(0.47).and(look.lap.greaterThan(0.001)).and(bankActive.not()), () => {
           const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
           const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
           shore.x.assign(float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap))
@@ -418,19 +423,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // A river also cools inward from its ribbon's edge, where it stands above its bank as a low
       // slab and is deep right to the rim: `edge` is metres in from the ribbon's edge (surface.ts).
       // (Not where the river lies in a lake or pool: there it is that still lava, and has no edge of its own.)
-      const inStill = river && o.confluence ? attribute<'vec2'>('confluence', 'vec2').x.mul(6) : float(0)
-      const cool = (river ? min(d, attribute<'float'>('edge', 'float').mul(0.26).add(inStill)) : d).toVar()
-      If(bankB.y.greaterThan(0.5).and(cool.lessThan(bankA.x.mul(2.6))).and(d.greaterThan(-0.4)), () => {
+      If(bankActive.and(d.greaterThan(-0.4)), () => {
         const w1 = noise(metres.mul(0.38).add(vec2(3.7, 9.1))), w2 = noise(metres.mul(1.35).add(vec2(-5.3, 2.2)))
         const warped = cool.add(w1.sub(0.5).mul(1.1).add(w2.sub(0.5).mul(0.45)).mul(bankA.z).mul(bankA.x)).toVar()
         const share = float(1).sub(smoothstep(bankA.x.mul(0.5), bankA.x, warped)).mul(bankA.y).toVar()
         // Fissures: thin level lines of a field carried by the flow, in the stretches where the
-        // crust is still parting, and dying toward the cold bank.
-        const line = float(1).sub(smoothstep(float(0), bankA.w, noise(q.mul(2.6).add(vec2(13.1, -7.7))).sub(0.5).abs()))
-        const parting = smoothstep(0.42, 0.7, noise(q.mul(0.55).add(vec2(-9.3, 4.4))))
-        bankEdge.assign(vec2(share, line.mul(parting).mul(smoothstep(float(0), bankA.x.mul(0.7), warped)).mul(share)))
+        // crust is still parting, and dying toward the cold bank. Skip both noises outside the crust.
+        const fissure = float(0).toVar()
+        If(share.greaterThan(0.001).and(warped.greaterThan(0.001)), () => {
+          const bankParting = smoothstep(0.42, 0.7, noise(q.mul(0.55).add(vec2(-9.3, 4.4)))).toVar()
+          If(bankParting.greaterThan(0.001), () => {
+            const line = float(1).sub(smoothstep(float(0), bankA.w, noise(q.mul(2.6).add(vec2(13.1, -7.7))).sub(0.5).abs()))
+            fissure.assign(line.mul(bankParting).mul(smoothstep(float(0), bankA.x.mul(0.7), warped)).mul(share))
+          })
+        })
+        bankEdge.assign(vec2(share, fissure))
         shore.x.assign(0)
-        shore.y.assign(max(shore.y, float(1).sub(smoothstep(bankA.x, bankA.x.mul(2.6), warped))))
+        shore.y.assign(max(shore.y, float(1).sub(smoothstep(bankA.x, bankReach, warped))))
       })
       rim = shore.x
       margin = shore.y
@@ -447,8 +456,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
     // body, yellow white only in the hottest threads and upwellings.
     const heat = max(max(melt, bubble.mul(0.95)), maxRim).clamp(0, 1).toVar()
-    const body = mix(mix(mix(hotCol.mul(0.1), hotCol.mul(0.5), smoothstep(0, 0.34, heat)), hotCol, smoothstep(0.34, 0.62, heat)), amberCol, smoothstep(0.62, 0.86, heat))
-    const lit = mix(body, whiteCol, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9))).toVar()
+    const hStep = (lo: number, invSpan: number) => {
+      const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
+    const body = mix(mix(mix(hotCol.mul(0.1), hotCol.mul(0.5), hStep(0, 1 / 0.34)), hotCol, hStep(0.34, 1 / 0.28)), amberCol, hStep(0.62, 1 / 0.24))
+    const lit = mix(body, whiteCol, max(hStep(0.88, 1 / 0.12).mul(0.8), hullCore.mul(0.9))).toVar()
     // Skip crust ember noise + pow(5) on open glowing melt pixels where crustMix is 0.
     const out = vec3(lit).toVar()
     const cm = crustMix.toVar()
