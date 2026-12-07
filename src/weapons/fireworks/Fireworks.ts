@@ -132,14 +132,21 @@ export class Fireworks {
   private readonly dayColor = new T.Color()
   private readonly c2 = new T.Color()
   private readonly g = new T.Vector3()
-  private readonly trails: { at: T.Vector3; size: number; delay: number }[] = []
+  private readonly trailData: number[] = []
   private readonly p = new T.Vector3()
   private readonly c = new T.Color()
   private readonly c3 = new T.Color()
   private readonly c3pos = new T.Vector3()
   private readonly grey = new T.Color()
+  private readonly glitterSpec: SparkSpec = { life: 1.4, width: 0.25 * WIDTH, drag: 3, gravity: 0.15, streak: 0.02, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
   private readonly nearSpec: SparkSpec = { life: 1, width: 0, drag: 0, gravity: 0, streak: 0, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
   private readonly nearGlitter: SparkSpec = { life: 1, width: 0, drag: 0, gravity: 0, streak: 0, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
+  private readonly ringQuat = new T.Quaternion()
+  private readonly ringEuler = new T.Euler()
+  private readonly shapeV = new T.Vector3()
+  private readonly crossAt = new T.Vector3()
+  private readonly crossSide = new T.Vector3()
+  private readonly crossUp = new T.Vector3()
   private readonly palette = [new T.Color(), new T.Color(), new T.Color()]
   readonly stats = { bursts: 0, stars: 0, last: '' as FireworkShape | '' }
 
@@ -207,7 +214,8 @@ export class Fireworks {
     // How dark it is as it bursts (0 by day, 1 at night): the night display lives longer, trails
     // and glitters more and glows brighter. Nothing here changes it by day.
     const night = vehicleNightAmount(this.game.scene)
-    const glitterSpec: SparkSpec = { life: 1.4, width: 0.25 * WIDTH, drag: 3, gravity: 0.15, streak: 0.02, normal: { x: 0, y: 1, z: 0 }, bounce: -1 }
+    const glitterSpec = this.glitterSpec
+    glitterSpec.life = 1.4; glitterSpec.width = 0.25 * WIDTH; glitterSpec.drag = 3; glitterSpec.gravity = 0.15; glitterSpec.streak = 0.02
     // While `trailing`, every SMOKE_EVERY-th star also leaves smoke along its path (made below).
     let trailing = false, trailSize = 0
     // Close to the camera (a burst on your own car), its light is drawn down (nearLens). Measured
@@ -216,14 +224,21 @@ export class Fireworks {
     // And narrower, with shorter streaks: launched from a few metres in front of the lens, a star
     // drawn at its full width and as long as its speed made a pale curtain across the whole view
     // for the first tenth of a second (v26.11.2120 staging, night).
-    const narrow = (s: SparkSpec, into = this.nearSpec): SparkSpec => near < 1 ? Object.assign(into, s, { width: s.width * near, streak: s.streak * near }) : s
+    const narrow = (s: SparkSpec, into = this.nearSpec): SparkSpec => {
+      if (!(near < 1)) return s
+      into.life = s.life; into.width = s.width * near; into.drag = s.drag
+      into.gravity = s.gravity; into.streak = s.streak * near
+      into.normal = s.normal; into.bounce = s.bounce
+      return into
+    }
     const emit = (at: T.Vector3, v: T.Vector3, s0: SparkSpec, color: T.Color, delay: number) => {
       if (used >= budget) return
       const s = narrow(s0)
       this.stars.emit(at, v, s, near < 1 ? this.c3.copy(color).multiplyScalar(near) : color, delay); used++
       // Its daytime twin: the same path, in the colour brought down to a plain, saturated paint.
       const top = Math.max(color.r, color.g, color.b, 1e-3)
-      this.dayStars.emit(at, v, s, this.dayColor.setRGB(color.r / top * 0.8, color.g / top * 0.8, color.b / top * 0.8), delay)
+      const invTop = 0.8 / top
+      this.dayStars.emit(at, v, s, this.dayColor.setRGB(color.r * invTop, color.g * invTop, color.b * invTop), delay)
       const starEnd = this.clock + delay + s.life
       if (starEnd > this.dayStarsEnd) this.dayStarsEnd = starEnd
       if (starEnd > this.anyEnd) this.anyEnd = starEnd
@@ -242,7 +257,10 @@ export class Fireworks {
       if (used % SMOKE_EVERY[sl] !== 0) return
       for (let k = 1; k <= SMOKE_PUFFS[sl]; k++) {
         const t = k * 0.28
-        if (t < s.life * 0.8) this.trails.push({ at: travel(at, v, s.drag, s.gravity, t, new T.Vector3()), size: trailSize, delay: delay + t })
+        if (t < s.life * 0.8) {
+          travel(at, v, s.drag, s.gravity, t, this.g)
+          this.trailData.push(this.g.x, this.g.y, this.g.z, trailSize, delay + t)
+        }
       }
     }
     // Colours: the shooter's two paints, lifted so a dark paint still shows, and white-gold.
@@ -309,7 +327,7 @@ export class Fireworks {
       base(shape === 'peony' ? 2.1 : 2.6, 0.12, 1.25, 0.35, shape === 'peony' ? 0.05 : 0.16)
       for (let i = 0; i < stars; i++) emit(top, sphere(i, stars).multiplyScalar(speed * (0.9 + this.next() * 0.2)), s, colour(i), delay)
     } else if (shape === 'ring') {
-      const tilt = new T.Quaternion().setFromEuler(new T.Euler(this.next() * 1.2 - 0.6, this.next() * Math.PI, this.next() * 1.2 - 0.6))
+      const tilt = this.ringQuat.setFromEuler(this.ringEuler.set(this.next() * 1.2 - 0.6, this.next() * Math.PI, this.next() * 1.2 - 0.6))
       base(2.2, 0.13, 1.2, 0.3, 0.06)
       const ring = Math.round(stars * 0.75)
       for (let i = 0; i < ring; i++) { const a2 = i / ring * Math.PI * 2; emit(top, this.v.set(Math.cos(a2), 0, Math.sin(a2)).applyQuaternion(tilt).multiplyScalar(speed), s, a, delay) }
@@ -322,7 +340,7 @@ export class Fireworks {
       const comets = 9
       for (let i = 0; i < comets; i++) {
         const a2 = i / comets * Math.PI * 2 + turn, up = 0.55 + this.next() * 0.3
-        const v = new T.Vector3(Math.cos(a2) * (1 - up), up, Math.sin(a2) * (1 - up)).normalize().multiplyScalar(speed * 1.15)
+        const v = this.shapeV.set(Math.cos(a2) * (1 - up), up, Math.sin(a2) * (1 - up)).normalize().multiplyScalar(speed * 1.15)
         base(2.8, 0.34, 0.9, 0.5, 0.18)
         emit(top, v, s, i % 2 ? b : a, delay)
         base(1.2, 0.07, 2, 0.4, 0.03)
@@ -336,14 +354,19 @@ export class Fireworks {
     } else {
       // Crossette: stars that split into four part way out.
       const parents = Math.round(stars / 5), split = 0.75
+      const splitSpeed = 12 * fireworkSize.value * SNAP
       for (let i = 0; i < parents; i++) {
-        const v = sphere(i, parents).multiplyScalar(speed * 0.8).clone()
+        const v = this.shapeV.copy(sphere(i, parents)).multiplyScalar(speed * 0.8)
         base(split, 0.16, 1.1, 0.3, 0.05)
         emit(top, v, s, a, delay)
-        travel(top, v, 1.1 * SNAP, 0.3, split, this.p)
-        const at = this.p.clone(), side = new T.Vector3(-v.z, 0, v.x).normalize(), upV = new T.Vector3().crossVectors(v, side).normalize()
+        travel(top, v, 1.1 * SNAP, 0.3, split, this.crossAt)
+        const side = this.crossSide.set(-v.z, 0, v.x).normalize()
+        const upV = this.crossUp.crossVectors(v, side).normalize()
         base(1.4, 0.11, 1.4, 0.4, 0.07)
-        for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) emit(at, this.v.copy(side).multiplyScalar(x * 12 * fireworkSize.value * SNAP).addScaledVector(upV, y * 12 * fireworkSize.value * SNAP), s, b, delay + split)
+        emit(this.crossAt, this.v.copy(side).multiplyScalar(splitSpeed), s, b, delay + split)
+        emit(this.crossAt, this.v.copy(side).multiplyScalar(-splitSpeed), s, b, delay + split)
+        emit(this.crossAt, this.v.copy(upV).multiplyScalar(splitSpeed), s, b, delay + split)
+        emit(this.crossAt, this.v.copy(upV).multiplyScalar(-splitSpeed), s, b, delay + split)
       }
     }
     trailing = false
@@ -358,8 +381,11 @@ export class Fireworks {
     // Smoke: a soft cloud where it burst, and trails where some of the stars went.
     const cloud = level === 0 ? 8 : 14
     for (let i = 0; i < cloud; i++) puff(this.p.copy(top).add(sphere(i, cloud).multiplyScalar(radius * (0.15 + this.next() * 0.25))), 6 + this.next() * 2, radius * 0.35, radius * 0.05, delay + 0.05)
-    for (const t of this.trails) puff(t.at, 4.5 + this.next() * 1.5, t.size, t.size * 0.25, t.delay)
-    this.trails.length = 0
+    for (let ti = 0; ti < this.trailData.length; ti += 5) {
+      const tSize = this.trailData[ti + 3]
+      puff(this.p.set(this.trailData[ti], this.trailData[ti + 1], this.trailData[ti + 2]), 4.5 + this.next() * 1.5, tSize, tSize * 0.25, this.trailData[ti + 4])
+    }
+    this.trailData.length = 0
     // Crackle: white twinkles scattered through the burst a second in.
     base(0.08, 0.14, 4, 0, 0)
     const crackle = count([14, 24, 48], level)
@@ -394,15 +420,15 @@ export class Fireworks {
     // covers is what makes it seen from across the map against a bright sky.
     // On a phone 1.8 times: the screen is small and the fill is what costs.
     this.dayStars.minWidth.value = fireworkWidth.value * (this.narrow ? 1.8 : 2.5)
-    const day = 1 - vehicleNightAmount(this.game.scene)
+    const night = vehicleNightAmount(this.game.scene), day = 1 - night
     // At night the stars glow brighter (the scene's exposure dims hot colours there) and draw a
     // little wider, so they bloom.
-    this.stars.glow.value = 1 + 1.4 * (1 - day)
+    this.stars.glow.value = 1 + 1.4 * night
     // The plasma look (thunder.plasmaLook): each star's quad is its halo, fx.fireworks.halo times
     // the width of the bright core inside it; a phone draws a tighter halo, where fill is what costs.
     const look = thunderPlasmaLook.value ? 1 : 0
     this.stars.look.value = this.dayStars.look.value = look
-    this.stars.minWidth.value = fireworkWidth.value * (1 + 0.5 * (1 - day)) * (look ? Math.max(1, fireworkHalo.value * (this.narrow ? 0.75 : 1)) : 1)
+    this.stars.minWidth.value = fireworkWidth.value * (1 + 0.5 * night) * (look ? Math.max(1, fireworkHalo.value * (this.narrow ? 0.75 : 1)) : 1)
     this.dayStars.opacity.value = 1.8 * day; this.dayStars.mesh.visible = day > 0.02 && this.clock <= this.dayStarsEnd
     this.dayStars.clock.value = this.stars.clock.value = this.flash.clock.value = this.smoke.clock.value = this.clock
     // Smoke shows by day and fades out at night, when the stars carry the burst alone.
