@@ -113,6 +113,7 @@ export class TAAUNode extends Node {
 
   private readonly _historyTexNode: N
   private readonly _invOutputSize = uniform(new Vector2(1, 1))
+  private readonly _invOutputSize2 = uniform(new Vector2(2, 2))
   private readonly _outputSize = uniform(new Vector2(1, 1))
   private readonly _outputSizeOver64 = uniform(new Vector2(1 / 64, 1 / 64))
   private readonly _hasHistory = uniform(0)
@@ -162,6 +163,10 @@ export class TAAUNode extends Node {
 
   setSize(width: number, height: number): void {
     const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height))
+    if (
+      this._targets[0].width === w && this._targets[0].height === h
+      && this._outputSize.value.x === w && this._outputSize.value.y === h
+    ) return
     if (this._targets[0].width !== w || this._targets[0].height !== h) {
       this._targets[0].setSize(w, h)
       this._targets[1].setSize(w, h)
@@ -169,7 +174,9 @@ export class TAAUNode extends Node {
     }
     this._outputSize.value.set(w, h)
     this._outputSizeOver64.value.set(w * (1 / 64), h * (1 / 64))
-    this._invOutputSize.value.set(1 / w, 1 / h)
+    const invW = 1 / w, invH = 1 / h
+    this._invOutputSize.value.set(invW, invH)
+    this._invOutputSize2.value.set(invW * 2, invH * 2)
   }
 
   setViewOffset(renderWidth: number, renderHeight: number): void {
@@ -288,18 +295,19 @@ export class TAAUNode extends Node {
       const tc1 = texPos.sub(0.5).floor().add(0.5).toVar()
       const f = texPos.sub(tc1).toVar()
       const f2 = f.mul(f).toVar()
+      const f2Half = f2.mul(0.5).toVar()
       const f3Half = f2.mul(f).mul(0.5).toVar()
       const fHalf = f.mul(0.5).toVar()
       const w0 = f2.sub(f3Half).sub(fHalf).toVar()
-      const w3 = f3Half.sub(f2.mul(0.5)).toVar()
+      const w3 = f3Half.sub(f2Half).toVar()
       // w0 + w1 + w2 + w3 === 1 => w12 = 1 + 0.5*(f - f^2), w2 = w12 - w1 = 0.5*f + 2*f^2 - 1.5*f^3.
-      const w12 = f.sub(f2).mul(0.5).add(1.0).toVar()
+      const w12 = fHalf.sub(f2Half).add(1.0).toVar()
       const w2 = fHalf.add(f2.mul(2.0)).sub(f3Half.mul(3.0))
       const tc1Uv = tc1.mul(this._invOutputSize).toVar()
       // History targets use ClampToEdgeWrapping, and w12 is always in [1.0, 1.125] (sumW in [0.984375, 1.0]),
       // so hardware clamping replaces 6 vec2 clamps and denominator max guards are unnecessary.
       const tc0 = tc1Uv.sub(this._invOutputSize).toVar()
-      const tc3 = tc1Uv.add(this._invOutputSize.mul(2)).toVar()
+      const tc3 = tc1Uv.add(this._invOutputSize2).toVar()
       const tc12 = tc1Uv.add(w2.div(w12).mul(this._invOutputSize)).toVar()
       const s0 = this._historyTexNode.sample(vec2(tc12.x, tc0.y)).level(float(0)).rgb
       const s1 = this._historyTexNode.sample(vec2(tc0.x, tc12.y)).level(float(0)).rgb
@@ -319,19 +327,24 @@ export class TAAUNode extends Node {
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const resolve = Fn(() => {
       const uvNode = uv().toVar()
-      const lowSize: N = vec2(this.beautyNode.size()).toVar()
-      const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
-      const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
-      const baseTexel: N = ivec2(basePos).toVar()
-      const bx: N = baseTexel.x, by: N = baseTexel.y
+      const isSubRes = this.renderScale < 0.999
+      const makeLowCoord = () => {
+        const lowSize: N = vec2(this.beautyNode.size()).toVar()
+        const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
+        const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
+        const baseTexel: N = ivec2(basePos).toVar()
+        return { lowMax, baseTexel, bx: baseTexel.x, by: baseTexel.y }
+      }
+      const outerCoord = isSubRes ? null : makeLowCoord()
 
       const currentRgb = max(
-        (this.renderScale < 0.999 ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(baseTexel).rgb),
+        (isSubRes ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(outerCoord!.baseTexel).rgb),
         vec3(0),
       ).toVar()
       const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
+        const { lowMax, baseTexel, bx, by } = outerCoord ?? makeLowCoord()
         const lowMaxI: N = ivec2(lowMax).toVar()
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
