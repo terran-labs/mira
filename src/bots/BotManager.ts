@@ -196,6 +196,8 @@ export class BotManager implements System {
   private readonly distOfScratch = new Map<BotBrain, number>()
   private readonly slotsScratch = new Map<string, number>()
   private readonly hunterSetScratch = new Set<BotBrain>()
+  private readonly huntersScratch: BotBrain[] = []
+  private readonly candidatesScratch: Candidate[] = []
   private readonly orderScratch: BotBrain[] = []
   private readonly compareDistOf = (p: BotBrain, q: BotBrain) => this.distOfScratch.get(p)! - this.distOfScratch.get(q)!
   /**
@@ -239,31 +241,48 @@ export class BotManager implements System {
       idOf.set(v, id); byId.set(id, v)
     }
     const posFor = (v: Vehicle) => posOf.get(v) ?? v.body.translation()
-    const candidate = (v: Vehicle, weight = 0): Candidate => ({ id: idOf.get(v)!, position: posFor(v), person: !isBot.has(v), available: this.gameAvailable(v), weight })
-    let hunters = brains.filter(b => posOf.has(b.vehicle))
-    let candidates: Candidate[] = []
+    const candidate = (v: Vehicle, weight = 0, person = !isBot.has(v)): Candidate => ({ id: idOf.get(v)!, position: posFor(v), person, available: this.gameAvailable(v), weight })
+    const hunters = this.huntersScratch; hunters.length = 0
+    for (let i = 0; i < brains.length; i++) if (posOf.has(brains[i].vehicle)) hunters.push(brains[i])
+    const candidates = this.candidatesScratch; candidates.length = 0
     if (match.mode === 'hill') {
       const ring = match.ring
-      const inZone = (v: Vehicle) => {
-        if (!ring) return false
-        const q = posFor(v), d = flat(q, ring)
-        return d >= ring.inner - 6 && d <= ring.outer + 6
+      if (ring) {
+        const minR = ring.inner - 6, maxR = ring.outer + 6, chaseR = ring.outer + 300
+        for (let i = 0; i < everyone.length; i++) {
+          const v = everyone[i], d = flat(posFor(v), ring)
+          if (d >= minR && d <= maxR) candidates.push(candidate(v, v === match.holder ? 40 : 0))
+        }
+        // The bots near the hill do the fighting (the ones far off are still on their way up);
+        // and a person in the zone is who they go for first, before each other.
+        let keep = 0
+        for (let i = 0; i < hunters.length; i++) {
+          if (flat(posFor(hunters[i].vehicle), ring) <= chaseR) hunters[keep++] = hunters[i]
+        }
+        hunters.length = keep
       }
-      candidates = everyone.filter(inZone).map(v => candidate(v, v === match.holder ? 40 : 0))
-      // The bots near the hill do the fighting (the ones far off are still on their way up);
-      // and a person in the zone is who they go for first, before each other.
-      if (ring) hunters = hunters.filter(b => flat(posFor(b.vehicle), ring) <= ring.outer + 300)
     } else if (match.it && posOf.has(match.it)) {
       const it = match.it
       // Everyone else goes for "it"; a bot that is "it" picks someone to score on.
-      const itBrain = brains.find(b => b.vehicle === it)
-      hunters = hunters.filter(b => b !== itBrain)
+      let itBrain: BotBrain | undefined
+      let keep = 0
+      for (let i = 0; i < hunters.length; i++) {
+        const b = hunters[i]
+        if (b.vehicle === it) itBrain = b
+        else hunters[keep++] = b
+      }
+      hunters.length = keep
       // At most PER_PERSON bots go after "it", a bot as much as a person: with bot-on-bot rams
       // passing the role, three or four bots on a bot "it" would keep it among themselves and
       // leave the person watching. The rest keep the person company, as in free play.
-      candidates = [{ ...candidate(it, 30), person: true }]
+      candidates.push(candidate(it, 30, true))
       if (itBrain) {
-        const scoreOn = assignTargets([{ id: idOf.get(it)!, position: posFor(it), current: itBrain.gameTarget ? idOf.get(itBrain.gameTarget) : null }], everyone.filter(v => v !== it).map(v => candidate(v)), PER_PERSON - 1, flat)
+        const otherCands: Candidate[] = []
+        for (let i = 0; i < everyone.length; i++) {
+          const v = everyone[i]
+          if (v !== it) otherCands.push(candidate(v))
+        }
+        const scoreOn = assignTargets([{ id: idOf.get(it)!, position: posFor(it), current: itBrain.gameTarget ? idOf.get(itBrain.gameTarget) : null }], otherCands, PER_PERSON - 1, flat)
         const pick = scoreOn.get(idOf.get(it)!)
         itBrain.gameTarget = pick ? byId.get(pick) ?? null : null
         itBrain.gameSlot = 0; itBrain.gameOf = 1
