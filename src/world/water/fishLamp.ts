@@ -15,10 +15,12 @@ export function fishSeparation(dx: number, dy: number, dz: number, speed: number
     return
   }
   if (distSq < 100 && speed > 0) {
-    const distance = Math.sqrt(distSq)
-    const motion = (1 - MathUtils.smoothstep(distance, 2, 10)) * Math.min(1, speed * 0.125)
-    const xz = Math.sqrt(dx * dx + dz * dz)
-    const radial = 2 * motion / (xz > 0.7 ? xz : 0.7)
+    const proximity = distSq <= 4 ? 1 : 1 - MathUtils.smoothstep(Math.sqrt(distSq), 2, 10)
+    const speedScale = speed * 0.125
+    const motion = proximity * (speedScale < 1 ? speedScale : 1)
+    const xzSq = dx * dx + dz * dz
+    const denom = xzSq > 0.49 ? Math.sqrt(xzSq) : 0.7
+    const radial = 2 * motion / denom
     out.set(dx * radial, dz * radial)
   } else {
     out.set(0, 0)
@@ -32,8 +34,9 @@ export function fishSeparation(dx: number, dy: number, dz: number, speed: number
   if (sSq >= coneR * coneR) return
   const beam = (1 - MathUtils.smoothstep(Math.sqrt(sSq), 0, coneR))
     * MathUtils.smoothstep(along, 0, 2) * (1 - MathUtils.smoothstep(along, 12, 18)) * lamp.w
-  const sxz = Math.sqrt(sx * sx + sz * sz)
-  const gain = 3 * beam / (sxz > 0.7 ? sxz : 0.7)
+  const sxzSq = sx * sx + sz * sz
+  const sDenom = sxzSq > 0.49 ? Math.sqrt(sxzSq) : 0.7
+  const gain = 3 * beam / sDenom
   out.x += sx * gain
   out.y += sz * gain
 }
