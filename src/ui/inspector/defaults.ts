@@ -51,7 +51,10 @@ export interface ResetTarget {
 
 /** Whether a value counts as changed from its default. Numbers within a hair are the same. */
 export function differs(value: ParamValue, target: ParamValue | undefined): boolean {
-  if (target === undefined) return false
-  if (typeof value === 'number' && typeof target === 'number') return Math.abs(value - target) > 1e-9 * Math.max(1, Math.abs(target))
-  return value !== target
+  if (target === undefined || value === target) return false
+  if (typeof value === 'number' && typeof target === 'number') {
+    const absTarget = target < 0 ? -target : target
+    return Math.abs(value - target) > 1e-9 * (absTarget > 1 ? absTarget : 1)
+  }
+  return true
 }
