@@ -33,6 +33,7 @@ function geometry(): T.BufferGeometry {
 
 export class DuctFan {
   readonly object: T.InstancedMesh
+  private readonly matArr: Float32Array
   private phase = 0
 
   constructor(material: T.Material, shared: boolean) {
@@ -40,7 +41,7 @@ export class DuctFan {
     this.object.name = 'Duct fans'
     this.object.instanceMatrix.setUsage(T.StreamDrawUsage)
     // Initialise static identity/mirror elements once; writePose only updates the 4 cos/sin entries per fan.
-    const a = this.object.instanceMatrix.array as Float32Array
+    const a = this.matArr = this.object.instanceMatrix.array as Float32Array
     a.fill(0)
     a[10] = -1; a[12] = -.205; a[15] = 1
     a[26] = 1; a[28] = .205; a[31] = 1
@@ -50,7 +51,7 @@ export class DuctFan {
   private writePose(): void {
     // Left rotor = RotZ(-phase) * RotY(PI) at x=-0.205; right rotor = RotZ(phase) at x=+0.205.
     const c = Math.cos(this.phase), s = Math.sin(this.phase)
-    const a = this.object.instanceMatrix.array as Float32Array
+    const a = this.matArr
     a[0] = -c; a[1] = s; a[4] = s; a[5] = c
     a[16] = c; a[17] = s; a[20] = -s; a[21] = c
     this.object.instanceMatrix.needsUpdate = true
@@ -62,13 +63,18 @@ export class DuctFan {
   }
 
   update(dt: number, throttle: number, running: boolean): void {
-    if (!running) return
+    if (!running || !(dt > 0)) return
+    const clampedDt = dt < .1 ? dt : .1
+    const clampedThrottle = throttle <= 0 ? 0 : throttle >= 1 ? 1 : throttle
     const idle = hoverFanIdleRpm.value
-    const speed = (idle + Math.max(0, Math.min(1, throttle)) * (hoverFanRpm.value - idle)) * RPM
-    const raw = Math.max(0, Math.min(dt, .1)) * speed
+    const speed = (idle + clampedThrottle * (hoverFanRpm.value - idle)) * RPM
+    const raw = clampedDt * speed
+    if (raw <= 0) return
     // Compress fast frame steps asymptotically under half a blade pitch so 800 RPM spins forward smoothly at 30/60/120 Hz.
     const step = raw <= HALF_FAN_STEP ? raw : HALF_FAN_STEP + HALF_FAN_STEP * (1 - Math.exp(-(raw - HALF_FAN_STEP) * INV_HALF_FAN_STEP))
-    this.phase = (this.phase + step) % TWO_PI
+    let next = this.phase + step
+    if (next >= TWO_PI) next -= TWO_PI
+    this.phase = next
     this.writePose()
   }
 }
