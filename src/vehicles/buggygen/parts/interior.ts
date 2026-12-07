@@ -1,5 +1,5 @@
 import type * as THREE from 'three/webgpu'
-import { Mesh, toGame, type V3 } from './kit'
+import { Mesh, toGame } from './kit'
 
 /**
  * The cockpit tub under the force field canopy: the buggy's own interior, one smooth matte
@@ -47,42 +47,54 @@ const RESOLUTION = [{ around: 36, rings: 6, roll: 2 }, { around: 16, rings: 4, r
 export function buildInterior(detail: 0 | 1 | 2): { part: 'interior'; role: string; geometry: THREE.BufferGeometry }[] {
   const T = TUB, { around: n, rings: m, roll } = RESOLUTION[detail]
   const sp = (c: number, e: number) => Math.sign(c) * Math.abs(c) ** e
-  /** The opening's edge in plan at outline position k (0..n round it), measured from the tub's centre. */
-  const edge = (k: number): [number, number] => {
-    const a = 2 * Math.PI * k / n
-    return [T.halfWid * sp(Math.cos(a), T.square), T.halfLen * sp(Math.sin(a), T.square)]
-  }
-  const deckAt = (y: number) => T.deck + T.deckRise * y
-  /** The edge at k with the way out from it in plan: square to the edge's direction, away from the centre. */
-  const frame = (k: number) => {
-    const [ox, oy] = edge(k), [ax, ay] = edge(k + .01), [bx, by] = edge(k - .01)
-    let nx = ay - by, ny = bx - ax
-    const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l
-    if (nx * ox + ny * oy < 0) { nx = -nx; ny = -ny }
-    return { ox, oy, nx, ny, crown: deckAt(T.y + oy) + T.rimLift }
-  }
-  /** The bowl at outline position k and g of the way out from its centre (0) to the rim's inner foot (1). */
-  const surface = (k: number, g: number): V3 => {
-    const f = frame(k), x = f.ox - f.nx * T.rimRoll, y = f.oy - f.ny * T.rimRoll, top = f.crown - T.rimRoll
-    return [x * g, T.y + y * g, T.floor + (top - T.floor) * g ** 4]
+  const stepAngle = 2 * Math.PI / n
+  /** Precompute outline positions, outward normals, crowns and bowl inner-foot points once for all rings. */
+  const ox = new Float64Array(n), oy = new Float64Array(n)
+  const nx = new Float64Array(n), ny = new Float64Array(n)
+  const crown = new Float64Array(n)
+  const inX = new Float64Array(n), inY = new Float64Array(n), inTop = new Float64Array(n)
+  for (let k = 0; k < n; k++) {
+    const a = stepAngle * k
+    const ex = T.halfWid * sp(Math.cos(a), T.square), ey = T.halfLen * sp(Math.sin(a), T.square)
+    const aPlus = stepAngle * (k + .01), aMinus = stepAngle * (k - .01)
+    const ax = T.halfWid * sp(Math.cos(aPlus), T.square), ay = T.halfLen * sp(Math.sin(aPlus), T.square)
+    const bx = T.halfWid * sp(Math.cos(aMinus), T.square), by = T.halfLen * sp(Math.sin(aMinus), T.square)
+    let dnx = ay - by, dny = bx - ax
+    const l = Math.hypot(dnx, dny) || 1; dnx /= l; dny /= l
+    if (dnx * ex + dny * ey < 0) { dnx = -dnx; dny = -dny }
+    const cr = T.deck + T.deckRise * (T.y + ey) + T.rimLift
+    ox[k] = ex; oy[k] = ey; nx[k] = dnx; ny[k] = dny; crown[k] = cr
+    inX[k] = ex - dnx * T.rimRoll; inY[k] = ey - dny * T.rimRoll; inTop[k] = cr - T.rimRoll
   }
   // One welded surface from the rim's outer side, over its crown and down the wall to the
   // floor, so the normals run on without a break and nothing reads as a separate part.
   const tub = new Mesh(), rows: number[][] = []
+  const halfPi = Math.PI / 2, invRoll = 1 / roll, invM = 1 / m
   // The rim's outer side: a quarter turn from under the deck up to the crown.
   for (let i = 0; i < roll; i++) {
-    const t = Math.PI / 2 * (1 - i / roll)
-    rows.push(Array.from({ length: n }, (_, k) => { const f = frame(k), out = T.rimOut * Math.sin(t); return tub.vert(f.ox + f.nx * out, T.y + f.oy + f.ny * out, f.crown - T.rimDown * (1 - Math.cos(t))) }))
+    const t = halfPi * (1 - i * invRoll)
+    const out = T.rimOut * Math.sin(t), dz = T.rimDown * (1 - Math.cos(t))
+    const row = new Array<number>(n)
+    for (let k = 0; k < n; k++) row[k] = tub.vert(ox[k] + nx[k] * out, T.y + oy[k] + ny[k] * out, crown[k] - dz)
+    rows.push(row)
   }
   // Its inner side: from the crown a quarter turn into the cabin, ending upright at the wall's top.
   for (let i = 0; i < roll; i++) {
-    const t = Math.PI / 2 * i / roll
-    rows.push(Array.from({ length: n }, (_, k) => { const f = frame(k), out = -T.rimRoll * Math.sin(t); return tub.vert(f.ox + f.nx * out, T.y + f.oy + f.ny * out, f.crown - T.rimRoll * (1 - Math.cos(t))) }))
+    const t = halfPi * i * invRoll
+    const out = -T.rimRoll * Math.sin(t), dz = T.rimRoll * (1 - Math.cos(t))
+    const row = new Array<number>(n)
+    for (let k = 0; k < n; k++) row[k] = tub.vert(ox[k] + nx[k] * out, T.y + oy[k] + ny[k] * out, crown[k] - dz)
+    rows.push(row)
   }
   // The wall, from the rim's inner foot inward. It turns fastest near its top, so the rings crowd there.
-  for (let j = 0; j < m; j++) { const g = (1 - j / m) ** .45; rows.push(Array.from({ length: n }, (_, k) => tub.vec(surface(k, g)))) }
+  for (let j = 0; j < m; j++) {
+    const g = (1 - j * invM) ** .45, g2 = g * g, g4 = g2 * g2
+    const row = new Array<number>(n)
+    for (let k = 0; k < n; k++) row[k] = tub.vert(inX[k] * g, T.y + inY[k] * g, T.floor + (inTop[k] - T.floor) * g4)
+    rows.push(row)
+  }
   for (let j = 0; j + 1 < rows.length; j++) tub.skin(rows[j], rows[j + 1])
-  const last = rows[rows.length - 1], centre = tub.vec(surface(0, 0))
+  const last = rows[rows.length - 1], centre = tub.vert(0, T.y, T.floor)
   for (let k = 0; k < n; k++) tub.tri(last[k], last[(k + 1) % n], centre)
   return [{ part: 'interior', role: 'trim', geometry: tub.geometry(toGame) }]
 }
