@@ -140,40 +140,35 @@ export class ParticleBatch {
         If(aliveBool, () => { w.assign(waterHalfWeight(positionNode, half)) })
         return w
       })().toVar()
-      const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0))).toVar()
-      // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
-      // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication,
-      // and dead particle slots skip lighting ALU in the vertex shader.
-      const vertTint = Fn(() => {
-        const c = vec3(0, 0, 0).toVar()
-        If(aliveBool, () => {
-          c.assign(attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode()))
-        })
-        return c
-      })()
-      const vertAlpha = Fn(() => {
-        const a = float(0).toVar()
-        If(aliveBool, () => {
-          a.assign(fire
+      const visible = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
+      const visibleSize = size.mul(visible.select(float(1), float(0))).toVar()
+      // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying inside one
+      // visible guard so both dead slots and the inactive water-half clone skip exposure/unlit lighting,
+      // sin(unit*PI)/smoothsteps, flight length, and atan rotation ALU.
+      const vPart = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(visible, () => {
+          const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
+          const a = fire
             ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(this.opacity).mul(halfWeight)
-            : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight))
+            : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+          out.assign(vec4(c, a))
         })
-        return a
-      })()
-      const vPart = vec4(vertTint, vertAlpha).toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+        return out
+      })().toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
       const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       const flightLen = flight ? Fn(() => {
         const len = float(0).toVar()
-        If(aliveBool, () => { len.assign(flight.length()) })
+        If(visible, () => { len.assign(flight.length()) })
         return len
       })() : null
       m.scaleNode=flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=Fn(()=>{
         const rot=float(0).toVar()
-        If(aliveBool,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
+        If(visible,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
         return rot
       })()
       const p = uv().mul(2).sub(1).toVar()
@@ -284,10 +279,12 @@ export class ParticleBatch {
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
   emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0){
-    const i=this.next;this.next=(i+1)%this.capacity;this.emitted++
+    const cap=this.capacity
+    const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
     const expiry = this.clock.value + delay + life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
-    this.buffers.geometry.instanceCount = Math.min(this.emitted, this.capacity)
+    const wantCount = this.emitted < cap ? this.emitted : cap
+    if (this.buffers.geometry.instanceCount !== wantCount) this.buffers.geometry.instanceCount = wantCount
     if (!this.mesh.visible) this.mesh.visible = true
     let vx=velocity.x,vz=velocity.z
     if(this.windShare>0&&this.drift){const g=this.gust;g.x=g.y=g.z=0;this.drift(position.x,position.y,position.z,g);if(Number.isFinite(g.x)&&Number.isFinite(g.z)){vx+=g.x*this.windShare;vz+=g.z*this.windShare}}
