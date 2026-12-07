@@ -34,10 +34,12 @@ export function seamlessBuffer(context: BaseAudioContext, input: AudioBuffer): A
   }
   return out
 }
+const INV_2P31 = 1 / 2147483648
+const INV_1035 = 1 / 1.035
 export function noiseBuffer(context: BaseAudioContext): AudioBuffer {
   const buffer = context.createBuffer(1, context.sampleRate * 3, context.sampleRate), data = buffer.getChannelData(0)
   let last = 0, seed = 1777
-  for (let i = 0; i < data.length; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; last = (last + (seed / 2147483648 - 1) * .035) / 1.035; data[i] = last * 5 }
+  for (let i = 0; i < data.length; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; last = (last + (seed * INV_2P31 - 1) * .035) * INV_1035; data[i] = last * 5 }
   return seamlessBuffer(context, buffer)
 }
 /**
@@ -119,7 +121,7 @@ function whiteBuffer(context: BaseAudioContext): AudioBuffer {
   buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
   const data = buffer.getChannelData(0)
   let seed = 90210
-  for (let i = 0; i < data.length; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[i] = seed / 2147483648 - 1 }
+  for (let i = 0; i < data.length; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[i] = seed * INV_2P31 - 1 }
   whiteBuffers.set(context, buffer = seamlessBuffer(context, buffer))
   return buffer
 }
@@ -269,7 +271,8 @@ export class Engine {
     const oscs=this.oscillators
     this.setTarget(0,oscs[0].frequency,p.pitch,now,.18,5e-4)
     this.setTarget(1,oscs[1].frequency,p.pitch*2.003,now,.18,5e-4)
-    const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
+    const burst = motion.repulsorBurst ?? 0
+    const engagement = burst > 0 ? burst * engineVolume.value : 0
     this.setTarget(2,this.filter.frequency,p.cutoff,now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
@@ -283,8 +286,8 @@ export class Engine {
       this.setTarget(7,this.pulseDepth.gain,0,now)
     }
     this.setTarget(9,this.wind.gain,m.wind,now,.3)
-    const hum = repulsorHumGain(motion.repulsorLoad)
-    this.setTarget(10,this.field.gain,motion.kind === 'jet' ? hum : motion.wings ? .025 : 0,now,motion.kind === 'jet' ? .06 : .2)
+    const isJet = motion.kind === 'jet'
+    this.setTarget(10,this.field.gain,isJet ? repulsorHumGain(motion.repulsorLoad) : motion.wings ? .025 : 0,now,isJet ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     const rawSlide = motion.airborne ? 0 : motion.slide ?? 0
     if (this.slide === 0 && !(rawSlide > 0)) {
