@@ -38,6 +38,7 @@ const FAUNA_STIR_REACH=140,FAUNA_STIR_REACH_SQ=FAUNA_STIR_REACH*FAUNA_STIR_REACH
 const SORT_REACH=400,SORT_REACH_SQ=SORT_REACH*SORT_REACH
 const EMPTY_STIMULI:readonly FaunaStimulus[]=[]
 const EMPTY_LAVA_CONTACTS:LavaContact[]=[]
+const compareLavaHit=(a:{d2:number},b:{d2:number})=>a.d2-b.d2
 
 /**
  * A collider's shape as a box in its own frame (centre and half extents), measured once: reading
@@ -155,8 +156,8 @@ export class WaterEffects implements System {
     let playerPos:{x:number;y:number;z:number}|null=null
     let playerVel:{x:number;y:number;z:number}|null=null
     const cachedSurf=this.vehicleWaterSurf
-    cachedSurf.clear()
-    const camPos=game.camera.position
+    if(cachedSurf.size>0)cachedSurf.clear()
+    const camPos=game.camera.position,halfSize=size*0.5
     let vehicles:readonly Vehicle[]|null=null
     if(sprayOrRipples){
       vehicles=this.collectVehicles(activeVehicles)
@@ -167,7 +168,9 @@ export class WaterEffects implements System {
         const p=v.body.translation()
         const isPlayer=v===player
         if(isPlayer)playerPos=p
-        const x=nearestImage(p.x,camPos.x,size),z=nearestImage(p.z,camPos.z,size)
+        const rawDx=p.x-camPos.x,rawDz=p.z-camPos.z
+        const x=rawDx<=halfSize&&rawDx>=-halfSize?p.x:nearestImage(p.x,camPos.x,size)
+        const z=rawDz<=halfSize&&rawDz>=-halfSize?p.z:nearestImage(p.z,camPos.z,size)
         const dxCam=x-camPos.x,dzCam=z-camPos.z
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
@@ -357,7 +360,10 @@ export class WaterEffects implements System {
   ):void {
     const out=this.stirring
     if(out.length>=FAUNA_STIRRERS||(!knownPos&&!this.game.world.getRigidBody(v.body.handle)))return
-    const p=knownPos??v.body.translation(),x=nearestImage(p.x,camX,size),z=nearestImage(p.z,camZ,size)
+    const p=knownPos??v.body.translation(),half=size*0.5
+    const rawDx=p.x-camX,rawDz=p.z-camZ
+    const x=rawDx<=half&&rawDx>=-half?p.x:nearestImage(p.x,camX,size)
+    const z=rawDz<=half&&rawDz>=-half?p.z:nearestImage(p.z,camZ,size)
     const dx=x-camX,dz=z-camZ
     if(dx*dx+dz*dz>FAUNA_STIR_REACH_SQ)return
     const s=this.stirrers[out.length],l=knownVel??v.body.linvel(),r=v.body.rotation()
@@ -516,7 +522,7 @@ export class WaterEffects implements System {
     this.across.tree(obj)
   }
   private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
-    const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size
+    const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5
     const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
     const camBelow=c.y<camSurface
     if(camBelow!==this.lastAcrossBelow){
@@ -525,15 +531,15 @@ export class WaterEffects implements System {
     }
     across.begin(camBelow,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
-    if(this.near(this.player.object,camX,camZ,size))this.sortVehicleAcross(this.player.object)
+    if(this.near(this.player.object,camX,camZ,size,halfSize))this.sortVehicleAcross(this.player.object)
     const list=knownVehicles??(net?net.audibleVehicles():this.bots.vehicles)
     if(Array.isArray(list)){
-      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)}
+      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize))this.sortVehicleAcross(v.object)}
     }else{
-      for(const v of list)if(v!==this.player&&this.near(v.object,camX,camZ,size))this.sortVehicleAcross(v.object)
+      for(const v of list)if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize))this.sortVehicleAcross(v.object)
     }
     const sceneChildren=game.scene.children
-    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size))across.visit(o)}
+    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize))across.visit(o)}
     const syncedStatic=this.syncedStaticAcross
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
@@ -543,14 +549,13 @@ export class WaterEffects implements System {
       }else if(mode==='below'){
         if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
         else o.traverseVisible(this.placeBelow)
-      }else if(mode==='origin'){if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
-      else if(this.near(o,camX,camZ,size)){o.updateWorldMatrix(true,true);across.tree(o)}
+      }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+      else if(this.near(o,camX,camZ,size,halfSize)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
   }
-  private near(o:THREE.Object3D,camX:number,camZ:number,size:number){
+  private near(o:THREE.Object3D,camX:number,camZ:number,size:number,half=size*0.5){
     let x=o.position.x,z=o.position.z
     if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
-    const half=size*0.5
     let dx=x-camX,dz=z-camZ
     if(dx>half||dx<-half)dx=nearestImage(x,camX,size)-camX
     if(dz>half||dz<-half)dz=nearestImage(z,camZ,size)-camZ
@@ -591,7 +596,7 @@ export class WaterEffects implements System {
     }
     const hits=this.lavaHits
     this.hadLavaContacts=true
-    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
+    if(hitCount>1)hits.sort(compareLavaHit)
     const out=this.lavaOut
     const limit=hitCount<8?hitCount:8
     out.length=limit
@@ -599,7 +604,7 @@ export class WaterEffects implements System {
     setLavaContacts(out)
   }
   private sinkInLava(dt:number,activeVehicles?:Iterable<Vehicle>){
-    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
+    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,halfSize=size*0.5,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
     const seen=this.collectVehicles(activeVehicles??(net?net.audibleVehicles():this.bots.vehicles))
     let hitCount=0
@@ -607,7 +612,9 @@ export class WaterEffects implements System {
       const v=seen[vi]
       if(v.detached||!game.world.getRigidBody(v.body.handle))continue
       const p=v.body.translation()
-      const x=nearestImage(p.x,cam.x,size),z=nearestImage(p.z,cam.z,size)
+      const rawDx=p.x-cam.x,rawDz=p.z-cam.z
+      const x=rawDx<=halfSize&&rawDx>=-halfSize?p.x:nearestImage(p.x,cam.x,size)
+      const z=rawDz<=halfSize&&rawDz>=-halfSize?p.z:nearestImage(p.z,cam.z,size)
       if(terrain.liquidKindAt?.(x,z)!=='lava')continue
       const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
       if(!Number.isFinite(surface))continue
