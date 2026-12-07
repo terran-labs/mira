@@ -1,7 +1,9 @@
 /** Fraction of a vertical body interval below the liquid surface. */
 export function submergedFraction(bottom:number,top:number,surface:number):number {
   if(!Number.isFinite(bottom)||!Number.isFinite(top)||!Number.isFinite(surface)||top<=bottom)return 0
-  return Math.max(0,Math.min(1,(surface-bottom)/(top-bottom)))
+  if(surface<=bottom)return 0
+  if(surface>=top)return 1
+  return (surface-bottom)/(top-bottom)
 }
 /** Beer-Lambert transmittance at depth or along a viewing ray, in metres. */
 export function waterTransmission(distance:number,extinction=.085):number {
@@ -35,8 +37,18 @@ export const UNDERWATER_DEFAULTS: UnderwaterSettings = { brightness: 1, visibili
  * planet's shallow colour near the top, leaning to its deep colour lower down, lit by however
  * much light gets there.
  */
+const INV_3 = 1 / 3
+const INV_30 = 1 / 30
+const INV_TWILIGHT_SPAN = 1 / 12
+const INV_ABYSS_SPAN = 1 / 14
+const INV_UNDERWATER_RAMP = 1 / .45
+const INV_AMBIENT_SPAN = 1 / 0.45
+const INV_DIRECT_SPAN = 1 / 0.12
+
 export function depthRamp(depth: number, start: number, end: number): number {
-  const t = Number.isFinite(depth) ? Math.max(0, Math.min(1, (depth - start) / (end - start))) : 0
+  if (!Number.isFinite(depth) || depth <= start) return 0
+  if (depth >= end) return 1
+  const t = (depth - start) / (end - start)
   return t * t * (3 - 2 * t)
 }
 
@@ -46,21 +58,31 @@ export function underwaterLook(
   out: { transmission: number; extinction: number; red: number; green: number; blue: number } = { transmission: 0, extinction: 0, red: 0, green: 0, blue: 0 },
   zones = 0,
 ) {
-  const d = Math.max(0, depth)
+  const d = depth > 0 ? depth : 0
   // Light comes down roughly along the vertical: lose it at a third of the sight-line rate.
-  const extinction = 2.3 / Math.max(1, s.visibility)
-  const transmission = d > 0 ? UNDERWATER_LIGHT_FLOOR + (1 - UNDERWATER_LIGHT_FLOOR) * Math.exp(-extinction * d / 3) : 1
-  const deepness = d > 0 ? 1 - Math.exp(-d / 30) : 0
+  const extinction = 2.3 / (s.visibility > 1 ? s.visibility : 1)
+  const transmission = d > 0 ? UNDERWATER_LIGHT_FLOOR + (1 - UNDERWATER_LIGHT_FLOOR) * Math.exp(-extinction * d * INV_3) : 1
+  const deepness = d > 0 ? 1 - Math.exp(-d * INV_30) : 0
   // Scattered light is a fraction of what arrives: 0.6 of it reads as bright, clear water.
-  const gain = .6 * Math.max(0, s.brightness) * Math.max(0, s.daylight) * transmission
+  const brightness = s.brightness > 0 ? s.brightness : 0
+  const daylight = s.daylight > 0 ? s.daylight : 0
+  const gain = .6 * brightness * daylight * transmission
   const halfDeep = deepness * .5
   out.transmission = transmission
   out.extinction = extinction
-  out.red = (s.shallow[0] + (s.deep[0] * 3 - s.shallow[0]) * halfDeep) * gain
-  out.green = (s.shallow[1] + (s.deep[1] * 3 - s.shallow[1]) * halfDeep) * gain
-  out.blue = (s.shallow[2] + (s.deep[2] * 3 - s.shallow[2]) * halfDeep) * gain
+  const s0 = s.shallow[0], s1 = s.shallow[1], s2 = s.shallow[2]
+  out.red = (s0 + (s.deep[0] * 3 - s0) * halfDeep) * gain
+  out.green = (s1 + (s.deep[1] * 3 - s1) * halfDeep) * gain
+  out.blue = (s2 + (s.deep[2] * 3 - s2) * halfDeep) * gain
   if (zones > 0) {
-    const twilight = depthRamp(d, 5, 17), abyss = depthRamp(d, 18, 32)
+    let twilight: number
+    if (d <= 5) twilight = 0
+    else if (d >= 17) twilight = 1
+    else { const tt = (d - 5) * INV_TWILIGHT_SPAN; twilight = tt * tt * (3 - 2 * tt) }
+    let abyss: number
+    if (d <= 18) abyss = 0
+    else if (d >= 32) abyss = 1
+    else { const ta = (d - 18) * INV_ABYSS_SPAN; abyss = ta * ta * (3 - 2 * ta) }
     const shallow = 1 - twilight, middle = twilight - abyss
     out.transmission *= 1 - zones * (.42 * twilight + .34 * abyss)
     // Linear scattered light. Keep some of the planet's own hue at every depth.
@@ -82,7 +104,9 @@ export function verticalHalfExtent(h:{x:number;y:number;z:number},q:{x:number;y:
 }
 /** Underwater look against lens depth: eased over the first 0.45 m so it arrives with the camera. */
 export function underwaterRamp(depth:number):number {
-  const t=Math.max(0,Math.min(1,depth/.45))
+  if(!(depth>0))return 0
+  if(depth>=.45)return 1
+  const t=depth*INV_UNDERWATER_RAMP
   return t*t*(3-2*t)
 }
 
@@ -106,6 +130,7 @@ export const WAKE_FADE_MIN = .2, WAKE_FADE_MAX = 1
  * at the surface, or a swell washing over it, eases its wake instead of flickering it.
  */
 export const WAKE_EASE_SECONDS = .25
+const INV_WAKE_EASE_SECONDS = 1 / WAKE_EASE_SECONDS
 let lastWakeDt = -1, lastWakeK = 0
 /** One step of that easing, frame-rate independent. */
 export function easeWake(shown: number, target: number, dt: number): number {
@@ -115,7 +140,7 @@ export function easeWake(shown: number, target: number, dt: number): number {
   } else {
     if (dt !== lastWakeDt) {
       lastWakeDt = dt
-      lastWakeK = 1 - Math.exp(-dt / WAKE_EASE_SECONDS)
+      lastWakeK = 1 - Math.exp(-dt * INV_WAKE_EASE_SECONDS)
     }
     next = shown + (target - shown) * lastWakeK
   }
@@ -129,10 +154,16 @@ export function underwaterLighting(
   nightFloor: number,
   out: { ambient: number; direct: number } = { ambient: 0, direct: 0 },
 ) {
-  const xa = Math.max(0, Math.min(1, (sunY + 0.1) / 0.45))
-  const xd = Math.max(0, Math.min(1, sunY / 0.12))
-  out.ambient = nightFloor + (1 - nightFloor) * (xa * xa * (3 - 2 * xa))
-  out.direct = xd * xd * (3 - 2 * xd)
+  let ambFactor: number
+  if (sunY <= -0.1) ambFactor = 0
+  else if (sunY >= 0.35) ambFactor = 1
+  else { const xa = (sunY + 0.1) * INV_AMBIENT_SPAN; ambFactor = xa * xa * (3 - 2 * xa) }
+  let dirFactor: number
+  if (sunY <= 0) dirFactor = 0
+  else if (sunY >= 0.12) dirFactor = 1
+  else { const xd = sunY * INV_DIRECT_SPAN; dirFactor = xd * xd * (3 - 2 * xd) }
+  out.ambient = nightFloor + (1 - nightFloor) * ambFactor
+  out.direct = dirFactor
   return out
 }
 
