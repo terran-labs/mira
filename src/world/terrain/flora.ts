@@ -126,20 +126,22 @@ export interface Flora {
 export class Builder {
   pos: number[] = []
   col: number[] = []
-  sway: number[] = []
-  tint: number[] = []
-  glow: number[] = []
-  own: number[] = []
+  shape: number[] = []
+  private readonly invRoot: number
   /**
    * `root` is the height in metres over which a plant fades in from the ground's colour.
    * `earth` on a vertex keeps that much of the ground's colour above the root too, for
    * stalks that should look like they are made of the soil.
    */
-  constructor(private readonly root = 0.18) {}
+  constructor(private readonly root = 0.18) {
+    this.invRoot = 1 / root
+  }
   v(x: number, y: number, z: number, c: THREE.Color, sway: number, tint = 0, glow = 0, earth = 0): void {
-    this.pos.push(x, y, z); this.col.push(c.r, c.g, c.b); this.sway.push(sway); this.tint.push(tint); this.glow.push(glow)
-    const t = Math.max(0, Math.min(1, y / this.root))
-    this.own.push(t * t * (3 - 2 * t) * (1 - earth))
+    this.pos.push(x, y, z)
+    this.col.push(c.r, c.g, c.b)
+    const tRaw = y * this.invRoot
+    const t = tRaw <= 0 ? 0 : tRaw >= 1 ? 1 : tRaw
+    this.shape.push(sway, tint, glow, t * t * (3 - 2 * t) * (1 - earth))
   }
   /** One triangle. */
   tri(a: number[], b: number[], c: number[], col: THREE.Color[], sway: number[], tint = 0, glow: number[] = [0, 0, 0], earth = 0): void {
@@ -153,11 +155,7 @@ export class Builder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
     // Packed into one vec4 (sway, tint, glow, own): WebGPU allows only eight vertex buffers
     // and the instances take four.
-    const shape = new Float32Array(this.sway.length * 4)
-    for (let i = 0; i < this.sway.length; i++) {
-      shape[i * 4] = this.sway[i]; shape[i * 4 + 1] = this.tint[i]; shape[i * 4 + 2] = this.glow[i]; shape[i * 4 + 3] = this.own[i]
-    }
-    g.setAttribute('aShape', new THREE.Float32BufferAttribute(shape, 4))
+    g.setAttribute('aShape', new THREE.Float32BufferAttribute(this.shape, 4))
     return g
   }
 }
@@ -276,13 +274,26 @@ export const GLADE_COLUMN = { edge: 6.5, heart: 15, stray: 16.5 } as const
  * `floor` is the least it falls to anywhere: 0 leaves the meadows dark between swarms (the
  * owner, 5 December 2026); the Mire keeps a thin scatter over all its wet ground.
  */
+const INV_HALO_SPAN = 1 / (0.74 - 0.46)
+const INV_WISP_SPAN = 1 / (0.72 - 0.32)
+const INV_HEART_SWARM_SPAN = 1 / (0.66 - 0.54)
+const INV_HEART_POCKET_SPAN = 1 / (0.72 - 0.54)
+function smoothInv(a: number, invSpan: number, x: number): number {
+  const t = (x - a) * invSpan
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  return t * t * (3 - 2 * t)
+}
+
 export function gladeIntensity(c: Ground, floor = 0): number {
   const swarm = c.region * 0.4 + c.patch * 0.6
-  const halo = smooth(0.46, 0.74, swarm)
+  const halo = smoothInv(0.46, INV_HALO_SPAN, swarm)
   if (halo <= 0) return floor
-  const wisp = smooth(0.32, 0.72, c.pocket)
-  const heart = smooth(0.54, 0.66, swarm) * smooth(0.54, 0.72, c.pocket)
-  return Math.min(1, floor + (1 - floor) * (0.06 * halo + 0.18 * halo * halo * wisp + heart * Math.sqrt(heart)))
+  const wisp = smoothInv(0.32, INV_WISP_SPAN, c.pocket)
+  const heartS = smoothInv(0.54, INV_HEART_SWARM_SPAN, swarm)
+  const heart = heartS > 0 ? heartS * smoothInv(0.54, INV_HEART_POCKET_SPAN, c.pocket) : 0
+  const heartTerm = heart > 0 ? heart * Math.sqrt(heart) : 0
+  return Math.min(1, floor + (1 - floor) * (0.06 * halo + 0.18 * halo * halo * wisp + heartTerm))
 }
 
 /**
