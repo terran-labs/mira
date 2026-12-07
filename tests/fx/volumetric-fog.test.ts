@@ -1,8 +1,9 @@
 /**
- * Volumetric fog (issue 328), what must stay true: a level below Cinematic never builds or
- * draws it, its numbers stay finite and bounded whatever a slider or
- * a broken input gives it, and without shadow maps, at night or in a liquid it falls back to
- * nothing drawn, never to a wrong picture.
+ * Volumetric fog and land shadows (issues 328 and 357), what must stay true: a level below
+ * Cinematic never builds or draws the fog, Minimal and Low never read the land shadow,
+ * production ships the land shadow off, their numbers stay finite and bounded whatever a slider, a look or
+ * a broken input gives them, lit ground never shades itself, and without shadow maps, at night
+ * or in a liquid the fog falls back to nothing drawn, never to a wrong picture.
  */
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -11,9 +12,14 @@ import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import {
-  FOG_ALTITUDE_FLOOR, FOG_CASCADE_SLOTS, fogDensityAt, henyeyGreenstein, usableCascades, volumetricFogAmount, volumetricFogSpec,
+  FOG_ALTITUDE_FLOOR, FOG_BEAM_KNEE, FOG_CASCADE_SLOTS, FOG_PHASE_CAP, FOG_SHADE_MOST, beamShare, fogDensityAt, henyeyGreenstein, marchShare, usableCascades,
+  volumetricFogAmount, volumetricFogSpec,
 } from '../../src/fx/post/volumetricFog'
-import { sampleShadeGround, sweepTerrainShade } from '../../src/world/weather/terrainShade'
+import { SHAFT_LOOKS, shaftLook } from '../../src/world/weather/shaftLooks'
+import {
+  LAND_SHADOW_MOST, blurShade, createTerrainShade, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength,
+  landSunlightAt, sampleShadeGround, sweepTerrainShade,
+} from '../../src/world/weather/terrainShade'
 
 const levels = LEVELS.map((_, i) => i as QualityLevel)
 
@@ -105,6 +111,54 @@ describe('volumetric fog scattering', () => {
       last = here
     }
     expect(fogDensityAt(100, -1, 80)).toBe(0)
+  })
+})
+
+describe('sun shaft looks and march', () => {
+  it('covers the whole sight line with steps that never go backwards, however they are gathered', () => {
+    for (const near of [Number.NaN, -4, 1, 1.7, 3, 99]) for (const steps of [8, 12, 16, 24]) {
+      expect(marchShare(0, steps, near)).toBe(0)
+      expect(marchShare(steps, steps, near)).toBe(1)
+      for (let i = 1; i <= steps; i++) expect(marchShare(i, steps, near)).toBeGreaterThan(marchShare(i - 1, steps, near))
+    }
+    // Gathered steps put more of them near the camera than even ones do.
+    expect(marchShare(4, 12, P.postVolumetricFogNear.def.default)).toBeLessThan(marchShare(4, 12, 1))
+  })
+  it('never glows more than the sunlit air gives, and keeps an open sky\'s share whatever it is handed', () => {
+    for (const open of [Number.NaN, -1, 0, 0.16, 1, 5]) {
+      let last = -Infinity
+      for (const shadowed of [Number.NaN, -1, 0, 0.05, FOG_BEAM_KNEE, 0.7, 1, 9]) {
+        const share = beamShare(shadowed, open)
+        expect(share).toBeGreaterThanOrEqual(0)
+        expect(share).toBeLessThanOrEqual(1)
+        if (Number.isFinite(shadowed)) { expect(share).toBeGreaterThanOrEqual(last); last = share }
+      }
+      expect(beamShare(1, open)).toBe(1)
+    }
+    expect(beamShare(0, 0.4)).toBeCloseTo(0.4, 9)
+  })
+  it('offers three looks and the plain sliders, each within what the pass is capped at', () => {
+    expect(SHAFT_LOOKS).toHaveLength(4)
+    expect(P.postVolumetricFogLook.def.max).toBe(SHAFT_LOOKS.length - 1)
+    for (const look of SHAFT_LOOKS) {
+      expect(look.open).toBeGreaterThan(0)
+      expect(look.rays).toBeGreaterThanOrEqual(0)
+      expect(look.rays).toBeLessThanOrEqual(1)
+      expect(look.open).toBeLessThanOrEqual(1)
+      for (const value of [look.glow, look.forward, look.phaseCap, look.open, look.mist, look.trough, look.troughMost, look.fill, look.land, ...look.tint]) {
+        expect(Number.isFinite(value)).toBe(true)
+      }
+      expect(look.phaseCap).toBeLessThanOrEqual(FOG_PHASE_CAP)
+      expect(look.troughMost).toBeLessThanOrEqual(FOG_SHADE_MOST)
+      // A trough never takes all the light, and a look never turns the scattering backward.
+      expect(look.troughMost).toBeLessThan(1)
+      expect(P.postVolumetricFogAnisotropy.def.default + look.forward).toBeGreaterThan(0)
+      for (const value of [look.glow, look.mist, look.trough, look.fill, look.land, ...look.tint]) expect(value).toBeGreaterThan(0)
+    }
+    // Look 0 is the sliders alone; a value off the list reads as one on it.
+    expect(SHAFT_LOOKS[0]).toMatchObject({ glow: 1, forward: 0, open: 1, rays: 0, mist: 1, trough: 1, fill: 1, land: 1, tint: [1, 1, 1] })
+    for (const bad of [Number.NaN, -3, 17, Infinity]) expect(SHAFT_LOOKS).toContain(shaftLook(bad))
+    expect(shaftLook(2)).toBe(SHAFT_LOOKS[2])
   })
 })
 
@@ -201,5 +255,102 @@ describe('terrain shade', () => {
     expect(ground[0]).toBe(-60)
     expect(ground[1]).toBe(-40)
     expect(ground[15]).toBe(0)
+  })
+})
+
+describe('land shadow on surfaces', () => {
+  const cells = 64, size = 640, cell = size / cells
+  const wall = new Float32Array(cells * cells)
+  for (let j = 0; j < cells; j++) wall[j * cells + cells / 2] = 100
+  const strength = landShadowStrength.def.default
+
+  it('is read at Medium and above only, and ships off in production', () => {
+    const row = () => levels.map(level => presetFor(level)['light.landShadow'])
+    expect(landShadow.def.default).toBe(0)
+    expect(row()).toEqual([0, 0, 0, 0, 0, 0])
+    try {
+      applyChannelDefaults('beta')
+      expect(row()).toEqual([0, 0, 1, 1, 1, 1])
+    } finally {
+      applyChannelDefaults('production')
+    }
+  })
+  it('takes none of the sun while off, at night or from a broken input, and never all of it', () => {
+    expect(landShadowAmount(0, 1, 0.5)).toBe(0)
+    expect(landShadowAmount(1, 1, 0)).toBe(0)
+    expect(landShadowAmount(1, 1, -0.3)).toBe(0)
+    for (const bad of [Number.NaN, Infinity, -Infinity]) {
+      for (const amount of [landShadowAmount(bad, 1, 0.5), landShadowAmount(1, bad, 0.5), landShadowAmount(1, 1, bad), landShadowAmount(1, 1, 0.5, bad)]) {
+        expect(Number.isFinite(amount)).toBe(true)
+        expect(amount).toBeGreaterThanOrEqual(0)
+        expect(amount).toBeLessThanOrEqual(LAND_SHADOW_MOST)
+      }
+    }
+    for (const look of SHAFT_LOOKS) expect(landShadowAmount(1, landShadowStrength.def.max!, 1, look.land)).toBeLessThanOrEqual(LAND_SHADOW_MOST)
+    // It comes in as the light rises: no jump at the horizon.
+    expect(landShadowAmount(1, strength, 0.001)).toBeLessThan(0.01)
+    expect(landShadowAmount(1, strength, 0.2)).toBeCloseTo(strength, 6)
+    for (const y of [Number.NaN, -1, 0, 0.01, 0.3, 1, 4]) for (const metres of [landShadowSoftness.def.min!, landShadowSoftness.def.max!]) {
+      const soft = landShadowSoftHeight(metres, y)
+      expect(Number.isFinite(soft) && soft > 0).toBe(true)
+    }
+  })
+  it('never shades lit ground, whatever the cells miss of it', () => {
+    // Where the shadow's top is the ground itself the surface is lit at any height: a hollow
+    // or a bump the coarse cells did not sample must not shade itself.
+    const rough = new Float32Array(cells * cells)
+    for (let i = 0; i < rough.length; i++) rough[i] = 40 * Math.sin(i * 0.37) + 25 * Math.cos(i * 0.011)
+    const shade = sweepTerrainShade(rough, cells, size, { x: 1, y: 0.3, z: 0.2 }, 1 / 770)
+    for (let i = 0; i < shade.length; i++) {
+      if (shade[i] !== rough[i]) continue
+      for (const off of [-30, -3, 0, 3, 30]) expect(landSunlightAt(0, 0, rough[i], rough[i] + off, 2, strength)).toBe(1)
+    }
+    // Smoothing keeps both fields finite and in range, and puts no shadow on a world with none.
+    const clear = blurShade(shade, rough, cells), covered = blurShade(shade, rough, cells, true)
+    for (let i = 0; i < clear.length; i++) {
+      if (!(clear[i] >= 0) || !Number.isFinite(clear[i]) || !(covered[i] >= 0) || !(covered[i] <= 1 + 1e-6)) throw new Error(`cell ${i}: ${clear[i]} ${covered[i]}`)
+    }
+    expect(Math.max(...blurShade(rough, rough, cells))).toBe(0)
+    expect(Math.max(...blurShade(rough, rough, cells, true))).toBe(0)
+  })
+  it('throws a peak\'s shadow far across low ground under a low sun, and none toward the sun', () => {
+    // A 100 m wall on a planet of radius 770 m, the sun 2.9 degrees up: the shadow runs some
+    // 350 m before the planet's curve ends it.
+    const low = { x: 1, y: 0.05, z: 0 }
+    const shade = sweepTerrainShade(wall, cells, size, low, 1 / 770)
+    const soft = landShadowSoftHeight(landShadowSoftness.def.default, 0.05)
+    const clear = blurShade(shade, wall, cells), covered = blurShade(shade, wall, cells, true)
+    const sunlight = (i: number, height = 0) => landSunlightAt(covered[5 * cells + i], clear[5 * cells + i], wall[5 * cells + i], height, soft, strength)
+    for (const metres of [20, 100, 200, 300]) expect(sunlight(cells / 2 - metres / cell), `${metres} m`).toBeCloseTo(1 - strength, 6)
+    // Past where the curve ends it, and on the sunward side, the ground is in full sun.
+    expect(sunlight(cells - 9)).toBe(1) // 410 m down the shadow, round the tile's edge
+    // The sunward side stays lit right up to the crest, and the crest itself.
+    for (let i = cells / 2; i < cells / 2 + 20; i++) expect(sunlight(i)).toBe(1)
+    // What stands taller than the shadow has its top in the sun, and its foot in shade.
+    const top = clear[5 * cells + cells / 2 - 10]
+    expect(sunlight(cells / 2 - 10, top + soft)).toBe(1)
+    expect(sunlight(cells / 2 - 10, 1)).toBeLessThan(0.5)
+    // A higher sun shortens it.
+    const high = sweepTerrainShade(wall, cells, size, { x: 1, y: 1, z: 0 }, 1 / 770)
+    expect(landSunlightAt(blurShade(high, wall, cells, true)[5 * cells + cells / 2 - 20], 0, 0, 0, soft, strength)).toBe(1)
+  })
+  it('sweeps nothing while the land shadow is off', () => {
+    const terrain = { size, heightAt: (x: number) => (Math.abs(x) < cell ? 100 : 0), onRegenerate: () => () => {} }
+    const shade = createTerrainShade(terrain as never)
+    const was = landShadow.value
+    try {
+      ;(landShadow as Param<number>).value = 0
+      shade.cast({ x: 1, y: 0.2, z: 0 })
+      expect(shade.sweeps).toBe(0)
+      ;(landShadow as Param<number>).value = 1
+      shade.cast({ x: 1, y: 0.2, z: 0 })
+      expect(shade.sweeps).toBe(1)
+      // The moon or the sun below the horizon casts none, and asks for no sweep.
+      shade.cast({ x: 0, y: -1, z: 0.2 })
+      expect(shade.sweeps).toBe(1)
+    } finally {
+      ;(landShadow as Param<number>).value = was
+      shade.dispose()
+    }
   })
 })

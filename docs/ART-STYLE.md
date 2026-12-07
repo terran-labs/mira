@@ -125,15 +125,41 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the setting enabled (`src/fx/post/volumetricFog.ts`):
 
 - Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.
-- It adds almost no fog of its own. An open sunlit view looks as it did: the sky keeps its colour and far ridges their contrast. A milky veil over the frame is a fault (builder's review of the first frames, 5 December 2026).
 - The land shades the air as well as what stands on it. Terrain does not cast into the sun's shadow maps, so the land's shadow comes from the terrain itself (`src/world/weather/terrainShade.ts`); monoliths, arches and vehicles come from the shadow maps.
 - The shafts are deepest where the haze is: valley mist at dawn takes a ridge's shadow strongly, thin high air barely. The pass's own thin mist is densest at the sea and thins with height.
 - The effect is strongest looking toward a low sun and faint with the sun behind the camera.
 - No pattern from the renderer shows in it: no bands, checkers or grain.
+
+**Sun shafts are bold, and a volcano's shadow crosses the world (owner direction, 5 December 2026, `#357`; beta previews `post.volumetricFogLook` and `light.landShadow`).** The owner found the first fog too subtle. The direction is bold, unmistakable sun rays, not barely visible haze, and, in the owner's words, "the shadow of the volcano cast across the rest of the landscape to the horizon at low sun angles". With the previews on:
+
+- Sunlit air glows as well as shadowed air going dark. The glow is strongly forward: the beams gather round the sun, and a view away from the sun keeps its sky and its far ridges. The beams are bright without the mist being thick: a milky veil over an open sunlit view is still a fault.
+- A beam is seen against a shadow. A sight line that crosses shadow keeps the whole glow of its sunlit stretches; one through open sunlit air keeps a small share of it. The light beside a ridge's, a monument's or a monolith's shadow stands out, and an open sky is not veiled.
+- A peak's shadow shows as a dark ray across the bright sky round a low sun, whatever the haze: a sight line whose air lies in shadow beyond sunlit air is darkened toward the sun. The shade the camera itself stands in does not dull its whole view, and the ray is fainter over land and sea than across the sky, where the land's own shadow already darkens the ground.
+- The scene's own valley mist and fog banks glow in the sun with the pass's mist, so the thickest mist carries the brightest beams. That glow is not scaled by the glow slider: a fog bank at dawn must not go white (builder's review of frames, 5 December 2026).
+- A monument's or a monolith's shaft is found by steps gathered near the camera (`post.volumetricFogNear`), where such a shadow is a few metres wide.
+- The land casts its shadow on surfaces as well as into the air (`src/world/weather/terrainShade.ts`): a volcano or a ridge shades the ground, the sea and whatever stands on them, out to where the planet curves away. The shadow lengthens as the sun lowers and fades out as it sets. In it the sea loses its sun glitter and keeps the sky's reflection.
+- The shadow takes a share of the sky's light as well as the sun's (`light.landShadowSky`). Under a low sun most of a world's light is the sky's, and the mountain hides the bright sky round the sun too: with the sun's share alone a volcano's shadow at sunset did not show (builder's frames, Volcanic, 5 December 2026).
+- A land shadow's edge is a soft curve, never the steps of the cells it is computed on, and the sunward side of a crest stays lit to the crest.
+- A shadow inside a shadow is not darker: a surface takes the lesser of the land's shadow and the shadow maps', never their product. A land shadow is never black (at most 0.97 of the sun), and lit ground never shades itself.
+- Three looks are built for the owner to choose from, switched without a rebuild (`src/world/weather/shaftLooks.ts`): 1 crisp alpine rays, 2 golden hour beams, 3 volcano and monument shafts. Each is a set of scales on the same sliders.
 - A vehicle, a tree, a monolith's edge and the horizon keep a crisp edge against it: no halo and no blocks along a silhouette.
 - By night the moon lights it faintly. A world with no air has none.
 - With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.
 - Without sun shadows (`?shadows=0`, or a device they are held off on) the sun's share is left out and only the sky-lit mist remains: never unshadowed light through a mountain.
+
+**The sun's rays are soft warm light, never cones (owner, 5 December 2026, `#360`; beta preview `post.shaftRework`).** On the rays shipped to beta, seen at mid-day over Archipelago: "Your latest god ray effects from the sun look absolutely terrible. Make these good, as beautiful as the ones from our lobby. Use relevant AAA video game techniques to dramatically improve our experience." With the preview on (`src/fx/post/godRays.ts`):
+
+- The sun on a planet is the lobby's sun: a round warm glow close round the disc, a wider and fainter one beyond it, and long silky streaks that drift slowly. The streaks begin away from the disc, where they are already wide. Fine streaks starting at the disc read as needles.
+- A beam has no edge. Hard-sided cones, triangles and searchlights across the sky are the fault this replaces. A cloud dims the light behind it by how much of the sun it lets through, so a beam's side is as soft as the cloud's own edge, and a beam widens and fades with distance from the sun.
+- No beam reaches white. Its light rolls off under a ceiling, and at mid-day most of it brightens the sky's own colour: a blue sky stays blue. A milky patch beside a high sun is a fault (builder's review of the first frames, 5 December 2026).
+- The sun's height sets the mood. High, the rays are delicate and pale gold. Low, they are stronger, longer and amber, and the air behind cloud and ridges is a little darker so the beams stand out.
+- A sun behind a ridge or a monolith throws soft rays past its edge and lights the haze in front of distant land. Near things such as the vehicle take none of it.
+- Cloud in front of the glow is lit with it. A thin veil of cloud is never left as a dark shape cut out of the glow.
+- No line crosses the lens. The thin blue streak through the sun is replaced by a faint, wide, warm glow along the lens's axis.
+- Where there is no air there are no rays: none on an airless world and none in space. They keep their full strength at any height where the sky is still a sky.
+- With the lens in water or lava none of it is drawn, and at a surface it stops at the waterline.
+- Minimal and Low, and a sun off the screen, draw the sky's cheaper streaks. With the preview on those use the same silky pattern, so the two forms match.
+- `post.shaftStyle` holds three looks of the one shader: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama.
 
 **The aurora is light in the planet's upper air (owner, 5 December 2026, #345; `sky.ionosphereAurora`).** "Now that you've made the clouds and the atmosphere aware of planetary altitudes, do the same for the auroras as well. Flying through an ionosphere sounds like a breathtaking experience." With the setting and the planetary atmosphere on:
 
@@ -144,6 +170,16 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - A curtain has a crisp lower hem in the planet's lower aurora colour and fades upward into the upper colour. It is never drawn as stacked stripes or as dots.
 - Each `sky.auroraStyle` keeps its character in the shell (curtains, low arc, tall curtains, glow), and `sky.auroraHeight` and `sky.auroraSpeed` still set how tall it stands and how fast it moves.
 - It is drawn in the sky's own shader: no material, texture or draw of its own, and nothing is built when an aurora comes out.
+
+**Day and night are the round planet's (owner, 5 December 2026, #358; beta preview `sky.orbitalTerminator`).** "I don't want to see the sun mysteriously disappear into a fake horizon band in space. I want to see the sun disappear from behind the planet if I fly far enough. If I fly high enough, I should be able to see the sun 100% of the time. And I should be able to watch the day-night terminator and shadows roll across the landscape far below me." And of the sun itself: "Right now, the sun in our lobby looks amazing, and the sun from in-game looks utterly disappointing." With the preview and the planetary atmosphere on (`src/world/sky/terminator.ts`):
+
+- Every place is lit by the sun's height over that place. From high up the planet has a day side, a warm twilight belt and a night side, and the line between them is a curve across land, sea, cloud and air that moves as the hour does.
+- Under the camera nothing changes: the ground the player stands on has the light it has with the preview off, and climbing to orbit and diving back shows no step.
+- The night side is dark to an eye in daylight. Its moonlight is the ground's own night only where the camera has night too.
+- The sun, the moons, a parent planet, the stars and comets are hidden by the planet's sphere and by terrain, and by nothing else. None of them fades at the level of the eye, and from high enough the sun is always in view. Haze is drawn only along a sight line that crosses the planet's air.
+- A moon or parent planet is paled only by lit air in front of it. Above the air it is at full strength.
+- The stars turn with the hour and the place, in the frame the sun and moons are placed in.
+- The sun is a light in the sky, after the lobby's: a white core, a warm bloom and rays (`sky.sunLook`: 1 the lobby's haze and moving shafts, 2 eclipse streamers, 3 a starburst). The planet's edge cuts cleanly across all of it, and it sinks away as the sun goes behind the planet. It is fuller above the air and restrained from the ground, where the sky already carries the sun's glow. The owner has not yet chosen between the three looks.
 
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
 - **Underwater focus (owner direction, 5 December 2026, issue #332).** Keep the vehicle and its near headlight cone sharp. Distant kelp, reefs and arches soften before they disappear into fog. At the waterline, air stays sharp and sky colour must never smear into the submerged view. On 6 December the owner asked for gentler softening at depth. Bright kelp pods should retain a single glow without striped copies (issue #370).
