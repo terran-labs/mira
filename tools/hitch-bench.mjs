@@ -1,0 +1,306 @@
+// Run against a built checkout with the matching room sources. See --help.
+import { parseArgs } from 'node:util'
+import { cpus, freemem, loadavg, platform, release, totalmem } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { chromium } from 'playwright-core'
+import { wrapDistance } from '../shared/wrap.ts'
+import { serveStable } from './serve-stable.mjs'
+
+const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [--backend webgpu|webgl|both]
+  [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json]
+Default: both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
+1440x900, real Chrome, held W, moving sun and live host bots. Use --auto to release
+the governor after entry. With --out the terminal prints a summary and the file holds
+the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
+Compare identical arguments on two built checkouts, adding --compare before.json to print after minus before.`
+
+export function options(args) {
+  const strings = ['dir', 'backend', 'seconds', 'gfx', 'seed', 'out', 'compare']
+  const { values } = parseArgs({ args, options: {
+    ...Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
+    auto: { type: 'boolean' }, help: { type: 'boolean' },
+  } })
+  const number = (key, fallback, min, max) => {
+    const value = Number(values[key] ?? fallback)
+    if (values[key]?.trim() === '' || !Number.isInteger(value) || value < min || value > max) throw Error(`--${key} requires an integer from ${min} to ${max}`)
+    return value
+  }
+  const backend = values.backend ?? 'both'
+  if (!['webgpu', 'webgl', 'both'].includes(backend)) throw Error('Expected --backend webgpu, webgl or both')
+  return { dir: resolve(values.dir ?? '.'), backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
+    seconds: number('seconds', 75, 60, 90), gfx: number('gfx', 4, 0, 5), seed: number('seed', 4, 1, 999999),
+    auto: values.auto ?? false, out: values.out, compare: values.compare, help: values.help }
+}
+
+function rankFrameEvidence(rows) {
+  const synchronous = [], events = [], observations = []
+  let previous
+  for (const row of rows) {
+    const relation = row === rows.at(-1) ? 'same' : 'preceding'
+    const context = { frame: row.frame, relation }
+    for (const span of row.spans ?? []) synchronous.push({ ...context, ...span })
+    for (const name of row.events ?? []) events.push({ ...context, name })
+    if (Number.isFinite(row.gpuQueueMs)) observations.push({ ...context, name: 'GPU queue completion latency', ms: row.gpuQueueMs })
+    if (row.pipelinesFresh > 0) observations.push({ ...context, name: 'Fresh pipelines', count: row.pipelinesFresh })
+    if (previous) {
+      for (const [key, name] of [['postKey', 'Post graph changed'], ['pixelRatio', 'Pixel ratio changed'], ['captures', 'Capture counter changed'], ['heapBytes', 'Observed heap decrease']]) {
+        if (previous[key] == null || row[key] == null || row[key] === previous[key]) continue
+        if (key === 'heapBytes' && row[key] >= previous[key]) continue
+        observations.push({ ...context, name, before: previous[key], after: row[key] })
+      }
+    }
+    previous = row
+  }
+  return { synchronous: synchronous.sort((a, b) => b.ms - a.ms), events, observations }
+}
+
+export function summarize(intervals, longFrames) {
+  const durations = intervals.map(f => f.intervalMs).sort((a, b) => a - b)
+  const quantile = q => durations[Math.ceil(q * durations.length) - 1] ?? null
+  const details = new Map(longFrames.map(f => [f.frame, f]))
+  const hitches = intervals.filter(f => f.intervalMs > 100).map(f => {
+    const detail = details.get(f.frame)
+    if (!detail) return { ...f, cause: 'unknown', missingDetail: true }
+    const rankedInclusiveSpans = [...detail.spans].sort((a, b) => b.ms - a.ms)
+    return { ...detail, rankedInclusiveSpans, evidence: rankFrameEvidence([...(detail.breadcrumbs ?? []), detail]), cause: 'unknown' }
+  }).sort((a, b) => b.intervalMs - a.intervalMs)
+  // A breadcrumb one frame earlier can coincide with a later wait. It cannot
+  // assign that wait to the GPU, the capture, GC or a particular JS subsystem.
+  const correlations = new Map()
+  for (const hitch of hitches) {
+    const signals = new Set()
+    for (const [when, rows] of [['same frame', [hitch]], ['preceding frames', hitch.breadcrumbs ?? []]]) {
+      for (const row of rows) {
+        for (const event of row.events ?? []) signals.add(when + ': ' + event)
+        if (row.spans?.some(s => s.name === 'sky.pmrem')) signals.add(when + ': sky.pmrem')
+      }
+    }
+    for (const entry of hitch.browserEntries ?? []) signals.add('overlapping ' + entry.type)
+    for (const name of signals) correlations.set(name, (correlations.get(name) ?? 0) + 1)
+  }
+  const browserEntries = new Map(), queue = new Map()
+  for (const row of longFrames) {
+    for (const entry of row.browserEntries ?? []) browserEntries.set([entry.type, entry.startMs, entry.durationMs].join('/'), entry)
+    for (const f of [row, ...(row.breadcrumbs ?? [])]) {
+      if (Number.isFinite(f.gpuQueueMs)) queue.set(f.gpuQueueFrame ?? f.frame, f.gpuQueueMs)
+    }
+  }
+  const rank = new Map()
+  for (const hitch of hitches) {
+    for (const span of hitch.rankedInclusiveSpans ?? []) {
+      const row = rank.get(span.name) ?? { name: span.name, hitches: 0, inclusiveMs: 0 }
+      row.hitches++
+      row.inclusiveMs += span.ms
+      rank.set(span.name, row)
+    }
+  }
+  return { frames: durations.length, browserEntriesOnLongFrames: [...browserEntries.values()],
+    gpuQueueSamplesOnLongFramesAndBreadcrumbs: [...queue].map(([frame, latencyMs]) => ({ frame, latencyMs })), percentilesMs: { p50: quantile(.5), p95: quantile(.95), p99: quantile(.99), max: quantile(1) },
+    countsOverMs: Object.fromEntries([1000 / 30, 50, 100, 150, 200, 250, 500].map(t => [t, durations.filter(ms => ms > t).length])),
+    rankedCorrelations: [...correlations].sort((a, b) => b[1] - a[1]),
+    rankedInclusiveSpans: [...rank.values()].sort((a, b) => b.inclusiveMs - a.inclusiveMs), hitches }
+}
+
+const host = () => ({ loadAverage: loadavg(), freeMemoryBytes: freemem() })
+const viewport = { width: 1440, height: 900 }
+
+// Read actual actor and lighting state. Polling once a second avoids per-frame probe callbacks.
+function poll({ intervalCursor, longCursor, init }) {
+  const { game, player, bots, shell, params } = window.mira
+  const g = game.quality.governor
+  if (init) {
+    window.hitchRungs = []
+    let key = g.key
+    window.addEventListener('mira:quality', ({ detail }) => {
+      if (key === g.key) return
+      key = g.key
+      window.hitchRungs.push({ atMs: performance.now(), frame: game.frames, level: g.level, rung: g.rung,
+        ratio: detail.pixelRatio, post: detail.post, reason: detail.reason })
+    })
+  }
+  const intervals = game.readHitchIntervals(intervalCursor)
+  const long = game.readLongFrames(longCursor)
+  const sun = game.systems.find(s => s.sunDirection?.isVector3)?.sunDirection
+  const xyz = p => [p.x, p.y, p.z]
+  const snap = game.quality.getPerformanceSnapshot()
+  const state = { atMs: performance.now(), frame: game.frames, backend: game.backend, level: g.level, rung: g.rung,
+    auto: g.auto, foreground: !document.hidden && document.hasFocus(), playing: shell.playing && !shell.transitioning,
+    wrapSize: window.mira.terrain.wrapSize, seed: params.get('world.seed').value, player: xyz(player.body.translation()), sun: sun && xyz(sun),
+    dayLength: params.get('sun.dayLength').value, bots: bots.vehicles.map(v => ({ id: v.object.id, position: xyz(v.body.translation()) })),
+    brains: bots.brainList.length, heapBytes: performance.memory?.usedJSHeapSize ?? null,
+    environment: snap.environment, pipelines: snap.pipelines, pmrem: game.scene.userData.skyEnvironment ?? null,
+    resourceCount: performance.getEntriesByType('resource').length }
+  return { intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
+    state, transitions: window.hitchRungs.splice(0) }
+}
+
+const distance = (a, b, size) => size ? wrapDistance(a[0], a[2], b[0], b[2], size) : Math.hypot(a[0] - b[0], a[2] - b[2])
+function travel(states) {
+  let driveMeters = 0, sunDegrees = 0, botMeters = 0
+  for (let i = 1; i < states.length; i++) {
+    const a = states[i - 1], b = states[i]
+    driveMeters += distance(a.player, b.player, b.wrapSize)
+    if (a.sun && b.sun) sunDegrees += 2 * Math.asin(Math.min(1, Math.hypot(...b.sun.map((v, j) => v - a.sun[j])) / 2)) * 180 / Math.PI
+    for (const bot of a.bots) {
+      const next = b.bots.find(v => v.id === bot.id)
+      if (next) botMeters += distance(bot.position, next.position, b.wrapSize)
+    }
+  }
+  return { driveMeters, sunDegrees, botMeters }
+}
+
+async function run(browser, port, backend, config) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 })
+  const issues = [], errors = [], states = [], transitions = [], intervals = [], longFrames = []
+  const report = { backend, issues, errors, states, transitions, hostBefore: host() }
+  const lost = { intervals: 0, long: 0 }
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  // Closing the page also interrupts a stalled evaluate or input dispatch, which otherwise has no deadline.
+  const deadline = setTimeout(() => { issues.push('Page deadline expired'); void page.close().catch(() => {}) }, (240 + config.seconds + 90) * 1000)
+  try {
+    const query = new URLSearchParams({ planet: 'alpine', seed: String(config.seed), autoplay: '1', gfx: String(config.gfx),
+      vehicle: 'buggy', daydream: '0', hitchTrace: '1', room: 'hitch-bench' })
+    if (backend === 'webgl') query.set('webgl', '1')
+    await page.goto(`http://127.0.0.1:${port}/?${query}`, { waitUntil: 'domcontentloaded', timeout: 90000 })
+    await page.bringToFront()
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost,
+      null, { timeout: 180000 })
+    report.entry = await page.evaluate(() => ({ firstFrameMs: window.mira.game.performance.firstFrameMs, elapsedToPlayMs: performance.now() }))
+    await page.evaluate(({ gfx, backend }) => {
+      const { game } = window.mira
+      if (game.backend !== backend || game.quality.governor.level !== gfx) throw Error(`Entry reached ${game.backend} level ${game.quality.governor.level}`)
+      if (!game.readHitchIntervals) throw Error('This build lacks the all-frame hitch recorder')
+      game.quality.setAuto(false)
+    }, { gfx: config.gfx, backend })
+    await page.waitForFunction(() => {
+      const { game, bots, materialize } = window.mira
+      return !game.quality.governor.auto && !game.applyingQuality && bots.brainList.length > 0 &&
+        bots.vehicles.some(v => !materialize.isMaterializing(v))
+    }, null, { timeout: 60000 })
+    // Anchor the ordinary moving planet clock at the same hour after variable entry time.
+    await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 16))
+    if (config.auto) {
+      await page.evaluate(() => window.mira.game.quality.setAuto(true))
+      await page.waitForFunction(() => window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality, null, { timeout: 60000 })
+    }
+    await page.keyboard.down('KeyW')
+    let batch = await page.evaluate(poll, { intervalCursor: 0, longCursor: 0, init: true })
+    states.push(batch.state)
+    const start = batch.state.atMs
+    if (batch.state.level !== config.gfx) throw Error('Requested graphics level was not active at drive start')
+    do {
+      await sleep(Math.min(1000, Math.max(0, start + config.seconds * 1000 - batch.state.atMs)))
+      batch = await page.evaluate(poll, { intervalCursor: batch.intervals.cursor, longCursor: batch.long.cursor, init: false })
+      intervals.push(...batch.intervals.frames.filter(f => f.startMs >= start))
+      longFrames.push(...batch.long.frames.filter(f => f.startMs >= start && f.view === 'playing' && f.focus === 'foreground'))
+      states.push(batch.state)
+      transitions.push(...batch.transitions)
+      lost.intervals += batch.intervals.lost
+      lost.long += batch.long.lost
+    } while (batch.state.atMs - start < config.seconds * 1000)
+    await page.keyboard.up('KeyW')
+    const elapsedMs = batch.state.atMs - start
+    const coveredMs = intervals.reduce((sum, f) => sum + f.intervalMs, 0)
+    const first = states[0], last = states.at(-1)
+    Object.assign(report, { elapsedMs, coveredMs, ...travel(states),
+      pmremCaptures: last.pmrem && first.pmrem ? last.pmrem.captures - first.pmrem.captures : null,
+      pmremCpuMs: last.pmrem && first.pmrem ? last.pmrem.totalCpuMs - first.pmrem.totalCpuMs : null,
+      resourceRequestsDuringDrive: last.resourceCount - first.resourceCount })
+    if (!intervals.length || coveredMs < elapsedMs - 2000) issues.push('Foreground intervals cover less than the drive window (2 s edge allowance)')
+    if (elapsedMs > config.seconds * 1000 + 2000) issues.push('Drive exceeded the requested window by over 2 s')
+    if (lost.intervals || lost.long) issues.push('Frame recorder overran a cursor')
+    if (states.some(s => s.backend !== backend || s.seed !== config.seed || s.auto !== config.auto || !s.playing || !s.foreground)) issues.push('Backend, seed, governor, play or focus changed')
+    if (!config.auto && (states.some(s => s.level !== config.gfx) || transitions.some(t => t.level !== config.gfx))) issues.push('Fixed graphics level changed during measurement')
+    if (!(report.driveMeters > 1 && report.sunDegrees > 0.001 && report.botMeters > 1) || states.some(s => !s.sun || !s.brains)) issues.push('Active drive, sun travel or live bots unverified')
+  } catch (error) {
+    issues.push(error.message)
+  } finally {
+    clearTimeout(deadline)
+    await page.close()
+  }
+  const stats = summarize(intervals, longFrames)
+  if (stats.hitches.some(h => h.missingDetail || !Array.isArray(h.breadcrumbs))) issues.push('Missing long-frame evidence')
+  return { ...report, ...stats, lost, intervals, longFrames, hostAfter: host(), complete: !issues.length && !errors.length }
+}
+
+function printSummary(r) {
+  const n = v => Number.isFinite(v) ? v.toFixed(1) : 'n/a'
+  console.error(`${r.backend} ${r.complete ? 'complete' : 'INCOMPLETE'}, ${n(r.elapsedMs / 1000)} s, ${r.frames} foreground frames, ${n(r.driveMeters)} m driven, sun ${n(r.sunDegrees)}°, bots ${n(r.botMeters)} m`)
+  console.error('Entry timings', r.entry)
+  console.error('Interval ms', r.percentilesMs, 'counts above thresholds', r.countsOverMs)
+  console.error('Largest inclusive synchronous spans on >100 ms frames', r.rankedInclusiveSpans.slice(0, 5))
+  console.error('Ranked correlations (hitch counts)', r.rankedCorrelations, 'PMREM captures', r.pmremCaptures, 'PMREM synchronous ms', n(r.pmremCpuMs))
+  console.error('Observed browser entries on long frames', r.browserEntriesOnLongFrames.length, 'sampled GPU queue latencies on long frames and breadcrumbs', r.gpuQueueSamplesOnLongFramesAndBreadcrumbs.length)
+  console.error('Quality rung transitions', r.transitions)
+  console.error('Synchronous spans are inclusive and may nest within System updates or Render submission. Browser and previous-frame observations are correlations.')
+  for (const h of r.hitches) {
+    console.error(`  #${h.frame} ${n(h.intervalMs)} ms, unaccounted ${n(h.unaccountedMs)}, GPU queue latency ${n(h.gpuQueueMs)}, ${h.browserEntries?.length ?? 0} browser entries, events ${h.events?.join(', ') || 'none'}, prior frames ${h.breadcrumbs?.map(b => b.frame).join(', ') || 'unavailable'}`)
+
+    if (!h.evidence) continue
+    for (const relation of ['same', 'preceding']) {
+      const spans = h.evidence.synchronous.filter(s => s.relation === relation).slice(0, 4)
+      console.error(`  #${h.frame} ${relation} spans: ${spans.map(s => s.name + ' ' + n(s.ms) + ' ms @' + s.frame).join(', ') || 'none'}`)
+    }
+    console.error('  Events and observations', [...h.evidence.events, ...h.evidence.observations].map(e => e.name + ' @' + e.frame).join(', ') || 'none')
+  }
+  for (const issue of [...r.issues, ...r.errors]) console.error(issue)
+}
+
+const difference = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a - b : null
+
+export function compare(before, after) {
+  for (const key of ['gfx', 'auto', 'seconds', 'seed']) {
+    if (before.config[key] !== after.config[key]) throw Error('Cannot compare different --' + key)
+  }
+  if (before.chrome !== after.chrome || JSON.stringify(before.viewport) !== JSON.stringify(after.viewport)) throw Error('Chrome or viewport differs between reports')
+  return after.runs.map(run => {
+    const base = before.runs.find(r => r.backend === run.backend)
+    if (!base?.complete || !run.complete) throw Error('Comparison requires two complete ' + run.backend + ' drives')
+    const delta = key => Object.fromEntries(Object.entries(run[key]).map(([k, v]) => [k, v - base[key][k]]))
+    return { backend: run.backend, percentilesDeltaMs: delta('percentilesMs'), countDeltas: delta('countsOverMs'),
+      firstFrameDeltaMs: difference(run.entry?.firstFrameMs, base.entry?.firstFrameMs),
+      elapsedToPlayDeltaMs: difference(run.entry?.elapsedToPlayMs, base.entry?.elapsedToPlayMs),
+      elapsedDeltaMs: run.elapsedMs - base.elapsedMs, driveDeltaMeters: run.driveMeters - base.driveMeters }
+  })
+}
+
+async function main() {
+  const config = options(process.argv.slice(2))
+  if (config.help) { console.log(help); return }
+  const build = JSON.parse(await readFile(join(config.dir, 'dist/build.json'), 'utf8'))
+  const before = config.compare && JSON.parse(await readFile(config.compare, 'utf8'))
+  if (config.out && config.compare && resolve(config.out) === resolve(config.compare)) throw Error('Use a separate --out file to preserve the baseline')
+  const machine = cpus()
+  const report = { config, build, viewport, startedAt: new Date().toISOString(), host: { platform: platform(), release: release(),
+    cpu: machine[0]?.model, logicalCpus: machine.length, totalMemoryBytes: totalmem() }, runs: [] }
+  const server = await serveStable({ dir: config.dir, port: 0 })
+  try {
+    const args = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
+    if (platform() === 'darwin') args.push('--use-angle=metal')
+    const browser = await chromium.launch({ channel: 'chrome', headless: true, args, timeout: 60000 })
+    try {
+      report.chrome = browser.version()
+      for (const backend of config.backends) {
+        const result = await run(browser, server.server.address().port, backend, config)
+        report.runs.push(result)
+        printSummary(result)
+        if (!result.complete) process.exitCode = 1
+        if (config.out) await writeFile(config.out, JSON.stringify(report, null, 2) + '\n')
+      }
+      if (before && report.runs.every(r => r.complete)) {
+        report.comparison = compare(before, report)
+        console.error('After minus before', report.comparison)
+        if (config.out) await writeFile(config.out, JSON.stringify(report, null, 2) + '\n')
+      }
+      if (!config.out) console.log(JSON.stringify(report))
+    } finally { await browser.close() }
+  } finally { await server.close() }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1 })
+}

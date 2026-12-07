@@ -1,0 +1,53 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { compare, options, summarize } from './hitch-bench.mjs'
+
+test('default fixture and explicit single-renderer controls', () => {
+  const defaults = options([])
+  assert.deepEqual(defaults.backends, ['webgpu', 'webgl'])
+  assert.deepEqual([defaults.seconds, defaults.gfx, defaults.seed, defaults.auto], [75, 4, 4, false])
+  const explicit = options(['--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
+  assert.deepEqual(explicit.backends, ['webgl'])
+  assert.deepEqual([explicit.seconds, explicit.gfx, explicit.seed, explicit.auto], [90, 0, 123, true])
+  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--out'], ['--unknown']]) {
+    assert.throws(() => options(args))
+  }
+})
+
+test('all frames determine percentiles and thresholds, long rows carry separate synchronous and correlated evidence', () => {
+  const intervals = [8, 12, 16, 100, 101, 150, 151].map((intervalMs, i) => ({ intervalMs, frame: i + 1 }))
+  const prior = { frame: 5, events: ['capture'], spans: [{ name: 'sky.pmrem', ms: 19 }], gpuQueueMs: 42, gpuQueueFrame: 5 }
+  const entry = { type: 'long-animation-frame', startMs: 111, durationMs: 151 }
+  const rows = intervals.slice(-2).map(f => ({ ...f, browserEntries: [entry], breadcrumbs: [prior], events: [],
+    spans: [{ name: 'outer', ms: 8 }, { name: 'inner', ms: 6 }], unaccountedMs: 100 }))
+  const result = summarize(intervals, rows)
+  assert.deepEqual(result.percentilesMs, { p50: 100, p95: 151, p99: 151, max: 151 })
+  assert.equal(result.countsOverMs[100], 3)
+  assert.equal(result.countsOverMs[150], 1)
+  assert.equal(result.hitches[0].cause, 'unknown')
+  assert.deepEqual(result.hitches[0].breadcrumbs, [prior])
+  assert.deepEqual(result.hitches[0].evidence.synchronous[0], { frame: 5, relation: 'preceding', name: 'sky.pmrem', ms: 19 })
+  assert.equal(result.hitches[0].evidence.events[0].name, 'capture')
+  assert.equal(result.hitches[2].missingDetail, true)
+  assert.equal(result.rankedInclusiveSpans[0].inclusiveMs, 16)
+  assert.deepEqual(result.browserEntriesOnLongFrames, [entry])
+  assert.deepEqual(result.gpuQueueSamplesOnLongFramesAndBreadcrumbs, [{ frame: 5, latencyMs: 42 }])
+  assert.equal(summarize([], []).percentilesMs.p99, null)
+  const boundary = summarize([200, 201, 500, 501].map((intervalMs, frame) => ({ frame, intervalMs })), [])
+  assert.equal(boundary.countsOverMs[200], 3)
+  assert.equal(boundary.countsOverMs[500], 1)
+})
+
+test('comparison uses matched fixtures and complete renderer runs', () => {
+  const base = { config: options([]), chrome: 'x', viewport: { width: 1440, height: 900 }, runs: [
+    { backend: 'webgl', complete: true, percentilesMs: { p99: 54 }, countsOverMs: { 100: 4 }, elapsedMs: 75000, driveMeters: 20 },
+  ] }
+  const after = structuredClone(base)
+  after.runs[0].countsOverMs[100] = 1
+  assert.equal(compare(base, after)[0].countDeltas[100], -3)
+  after.config.auto = true
+  assert.throws(() => compare(base, after), /auto/)
+  after.config.auto = false
+  after.runs[0].complete = false
+  assert.throws(() => compare(base, after), /complete/)
+})
