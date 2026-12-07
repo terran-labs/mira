@@ -116,13 +116,17 @@ function seedAngle(seed: number, k: number): number {
 }
 
 const TAU = Math.PI * 2
+const DEG_TO_RAD = Math.PI / 180
+const INV_13 = 1 / 13
+const INV_240 = 1 / 240
+const INV_7 = 1 / 7
 
 /**
  * Gust shape in [-1, 1] at time t: three octaves, slowest first. Periods of 13, 5 and 2
  * seconds give swells a player can feel and hear arrive and pass.
  */
 function gustNoise(t: number, seed: number): number {
-  return (noise1(t * (1 / 13), seed + 101, CELLS.slow) * 0.6 + noise1(t * 0.2, seed + 202, CELLS.mid) * 0.3 + noise1(t * 0.5, seed + 303, CELLS.fast) * 0.1) * 1.25
+  return (noise1(t * INV_13, seed + 101, CELLS.slow) * 0.6 + noise1(t * 0.2, seed + 202, CELLS.mid) * 0.3 + noise1(t * 0.5, seed + 303, CELLS.fast) * 0.1) * 1.25
 }
 
 // ---------------------------------------------------------------------------------------
@@ -171,8 +175,8 @@ export function gustEnvelope(f: WindFrame, x: number, z: number, t: number): num
 
 /** Prevailing direction in radians (0 blows toward +x) at time t. */
 export function windHeading(f: WindFrame, t: number, gust = 0): number {
-  return seedAngle(f.seed, 3) + f.direction * (Math.PI / 180)
-    + 0.9 * noise1(t * (1 / 240), f.seed + 404, CELLS.drift) + 0.25 * gust * noise1(t * (1 / 7), f.seed + 505, CELLS.veer)
+  return seedAngle(f.seed, 3) + f.direction * DEG_TO_RAD
+    + 0.9 * noise1(t * INV_240, f.seed + 404, CELLS.drift) + 0.25 * gust * noise1(t * INV_7, f.seed + 505, CELLS.veer)
 }
 
 /**
@@ -206,9 +210,9 @@ function windSpeedAt(f: WindFrame, x: number, y: number, z: number, t: number, m
  */
 export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z: number, t: number, out: T): T {
   const mean = meanSpeed(f)
-  const gust = gustAmount(f)
   out.y = 0
   if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
+  const gust = gustAmount(f)
   const speed = windSpeedAt(f, x, y, z, t, mean, gust)
   const m = heading
   if (m.t !== t || m.gust !== gust || m.seed !== f.seed || m.direction !== f.direction) {
