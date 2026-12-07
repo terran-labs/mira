@@ -36,6 +36,11 @@ export const fogLavaCoast = defineParam<boolean>({
   default: true,
 })
 
+export const buggySkipCoastDrag = defineParam<number>({
+  id: 'water.buggy.skipCoastDrag', label: 'Buggy: off-throttle planing drag (1/s)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 0.16, min: 0, max: 1, step: 0.01,
+})
+
 export const waterDepthZones = defineParam<number>({
   id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.05,

@@ -5,13 +5,14 @@
  * planing speed, so retuning moves the scenarios with it.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { initPhysics } from '../../src/core/physics'
-import { params } from '../../shared/params'
+import { buggySkipCoastDrag } from '../../shared/previewParams'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { defaultForChannel, params } from '../../shared/params'
 import { setWeatherClock } from '../../src/world/weather'
 import { decodeState, encodeState } from '../../shared/protocol'
 import { emptyInput } from '../../src/core/Input'
 import {
-  type SkipForce, SKIP_ANGLE_FADE, applySkip, planingPatch, planingSpeed, skipAngle, skipForce, skipMinSpeed, skipPlaningScale,
+  type SkipForce, SKIP_ANGLE_FADE, applySkip, planingPatch, planingSpeed, skipAngle, skipForce, skipFrictionApplied, skipMinSpeed, skipPlaningScale,
 } from '../../src/vehicles/skip'
 import { BUGGY_TOP_PER_SPEED } from '../../src/vehicles/lava'
 import { buggySpeed } from '../../src/vehicles/buggyParams'
@@ -50,6 +51,32 @@ describe('the planing contact', () => {
     }
   })
 
+  it('accounts for the added wet-contact drag without changing lift or reversing a hard skim', () => {
+    const k = buggySkipCoastDrag.def.max!
+    const normal = { nx: 0, ny: 0.8, nz: 0.6 }
+    let previousDrag = 0
+    for (const speed of [30, 50, 100, 1000, -100]) {
+      const c = { ...normal, wet: 1, full: 0.15, share: 0.25, vx: 0, vy: -0.6*speed, vz: 0.8*speed,
+        planing: 10, g: 9.81, friction: 0 }
+      const baseline = skipForce(c, { x: 0, y: 0, z: 0, q: 0 })
+      const force = skipForce({ ...c, coast: { drag: k, dt: FIXED_DT } }, { x: 0, y: 0, z: 0, q: 0 })
+      const tangent = -0.6*force.fy! + 0.8*force.fz!
+      expect(force.q).toBe(baseline.q)
+      expect(force.y-baseline.y).toBeCloseTo(force.fy!, 8)
+      expect(force.z-baseline.z).toBeCloseTo(force.fz!, 8)
+      expect(force.fy!*c.ny + force.fz!*c.nz).toBeCloseTo(0, 8)
+      expect(tangent * speed).toBeLessThan(0)
+      if (speed > 0) {
+        expect(-tangent).toBeGreaterThan(previousDrag)
+        previousDrag = -tangent
+      }
+      expect((speed + 4*FIXED_DT*tangent) * speed).toBeGreaterThan(0)
+      expect(skipForce({ ...c, wet: 0, coast: { drag: k, dt: FIXED_DT } }, force).q).toBe(0)
+      expect(force.fy).toBe(0)
+      expect(force.fz).toBe(0)
+    }
+  })
+
   it('gives nothing below the entry speed or past the angle window', () => {
     const out: SkipForce = { x: 0, y: 0, z: 0, q: 0 }
     const base = { wet: 1, full: 0.15, share: 1, nx: 0, ny: 1, nz: 0, vz: 0, planing: 1, g: 9.81 }
@@ -85,6 +112,9 @@ describe('the planing contact', () => {
     expect(forces).toBe(0)
     // The same hull with reserve buoyancy does plane: the rule, not the numbers, holds it down.
     expect(applySkip(body, water, 9.81, 1)).toBeGreaterThan(0)
+    expect(skipFrictionApplied.x ** 2 + skipFrictionApplied.z ** 2).toBeGreaterThan(0)
+    applySkip(body, water, 9.81, 0)
+    expect(skipFrictionApplied).toEqual({ x: 0, y: 0, z: 0 })
   })
 
   it('planingPatch skips disabled colliders and updates its cache when enabled state changes', () => {
@@ -139,6 +169,39 @@ describe('vehicles skipping on water', () => {
         if (throttle) { expect(end.gap).toBeGreaterThan(-1); expect(end.skipping).toBeLessThan(1) }
       } finally { r.dispose() }
     }
+  })
+
+  it('slows a coasting buggy and preserves its powered skim trajectory', () => {
+    const top = BUGGY_TOP_PER_SPEED * buggySpeed.value
+    const previous = buggySkipCoastDrag.value
+    function drive(coast: number, throttle: number, backwards = false) {
+      params.set(buggySkipCoastDrag.def.id, coast)
+      const direction = backwards ? -1 : 1
+      const run = skipLaunch('buggy', direction * top, direction * shallow(), { throttle })
+      if (backwards) {
+        const p = run.v.body.translation()
+        run.v.body.setTranslation({ x: p.x, y: p.y, z: -1200 }, true)
+      }
+      try {
+        if (backwards) {
+          // Sample the first powered reverse contact. This launch eventually yaws around,
+          // at which point holding reverse is braking and should slow the buggy.
+          for (let i = 0; i < 4 / FIXED_DT && !run.v.liquidState.skipping; i++) run.step()
+          expect(run.v.liquidState.skipping).toBeGreaterThan(0)
+        } else coastFor(run, 4)
+        expect(run.trace.every(s => s.finite)).toBe(true)
+        return run.trace.at(-1)!
+      } finally { run.dispose() }
+    }
+    try {
+      const strength = defaultForChannel(buggySkipCoastDrag.def, 'beta')
+      expect(defaultForChannel(buggySkipCoastDrag.def, 'production')).toBe(0)
+      expect(buggySkipCoastDrag.def.scope).toBe('world')
+      expect(drive(strength, 0).speed).toBeLessThan(drive(0, 0).speed)
+      expect(drive(strength, 1)).toEqual(drive(0, 1))
+      expect(drive(strength, -1).speed).toBeLessThan(drive(0, -1).speed)
+      expect(drive(strength, -1, true)).toEqual(drive(0, -1, true))
+    } finally { params.set(buggySkipCoastDrag.def.id, previous) }
   })
 
   it('lifting off ends a skim: flat out from top speed, then the throttle let go, it drops below its planing speed within the bound', () => {
@@ -304,4 +367,3 @@ describe('vehicles skipping on water', () => {
     } finally { a.dispose(); c.dispose() }
   })
 })
-
