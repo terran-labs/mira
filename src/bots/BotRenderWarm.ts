@@ -33,6 +33,14 @@ const jetLooks: Look[] = [
   far,
 ]
 
+// A newly visible bot can be any playable kind. Submit the real close-up of every
+// kind before spending the entry budget on another gear pose or a distant model.
+const entryFleet = VEHICLE_KINDS.map(({ kind }) => ({ kind, poses: [near] }))
+if (VEHICLE_KINDS.some(({ kind }) => kind === 'jet')) entryFleet.push({ kind: 'jet', poses: [jetLooks[1]] })
+const fullFleet = [...entryFleet, ...VEHICLE_KINDS.map(({ kind }) => ({
+  kind, poses: kind === 'jet' ? jetLooks.slice(2) : looks.slice(1),
+}))]
+
 /** The room can request at most sixteen bots. Retain only the observed concurrency. */
 const MAX_PARKED_PER_KIND = 16
 
@@ -160,33 +168,37 @@ export class BotRenderWarm {
     return run
   }
 
-  warm(warm: CoveredWarm): Promise<void> {
+  warmEntryFleet(warm: CoveredWarm): Promise<void> {
+    return (this.inFlight ?? Promise.resolve()).catch(() => {}).then(() => this.warm(warm, entryFleet))
+  }
+
+  warm(warm: CoveredWarm, fleet = fullFleet): Promise<void> {
     if (this.running || this.disposed) return this.inFlight ?? Promise.resolve()
-    const run = this.warmOnce(warm).finally(() => { if (this.inFlight === run) this.inFlight = null })
+    const run = this.warmOnce(warm, fleet).finally(() => { if (this.inFlight === run) this.inFlight = null })
     this.inFlight = run
     return run
   }
 
-  private async warmOnce(warm: CoveredWarm): Promise<void> {
+  private async warmOnce(warm: CoveredWarm, fleet: typeof fullFleet): Promise<void> {
     this.running = true
     const generation = this.generation
     const current = () => !this.disposed && generation === this.generation
     try {
-      for (const { kind } of VEHICLE_KINDS) {
-        const poses = kind === 'jet' ? jetLooks : looks
+      for (const { kind, poses } of fleet) {
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
-        await warm.yieldFrame(`Bot ${kind} setup`)
         if (!current()) break
         let vehicle = this.reserve.get(kind)
         if (!vehicle) {
+          await warm.yieldFrame(`Bot ${kind} setup`)
+          if (!current()) break
           vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
           vehicle.isLocal = false
           vehicle.setParked(true)
           this.reserve.set(kind, vehicle)
         }
         try {
-          if (vehicle instanceof MiraBuggy) {
+          if (vehicle instanceof MiraBuggy && !vehicle.bodyReady) {
             const body = vehicle.waitForCoveredBody()
             const ready = await (warm.wait ? warm.wait(body) : body)
             if (!current()) break
