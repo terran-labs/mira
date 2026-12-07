@@ -137,7 +137,7 @@ interface Joint { keys: number[][]; o: BodyOptions; y: number; z: number }
 interface Bar {
   group: THREE.Group
   /** Leading-edge ends as built: (ax, ay, az) to (bx, by, bz). */
-  ax: number; ay: number; az: number; bz: number
+  ax: number; ay: number; az: number; sweep: number
   /** Length across the ring (in x and y), metres. */
   len: number
   /** As-built pose, inverted: takes a vertex to (share of length, across, along z). */
@@ -151,9 +151,14 @@ export interface TailFlap { group: THREE.Group; axis: THREE.Vector3; normal: THR
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 /** How far through one stage a fold is: 0 before `a`, 1 after `b`, eased at both ends like a driven mechanism. */
-const stage = (f: number, a: number, b: number) => { const t = clamp01((f - a) / (b - a)); return t * t * t * (t * (t * 6 - 15) + 10) }
+const stageInv = (f: number, a: number, invSpan: number) => { const t = clamp01((f - a) * invSpan); return t * t * t * (t * (t * 6 - 15) + 10) }
+const INV_UPPER_STAGE = 1 / (.64 - .03)
+const INV_LOWER_STAGE = 1 / (.7 - .09)
+const INV_COL_STAGE = 1 / (1 - .3)
+const INV_TIP_STAGE = 1 / (1 - .75)
 /** The ring's control surfaces centre and lock over this first share of a fold. */
 const LOCK = .04
+const INV_LOCK = 1 / LOCK
 
 export class TailFold {
   readonly object = new THREE.Group()
@@ -170,8 +175,8 @@ export class TailFold {
   /** The ring's own measurements, right side, as the design has them. */
   private readonly g: {
     ur: number[]; lr: number[]
-    /** Direction and length of the upper arm (corner to top), the lower arm, and the side column's length. */
-    aU: number; lU: number; aL: number; lL: number; lF: number
+    /** Direction (cos/sin) and length of the upper arm (corner to top), the lower arm, and the side column's length. */
+    cU: number; sU: number; lU: number; cL: number; sL: number; lL: number; lF: number
     /** Leading edge runs this much further aft at the top and bottom than at the corners. */
     sweep: number
   }
@@ -207,7 +212,7 @@ export class TailFold {
           const [ax, ay, az] = [sx * rows[0][0], rows[0][1], rows[0][2]], [bx, by, bz] = [sx * rows[1][0], rows[1][1], rows[1][2]]
           const ang = Math.atan2(by - ay, bx - ax)
           const inv = new THREE.Matrix4().set(bx - ax, Math.sin(ang), 0, ax, by - ay, -Math.cos(ang), 0, ay, bz - az, 0, 1, az, 0, 0, 0, 1).invert()
-          const bar: Bar = { group, ax, ay, az, bz, len: Math.hypot(bx - ax, by - ay), inv }
+          const bar: Bar = { group, ax, ay, az, sweep: bz - az, len: Math.hypot(bx - ax, by - ay), inv }
           const f = b.flaps[i]
           if (f) {
             // As NextJet hangs a control surface: a handle on the hinge line, the surface inside it.
@@ -236,10 +241,11 @@ export class TailFold {
     this.nt = node('nt', spec.top); this.nb = node('nb', spec.bottom)
 
     const t = spec.upper.b, b = spec.lower.b, ur = spec.flank.b, lr = spec.flank.a
+    const aU = Math.atan2(t[1] - ur[1], t[0] - ur[0]), aL = Math.atan2(b[1] - lr[1], b[0] - lr[0])
     this.g = {
       ur, lr,
-      aU: Math.atan2(t[1] - ur[1], t[0] - ur[0]), aL: Math.atan2(b[1] - lr[1], b[0] - lr[0]),
-      lU: Math.hypot(t[0] - ur[0], t[1] - ur[1]), lL: Math.hypot(b[0] - lr[0], b[1] - lr[1]), lF: ur[1] - lr[1],
+      cU: Math.cos(aU), sU: Math.sin(aU), lU: Math.hypot(t[0] - ur[0], t[1] - ur[1]),
+      cL: Math.cos(aL), sL: Math.sin(aL), lL: Math.hypot(b[0] - lr[0], b[1] - lr[1]), lF: ur[1] - lr[1],
       sweep: t[2] - ur[2],
     }
     this.pose(0)
@@ -249,7 +255,7 @@ export class TailFold {
   get fold(): number { return this.posed }
 
   /** How much of their travel the ring's control surfaces have: all in flight, none once a fold has begun. */
-  get controlGain(): number { return 1 - clamp01(this.posed / LOCK) }
+  get controlGain(): number { return 1 - clamp01(this.posed * INV_LOCK) }
 
   /** The names of the ring's moving parts that are drawn (tail-nt is the top node, tail-ua1-L a left arm half, and so on). */
   shownNames(): string[] { return [...this.bars.map(b => b.group), this.nt.group, this.nb.group].filter(g => g.visible).map(g => g.name) }
@@ -283,12 +289,13 @@ export class TailFold {
    */
   private bar(p: Bar, x: number, y: number, c: number, s: number, w0: number, w1: number, dz = 0): void {
     const w = w1 - w0
-    p.group.visible = w > 1e-3
-    if (!p.group.visible) return
-    const sweep = p.bz - p.az
+    const vis = w > 1e-3
+    p.group.visible = vis
+    if (!vis) return
+    const sweep = p.sweep, cLen = c * p.len, sLen = s * p.len
     this.m.set(
-      c * p.len * w, s, 0, x + c * p.len * w0,
-      s * p.len * w, -c, 0, y + s * p.len * w0,
+      cLen * w, s, 0, x + cLen * w0,
+      sLen * w, -c, 0, y + sLen * w0,
       sweep * w, 0, 1, p.az + dz + sweep * w0,
       0, 0, 0, 1)
     p.group.matrix.multiplyMatrices(this.m, p.inv)
@@ -307,20 +314,20 @@ export class TailFold {
   }
 
   private slide(f: number): void {
-    const g = this.g, upper = stage(f, .03, .64), lower = stage(f, .09, .7), column = stage(f, .3, 1)
+    const g = this.g, upper = stageInv(f, .03, INV_UPPER_STAGE), lower = stageInv(f, .09, INV_LOWER_STAGE), column = stageInv(f, .3, INV_COL_STAGE)
     // Seen from behind, both whole nodes go counterclockwise: the top one down and to the left
     // along the upper left arm, the bottom one up and to the right along the lower right arm.
     // Each of those arms is drawn into its corner node behind its torpedo. The two arms facing
     // them draw into their own corner nodes at the same time, with bare ends.
-    this.draw(1, this.ua1, this.ua2, this.nt, g.ur, g.aU, g.lU, upper); this.draw(0, this.ua1, this.ua2, null, g.ur, g.aU, g.lU, upper)
-    this.draw(0, this.la1, this.la2, this.nb, g.lr, g.aL, g.lL, lower); this.draw(1, this.la1, this.la2, null, g.lr, g.aL, g.lL, lower)
+    this.draw(1, this.ua1, this.ua2, this.nt, g.ur, g.cU, g.sU, g.lU, upper); this.draw(0, this.ua1, this.ua2, null, g.ur, g.cU, g.sU, g.lU, upper)
+    this.draw(0, this.la1, this.la2, this.nb, g.lr, g.cL, g.sL, g.lL, lower); this.draw(1, this.la1, this.la2, null, g.lr, g.cL, g.sL, g.lL, lower)
     // The side columns go counterclockwise too, each whole: the right one slides up into the
     // upper right corner node, the left one down into the lower left.
-    const h = g.lF * 0.5
-    this.bar(this.fl1[0], g.lr[0], g.lr[1] + g.lF * column, 0, 1, 0, clamp01((1 - column) * 2))
-    this.bar(this.fl2[0], g.lr[0], g.lr[1] + h + g.lF * column, 0, 1, 0, clamp01((.5 - column) * 2))
-    this.bar(this.fl1[1], -g.lr[0], g.lr[1] - g.lF * column, 0, 1, clamp01(column * 2), 1)
-    this.bar(this.fl2[1], -g.lr[0], g.lr[1] + h - g.lF * column, 0, 1, clamp01((column - .5) * 2), 1)
+    const h = g.lF * 0.5, colShift = g.lF * column, lrx = g.lr[0], lry = g.lr[1]
+    this.bar(this.fl1[0], lrx, lry + colShift, 0, 1, 0, clamp01((1 - column) * 2))
+    this.bar(this.fl2[0], lrx, lry + h + colShift, 0, 1, 0, clamp01((.5 - column) * 2))
+    this.bar(this.fl1[1], -lrx, lry - colShift, 0, 1, clamp01(column * 2), 1)
+    this.bar(this.fl2[1], -lrx, lry + h - colShift, 0, 1, clamp01((column - .5) * 2), 1)
   }
 
   /**
@@ -328,14 +335,17 @@ export class TailFold {
    * along its own line into its corner node, `a` of the way in. With `tip`, the whole top or
    * bottom node rides the arm's end, slims as it arrives and seats inside the corner node.
    */
-  private draw(side: number, p1: Pair<Bar>, p2: Pair<Bar>, tip: Node | null, corner: number[], angle: number, len: number, a: number): void {
-    const x = side ? -corner[0] : corner[0], y = corner[1], ang = side ? Math.PI - angle : angle
-    const c = Math.cos(ang), s = Math.sin(ang), dz = -this.g.sweep * a
-    this.bar(p1[side], x - c * len * a, y - s * len * a, c, s, clamp01(a * 2), 1, dz)
-    this.bar(p2[side], x + c * len * (.5 - a), y + s * len * (.5 - a), c, s, clamp01((a - .5) * 2), 1, dz)
+  private draw(side: number, p1: Pair<Bar>, p2: Pair<Bar>, tip: Node | null, corner: number[], cosR: number, sinR: number, len: number, a: number): void {
+    const x = side ? -corner[0] : corner[0], y = corner[1]
+    const c = side ? -cosR : cosR, s = sinR, dz = -this.g.sweep * a
+    const cLen = c * len, sLen = s * len
+    this.bar(p1[side], x - cLen * a, y - sLen * a, c, s, clamp01(a * 2), 1, dz)
+    const mid = .5 - a
+    this.bar(p2[side], x + cLen * mid, y + sLen * mid, c, s, clamp01((a - .5) * 2), 1, dz)
     if (!tip) return
     if (a > .995) { tip.group.visible = false; return }
-    this.node(tip, x + c * len * (1 - a), y + s * len * (1 - a), dz, 1 - .25 * stage(a, .75, 1))
+    const rem = 1 - a
+    this.node(tip, x + cLen * rem, y + sLen * rem, dz, 1 - .25 * stageInv(a, .75, INV_TIP_STAGE))
   }
 }
 
