@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, cameraFar, cameraNear, clamp, dot, exp, float, fwidth, length, normalLocal, normalView, perspectiveDepthToViewZ,
+  Fn, If, abs, cameraFar, cameraNear, clamp, dot, exp, float, fwidth, normalLocal, normalView, perspectiveDepthToViewZ,
   positionLocal, positionView, positionViewDirection, renderGroup, smoothstep, uniform, uniformArray,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -33,11 +33,18 @@ export const ABSORB_SLOTS = 4
 /** How fast an absorbed blow's ring runs across the field (m/s), and how wide it is (m). */
 const RING_SPEED = 7
 const RING_WIDTH = .28
+const INV_RING_WIDTH = 1 / RING_WIDTH
+/** Beyond sqrt(12) * RING_WIDTH from the ring crest, ringArg > 12 (exp < 6.2e-6), so skip sqrt/exp. */
+const MAX_RING_OFFSET = 0.98
 /** Seconds for the ring and for the flash at the point of impact to fade to about a third. */
 const RING_FADE = .45
+const INV_RING_FADE = 1 / RING_FADE
 const FLASH_FADE = .14
+const INV_FLASH_FADE = 1 / FLASH_FADE
+const MAX_FLASH_AGE = 12.0 * FLASH_FADE
 /** Reach of that flash (m). */
 const FLASH_REACH = 1.1
+const INV_FLASH_REACH_SQ = 1 / (FLASH_REACH * FLASH_REACH)
 /** Depth (m) behind the field over which the contact glow fades out. */
 const CONTACT_DEPTH = .3
 
@@ -140,15 +147,19 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
         const strength: N = strengthNodes.element(i)
         const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w).toVar()
         If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
-          const reach: N = length(positionLocal.sub(impact.xyz)).toVar()
-          const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH).toVar()
-          const ringArg: N = dr.mul(dr).add(age.mul(1 / RING_FADE)).toVar()
-          // exp(-12) < 6.2e-6: skip exp() outside the narrow ring and skip flash math once age >= 1.68 s.
+          const dImpact: N = positionLocal.sub(impact.xyz)
+          const reachSq: N = dot(dImpact, dImpact).toVar()
+          const ringRadius: N = age.mul(RING_SPEED).toVar()
+          const ringOuter: N = ringRadius.add(MAX_RING_OFFSET).toVar()
+          // exp(-12) < 6.2e-6: skip sqrt/exp outside the ring outer sphere, and evaluate flash from reachSq directly.
           const hitLight = float(0).toVar()
-          If(ringArg.lessThan(12.0), () => { hitLight.addAssign(exp(ringArg.negate())) })
-          If(age.lessThan(12.0 * FLASH_FADE), () => {
-            const df: N = reach.mul(1 / FLASH_REACH).toVar()
-            const flashArg: N = df.mul(df).add(age.mul(1 / FLASH_FADE)).toVar()
+          If(reachSq.lessThan(ringOuter.mul(ringOuter)), () => {
+            const dr: N = reachSq.sqrt().sub(ringRadius).mul(INV_RING_WIDTH).toVar()
+            const ringArg: N = dr.mul(dr).add(age.mul(INV_RING_FADE)).toVar()
+            If(ringArg.lessThan(12.0), () => { hitLight.addAssign(exp(ringArg.negate())) })
+          })
+          If(age.lessThan(MAX_FLASH_AGE), () => {
+            const flashArg: N = reachSq.mul(INV_FLASH_REACH_SQ).add(age.mul(INV_FLASH_FADE)).toVar()
             If(flashArg.lessThan(12.0), () => { hitLight.addAssign(exp(flashArg.negate()).mul(1.8)) })
           })
           sum.addAssign(hitLight.mul(strength))
@@ -167,7 +178,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       impacts[next].set(point.x, point.y, point.z, now)
       strengths[next] = s
       if (s > 0.001) activeUntil.value = Math.max(activeUntil.value, now + 3.0)
-      next = (next + 1) % ABSORB_SLOTS
+      next = (next + 1) & 3
     },
   }
 }
