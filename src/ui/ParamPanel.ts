@@ -9,7 +9,7 @@ import { params, type ParamValue } from '../../shared/params'
 export class ParamPanel {
   readonly element = document.createElement('div')
   private built: Pane | null = null
-  private readonly bindings = new Map<string, { disabled: boolean }>()
+  private readonly bindings = new Map<string, { binding: { disabled: boolean }; world: boolean }>()
   private readonly unsubscribe: () => void
   private readonly folders = new Map<string, FolderApi>()
   private readonly proxy: Record<string, ParamValue> = {}
@@ -67,13 +67,15 @@ export class ParamPanel {
    * custom planet uses it to offer just the sliders that shape a world.
    */
   setGroups(groups?: readonly string[]): void {
+    const allowed = groups ? new Set(groups) : null
     for (const [title, folder] of this.folders) {
-      folder.hidden = Boolean(groups) && !groups!.includes(title)
-      folder.expanded = Boolean(groups) && groups!.includes(title)
+      const match = allowed ? allowed.has(title) : false
+      folder.hidden = allowed !== null && !match
+      folder.expanded = match
     }
   }
   setWorldEditable(editable: boolean): void {
-    for (const [id, binding] of this.bindings) binding.disabled = !editable && (params.get(id)?.def.scope === 'world' || id === 'sky.preset')
+    for (const entry of this.bindings.values()) entry.binding.disabled = !editable && entry.world
   }
   dispose(): void { this.unsubscribe(); this.built?.dispose(); this.element.remove() }
 
@@ -94,14 +96,15 @@ export class ParamPanel {
         typeof p.def.default === 'number' && min !== undefined && max !== undefined
           ? { label, min: Math.min(min, max), max: Math.max(min, max), step }
           : { label }
+      const world = p.def.scope === 'world' || id === 'sky.preset'
       const binding = folder.addBinding(this.proxy, id, opts).on('change', (ev) => {
         if (this.refreshing) return
-        if (!canEditWorld() && (p.def.scope === 'world' || id === 'sky.preset')) { this.proxy[id] = p.value; this.pane.refresh(); return }
+        if (!canEditWorld() && world) { this.proxy[id] = p.value; this.pane.refresh(); return }
         // Deferred parameters apply on release, e.g. terrain regeneration.
         if (deferred && !ev.last) return
         params.set(id, ev.value, 'local')
       })
-      this.bindings.set(id, binding)
+      this.bindings.set(id, { binding, world })
     }
   }
 }
