@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothNode, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, clamp, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -57,6 +57,10 @@ import { worldSeed } from '../../shared/params'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
 const AURORA_SKYLIGHT = 0.032
+const NIGHT_SKY_DIR_LEN = Math.hypot(0.58, 0.48, -0.66)
+const NIGHT_SKY_DIR_X = 0.58 / NIGHT_SKY_DIR_LEN
+const NIGHT_SKY_DIR_Y = 0.48 / NIGHT_SKY_DIR_LEN
+const NIGHT_SKY_DIR_Z = -0.66 / NIGHT_SKY_DIR_LEN
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look` (0..8). */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
   [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
@@ -413,9 +417,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const airLitFn = Fn(() => {
     const out = float(1).toVar() as N
     If((sunUp as N).greaterThan(0.001).and(distCam.lessThan(1800)), () => {
-      const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
+      const shadeT = clamp(dot(normalWorld, fogSunDir as N).sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)), 0.0, 1.0).toVar() as N
+      const airLitLocal = mix(float(1), shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))), sunUp)
       // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
-      out.assign(mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)))
+      const distT = clamp(distCam.sub(400).mul(1 / 1400), 0.0, 1.0).toVar() as N
+      out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
     })
     return out
   })
@@ -449,7 +455,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
+  const fogSkyBlend = Fn(() => {
+    const t = clamp(view.y.sub(0.03).mul(1 / 0.32), 0.0, 1.0).toVar() as N
+    return t.mul(t).mul(float(3).sub(t.mul(2)))
+  })()
+  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -462,6 +472,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const horizonColor = new THREE.Color()
   const tint: RGB = [0, 0, 0]
   const avgSky: RGB = [0, 0, 0]
+  const auroraResult = { style: 0, drawn: true }
   let adapted = Number.NaN
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
@@ -663,7 +674,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.air = camAirAtAltitude * atmo.air
       // The sky layer sits in the middle of the volumetric layer's slab, so the two agree.
       atmoLive.cloudHeight = postCloudBase.value * (0.5 + P.cloudElevation.value) + postCloudDepth.value * 0.5
-      for (let i = 0; i < 3; i++) { atmoLive.tauR[i] = atmo.tauR[i]; atmoLive.tauM[i] = atmo.tauM[i] }
+      atmoLive.tauR[0] = atmo.tauR[0]; atmoLive.tauR[1] = atmo.tauR[1]; atmoLive.tauR[2] = atmo.tauR[2]
+      atmoLive.tauM[0] = atmo.tauM[0]; atmoLive.tauM[1] = atmo.tauM[1]; atmoLive.tauM[2] = atmo.tauM[2]
     }
 
     // Sky uniforms: the per sky terms the shader used to compute per vertex.
@@ -728,7 +740,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const dayLength = effectiveDayLength()
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const auroraNight = nightNumber(days)
-    const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight)
+    const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight, auroraResult)
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
@@ -799,7 +811,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     } else {
       const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
       if (celestial) {
-        lightDirection.set(0.58, 0.48, -0.66).normalize()
+        lightDirection.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
         if (moonDirection) {
           // A faint body on the horizon should barely steer the atmospheric sky light.
           lightDirection.multiplyScalar(skyFill)
