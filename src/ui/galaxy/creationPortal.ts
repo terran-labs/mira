@@ -51,7 +51,8 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
     status.className = 'solar-loading'
     status.setAttribute('role', 'status')
     dialog.append(root, canvas, status, close)
-    document.body.append(dialog)
+    const shell = document.querySelector('.mira-shell.exploration-ui') ?? document.body
+    shell.append(dialog)
     let frame = 0, loading = 0, deadline = 0, ready = false, arrived = false
     let corona: ReturnType<typeof solarCorona>
     let disposeLab: (() => void) | undefined, stopSound: (() => void) | undefined
