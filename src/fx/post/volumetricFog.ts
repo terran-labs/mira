@@ -199,10 +199,9 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
       const invSize = vec2(1).div(size).toVar()
       const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
       const d0 = depth.sample(p).level(float(0)).r.toVar()
-      const tap00 = cell.add(vec2(0.5, 0.5)).mul(invSize).toVar()
-      const tap10 = cell.add(vec2(1.5, 0.5)).mul(invSize).toVar()
-      const tap01 = cell.add(vec2(0.5, 1.5)).mul(invSize).toVar()
-      const tap11 = cell.add(vec2(1.5, 1.5)).mul(invSize).toVar()
+      const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
+      const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
+      const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)
       const d00 = depth.sample(tap00).level(float(0)).r.toVar()
       const d10 = depth.sample(tap10).level(float(0)).r.toVar()
       const d01 = depth.sample(tap01).level(float(0)).r.toVar()
@@ -216,16 +215,17 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
         const within = (at: N, d: N): N => getViewPosition(at, d, projInv).length().min(reach)
         const here = within(p, d0).toVar()
         const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
+        const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
         const sum = vec4(0).toVar(), weights = float(0).toVar()
-        const taps: [N, N, number, number][] = [
-          [tap00, d00, 0, 0],
-          [tap10, d10, 1, 0],
-          [tap01, d01, 0, 1],
-          [tap11, d11, 1, 1],
+        const taps: [N, N, N, N][] = [
+          [tap00, d00, fx1, fy1],
+          [tap10, d10, fraction.x, fy1],
+          [tap01, d01, fx1, fraction.y],
+          [tap11, d11, fraction.x, fraction.y],
         ]
-        for (const [tap, td, x, y] of taps) {
+        for (const [tap, td, wx, wy] of taps) {
           const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
-          const weight = (x ? fraction.x : fraction.x.oneMinus()).mul(y ? fraction.y : fraction.y.oneMinus()).add(0.001).mul(alike).toVar()
+          const weight = wx.mul(wy).add(0.001).mul(alike).toVar()
           sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
         }
         out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
@@ -368,7 +368,8 @@ export function volumetricFog(
   const shade = source.terrainShade
   const volume = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(density.add(hazeDensity).greaterThan(1e-7).and(inputs.amount.greaterThan(0.001)), () => {
+    const canShade = count.greaterThan(0.5).and(lightUp.greaterThan(0)).toVar()
+    If(density.greaterThan(1e-7).or(hazeDensity.greaterThan(1e-7).and(canShade)).and(inputs.amount.greaterThan(0.001)), () => {
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-8).toVar()
@@ -382,7 +383,8 @@ export function volumetricFog(
       const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
       const invSqrtBase = inverseSqrt(base).toVar()
       const phase = float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
-      const hasShadow = count.greaterThan(0.5).toVar()
+      // Skip all shadow-cascade lookups and haze darkening when shadows are off or sun shafts are zero.
+      const hasShadow = canShade
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
       const sunTerm = sunlight.mul(tint).mul(phase).mul(lightUp).mul(hasShadow.select(1, 0)).toVar()
       const skyTerm = skylight.mul(fill).toVar()
@@ -395,8 +397,10 @@ export function volumetricFog(
       const dirHorizUnit = direction.xz.mul(invDirHoriz).toVar()
       const hasVolume = density.greaterThan(1e-7).toVar()
       const hasHaze = hazeDensity.greaterThan(1e-7).toVar()
+      const negInvFalloff = invFalloff.negate().toVar()
+      const negHazeInvHeight = hazeInvHeight.negate().toVar()
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
-      const invBankHeight = banks ? float(1).div(banks.height.max(1)).toVar() : null
+      const negInvBankHeight = banks ? float(-1).div(banks.height.max(1)).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
       const glowLit = float(0).toVar(), glowAll = float(0).toVar()
       const farShaded = float(0).toVar(), litSoFar = float(0).toVar()
@@ -432,7 +436,7 @@ export function volumetricFog(
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
         If(hasVolume, () => {
-          sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(above.mul(invFalloff).negate()).mul(1 - FOG_ALTITUDE_FLOOR))))
+          sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(above.mul(negInvFalloff)).mul(1 - FOG_ALTITUDE_FLOOR))))
         })
         const lit = float(1).toVar()
         If(hasShadow, () => {
@@ -470,14 +474,14 @@ export function volumetricFog(
         // in shadow it is what the trough is cut from.
         const drawn = float(0).toVar()
         If(hasHaze, () => {
-          drawn.addAssign(hazeDensity.mul(exp(above.mul(hazeInvHeight).negate())))
+          drawn.addAssign(hazeDensity.mul(exp(above.mul(negHazeInvHeight))))
         })
-        if (banks && banksActive && invBankHeight) {
+        if (banks && banksActive && negInvBankHeight) {
           If(banksActive, () => {
             const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
             const w1 = banks.weights.x.mul(bank.r).toVar()
             If(w1.greaterThan(1e-5), () => {
-              drawn.addAssign(w1.mul(exp(above.mul(invBankHeight).negate())))
+              drawn.addAssign(w1.mul(exp(above.mul(negInvBankHeight))))
             })
             const w2 = banks.weights.y.mul(bank.g).toVar()
             If(w2.greaterThan(1e-5), () => {
