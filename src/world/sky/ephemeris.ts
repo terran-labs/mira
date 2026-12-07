@@ -11,7 +11,21 @@ export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Ce
 const PARENT_MAGNIFICATION = 1.9
 type Body = OrbitBody & { color: number }
 export function celestialSystem(bodies: readonly Body[]) {
-  return { bodies, paths: orbitalPaths(bodies) }
+  const paths = orbitalPaths(bodies)
+  const indexById = new Map<string, number>()
+  for (let i = 0; i < bodies.length; i++) {
+    const id = bodies[i].id
+    if (id !== undefined && !indexById.has(id)) indexById.set(id, i)
+  }
+  const neighbors: number[][] = new Array(paths.length)
+  for (let idx = 0; idx < paths.length; idx++) {
+    const obs = paths[idx], list: number[] = []
+    for (let i = 0; i < paths.length && list.length < MAX_CELESTIAL_BODIES; i++) {
+      if (paths[i].parent === idx || obs.parent === i) list.push(i)
+    }
+    neighbors[idx] = list
+  }
+  return { bodies, paths, indexById, neighbors }
 }
 let system: ReturnType<typeof celestialSystem> | undefined
 let landed: string | undefined
@@ -22,25 +36,32 @@ export function enterCelestialSystem(bodies: readonly Body[], id: string) {
   landedPrefix = id.split('~')[0]
 }
 
-/** Rotate a lobby vector into the observer's east, up, north frame with the
- * same meridian and axial tilt used for the sun. Galaxy measures incoming light. */
-export function projectCelestials(model: ReturnType<typeof celestialSystem>, id: string, time: number, hour: number, latitude: number, azimuth: number) {
-  const index = model.bodies.findIndex(b => b.id === id)
+const _offset: Vec3 = [0, 0, 0]
+
+function projectAt(
+  model: ReturnType<typeof celestialSystem>,
+  index: number,
+  position: readonly [number, number, number],
+  time: number,
+  hour: number,
+  latitude: number,
+  azimuth: number,
+) {
   const observer = model.paths[index]
-  if (!observer) return []
-  const position = observer.positionAt(time)
   const spin = spinForSolarHour(position, hour)
   const scale = celestialScale.value
   const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; light: Vec3; phase: number; color: number }[] = []
-  const offset: Vec3 = [0, 0, 0]
-  for (let i = 0; i < model.paths.length && out.length < MAX_CELESTIAL_BODIES; i++) {
+  const related = model.neighbors?.[index]
+  const count = related ? related.length : model.paths.length
+  for (let k = 0; k < count && out.length < MAX_CELESTIAL_BODIES; k++) {
+    const i = related ? related[k] : k
     const path = model.paths[i]
-    if (path.parent !== index && observer.parent !== i) continue
+    if (!related && path.parent !== index && observer.parent !== i) continue
     const at = path.positionAt(time)
     const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
-    offset[0] = ox; offset[1] = oy; offset[2] = oz
+    _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
     const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
-    const direction = sunDirection(planetSolarHour(offset, spin), latitude, azimuth, undefined, solarDeclination(offset))
+    const direction = sunDirection(planetSolarHour(_offset, spin), latitude, azimuth, undefined, solarDeclination(_offset))
     // Move the eye from the planet centre onto the surface directly below the observer.
     direction[1] -= observer.radius / centerDistance
     const length = Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
@@ -55,13 +76,28 @@ export function projectCelestials(model: ReturnType<typeof celestialSystem>, id:
   }
   return out
 }
+
+/** Rotate a lobby vector into the observer's east, up, north frame with the
+ * same meridian and axial tilt used for the sun. Galaxy measures incoming light. */
+export function projectCelestials(model: ReturnType<typeof celestialSystem>, id: string, time: number, hour: number, latitude: number, azimuth: number) {
+  const index = model.indexById?.get(id) ?? model.bodies.findIndex(b => b.id === id)
+  const observer = model.paths[index]
+  if (!observer) return []
+  return projectAt(model, index, observer.positionAt(time), time, hour, latitude, azimuth)
+}
 export function spinForSolarHour(position: readonly [number, number, number], hour: number) {
   return (planetSolarHour(position, 0) - hour) * Math.PI / 12
 }
 export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3) {
   system ??= celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
   const id = landedPrefix === recipe && landed ? landed : recipe
-  const path = system.paths[system.bodies.findIndex(body => body.id === id)]
-  sunDirection(hour, latitude, azimuth, sun, path ? solarDeclination(path.positionAt(time)) : 0)
-  return projectCelestials(system, id, time, hour, latitude, azimuth)
+  const index = system.indexById.get(id) ?? -1
+  const path = index >= 0 ? system.paths[index] : undefined
+  if (!path) {
+    sunDirection(hour, latitude, azimuth, sun, 0)
+    return []
+  }
+  const position = path.positionAt(time)
+  sunDirection(hour, latitude, azimuth, sun, solarDeclination(position))
+  return projectAt(system, index, position, time, hour, latitude, azimuth)
 }
