@@ -34,6 +34,17 @@ import { VISUAL_DETAIL_MAX, cpuDetailHeight, currentSeaDetailSnapshot } from './
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
+  const scaled = e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)
+  const t = scaled.clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> => {
+  const diff = float(e1).sub(x)
+  const t = (invSpan === 1 ? diff : diff.mul(invSpan)).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+
 /** Metres from the sea's surface within which the lens's medium is decided per pixel. */
 export const LENS_BAND = 1.2
 /**
@@ -661,10 +672,10 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
       const invW = float(1).div(safeW).toVar()
       If(p.greaterThan(0), () => {
         const over = p.sub(FEATHER_PX).mul(invW).toVar()
-        out.x.assign(float(1).sub(smoothstep(0, 1, over)))
-        out.y.assign(smoothstep(0.05, 0.3, over).mul(float(1).sub(smoothstep(0.3, 0.95, over))))
+        out.x.assign(invHermite(over, 1, 1))
+        out.y.assign(hermite(over, 0.05, 4).mul(invHermite(over, 0.95, 1 / 0.65)))
       }).Else(() => {
-        out.x.assign(float(1).sub(smoothstep(0, FILM_UNDER, p.negate().mul(invW))))
+        out.x.assign(invHermite(p.negate().mul(invW), FILM_UNDER, 1 / FILM_UNDER))
       })
     })
     return out
