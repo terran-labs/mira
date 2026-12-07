@@ -108,6 +108,8 @@ import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
+import { PlanetTooltip } from './galaxy/PlanetTooltip'
+import { lobbyPlanetCards } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
 import './shell.css'
@@ -356,6 +358,7 @@ export class Shell implements System {
   /** Latest thermal status reported by a native host (null in browsers). */
   private hostThermal: number | null = thermalStatus()
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
+  private planetCards?: PlanetTooltip
   /** Cached MediaQueryList instances to avoid per-frame matchMedia() allocations. */
   private readonly mqCompact = matchMedia(COMPACT_SIDEBAR)
   private readonly mqPhone = matchMedia(PHONE_SIDEBAR)
@@ -2991,6 +2994,15 @@ export class Shell implements System {
       for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
       if (focusedKey || pointingSun) updateRing()
     }
+    // The planet card beside the world under the pointer (issue 411). It takes no pointer events.
+    const coarsePointer = matchMedia('(pointer: coarse)')
+    const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
+      enabled: () => lobbyPlanetCards.value === true,
+      recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
+      descending: () => this.dropping || this.element.classList.contains('is-descending'),
+      coarse: () => this.isMobileDevice || coarsePointer.matches,
+      captionHalf: id => (chips.get(id)?.offsetWidth ?? 0) / 2,
+    })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
       ...(this.twins ? {
@@ -3040,6 +3052,7 @@ export class Shell implements System {
           updateRing()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
+        planetCards.point(id)
       },
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,
       // by the same amount at its peak share (shell.css --caption-pulse), as in v26.11.2504.
@@ -3078,6 +3091,7 @@ export class Shell implements System {
       onLayout: (places, chosen) => {
         if (this.twins) { basePlaces = places; chosenWorld = chosen }
         else layoutGalaxyCaptions(places, chosen, [])
+        planetCards.layout(places, chosen)
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
@@ -4131,7 +4145,7 @@ export class Shell implements System {
   dispose(): void {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }
