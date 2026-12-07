@@ -24,7 +24,12 @@ export class RecentEvents {
 
   /** The notes of the last `seconds`, newest last, as "-1.2 s what". */
   within(seconds: number, t = now()): string[] {
-    return this.events.filter(e => t - e.t <= seconds).map(e => `-${(t - e.t).toFixed(1)} s ${e.what}`)
+    const out: string[] = []
+    for (let i = 0; i < this.events.length; i++) {
+      const e = this.events[i], dt = t - e.t
+      if (dt <= seconds) out.push(`-${dt.toFixed(1)} s ${e.what}`)
+    }
+    return out
   }
 }
 
