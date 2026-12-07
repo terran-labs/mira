@@ -22,12 +22,21 @@ export type RGB = [number, number, number]
 // Looks, by index into palettes.ts LOOK_NAMES.
 const DESERT = 1, ALPINE = 2
 
-function linear(c: number): number { return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }
+const INV_255 = 1 / 255
+const INV_12_92 = 1 / 12.92
+const INV_1_055 = 1 / 1.055
+
+function linear(c: number): number { return c <= 0.04045 ? c * INV_12_92 : ((c + 0.055) * INV_1_055) ** 2.4 }
 function hexMix(a: number, b: number, t: number, out: RGB): RGB {
-  for (let i = 0; i < 3; i++) {
-    const s = 16 - 8 * i, x = linear(((a >> s) & 255) / 255), y = linear(((b >> s) & 255) / 255)
-    out[i] = x + (y - x) * t
-  }
+  const x0 = linear(((a >> 16) & 255) * INV_255)
+  const y0 = linear(((b >> 16) & 255) * INV_255)
+  const x1 = linear(((a >> 8) & 255) * INV_255)
+  const y1 = linear(((b >> 8) & 255) * INV_255)
+  const x2 = linear((a & 255) * INV_255)
+  const y2 = linear((b & 255) * INV_255)
+  out[0] = x0 + (y0 - x0) * t
+  out[1] = x1 + (y1 - x1) * t
+  out[2] = x2 + (y2 - x2) * t
   return out
 }
 export function luminance(c: readonly number[]): number { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
@@ -93,9 +102,11 @@ export function tone(ground: Readonly<RGB>, t: Tone, out: RGB): RGB {
     c1 += (EARTH[1] - c1) * earth
     c2 += (EARTH[2] - c2) * earth
   }
-  c0 += (FROST[0] - c0) * frost
-  c1 += (FROST[1] - c1) * frost
-  c2 += (FROST[2] - c2) * frost
+  if (frost) {
+    c0 += (FROST[0] - c0) * frost
+    c1 += (FROST[1] - c1) * frost
+    c2 += (FROST[2] - c2) * frost
+  }
   out[0] = c0 < 0 ? 0 : c0 > 1 ? 1 : c0
   out[1] = c1 < 0 ? 0 : c1 > 1 ? 1 : c1
   out[2] = c2 < 0 ? 0 : c2 > 1 ? 1 : c2
