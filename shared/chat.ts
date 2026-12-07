@@ -65,14 +65,18 @@ export const chatHideBots = defineParam({ id: 'chat.hideBots', label: 'Hide bot 
  * characters inside a filtered word or drawing an empty line.
  */
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ￰-￻]/g
+const TAB_OR_EOL = /[\t\n\r]+/g
+const MULTI_SPACE = /\s+/g
+const COMBINING_MARK = /\p{M}/u
 
 /** Trim, strip invisible characters, collapse runs of space, limit length. Null when empty or not text. */
 export function cleanChatText(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   // A sender cannot make the room do much work: anything far over the limit is refused outright.
   if (raw.length > MAX_CHAT_LENGTH * 8) return null
-  const s = raw.replace(/[\t\n\r]+/g, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim()
+  const s = raw.replace(TAB_OR_EOL, ' ').replace(INVISIBLE, '').replace(MULTI_SPACE, ' ').trim()
   if (!s) return null
+  if (s.length <= MAX_CHAT_LENGTH) return s
   const chars = Array.from(s)
   return chars.length > MAX_CHAT_LENGTH ? chars.slice(0, MAX_CHAT_LENGTH).join('').trimEnd() : s
 }
@@ -111,13 +115,24 @@ const LOOKALIKE: Record<string, string> = {
 
 /** Lower case, accents off, look-alikes mapped, anything else not a letter dropped, repeats collapsed. */
 export function normalizeForFilter(word: string): string {
-  let out = ''
+  let ascii = true
+  for (let i = 0; i < word.length; i++) if (word.charCodeAt(i) >= 128) { ascii = false; break }
+  let out = '', last = ''
+  if (ascii) {
+    for (let i = 0; i < word.length; i++) {
+      const code = word.charCodeAt(i)
+      const ch = code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : word[i]
+      const c = LOOKALIKE[ch] ?? ch
+      if (c < 'a' || c > 'z' || c === last) continue
+      out += c; last = c
+    }
+    return out
+  }
   for (const ch of word.normalize('NFKD').toLowerCase()) {
-    if (/\p{M}/u.test(ch)) continue
+    if (COMBINING_MARK.test(ch)) continue
     const c = LOOKALIKE[ch] ?? ch
-    if (c < 'a' || c > 'z') continue
-    if (out[out.length - 1] === c) continue
-    out += c
+    if (c < 'a' || c > 'z' || c === last) continue
+    out += c; last = c
   }
   return out
 }
@@ -130,10 +145,12 @@ const PART_LIST = [...new Set(PART.map(collapse))]
 function badWord(norm: string): boolean {
   if (!norm) return false
   if (WHOLE_SET.has(norm)) return true
-  return PART_LIST.some((stem) => norm.includes(stem))
+  for (let i = 0; i < PART_LIST.length; i++) if (norm.includes(PART_LIST[i])) return true
+  return false
 }
 
 const mask = (s: string) => '*'.repeat(Math.max(3, Array.from(s).length))
+const isSingleCodePoint = (w: string) => w.length === 1 || (w.length === 2 && w.charCodeAt(0) >= 0xd800 && w.charCodeAt(0) <= 0xdbff && w.charCodeAt(1) >= 0xdc00 && w.charCodeAt(1) <= 0xdfff)
 
 /**
  * Mask filtered words with asterisks. Words are runs between spaces; a run of one-letter
@@ -142,23 +159,46 @@ const mask = (s: string) => '*'.repeat(Math.max(3, Array.from(s).length))
  */
 export function filterChat(text: string): string {
   const words = text.split(' ')
-  const norms = words.map(normalizeForFilter)
-  const hit = norms.map(badWord)
+  const len = words.length
+  const norms = new Array<string>(len)
+  const hit = new Uint8Array(len)
+  const single = new Uint8Array(len)
+  let anyHit = false
+  for (let i = 0; i < len; i++) {
+    const n = normalizeForFilter(words[i])
+    norms[i] = n
+    if (badWord(n)) { hit[i] = 1; anyHit = true }
+    if (isSingleCodePoint(words[i])) single[i] = 1
+  }
   // Joined neighbours: two or three words, or any run of single letters. A group counts only
   // when none of its words is a match alone, so a match does not spread to the words beside it.
-  const joined = (i: number, j: number) => !hit.slice(i, j).some(Boolean) && badWord(normalizeForFilter(norms.slice(i, j).join('')))
-  const single = norms.map((_, i) => Array.from(words[i]).length === 1)
-  for (let i = 0; i < words.length; i++) {
+  for (let i = 0; i < len; i++) {
     if (single[i] && (i === 0 || !single[i - 1])) {
       let j = i
-      while (j < words.length && single[j]) j++
-      if (j - i >= 3 && badWord(normalizeForFilter(norms.slice(i, j).join('')))) for (let k = i; k < j; k++) hit[k] = true
+      while (j < len && single[j]) j++
+      if (j - i >= 3) {
+        let joinedNorm = ''
+        for (let k = i; k < j; k++) joinedNorm += norms[k]
+        if (badWord(normalizeForFilter(joinedNorm))) {
+          for (let k = i; k < j; k++) hit[k] = 1
+          anyHit = true
+        }
+      }
     }
-    for (let n = 2; n <= 3 && i + n <= words.length; n++) {
-      if (joined(i, i + n)) for (let k = i; k < i + n; k++) hit[k] = true
+    if (i + 2 <= len && !hit[i] && !hit[i + 1]) {
+      if (badWord(normalizeForFilter(norms[i] + norms[i + 1]))) {
+        hit[i] = 1; hit[i + 1] = 1; anyHit = true
+      }
+    }
+    if (i + 3 <= len && !hit[i] && !hit[i + 1] && !hit[i + 2]) {
+      if (badWord(normalizeForFilter(norms[i] + norms[i + 1] + norms[i + 2]))) {
+        hit[i] = 1; hit[i + 1] = 1; hit[i + 2] = 1; anyHit = true
+      }
     }
   }
-  return words.map((w, i) => (hit[i] ? mask(w) : w)).join(' ')
+  if (!anyHit) return text
+  for (let i = 0; i < len; i++) if (hit[i]) words[i] = mask(words[i])
+  return words.join(' ')
 }
 
 /** True when the filter would change this text. */
