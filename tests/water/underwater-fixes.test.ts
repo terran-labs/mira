@@ -6,7 +6,9 @@
 import { describe, expect, it } from 'vitest'
 import { SILT } from '../../src/vehicles/effects/treads'
 import { BUBBLE_TINT, BubbleField, bubbleGlint } from '../../src/world/water/bubbles'
-import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, causticDepthFade, causticWarp } from '../../src/world/water/waterEffectsMath'
+import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, causticDepthFade } from '../../src/world/water/waterEffectsMath'
+import { params } from '../../shared/params'
+import '../../shared/previewParams'
 
 describe('a vehicle\'s bubbles (#390)', () => {
   it('are air bubbles at every depth: no bubble is marked to be drawn as a glowing orb', () => {
@@ -52,23 +54,9 @@ describe('caustics on the bed (#391)', () => {
     expect(causticDepthFade(Number.NaN)).toBe(0)
   })
 
-  it('push each cell of the network out of shape by a different amount than its neighbour', () => {
-    // One cell of the lattice is 1.5 m across. A regular grid shows when neighbours are moved alike.
-    const cell = 1.5
-    let moved = 0, apart = 0, count = 0
-    const a = { x: 0, z: 0 }, b = { x: 0, z: 0 }
-    for (let x = -120; x < 120; x += 3.7) for (let z = -120; z < 120; z += 4.3) for (const t of [0, 17]) {
-      causticWarp(x, z, t, a); causticWarp(x + cell * 3, z + cell * 3, t, b)
-      expect(Math.hypot(a.x, a.z)).toBeLessThanOrEqual(1.82)
-      if (Math.hypot(a.x, a.z) > 0.5) moved++
-      if (Math.hypot(a.x - b.x, a.z - b.z) > 0.25) apart++
-      count++
-    }
-    // Most places are pushed more than half a cell, and most differ from a place three cells off.
-    expect(moved / count).toBeGreaterThan(0.6)
-    expect(apart / count).toBeGreaterThan(0.6)
-    // And it flows: the same place is pushed elsewhere later.
-    expect(Math.hypot(causticWarp(10, 10, 0).x - causticWarp(10, 10, 9).x)).toBeGreaterThan(0.05)
+  it('have no lattice-drawn pattern left to switch on', () => {
+    // The hexagonal net came from a setting, water.voronoiCaustics, promoted to the default. It is gone.
+    expect(params.get('water.voronoiCaustics')).toBeUndefined()
   })
 })
 

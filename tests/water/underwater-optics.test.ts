@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { planktonWake, underwaterOptics, voronoiCaustics } from '../../shared/previewParams'
+import { planktonWake, underwaterOptics } from '../../shared/previewParams'
 import { submergedOptics } from '../../src/world/water/opticsMath'
 
 describe('underwater preview settings', () => {
-  it.each([planktonWake, voronoiCaustics, underwaterOptics])('enables the optics setting by default', param => {
+  it.each([planktonWake, underwaterOptics])('enables the optics setting by default', param => {
     expect(param.def.scope).toBe('client')
 
     expect(param.def.default).toBe(1)

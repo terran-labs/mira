@@ -149,19 +149,6 @@ export function causticDepthFade(below: number): number {
   return Math.exp(below * -0.07) * (1 - t * t * (3 - 2 * t))
 }
 
-/**
- * How far the caustic pattern's coordinates are pushed at a place and time, in cells of the
- * network (one cell is about 1.5 m). The network is drawn from a regular lattice, whose cells
- * are exact hexagons; this push, broad and uneven and of about a cell, pulls every cell out of
- * shape by a different amount than its neighbours, so the light reads as water's own dapple and
- * no honeycomb shows (issue 391). The shader works out the same sum (underwater.ts).
- */
-export function causticWarp(x: number, z: number, t: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-  out.x = Math.sin(z * 0.31 + t * 0.21 + Math.sin(x * 0.17) * 1.3) * 0.95 + Math.sin(z * 1.07 - t * 0.43 + x * 0.61) * 0.33
-  out.z = Math.sin(x * 0.27 - t * 0.18 + Math.sin(z * 0.19) * 1.1) * 0.95 + Math.sin(x * 0.93 + t * 0.37 - z * 0.71) * 0.33
-  return out
-}
-
 /** Depth at which the caustic network reaches full strength from each side of the surface. */
 export function causticDepthRange(beachDepth: number) {
   return { above: Math.max(0.6, beachDepth), submerged: 0.6 }

@@ -80,7 +80,7 @@ The underwater depth preview moves from sunlit turquoise through sapphire to dar
 **Under water, things behave as they do in water (playtest of v26.12.644, 6 December 2026, `#390`, `#391`, `#392`).**
 
 - A vehicle's trail is air: clear bubbles with a pale rim and a white highlight, at any depth and hour. Bubbles are never swapped for glowing coloured orbs.
-- Caustics are water's own dapple. No honeycomb, tile or other regular grid shows in them, and they are focused sunlight: they thin from 12 m down and are exactly gone by 30 m, so a deep dark floor carries no net of light.
+- Caustics are water's own dapple: three crossed wave trains bent by a slow warp. Never a honeycomb, tile or other regular grid (the owner, 6 December 2026, on a net of hexagons on the bed 11 m down: "This is hideous. Caustics looked great yesterday."). The lattice-drawn network and its setting, `water.voronoiCaustics`, are removed. Caustics are focused sunlight: they thin from 12 m down and are exactly gone by 30 m, so a deep dark floor carries no net of light.
 - Silt a wheel stirs from the bed is heavy and the water holds it: a cloud blooms slowly, barely lifts and hangs for several seconds. It never balloons or shoots upward like dust in air.
 
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
