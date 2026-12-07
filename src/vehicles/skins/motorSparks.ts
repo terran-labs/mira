@@ -4,6 +4,7 @@ import {Fn,If,attribute,float,smoothstep,uniform,uv,vec2,vec3} from 'three/tsl'
 
 /** Vehicle-local gravity for spark arcs, m/s². */
 const GRAVITY = 6
+const fround = Math.fround
 
 const clocks = new WeakMap<T.Object3D, { value: number }>()
 let sharedMaterial: T.SpriteNodeMaterial | undefined
@@ -66,6 +67,10 @@ export class MotorSparks {
   /** birth time, life, size, kind (0 spark, 1 halo). */
   private readonly info:T.InstancedBufferAttribute
   private readonly tint:T.InstancedBufferAttribute
+  private readonly originArr:Float32Array
+  private readonly velocityArr:Float32Array
+  private readonly infoArr:Float32Array
+  private readonly tintArr:Float32Array
   /** Clock time after which no emitted spark is still alive. */
   private sparksUntil=-1
   private halosLit=false
@@ -77,6 +82,10 @@ export class MotorSparks {
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose();g.instanceCount=capacity
     const make=(n:number)=>new T.InstancedBufferAttribute(new Float32Array(capacity*n),n).setUsage(T.StreamDrawUsage)
     this.origin=make(3);this.velocity=make(3);this.info=make(4);this.tint=make(3)
+    this.originArr=this.origin.array as Float32Array
+    this.velocityArr=this.velocity.array as Float32Array
+    this.infoArr=this.info.array as Float32Array
+    this.tintArr=this.tint.array as Float32Array
     for(let i=0;i<capacity;i++)this.info.setXYZW(i,-1e4,1,0,i<halos?1:0)
     g.setAttribute('sparkOrigin',this.origin);g.setAttribute('sparkVelocity',this.velocity);g.setAttribute('sparkInfo',this.info);g.setAttribute('sparkTint',this.tint)
     const m=sharedMaterial??=makeMaterial()
@@ -87,10 +96,11 @@ export class MotorSparks {
 
   /** Place halo `i`; a zero size or black tint turns it off. */
   setHalo(i:number,x:number,y:number,z:number,size:number,r:number,g:number,b:number):void {
-    const oa=this.origin.array as Float32Array, ia=this.info.array as Float32Array, ta=this.tint.array as Float32Array
+    const oa=this.originArr, ia=this.infoArr, ta=this.tintArr
     const o3=i*3, i2=i*4+2
-    if(oa[o3]!==x||oa[o3+1]!==y||oa[o3+2]!==z||ia[i2]!==size||ta[o3]!==r||ta[o3+1]!==g||ta[o3+2]!==b){
-      oa[o3]=x;oa[o3+1]=y;oa[o3+2]=z;ia[i2]=size;ta[o3]=r;ta[o3+1]=g;ta[o3+2]=b
+    const fx=fround(x), fy=fround(y), fz=fround(z), fs=fround(size), fr=fround(r), fg=fround(g), fb=fround(b)
+    if(oa[o3]!==fx||oa[o3+1]!==fy||oa[o3+2]!==fz||ia[i2]!==fs||ta[o3]!==fr||ta[o3+1]!==fg||ta[o3+2]!==fb){
+      oa[o3]=fx;oa[o3+1]=fy;oa[o3+2]=fz;ia[i2]=fs;ta[o3]=fr;ta[o3+1]=fg;ta[o3+2]=fb
       this.halosDirty=true
     }
     if(size>0&&r+g+b>0)this.halosLit=true
@@ -100,7 +110,7 @@ export class MotorSparks {
     const i=this.halos+this.next
     let next=this.next+1;if(next===this.sparks)next=0
     this.next=next
-    const oa=this.origin.array as Float32Array, va=this.velocity.array as Float32Array, ia=this.info.array as Float32Array, ta=this.tint.array as Float32Array
+    const oa=this.originArr, va=this.velocityArr, ia=this.infoArr, ta=this.tintArr
     const i3=i*3, i4=i*4
     oa[i3]=x;oa[i3+1]=y;oa[i3+2]=z
     va[i3]=vx;va[i3+1]=vy;va[i3+2]=vz
