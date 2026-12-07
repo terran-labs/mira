@@ -19,7 +19,7 @@
 import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../core/physics'
 
-const tmpV = new THREE.Vector3()
+const fround = Math.fround
 const tmpQ = new THREE.Quaternion()
 const tmpE = new THREE.Euler()
 export const DEG = 180 / Math.PI
@@ -73,10 +73,10 @@ export class UnityBody {
   private avF32Z = 0
   private cachedMass = 0
 
-  private readonly accF = new THREE.Vector3()
-  private readonly accT = new THREE.Vector3()
-  private readonly accDV = new THREE.Vector3()
-  private readonly accDW = new THREE.Vector3()
+  private accFx = 0; private accFy = 0; private accFz = 0
+  private accTx = 0; private accTy = 0; private accTz = 0
+  private accDVx = 0; private accDVy = 0; private accDVz = 0
+  private accDWx = 0; private accDWy = 0; private accDWz = 0
   private readonly flushAv = { x: 0, y: 0, z: 0 }
   private readonly flushLv = { x: 0, y: 0, z: 0 }
   private readonly flushF = { x: 0, y: 0, z: 0 }
@@ -104,7 +104,7 @@ export class UnityBody {
     const c = b.worldCom()
     const lv = knownLv ?? b.linvel()
     const av = knownAv ?? b.angvel()
-    const f = Math.fround
+    const f = fround
     this.q.set(r.x, r.y, r.z, r.w)
     this.qInv.set(-r.x, -r.y, -r.z, r.w)
     const x2 = r.x + r.x, y2 = r.y + r.y, z2 = r.z + r.z
@@ -127,7 +127,7 @@ export class UnityBody {
   /** Refresh cached world centre of mass after mass properties change mid-step. */
   syncCom(): void {
     const c = this.body.worldCom()
-    const f = Math.fround
+    const f = fround
     this.com.set(c.x, c.y, c.z)
     this.comF32X = f(c.x); this.comF32Y = f(c.y); this.comF32Z = f(c.z)
     this.cachedMass = this.body.mass()
@@ -135,7 +135,7 @@ export class UnityBody {
 
   /** World velocity of a point fixed on the body, computed in f32 to match Rapier without WASM FFI. */
   velocityAtPoint(p: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
-    const f = Math.fround
+    const f = fround
     const rx = f(f(p.x) - this.comF32X)
     const ry = f(f(p.y) - this.comF32Y)
     const rz = f(f(p.z) - this.comF32Z)
@@ -194,55 +194,56 @@ export class UnityBody {
   }
 
   addForce(f: THREE.Vector3): void {
-    this.accF.x += f.x; this.accF.y += f.y; this.accF.z += f.z
+    this.accFx += f.x; this.accFy += f.y; this.accFz += f.z
   }
 
   addForceAtPosition(f: THREE.Vector3, p: THREE.Vector3): void {
-    this.accF.x += f.x; this.accF.y += f.y; this.accF.z += f.z
+    this.accFx += f.x; this.accFy += f.y; this.accFz += f.z
     const rx = p.x - this.com.x, ry = p.y - this.com.y, rz = p.z - this.com.z
-    this.accT.x += ry * f.z - rz * f.y
-    this.accT.y += rz * f.x - rx * f.z
-    this.accT.z += rx * f.y - ry * f.x
+    this.accTx += ry * f.z - rz * f.y
+    this.accTy += rz * f.x - rx * f.z
+    this.accTz += rx * f.y - ry * f.x
   }
 
   /** ForceMode.VelocityChange at a point: dv as is, r x dv straight onto the angular velocity. */
   addVelocityChangeAtPosition(dv: THREE.Vector3, p: THREE.Vector3): void {
-    this.accDV.x += dv.x; this.accDV.y += dv.y; this.accDV.z += dv.z
+    this.accDVx += dv.x; this.accDVy += dv.y; this.accDVz += dv.z
     const rx = p.x - this.com.x, ry = p.y - this.com.y, rz = p.z - this.com.z
-    this.accDW.x += ry * dv.z - rz * dv.y
-    this.accDW.y += rz * dv.x - rx * dv.z
-    this.accDW.z += rx * dv.y - ry * dv.x
+    this.accDWx += ry * dv.z - rz * dv.y
+    this.accDWy += rz * dv.x - rx * dv.z
+    this.accDWz += rx * dv.y - ry * dv.x
   }
 
   /** AddRelativeForce with Unity local components. */
   addRelativeForce(x: number, y: number, z: number): void {
-    this.accF.x += this.r00 * x + this.r01 * y - this.r02 * z
-    this.accF.y += this.r10 * x + this.r11 * y - this.r12 * z
-    this.accF.z += this.r20 * x + this.r21 * y - this.r22 * z
+    this.accFx += this.r00 * x + this.r01 * y - this.r02 * z
+    this.accFy += this.r10 * x + this.r11 * y - this.r12 * z
+    this.accFz += this.r20 * x + this.r21 * y - this.r22 * z
   }
 
   /** AddTorque, world frame, ForceMode.Force. */
   addTorque(t: THREE.Vector3): void {
-    this.accT.x += t.x; this.accT.y += t.y; this.accT.z += t.z
+    this.accTx += t.x; this.accTy += t.y; this.accTz += t.z
   }
 
   /** AddTorque, world frame, ForceMode.Acceleration: angular acceleration, inertia ignored. */
   addTorqueAcceleration(alpha: THREE.Vector3, dt: number): void {
-    this.accDW.addScaledVector(alpha, dt)
+    this.accDWx += alpha.x * dt; this.accDWy += alpha.y * dt; this.accDWz += alpha.z * dt
   }
 
   /** AddRelativeTorque with Unity local components (mirrored: (-x, -y, z) in our local). */
   addRelativeTorque(x: number, y: number, z: number): void {
-    this.accT.x += -this.r00 * x - this.r01 * y + this.r02 * z
-    this.accT.y += -this.r10 * x - this.r11 * y + this.r12 * z
-    this.accT.z += -this.r20 * x - this.r21 * y + this.r22 * z
+    this.accTx += -this.r00 * x - this.r01 * y + this.r02 * z
+    this.accTy += -this.r10 * x - this.r11 * y + this.r12 * z
+    this.accTz += -this.r20 * x - this.r21 * y + this.r22 * z
   }
 
   /** AddRelativeTorque(..., ForceMode.Acceleration). */
   addRelativeTorqueAcceleration(x: number, y: number, z: number, dt: number): void {
-    this.accDW.x += (-this.r00 * x - this.r01 * y + this.r02 * z) * dt
-    this.accDW.y += (-this.r10 * x - this.r11 * y + this.r12 * z) * dt
-    this.accDW.z += (-this.r20 * x - this.r21 * y + this.r22 * z) * dt
+    const xd = -x * dt, yd = -y * dt, zd = z * dt
+    this.accDWx += this.r00 * xd + this.r01 * yd + this.r02 * zd
+    this.accDWy += this.r10 * xd + this.r11 * yd + this.r12 * zd
+    this.accDWz += this.r20 * xd + this.r21 * yd + this.r22 * zd
   }
 
   /**
@@ -256,46 +257,53 @@ export class UnityBody {
     const v = this.linvel
     const w = this.angvel
     const av = this.flushAv
-    av.x = (w.x + this.accDW.x) * kw
-    av.y = (w.y + this.accDW.y) * kw
-    av.z = (w.z + this.accDW.z) * kw
     const cap = this.maxAngularVelocity
-    const wlSq = av.x * av.x + av.y * av.y + av.z * av.z
-    if (wlSq > cap * cap) {
-      const wl = Math.sqrt(wlSq)
-      const s = wl > 0 ? cap / wl : 0
-      av.x *= s; av.y *= s; av.z *= s
+    if (cap <= 0) {
+      av.x = 0; av.y = 0; av.z = 0
+    } else {
+      av.x = (w.x + this.accDWx) * kw
+      av.y = (w.y + this.accDWy) * kw
+      av.z = (w.z + this.accDWz) * kw
+      const wlSq = av.x * av.x + av.y * av.y + av.z * av.z
+      if (wlSq > cap * cap) {
+        const s = cap / Math.sqrt(wlSq)
+        av.x *= s; av.y *= s; av.z *= s
+      }
     }
     const lv = this.flushLv
-    lv.x = (v.x + this.accDV.x) * kv
-    lv.y = (v.y + this.accDV.y) * kv
-    lv.z = (v.z + this.accDV.z) * kv
+    lv.x = (v.x + this.accDVx) * kv
+    lv.y = (v.y + this.accDVy) * kv
+    lv.z = (v.z + this.accDVz) * kv
     b.setLinvel(lv, true)
     b.setAngvel(av, true)
-    this.linvel.set(lv.x, lv.y, lv.z)
-    this.angvel.set(av.x, av.y, av.z)
-    const fr = Math.fround
+    v.x = lv.x; v.y = lv.y; v.z = lv.z
+    w.x = av.x; w.y = av.y; w.z = av.z
+    const fr = fround
     this.lvF32X = fr(lv.x); this.lvF32Y = fr(lv.y); this.lvF32Z = fr(lv.z)
     this.avF32X = fr(av.x); this.avF32Y = fr(av.y); this.avF32Z = fr(av.z)
-    const g = this.world.gravity
-    const m = this.cachedMass > 0 ? this.cachedMass : b.mass()
     const f = this.flushF
-    f.x = this.accF.x * kv + m * g.x * (kv - 1)
-    f.y = this.accF.y * kv + m * g.y * (kv - 1)
-    f.z = this.accF.z * kv + m * g.z * (kv - 1)
+    if (kv !== 1) {
+      const g = this.world.gravity
+      const mKv = (this.cachedMass > 0 ? this.cachedMass : b.mass()) * (kv - 1)
+      f.x = this.accFx * kv + mKv * g.x
+      f.y = this.accFy * kv + mKv * g.y
+      f.z = this.accFz * kv + mKv * g.z
+    } else {
+      f.x = this.accFx; f.y = this.accFy; f.z = this.accFz
+    }
     if (f.x !== 0 || f.y !== 0 || f.z !== 0) b.addForce(f, true)
     // A zero cap means no rotation at all this step (Mira parks with maxAngularVelocity 0).
     const tk = cap === 0 ? 0 : kw
-    if (tk !== 0 && (this.accT.x !== 0 || this.accT.y !== 0 || this.accT.z !== 0)) {
+    if (tk !== 0 && (this.accTx !== 0 || this.accTy !== 0 || this.accTz !== 0)) {
       const t = this.flushT
-      t.x = this.accT.x * tk
-      t.y = this.accT.y * tk
-      t.z = this.accT.z * tk
+      t.x = this.accTx * tk
+      t.y = this.accTy * tk
+      t.z = this.accTz * tk
       b.addTorque(t, true)
     }
-    this.accF.set(0, 0, 0)
-    this.accT.set(0, 0, 0)
-    this.accDV.set(0, 0, 0)
-    this.accDW.set(0, 0, 0)
+    this.accFx = 0; this.accFy = 0; this.accFz = 0
+    this.accTx = 0; this.accTy = 0; this.accTz = 0
+    this.accDVx = 0; this.accDVy = 0; this.accDVz = 0
+    this.accDWx = 0; this.accDWy = 0; this.accDWz = 0
   }
 }
