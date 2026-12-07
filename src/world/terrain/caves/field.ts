@@ -12,20 +12,15 @@ import { hash2 } from '../noise'
 /** Smooth maximum (a rounded union of two solids): `k` is the rounding width in metres. */
 export function smoothMax(a: number, b: number, k: number): number {
   if (k <= 0) return a > b ? a : b
-  let h = 0.5 + (0.5 * (a - b)) / k
-  h = h < 0 ? 0 : h > 1 ? 1 : h
+  const h = 0.5 + (0.5 * (a - b)) / k
+  if (h <= 0) return b
+  if (h >= 1) return a
   return b + (a - b) * h + k * h * (1 - h)
 }
 
 /** Smooth minimum (a rounded cut of one solid by another): `k` is the rounding width in metres. */
 export function smoothMin(a: number, b: number, k: number): number {
   return -smoothMax(-a, -b, k)
-}
-
-function lattice(ix: number, iy: number, iz: number, seed: number): number {
-  // Two rounds of the 2D avalanche hash; the low 24 bits become a value in [-1, 1].
-  const h = hash2(hash2(ix, iy, seed) | 0, iz, seed ^ 0x51ed270b)
-  return ((h & 0xffffff) / 0x7fffff) - 1
 }
 
 /** Seeded 3D value noise with quintic interpolation, in [-1, 1]. One lattice cell per unit. */
@@ -35,10 +30,19 @@ export function noise3(x: number, y: number, z: number, seed: number): number {
   const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
   const v = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
   const w = fz * fz * fz * (fz * (fz * 6 - 15) + 10)
-  const c000 = lattice(x0, y0, z0, seed), c100 = lattice(x0 + 1, y0, z0, seed)
-  const c010 = lattice(x0, y0 + 1, z0, seed), c110 = lattice(x0 + 1, y0 + 1, z0, seed)
-  const c001 = lattice(x0, y0, z0 + 1, seed), c101 = lattice(x0 + 1, y0, z0 + 1, seed)
-  const c011 = lattice(x0, y0 + 1, z0 + 1, seed), c111 = lattice(x0 + 1, y0 + 1, z0 + 1, seed)
+  const x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1
+  const zSeed = seed ^ 0x51ed270b
+  // Share the four 2D (x, y) avalanche hashes across z0 and z1 (12 hashes instead of 16).
+  const h00 = hash2(x0, y0, seed) | 0, h10 = hash2(x1, y0, seed) | 0
+  const h01 = hash2(x0, y1, seed) | 0, h11 = hash2(x1, y1, seed) | 0
+  const c000 = ((hash2(h00, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c100 = ((hash2(h10, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c010 = ((hash2(h01, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c110 = ((hash2(h11, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c001 = ((hash2(h00, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c101 = ((hash2(h10, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c011 = ((hash2(h01, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c111 = ((hash2(h11, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
   const a = c000 + (c100 - c000) * u, b = c010 + (c110 - c010) * u
   const c = c001 + (c101 - c001) * u, d = c011 + (c111 - c011) * u
   const lo = a + (b - a) * v, hi = c + (d - c) * v
