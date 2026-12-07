@@ -17,10 +17,16 @@ export interface WaterBed { texture: THREE.DataTexture; size: number; reference:
  */
 export function buildBedTexture(data: { heights: Float32Array; resolution: number; size: number }, reference: number): WaterBed {
   // The last row and column repeat the first on a wrapping tile.
-  const n = data.resolution - 1
+  const res = data.resolution
+  const n = res - 1
+  const heights = data.heights
+  const toHalf = THREE.DataUtils.toHalfFloat
   const out = new Uint16Array(n * n)
-  for (let iz = 0; iz < n; iz++) {
-    for (let ix = 0; ix < n; ix++) out[iz * n + ix] = THREE.DataUtils.toHalfFloat(Math.max(-60000, Math.min(60000, data.heights[iz * data.resolution + ix] - reference)))
+  for (let iz = 0, outRow = 0, inRow = 0; iz < n; iz++, outRow += n, inRow += res) {
+    for (let ix = 0; ix < n; ix++) {
+      const v = heights[inRow + ix] - reference
+      out[outRow + ix] = toHalf(v < -60000 ? -60000 : v > 60000 ? 60000 : v)
+    }
   }
   const map = new THREE.DataTexture(out, n, n, THREE.RedFormat, THREE.HalfFloatType)
   map.wrapS = map.wrapT = THREE.RepeatWrapping
