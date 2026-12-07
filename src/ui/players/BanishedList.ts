@@ -30,6 +30,7 @@ export class BanishedList {
   private readonly summary = document.createElement('summary')
   private readonly list = document.createElement('ul')
   private items: readonly Banish[] = []
+  private timed: Array<{ el: HTMLSpanElement; until: number }> = []
   private timer = 0
 
   constructor(private readonly host: HTMLElement) {
@@ -45,25 +46,46 @@ export class BanishedList {
     this.items = lift ? list : []
     this.host.hidden = !this.items.length
     this.summary.textContent = `Banished (${formatInt(this.items.length)})`
-    this.list.replaceChildren(...this.items.map(banish => {
+    const frag = document.createDocumentFragment()
+    const timed: Array<{ el: HTMLSpanElement; until: number }> = []
+    const now = Date.now()
+    for (let i = 0; i < this.items.length; i++) {
+      const banish = this.items[i]
       const li = document.createElement('li')
-      const name = Object.assign(document.createElement('span'), { className: 'banished-name', textContent: banish.name })
-      const left = Object.assign(document.createElement('span'), { className: 'banished-left', textContent: timeLeft(banish.until) })
-      left.dataset.until = banish.until === null ? '' : String(banish.until)
-      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'panel-action banished-lift', textContent: 'Lift' })
+      const name = document.createElement('span')
+      name.className = 'banished-name'
+      name.textContent = banish.name
+      const left = document.createElement('span')
+      left.className = 'banished-left'
+      left.textContent = timeLeft(banish.until, now)
+      if (banish.until === null) {
+        left.dataset.until = ''
+      } else {
+        left.dataset.until = String(banish.until)
+        timed.push({ el: left, until: banish.until })
+      }
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'panel-action banished-lift'
+      b.textContent = 'Lift'
       b.setAttribute('aria-label', `Lift the banish on ${banish.name}`)
       b.addEventListener('click', () => lift?.(banish.id))
       li.append(name, left, b)
-      return li
-    }))
+      frag.append(li)
+    }
+    this.timed = timed
+    this.list.replaceChildren(frag)
     // Times left tick once a minute while anything is listed.
     clearInterval(this.timer)
-    if (this.items.some(item => item.until !== null)) this.timer = window.setInterval(() => this.tick(), 30_000)
+    this.timer = timed.length > 0 ? window.setInterval(() => this.tick(), 30_000) : 0
   }
 
   private tick(): void {
-    for (const left of this.list.querySelectorAll<HTMLElement>('.banished-left')) {
-      if (left.dataset.until) left.textContent = timeLeft(Number(left.dataset.until))
+    const now = Date.now()
+    for (let i = 0; i < this.timed.length; i++) {
+      const entry = this.timed[i]
+      const next = timeLeft(entry.until, now)
+      if (entry.el.textContent !== next) entry.el.textContent = next
     }
   }
 }
