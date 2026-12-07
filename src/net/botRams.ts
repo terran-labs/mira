@@ -32,16 +32,20 @@ export class BotRamReporter {
         const key = idA * 65536 + idB
         const now_ = touching(a, b)
         let entry = this.pairs.get(key)
+        if (!now_) {
+          if (entry && entry.touching) entry.touching = false
+          continue
+        }
         if (!entry) {
           entry = { touching: false, at: -Infinity }
           this.pairs.set(key, entry)
         }
-        if (now_ && !entry.touching && now - entry.at > this.repeat) {
+        if (!entry.touching && now - entry.at > this.repeat) {
           out.push(speedA >= speedB ? { bot: idA, other: idB } : { bot: idB, other: idA })
           entry.touching = true
           entry.at = now
         } else {
-          entry.touching = now_
+          entry.touching = true
         }
       }
     }
