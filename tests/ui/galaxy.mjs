@@ -31,18 +31,31 @@ async function reachableWorld(page, kind, preferred) {
     const { shell, planets } = window.mira
     const galaxy = shell.galaxy, canvas = document.querySelector('.galaxy-canvas')
     if (!canvas || galaxy.opening) return
+    if (kind === 'disc' && (!galaxy.controllable || galaxy.returningHome || galaxy.framingName || galaxy.worldsShown !== 1)) return
     const host = canvas.getBoundingClientRect()
     const worlds = galaxy.screen.filter(place => place.visible && place.id !== planets.currentPlanet().id)
     worlds.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || b.radius - a.radius)
     for (const place of worlds) {
-      if (kind === 'disc' && place.radius <= 6) continue
+      if (kind === 'disc') {
+        if (place.radius <= 6) continue
+        // A caption can cover the centre. Sample inside the visible disc and use the same
+        // foreground and touch-twin rules that resolve the subsequent physical release.
+        for (const [dx, dy] of [[0, 0], [-.5, 0], [.5, 0], [0, -.5], [0, .5]]) {
+          const x = Math.round(host.left + place.x + dx * place.radius)
+          const y = Math.round(host.top + place.y + dy * place.radius)
+          if (document.elementFromPoint(x, y) !== canvas) continue
+          const pointer = { clientX: x, clientY: y, pointerType: navigator.maxTouchPoints ? 'touch' : 'mouse' }
+          const twin = galaxy.twinTarget(pointer, 22)
+          if (twin && (twin.action !== 'public' || twin.id !== place.id)) continue
+          if (galaxy.pointerTarget(pointer, 0) === place.id) return { id: place.id, x, y }
+        }
+        continue
+      }
       const chip = document.querySelector(`.galaxy-label[data-world="${place.id}"]`)
-      if (kind === 'caption' && (!chip || chip.hidden || chip.classList.contains('is-suppressed'))) continue
-      const name = chip?.querySelector('strong').getBoundingClientRect()
-      const x = kind === 'caption' ? name.left + name.width / 2 : host.left + place.x
-      const y = kind === 'caption' ? name.top + name.height / 2 : host.top + place.y
-      const hit = document.elementFromPoint(x, y)
-      if (kind === 'caption' ? hit?.closest('.galaxy-label') !== chip : hit !== canvas) continue
+      if (!chip || chip.hidden || chip.classList.contains('is-suppressed')) continue
+      const name = chip.querySelector('strong').getBoundingClientRect()
+      const x = name.left + name.width / 2, y = name.top + name.height / 2
+      if (document.elementFromPoint(x, y)?.closest('.galaxy-label') !== chip) continue
       const nearer = [...galaxy.screen.filter(other => other.visible), galaxy.sunScreen]
         .some(other => other.depth < place.depth && Math.hypot(x - host.left - other.x, y - host.top - other.y) < other.radius)
       if (nearer) continue
@@ -303,12 +316,22 @@ try {
     await page.screenshot({ path: `${out}/${view.name}-panel.png` })
     await page.keyboard.press('Escape'); await page.locator('.lobby-sheet-about').waitFor({ state: 'hidden' })
     // Tapping a world drops straight into it: no form, no panel, one motion to the ground.
-    const target = await reachableWorld(page, 'disc', 'alpine')
+    await holdGalaxyAt(page)
     // Observe the visual transition in the page. Screenshots on a busy host can miss a phase
     // and wall time includes room and graphics preparation, so report duration as a measurement.
     await page.evaluate(() => {
       const root = document.querySelector('.mira-shell'), game = document.getElementById('game')
-      const drop = window.__drop = { start: performance.now(), end: 0, blurred: false }
+      const drop = window.__drop = { start: performance.now(), end: 0, blurred: false, press: null, release: null }
+      const canvas = document.querySelector('.galaxy-canvas'), galaxy = window.mira.shell.galaxy
+      canvas.addEventListener('pointerdown', event => {
+        drop.press = { trusted: event.isTrusted, world: galaxy.pointerTarget(event, 0) }
+      }, { once: true, capture: true })
+      // Galaxy handles pointerup on the canvas. Read its result in the same event turn.
+      canvas.addEventListener('pointerup', () => {
+        drop.release = { descending: root.classList.contains('is-descending'), world: window.mira.planets.currentPlanet().id }
+        const released = performance.now()
+        requestAnimationFrame(() => { drop.frameAfterReleaseMs = performance.now() - released })
+      }, { once: true })
       const observer = new MutationObserver(records => {
         if (/blur\(/.test(game.style.filter) || records.some(record => record.target === game && /blur\(/.test(record.oldValue ?? ''))) {
           drop.blurred = true
@@ -321,9 +344,13 @@ try {
       observer.observe(root, { attributeFilter: ['class'] })
       observer.observe(game, { attributeFilter: ['style'], attributeOldValue: true })
     })
+    const target = await reachableWorld(page, 'disc', 'alpine')
     if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
     else await page.mouse.click(target.x, target.y)
-    await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 1000 })
+    const input = await page.evaluate(() => ({ press: window.__drop.press, release: window.__drop.release }))
+    assert.deepEqual(input, {
+      press: { trusted: true, world: target.id }, release: { descending: true, world: target.id },
+    }, `${view.name}: the physical disc press starts descent into ${target.id} on release`)
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/${view.name}-flying.png` })
     await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/${view.name}-descent-dive.png` })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${view.name}-descent-arrive.png` })
@@ -331,7 +358,7 @@ try {
     const drop = await page.evaluate(() => window.__drop)
     assert.ok(drop.blurred, `${view.name}: the unskipped descent showed the blur transition`)
     assert.ok(drop.end > drop.start, `${view.name}: the descent finished`)
-    console.log(`${view.name}: the drop took ${Math.round(drop.end - drop.start)} ms`)
+    console.log(`${view.name}: the drop took ${Math.round(drop.end - drop.start)} ms; first animation frame after pointer release in ${Math.round(drop.frameAfterReleaseMs)} ms`)
     // (A slow headless browser can have dropped the graphics level by now, which retires the galaxy.)
     assert.notEqual(await page.evaluate(() => window.mira.shell.galaxy?.live), true, 'the galaxy gives its graphics back')
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('game')).filter), 'none', 'the game is sharp again')
