@@ -23,10 +23,10 @@ import { waterHeadlightGlint } from './params'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
 
+const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onRenderUpdate(() => waterHeadlightGlint.value)
+
 /** The standard physical lighting, with spot lights reduced to their reflection. */
 export class WaterLightingModel extends THREE.PhysicalLightingModel {
-  private readonly glint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onRenderUpdate(() => waterHeadlightGlint.value)
-
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     if (input.lightNode?.light?.isSpotLight !== true) { super.direct(input, builder); return }
     // The stock term, with its diffuse share written to a variable nothing reads. This keeps the
@@ -34,7 +34,7 @@ export class WaterLightingModel extends THREE.PhysicalLightingModel {
     const unused = vec3(0).toVar()
     super.direct({
       ...input,
-      lightColor: input.lightColor.mul(this.glint),
+      lightColor: input.lightColor.mul(sharedGlint),
       reflectedLight: { ...input.reflectedLight, directDiffuse: unused },
     }, builder)
   }
