@@ -42,7 +42,7 @@
  * are no shafts to cut, so the sun's share is left out and only the sky-lit mist remains. With
  * the lens in water or lava the pass is neither drawn nor read.
  */
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Texture } from 'three/webgpu'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
   Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, pow, renderGroup, rtt, screenCoordinate,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
@@ -61,6 +61,12 @@ import {
 } from './params'
 
 type N = any // TSL node
+
+const hermite = (x: N, lo: N | number, invSpan: N | number): Node<'float'> => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = shifted.mul(invSpan).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
 
 /** The most cascades Environment builds (its QUALITY table); the shader has a slot for each. */
 export const FOG_CASCADE_SLOTS = 4
@@ -268,7 +274,8 @@ export function volumetricFog(
   const cascadeScratch: CascadeShadow[] = []
   const haze = { density: 0, height: 70, sea: 0 }
   const paramsState = {
-    density: 0, invFalloff: 1, reach: 600, shafts: 1, shadeDepth: 1, fill: 1,
+    density: 0, invFalloff: 1, reach: 600, invRayLitFirst: 1 / (600 * FOG_RAY_LIT_FIRST), invReach55: 1 / (600 * 0.55),
+    shafts: 1, shadeDepth: 1, fill: 1,
     trough: 1, troughMost: FOG_SHADE_MOST, rays: 0, open: 1, phaseCap: FOG_PHASE_CAP, near: 1, tint: new Vector3(1, 1, 1),
     g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, valleySlope: -1 / 12, invR: 0, radius: 1e6,
   }
@@ -293,6 +300,8 @@ export function volumetricFog(
     paramsState.density = postVolumetricFogDensity.value * postVolumetricFog.value * air * look.mist
     paramsState.invFalloff = 1 / Math.max(1, postVolumetricFogHeight.value)
     paramsState.reach = Math.max(20, postVolumetricFogDistance.value)
+    paramsState.invRayLitFirst = 1 / (paramsState.reach * FOG_RAY_LIT_FIRST)
+    paramsState.invReach55 = 1 / (paramsState.reach * 0.55)
     paramsState.shafts = Math.max(0, postVolumetricFogShafts.value * look.glow)
     paramsState.shadeDepth = postVolumetricFogShade.value
     paramsState.fill = postVolumetricFogAmbient.value * look.fill
@@ -326,6 +335,8 @@ export function volumetricFog(
   const density = synced(0, () => paramsState.density)
   const invFalloff = synced(1, () => paramsState.invFalloff)
   const reach = synced(600, () => paramsState.reach)
+  const invRayLitFirst = synced(1 / (600 * FOG_RAY_LIT_FIRST), () => paramsState.invRayLitFirst)
+  const invReach55 = synced(1 / (600 * 0.55), () => paramsState.invReach55)
   const shafts = synced(1, () => paramsState.shafts)
   const shadeDepth = synced(1, () => paramsState.shadeDepth)
   const trough = synced(1, () => paramsState.trough)
@@ -403,7 +414,6 @@ export function volumetricFog(
       const hasHaze = hazeDensity.greaterThan(1e-7).toVar()
       const negInvFalloff = invFalloff.negate().toVar()
       const negHazeInvHeight = hazeInvHeight.negate().toVar()
-      const invRayLitFirst = float(1).div(reach.mul(FOG_RAY_LIT_FIRST)).toVar()
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
       const negInvBankHeight = banks ? float(-1).div(banks.height.max(1)).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
@@ -519,15 +529,15 @@ export function volumetricFog(
       })
       // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
       const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).clamp(0, 1)
-      radiance.addAssign(sunTerm.mul(glowLit).mul(open.add(open.oneMinus().mul(smoothstep(float(0), float(FOG_BEAM_KNEE), crossed)))))
+      radiance.addAssign(sunTerm.mul(glowLit).mul(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE)))))
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
       const darken = float(0).toVar()
       If(shaded.greaterThan(1e-5).or(farShaded.greaterThan(0)), () => {
         const sunShare = phase.mul(invPeak).toVar()
         const towardSun = sunShare.max(FOG_SHADE_FLOOR)
-        const onSky = smoothstep(reach.mul(0.95), reach.mul(1.5), viewLen).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE)
-        const ray: N = smoothstep(float(FOG_RAY_FROM), float(FOG_RAY_TO), farShaded.div(glowAll.max(1e-6))).mul(rays).mul(sunShare)
+        const onSky = hermite(viewLen, reach.mul(0.95), invReach55).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE)
+        const ray: N = hermite(farShaded.div(glowAll.max(1e-6)), FOG_RAY_FROM, 1 / (FOG_RAY_TO - FOG_RAY_FROM)).mul(rays).mul(sunShare)
           .mul(onSky).mul(hasShadow.select(float(1), float(0)))
         darken.assign(float(1).sub(exp(shaded.mul(trough).negate())).mul(towardSun).add(ray).mul(shadeDepth).mul(lightUp).clamp(0, troughMost))
       })
