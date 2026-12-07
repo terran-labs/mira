@@ -195,9 +195,8 @@ export class Underwater {
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
                 const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
-                // One pattern, everywhere: three crossed wave trains bent by a slow warp, the focused
-                // lines of water's own dapple. A lattice-drawn network (water.voronoiCaustics, a regular
-                // tiling of hexagons) was removed for issue 391 and must not come back in any form.
+                // Three crossed wave trains and a slow warp give the caustics their irregular shape.
+                // Issue 391 removed the hexagonal grid that used to show through the water.
                 const q = proj.mul(0.55).toVar()
                 const t = time.mul(0.9).toVar()
                 const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
