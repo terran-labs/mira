@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
 import { presetCell } from '../../src/core/quality'
 import {
   BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
-  bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankStyleNow,
+  bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
 import { type BankGround, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
 import { EMBER_MAX, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
@@ -58,6 +60,32 @@ describe('where the lava is', () => {
 })
 
 describe('the rolling field', () => {
+  it('fits both live bank ranges in the terrain shader’s one available texture binding', () => {
+    const field = new LavaBankField()
+    field.setSources(sources)
+    params.set(lavaBankStyle.def.id, 1)
+    field.update(0, 0, 1)
+    // Compile the actual fragment graph without a device or optional hardware features.
+    const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    renderer.hasFeature = () => false
+    try {
+      for (const Builder of [WGSLNodeBuilder, GLSLNodeBuilder]) {
+        // Three's typings omit these public node-builder methods.
+        const builder = new Builder(new Object3D(), renderer) as unknown as {
+          setShaderStage(stage: string): void
+          flowStagesNode(node: ReturnType<typeof bankSample>, output: string): unknown
+          uniforms: { fragment: { type: string; node: { value: unknown } }[] }
+        }
+        builder.setShaderStage('fragment')
+        builder.flowStagesNode(bankSample(vec2(0, 0), float(47)), 'vec4')
+        const textures = builder.uniforms.fragment.filter(u => u.type === 'texture').map(u => u.node.value)
+        expect(textures).toEqual([field.texture])
+      }
+    } finally {
+      field.dispose()
+    }
+  })
+
   it('holds what bankAt answers, texel for texel, near and far', () => {
     const field = new LavaBankField()
     field.setSources(sources)
@@ -81,10 +109,16 @@ describe('the rolling field', () => {
     field.setSources(sources)
     params.set(lavaBankStyle.def.id, 1)
     const whole = field.update(0, 0, 1)
+    // The initial upload populates both resolutions in the one terrain fragment binding.
+    expect(field.texture.image.depth).toBe(2)
+    expect([...field.texture.layerUpdates]).toEqual([0, 1])
+    field.texture.clearLayerUpdates()
     expect(field.update(1, 1, 1)).toBe(0)
+    expect(field.texture.layerUpdates.size).toBe(0)
     const moved = field.update(0 + 16 * BANK_NEAR_CELL + 1, 0, 1)
     expect(moved).toBeGreaterThan(0)
     expect(moved).toBeLessThan(whole / 4)
+    expect([...field.texture.layerUpdates]).toEqual([0])
     field.dispose()
   })
 

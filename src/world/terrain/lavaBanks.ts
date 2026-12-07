@@ -13,7 +13,7 @@
  *
  * Everything asks one thing, how far the nearest lava is and where, and gets it from here:
  * `bankAt` on the CPU, exact from the rivers' lines and the pools' circles, and in a shader two
- * rolling textures round the camera (`LavaBankField`: half a metre a texel near, four metres far)
+ * rolling layers of one texture round the camera (`LavaBankField`: half a metre a texel near, four metres far)
  * that hold the same answer, as RoadField does for roads (terrain/material.ts).
  *
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
@@ -179,6 +179,17 @@ export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
 const HYSTERESIS = 16
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
+const NEAR_LAYER = 0, FAR_LAYER = 1
+
+/** Both resolutions share one fragment binding. Each layer wraps and filters independently. */
+function bankTexture(size: number): THREE.DataArrayTexture {
+  const tex = new THREE.DataArrayTexture(new Uint16Array(size * size * 4 * 2), size, size, 2)
+  tex.type = THREE.HalfFloatType
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.magFilter = tex.minFilter = THREE.LinearFilter
+  tex.name = 'Lava bank fields'
+  return tex
+}
 
 /**
  * One rolling window round the camera: per texel (metres to the lava's edge, direction to it x
@@ -186,18 +197,14 @@ const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
  * texture is its world cell modulo the size, so moving the window writes only the new strips.
  */
 class BankWindow {
-  readonly data = new Uint16Array(FIELD_N * FIELD_N * 4)
-  readonly texture = new THREE.DataTexture(this.data, FIELD_N, FIELD_N, THREE.RGBAFormat, THREE.HalfFloatType)
+  private readonly data: Uint16Array
   private ox = NaN
   private oz = NaN
   private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   private readonly far: number
-  constructor(readonly cell: number, readonly reach: number, name: string) {
-    const t = this.texture
-    t.name = name
-    t.wrapS = t.wrapT = THREE.RepeatWrapping
-    t.magFilter = t.minFilter = THREE.LinearFilter
-    t.generateMipmaps = false
+  constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, private readonly layer: number) {
+    const length = FIELD_N * FIELD_N * 4
+    this.data = (texture.image.data as Uint16Array).subarray(layer * length, (layer + 1) * length)
     this.far = half(reach)
     this.clear()
   }
@@ -206,6 +213,10 @@ class BankWindow {
     const d = this.data
     for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }
     this.ox = NaN; this.oz = NaN
+    this.dirty()
+  }
+  private dirty(): void {
+    this.texture.addLayerUpdate(this.layer)
     this.texture.needsUpdate = true
   }
   /** Bring the window round (x, z). Returns the texels written. */
@@ -226,7 +237,7 @@ class BankWindow {
       }
     }
     this.ox = nx; this.oz = nz
-    this.texture.needsUpdate = true
+    this.dirty()
     return written
   }
   private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): number {
@@ -250,7 +261,6 @@ class BankWindow {
     const f = THREE.DataUtils.fromHalfFloat
     return { distance: f(this.data[o]), dirX: f(this.data[o + 1]), dirZ: f(this.data[o + 2]), surface: f(this.data[o + 3]) }
   }
-  dispose(): void { this.texture.dispose() }
 }
 
 /** The sources that can reach a rectangle (centre, half extents), each strip cut to the stretches that can. */
@@ -276,10 +286,11 @@ function nearSources(sources: BankSources, cx: number, cz: number, hx: number, h
 
 // What shaders read. One world is drawn at a time: its field publishes itself here, so the
 // terrain, the bank's rocks and anything else can ask without being handed the volcanic system.
-const blank = new THREE.DataTexture(new Uint16Array([half(BANK_FAR_REACH), 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
+const blank = bankTexture(1)
+blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0])
 blank.name = 'Lava bank stand-in'
 blank.needsUpdate = true
-const nearMap = texture(blank) as N, farMap = texture(blank) as N
+const bankMap = texture(blank) as N
 const published = { on: 0, dim: 1, light: new THREE.Vector3(0.2, 0.2, 0.2), look: { ...OFF } }
 const live = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 const groundA = new THREE.Vector4(), groundB = new THREE.Vector4()
@@ -327,13 +338,13 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
   return Fn(() => {
     const out = vec4(BANK_FAR_REACH, 0, 0, 0).toVar()
     If(cameraDistance.lessThan(BANK_NEAR_RANGE), () => {
-      out.assign(nearMap.sample(worldXZ.mul(INV_NEAR_SPAN)).level(float(0)))
+      out.assign(bankMap.sample(worldXZ.mul(INV_NEAR_SPAN)).depth(NEAR_LAYER).level(float(0)))
       // The near window ends in a square; hand over to the far one before its edge.
       If(cameraDistance.greaterThan(BANK_NEAR_RANGE - 10), () => {
-        out.assign(mix(out, farMap.sample(worldXZ.mul(INV_FAR_SPAN)).level(float(0)), smoothstep(BANK_NEAR_RANGE - 10, BANK_NEAR_RANGE, cameraDistance)))
+        out.assign(mix(out, bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)), smoothstep(BANK_NEAR_RANGE - 10, BANK_NEAR_RANGE, cameraDistance)))
       })
     }).Else(() => {
-      out.assign(farMap.sample(worldXZ.mul(INV_FAR_SPAN)).level(float(0)))
+      out.assign(bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)))
     })
     return out
   })()
@@ -417,8 +428,9 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
  * built, `update` each frame with the camera and the lava's own dimming.
  */
 export class LavaBankField {
-  readonly near = new BankWindow(BANK_NEAR_CELL, BANK_NEAR_REACH, 'Lava bank near')
-  readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, 'Lava bank far')
+  readonly texture = bankTexture(FIELD_N)
+  readonly near = new BankWindow(BANK_NEAR_CELL, BANK_NEAR_REACH, this.texture, NEAR_LAYER)
+  readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, this.texture, FAR_LAYER)
   private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
   private readonly look: BankLook = { ...OFF }
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
@@ -432,17 +444,17 @@ export class LavaBankField {
     const on = this.active && bankStyleNow() > 0
     published.on = on ? 1 : 0
     if (!on) {
-      if (nearMap.value === this.near.texture) { nearMap.value = blank; farMap.value = blank }
+      if (bankMap.value === this.texture) bankMap.value = blank
       return 0
     }
     published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
     Object.assign(published.look, bankLookNow(this.look))
-    nearMap.value = this.near.texture; farMap.value = this.far.texture
+    bankMap.value = this.texture
     return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
   }
   dispose(): void {
-    if (nearMap.value === this.near.texture) { nearMap.value = blank; farMap.value = blank }
+    if (bankMap.value === this.texture) bankMap.value = blank
     published.on = 0
-    this.near.dispose(); this.far.dispose()
+    this.texture.dispose()
   }
 }
