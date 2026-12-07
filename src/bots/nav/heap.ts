@@ -13,45 +13,59 @@ export class NodeHeap {
   }
 
   push(node: number, key: number): void {
-    if (this.size === this.nodes.length) {
-      const nodes = new Int32Array(this.size * 2)
-      const keys = new Float64Array(this.size * 2)
-      nodes.set(this.nodes)
-      keys.set(this.keys)
-      this.nodes = nodes
-      this.keys = keys
+    let nodes = this.nodes
+    let keys = this.keys
+    let i = this.size
+    if (i === nodes.length) {
+      const nextNodes = new Int32Array(i * 2)
+      const nextKeys = new Float64Array(i * 2)
+      nextNodes.set(nodes)
+      nextKeys.set(keys)
+      this.nodes = nodes = nextNodes
+      this.keys = keys = nextKeys
     }
-    let i = this.size++
+    this.size = i + 1
     while (i > 0) {
       const parent = (i - 1) >> 1
-      if (this.keys[parent] <= key) break
-      this.nodes[i] = this.nodes[parent]
-      this.keys[i] = this.keys[parent]
+      const parentKey = keys[parent]
+      if (parentKey <= key) break
+      nodes[i] = nodes[parent]
+      keys[i] = parentKey
       i = parent
     }
-    this.nodes[i] = node
-    this.keys[i] = key
+    nodes[i] = node
+    keys[i] = key
   }
 
   /** Remove and return the node with the smallest key. Call only when size > 0. */
   pop(): number {
-    const top = this.nodes[0]
+    const nodes = this.nodes
+    const keys = this.keys
+    const top = nodes[0]
     const n = --this.size
     if (n > 0) {
-      const node = this.nodes[n]
-      const key = this.keys[n]
+      const node = nodes[n]
+      const key = keys[n]
       let i = 0
       for (;;) {
-        let child = i * 2 + 1
+        let child = (i << 1) + 1
         if (child >= n) break
-        if (child + 1 < n && this.keys[child + 1] < this.keys[child]) child++
-        if (this.keys[child] >= key) break
-        this.nodes[i] = this.nodes[child]
-        this.keys[i] = this.keys[child]
+        let childKey = keys[child]
+        const right = child + 1
+        if (right < n) {
+          const rightKey = keys[right]
+          if (rightKey < childKey) {
+            child = right
+            childKey = rightKey
+          }
+        }
+        if (childKey >= key) break
+        nodes[i] = nodes[child]
+        keys[i] = childKey
         i = child
       }
-      this.nodes[i] = node
-      this.keys[i] = key
+      nodes[i] = node
+      keys[i] = key
     }
     return top
   }
