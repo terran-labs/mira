@@ -33,12 +33,13 @@ export class ViewFit {
   /** The canvas's size in CSS pixels, as last measured. Zero until measured. */
   width = 0
   height = 0
+  private invWidth = 0
   constructor(private readonly renderer: SizedRenderer, private readonly camera: AspectCamera, private readonly scratch: Vector2) {}
 
   /** Record the canvas's size. A hidden or unlaid-out canvas (zero) is ignored. */
   measure(width: number, height: number): void {
     const w = Math.round(width), h = Math.round(height)
-    if (w > 0 && h > 0) { this.width = w; this.height = h }
+    if (w > 0 && h > 0) { this.width = w; this.height = h; this.invWidth = 1 / w }
   }
 
   /** Whether the renderer or the camera disagrees with the measured size. No allocation. */
@@ -46,7 +47,7 @@ export class ViewFit {
     const { width, height } = this
     if (!width || !height) return false
     const size = this.renderer.getSize(this.scratch)
-    return size.x !== width || size.y !== height || Math.abs(this.camera.aspect * height / width - 1) > ASPECT_SLACK
+    return size.x !== width || size.y !== height || Math.abs(this.camera.aspect * height * this.invWidth - 1) > ASPECT_SLACK
   }
 
   /**
@@ -55,9 +56,12 @@ export class ViewFit {
    * a fraction of a per cent off the CSS ratio, and that must not count as a change.
    */
   fit(): boolean {
-    if (!this.stale) return false
-    const { width, height } = this, size = this.renderer.getSize(this.scratch)
-    if (size.x !== width || size.y !== height) this.renderer.setSize(width, height, false)
+    const { width, height } = this
+    if (!width || !height) return false
+    const size = this.renderer.getSize(this.scratch)
+    const sizeDiff = size.x !== width || size.y !== height
+    if (!sizeDiff && Math.abs(this.camera.aspect * height * this.invWidth - 1) <= ASPECT_SLACK) return false
+    if (sizeDiff) this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     return true
