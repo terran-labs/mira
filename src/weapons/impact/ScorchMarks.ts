@@ -17,6 +17,16 @@ type N = any // TSL's arithmetic nodes are dynamically typed.
 const UP = new T.Vector3(0, 0, 1)
 export const SCORCH_CAPACITY = 32
 
+const hermite = (x: N, e0: N | number, invSpan: number): T.Node<'float'> => {
+  const scaled = e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)
+  const t = scaled.clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: N | number, invSpan: number): T.Node<'float'> => {
+  const t = float(e1).sub(x).mul(invSpan).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+
 export class ScorchMarks {
   readonly mesh: T.InstancedMesh
   readonly beyond: T.InstancedMesh
@@ -48,11 +58,11 @@ export class ScorchMarks {
       If(liveBool.and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
       return h
     })()
-    const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(smoothstep(0, 0.08, age)).mul(s.w).mul(live)
+    const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(hermite(age, 0, 12.5)).mul(s.w).mul(live)
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
-      If(liveBool, () => { f.assign(float(1).sub(smoothstep(40, 80, positionView.length()))) })
+      If(liveBool, () => { f.assign(invHermite(positionView.length(), 80, 1 / 40)) })
       return f
     })()
     // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
@@ -83,8 +93,8 @@ export class ScorchMarks {
             })
             const edge: N = float(0.36).add(a.mul(5).add(seed.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(seed.mul(17)).sin().mul(0.015))
               .add(coarse.mul(0.09)).add(fine.mul(0.035)).toVar()
-            const soft: N = float(1).sub(smoothstep(edge.sub(0.3), edge.add(0.04), r))
-            const patchy: N = smoothstep(-0.55, 0.65, fine.mul(0.7).add(coarse.mul(0.5))).mul(0.75).add(0.25).toVar()
+            const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34)
+            const patchy: N = hermite(fine.mul(0.7).add(coarse.mul(0.5)), -0.55, 1 / 1.2).mul(0.75).add(0.25).toVar()
             const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
             const inside: N = soft.mul(patchy).mul(core)
             const rim: N = float(0).toVar()
@@ -97,7 +107,7 @@ export class ScorchMarks {
             If(vScorch.y.greaterThan(0.001).and(r.greaterThan(edge.sub(0.1))).and(r.lessThan(edge.add(0.5))), () => {
               const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
               const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
-              rays.assign(r16.mul(float(1).sub(smoothstep(edge, edge.add(0.5), r))).mul(smoothstep(edge.sub(0.1), edge, r)))
+              rays.assign(r16.mul(invHermite(r, edge.add(0.5), 2)).mul(hermite(r, edge.sub(0.1), 10)))
             })
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)
