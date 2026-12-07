@@ -9,6 +9,11 @@ describe('flash switches', () => {
     expect(flashSwitchLine(s)).toBe('Flash switches: none')
   })
 
+  it('enables detailed hitch tracing only on an explicit request', () => {
+    expect(readFlashSwitches('?hitchTrace=1').hitchTrace).toBe(true)
+    for (const query of ['', '?hitchTrace', '?hitchTrace=0']) expect(readFlashSwitches(query).hitchTrace).toBe(false)
+  })
+
   it('read each switch, and name each one that is on', () => {
     const s = readFlashSwitches('?blank=1&shadows=0&shading=0&post=base&samples=1&lowrest=1&freeze=1&ui=flat')
     expect(s).toMatchObject({ blank: true, shadows0: true, shading0: true, post: 'base', samples1: true, lowRest: true, freeze: true, uiFlat: true })

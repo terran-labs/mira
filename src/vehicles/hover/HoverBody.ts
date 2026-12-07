@@ -79,6 +79,7 @@ export class HoverBody {
   private lastLightOn: boolean | null = null
   private lastLightBraking = false
   private lastLightNight = NaN
+  private lastLightFade?: number
   private lastLightFold = NaN
   private readonly aqua = new T.Color(TORPEDO_AQUA)
   private readonly blueGlass = new T.Color(0x35c8ff)
@@ -316,12 +317,12 @@ export class HoverBody {
     const glows = this.glowMeshes
     for (let i = 0; i < glows.length; i++) glows[i].userData.glow = value
   }
-  setLights(on: boolean, braking: boolean, night = 1): void {
-    if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && this.fold === this.lastLightFold) return
-    this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFold = this.fold
+  setLights(on: boolean, braking: boolean, night = 1, fade?: number): void {
+    if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && fade === this.lastLightFade && this.fold === this.lastLightFold) return
+    this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFade = fade; this.lastLightFold = this.fold
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
     const sub = stage(this.fold, .55, 1)
-    this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(Math.max(on ? 3 * night : 0, 2.4 * sub))
+    this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(on ? 3 * night : 0, 2.4 * sub) : on ? 3 * fade : 0)
     this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
   }
   triangles(): number {

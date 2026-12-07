@@ -68,6 +68,16 @@ export const SUNBURST_MEAN = { 3: 0.09091019664166555, 2: 0.06811157121151284 } 
 export function sunburstPatternCpu(x: number, y: number, time: number, phase: number, octaves: 2 | 3): number {
   return shapeCpu(rawSunburstCpu(x, y, time, phase, octaves)) / SUNBURST_MEAN[octaves]
 }
+/**
+ * The silk pattern (issue 360, beta preview post.shaftRework): the lobby's own sum, not cubed,
+ * divided by its mean. The lobby's streaks are silky because nothing sharpens them; cubing the
+ * sum for deeper gaps is what made the planet's rays read as spokes. Means over the same
+ * sampling as SUNBURST_MEAN (tests/fx/aaa-godrays.test.ts holds them to the pattern).
+ */
+export const SILK_MEAN = { 3: 0.468, 2: 0.399 } as const
+export function silkPatternCpu(x: number, y: number, time: number, phase: number, octaves: 2 | 3): number {
+  return rawSunburstCpu(x, y, time, phase, octaves) / SILK_MEAN[octaves]
+}
 
 // ---- GPU ------------------------------------------------------------------------------
 const noise = (x: N): N => {
@@ -100,7 +110,7 @@ const noise = (x: N): N => {
  * The burst toward `around` (unit 2D, round the sun), mean 1. `octaves` 3 is the full burst,
  * 2 drops the fine streaks for cheaper tiers.
  */
-export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N {
+export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3, silk?: N): N {
   const phase17 = phase.mul(1.7)
   let sum: N = float(0)
   for (let o = 0; o < octaves; o++) {
@@ -113,7 +123,12 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N
   }
   const s = sum.toVar()
   const cubed = s.mul(s).mul(s).toVar()
-  return cubed.div(cubed.mul(1 / SUNBURST_CEILING).add(1)).mul(1 / SUNBURST_MEAN[octaves])
+  const shaped = cubed.div(cubed.mul(1 / SUNBURST_CEILING).add(1)).mul(1 / SUNBURST_MEAN[octaves])
+  if (!silk) return shaped
+  // The silk pattern replaces the cubed one whole, on a uniform: with it at 0 the value is the cubed pattern's own.
+  const pattern = shaped.toVar()
+  If(silk.greaterThan(0.5), () => { pattern.assign(s.mul(1 / SILK_MEAN[octaves])) })
+  return pattern
 }
 
 // ---- Shared by the post chain's rays and the sky's cheap rays ----------------------------
@@ -141,6 +156,8 @@ export interface BurstUniforms {
   negInvReach: N
   /** Precomputed cos(min(PI, 6.91 * reach)) so pixels outside the burst cone skip acos() and exp(). */
   cosCutoff: N
+  /** 1 draws the silk pattern (post.shaftRework), 0 the cubed one as shipped. */
+  silk: N
 }
 
 /**
@@ -170,7 +187,7 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
         const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.mul(b.negInvReach))).toVar()
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up)).toVar()
-          const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))).toVar(), b.time, b.phase, octaves)
+          const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))).toVar(), b.time, b.phase, octaves, b.silk)
           out.assign(burst.sub(1).mul(b.contrast).mul(reach))
         })
       })
@@ -185,7 +202,7 @@ export function createBurstUniforms(): BurstUniforms {
   return {
     sun: uniform(new Vector3(0, 1, 0)), across: uniform(new Vector3(1, 0, 0)), up: uniform(new Vector3(0, 0, 1)),
     time: uniform(0), phase: uniform(0), contrast: uniform(1), reach: uniform(0.6), negInvReach: uniform(-1 / 0.6),
-    cosCutoff: uniform(-1),
+    cosCutoff: uniform(-1), silk: uniform(0),
   }
 }
 

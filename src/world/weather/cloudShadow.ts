@@ -1,0 +1,227 @@
+/**
+ * Cloud shadows on the ground and the sea (issue #386): the low cloud deck's shade on the
+ * sunlight below it, so light and shadow drift across the land with the clouds overhead.
+ *
+ * A point on the ground looks toward the sun and asks how much cloud stands where that line
+ * meets the deck. The answer is cut from the same things the deck itself is drawn from under
+ * cloud look 2 (src/fx/post/cloudStrata.ts): the world's weather map (weatherMap.ts), fixed to
+ * the ground, and the baked shape noise (src/fx/post/cloudAtlas.ts) drifting on the wind. So a
+ * shadow lies under the cloud that throws it and moves when it moves.
+ *
+ *   reach    = sun.xz / max(sun.y, SHADOW_SUN_FLOOR)            metres along the ground per metre of rise
+ *   place    = ground.xz + reach * (deck height - ground.y)
+ *   cloud    = smoothstep(need - soft, need + soft, shape noise at place), need from the weather at place
+ *   sunlight = 1 - cloud * strength
+ *
+ * It scales direct light only: the sun's (or the moon's) own light through the light's shadow
+ * node (Environment.ts), which every lit surface that takes shadows already reads, and the
+ * sea's sun glint. Sky fill, headlights and anything that glows are untouched, and the deepest
+ * shadow keeps part of the sun (CLOUD_SHADOW_DARKEST), so shaded ground is dimmed, never black.
+ *
+ * Cost and builds: the shade is in the lit shaders at every quality level, behind a uniform,
+ * so switching levels or the setting changes numbers and no shader. With the strength at 0 a
+ * fragment pays one branch. With it on, one read of the weather map and one of the shape
+ * noise. `weather.cloudShadows` is the setting; the quality table gives it to the levels that
+ * draw the volumetric clouds.
+ */
+import { Vector2 } from 'three/webgpu'
+import { Fn, If, clamp, float, min, mix, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec2, vec3 } from 'three/tsl'
+import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
+import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
+import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
+import type { DataTexture } from 'three/webgpu'
+
+type N = any // TSL node
+
+/** Share of direct sunlight the thickest cloud takes at full strength. The rest always arrives. */
+export const CLOUD_SHADOW_DARKEST = 0.62
+/**
+ * Least sine of the sun's height the shadow is projected with. Below it the reach along the
+ * ground stops growing (5.5 times the deck's height), so a low sun cannot throw a shadow from
+ * beyond the horizon; the fade below has taken most of the shadow away by then.
+ */
+export const SHADOW_SUN_FLOOR = 0.18
+/** Sine of the light's height over which the shadows fade in: none at the horizon, full above. */
+export const SHADOW_FADE_FROM = 0.03, SHADOW_FADE_TO = 0.22
+/** Half width of a shadow's edge, in the shape noise's own units: a wide, soft penumbra. */
+export const SHADOW_SOFT = 0.1
+/** Where in the deck's thickness the shadow reads the cloud: low, where every kind of cloud has its body. */
+export const SHADOW_DECK_SHARE = 0.3
+/** Metres below the deck over which the shade fades out for something climbing into the cloud. */
+export const SHADOW_NEAR_DECK = 40
+
+const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+
+/** How much of the shadow a light at this height (sine of its elevation) keeps: 0 at and below the horizon. */
+export function cloudShadowFade(lightY: number): number {
+  return smooth(SHADOW_FADE_FROM, SHADOW_FADE_TO, lightY)
+}
+
+/**
+ * Metres along the ground, toward the light, per metre the deck stands above a point. Bounded:
+ * never longer than 1 / SHADOW_SUN_FLOOR however low the light is, and finite for any input.
+ */
+export function cloudShadowReach(light: { x: number; y: number; z: number }, out = { x: 0, z: 0 }): { x: number; z: number } {
+  const k = 1 / Math.max(SHADOW_SUN_FLOOR, Number.isFinite(light.y) ? light.y : 0)
+  out.x = Number.isFinite(light.x) ? light.x * k : 0
+  out.z = Number.isFinite(light.z) ? light.z * k : 0
+  return out
+}
+
+export interface CloudShadowState {
+  /** weather.cloudShadows, 0 to 1. */
+  setting: number
+  /** Sine of the light's height: the sun by day, the moon by night. */
+  lightY: number
+  /** The low deck's cover (the planet's coverage times its cumulus share) and the air's amount. */
+  cover: number
+  atmosphere: number
+  /** The clouds overhead are look 2's (post.cloudLook 2, volumetric clouds drawn, noise baked). */
+  matchesClouds: boolean
+}
+
+/**
+ * How strong the shadows are this frame, 0 to CLOUD_SHADOW_DARKEST. 0 with the setting off, on
+ * an airless or cloudless world, with the light at or below the horizon, and whenever the
+ * clouds drawn overhead are not the ones the shadows are cut from.
+ */
+export function cloudShadowStrength(s: CloudShadowState): number {
+  if (!s.matchesClouds || !(s.setting > 0) || !(s.cover > 0) || !(s.atmosphere > 0)) return 0
+  const k = Math.min(1, s.setting) * cloudShadowFade(s.lightY) * Math.min(1, s.atmosphere) * CLOUD_SHADOW_DARKEST
+  return Number.isFinite(k) ? Math.max(0, k) : 0
+}
+
+/** Share of direct sunlight left where the shape noise reads `noise` (0 to 1) and the place needs `need`. */
+export function cloudShadowLight(noise: number, need: number, strength: number): number {
+  return 1 - smooth(need - SHADOW_SOFT, need + SHADOW_SOFT, noise) * Math.max(0, Math.min(CLOUD_SHADOW_DARKEST, strength))
+}
+
+const _weather: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
+const _reach = { x: 0, z: 0 }
+
+/**
+ * Where a ground point's line to the light meets the deck, and the threshold the shape noise
+ * must clear there: the CPU's copy of what the shader works out, for tests and tools.
+ */
+export function cloudShadowPlace(
+  map: WeatherMapData, x: number, y: number, z: number, light: { x: number; y: number; z: number },
+  deckHeight: number, cover: number, planetCover: number, weather = 1, out = { x: 0, z: 0, need: 1 },
+): { x: number; z: number; need: number } {
+  const rise = Math.max(0, deckHeight - y)
+  cloudShadowReach(light, _reach)
+  out.x = x + _reach.x * rise; out.z = z + _reach.z * rise
+  sampleWeatherMap(map, out.x, out.z, _weather)
+  out.need = coverNeed(localCover(cover, planetCover, _weather.coverage, _weather.lift, weather))
+  return out
+}
+
+// One set of uniforms for the page: there is one sky at a time, and Environment keeps them current.
+const u = {
+  strength: uniform(0).setGroup(renderGroup) as N,
+  /** Metres along the ground per metre of rise, toward the light. */
+  reach: uniform(new Vector2()).setGroup(renderGroup) as N,
+  deckHeight: uniform(400).setGroup(renderGroup) as N,
+  /** 1 / world size; shape tiles per metre; the wind's drift in tiles. */
+  invSize: uniform(1 / 2048).setGroup(renderGroup) as N,
+  tileScale: uniform(1 / 500).setGroup(renderGroup) as N,
+  drift: uniform(new Vector2()).setGroup(renderGroup) as N,
+  /** The noise's height coordinate at the shadow's slice of the deck, and how fast it turns over. */
+  slice: uniform(0).setGroup(renderGroup) as N,
+  speed: uniform(0).setGroup(renderGroup) as N,
+  cover: uniform(0).setGroup(renderGroup) as N,
+  planetCover: uniform(0).setGroup(renderGroup) as N,
+  weather: uniform(1).setGroup(renderGroup) as N,
+}
+let weatherNode: N = null, shapeNode: N = null
+let shadeFn: N = null
+
+/**
+ * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open,
+ * read at the fragment's world position (which the planet's bend does not move,
+ * src/world/curve.ts).
+ *
+ * Each call returns its own call of one shared function. The water reads the shade in two
+ * places, each inside its own branch (its colour and its sun glint); one shared node built in
+ * the first branch would leave the second reading a variable declared out of its reach.
+ */
+export function cloudShade(): N {
+  if (shadeFn) return shadeFn()
+  weatherNode = texture(neutralWeatherTexture())
+  // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
+  shapeNode = texture3D(blankCloudVolume())
+  shadeFn = Fn(() => {
+    const light = float(1).toVar()
+    If(u.strength.greaterThan(0.001), () => {
+      const world: N = positionWorld
+      const rise: N = u.deckHeight.sub(world.y).toVar()
+      If(rise.greaterThan(0), () => {
+        const place: N = world.xz.add(u.reach.mul(rise)).toVar()
+        const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
+        // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
+        const shaped: N = u.cover.mul(mix(float(1), weather.r.mul(1.8).add(0.1), u.weather))
+          .add(weather.a.mul(u.weather).mul(LIFT_COVER).mul(min(u.planetCover, float(1))))
+        const local: N = clamp(shaped, float(0), float(COVER_MOST))
+        const need = float(1).sub(local.mul(COVER_FILL)).toVar()
+        const noise = shapeNode.sample(vec3(
+          place.x.mul(u.tileScale).add(u.drift.x),
+          u.slice.add((time as N).mul(u.speed).mul(300 * 0.004)),
+          place.y.mul(u.tileScale).add(u.drift.y),
+        )).level(float(0)).r
+        const cloud = smoothstep(need.sub(SHADOW_SOFT), need.add(SHADOW_SOFT), noise)
+        // Climbing into the deck, its shade gives way to the cloud itself.
+        light.assign(float(1).sub(cloud.mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+      })
+    })
+    return light
+  })
+  return shadeFn()
+}
+
+/** The uniforms, for tests and tools. */
+export const cloudShadowUniforms = u
+
+export interface CloudShadowFrame extends CloudShadowState {
+  light: { x: number; y: number; z: number }
+  /** The low deck's base above the sea and its thickness, metres. */
+  base: number
+  thickness: number
+  worldSize: number
+  /** Lattice cells across the world (the deck's own count) and the wind's drift in cells. */
+  cells: number
+  driftX: number
+  driftZ: number
+  /** clouds.speed. */
+  speed: number
+  planetCover: number
+  /** post.cloudWeather. */
+  weatherAmount: number
+  weatherTexture: DataTexture | null
+}
+
+/** Per frame, from Environment: the numbers the shade reads. No allocation. */
+export function updateCloudShadow(f: CloudShadowFrame): void {
+  const strength = cloudShadowStrength(f)
+  u.strength.value = strength
+  if (!(strength > 0)) return
+  cloudShadowReach(f.light, _reach)
+  ;(u.reach.value as Vector2).set(_reach.x, _reach.z)
+  const tiles = atlasTiles(f.cells), tileScale = tiles / Math.max(1, f.worldSize)
+  u.deckHeight.value = f.base + f.thickness * SHADOW_DECK_SHARE
+  u.invSize.value = 1 / Math.max(1, f.worldSize)
+  u.tileScale.value = tileScale
+  const perCell = tiles / Math.max(1, f.cells)
+  ;(u.drift.value as Vector2).set(f.driftX * perCell, f.driftZ * perCell)
+  u.slice.value = f.thickness * SHADOW_DECK_SHARE * tileScale
+  u.speed.value = f.speed
+  u.cover.value = f.cover
+  u.planetCover.value = f.planetCover
+  u.weather.value = Math.max(0, Math.min(1, f.weatherAmount))
+  if (weatherNode) weatherNode.value = f.weatherTexture ?? neutralWeatherTexture()
+  const atlas = bakedCloudAtlas()
+  if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
+}
+
+/** True once a look 2 cloud graph has baked the noise the shadows are cut from. */
+export function cloudShadowNoiseReady(): boolean {
+  return bakedCloudAtlas() !== null
+}

@@ -1,0 +1,240 @@
+/**
+ * Day and night on the round planet (sky.orbitalTerminator, issue #358).
+ *
+ * curve.ts draws the flat, wrapping world as a sphere of radius R seen from the camera: a point
+ * at ground distance d from the camera's ground point stands at the angle t = d / R round the
+ * planet from it, and the sphere's centre is R straight below the camera's ground point. The
+ * sun is far away, so in the drawn picture it has one direction, the one Environment works out
+ * for the camera's own place. What differs from place to place is which way is up:
+ *
+ *   up at the point       N = (u sin t, cos t, v sin t)     (u, v) the bearing from the camera
+ *   the sun's height there    N . sun
+ *
+ * Under the camera t is 0, N is straight up and the height is the sun's own y, so the ground
+ * the player stands on is lit exactly as it always was. A quarter of the way round, toward the
+ * sun, it is noon while the camera has dusk; the other way it is night. That is the terminator.
+ *
+ * The world's shading stays in the flat world (curve.ts moves only the drawn position), so a
+ * point's light is the camera's light turned into that point's own frame: `localSkyDirection`.
+ * Things drawn in the picture's own space (the sky, the cloud shells) use the sun's direction as
+ * it is and only need the height.
+ *
+ * Pure maths, no renderer imports. terminatorNodes.ts is the same as shader nodes, and
+ * Environment writes `terminatorLive` each frame. With `on` 0 nothing here reaches the picture.
+ *
+ * What is true and what is chosen:
+ *  - The geometry is exact for the drawn sphere. The wrapping tile is a torus, so the hour a
+ *    place shows from orbit and the hour it has when the player lands there agree only as far
+ *    as sun.spatialScale's own mapping does; the terminator is the drawn sphere's.
+ *  - A point's light is the light the camera would have with the sun at that height: the same
+ *    sunlight colour, the same cutoff just under the horizon, the same moon. So the far side's
+ *    night is the ground's night, and nothing is tuned twice.
+ *  - A body in the sky is hidden by the planet's sphere and by nothing else: `planetBlocks`.
+ */
+import { CUTOFF_ANGLE, clamp, smoothstep, type RGB, type Vec3 } from './skyMath'
+
+/** The sun's height (sine of elevation) at which its direct light reaches zero: Preetham's cutoff. */
+export const SUN_SET_HEIGHT = Math.cos(CUTOFF_ANGLE)
+/** Heights at which the sun's light is sampled for the shader, set close together near the horizon. */
+export const LIGHT_KEYS = 12
+/**
+ * Within this much of the camera's own sun height a point takes the camera's light exactly, so
+ * the ground round the player is lit by the same numbers as with the preview off.
+ */
+export const NEAR_BAND = 0.08
+/** Sun heights the sky light is sampled at: deep night, the horizon, full day. */
+export const AMBIENT_HEIGHTS = [-0.3, 0.03, 0.6] as const
+/** The most a place's sky light or fog is brightened over the camera's (a day side seen from night). */
+export const AMBIENT_SCALE_MAX = 24
+
+/** What the renderer reads each frame, written by Environment. */
+export const terminatorLive = {
+  on: 0,
+  /** The camera's ground point and curve.ts's 1 / R (0 on a flat world: then every height is the camera's). */
+  camX: 0, camZ: 0, invR: 0,
+  /** Unit vector to the sun, and to the night's light (the moon), both in the camera's frame. */
+  sun: [0, 1, 0] as Vec3, night: [0, -1, 0] as Vec3,
+  /** The direct light at the camera now, and a full night's (moonAmount 1, times sky.terminatorNight). */
+  camLight: [0, 0, 0] as RGB, nightLight: [0, 0, 0] as RGB,
+  /** The sun's light at each of keyHeight(0..LIGHT_KEYS-1), rgb. */
+  sunKeys: new Float32Array(LIGHT_KEYS * 3),
+  /** The sky light's luminance at AMBIENT_HEIGHTS, and at the camera now. */
+  ambientKeys: [0, 0, 0] as RGB, camAmbient: 1,
+  /** sky.terminatorSoftness. */
+  softness: 1,
+  /** The sun's angle above the planet's edge as the camera sees it, radians; negative behind the planet. */
+  sunClearance: 1,
+  /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
+  gradeHeight: 1,
+  /** Rows of the turn from the camera's frame to the sky's own, so the stars turn with the day. */
+  starFrame: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+  /** The sun's look (sky.sunLook) and its strengths, already scaled for the exposure. */
+  sunLook: 0, sunGlow: 0, sunRays: 0, sunSize: 1,
+  /** Two unit vectors square to the sun's direction, for the pattern of its rays. */
+  sunRight: [1, 0, 0] as Vec3, sunUp: [0, 0, 1] as Vec3,
+}
+
+/** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
+export function sphereUp(dx: number, dz: number, invR: number, out: Vec3 = [0, 1, 0]): Vec3 {
+  const d = Math.sqrt(dx * dx + dz * dz)
+  if (!(invR > 0) || d < 1e-9) { out[0] = 0; out[1] = 1; out[2] = 0; return out }
+  const t = Math.min(d * invR, Math.PI), s = Math.sin(t) / d
+  out[0] = dx * s; out[1] = Math.cos(t); out[2] = dz * s
+  return out
+}
+
+/** The sine of the sun's elevation over the point (dx, dz) from the camera's ground point. */
+export function localSunHeight(dx: number, dz: number, invR: number, sun: Vec3): number {
+  const up = sphereUp(dx, dz, invR, _up)
+  return clamp(up[0] * sun[0] + up[1] * sun[1] + up[2] * sun[2], -1, 1)
+}
+const _up: Vec3 = [0, 1, 0]
+
+/**
+ * A sky direction given in the camera's frame, in the frame of the point (dx, dz): its y is the
+ * direction's height over that point, and at the camera it is the direction unchanged.
+ */
+export function localSkyDirection(dx: number, dz: number, invR: number, v: Vec3, out: Vec3 = [0, 0, 0]): Vec3 {
+  const d = Math.sqrt(dx * dx + dz * dz)
+  if (!(invR > 0) || d < 1e-9) { out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; return out }
+  const t = Math.min(d * invR, Math.PI), st = Math.sin(t), ct = Math.cos(t)
+  const u = dx / d, w = dz / d
+  const radial = v[0] * u + v[2] * w
+  const radialThere = radial * ct - v[1] * st
+  const upThere = radial * st + v[1] * ct
+  out[0] = v[0] + u * (radialThere - radial)
+  out[1] = upThere
+  out[2] = v[2] + w * (radialThere - radial)
+  return out
+}
+
+/** The sun height the light is sampled at for key `i`: SUN_SET_HEIGHT at 0, straight overhead at the last. */
+export function keyHeight(i: number): number {
+  const x = i / (LIGHT_KEYS - 1)
+  return SUN_SET_HEIGHT + x * x * (1 - SUN_SET_HEIGHT)
+}
+
+/** Where a sun height falls among the keys, 0 to LIGHT_KEYS - 1. The shader's own mapping. */
+export function keyPosition(height: number): number {
+  return Math.sqrt(clamp((height - SUN_SET_HEIGHT) / (1 - SUN_SET_HEIGHT), 0, 1)) * (LIGHT_KEYS - 1)
+}
+
+/**
+ * sky.terminatorSoftness: the height the light is looked up at. Near the horizon it is divided
+ * by the softness, so a wider belt takes longer to go from day to night; high sun is untouched.
+ */
+export function softenedHeight(height: number, softness: number): number {
+  const k = 1 / Math.max(softness, 1e-3)
+  return height * (k + (1 - k) * smoothstep(0.2, 0.5, Math.abs(height)))
+}
+
+/** 1 where a point's sun height is the camera's, 0 beyond NEAR_BAND of it. */
+export function nearWeight(height: number, cameraHeight: number): number {
+  return 1 - smoothstep(0, NEAR_BAND, Math.abs(height - cameraHeight))
+}
+
+/** skyMath.moonAmount, on the looked-up height. */
+const moonShare = (height: number) => smoothstep(-0.04, -0.2, height)
+
+export interface TerminatorLight {
+  sunKeys: ArrayLike<number>; nightLight: RGB; camLight: RGB; softness: number
+}
+
+/**
+ * The direct light on a place where the sun's height is `height`, with the camera's at
+ * `cameraHeight`: the sun's by day, the moon's by night, black at the cutoff between them, and
+ * the camera's own light exactly where the two heights agree.
+ */
+export function directLightAt(height: number, cameraHeight: number, live: TerminatorLight = terminatorLive, out: RGB = [0, 0, 0]): RGB {
+  const h = softenedHeight(height, live.softness)
+  if (h > SUN_SET_HEIGHT) {
+    const p = keyPosition(h), i = Math.min(LIGHT_KEYS - 2, Math.floor(p)), f = p - i
+    for (let c = 0; c < 3; c++) out[c] = live.sunKeys[i * 3 + c] + (live.sunKeys[i * 3 + 3 + c] - live.sunKeys[i * 3 + c]) * f
+  } else {
+    const m = moonShare(h)
+    for (let c = 0; c < 3; c++) out[c] = live.nightLight[c] * m
+  }
+  const w = nearWeight(height, cameraHeight)
+  // The shader's mix: at w 1 it is the camera's light to the last bit.
+  for (let c = 0; c < 3; c++) out[c] = out[c] * (1 - w) + live.camLight[c] * w
+  return out
+}
+
+/** True where a place's direct light is the sun's, false where it is the night's. */
+export function sunLit(height: number, softness = terminatorLive.softness): boolean {
+  return softenedHeight(height, softness) > SUN_SET_HEIGHT
+}
+
+/** The sky light's luminance where the sun's height is `height`, from the three samples. */
+export function ambientAt(height: number, keys: RGB = terminatorLive.ambientKeys, softness = terminatorLive.softness): number {
+  const h = softenedHeight(height, softness)
+  return h < AMBIENT_HEIGHTS[1]
+    ? keys[0] + (keys[1] - keys[0]) * smoothstep(-0.2, AMBIENT_HEIGHTS[1], h)
+    : keys[1] + (keys[2] - keys[1]) * smoothstep(AMBIENT_HEIGHTS[1], 0.45, h)
+}
+
+/**
+ * What the camera's sky light (and its fog colour) is multiplied by at a place where the sun's
+ * height is `height`: 1 where it is the camera's, and never more than AMBIENT_SCALE_MAX.
+ */
+export function ambientScaleAt(height: number, cameraHeight: number, live: { ambientKeys: RGB; camAmbient: number; softness: number } = terminatorLive): number {
+  const scale = clamp(ambientAt(height, live.ambientKeys, live.softness) / Math.max(live.camAmbient, 1e-6), 0, AMBIENT_SCALE_MAX)
+  const w = nearWeight(height, cameraHeight)
+  return scale * (1 - w) + w
+}
+
+/** 0 by day to 1 in full night at a place: skyMath.nightAmount on its own sun height. */
+export function nightAt(height: number, softness = terminatorLive.softness): number {
+  return 1 - smoothstep(-0.2, 0, softenedHeight(height, softness))
+}
+
+/**
+ * Does the planet's sphere hide the sky direction `dir` (a unit vector in the camera's frame)
+ * from a camera `altitude` metres above it? A ray against a sphere, nothing else: no horizon
+ * band, no fade. Products, not differences of squares, as in planetaryAtmo.atmoMarch.
+ */
+export function planetBlocks(dir: Vec3, altitude: number, radius: number): boolean {
+  const rc = radius + Math.max(0, altitude)
+  const s = Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2])
+  return dir[1] < 0 && (radius - rc * s) * (radius + rc * s) > 0
+}
+
+/**
+ * The angle of a sky direction above the planet's edge as the camera sees it, radians: 0 on the
+ * edge, negative behind the planet. From the ground it is the direction's elevation.
+ */
+export function limbClearance(dirY: number, altitude: number, radius: number): number {
+  return Math.asin(clamp(dirY, -1, 1)) + Math.acos(radius / (radius + Math.max(0, altitude)))
+}
+
+/** The share of a disc of angular radius `size` (radians) that shows over the planet's edge, 0 to 1. */
+export function discShowing(dirY: number, altitude: number, radius: number, size: number): number {
+  return clamp((limbClearance(dirY, altitude, radius) + size) / Math.max(2 * size, 1e-9), 0, 1)
+}
+
+/**
+ * The highest the sun stands over any ground the camera can see: its own height raised by the
+ * dip of the planet's edge. What the exposure meters as the camera climbs over a night side
+ * with the day side in view.
+ */
+export function brightestSunHeight(sunY: number, altitude: number, radius: number): number {
+  return Math.sin(Math.min(Math.PI / 2, limbClearance(sunY, altitude, radius)))
+}
+
+/**
+ * Rows of the turn that takes a direction in the camera's frame to the sky's own frame, which
+ * turns with the hour and the place. `direction(hour, declination)` is the observer's own
+ * mapping (skyMath.sunDirection with the latitude and azimuth filled in); three bodies a
+ * quarter turn apart give the frame's axes.
+ */
+export function starFrame(direction: (hour: number, declination: number, out: Vec3) => Vec3, hour: number, out: number[] = []): number[] {
+  direction(hour, 0, _a)
+  direction(hour + 6, 0, _b)
+  direction(hour, Math.PI / 2, _c)
+  for (let i = 0; i < 3; i++) { out[i] = _a[i]; out[3 + i] = _b[i]; out[6 + i] = _c[i] }
+  return out
+}
+const _a: Vec3 = [0, 0, 0], _b: Vec3 = [0, 0, 0], _c: Vec3 = [0, 0, 0]
+
+// Debug handle for tools/orbital-terminator-shots.mjs: the numbers behind a frame.
+if (typeof window !== 'undefined') Object.assign(window, { __miraTerminator: terminatorLive })

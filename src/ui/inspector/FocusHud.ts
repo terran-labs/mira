@@ -1,4 +1,6 @@
 import { formatInt } from '../formatNumber'
+import type { Vehicle } from '../../vehicles/Vehicle'
+import { cleanBotKind } from '../../../shared/protocol'
 /**
  * The display shown while the cursor is captured and the player is driving: almost nothing.
  * A reticle at the centre of the view and a few readings drawn as thin lines and small
@@ -39,6 +41,10 @@ export interface Telemetry {
   hour: number
 }
 export const thrustPercent = (value: number) => `${formatInt(Math.round(Math.max(-1, Math.min(1, Number.isFinite(value) ? value : 0)) * 100))}%`
+/** A held pedal and an automatic hold both drive at full throttle. Only the latch identifies the latter. */
+export function buggyForwardHeld(vehicle: Pick<Vehicle, 'kind' | 'zorbed' | 'throttleLatchState'> | null): boolean {
+  return vehicle?.throttleLatchState === 1 && !vehicle.zorbed && cleanBotKind(vehicle.kind) === 'buggy'
+}
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 /** Compass bearing in degrees, 0 north, clockwise, from the game's heading. */
 export const bearing = (heading: number) => ((-(heading * 180) / Math.PI) % 360 + 360) % 360

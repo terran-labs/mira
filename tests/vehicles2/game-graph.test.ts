@@ -3,8 +3,8 @@
  * vehicle, and code for designs that are not shipped must not be in what the game loads.
  *
  * This walks the static and dynamic imports from the game's entry (index.html loads
- * src/main.ts) and checks that no design study, lab or viewer is reachable from it. The
- * studies stay in the repository for the lab pages, which are separate entries.
+ * src/main.ts) through every ordinary-play path. The opt-in Sun portal opens the separate
+ * Lab document only after a deliberate visit.
  */
 import {existsSync,readFileSync} from 'node:fs'
 import {dirname,relative,resolve} from 'node:path'
@@ -24,7 +24,11 @@ function reachable(entry:string){
   const text=readFileSync(at,'utf8').replace(/\/\*[\s\S]*?\*\//g,'')
   for(const m of text.matchAll(IMPORT)){
    if(/^import\s+type\s/.test(m[0])||/^export\s+type\s/.test(m[0]))continue
-   const target=file(resolve(dirname(at),(m[1]??m[2]).replace(/\?.*$/,'')));if(target)queue.push(target)
+   const target=file(resolve(dirname(at),(m[1]??m[2]).replace(/\?.*$/,'')))
+   // Keep following other dynamic imports. A static portal import or a second route
+   // to a workbench would put the Lab in ordinary play and must still fail this check.
+   if(at===resolve(root,'src/ui/Shell.ts') && m[2]==='./galaxy/creationPortal')continue
+   if(target)queue.push(target)
   }
  }
  return [...seen].map(f=>relative(root,f)).sort()

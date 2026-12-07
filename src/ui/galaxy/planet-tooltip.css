@@ -1,0 +1,99 @@
+/*
+ * The planet card (PlanetTooltip.ts, issue #411): smoked glass with a holographic edge.
+ *
+ * The glass is the shared smoked surface (a dark, blurred pane with a hairline). The hologram is
+ * three drawn things and no image: a border whose sheen runs from the planet's land colour to its
+ * sea colour (--pc-land, --pc-sea, set per planet), fine scan lines across the pane, and one
+ * diagonal glint. Nothing moves but opacity: the card fades in and out, and under reduced motion
+ * it does not fade at all. `is-cut` drops it at once when a descent begins.
+ */
+.planet-card {
+  --pc-land: #8fb4c8;
+  --pc-sea: #58ecd8;
+  position: absolute; left: 0; top: 0; z-index: 7;
+  width: min(336px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 16px 18px 15px;
+  border-radius: 14px;
+  color: rgb(236 240 244 / .94);
+  font: 400 12.5px/1.5 'Barlow', system-ui, sans-serif;
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / .075), rgb(255 255 255 / 0) 42%),
+    rgb(12 15 20 / .74);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: 0 18px 44px rgb(0 0 0 / .42), inset 0 0 0 1px rgb(255 255 255 / .06);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 140ms ease-out, visibility 0s linear 140ms;
+  will-change: opacity, transform;
+  contain: layout paint style;
+}
+.planet-card.is-shown { opacity: 1; visibility: visible; transition: opacity 140ms ease-out, visibility 0s; }
+.planet-card.is-cut,
+.mira-shell.is-descending .planet-card { opacity: 0; visibility: hidden; transition: none; }
+
+/* The iridescent edge: a gradient border drawn through a mask, tinted by the planet. */
+.planet-card::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(135deg,
+    color-mix(in oklab, var(--pc-land) 78%, white) 0%,
+    rgb(255 255 255 / .22) 26%,
+    color-mix(in oklab, var(--pc-sea) 70%, white) 52%,
+    rgb(255 255 255 / .1) 76%,
+    color-mix(in oklab, var(--pc-land) 60%, var(--pc-sea)) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: .9;
+}
+/* Scan lines and one prism glint, inside the pane. */
+.planet-card .pc-sheen {
+  position: absolute; inset: 1px; border-radius: 13px; pointer-events: none; overflow: hidden;
+  background:
+    linear-gradient(112deg, transparent 0 34%, color-mix(in oklab, var(--pc-sea) 55%, transparent) 43%, rgb(255 255 255 / .2) 46%, color-mix(in oklab, var(--pc-land) 55%, transparent) 50%, transparent 60% 100%),
+    repeating-linear-gradient(0deg, rgb(255 255 255 / .05) 0 1px, transparent 1px 3px);
+  opacity: .28;
+  mix-blend-mode: screen;
+}
+
+.planet-card .pc-head { position: relative; display: grid; gap: 1px; margin: 0 0 8px; }
+.planet-card .pc-eyebrow {
+  font-size: 9.5px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase;
+  color: color-mix(in oklab, var(--pc-sea) 55%, rgb(236 240 244));
+  opacity: .86;
+}
+.planet-card .pc-name { font-size: 19px; font-weight: 600; letter-spacing: .01em; line-height: 1.15; color: #fff; }
+.planet-card .pc-history { position: relative; margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: rgb(226 231 236 / .88); text-wrap: pretty; }
+
+.planet-card .pc-facts {
+  position: relative; margin: 0; padding-top: 11px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 9px 14px;
+  border-top: 1px solid transparent; border-image: var(--rule, linear-gradient(90deg, transparent, rgb(232 232 232 / .22) 20%, rgb(232 232 232 / .22) 80%, transparent)) 1;
+}
+.planet-card .pc-fact { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: start; min-width: 0; }
+.planet-card .pc-icon {
+  grid-row: 1 / span 3; width: 16px; height: 16px; margin-top: 1px;
+  fill: none; stroke: color-mix(in oklab, var(--pc-sea) 60%, #fff); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; opacity: .92;
+}
+.planet-card .pc-fact dt { font-size: 9px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: rgb(214 221 228 / .62); line-height: 1.3; }
+.planet-card .pc-fact dd { margin: 0; font-size: 13px; font-weight: 500; color: #fff; font-variant-numeric: tabular-nums; line-height: 1.3; overflow-wrap: anywhere; }
+.planet-card .pc-fact small { font-size: 10.5px; color: rgb(214 221 228 / .66); line-height: 1.35; overflow-wrap: anywhere; }
+
+/* Under a finger: a compact strip. The history steps aside so the facts fit a phone. */
+.planet-card.is-strip { width: min(366px, calc(100vw - 24px)); padding: 12px 14px 11px; }
+.planet-card.is-strip .pc-history { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 9px; font-size: 12px; }
+.planet-card.is-strip .pc-name { font-size: 16px; }
+.planet-card.is-strip .pc-facts { grid-template-columns: 1fr 1fr 1fr; gap: 8px 10px; padding-top: 9px; }
+.planet-card.is-strip .pc-fact { grid-template-columns: minmax(0, 1fr); }
+.planet-card.is-strip .pc-icon { display: none; }
+.planet-card.is-strip .pc-fact small { display: none; }
+.planet-card.is-strip .pc-fact dd { font-size: 11.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .planet-card, .planet-card.is-shown { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .planet-card { background: rgb(12 15 20 / .96); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

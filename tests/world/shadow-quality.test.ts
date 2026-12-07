@@ -7,6 +7,34 @@ import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
 import { shadowQuality } from '../../src/world/sky/skyParams'
 import { shadowFloor } from '../../src/world/lowSunShadow'
+import { cloudAtlas } from '../../src/fx/post/cloudAtlas'
+import { cloudShadowUniforms } from '../../src/world/weather/cloudShadow'
+
+it('casts the paused Ultra cloud deck’s shadows and clears them when the play graph returns', () => {
+  const saved = params.snapshot('all')
+  const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
+  const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+  try {
+    params.set('sun.dayLength', 0)
+    params.set('sun.timeOfDay', 12)
+    params.set('sky.lobbyCelestial', 0)
+    params.set('world.atmosphere', 1)
+    params.set('weather.cloudCoverage', 0.6)
+    params.set('weather.cloudShadows', 1)
+    params.set('post.cloudLook', 2)
+    cloudAtlas()
+    env.update!(0, 0)
+    expect(cloudShadowUniforms.strength.value).toBe(0)
+
+    env.setVolumetricCloudsActive(true)
+    expect(cloudShadowUniforms.strength.value).toBeGreaterThan(0)
+    env.setVolumetricCloudsActive(false)
+    expect(cloudShadowUniforms.strength.value).toBe(0)
+  } finally {
+    env.dispose?.()
+    params.applySnapshot(saved)
+  }
+})
 
 it('raises only the shadow camera and restores the original caster when disabled', () => {
   const scene = new Scene()

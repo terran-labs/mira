@@ -40,7 +40,7 @@ let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
-import { defineParam, params, type ParamValue } from '../../../shared/params'
+import { defineParam, params, sunPortal, type ParamValue } from '../../../shared/params'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
@@ -437,13 +437,13 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
   return (on ?? shown.filter(e => e.d < margin).sort((a, b) => a.d - b.d)[0])?.s.id
 }
 /** Captions beat globe padding. A nearer disc owns its pixels if it crosses the button’s padding. */
-export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string): string | undefined {
+export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string, portal = false): string | undefined {
   const label = caption === undefined ? undefined : screen.find(place => place.id === caption)
   const sunDepth = insideDisc(sun, x, y) ? sun.depth ?? Infinity : Infinity
   const cutoff = Math.min(label?.depth ?? Infinity, sunDepth)
   if (cutoff === Infinity) return pickWorld(screen, x, y, margin)
   return pickWorld(screen.filter(place => place.depth < cutoff), x, y, 0) ??
-    (label && label.depth <= sunDepth ? label.id : undefined)
+    (label && label.depth <= sunDepth ? label.id : portal && sunDepth !== Infinity ? 'sun' : undefined)
 }
 /**
  * The feel of the view under a finger. The finger moves an aim; what is shown follows the aim
@@ -1510,27 +1510,50 @@ export class Galaxy {
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
+    this.finishDivePresentation(false)
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
-  /** The descent: fall toward a world until its air fills the view. Resolves when it has. `quick` for a player who has seen it. */
   setSurfaceWorld(id: string): void {
     enterCelestialSystem(this.options.worlds.map(world => ({ ...bodyOf(world), color: this.lookOf(world).land })), id)
   }
-  descend(id: string, quick = false): Promise<void> {
-    this.setSurfaceWorld(id)
-    if (!this.gl) return Promise.resolve()
+  /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
+  descend(id: string, quick = false): Promise<boolean> {
+    this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
-    this.diveLook = targetWorld ? this.lookOf(targetWorld) : null
+    if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
+    this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
     this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
-    return new Promise(resolve => { const wait = () => { if (!this.active || !this.flight || this.flightDone) resolve(); else setTimeout(wait, 30) }; wait() })
+    return new Promise(resolve => { this.divePresentation = { resolve } })
+  }
+  /** A skip still draws the last frame before the shell can prepare the world. */
+  skipDescent(): void {
+    if (this.divePresentation && this.flight) this.flight.start = this.present.now - this.flight.duration
+  }
+  private divePresentation?: { resolve: (covered: boolean) => void; frame?: number }
+  private finishDivePresentation(covered: boolean): void {
+    const presentation = this.divePresentation
+    if (!presentation) return
+    this.divePresentation = undefined
+    if (presentation.frame !== undefined) cancelAnimationFrame(presentation.frame)
+    presentation.resolve(covered)
+  }
+  private afterDiveDraw(): void {
+    const presentation = this.divePresentation
+    if (!presentation || !this.flightDone || presentation.frame !== undefined) return
+    // The GL draw was submitted in this frame. Give the compositor that frame before
+    // starting any synchronous terrain or shader work, even if the flight was skipped.
+    presentation.frame = requestAnimationFrame(() => {
+      presentation.frame = undefined
+      if (!document.hidden) this.finishDivePresentation(this.active && this.live)
+    })
   }
   /**
    * Leaving a world: the descent run backwards. The view starts in the world's air with the
@@ -1539,6 +1562,7 @@ export class Galaxy {
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
+    this.finishDivePresentation(false)
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     this.departure = { ...surfaceObserver }
@@ -1673,6 +1697,7 @@ export class Galaxy {
       }, { capture: true, passive: true, signal })
       canvas.addEventListener('webglcontextlost', event => {
         if (this.canvas !== canvas || this.gl !== gl) return
+        this.finishDivePresentation(false)
         this.glass?.dispose(); this.glass = undefined
         this.clearTwinLayout()
         event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
@@ -1747,6 +1772,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    this.pointAt(undefined)
     this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined
@@ -2289,6 +2315,7 @@ export class Galaxy {
     this.glass?.draw(glassBackdrop)
     this.drewGlassBackdrop = glassBackdrop
     this.frames++
+    this.afterDiveDraw()
     // Tell the labels where the worlds are, and notice arrival.
     this.options.onLayout?.(this.screen, this.chosen >= 0 ? worlds[this.chosen].id : undefined)
     if (this.options.twins) this.options.onTwinLayout?.(this.twinScreen)
@@ -2735,7 +2762,7 @@ export class Galaxy {
   private pointerTarget(event: PointerEvent, margin: number, caption?: string): string | undefined {
     const box = this.canvas.getBoundingClientRect()
     const skipped = this.skipped?.pointer === event.pointerId ? this.skipped : null
-    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption)
+    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
   }
   refreshCaptions(): void { this.wake = 2 }
   activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }

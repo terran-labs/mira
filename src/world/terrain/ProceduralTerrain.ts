@@ -199,10 +199,13 @@ export class ProceduralTerrain implements Terrain {
     this.collider = createTerrainCollider(game.world, this.data)
     this.syncIce()
     // Level of detail follows the camera once per frame, after the camera has moved.
+    // Warm the actual pool objects so a later rung can reuse their GPU bindings.
+    // An inactive clipmap mesh contributes a single triangle under the entry veil.
+    const warmClipmap = () => this.clip ? this.meshes.group.children as THREE.Mesh[] : []
     this.lodSystem = game.add({
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
-      precompileMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
-      precompileQualityMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
+      precompileMeshes: warmClipmap,
+      precompileQualityMeshes: warmClipmap,
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => this.syncSceneCurve(),
       // Before each physics step, and before the vehicles' own steps: carry things across
@@ -221,6 +224,8 @@ export class ProceduralTerrain implements Terrain {
         // After the curve: level of detail also hides chunks that are over the horizon.
         this.meshes.updateLod(game.camera.position)
         this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
+        // Lava banks (issue 401) go into the ground's shader once, on a world that has them.
+        if (this.volcanics?.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
         this.look.setSea(seaLevel())
         // Both materials use the same rolling road texture.
         this.clip?.look.setSea(seaLevel())
@@ -259,6 +264,7 @@ export class ProceduralTerrain implements Terrain {
       game.camera,
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
     ), 'Lava and sea')
+    if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
@@ -795,6 +801,10 @@ export class ProceduralTerrain implements Terrain {
       if (roof - ground > 1 && y > roof - 2) return roof
     }
     return ground
+  }
+
+  isInsideCavernAt(x: number, y: number, z: number): boolean {
+    return nearCavern(this.data, x, z, 0, y)
   }
 
   renderHeightAt(x: number, z: number): number {

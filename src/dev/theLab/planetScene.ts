@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { waitForLabRelease } from './lifetime'
+import { manifestSpecimen } from './manifestation'
 import { attribute, normalWorld, positionWorld, mix, color } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createTerrainMaterial } from '../../world/terrain/material'
@@ -37,12 +39,22 @@ export const diagnostics = {
 }
 
 export async function createScene(
-  canvas: HTMLCanvasElement,
+  landscape: HTMLElement,
   webgl: boolean,
   onOrbit: (pose: string) => void,
+  signal: AbortSignal,
 ) {
-  const renderer = new T.WebGPURenderer({ canvas, antialias: true, forceWebGL: webgl })
+  // Three releases its own WebGL context after disposing its vertex arrays and textures.
+  const renderer = new T.WebGPURenderer({ antialias: true, forceWebGL: webgl })
+  const canvas = renderer.domElement
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', 'Interactive 3D planet terrain. Drag to orbit, scroll to zoom, or use W A S D to fly.')
+  landscape.prepend(canvas)
+  const disposeRenderer = () => waitForLabRelease(signal, renderer.dispose())
+  signal.addEventListener('abort', disposeRenderer, { once: true })
   await renderer.init()
+  if (signal.aborted) return
+  signal.removeEventListener('abort', disposeRenderer)
   canvas.dataset.backend = renderer.backend.constructor.name
   renderer.toneMapping = T.ACESFilmicToneMapping
   renderer.shadowMap.enabled = true
@@ -105,12 +117,12 @@ export async function createScene(
     event.preventDefault()
     flight.add(event.code)
     moving = false
-  })
+  }, { signal })
   canvas.addEventListener('keyup', (event) => {
     if (flight.delete(event.code))
       onOrbit([...camera.position.toArray(), ...orbit.target.toArray()].map((x) => x.toFixed(2)).join(','))
-  })
-  canvas.addEventListener('blur', () => flight.clear())
+  }, { signal })
+  canvas.addEventListener('blur', () => flight.clear(), { signal })
   orbit.addEventListener('start', () => {
     moving = false
   })
@@ -251,6 +263,20 @@ export async function createScene(
   }
   let prior = performance.now()
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6))
+  signal.addEventListener('abort', () => {
+    void renderer.setAnimationLoop(null)
+    orbit.dispose()
+    ground.dispose()
+    lava.material.dispose()
+    magma.material.dispose()
+    water.material.dispose()
+    wire.dispose(); slope.dispose(); contour.dispose()
+    for (const mesh of [terrain, flow, ocean, sky]) mesh.geometry.dispose()
+    ;(sky.material as T.Material).dispose()
+    key.dispose()
+    scene.clear()
+    disposeRenderer()
+  }, { once: true })
   await renderer.setAnimationLoop(() => {
     if (!sampler || !canvas.clientWidth) return
     const now = performance.now(),
@@ -288,7 +314,10 @@ export async function createScene(
     water.update(ocean.position.y)
     sky.position.copy(camera.position)
     renderer.render(scene, camera)
-    canvas.dataset.drawn = canvas.dataset.generation
+    if (canvas.dataset.drawn !== canvas.dataset.generation) {
+      canvas.dataset.drawn = canvas.dataset.generation
+      manifestSpecimen(canvas.parentElement!)
+    }
   })
   return {
     display,

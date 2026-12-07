@@ -850,9 +850,9 @@ export class ExpeditionTank {
     this.mats.canopy.color.set(accent)
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
-  setLights(braking: boolean, headlights = true, night = 1) {
+  setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {
     this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : TAIL.idle * night, 0, 0)
-    const k = headlights ? night : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
+    const k = headlights ? headLevel : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
   }
   setShadows(cast: boolean) {
     for (const b of this.built) b?.root.traverse(o => { if (o instanceof T.Mesh && o.material === this.mats.packed) o.castShadow = cast })

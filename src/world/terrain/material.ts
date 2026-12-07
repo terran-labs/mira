@@ -7,6 +7,8 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
+import { bankGround } from './lavaBanks'
+import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
@@ -21,6 +23,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
 import { alpineRoadLook } from '../../../shared/previewParams'
+import { daylightAt } from '../sky/terminatorNodes'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -50,6 +53,7 @@ const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, t
 
 const MAX_PADS = 1
 const ROAD_TEX_N = 512
+const STYLE_N = 256
 const ROAD_TEX_CELL = 0.375
 const INV_ROAD_TEX_CELL = 1 / ROAD_TEX_CELL
 const ROAD_TEX_HALF = ROAD_TEX_N / 2
@@ -61,6 +65,7 @@ const ROAD_TEX_MASK = ROAD_TEX_N - 1
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
 const ROAD_CLEAR_U32 = new Uint32Array(new Uint8Array([255, 128, 128, 0]).buffer)[0]
+const ROAD_ALPHA_U32 = new Uint32Array(new Uint8Array([0, 0, 0, 255]).buffer)[0]
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -73,7 +78,6 @@ interface RoadSegment {
   len: number
   along0: number
   phaseScale: number
-  tier: number
 }
 
 interface RoadSlice {
@@ -86,16 +90,15 @@ interface RoadSlice {
 
 /**
  * Rolling high-resolution toroidal DataTexture around the camera storing exact sub-metre
- * distance to the nearest road centreline (R), seamless longitudinal phase (G=cos, B=sin),
- * and road tier (A). Eliminates 4 m triangle-grid interpolation artifacts (hollow diamonds)
- * on parallel tracks and supports fine sci-fi road ribbing in any direction.
+ * distance to the nearest road centreline (R) and seamless longitudinal phase (G=cos, B=sin).
+ * The first 256 by 256 alpha texels hold the whole world's causeway weights. Their coordinates
+ * are fixed while the RGB window rolls around the camera.
  */
 export class RoadField {
   readonly data = new Uint8Array(ROAD_TEX_N * ROAD_TEX_N * 4)
   private readonly data32 = new Uint32Array(this.data.buffer)
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
-  readonly styleSize = 256
-  readonly styles = new THREE.DataTexture(new Uint8Array(this.styleSize ** 2), this.styleSize, this.styleSize, THREE.RedFormat)
+  private hasStyles = false
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
   private worldSize = 2048
@@ -104,8 +107,6 @@ export class RoadField {
   private cleared = false
 
   constructor() {
-    this.styles.magFilter = this.styles.minFilter = THREE.LinearFilter
-    this.styles.needsUpdate = true
     const t = this.texture
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.magFilter = t.minFilter = THREE.LinearFilter
@@ -117,14 +118,24 @@ export class RoadField {
   private clearAll(): void {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     this.bestD2.fill(maxD2)
-    this.data32.fill(ROAD_CLEAR_U32)
+    if (this.hasStyles) {
+      for (let z = 0; z < ROAD_TEX_N; z++) this.clearRow(z * ROAD_TEX_N, 0, ROAD_TEX_N)
+    } else this.data32.fill(ROAD_CLEAR_U32)
     this.cleared = true
   }
 
   setRoads(roads: readonly Road[], worldSize: number): void {
     this.worldSize = Math.max(256, worldSize)
-    rasterCauseway(roads, this.worldSize, this.styleSize, this.styles.image.data as Uint8Array)
-    this.styles.needsUpdate = true
+    const hasStyles = roads.some(road => road.surface === 'causeway')
+    if (hasStyles || this.hasStyles) {
+      const style = new Uint8Array(STYLE_N * STYLE_N)
+      rasterCauseway(roads, this.worldSize, STYLE_N, style)
+      for (let z = 0; z < STYLE_N; z++) for (let x = 0; x < STYLE_N; x++) {
+        this.data[4 * (z * ROAD_TEX_N + x) + 3] = style[z * STYLE_N + x]
+      }
+      this.texture.needsUpdate = true
+    }
+    this.hasStyles = hasStyles
     const slices: RoadSlice[] = []
     for (const road of roads) {
       const pts = road.points
@@ -143,7 +154,6 @@ export class RoadField {
       const phaseScale = road.closed && totalLen > 1
         ? (Math.PI * 2 * closedCycles) / totalLen
         : (Math.PI * 2) / ROAD_ALONG_PERIOD
-      const tier = road.kind === 'hill' ? 180 : 255
 
       for (let start = 0; start < segCount; start += 16) {
         const end = Math.min(segCount, start + 16)
@@ -165,7 +175,7 @@ export class RoadField {
           if (a.z > maxZ) maxZ = a.z
           if (b.z < minZ) minZ = b.z
           if (b.z > maxZ) maxZ = b.z
-          segs.push({ ax: a.x, az: a.z, dx, dz, invLen2: 1 / len2, len, along0: cumLen[s], phaseScale, tier })
+          segs.push({ ax: a.x, az: a.z, dx, dz, invLen2: 1 / len2, len, along0: cumLen[s], phaseScale })
         }
         if (segs.length > 0) {
           slices.push({
@@ -203,6 +213,7 @@ export class RoadField {
       && Math.abs(nx - this.ox) < ROAD_TEX_HYSTERESIS
       && Math.abs(nz - this.oz) < ROAD_TEX_HYSTERESIS
     ) return
+    const start = longFrames.start()
     const dx = nx - this.ox
     const dz = nz - this.oz
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= ROAD_TEX_N || Math.abs(dz) >= ROAD_TEX_N) {
@@ -220,19 +231,29 @@ export class RoadField {
     this.ox = nx
     this.oz = nz
     this.texture.needsUpdate = true
+    longFrames.end('terrain.roadField', start)
+  }
+
+  /** Clear the rolling RGB without touching the fixed world map in alpha. */
+  private clearRow(row: number, start: number, end: number): void {
+    let i = row + start
+    if (this.hasStyles && row < STYLE_N * ROAD_TEX_N) {
+      const stop = row + Math.min(end, STYLE_N)
+      for (; i < stop; i++) this.data32[i] = (this.data32[i] & ROAD_ALPHA_U32) | ROAD_CLEAR_U32
+    }
+    this.data32.fill(ROAD_CLEAR_U32, i, row + end)
   }
 
   private stampRect(ix0: number, iz0: number, ix1: number, iz1: number): void {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     const d = this.data
-    const d32 = this.data32
     const best = this.bestD2
     const spanX = ix1 - ix0 + 1
     if (spanX >= ROAD_TEX_N) {
       for (let iz = iz0; iz <= iz1; iz++) {
         const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
         best.fill(maxD2, row, row + ROAD_TEX_N)
-        d32.fill(ROAD_CLEAR_U32, row, row + ROAD_TEX_N)
+        this.clearRow(row, 0, ROAD_TEX_N)
       }
     } else {
       const sx = ix0 & ROAD_TEX_MASK
@@ -241,10 +262,10 @@ export class RoadField {
       for (let iz = iz0; iz <= iz1; iz++) {
         const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
         best.fill(maxD2, row + sx, row + sx + firstLen)
-        d32.fill(ROAD_CLEAR_U32, row + sx, row + sx + firstLen)
+        this.clearRow(row, sx, sx + firstLen)
         if (secondLen > 0) {
           best.fill(maxD2, row, row + secondLen)
-          d32.fill(ROAD_CLEAR_U32, row, row + secondLen)
+          this.clearRow(row, 0, secondLen)
         }
       }
     }
@@ -291,7 +312,6 @@ export class RoadField {
         const segInvLen2 = seg.invLen2
         const phase0 = seg.along0 * seg.phaseScale
         const phaseLen = seg.len * seg.phaseScale
-        const segTier = seg.tier
         const pxStart = (tx0 + 0.5) * ROAD_TEX_CELL
         const dxInvLen2 = segDx * segInvLen2
         const dzInvLen2 = segDz * segInvLen2
@@ -317,7 +337,6 @@ export class RoadField {
             d[o] = (dist * invMaxDist255 + 0.5) | 0
             d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
             d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
-            d[o + 3] = segTier
           }
         }
       }
@@ -325,12 +344,18 @@ export class RoadField {
   }
 
   dispose(): void {
-    this.styles.dispose()
     this.texture.dispose()
   }
 }
 
 export interface TerrainMaterial {
+  /**
+   * Put the lava banks (lavaBanks.ts, issue 401) into the ground's shader. Once in they stay,
+   * gated by a uniform: the first call rebuilds the material, later ones do nothing. Never
+   * called on a world without lava rivers or pools, or while lava.bankStyle has never been on,
+   * so those keep the shipped shader.
+   */
+  setLavaBanks(): void
   readonly roadField: RoadField
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
@@ -778,9 +803,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const weight = Fn(() => {
     const w = float(0).toVar()
     If(lookOverride.equal(1).and(roadDist.lessThan(edge + 4)).and(camDist.lessThan(505)), () => {
-      const n = roadField.styleSize
-      const uv = p.xz.mul(uInvWorldSize).add(0.5).fract().mul((n - 1) / n).add(0.5 / n)
-      w.assign(texture(roadField.styles, uv).level(float(0)).r)
+      const uv = p.xz.mul(uInvWorldSize).add(0.5).fract().mul((STYLE_N - 1) / ROAD_TEX_N).add(0.5 / ROAD_TEX_N)
+      w.assign(texture(roadField.texture, uv).level(float(0)).a)
     })
     return w
   })().toVar()
@@ -1227,8 +1251,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
-  material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
-    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(sunDaylight)).mul(0.22))
+  const baseEmissive: GroundNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
+    // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
+    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
 
   const spark = Fn(() => {
     const s = float(0).toVar()
@@ -1379,7 +1404,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   material.roughnessNode = buildRoughness()
   material.normalNode = buildNormal(rich)
-  const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode })
+  material.emissiveNode = baseEmissive
+  // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
+  // added to the emissive. Called after every build of those two from the ground up.
+  let banks = false
+  const applyBank = () => {
+    if (!banks) { material.emissiveNode = baseEmissive; return }
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
+    material.colorNode = bank.colour
+    material.roughnessNode = bank.roughness
+    material.emissiveNode = baseEmissive.add(bank.light)
+  }
+  const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[rich, snapshot()]])
   const rebuild = () => {
     const saved = surfaces.get(rich)
@@ -1388,11 +1424,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.colorNode = saved.colorNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
+      material.emissiveNode = saved.emissiveNode
     } else {
       base = ground(p, surfaceNormal.y, volcanic)
       material.colorNode = buildColour()
       material.roughnessNode = buildRoughness()
       material.normalNode = buildNormal(rich)
+      applyBank()
       surfaces.set(rich, snapshot())
     }
     material.needsUpdate = true
@@ -1521,10 +1559,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       try { applyRich(); draw() }
       finally { tier = previous; applyRich() }
     },
+    setLavaBanks() {
+      if (banks) return
+      banks = true
+      surfaces.clear()
+      material.colorNode = buildColour()
+      material.roughnessNode = buildRoughness()
+      applyBank()
+      surfaces.set(rich, snapshot())
+      material.needsUpdate = true
+    },
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
       material.colorNode = buildColour()
+      material.roughnessNode = buildRoughness()
+      applyBank()
       surfaces.set(rich, snapshot())
       material.needsUpdate = true
     },

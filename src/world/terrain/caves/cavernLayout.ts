@@ -23,7 +23,7 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernPlacement,
-  centreline, floorAt, planDistance, toLocal, toWorld,
+  centreline, floorAt, groundBefore, planDistance, toLocal, toWorld,
 } from './cavernShape'
 
 /**
@@ -55,14 +55,17 @@ const EMPTY_F32 = new Float32Array(0)
 /** True where (x, z) is within `margin` metres of a cavern's cavity in plan. Scenery keeps out. */
 const nearCavernLocal = { s: 0, t: 0 }
 
-export function nearCavern(data: TerrainData, x: number, z: number, margin: number): boolean {
+export function nearCavern(data: TerrainData, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
   const caverns = data.caverns
   if (!caverns || caverns.length === 0) return false
   for (const c of caverns) {
     const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
     if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) continue
-    toLocal(c, c.centreX - dx, c.centreZ - dz, nearCavernLocal)
-    if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) < margin) return true
+    const cx = c.centreX - dx, cz = c.centreZ - dz
+    toLocal(c, cx, cz, nearCavernLocal)
+    if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) continue
+    // From the portal inward, the hillside roofs the tunnel. A vehicle on top is in daylight.
+    if (belowRoofAt === undefined || (nearCavernLocal.s >= c.portal && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))) return true
   }
   return false
 }

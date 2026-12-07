@@ -1,0 +1,224 @@
+/**
+ * The weather map (issue #384): where on a world its low cloud stands, what kind it is and how
+ * the land lifts it, generated from the world's seed, its look and its terrain. One small
+ * texture laid over the wrapping tile and fixed to the ground; the cloud volume reads it at
+ * every sample (src/fx/post/cloudStrata.ts, look 2), and cloud shadows on the ground can read
+ * the same map.
+ *
+ *   R  coverage   fronts, clearings and streets of cloud, so the sky is not one even pattern
+ *   G  kind       0 a flat sheet of stratus, 0.5 fair-weather cumulus, 1 towering cumulus; set
+ *                 round the planet's own mix (cloudLook.ts CLOUD_STRATA)
+ *   B  moisture   how much higher the tops reach here
+ *   A  lift       how far the land under and upwind stands above the sea, as a share of the
+ *                 world's highest ground: cap cloud on peaks, calderas and mesas
+ *
+ * Cloud moves through the map on the wind (the volume's noise drifts; the map does not), as
+ * cloud forms on a peak and dissolves beyond it. Generated on the CPU when the terrain is built,
+ * in a few milliseconds. Nothing is shipped as an image.
+ */
+import * as THREE from 'three/webgpu'
+import { params } from '../../../shared/params'
+import { strataFor } from '../../fx/post/cloudLook'
+import type { Terrain } from '../Terrain'
+import { seaLevel } from '../seaLevel'
+
+/** Cells per side of the map. */
+export const WEATHER_MAP_CELLS = 256
+/** Cells per side the terrain is read at for the lift channel: peaks are broad, heightAt is not free. */
+export const WEATHER_GROUND_CELLS = 64
+/** Ground this far above the sea, at least, counts as the world's full height (m): low hills lift no cap cloud. */
+export const WEATHER_MIN_RELIEF = 60
+
+export interface WeatherGround {
+  size: number
+  heightAt(x: number, z: number): number
+}
+
+export interface WeatherMapData {
+  /** coverage, kind, moisture, lift; one byte each per cell, row major (z rows). */
+  data: Uint8Array
+  cells: number
+  /** World tile side (m), centred on the origin; the map wraps with it. */
+  size: number
+}
+
+/** What Environment exposes on `clouds.weatherMap`. */
+export interface WeatherMap {
+  /** One texture for the life of the Environment; each world's map is written into it. */
+  readonly texture: THREE.DataTexture
+  /** World tile side (m) the texture covers, centred on the origin. */
+  readonly worldSize: number
+  /** The bytes behind the texture, for reading the weather on the CPU. */
+  readonly map: WeatherMapData
+  /** Main-thread time the last build took, milliseconds. */
+  readonly buildMs: number
+  dispose(): void
+}
+
+const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+
+/** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. */
+function tileNoise(cells: number, lx: number, lz: number, seed: number): Float32Array {
+  let s = (Math.imul(Math.abs(Math.floor(seed)) + 1, 0x9e3779b1) ^ Math.imul(lx * 131 + lz, 0x85ebca6b)) >>> 0 || 1
+  const g = new Float32Array(lx * lz)
+  for (let i = 0; i < g.length; i++) {
+    s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0
+    g[i] = s * (1 / 4294967296)
+  }
+  const out = new Float32Array(cells * cells)
+  // Per column: the two lattice columns and the eased weight between them.
+  const x0 = new Int32Array(cells), x1 = new Int32Array(cells), wx = new Float32Array(cells)
+  for (let x = 0; x < cells; x++) {
+    const f = (x + 0.5) * lx / cells, i = Math.floor(f), t = f - i
+    x0[x] = i % lx; x1[x] = (i + 1) % lx; wx[x] = t * t * (3 - 2 * t)
+  }
+  for (let z = 0, o = 0; z < cells; z++) {
+    const f = (z + 0.5) * lz / cells, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
+    const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
+    for (let x = 0; x < cells; x++, o++) {
+      const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
+      const top = a + (b - a) * w
+      out[o] = top + (c + (d - c) * w - top) * wz
+    }
+  }
+  return out
+}
+
+/** Box blur, wrapping, radius `r` cells, in place (separable sliding window). */
+function blurWrap(v: Float32Array, n: number, r: number): void {
+  const line = new Float32Array(n), inv = 1 / (2 * r + 1)
+  for (let pass = 0; pass < 2; pass++) {
+    const stride = pass ? n : 1, other = pass ? 1 : n
+    for (let j = 0; j < n; j++) {
+      const base = j * other
+      let sum = 0
+      for (let k = -r; k <= r; k++) sum += v[base + ((k + n) % n) * stride]
+      for (let i = 0; i < n; i++) {
+        line[i] = sum * inv
+        sum += v[base + ((i + r + 1) % n) * stride] - v[base + ((i - r + n) % n) * stride]
+      }
+      for (let i = 0; i < n; i++) v[base + i * stride] = line[i]
+    }
+  }
+}
+
+/**
+ * Build a world's weather map. `look` is terrain.look (which planet's cloud mix), `sea` the sea
+ * level the land is measured from. A pure function of its arguments.
+ */
+export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array): WeatherMapData {
+  const n = cells, size = ground.size
+  const data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
+  const strata = strataFor(look, 1)
+  // Two planets on one seed keep different weather.
+  seed = Math.abs(Math.floor(seed)) * 31 + Math.max(0, Math.round(look)) * 7919
+
+  // Lift: the land's height over the sea as a share of the world's highest, read coarsely and
+  // spread a little so a cap reaches past its peak.
+  const gn = Math.min(WEATHER_GROUND_CELLS, n), gcell = size / gn, half = size * 0.5
+  const lift = new Float32Array(gn * gn)
+  let highest = 0
+  for (let z = 0, i = 0; z < gn; z++) for (let x = 0; x < gn; x++, i++) {
+    const h = ground.heightAt((x + 0.5) * gcell - half, (z + 0.5) * gcell - half) - sea
+    const above = Number.isFinite(h) ? Math.max(0, h) : 0
+    lift[i] = above
+    if (above > highest) highest = above
+  }
+  const invRelief = 1 / Math.max(highest, WEATHER_MIN_RELIEF)
+  for (let i = 0; i < lift.length; i++) lift[i] = smooth(0.35, 0.9, lift[i] * invRelief)
+  blurWrap(lift, gn, 1)
+
+  const front = tileNoise(n, 2, 2, seed), patch = tileNoise(n, 5, 5, seed + 11), broken = tileNoise(n, 11, 11, seed + 23)
+  // Streets: rows drawn out along x, the wind's usual set.
+  const streets = tileNoise(n, 3, 14, seed + 37)
+  const kindField = tileNoise(n, 3, 3, seed + 53), kindFine = tileNoise(n, 8, 8, seed + 71)
+  const moist = tileNoise(n, 4, 4, seed + 97)
+
+  // The planet's usual kind: a sheet where it does not heap, towers where its tops spread.
+  const usual = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
+  const gscale = gn / n
+  for (let z = 0, i = 0, o = 0; z < n; z++) {
+    const fz = (z + 0.5) * gscale - 0.5, iz = Math.floor(fz), tz = fz - iz
+    const r0 = ((iz + gn) % gn) * gn, r1 = ((iz + 1 + gn) % gn) * gn
+    for (let x = 0; x < n; x++, i++, o += 4) {
+      const fx = (x + 0.5) * gscale - 0.5, ix = Math.floor(fx), tx = fx - ix
+      const c0 = (ix + gn) % gn, c1 = (ix + 1 + gn) % gn
+      const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
+      const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
+
+      const kind = Math.min(1, Math.max(0, usual + (kindField[i] * 0.7 + kindFine[i] * 0.3 - 0.5) * 0.7 + up * 0.3 * Math.min(1, strata.billow + strata.anvil)))
+      // Fronts and clearings; heaped cloud breaks into streets, a sheet stays whole.
+      const field = front[i] * 0.5 + patch[i] * 0.32 + broken[i] * 0.18
+      const heaped = smooth(0.2, 0.6, kind)
+      const cover = smooth(0.22, 0.72, field + (streets[i] - 0.5) * 0.3 * heaped)
+      data[o] = Math.round(255 * Math.min(1, cover * (1 - 0.35 * up) + up * 0.6))
+      data[o + 1] = Math.round(255 * kind)
+      data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.7 + up * 0.45))
+      data[o + 3] = Math.round(255 * up)
+    }
+  }
+  return { data, cells: n, size }
+}
+
+export interface WeatherSample { coverage: number; kind: number; moisture: number; lift: number }
+
+/** The map at a world position, bilinear and wrapping, each channel 0..1. Pass `out` to reuse an object each frame. */
+export function sampleWeatherMap(map: WeatherMapData, x: number, z: number, out: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }): WeatherSample {
+  const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
+  const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+  const x0 = ((ix % n) + n) % n, x1 = (x0 + 1) % n, z0 = ((iz % n) + n) % n, z1 = (z0 + 1) % n
+  const d = map.data
+  const at = (c: number) => {
+    const a = d[(z0 * n + x0) * 4 + c], b = d[(z0 * n + x1) * 4 + c], e = d[(z1 * n + x0) * 4 + c], f = d[(z1 * n + x1) * 4 + c]
+    const top = a + (b - a) * tx
+    return (top + (e + (f - e) * tx - top) * tz) * (1 / 255)
+  }
+  out.coverage = at(0); out.kind = at(1); out.moisture = at(2); out.lift = at(3)
+  return out
+}
+
+function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, cells, cells, THREE.RGBAFormat, THREE.UnsignedByteType)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.minFilter = t.magFilter = THREE.LinearFilter
+  t.generateMipmaps = false
+  t.colorSpace = THREE.NoColorSpace
+  t.name = name
+  t.needsUpdate = true
+  return t
+}
+
+let neutral: THREE.DataTexture | null = null
+/**
+ * A map of even weather (half cover, fair-weather cumulus, no lift), for a cloud source with no
+ * terrain behind it: a fixture or a test.
+ */
+export function neutralWeatherTexture(): THREE.DataTexture {
+  return neutral ??= mapTexture(new Uint8Array([128, 128, 128, 0]), 1, 'Weather map, even')
+}
+
+/** The weather map at run time: built for the terrain, rebuilt in place when it regenerates. */
+export function createWeatherMap(terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>): WeatherMap {
+  const data = new Uint8Array(WEATHER_MAP_CELLS * WEATHER_MAP_CELLS * 4)
+  const texture = mapTexture(data, WEATHER_MAP_CELLS, 'Weather map')
+  let map: WeatherMapData = { data, cells: WEATHER_MAP_CELLS, size: Math.max(1, terrain.size) }
+  let buildMs = 0
+  const build = () => {
+    if (!(terrain.size > 0)) return
+    const from = performance.now()
+    const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+    map = buildWeatherMap(terrain, seed, look, seaLevel(), WEATHER_MAP_CELLS, data)
+    texture.needsUpdate = true
+    buildMs = performance.now() - from
+    try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
+  }
+  build()
+  const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
+  return {
+    texture,
+    get worldSize() { return map.size },
+    get map() { return map },
+    get buildMs() { return buildMs },
+    dispose() { unsubscribe(); texture.dispose() },
+  }
+}

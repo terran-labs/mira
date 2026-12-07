@@ -45,8 +45,11 @@ import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
 import { useWaterLighting } from './headlightGlint'
+import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { LAND_SHADE_SEA, landShadowNow, landSunlight } from '../weather/terrainShade'
+import { cloudShade } from '../weather/cloudShadow'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
@@ -355,6 +358,9 @@ const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpda
   }
   return chopLostBaseVec.set(cSum, rSum)
 })
+
+/** Share of a cloud shadow's shade the water's body colour takes (its sun glint takes all of it). */
+export const WATER_BODY_SUN = 0.5
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   const level = uniform(0)
@@ -1039,9 +1045,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = underside.rgb
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
+  // The land's shadow on the water (weather/terrainShade.ts, issue 357): one lookup, skipped while it is off.
+  const landLit = Fn(() => {
+    const out = float(1).toVar()
+    If(landShadowNow.greaterThan(0.001).and(faceDirection.greaterThan(0)), () => { out.assign(landSunlight(p)) })
+    return out
+  })()
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    If(faceDirection.greaterThan(0), () => { out.assign(above) })
+    // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
+    // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the
+    // share of the body's light that is the sun's by day (weather/cloudShadow.ts).
+    If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(cloudShade()).mul(WATER_BODY_SUN)))) })
     return out
   })()
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
@@ -1076,7 +1091,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const foamMask = float(1).sub(foam.mul(0.85)).max(0)
           const depthMask = mode === 'sea' ? shoreClear : riverFade
           const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
-          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
+          // The sun's own light on the water: under a cloud's shadow the glint goes with it (weather/cloudShadow.ts).
+          // No sun path on water that lies in the planet's night (sky.orbitalTerminator): 1 with it off and round the camera.
+          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))).mul(landLit.mul(landLit)).mul(cloudShade()))
         })
       })
     })

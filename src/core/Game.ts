@@ -47,6 +47,8 @@ export interface CoveredWarm {
 
 export interface System {
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
+  drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
@@ -127,6 +129,7 @@ export class Game {
   readonly quality = new QualityController()
   entryQualityLevel?: QualityLevel
   vehicleKind = (): string => 'unknown'
+  readHitchIntervals(after = 0) { return longFrames.readHitchIntervals(after) }
   readLongFrames(after = 0) { return longFrames.read(after) }
   /** Blank and partly blank frames, with what coincided (blankFrames.ts). Set once the renderer starts. */
   blankFrames: BlankFrameRecorder | null = null
@@ -141,9 +144,10 @@ export class Game {
   presentHeldFrames = 0
   private probeSun: THREE.DirectionalLight | null = null
   private readonly pipelineCounter = new PipelineCounter()
-  readonly performance: FrameMetrics = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
+  readonly performance: FrameMetrics & { intervalForeground?: boolean } = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
 
   readonly profiler = new FrameProfiler()
+  private readonly traceLabels = new WeakMap<System, { name: string; singleton: System[] }>()
   private readonly systems: System[] = []
   private readonly fixedSystems: System[] = []
   private readonly postPhysicsSystems: System[] = []
@@ -268,17 +272,22 @@ export class Game {
     // the menu or a veil) or thinned (the world behind the galaxy menu, twice a second), a resize
     // here would leave the canvas cleared until the next draw: only measure then; every drawn frame
     // applies the size just before it draws. A stopped loop applies and redraws at once.
-    window.addEventListener('resize', () => { measure(); if (!this.holdDraws && !this.applyingQuality && this.view() === 'playing') fit.fit(); else if (this.paused && fit.fit()) this.redrawPaused() })
+    window.addEventListener('resize', () => {
+      measure()
+      if (this.holdDraws) return
+      if (this.paused) { if (fit.fit()) this.redrawPaused() }
+      else if (!this.applyingQuality && this.view() === 'playing') fit.fit()
+    })
     if (typeof ResizeObserver !== 'undefined') {
       // Reported after layout, once the rotation has settled. Only recorded while the loop runs:
       // the next frame applies it just before it draws. A stopped loop applies and redraws here.
       new ResizeObserver(entries => {
         const box = entries[entries.length - 1]?.contentRect
         if (box) fit.measure(box.width, box.height)
-        if (this.paused && fit.fit()) this.redrawPaused()
+        if (!this.holdDraws && this.paused && fit.fit()) this.redrawPaused()
       }).observe(this.canvas)
     }
-    measure(); fit.fit()
+    measure(); if (!this.holdDraws) fit.fit()
     // Without physics there is no game: stop the one loop already running (the display probe)
     // and let the failure reach the page, which asks for a reload. Nothing else has started.
     try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) { this.quality.dispose(); throw error }
@@ -334,6 +343,10 @@ export class Game {
   /** Insert before an existing system, or append if the anchor is absent. */
   add<T extends System>(system: T, before?: System | string): T {
     this.profiler.register(system, before)
+    if (longFrames.tracing) {
+      const label = typeof before === 'string' ? before : systemName(system) + ' (registration ' + this.systems.length + ')'
+      this.traceLabels.set(system, { name: 'System: ' + label, singleton: [system] })
+    }
     const at = before && typeof before !== 'string' ? this.systems.indexOf(before) : -1
     if (at < 0) this.systems.push(system)
     else this.systems.splice(at, 0, system)
@@ -401,7 +414,7 @@ export class Game {
   }
 
   async ultrashot(): Promise<HTMLCanvasElement | null> {
-    if (!this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
+    if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()
     try {
       return await this.quality.withUltraCapture(async () => {
@@ -418,11 +431,11 @@ export class Game {
         // targets on distinct browser frames without running the simulation loop.
         for (let frame = 0; frame < 4; frame++) {
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-          if (!this.paused) return null
+          if (!this.paused || this.holdDraws) return null
           this.drawWorldCapture(1)
         }
         await this.finishWorldFrame(new AbortController().signal, () => {}, false)
-        if (!this.paused) return null
+        if (!this.paused || this.holdDraws) return null
         return this.copyFrame(2, true)
       })
     } finally {
@@ -447,7 +460,7 @@ export class Game {
    * Null before the first frame or with a lost device.
    */
   snapshot(options: { full?: boolean; maxSide?: number } = {}): HTMLCanvasElement | null {
-    if (!this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
+    if (this.holdDraws || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const before = this.renderer.getPixelRatio()
     const target = options.full ? snapshotPixelRatio(before, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), options.maxSide ?? 3840) : before
     if (target !== before) {
@@ -488,7 +501,7 @@ export class Game {
   /** Repaint a user-paused interface after its layout or press changes.
    * Physics and the simulation clock stay stopped. */
   redrawPaused(): void {
-    if (!this.started || !this.paused || document.hidden) return
+    if (this.holdDraws || !this.started || !this.paused || document.hidden) return
     this.drawWorldCapture(1)
   }
 
@@ -537,13 +550,26 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(): boolean {
-    if (this.startupFrames < 3 || this.quality.isLoading || this.startupWarm) return false
-    if (this.view() !== 'covered') return false
+    // The galaxy owns the moving picture throughout a held flight, even though its
+    // descent class normally means the world is visible. Cold startup must also wait.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const elapsed = performance.now() - this.last
     // Before first world entry nobody sees or shares this world: pace physics to 5 Hz (200 ms)
     // so Rapier WASM stops burning ~60 ms/s behind the initial lobby.
     if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
+  }
+
+  private traceSystems(list: System[], hook: 'fixedUpdate' | 'postPhysics' | 'update' | 'renderUpdate' | 'prepareWorldDraw',
+    dt: number, alpha: number, profile: FrameProfiler | null) {
+    for (let i = 0; i < list.length; i++) {
+      const system = list[i], label = this.traceLabels.get(system)!
+      const start = performance.now()
+      if (profile && hook !== 'prepareWorldDraw') profile.run(label.singleton, hook, dt, alpha)
+      else system[hook]?.call(system, dt, alpha)
+      const end = performance.now()
+      if (end - start > 2) longFrames.recordSpan(label.name, start, end)
+    }
   }
 
   private step(): void {
@@ -564,7 +590,8 @@ export class Game {
     this.accumulator += frameDt
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-      if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
+      if (longFrames.tracing) this.traceSystems(this.fixedSystems, 'fixedUpdate', FIXED_DT, 0, profile)
+      else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
       else {
         const list = this.fixedSystems
         for (let i = 0; i < list.length; i++) list[i].fixedUpdate?.(FIXED_DT)
@@ -574,7 +601,8 @@ export class Game {
       this.world.step()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
-      if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
+      if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)
+      else if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
       else {
         const list = this.postPhysicsSystems
         for (let i = 0; i < list.length; i++) list[i].postPhysics?.(FIXED_DT)
@@ -591,7 +619,8 @@ export class Game {
     this.performance.physicsMs = afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const updateStart = afterPhysics
-    if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
+    if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', frameDt, alpha, profile)
+    else if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
     else {
       const list = this.updateSystems
       for (let i = 0; i < list.length; i++) list[i].update?.(frameDt, alpha)
@@ -616,14 +645,10 @@ export class Game {
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
     const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
     const capped = pacing && sinceDraw < capMs
-    let draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
+    let draw = !held && !capped && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
     // have settled, so the browser compositor stops blending an unseen WebGPU layer every frame.
-    const hideCanvas = view === 'covered' && !draw && this.startupFrames >= 3 && !this.quality.isLoading && !this.startupWarm && !this.holdDraws && !this.applyingQuality
-    if (hideCanvas !== this.canvasHidden) {
-      this.canvasHidden = hideCanvas
-      this.canvas.style.visibility = hideCanvas ? 'hidden' : ''
-    }
+    this.setCanvasHidden(this.holdDraws || (view === 'covered' && !draw && this.startupFrames >= 3 && !this.quality.isLoading && !this.startupWarm && !this.applyingQuality))
     // The first startup draw behind the opaque galaxy is a request for its pipelines, not a draw:
     // the draws follow once they are built (requestStartupPipelines, worldDrawDue). A single
     // catch-up pass runs right before frame 1 in case systems activated new materials during
@@ -639,7 +664,8 @@ export class Game {
     if (draw) {
       const drawDt = Math.min(0.1, this.renderDt)
       this.renderDt = 0
-      if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
+      if (longFrames.tracing) this.traceSystems(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha, profile)
+      else if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
       else {
         const list = this.renderUpdateSystems
         for (let i = 0; i < list.length; i++) list[i].renderUpdate?.(drawDt, alpha)
@@ -652,7 +678,8 @@ export class Game {
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
       const prepList = this.prepareWorldDrawSystems
-      for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
+      if (longFrames.tracing) this.traceSystems(prepList, 'prepareWorldDraw', 0, 0, null)
+      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (profile) {
@@ -704,9 +731,14 @@ export class Game {
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
     metrics.pipelinesLive = pipelines?.live ?? null
     metrics.pipelinesFresh = pipelines?.fresh ?? null
+    metrics.intervalForeground = longFrames.lastIntervalForeground
+    const heap = longFrames.tracing ? (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize : undefined
+    longFrames.resources(this.scene.userData.skyEnvironment?.captures ?? null, this.renderer.getPixelRatio(),
+      this.postChain ? this.postChain.activeGraphKey ?? null : 'off', metrics.pipelinesFresh, heap ?? null)
+    if (draw && longFrames.tracing) longFrames.probeQueue((this.renderer.backend as { device?: GPUDevice }).device?.queue)
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
-    if (!this.applyingQuality && judged) {
+    if (!this.holdDraws && !this.applyingQuality && judged) {
       // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
       // in slices (takeCoveredClimb). A climb to Cinematic or Ultra is applied on the covered frame
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
@@ -719,8 +751,8 @@ export class Game {
       this.quality.frame(metrics, view === 'playing')
       const lost = (this.renderer as unknown as GuardedRenderer)._isDeviceLost
       const phoneCoveredHold = view === 'covered' && deviceClassSync() === 'phone'
-      if (view !== 'playing' && !phoneCoveredHold && sliced && !this.climbJob && this.quality.pendingClimbReady() && !this.holdDraws && !lost) this.climbJob = this.takeCoveredClimb()
-      else if (view !== 'playing' && !phoneCoveredHold && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !this.holdDraws && !lost) {
+      if (view !== 'playing' && !phoneCoveredHold && sliced && !this.climbJob && this.quality.pendingClimbReady() && !lost) this.climbJob = this.takeCoveredClimb()
+      else if (view !== 'playing' && !phoneCoveredHold && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !lost) {
         // Cinematic or Ultra, just applied on this covered frame: its pipelines are built now, in
         // this frame, with the render scale it brings (the frame's last draw).
         this.quality.takePixelRatio(); this.viewFit?.fit()
@@ -729,13 +761,11 @@ export class Game {
     }
     // Play asked for before the covered climb is done (Resume pressed early): the shell's veil
     // stands until it is, so the wait is a wait and never a frozen frame in play.
-    if (this.climbJob && view === 'playing' && !this.climbVeiled) {
+    if (!this.holdDraws && this.climbJob && view === 'playing' && !this.climbVeiled) {
       this.climbVeiled = true
       this.onCoveredClimb?.(this.climbLevel, this.climbJob)
       this.climbRun?.veilShown()
     }
-    // The shell holds draws while a world is prepared or left under cover: no climb continues then.
-    if (this.climbJob && this.holdDraws) this.abortCoveredClimb()
   }
 
   /**
@@ -842,6 +872,13 @@ export class Game {
   }
 
   private climbRun: CoveredClimbRun | null = null
+  private heldClimbRollback?: () => void
+
+  private finishHeldClimb(): void {
+    const restore = this.heldClimbRollback
+    this.heldClimbRollback = undefined
+    restore?.()
+  }
   /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
   abortCoveredClimb(): void { this.climbRun?.abort() }
 
@@ -971,7 +1008,11 @@ export class Game {
       else if (climbed) {
         // Out of time behind the veil counts against the level (backoff, then no more tries this
         // session); a world that went away, or a failure, only puts the level back.
-        q.abandonClimb(from, to, outcome === 'veil')
+        if (outcome === 'aborted' && this.holdDraws) {
+          // Reapplying a preset runs terrain and vehicle listeners. Wait for the
+          // cloud, unless another quality choice has already superseded this climb.
+          this.heldClimbRollback = () => { if (q.governor.level === to) q.abandonClimb(from, to, false) }
+        } else q.abandonClimb(from, to, outcome === 'veil')
         this.climbStats.abandoned++
         longFrames.event('Covered climb abandoned')
         console.warn('Covered climb abandoned:', outcome === 'veil' ? `not done ${CLIMB_VEIL_MS / 1000} s after the veil went up` : outcome === 'aborted' ? 'the world changed' : 'it failed')
@@ -984,12 +1025,19 @@ export class Game {
     }
   }
 
-  /**
-   * While true the world is not drawn at all. The shell sets it while the galaxy covers the
-   * world and the world is being prepared: a frame drawn then would compile, on the spot,
-   * whatever shader it met first, which is the stall precompile() exists to avoid.
-   */
-  holdDraws = false
+  private drawsHeld = false
+  private drawHoldGeneration = 0
+  /** The galaxy owns presentation until handoff. Only its explicit, covered precompile may draw. */
+  get holdDraws(): boolean { return this.drawsHeld }
+  set holdDraws(held: boolean) {
+    if (this.drawsHeld === held) return
+    this.drawsHeld = held
+    this.setCanvasHidden(held)
+    if (held) {
+      this.drawHoldGeneration++
+      this.abortCoveredClimb()
+    } else this.finishHeldClimb()
+  }
   private applyingQuality = false
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
   manualQualityFallbacks = 0
@@ -1171,7 +1219,13 @@ export class Game {
    * own render context, and materials it built read camera uniforms that never updated.
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
+    if (this.holdDraws && this.climbJob) await this.climbJob
+    this.finishHeldClimb()
     this.quality?.prepareForEntry?.()
+    // A rotation during the pan only measured the canvas. Warm the actual target
+    // size behind the cloud before the first frame the player will see.
+    this.quality?.takePixelRatio?.()
+    this.viewFit?.fit()
     this.entryQualityLevel = this.quality?.governor.level
     this.incompleteEntryLevel = this.entryQualityLevel
     const start = performance.now()
@@ -1403,27 +1457,38 @@ export class Game {
         preparedLevels.add(level)
       }
     }
-    // The full scene's shadow and post passes can spend the entry budget before the
-    // parked vehicle sweep. Request and confirm the active submarine's actual draws first.
+    // Request and confirm these live scene pipelines before scenery or the parked fleet
+    // can exhaust the covered entry budget. Keep lights in their normal camera layers.
+    const volcanics = this.systems.find(system => system.drawEntryMist)
     const submarine = this.systems.find(system => system.drawEntrySubmarine)
-    let drewSubmarine = false
-    const drawSubmarine = () => submarine?.drawEntrySubmarine?.(root => {
-      drewSubmarine = true
+    let drewPriority = false
+    const drawOnly = (root: THREE.Object3D, kind?: string) => {
+      drewPriority = true
       const keep = new Set<THREE.Object3D>()
       root.traverse(object => keep.add(object))
       const omit: THREE.Object3D[] = []
       this.scene.traverse(object => {
         if ((object as THREE.Mesh).material && !keep.has(object)) omit.push(object)
       })
-      progress?.('Preparing submarine fittings')
-      draw('hovercraft', 'all', root, omit)
-    })
-    drawSubmarine()
-    if (drewSubmarine && batch && discover) {
+      // "settled" uses precisely the visible mist, including both transparent sides.
+      draw(kind, kind ? 'all' : 'settled', root, omit)
+    }
+    const drawPriority = () => {
+      volcanics?.drawEntryMist?.(mesh => {
+        progress?.('Preparing waterfall mist')
+        drawOnly(mesh)
+      })
+      submarine?.drawEntrySubmarine?.(root => {
+        progress?.('Preparing submarine fittings')
+        drawOnly(root, 'hovercraft')
+      })
+    }
+    drawPriority()
+    if (drewPriority && batch && discover) {
       if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       discover = false
-      try { drawSubmarine() }
+      try { drawPriority() }
       finally { discover = true }
     }
     await sweep()
@@ -1475,6 +1540,7 @@ export class Game {
   }
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
+    readonly activeGraphKey?: string | null
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
@@ -1502,10 +1568,15 @@ export class Game {
   /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
   private draws = 0
   private canvasHidden = false
+  private setCanvasHidden(hidden: boolean): void {
+    if (this.canvasHidden === hidden) return
+    this.canvasHidden = hidden
+    this.canvas.style.visibility = hidden ? 'hidden' : ''
+  }
   private shell: Element | null = null
   /** True while the opaque lobby covers the world and no world draw is due (visual-only systems may skip updates). */
   get coveredIdle(): boolean {
-    return this.view() === 'covered' && !this.worldDrawDue('covered')
+    return this.holdDraws || (this.view() === 'covered' && !this.worldDrawDue('covered'))
   }
   /**
    * Whether the world is drawn this frame, the view allowing: always in play; behind the opaque
@@ -1513,7 +1584,7 @@ export class Game {
    * prepare before the world's first draw (Environment's first sky capture) ask this in update.
    */
   worldDrawDue(view = this.view()): boolean {
-    if (view === 'covered' && this.startupWarm) return false
+    if (this.holdDraws || (view === 'covered' && this.startupWarm)) return false
     return view !== 'covered' || this.startupFrames < 3 || this.quality.isLoading
   }
   /**
@@ -1535,6 +1606,7 @@ export class Game {
    * path is unavailable (WebGL 2) or nothing was pending: the real draws follow this frame as before.
    */
   private requestStartupPipelines(frameMs: number, alpha: number, catchUp = false): Promise<void> | null {
+    if (this.holdDraws) return null
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
     if (!batch) return null
     this.startupWarmPasses++
@@ -1586,14 +1658,20 @@ export class Game {
       })
     }
     runSlice(0)
+    const generation = this.drawHoldGeneration
     const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
     return (async () => {
+      let submitted = 1
       for (let i = 1; i < activeGroups.length; i++) {
         await yieldTurn()
+        // A planet tap can land between slices. Discard this scene's remaining groups,
+        // even if its flight has since been cancelled and the lobby is visible again.
+        if (generation !== this.drawHoldGeneration) { this.startupWarmPasses = 0; break }
         if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) break
         runSlice(i)
+        submitted++
       }
-      recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start, `${activeGroups.length} slices`)
+      recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start, `${submitted} slices`)
       const ok = await batch.ready()
       recordStartupPhase('frame 1 pipelines built', start, ok ? undefined : 'a pipeline failed; the real draw retries it')
       this.startupWarm = null

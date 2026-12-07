@@ -92,6 +92,8 @@ export interface Terrain {
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
    */
   viewHeightAt?(x: number, z: number, y: number): number
+  /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
+  isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** Base grid spacing for exact visual segment/triangle intersection samples. */
   readonly renderCellSize?: number
   /** Unit ground normal at a world position. */

@@ -1,25 +1,63 @@
+import { HitchEvidence, type QueueProbe } from './hitchEvidence'
+import { flashSwitches } from './flashSwitches'
+
 /** Start-to-start game-frame intervals. Spans are synchronous and inclusive: a pipeline
  * creation inside a render call appears in both rows. Neither measures GPU execution. */
 const CAPACITY = 512
 const CAPACITY_MASK = CAPACITY - 1
 const PLAY_CAPACITY = 32768
 const PLAY_MASK = PLAY_CAPACITY - 1
-const LABELS = 64
+const TRAIL = 5
+const SPIKE_MS = 100
 const EVENTS = 12
 const THRESHOLD_MS = 1000 / 30
 
-function sample() {
+function context() {
+  return { frame: 0, startMs: 0, intervalMs: 0, focus: 'foreground', view: '',
+    probe: null as QueueProbe | null, captures: null as number | null, pixelRatio: null as number | null, postKey: null as string | null,
+    pipelinesFresh: null as number | null, heapBytes: null as number | null }
+}
+
+function crumb() {
+  return { ...context(), eventCount: 0, spanCount: 0, events: [] as string[], ids: [] as number[], ms: [] as number[], calls: [] as number[] }
+}
+
+function copyContext(to: ReturnType<typeof context>, from: ReturnType<typeof context>) {
+  to.frame = from.frame; to.startMs = from.startMs; to.intervalMs = from.intervalMs
+  to.focus = from.focus; to.view = from.view; to.captures = from.captures; to.pixelRatio = from.pixelRatio
+  to.probe = from.probe; to.postKey = from.postKey; to.pipelinesFresh = from.pipelinesFresh; to.heapBytes = from.heapBytes
+}
+
+function copyValues<T>(to: T[], from: T[], length = from.length) {
+  for (let i = 0; i < length; i++) to[i] = from[i]
+}
+
+function sample(labels: number) {
   return {
-    frame: 0, startMs: 0, intervalMs: 0, callbackMs: 0,
-    accountedMs: 0, focus: 'foreground', partialCoverage: false, backend: '', quality: -1, vehicle: '', view: '', warmVehicle: '', lastEvent: '', lastEventMs: 0,
-    counts: new Uint32Array(LABELS), ms: new Float64Array(LABELS),
+    ...context(), callbackMs: 0, trail: [] as ReturnType<typeof crumb>[], trailCount: 0,
+    accountedMs: 0, partialCoverage: false, backend: '', quality: -1, vehicle: '', warmVehicle: '', lastEvent: '', lastEventMs: 0,
+    counts: new Uint32Array(labels), ms: new Float64Array(labels),
     events: new Array<string>(EVENTS).fill(''), eventCount: 0, eventsTruncated: false,
   }
 }
 
 export class LongFrames {
-  private readonly ring = Array.from({ length: CAPACITY }, sample)
-  private readonly current = sample()
+  private readonly evidence: HitchEvidence
+  constructor(trace = false) {
+    const labels = trace ? 256 : 64
+    this.ring = Array.from({ length: CAPACITY }, () => sample(labels))
+    this.current = sample(labels)
+    this.evidence = new HitchEvidence(trace)
+  }
+  get tracing() { return this.evidence.enabled }
+  private readonly recent = Array.from({ length: TRAIL }, crumb)
+  private recentCount = 0
+  private freezes = 0
+  lastIntervalForeground = false
+  private readonly playFrames = new Float64Array(PLAY_CAPACITY)
+  private readonly playStarts = new Float64Array(PLAY_CAPACITY)
+  private readonly ring: ReturnType<typeof sample>[]
+  private readonly current: ReturnType<typeof sample>
   private readonly labels = ['Other instrumented work']
   private readonly ids = new Map<string, number>()
   private active = false
@@ -74,12 +112,16 @@ export class LongFrames {
   start() { return performance.now() }
   end(name: string, start: number) {
     if (!this.active) return
+    this.recordSpan(name, start, performance.now())
+  }
+
+  recordSpan(name: string, start: number, end: number) {
+    if (!this.active) return
     let id = this.ids.get(name)
     if (id === undefined) {
-      if (this.labels.length >= LABELS) id = 0
+      if (this.labels.length >= this.current.ms.length) id = 0
       else { id = this.labels.length; this.labels.push(name); this.ids.set(name, id) }
     }
-    const end = performance.now()
     this.current.ms[id] += end - start
     this.coverOutsideCallback(start, end)
     this.current.counts[id]++
@@ -99,14 +141,31 @@ export class LongFrames {
    * input and network handlers that ran between the two callbacks. */
   begin(now: number, frame: number, backend: string, quality: number, vehicle: string) {
     const row = this.current
+    this.lastIntervalForeground = this.active && row.focus === 'foreground'
+    if (this.active) row.intervalMs = now - row.startMs
     if (this.active && row.focus === 'foreground' && row.view === 'playing') {
       const at = this.played++ & PLAY_MASK
+      this.playFrames[at] = row.frame
+      this.playStarts[at] = row.startMs
+      if (row.intervalMs > 1000) this.freezes++
       this.playEnds[at] = now
       this.playDurations[at] = now - row.startMs
     }
     if (this.active && now - row.startMs > THRESHOLD_MS) {
       const saved = this.ring[this.sequence++ & CAPACITY_MASK]
-      saved.startMs = row.startMs; saved.intervalMs = now - row.startMs
+      copyContext(saved, row)
+      saved.trailCount = 0
+      if (row.intervalMs >= SPIKE_MS) {
+        for (let i = Math.max(0, this.recentCount - TRAIL); i < this.recentCount; i++) {
+          const previous = this.recent[i % TRAIL]
+          const index = saved.trailCount++
+          const copy = saved.trail[index] ?? (saved.trail[index] = crumb())
+          copyContext(copy, previous)
+          copy.spanCount = previous.spanCount; copy.eventCount = previous.eventCount
+          copyValues(copy.events, previous.events, copy.eventCount); copyValues(copy.ids, previous.ids, copy.spanCount)
+          copyValues(copy.ms, previous.ms, copy.spanCount); copyValues(copy.calls, previous.calls, copy.spanCount)
+        }
+      }
       saved.frame = row.frame; saved.callbackMs = row.callbackMs
       saved.backend = row.backend; saved.quality = row.quality; saved.vehicle = row.vehicle; saved.view = row.view; saved.warmVehicle = row.warmVehicle
       saved.focus = row.focus
@@ -146,6 +205,21 @@ export class LongFrames {
       saved.eventCount = row.eventCount; saved.eventsTruncated = row.eventsTruncated
       for (let i = 0; i < row.eventCount; i++) saved.events[i] = row.events[i]
     }
+    if (this.active) {
+      const slot = this.recent[this.recentCount++ % TRAIL]
+      copyContext(slot, row)
+      copyValues(slot.events, row.events, row.eventCount)
+      slot.spanCount = 0; slot.eventCount = row.eventCount
+      for (let i = 0; i < this.labels.length; i++) {
+        if (row.ms[i] > 2) {
+          const j = slot.spanCount++
+          slot.ids[j] = i; slot.ms[j] = row.ms[i]; slot.calls[j] = row.counts[i]
+        }
+      }
+    }
+    this.evidence.begin(frame)
+    row.captures = row.heapBytes = row.pipelinesFresh = row.pixelRatio = null
+    row.probe = null; row.postKey = null
     this.finishedCallback = false
     this.regions = 0
     row.partialCoverage = false
@@ -162,11 +236,40 @@ export class LongFrames {
     this.current.warmVehicle = warmVehicle ?? ''
   }
 
+  resources(captures: number | null, pixelRatio: number, postKey: string | null, pipelinesFresh: number | null, heapBytes: number | null) {
+    const row = this.current
+    row.captures = captures; row.pixelRatio = pixelRatio; row.postKey = postKey
+    row.pipelinesFresh = pipelinesFresh; row.heapBytes = heapBytes
+  }
+
+  probeQueue(queue: GPUQueue | undefined) {
+    if (this.current.focus === 'foreground' && this.current.view === 'playing') {
+      this.current.probe = this.evidence.probe(queue, this.current.frame, this.current.startMs)
+    }
+  }
+
+  readHitchIntervals(after = 0) {
+    const first = Math.max(0, this.played - PLAY_CAPACITY)
+    const frames = []
+    for (let i = Math.max(first, Math.trunc(after)); i < this.played; i++) {
+      const at = i & PLAY_MASK
+      frames.push({ sequence: i + 1, frame: this.playFrames[at], startMs: this.playStarts[at], intervalMs: this.playDurations[at] })
+    }
+    return { cursor: this.played, lost: Math.max(0, first - after), frames }
+  }
+
+  private resourceReport(s: ReturnType<typeof context>) {
+    const gpuQueueMs = s.probe?.latencyMs ?? null
+    return { captures: s.captures, pixelRatio: s.pixelRatio, postKey: s.postKey, pipelinesFresh: s.pipelinesFresh,
+      heapBytes: s.heapBytes, gpuQueueMs, gpuQueueFrame: s.probe?.frame ?? null }
+  }
+
   finish(now: number) { this.current.callbackMs = now - this.current.startMs; this.finishedCallback = true }
-  pause() { this.active = false; this.lastEvent = '' }
+  pause() { this.active = false; this.recentCount = 0; this.lastEvent = '' }
 
   /** Allocate report objects only when a probe requests them. Poll by cursor on long runs. */
   read(after = 0) {
+    this.evidence.flush()
     const first = Math.max(0, this.sequence - CAPACITY)
     const frames = []
     for (let i = Math.max(first, Math.trunc(after)); i < this.sequence; i++) {
@@ -179,9 +282,49 @@ export class LongFrames {
         callbackMs: s.callbackMs, accountedMs: s.accountedMs, unaccountedMs: s.intervalMs - s.accountedMs,
         focus: s.focus, partialCoverage: s.partialCoverage, backend: s.backend, quality: s.quality, vehicle: s.vehicle, view: s.view, warmVehicle: s.warmVehicle || null,
         lastObservedEvent: s.lastEvent || null, lastObservedEventMs: s.lastEvent ? s.lastEventMs : null,
-        events: s.events.slice(0, s.eventCount), eventsTruncated: s.eventsTruncated, spans })
+        events: s.events.slice(0, s.eventCount), eventsTruncated: s.eventsTruncated, spans,
+        ...this.resourceReport(s), browserEntries: this.evidence.overlapping(s.startMs, s.startMs + s.intervalMs),
+        breadcrumbs: s.trail.slice(0, s.trailCount).map(b => ({
+          frame: b.frame, startMs: b.startMs, intervalMs: b.intervalMs, focus: b.focus, view: b.view,
+          events: b.events.slice(0, b.eventCount), spans: b.ids.slice(0, b.spanCount).map((id, j) => ({ name: this.labels[id], calls: b.calls[j], ms: b.ms[j] })),
+          ...this.resourceReport(b), browserEntries: this.evidence.overlapping(b.startMs, b.startMs + b.intervalMs),
+        })) })
     }
     return { cursor: this.sequence, lost: Math.max(0, first - after), thresholdMs: THRESHOLD_MS, frames }
+  }
+
+  hitchReport() {
+    const { frames, cursor, lost } = this.read()
+    const spikes = frames.filter(f => f.intervalMs >= SPIKE_MS && f.focus === 'foreground' && f.view === 'playing')
+    const evidence = new Map<string, { name: string; relation: string; spikes: number; maxMs: number }>()
+    for (const spike of spikes) {
+      const counted = new Set<string>()
+      function note(name: string, relation: string, ms = 0) {
+        const key = relation + ':' + name
+        const item = evidence.get(key) ?? { name, relation, spikes: 0, maxMs: 0 }
+        if (!counted.has(key)) { item.spikes++; counted.add(key) }
+        item.maxMs = Math.max(item.maxMs, ms)
+        evidence.set(key, item)
+      }
+      let previous: (typeof spike.breadcrumbs)[number] | undefined
+      for (const f of [...spike.breadcrumbs, spike]) {
+        const relation = f === spike ? 'during interval' : 'preceding frame'
+        for (const entry of f.browserEntries) note(entry.type, relation + ' (browser overlap)', entry.durationMs)
+        for (const event of f.events) note(event, relation)
+        for (const span of f.spans) if (span.ms > 2) note(span.name, relation, span.ms)
+        if (f.pipelinesFresh) note('New pipelines', relation)
+        if (f.gpuQueueMs !== null) note('GPU queue completion latency', relation, f.gpuQueueMs)
+        if (previous) {
+          if (previous.captures !== null && f.captures !== null && f.captures > previous.captures) note('Sky environment capture', relation)
+          if (previous.pixelRatio !== null && f.pixelRatio !== null && f.pixelRatio !== previous.pixelRatio) note('Pixel ratio change', relation)
+          if (previous.postKey !== null && f.postKey !== null && f.postKey !== previous.postKey) note('Post graph change', relation)
+          if (previous.heapBytes !== null && f.heapBytes !== null && f.heapBytes < previous.heapBytes) note('Observed heap decrease', relation)
+        }
+        previous = f
+      }
+    }
+    const ranked = [...evidence.values()].sort((a, b) => b.spikes - a.spikes || b.maxMs - a.maxMs)
+    return { cursor, lost, foregroundGameplayFreezesOver1000Ms: this.freezes, coverage: this.evidence.coverage(), ranked, spikes }
   }
 
   playReportLines(now = performance.now()) {
@@ -214,6 +357,16 @@ export class LongFrames {
       }
     }
     lines.push(`Excluded background or focus-return long frames: ${this.excluded}`)
+    const report = this.hitchReport()
+    lines.push(`Foreground gameplay freezes over 1000 ms: ${this.freezes}`)
+    if (report.spikes.length) {
+      lines.push('Hitch evidence ranked by affected spikes. Preceding work is correlation; inclusive spans can overlap.')
+      for (const e of report.ranked.slice(0, 8)) lines.push(`  ${e.name} (${e.relation}): ${e.spikes} spikes${e.maxMs ? `, max ${e.maxMs.toFixed(1)} ms` : ''}`)
+      for (const spike of report.spikes.slice(-3)) {
+        lines.push(`  #${spike.frame} ${spike.intervalMs.toFixed(1)} ms, preceding frames: ${spike.breadcrumbs.map(b =>
+          '#' + b.frame + ' ' + b.intervalMs.toFixed(1) + ' ms ' + [...b.events, ...b.spans.map(s => s.name)].join(', ')).join(' | ')}`)
+      }
+    }
     return lines
   }
 
@@ -231,7 +384,7 @@ export class LongFrames {
       ', level ' + last.quality + ', ' + last.vehicle + '). Largest span: ' + span + '.'
   }
 }
-export const longFrames = new LongFrames()
+export const longFrames = new LongFrames(flashSwitches.hitchTrace)
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const syncFocus = () => longFrames.focusChanged(!document.hidden && document.hasFocus(), performance.now())

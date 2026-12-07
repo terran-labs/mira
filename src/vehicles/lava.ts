@@ -1,4 +1,4 @@
-import { hoverSubMode } from '../../shared/previewParams'
+import { buggySkipCoastDrag, hoverSubMode } from '../../shared/previewParams'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
@@ -163,6 +163,7 @@ export const waterTyrePull=defineParam({...W,id:'water.tyrePull',label:'Buggy: s
 export const waterSkimAbove=defineParam({...W,id:'water.buggy.skimAbove',label:'Buggy: skims on flat out above this share of top speed',default:.85,min:.3,max:1.2,step:.01})
 /** The buggy's top speed on the flat per unit of buggy.speed (the handling report: 101.8 m/s at 30). */
 export const BUGGY_TOP_PER_SPEED=101.8/30
+const skipCoast={drag:0,dt:0}
 const skipKeel:SkipKeel={grip:0,skeg:0,steer:0,rearSteer:0}
 /** Seconds a skim is held after the tyres last touched; the speed hold's gain (1/s) and its most pull (m/s²). */
 const SKIM_HOLD=1.5,SKIM_GAIN=2,SKIM_MAX_PULL=30
@@ -318,13 +319,23 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    const sp=spSq>1?Math.sqrt(spSq):1
    const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/sp))
    skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
-   state.skipping=applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown)
+   let drive=input.y
+   if(drive<0&&buggySkipCoastDrag.value>0){
+    // Reverse while rolling forward is regenerative braking. Once travelling backwards
+    // the same input drives the buggy and relieves the water drag again.
+    const {x:rx,y:ry,z:rz,w:rw}=cachedRot
+    const forward=-(2*(rx*rz+rw*ry)*v.x+2*(ry*rz-rw*rx)*v.y+(1-2*(rx*rx+ry*ry))*v.z)
+    if(forward<0)drive=-drive
+   }
+   skipCoast.drag=buggySkipCoastDrag.value*(1-THREE.MathUtils.clamp(drive,0,1))
+   skipCoast.dt=dt
+   state.skipping=applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips,0,patch,liquidKnown,skipCoast)
   } else {
    state.skipping=0
   }
   // Flat out near top speed the tyres hold the skim (water.buggy.skimAbove): they cancel the
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
-  // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. Coasting does nothing.
+  // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. The next wet tyre contact then applies coasting drag.
   if(!lava){
    const flatOut=THREE.MathUtils.smoothstep(input.y,.9,1)
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)

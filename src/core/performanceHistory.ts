@@ -56,7 +56,7 @@ export class PerformanceHistory {
    * touch. Returns true about once a second while they are changing, so listeners hear about
    * freezes in the menu, where no history point is produced.
    */
-  observe(metrics: FrameMetrics, visible: boolean): boolean {
+  observe(metrics: FrameMetrics & { intervalForeground?: boolean }, visible: boolean): boolean {
     const ms = metrics.frameMs
     if (typeof metrics.pipelinesLive === 'number' && typeof metrics.pipelinesFresh === 'number') {
       if (!this.pipelines || metrics.pipelinesFresh > 0 || this.pipelines.live !== metrics.pipelinesLive) {
@@ -66,7 +66,7 @@ export class PerformanceHistory {
       }
       this.pipelineWindow = (this.pipelineWindow ?? 0) + metrics.pipelinesFresh
     }
-    if (!visible || !Number.isFinite(ms) || ms <= 0) return false
+    if (!visible || metrics.intervalForeground === false || !Number.isFinite(ms) || ms <= 0) return false
     if (ms > 50) {
       this.over50++
       if (ms > 1000) this.over1000++
@@ -87,9 +87,10 @@ export class PerformanceHistory {
     this.warmup = this.slow = 0; this.recommendation = null
   }
   ignore() { this.ignored = true; this.resetEvidence() }
-  sample(metrics: FrameMetrics, eligible: boolean, quality: EffectiveQuality, bots?: PerformanceBots | null | (() => PerformanceBots | null)): boolean {
+  sample(metrics: FrameMetrics & { intervalForeground?: boolean }, eligible: boolean, quality: EffectiveQuality, bots?: PerformanceBots | null | (() => PerformanceBots | null)): boolean {
     const ms = metrics.frameMs
-    if (!eligible || !Number.isFinite(ms) || ms <= 0 || ms > PERFORMANCE_POLICY.interruptedMs) {
+    const freeze = ms > PERFORMANCE_POLICY.interruptedMs
+    if (!eligible || metrics.intervalForeground === false || !Number.isFinite(ms) || ms <= 0 || (freeze && metrics.intervalForeground !== true)) {
       const changed = this.recommendation !== null
       this.resetEvidence(); return changed
     }
@@ -113,12 +114,18 @@ export class PerformanceHistory {
     const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: p50, p90Ms: p90, p95Ms: p95, physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
-    this.warmup += this.elapsed
+    // A freeze closes the window and is its largest sample. Keep it in history,
+    // but judge sustained pressure only from the other intervals in the window.
+    const pressureMs = freeze ? this.elapsed - ms : this.elapsed
+    const pressureFrames = freeze ? n - 1 : n
+    this.warmup += pressureMs
     const fps = 1000/point.frameMs
     // Match the governor's p90 pressure test. Let Auto exhaust its cheap sheds first.
     const exhausted = !quality.auto || quality.rung === quality.rungs - 1
-    const slow = point.p90Ms > 1000 / quality.targetFps / PERFORMANCE_POLICY.slowRatio
-    this.slow = exhausted && slow ? this.slow + this.elapsed : 0
+    if (pressureFrames > 0) {
+      const slow = sorted[Math.floor(pressureFrames * .9)] > 1000 / quality.targetFps / PERFORMANCE_POLICY.slowRatio
+      this.slow = exhausted && slow ? this.slow + pressureMs : 0
+    }
     // Bots are part of the offer when they measurably cost frames: fewer bots, or a lower level
     // with the bots as they are. At the lowest level fewer bots is the only offer.
     const currentBots = typeof bots === 'function' ? bots() : bots

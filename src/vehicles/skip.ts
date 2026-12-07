@@ -20,7 +20,8 @@
  * with vt the speed along the surface. That is a spring that stiffens with speed, so a hull
  * falling onto the water fast and flat bounces; a damper sized from `water.skip.keep` makes each
  * bounce keep that share of its up-and-down energy at any speed, and friction
- * (`water.skip.friction` times the push) sheds speed along the surface each time. Below
+ * (`water.skip.friction` times the push) sheds speed along the surface each time. Buggy tyres
+ * also shed speed in proportion to their surface velocity through `water.buggy.skipCoastDrag` as throttle eases. Below
  * `water.skip.minSpeed`, or steeper than `water.skip.angle`, there is no lift: the hull goes in.
  * After a few skips it is below its planing speed and settles into its ordinary water state.
  *
@@ -41,10 +42,8 @@ const P = { group: 'Water', scope: 'world' as const }
  * keeps the zorbed buggy's planing speed at the old zorb.skipSpeed of 10 m/s, and gives the
  * buggy's own hull about the old water.buggy.planingSpeed of 10 m/s.
  *
- * Friction 0.15 and energy kept 0.7 make a buggy a skipped stone: at its top speed, coasting,
- * about six skips that visibly shorten, below its planing speed within about 230 m; at full
- * throttle no further; at twice its planing speed still several. The zorb keeps its old feel
- * (0.03 and 0.5) through its own factors, water.zorb.skipFriction 0.2 and skipKeep 5/7.
+ * Tyre contact slows the coasting buggy. At full throttle its powered skim cancels the
+ * tangential friction. The zorb uses its own factors, water.zorb.skipFriction and skipKeep.
  */
 export const skipPlaningScale = defineParam({ ...P, id: 'water.skip.planingScale', label: 'Skip: planing speed scale', default: 2.05, min: 0.2, max: 5, step: 0.05 })
 /** Speed along the surface (m/s) below which the water gives no planing lift at all. */
@@ -72,6 +71,9 @@ export function planingSpeed(mass: number, area: number, g: number, factor = 1):
   return skipPlaningScale.value * factor * Math.sqrt(mass * g / area)
 }
 
+/** Wet-contact drag left after throttle, in inverse seconds, and the physics step in seconds. */
+export interface SkipCoast { drag: number; dt: number }
+
 /** One contact of a planing patch with the water. */
 export interface SkipContact {
   /** How wet this contact's part of the patch is, 0 dry to 1 wholly wet. */
@@ -91,6 +93,7 @@ export interface SkipContact {
   /** The vehicle kind's factors on water.skip.friction and water.skip.keep (water.<kind>.skipFriction, skipKeep), default 1. */
   friction?: number
   keep?: number
+  coast?: SkipCoast
 }
 /** Force per unit of the hull's whole mass, and the lift over weight it came from (0 when none). */
 export interface SkipForce { x: number; y: number; z: number; q: number; /** The friction part of it, along the surface. */ fx?: number; fy?: number; fz?: number }
@@ -135,7 +138,13 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   }
   // The water pushes, never pulls: the damper only eases the push as the hull leaves.
   const push = Math.max(0, lift - 2 * zeta * Math.sqrt(c.g * q / c.full) * c.share * un)
-  const drag = vt > 1e-6 ? skipFriction.value * (c.friction ?? 1) * push / vt : 0
+  let drag = vt > 1e-6 ? skipFriction.value * (c.friction ?? 1) * push / vt : 0
+  if (c.coast && c.coast.drag > 0) {
+    // Multiply surface velocity by the wet tyre's load in units of body weight.
+    // Implicit damping per quarter of the mass keeps all four contacts dissipative.
+    const rate = c.coast.drag * push / c.g
+    drag += rate / (1 + 4 * c.coast.dt * rate)
+  }
   out.x = c.nx * push - tx * drag
   out.y = c.ny * push - ty * drag
   out.z = c.nz * push - tz * drag
@@ -408,7 +417,8 @@ export interface SkipKnown {
 }
 
 const INV_SKIP_FULL_DEPTH = 1 / SKIP_FULL_DEPTH
-export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips, bowPitch = 0, knownPatch?: PlaningPatch | null, known?: SkipKnown): number {
+export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips, bowPitch = 0, knownPatch?: PlaningPatch | null, known?: SkipKnown, coast?: SkipCoast): number {
+  skipFrictionApplied.x = skipFrictionApplied.y = skipFrictionApplied.z = 0
   if (!(buoyancy > 0) || (known?.kinematic ?? body.isKinematic())) return 0
   if (atSurface !== undefined && !(atSurface > 0) && !strikes) return 0
   const patch = knownPatch !== undefined ? knownPatch : planingPatch(body)
@@ -420,6 +430,7 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   const tyres = wheels && wheels.radius > 0 && body.addForceAtPoint ? wheels : undefined
   contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = tyres ? 0.25 * wheelSkipLift.value : 0.25
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
+  contact.coast = coast
   // Push (per unit of the hull's mass) a tyre may apply at itself: water.buggy.wheelTorque of its quarter of the weight.
   const tyreCap = tyres ? Math.max(0, wheelSkipTorque.value) * g * 0.25 : 0
   // Precompute body orthonormal basis (X=tyreAxle, Y=tyreUp, Z=fwd) directly from r without rq.set + 2x applyQuaternion.
@@ -443,7 +454,6 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   let netFx = 0, netFy = 0, netFz = 0
   let netTx = 0, netTy = 0, netTz = 0
   meanN.set(0, 0, 0); meanFlow.x = 0; meanFlow.z = 0
-  skipFrictionApplied.x = skipFrictionApplied.y = skipFrictionApplied.z = 0
   const baseY = tyres ? (bottom ?? patch.bottom) + tyres.radius : (bottom ?? patch.bottom)
   const upBaseX = p.x + tyreUp.x * baseY + (tyres ? tyreDown.x * tyres.radius : 0)
   const upBaseY = p.y + tyreUp.y * baseY + (tyres ? tyreDown.y * tyres.radius : 0)

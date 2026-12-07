@@ -21,7 +21,7 @@
 import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
-import { headlampOptics } from '../../../shared/previewParams'
+import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
 
 export interface LampPose {
   /** The right-hand lamp in the vehicle's frame at design size, metres (the left mirrors x). */
@@ -88,12 +88,12 @@ export function lampPoseFor(kind: string): LampPose {
 }
 
 /** The axis's angle below the vehicle's forward direction, radians. */
-export function lampPitch(pose: LampPose): number { return Math.atan2(pose.restHeight, Math.max(.5, pose.landing)) }
+export function lampPitch(pose: LampPose, scale = 1): number { return Math.atan2(pose.restHeight, Math.max(.5, pose.landing * scale)) }
 
 let lastAxisH = NaN, lastAxisL = NaN, lastAxisY = 0, lastAxisZ = -1
 /** The axis in the vehicle's frame (forward is -z). */
-export function lampAxis(pose: LampPose, out: T.Vector3): T.Vector3 {
-  const h = pose.restHeight, l = Math.max(.5, pose.landing)
+export function lampAxis(pose: LampPose, out: T.Vector3, scale = 1): T.Vector3 {
+  const h = pose.restHeight, l = Math.max(.5, pose.landing * scale)
   if (h !== lastAxisH || l !== lastAxisL) {
     lastAxisH = h; lastAxisL = l
     const inv = 1 / Math.sqrt(h * h + l * l)
@@ -156,18 +156,19 @@ const spotAxis = new T.Vector3()
  * Under water the beam widens, throws farther and brightens (underwaterBeam): the spot's
  * angle, distance and colour carry it, so its intensity stays the effects' own.
  */
-export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1): void {
+export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1, waterDepth?: number): number {
   const py = pose.y * size, pz = pose.z * size
   spot.position.set(x, py, pz)
   // The lamp's depth from where its rig was last drawn: a frame behind, which is invisible.
   const e = spot.parent?.matrixWorld.elements
-  const depth = e ? lampDepth(e[1] * x + e[5] * py + e[9] * pz + e[13]) : -Infinity
+  const depth = waterDepth ?? (e ? lampDepth(e[1] * x + e[5] * py + e[9] * pz + e[13]) : -Infinity)
   const boost = underwaterBeam(depth)
   spot.angle = Math.min(MAX_SPREAD, pose.spread * boost.spread); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
   spot.distance = pose.reach * boost.reach
   spot.color.copy(BEAM_COLOUR).multiplyScalar(boost.gain)
-  const a = lampAxis(pose, spotAxis)
+  const a = lampAxis(pose, spotAxis, lampRangeScale(depth))
   spot.target.position.set(x + a.x * 20, pose.y * size + a.y * 20, pose.z * size + a.z * 20)
+  return boost.gain
 }
 
 /**
@@ -193,6 +194,10 @@ export function underwaterAmount(depth: number): number {
   const t = Math.min(1, depth / Math.max(.01, Number(underwaterBeamDepth.value)))
   return t * t * (3 - 2 * t)
 }
+/** Extend the landing and the optical profile together, easing through the waterline. */
+export function lampRangeScale(depth: number): number {
+  return 1 + (underwaterReachScale.value - 1) * underwaterAmount(depth)
+}
 /** The beam's multipliers for a lamp `depth` metres under water (negative or -Infinity in air). Reuses one object unless `out` is given. */
 export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): BeamBoost {
   if (!(depth > 0)) {
@@ -203,7 +208,7 @@ export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): Be
   }
   const k = underwaterAmount(depth)
   out.spread = 1 + (Number(underwaterBeamWidth.value) - 1) * k
-  out.reach = 1 + (Number(underwaterBeamReach.value) - 1) * k
+  out.reach = (1 + (Number(underwaterBeamReach.value) - 1) * k) * (1 + (underwaterReachScale.value - 1) * k)
   const excess = (Number(underwaterBeamGain.value) - 1) * k
   out.gain = 1 + Math.log1p(excess)
   return out

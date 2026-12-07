@@ -148,7 +148,7 @@ describe('covered liquid preparation', () => {
     try {
       volcanics.prepareCoveredDraw()
       const layers = [...volcanics.precompileMeshes()]
-      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'alpine' ? [] : ['geyser-flame', 'geyser-smoke'])
+      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'alpine' ? ['waterfall-mist'] : ['geyser-flame', 'geyser-smoke'])
       expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
       expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)
       for (const mesh of layers) expect(scene.getObjectByName(mesh.name)).toBe(mesh)

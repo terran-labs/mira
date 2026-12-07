@@ -24,6 +24,8 @@ import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
 import type { LabControl, LabDesignInfo, LabExhibit, LabModel, LabState, LabStats } from './types'
+import { manifestSpecimen } from '../theLab/manifestation'
+import { disposeLabDocument, labLifetime, waitForLabRelease } from '../theLab/lifetime'
 import * as ui from './ui'
 import { lampAngle, lampControls, saveLampOption, type Angle } from './headlights/controls'
 import { pass } from 'three/tsl'
@@ -101,7 +103,28 @@ interface Entry {
 interface Session { exhibit: LabExhibit; group?: string; designs: LabDesignInfo[]; entries: Entry[]; dead: boolean }
 
 async function main(): Promise<void> {
+  const signal = labLifetime()
   const status = $('status')
+  const visit = new URLSearchParams(location.search)
+  const creation = visit.get('studio') === 'creation'
+  const includeReferences = import.meta.env.DEV && visit.get('portal') !== '1'
+  document.body.classList.toggle('creation-studio', creation)
+  const brand = $<HTMLAnchorElement>('brand')
+  if (!creation) brand.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    const pending = disposeLabDocument(document)
+    if (pending) void pending.then(() => location.assign(brand.href))
+    else location.assign(brand.href)
+  }, { signal })
+  if (creation) {
+    brand.removeAttribute('href')
+    brand.textContent = 'Vehicle showroom'
+    addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented)
+        parent.postMessage({ type: 'mira-lab-close' }, location.origin)
+    }, { signal })
+  }
   document.body.classList.toggle('still', params.still)
 
   // ?webgl=1 forces three's WebGL 2 backend, as the game does (src/core/Game.ts).
@@ -112,7 +135,15 @@ async function main(): Promise<void> {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.05
   $('view').append(renderer.domElement)
+  let releaseStudio: (() => void) | undefined
+  let releaseSession: (() => void) | undefined
+  signal.addEventListener('abort', () => {
+    releaseSession?.()
+    releaseStudio?.()
+    waitForLabRelease(signal, renderer.dispose())
+  }, { once: true })
   await renderer.init()
+  if (signal.aborted) return
   // The standalone studio has no game QualityController. Start at the same device cap,
   // while retaining the shading slider so reviewers can inspect every quality tier.
   const nav = navigator as Navigator & { deviceMemory?: number }
@@ -121,9 +152,10 @@ async function main(): Promise<void> {
 
   const scene = new THREE.Scene()
   // Stills get a full resolution mirror; interactive use keeps it at half for speed.
-  const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5 })
+  const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5, luminous: creation })
   const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, .1, 300)
   const controls = new OrbitControls(camera, renderer.domElement)
+  releaseStudio = () => { studio.dispose(); controls.dispose() }
   controls.enableDamping = true
   const orbitLimits = () => {
     controls.minDistance = 1.5; controls.maxDistance = 150
@@ -144,12 +176,25 @@ async function main(): Promise<void> {
 
   // Every exhibit's designs, for the tree. One failing exhibit is listed with its error.
   status.textContent = 'Listing vehicles…'
-  void showSources()
-  const listed: ListedExhibit[] = await Promise.all(exhibits.map(async exhibit => {
-    try { return { exhibit, designs: await exhibit.designs() } } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
+  if (!creation) void showSources()
+  // The old buggy comparison needs the artist's source GLBs. Its generated skins,
+  // the in-game vehicle and all other procedural design studies travel with Mira.
+  const available = includeReferences ? exhibits : exhibits.filter(exhibit => exhibit.id !== 'buggy')
+  const listed: ListedExhibit[] = await Promise.all(available.map(async exhibit => {
+    try {
+      let designs = await exhibit.designs()
+      if (!includeReferences && exhibit.id === 'buggy-fit') designs = designs.filter(design => design.group === 'Skins')
+      return { exhibit, designs }
+    } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
   }))
+  if (signal.aborted) return
   const tree: TreeSection[] = buildTree(listed)
-  const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on) }
+  const ctx = {
+    status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on),
+    // (`api` is made further down; an exhibit calls these only once it is on show.)
+    setNight: (on: boolean) => api.setNight(on), orbit: (az: number, el: number, dist?: number) => api.orbit(az, el, dist),
+    look: (position: number[], target: number[]) => api.look(position, target),
+  }
 
   // Lab state. `state` is what models see each frame.
   const state: LabState = { time: 0, night: false, headlights: false, braking: params.brake, throttle: 0, steer: 0, pitch: 0, yaw: 0, animate: params.motion ?? false }
@@ -195,6 +240,7 @@ async function main(): Promise<void> {
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null
   let currentView: ViewName = params.view ?? 'Front'
   const lampStudy = () => session?.exhibit.id === 'jet-headlights'
+  let revealSpecimen = false
   let paired = false
   const visible = () => {
     if (side) return entries
@@ -217,7 +263,9 @@ async function main(): Promise<void> {
       e.root.add(model.object)
       // Lift the vehicle so its ground contact sits on the floor (y = 0).
       model.object.position.y -= model.groundY
-      const box = visibleBounds(model.object)
+      // Frame the hull first. Headlamp cones and exhaust can extend past its whole length.
+      const box = visibleBounds(model.object, creation)
+      if (box.isEmpty()) box.copy(visibleBounds(model.object))
       box.getSize(e.size); box.getCenter(e.centre)
       if (paint) model.setColors?.(paint[0], paint[1])
       if (model.lods?.length) { e.level = lodChoice >= 0 ? Math.min(lodChoice, model.lods.length - 1) : 0; model.setLod?.(e.level) }
@@ -270,7 +318,10 @@ async function main(): Promise<void> {
     renderTree()
     if (next.design === 'all') {
       side = true
-      for (const e of entries) await ensure(s, e)
+      for (const e of entries) {
+        if (s.dead || selection !== next) return
+        await ensure(s, e)
+      }
     } else {
       side = false
       current = Math.max(0, entries.findIndex(e => e.info.id === next.design))
@@ -281,6 +332,7 @@ async function main(): Promise<void> {
     if (paired) await ensure(s, entries.find(e=>e.info.id==='stock')!)
     if (s.dead || selection !== next) return
     status.textContent = ''
+    revealSpecimen = creation
     layout(); frame(); renderOptions()
     if (lampStudy() && !side) void inspectLamp(lampAngle())
   }
@@ -610,21 +662,29 @@ async function main(): Promise<void> {
   /**
    * The sidebar (or sheet) covers part of the screen, so the projection centre moves to the
    * middle of the free area: render a window of a virtual image that is wider by the sidebar and
-   * taller by the sheet. Stills have no interface.
+   * taller by the controls above and below the model. Stills have no interface.
    */
-  let coverLeft = 0, coverBottom = 0
+  const hud = $('hud')
+  let coverLeft = 0, coverTop = 0, coverBottom = 0
   function viewport() {
+    const previousTop = coverTop
     const r = sidebar.getBoundingClientRect()
     coverLeft = params.still || SHEET.matches ? 0 : Math.min(r.right, innerWidth * .5)
     coverBottom = params.still || !SHEET.matches ? 0 : Math.min(Math.max(0, innerHeight - r.top), innerHeight * .6)
-    const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom
+    coverTop = creation && hud.childElementCount && !params.still
+      ? Math.min(hud.getBoundingClientRect().bottom, innerHeight - coverBottom) : 0
+    const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom + coverTop
     camera.aspect = fullW / fullH
-    if (coverLeft || coverBottom) camera.setViewOffset(fullW, fullH, 0, coverBottom, innerWidth, innerHeight)
+    if (coverLeft || coverBottom || coverTop) camera.setViewOffset(fullW, fullH, 0, coverBottom, innerWidth, innerHeight)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()
+    return coverTop !== previousTop
   }
-  new ResizeObserver(() => viewport()).observe(sidebar)
-  SHEET.addEventListener('change', () => viewport())
+  const observer = new ResizeObserver(() => { if (viewport()) refit() })
+  observer.observe(sidebar)
+  if (creation) observer.observe(hud)
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+  SHEET.addEventListener('change', () => viewport(), { signal })
   // Phones start with the sheet closed so the vehicle shows first.
   setCollapsed(SHEET.matches)
 
@@ -635,8 +695,8 @@ async function main(): Promise<void> {
   const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), q: new THREE.Quaternion(), box: new THREE.Box3() }
   /** Distance at which a sphere of this radius fills the narrower side of the free area. */
   const fitDistance = (radius: number) => {
-    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / (innerHeight + coverBottom)
-    const half = Math.min(innerHeight - coverBottom, innerWidth - coverLeft) / 2 * perPixel
+    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / (innerHeight + coverBottom + coverTop)
+    const half = Math.max(1, Math.min(innerHeight - coverBottom - coverTop, innerWidth - coverLeft)) / 2 * perPixel
     return radius / Math.sin(Math.atan(half)) * .95
   }
   /** Centre and radius of what is on stage, in world space. */
@@ -914,7 +974,15 @@ async function main(): Promise<void> {
 
   // First selection, then the URL's initial state.
   viewport()
+  releaseSession = () => {
+    void renderer.setAnimationLoop(null)
+    setMotor(false)
+    if (sound) { sound.out.disconnect(); void sound.context.close() }
+    unsubscribe()
+    teardown()
+  }
   await select(selectionFromSearch(location.search))
+  if (signal.aborted) return
   if (params.night) api.setNight(true)
   if (params.headlights !== undefined) api.setHeadlights(params.headlights)
   if (params.floor) api.setFloor(params.floor)
@@ -922,6 +990,7 @@ async function main(): Promise<void> {
   if (params.stress && params.stress > 1) await api.stress(params.stress)
   if (params.az !== undefined || params.el !== undefined || params.dist !== undefined) api.orbit(params.az ?? 36, params.el ?? 16, params.dist)
   else if (params.view) api.view(params.view)
+  if (signal.aborted) return
   // Not awaited: the move eases over frames, and the render loop has not started yet.
   if (params.cockpit) void setCockpit(true)
   if (params.still) motionOn = false
@@ -939,10 +1008,10 @@ async function main(): Promise<void> {
   let lastInput = performance.now(), idleAmount = 0, idleTime = 0, idlePhi = 0
   const touched = () => { lastInput = performance.now() }
   const typing = (e: Event) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
-  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const) addEventListener(type, touched, { passive: true })
-  addEventListener('keydown', e => { touched(); if (!typing(e) && !e.metaKey && !e.ctrlKey && !e.altKey) keys.add(e.code) })
-  addEventListener('keyup', e => keys.delete(e.code))
-  addEventListener('blur', () => keys.clear())
+  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const) addEventListener(type, touched, { passive: true, signal })
+  addEventListener('keydown', e => { touched(); if (!typing(e) && !e.metaKey && !e.ctrlKey && !e.altKey) keys.add(e.code) }, { signal })
+  addEventListener('keyup', e => keys.delete(e.code), { signal })
+  addEventListener('blur', () => keys.clear(), { signal })
   const key = (negative: string, negative2: string, positive: string, positive2: string) =>
     (keys.has(positive) || (positive2 !== '' && keys.has(positive2)) ? 1 : 0) - (keys.has(negative) || (negative2 !== '' && keys.has(negative2)) ? 1 : 0)
   const dead = (v: number) => Math.abs(v) < .15 ? 0 : v
@@ -1022,17 +1091,13 @@ async function main(): Promise<void> {
     } else renderer.render(scene, camera)
     cpuTime.push(performance.now() - t0)
     frames++
-    if (frames > 3 && session && entries[current]?.model) api.ready = true
+    if (frames > 3 && session && entries[current]?.model) {
+      api.ready = true
+      if (revealSpecimen) { revealSpecimen = false; manifestSpecimen($('view')) }
+    }
     for (let i = waiters.length - 1; i >= 0; i--) if (frames >= waiters[i].frame) { waiters[i].resolve(); waiters.splice(i, 1) }
   })
-  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() })
-  addEventListener('pagehide', () => {
-    renderer.setAnimationLoop(null)
-    setMotor(false); void sound?.context.close()
-    unsubscribe()
-    teardown()
-    studio.dispose(); controls.dispose(); renderer.dispose()
-  }, { once: true })
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() }, { signal })
 }
 
 main().catch(error => { $('status').textContent = String(error); console.error(error) })

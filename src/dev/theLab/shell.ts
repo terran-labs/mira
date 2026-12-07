@@ -1,13 +1,40 @@
+import { disposeLabDocument, disposeLabFrame, labLifetime, waitForLabRelease } from './lifetime'
+import { CARD_CLOSE, trackFocusModality } from '../../ui/cardClose'
+import { mountScrollBoundaryFades } from '../../ui/scrollBoundaryFade'
 import { sections, sectionFromQuery, sectionLink } from './routes'
 
 async function mount() {
   const query = new URLSearchParams(location.search)
+  const portal = query.get('portal') === '1' && parent !== window
+  const signal = labLifetime()
+  const main = document.querySelector('main')!
+  const close = document.querySelector<HTMLButtonElement>('.card-close')!
+  function navigate(href: string) {
+    document.body.inert = true
+    const pending = disposeLabDocument(document)
+    const go = () => portal ? location.replace(href) : location.assign(href)
+    if (pending) void pending.then(go)
+    else go()
+  }
+  const finish = () => {
+    if (portal) parent.postMessage({ type: 'mira-lab-close' }, location.origin)
+    else navigate('/')
+  }
+  trackFocusModality(signal)
+  mountScrollBoundaryFades(document.body, signal)
+  close.innerHTML = CARD_CLOSE
+  close.addEventListener('click', finish, { signal })
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) finish()
+  }, { signal })
+
   let section = sectionFromQuery(query)
   if (!section && query.has('item')) {
     const category = (await import('./catalog')).exhibits.find((e) => e.id === query.get('item'))?.category
     section = category === 'FX' ? 'Effects' : category
   }
-  section ??= 'Planets'
+  if (!section && (query.has('planet') || query.has('volcano') || query.has('style'))) section = 'Planets'
+  section ??= 'In This Build'
   const nav = document.querySelector('nav')!
   for (const name of sections) {
     const link = document.createElement('a')
@@ -16,34 +43,53 @@ async function mount() {
     if (section === name) link.setAttribute('aria-current', 'page')
     nav.append(link)
   }
-  if (section === 'Planets') {
+  document.addEventListener('click', event => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], nav a')
+    if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(link.href)
+  }, { signal })
+  if (section === 'In This Build') {
+    document.getElementById('showcase')!.hidden = false
+    const { mountShowcase } = await import('./showcaseView')
+    if (signal.aborted) return
+    mountShowcase(query, portal)
+  } else if (section === 'Planets') {
     const panel = document.querySelector<HTMLElement>('#planet-panel')!
     panel.hidden = false
-    await (await import('./planetWorkbench')).mountPlanet(panel, query)
+    const { mountPlanet } = await import('./planetWorkbench')
+    if (signal.aborted) return
+    await mountPlanet(panel, query, signal)
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false
     if (query.has('item') && !query.has('vehicle')) query.set('vehicle', query.get('item')!)
+    if (!query.has('vehicle')) query.set('vehicle', 'hover-sub-morph')
     query.delete('section')
+    query.set('studio', 'creation')
     const frame = document.createElement('iframe')
     frame.title = 'Vehicle designs and showroom controls'
-    frame.src = '/vehicle-lab.html?' + query
+    frame.src = new URL('vehicle-lab.html?' + query, location.href).href
     window.addEventListener('message', (event) => {
-      if (
-        event.origin !== location.origin ||
-        event.source !== frame.contentWindow ||
-        typeof event.data?.vehicleSearch !== 'string'
-      )
-        return
+      if (event.origin !== location.origin || event.source !== frame.contentWindow) return
+      if (event.data?.type === 'mira-lab-close') return finish()
+      if (typeof event.data?.vehicleSearch !== 'string') return
       const state = new URLSearchParams(event.data.vehicleSearch)
+      state.delete('studio')
       state.set('section', 'vehicles')
+      if (portal) state.set('portal', '1')
       history.replaceState(null, '', '?' + state)
-    })
+    }, { signal })
+    signal.addEventListener('abort', () => waitForLabRelease(signal, disposeLabFrame(frame)), { once: true })
     panel.append(frame)
   } else {
     document.getElementById('collection')!.hidden = false
-    ;(await import('./page')).mountCollection(section === 'Effects' ? 'FX' : section)
+    const { mountCollection } = await import('./page')
+    if (signal.aborted) return
+    mountCollection(section === 'Effects' ? 'FX' : section, signal)
   }
+  main.dataset.ready = 'true'
+  if (portal && !signal.aborted) parent.postMessage({ type: 'mira-lab-ready' }, location.origin)
 }
 void mount().catch((error) => {
   document.querySelector('#state')!.textContent = 'The exhibit could not open. ' + String(error)

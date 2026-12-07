@@ -47,6 +47,8 @@ export class ClipmapField {
   readonly smooth = uniform(0)
   readonly microGain = uniform(0)
   readonly finest = uniform(1)
+  readonly morphBand = uniform(new T.Vector2(MORPH_START, MORPH_END))
+  readonly maxMorphStep = uniform(1e10)
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
@@ -79,7 +81,7 @@ export class ClipmapField {
     const delta = initial.sub(this.eye).abs().mul(invStep).toVar()
     const deltaMax = delta.x.max(delta.y).toVar()
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
-    const morph = smoothstep(MORPH_START, MORPH_END, deltaMax)
+    const morph = step.lessThanEqual(this.maxMorphStep).select(smoothstep(this.morphBand.x, this.morphBand.y, deltaMax), 0)
     const odd = grid.sub(grid.mul(0.5).floor().mul(2)).toVar()
     // The odd/odd vertex lies on the parent's anti-diagonal. Move along that edge.
     const collapse = vec2(odd.x.mul(float(1).sub(odd.y.mul(2))), odd.y)
@@ -146,7 +148,7 @@ export class ClipmapField {
       const relief = vec3(0).toVar()
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
         const mask = interpolateTri(unpackMicro(corner), unpackMicro(b), unpackMicro(c))
-        const range = float(1).sub(smoothstep(MICRO_FADE_START, MORPH_START, deltaMax))
+        const range = float(1).sub(smoothstep(this.morphBand.x.sub(MORPH_START - MICRO_FADE_START), this.morphBand.x, deltaMax))
         const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
         // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
         If(strength.greaterThan(1e-5), () => {

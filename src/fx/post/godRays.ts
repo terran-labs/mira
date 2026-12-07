@@ -1,0 +1,370 @@
+/**
+ * The sun's light through the air, reworked (issue 360; beta preview post.shaftRework).
+ *
+ * The owner on the shipped rays, 5 December 2026: "Your latest god ray effects from the sun look
+ * absolutely terrible. Make these good, as beautiful as the ones from our lobby." The shipped
+ * pass copied the cloud's cutout beside the sun along every line out from it, so a mid-day sky
+ * carried hard white cones. This one is the radial light shaft of the big engines (GPU Gems 3,
+ * Unreal's light shafts), in the lobby sun's warm colours:
+ *
+ *   emitter   what the sun puts into the air toward each pixel: a warm corona round the disc
+ *             (two layers, as the lobby's inner bloom and wide haze) plus a Henyey-Greenstein
+ *             forward lobe, times how open the pixel is. Open is continuous: open sky less
+ *             cloud, by the cloud's own transmittance raised to a power, never a threshold.
+ *   cascade   two radial blurs toward the sun, each of `godRayTaps` taps. The first covers a
+ *             short span finely, the second steps by that span, so together they are taps
+ *             squared evenly spaced samples (64 or 144) for the cost of 16 or 24. Weights
+ *             decay along the ray from the pixel toward the sun, and the first pass is
+ *             jittered, so a beam is feathered along its length and across it.
+ *   composite the blurred light, streaked a little by the lobby's own three octave pattern
+ *             (sunburst.ts, uncubed). It lifts the pixel's own colour by a share of itself (a
+ *             beam shows on a bright dusty sky as it does on a dark blue one, and blue stays
+ *             blue) and adds warm light, the two together under a filmic shoulder so no beam
+ *             reaches white. Where the way to
+ *             the sun is shut the air is a little darker. Terrain takes it by its distance, as
+ *             haze; near things take none.
+ *
+ * Three looks (post.shaftStyle) are sets of numbers for the same shader, so choosing one
+ * builds nothing. Everything here that is not a node is plain maths, for the tests.
+ */
+import { Vector3, Vector4 } from 'three/webgpu'
+import { Fn, Loop, dot, exp, float, fract, interleavedGradientNoise, max, screenCoordinate, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import type { PostTier } from './gate'
+import { lowSunAmount } from './gate'
+
+type N = any // TSL node
+
+/** Radial blurs in the cascade. */
+export const GOD_RAY_PASSES = 2
+/** Taps each blur takes: taps squared evenly spaced samples along the way to the sun. */
+export function godRayTaps(tier: PostTier): number {
+  return tier === 'full' ? 12 : tier === 'lite' ? 8 : 0
+}
+/** A streak never takes a beam below this share of itself: gaps are shade, never holes. */
+export const STREAK_FLOOR = 0.3
+/**
+ * The streaks come in over these angles from the sun (radians), so the corona next to the disc
+ * is a round glow and the streaks are wide where they start: fine ones at the disc read as needles.
+ */
+export const STREAK_FROM = 0.03, STREAK_FULL = 0.24
+
+/**
+ * Share of the air's light shown in front of cloud. Cloud is far off, with most of the lit air
+ * in front of it: a low share left every thin veil of cloud as a dark shape cut out of the glow.
+ */
+export const CLOUD_AIR_SHARE = 0.8
+
+export type GodRayStyle = 1 | 2 | 3
+
+/** A pair is the value with the sun high and with it on the horizon. */
+type Pair = readonly [high: number, low: number]
+export interface GodRayLook {
+  name: string
+  /** Strength of the beams. */
+  beams: Pair
+  /** The corona's inner layer: brightness and the angle (radians) it fades over. */
+  core: readonly [gain: number, width: number]
+  /** Its wide layer. */
+  wide: readonly [gain: number, width: number]
+  /** The forward lobe: brightness and Henyey-Greenstein g. */
+  mie: readonly [gain: number, g: number]
+  /**
+   * How much of the wide layer and the forward lobe is left: all of it at a low sun, whose
+   * light crosses the whole sky, a share with the sun high, where the glow stays close round
+   * the disc and the rest of a blue sky keeps its depth.
+   */
+  far: Pair
+  tintHigh: readonly [number, number, number]
+  tintLow: readonly [number, number, number]
+  /** How much of a beam is added as warm light, whatever is behind it. */
+  warm: Pair
+  /** How much a beam lifts the pixel's own colour, as a share of it: what shows a beam on a bright sky. */
+  lift: Pair
+  /** How far toward the sun the cascade reaches, as a share of the way. */
+  length: number
+  /** Weight left on the sample nearest the sun, against 1 at the pixel. */
+  falloff: number
+  /** How much darker air is where the way to the sun is shut. */
+  shade: Pair
+  /** How strongly the lobby's streak pattern shapes the beams. */
+  streak: number
+  /** The shoulder's ceiling, in exposed brightness: no beam adds more. */
+  cap: number
+  /** Power on a cloud's transmittance: higher and thin cloud blocks more. */
+  cloudPower: number
+  /**
+   * Half the angle (radians, round the sun) the second blur spreads its taps over. A beam
+   * through a small gap widens with distance as a real one does, and a ridge's jagged edge
+   * in front of the sun throws soft rays, not needles.
+   */
+  spread: number
+}
+
+export const GOD_RAY_LOOKS: Readonly<Record<GodRayStyle, GodRayLook>> = {
+  // The lobby's sun on a planet: a round warm glow, long silky streaks, gold.
+  1: {
+    name: 'Lobby Golden Silk', beams: [0.75, 2.2], core: [2.0, 0.036], wide: [0.5, 0.3], mie: [0.25, 0.76], far: [0.3, 1],
+    tintHigh: [1.0, 0.92, 0.76], tintLow: [1.0, 0.68, 0.36], warm: [0.4, 0.9], lift: [0.5, 0.7], length: 0.72, falloff: 0.3,
+    shade: [0.1, 0.22], streak: 0.7, cap: 1.5, cloudPower: 1.5, spread: 0.03,
+  },
+  // Light in air by the book: a smooth forward lobe, long soft beams, little streaking.
+  2: {
+    name: 'Cinematic Atmospheric Mie', beams: [0.6, 2.2], core: [1.4, 0.034], wide: [0.35, 0.36], mie: [0.6, 0.82], far: [0.35, 1],
+    tintHigh: [1.0, 0.96, 0.88], tintLow: [1.0, 0.76, 0.5], warm: [0.25, 0.7], lift: [0.6, 0.8], length: 0.85, falloff: 0.2,
+    shade: [0.16, 0.3], streak: 0.25, cap: 1.3, cloudPower: 1.8, spread: 0.045,
+  },
+  // Sunset drama: the longest beams, deep amber, the darkest shade between them.
+  3: {
+    name: 'Dramatic Golden-Hour Crepuscular', beams: [0.9, 3.6], core: [2.0, 0.04], wide: [0.6, 0.34], mie: [0.4, 0.8], far: [0.35, 1],
+    tintHigh: [1.0, 0.88, 0.68], tintLow: [1.0, 0.56, 0.22], warm: [0.5, 1.0], lift: [0.6, 1.1], length: 0.95, falloff: 0.12,
+    shade: [0.24, 0.42], streak: 0.55, cap: 1.8, cloudPower: 2.2, spread: 0.03,
+  },
+}
+
+/** The look for a setting: anything out of range is the first. */
+export function godRayStyle(value: number): GodRayStyle {
+  const style = Math.round(value)
+  return style === 2 || style === 3 ? style : 1
+}
+
+// ---- Plain maths ----------------------------------------------------------------------
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+const finite = (x: number, fallback: number) => Number.isFinite(x) ? x : fallback
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/** The filmic shoulder: x for small x, never more than `cap`. */
+export function shoulder(x: number, cap: number): number {
+  return x / (1 + x / Math.max(1e-4, cap))
+}
+
+/** Henyey-Greenstein, scaled to 1 straight at the sun. */
+export function forwardLobe(cosAngle: number, g: number): number {
+  const den = Math.max(1e-6, 1 + g * g - 2 * g * cosAngle)
+  return (1 - g) ** 3 / (den * Math.sqrt(den))
+}
+
+/** How much of the sun's light a cloud of this opacity lets through: continuous, 1 to 0. */
+export function cloudTransmittance(opacity: number, power: number): number {
+  return Math.pow(clamp01(1 - opacity), power)
+}
+
+/**
+ * The cascade's step and decay per pass, as shares of the way from a pixel to the sun. Pass 0
+ * takes `taps` steps of length / taps squared; pass 1 takes `taps` steps of length / taps, each
+ * landing where pass 0's span begins again. The decays multiply out to `falloff` at the far end.
+ */
+export function godRayCascade(taps: number, length: number, falloff: number): { fineStep: number; coarseStep: number; fineDecay: number; coarseDecay: number } {
+  const n = Math.max(1, taps)
+  const fineDecay = Math.pow(Math.min(1, Math.max(1e-3, falloff)), 1 / (n * n))
+  return { fineStep: length / (n * n), coarseStep: length / n, fineDecay, coarseDecay: Math.pow(fineDecay, n) }
+}
+
+/** The emitter toward an angle from the sun, before openness, for a look. */
+export function godRayEmitterCpu(angle: number, frame: GodRayFrame): number {
+  return frame.core[0] * Math.exp(-angle / frame.core[1]) + frame.wide[0] * Math.exp(-angle / frame.wide[1])
+    + frame.mie[0] * forwardLobe(Math.cos(angle), frame.mie[1])
+}
+
+/**
+ * How much of the shafts the air at the camera carries, from its share of the ground's air
+ * (planetaryAtmo.airAt): all of them wherever the sky is still a sky, a jet's ceiling
+ * included, none in space or on a world with no air. The share itself falls too fast: at
+ * 126 m, where the owner's screenshot was taken, it is already a quarter.
+ */
+export const AIR_FULL = 0.2
+export function shaftAir(air: number): number {
+  const t = clamp01(finite(air, 0) / AIR_FULL)
+  return t * t * (3 - 2 * t)
+}
+
+/** What the player's sliders add to a look. All default to 1 (length: post.shaftLength's own default). */
+export interface GodRayTuning {
+  /** post.shafts times how much of the rays the post chain draws this frame. */
+  amount: number
+  /** How much of the shafts the air carries (shaftAir): 0 in space and on a world with none. */
+  air: number
+  beams: number
+  corona: number
+  silk: number
+  warmth: number
+  shade: number
+  ceiling: number
+  /** post.shaftLength, whose default is LENGTH_DEFAULT. */
+  length: number
+}
+export const LENGTH_DEFAULT = 0.9
+/** The cascade never reaches the sun itself: the last sample would sit on the disc for every pixel. */
+export const LENGTH_MAX = 0.98
+
+export interface GodRayFrame {
+  strength: number
+  tint: [number, number, number]
+  core: [gain: number, width: number]
+  wide: [gain: number, width: number]
+  mie: [gain: number, g: number]
+  warm: number
+  lift: number
+  shade: number
+  streak: number
+  cap: number
+  cloudPower: number
+  spread: number
+  length: number
+  falloff: number
+}
+
+/**
+ * A look's numbers for this frame: the sun's height moves each pair from its high value to its
+ * low one (golden hour is warmer, stronger and darker between the beams), and the sliders
+ * scale them. Every output is finite and bounded whatever comes in.
+ */
+export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuning): GodRayFrame {
+  const look = GOD_RAY_LOOKS[style]
+  const low = lowSunAmount(finite(sunY, 1))
+  const pick = (pair: Pair) => lerp(pair[0], pair[1], low)
+  const air = clamp01(finite(tuning.air, 0))
+  const warmth = Math.min(2, Math.max(0, finite(tuning.warmth, 1)))
+  const corona = Math.max(0, finite(tuning.corona, 1))
+  // Warmth 0 is white light, 1 the look's own colour, 2 as far again from white.
+  const tint = [0, 1, 2].map(i => Math.max(0, 1 + (lerp(look.tintHigh[i], look.tintLow[i], low) - 1) * warmth)) as [number, number, number]
+  return {
+    strength: Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1)),
+    tint,
+    core: [look.core[0] * corona, look.core[1]],
+    wide: [look.wide[0] * corona * pick(look.far), look.wide[1]],
+    mie: [look.mie[0] * pick(look.far), look.mie[1]],
+    warm: clamp01(pick(look.warm) * Math.min(1, warmth)),
+    lift: pick(look.lift),
+    shade: clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air,
+    streak: Math.min(2, Math.max(0, look.streak * finite(tuning.silk, 1))),
+    cap: Math.max(0.05, look.cap * Math.max(0, finite(tuning.ceiling, 1))),
+    cloudPower: look.cloudPower,
+    spread: look.spread,
+    length: Math.min(LENGTH_MAX, Math.max(0.05, look.length * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT)),
+    falloff: look.falloff,
+  }
+}
+
+/** Luminance of a look's beam colour. */
+const tintLuminance = (frame: GodRayFrame) => 0.2126 * frame.tint[0] + 0.7152 * frame.tint[1] + 0.0722 * frame.tint[2]
+/**
+ * The exposed brightness a beam adds to a pixel whose own exposed brightness is `pixel`: the
+ * blurred emitter, streaked, lifting the pixel and adding warm light, the sum under the
+ * shoulder. The same arithmetic as `godRayLight`, for the tests.
+ */
+export function godRayAddCpu(blurred: number, swing: number, share: number, frame: GodRayFrame, pixel = 0): number {
+  const x = Math.max(0, blurred) * Math.max(STREAK_FLOOR, 1 + swing * frame.streak) * share * frame.strength
+  return shoulder(x * (Math.max(0, pixel) * frame.lift + frame.warm * tintLuminance(frame)), frame.cap)
+}
+
+// ---- Nodes ----------------------------------------------------------------------------
+export interface GodRayUniforms {
+  /** Beam colour. */
+  tint: N
+  /** Corona: inner gain, 1 / inner width, wide gain, 1 / wide width. */
+  corona: N
+  /** Forward lobe: gain, 2g, 1 + g squared, (1 - g) cubed. */
+  mie: N
+  /** Cascade: fine step, coarse step, fine decay, coarse decay. */
+  march: N
+  /** Strength, shade, warm share, ceiling. */
+  light: N
+  /** Streak amount, cloud power, angular spread, lift. */
+  shape: N
+}
+
+export function createGodRayUniforms(): GodRayUniforms {
+  return {
+    tint: uniform(new Vector3(1, 0.9, 0.75)), corona: uniform(new Vector4(1, 30, 0.3, 6)), mie: uniform(new Vector4(0.1, 1.5, 1.6, 0.014)),
+    march: uniform(new Vector4(0.005, 0.06, 0.99, 0.9)), light: uniform(new Vector4(0, 0, 0.5, 1.5)), shape: uniform(new Vector4(1, 1.5, 0.03, 0.5)),
+  }
+}
+
+/** Write a frame's numbers. `taps` is the built graph's (godRayTaps of its tier). */
+export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: number): void {
+  ;(u.tint.value as Vector3).set(frame.tint[0], frame.tint[1], frame.tint[2])
+  ;(u.corona.value as Vector4).set(frame.core[0], 1 / frame.core[1], frame.wide[0], 1 / frame.wide[1])
+  const g = frame.mie[1]
+  ;(u.mie.value as Vector4).set(frame.mie[0], 2 * g, 1 + g * g, (1 - g) ** 3)
+  const cascade = godRayCascade(taps, frame.length, frame.falloff)
+  ;(u.march.value as Vector4).set(cascade.fineStep, cascade.coarseStep, cascade.fineDecay, cascade.coarseDecay)
+  ;(u.light.value as Vector4).set(frame.strength, frame.shade, frame.warm, frame.cap)
+  ;(u.shape.value as Vector4).set(frame.streak, frame.cloudPower, frame.spread, frame.lift)
+}
+
+/** How open a pixel is past a cloud of this opacity (a node of `cloudTransmittance`). */
+export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
+  return max(float(1).sub(opacity), 0).pow(g.shape.y)
+}
+
+/** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
+export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
+  // Small angles: the chord is the angle, without acos.
+  const angle = sqrt(max(float(1).sub(cosAngle), 0).mul(2))
+  const den = max(g.mie.z.sub(g.mie.y.mul(cosAngle)), 1e-6)
+  return g.corona.x.mul(exp(angle.mul(g.corona.y).negate()))
+    .add(g.corona.z.mul(exp(angle.mul(g.corona.w).negate())))
+    .add(g.mie.x.mul(g.mie.w).div(den.mul(sqrt(den))))
+}
+
+/**
+ * One radial blur of the cascade. Reads light in r and openness in g of `source` at `taps`
+ * points from the pixel toward the sun and returns their decayed mean in r and g. The first
+ * pass (`spread` null) is jittered along the ray by a share of its own step, which the second
+ * pass's taps average away. The second turns each tap a little round the sun, by up to
+ * `spread` radians either way in an order that differs per pixel, so a beam is feathered
+ * across its width as well as along it.
+ */
+export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: number, aspect: N, spread: N | null): N {
+  return Fn(() => {
+    const p = uv().toVar()
+    const toSun = sunUv.sub(p).toVar()
+    const step = toSun.mul(stepShare)
+    const noise = interleavedGradientNoise(screenCoordinate)
+    if (!spread) p.addAssign(step.mul(noise))
+    // Square to the way to the sun, on a screen that is not square: a turn of one radian.
+    const turn = vec2(toSun.y.negate().div(aspect), toSun.x.mul(aspect))
+    const sum = vec3(0).toVar()
+    const w = float(1).toVar()
+    Loop({ start: 0, end: taps, type: 'int' }, ({ i }: { i: N }) => {
+      const at = p.toVar()
+      if (spread) {
+        // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
+        const side = fract(float(i).mul(0.6180339887).add(noise)).mul(2).sub(1)
+        const left = float(1).sub(float(i).mul(stepShare))
+        at.addAssign(turn.mul(side.mul(spread).mul(left)))
+      }
+      const s = source.sample(at).level(float(0))
+      sum.addAssign(vec3(s.r, s.g, 1).mul(w))
+      p.addAssign(step)
+      w.mulAssign(decay)
+    })
+    const inv = float(1).div(sum.z)
+    return vec4(sum.x.mul(inv), sum.y.mul(inv), 0, 1)
+  })()
+}
+
+/**
+ * A pixel with the sun's light through the air on it. `colour` is the scene's (not exposed),
+ * `blurred` the cascade's light (r) and openness (g) here, `share` how much of the air's light
+ * this pixel shows (1 in open sky, the haze share in front of cloud and far terrain, 0 near),
+ * `swing` the streak pattern (sunburst.burstSwing, mean 0) and `cosAngle` the cosine of the
+ * angle between the sight line and the sun.
+ */
+export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
+  const lum = vec3(0.2126, 0.7152, 0.0722)
+  const streaked = smoothstep(STREAK_FROM, STREAK_FULL, sqrt(max(float(1).sub(cosAngle), 0).mul(2)))
+  const x = blurred.r.mul(max(swing.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR)).mul(share).mul(g.light.x).toVar()
+  // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
+  // shows on a bright sky) and adds warm light.
+  const lift = x.mul(g.shape.w)
+  const warm = x.mul(g.light.z)
+  // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
+  // however bright the source or the pixel.
+  const added = dot(colour, lum).mul(exposure).mul(lift).add(dot(g.tint, lum).mul(warm))
+  const rolled = float(1).div(added.div(g.light.w).add(1))
+  // Air whose way to the sun is shut is a little darker, most toward the sun.
+  const near = smoothstep(0.35, 0.98, cosAngle)
+  const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(share))
+  return colour.mul(dark).add(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
+}

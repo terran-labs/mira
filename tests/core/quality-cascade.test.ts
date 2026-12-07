@@ -28,6 +28,35 @@ const gov = (options: GovernorOptions, maxRatio = LEVELS[options.level].pixelRat
 
 const ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 describe('quality ladder', () => {
+  it('responds to sustained graphics pressure on one axis at a time and holds terrain climbs while hot', () => {
+    const g = gov({ level: 4, terrainAuto: true, levelPinned: true, devicePixelRatio: 1 })
+    const base = g.settings
+    const changes = run(g, 34000, () => 50).log
+    expect(changes[0].settings.kind).toBe('terrain')
+    expect(changes.some(c => c.settings.kind === 'resolution')).toBe(true)
+    let previous = base
+    for (const change of changes) {
+      expect(Number(change.settings.terrainRadius !== previous.terrainRadius) + Number(change.settings.pixelRatio !== previous.pixelRatio)).toBe(1)
+      previous = change.settings
+    }
+    g.noteThermal(GOVERNOR.thermalHoldAt)
+    run(g, 150000, () => VSYNC)
+    expect(g.settings.terrainRadius).toBeLessThan(base.terrainRadius!)
+    g.noteThermal(0)
+    run(g, 150000, () => VSYNC)
+    expect(g.settings.terrainRadius).toBeGreaterThan(base.terrainRadius!)
+    expect(g.settings.pixelRatio).toBe(base.pixelRatio)
+    expect(g.boosted).toBe(false)
+  })
+  it('holds terrain and resolution when local physics alone exceeds the entire frame budget', () => {
+    const g = gov({ level: 4, terrainAuto: true, levelPinned: true, devicePixelRatio: 1 })
+    for (let i = 0; i < 600; i++) g.sample(50, true, 40)
+    expect(g.rung).toBe(g.startRung())
+    expect(run(g, 18000, () => 50).log.some(c => c.settings.kind === 'terrain')).toBe(true)
+    const shipped = gov({ level: 4, levelPinned: true, devicePixelRatio: 1 })
+    for (let i = 0; i < 600; i++) shipped.sample(50, true, 40)
+    expect(shipped.settings.pixelRatio).toBeLessThan(1)
+  })
   it('sheds only what creates no pipeline: the post budget, then resolution down the axis; above the start, resolution alone', () => {
     // Cinematic on a 2x display with the automatic ceiling at 2: one boost rung above its 1.5, then the start, then the axis below.
     expect(buildLadder(4, 2, false, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])

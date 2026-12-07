@@ -14,6 +14,7 @@ import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { nightAmount } from '../../world/sky/skyMath'
 import { nightClouds } from '../../world/weather/params'
+import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
@@ -90,12 +91,13 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number; look?: number; lightTaps?: number } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean } = {},
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
   // The strata preview (post.cloudLook, issue 327) is its own graph; below is the layer as shipped.
-  if (options.look) return cloudVolumeStrata(depth, camera, source, { scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
+  // Look 2 (issue 384) is the same graph with its low deck from baked noise and the weather map.
+  if (options.look) return cloudVolumeStrata(depth, camera, source, { ...options, scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
   const INV_CLOUD_CELL = 1 / 0.024
@@ -151,6 +153,7 @@ export function cloudVolume(
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
   const night = live(s => s.night)
+  const nightGlow = live(() => nightClouds.value)
   const radius = live(s => s.radius)
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
@@ -304,7 +307,13 @@ export function cloudVolume(
         const step = end.sub(start).mul(1 / marchSteps).toVar()
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
-        const gDen = float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05)
+        // The light of the place the ray enters the layer (sky.orbitalTerminator): the sun's height
+        // over it, not over the camera. Off, the camera's light as it was.
+        const sunHere = float(0).toVar()
+        If(terminatorOn, () => { sunHere.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
+        const here = placeLight(sunHere, sunlight, towardLight)
+        const lightHere = here.sunlight.toVar(), towardHere = here.toward.toVar()
+        const gDen = float(1.3025).sub(dot(direction, towardHere).mul(1.1)).max(0.05)
         const invSqrtG = inverseSqrt(gDen).toVar()
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
@@ -320,20 +329,20 @@ export function cloudVolume(
           })
         }
         const lightStep = thickness.mul(0.25).toVar()
-        const lightVec = towardLight.mul(lightStep).toVar()
+        const lightVec = towardHere.mul(lightStep).toVar()
         const lightOff0 = lightVec.mul(0.5).toVar()
         const lightOff1 = lightVec.mul(1.5).toVar()
         const lightOff2 = lightVec.mul(2.5).toVar()
         const negLightK = lightStep.mul(-0.025).toVar()
         const negStepK = step.mul(-0.025).toVar()
-        const nightBlend = night.min(1.5).toVar()
+        const nightBlend = select(terminatorOn, here.night.mul(nightGlow), night).min(1.5).toVar()
         const ambWeight = mix(float(0.08), float(0.75), nightBlend)
         const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
-        const sunDirect = sunlight.mul(directScale).toVar()
-        const ambTerm = ambient.mul(ambWeight).toVar()
-        const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001).toVar()
+        const sunDirect = lightHere.mul(directScale).toVar()
+        const ambTerm = ambient.mul(ambWeight).mul(here.ambient).toVar()
+        const hasSun = max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001).toVar()
         const invEnd = float(1).div(end.max(1)).toVar()
         const stepVec = direction.mul(step).toVar()
         const distance = start.add(jitter.mul(step)).toVar()
@@ -376,4 +385,10 @@ export function cloudVolume(
   const target = rtt(volume()).setResolutionScale(resScale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
+}
+
+/** Compile only the thin-shell portion of the strata shader into the full-resolution pass.
+ * Insert the reconstructed deck at its original position in the shell integration. */
+export function compositeHighLayers(deck: N, depth: N, camera: { projInv: N; camWorld: N; camPos: N }, source: SunSource & { clouds: CloudInputs }): N {
+  return cloudVolumeStrata(depth, camera, source, { steps: 0, lightTaps: 0, scale: 1 }, deck)
 }

@@ -22,6 +22,13 @@
  *                         bar and of the controls below.
  */
 .focus-hud { container-type: size; }
+/* A drive state remains readable with the instrument arcs off or the controller cursor free.
+   Keep it above the reticle, clear of both thumb controls and the vehicle in chase view. */
+.mira-shell .buggy-forward-hold {
+  position: fixed; left: 50%; top: calc(50% - 44px); transform: translateX(-50%); z-index: 12;
+  pointer-events: none; white-space: nowrap; color: #fff; text-shadow: var(--hud-under);
+  font: 600 12px/1.2 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+}
 .focus-hud .fh-left, .focus-hud .fh-right {
   --fh-u: max(100cqw / 1600, 100cqh / 900);
   --fh-out: calc(210 * var(--fh-u) + 12px);

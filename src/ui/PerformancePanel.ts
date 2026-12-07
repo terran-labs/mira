@@ -1,8 +1,10 @@
+import { downloadShot } from './screenshot'
 import { formatDecimal, formatInt } from './formatNumber'
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
-import { params } from '../../shared/params'
-import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
+import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
+import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
+import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -14,7 +16,8 @@ import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendin
 import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
-import { betaPreviewSummary } from '../core/diagnosticSystem'
+import { betaPreviewSummary, systemReportLines } from '../core/diagnosticSystem'
+import { highResDistanceRow, terrainAdvancedRows } from './terrainDetailSettings'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? formatDecimal(value, digits) : 'Unavailable'
 /** Set hidden only when it differs (see showRecommendation). */
@@ -39,7 +42,7 @@ export function renderSize(width: number, height: number, pixelRatio: number): [
  * figures (pixel ratio, post budget, whether the level is pinned).
  */
 export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; pixelRatio?: number; post?: number; targetFps?: number }): [string, string] {
-  const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : ''
+  const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : s.easing === 'terrain' ? 'Terrain detail distance reduced automatically' : ''
   const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
   const detail = [
     s.pixelRatio !== undefined ? `Pixel ratio ${number(s.pixelRatio, 2)}` : '',
@@ -78,6 +81,7 @@ export class PerformancePanel {
   private shown?: string
   /** Which fine-tune folds were open, kept across rebuilds. */
   private readonly foldOpen = new Map<string, boolean>()
+  private syncDistance?: () => void
   private readonly select: HTMLSelectElement
   private readonly capSelect: HTMLSelectElement
   private readonly diagnostics: HTMLDetailsElement
@@ -142,13 +146,14 @@ export class PerformancePanel {
         <output class="wi-res-value"></output>
         <button type="button" class="wi-res-auto" aria-pressed="true" disabled>Auto</button>
         <small class="wi-res-size"></small></div>
+      <div class="wi-terrain-detail"></div>
       <p class="performance-quality wi-blurb" aria-live="polite"></p><p class="performance-quality-detail"></p>
       <div class="wi-fine"></div>
       <div class="wi-registry"></div>
       <details class="wi-group performance-diagnostics"><summary><span>Diagnostics</span><small></small></summary>
       <div class="performance-body">
       <svg class="performance-chart" viewBox="0 0 288 64" role="img" aria-label="Frame time history"><path d="M0 63H288"/><polyline class="performance-frame-line" fill="none"/><polyline class="performance-thermal-line" fill="none" stroke="rgba(255, 168, 92, 0.85)" stroke-width="1.25"/></svg>
-      <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
+      <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-hitch">Copy Hitch Log</button><button type="button" class="panel-action" data-performance="download-hitch">Download Hitch JSON</button></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
@@ -224,6 +229,11 @@ export class PerformancePanel {
     blankRow.before(this.fpsSwitch.element)
     const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value); if (id === fpsMeter.def.id || id === meterSeries.def.id) this.syncGraphSwitches() })
     signal.addEventListener('abort', offFps, { once: true })
+    const offTerrain = params.onChange(id => {
+      if (id === adaptiveTerrainDetail.def.id || id === terrainClipmap.def.id) this.regroup()
+      if (id === terrainLodRadius.def.id || id === clipmapSpacing.def.id) this.syncDistance?.()
+    })
+    signal.addEventListener('abort', offTerrain, { once: true })
     this.blankCount = blankRow.querySelector<HTMLElement>('[data-performance=blank-count]')
     const offBlank = params.onChange(id => { if (id === recordBlankFrames.def.id) { this.blankSwitch.set(recordBlankFrames.value); this.renderBlankFrames() } })
     signal.addEventListener('abort', offBlank, { once: true })
@@ -253,15 +263,14 @@ export class PerformancePanel {
     this.reloadBtn.addEventListener('click', () => location.reload(), { signal })
     // Report a bug (src/ui/report): Shell pauses, then opens the sheet with a picture and this report.
     this.element.querySelector('[data-performance=report-bug]')!.addEventListener('click', () => this.element.dispatchEvent(new CustomEvent('mira:report-bug', { bubbles: true })), { signal })
-    this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', async () => {
+    const copy = async (report: string | undefined, success: string) => {
       const status = this.copyStatusEl
       const fallback = this.copyTextEl
-      const report = this.source?.diagnosticReport?.()
       fallback.hidden = true
       if (!report) { status.textContent = 'Diagnostics are initializing.'; return }
       try {
         await navigator.clipboard.writeText(report)
-        status.textContent = 'Diagnostics copied.'
+        status.textContent = success
       } catch {
         fallback.value = report
         fallback.hidden = false
@@ -269,6 +278,22 @@ export class PerformancePanel {
         fallback.select()
         status.textContent = 'Select and copy the report below.'
       }
+    }
+    this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', () =>
+      void copy(this.source?.diagnosticReport?.(), 'Diagnostics copied.'), { signal })
+    const hitchContext = () => [
+      ...systemReportLines(this.source?.getPerformanceSnapshot() ?? null).filter(line =>
+        /^(Version|Freeze build ID|Source commit|Renderer|Graphics quality|Screen):/.test(line)),
+      `Viewport: ${window.innerWidth} × ${window.innerHeight} CSS px`,
+      `Hitch trace: ${longFrames.tracing ? 'on' : 'off'}`,
+    ]
+    this.element.querySelector('[data-performance=copy-hitch]')!.addEventListener('click', () =>
+      void copy([...hitchContext(), ...longFrames.playReportLines()].join('\n'), 'Hitch log copied.'), { signal })
+    this.element.querySelector('[data-performance=download-hitch]')!.addEventListener('click', () => {
+      const json = JSON.stringify({ ...longFrames.hitchReport(), context: hitchContext() }, null, 2)
+      downloadShot(new Blob([json], { type: 'application/json' }), 'mira-hitches.json')
+      this.copyTextEl.hidden = true
+      this.copyStatusEl.textContent = 'Hitch log download started.'
     }, { signal })
     const check = this.element.querySelector<HTMLButtonElement>('[data-performance=run-check]')!
     check.addEventListener('click', async () => {
@@ -333,16 +358,44 @@ export class PerformancePanel {
     // An id the registry has not seen yet has no preset value: skip it rather than show it empty.
     return state ? state.presetIds.filter(id => id in state.preset && params.get(id)) : []
   }
-  private owned(): readonly string[] { return this.quality ? [...LEVEL_IDS, ...this.fineIds()] : [] }
+  private owned(): readonly string[] {
+    return this.quality ? [...LEVEL_IDS, ...this.fineIds(), autoTerrainDetail.def.id, ...terrainAdvancedRows.filter(row => row.param !== clipmapSpacing).map(row => row.param.def.id)] : []
+  }
+
+  private fineRow(def: PropertyDef, options: { stops?: readonly number[]; formatStop?: (value: number) => string } = {}): HTMLElement {
+    const row = this.inspector!.row(def, { ...options, reset: def.id in (this.state?.preset ?? {}) ? {
+      value: () => this.state && def.id in this.state.overrides ? presetFor(this.state.level)[def.id] ?? def.default : undefined,
+      apply: () => this.quality?.clearOverride(def.id),
+    } : undefined })
+    row.classList.add('is-fine')
+    return row
+  }
 
   /** Build the fine-tune rows, one fold per group, with the inspector's own row builder. */
   private fill(): void {
-    const host = this.fineHostEl, inspector = this.inspector
-    for (const fold of host.querySelectorAll<HTMLDetailsElement>('details')) this.foldOpen.set(fold.dataset.group!, fold.open)
+    const host = this.fineHostEl, terrain = this.element.querySelector('.wi-terrain-detail')!, inspector = this.inspector
+    for (const fold of this.element.querySelectorAll<HTMLDetailsElement>('.wi-fine details, .wi-terrain-detail details')) this.foldOpen.set(fold.dataset.group!, fold.open)
     host.replaceChildren()
+    terrain.replaceChildren()
+    this.syncDistance = undefined
     if (!inspector || !this.mounted) return
+    const adaptive = adaptiveTerrainDetail.value && terrainClipmap.value
+    if (adaptive) {
+      const distance = highResDistanceRow()
+      this.syncDistance = distance.sync
+      const auto = this.fineRow(autoTerrainDetail.def)
+      auto.dataset.search = 'auto terrain detail distance'
+      const name = 'Advanced LOD'
+      const advanced = inspector.fold(name, terrainAdvancedRows.length, this.foldOpen.get(name) ?? false)
+      for (const { param, label, ...options } of terrainAdvancedRows) advanced.append(this.fineRow({ ...param.def, label }, options))
+      terrain.append(distance.row, auto, advanced)
+    }
     const groups = new Map<string, PropertyDef[]>()
-    for (const id of this.fineIds()) { const def = params.get(id)!.def as PropertyDef; groups.set(def.group, [...groups.get(def.group) ?? [], def]) }
+    for (const id of this.fineIds()) {
+      if (id === autoTerrainDetail.def.id || terrainAdvancedRows.some(row => row.param.def.id === id && (adaptive || row.param !== clipmapSpacing))) continue
+      const def = params.get(id)!.def as PropertyDef
+      groups.set(def.group, [...groups.get(def.group) ?? [], def])
+    }
     let first = true
     for (const [name, defs] of groups) {
       // A group Settings already has a section for (Graphics, Post, Light) takes the level's rows
@@ -365,11 +418,7 @@ export class PerformancePanel {
       for (const def of defs) {
         // The row's shared reset (resetControl.ts) shows once the player sets this by hand, and
         // puts the level's own value back, not the registry's.
-        const row = inspector.row(def, { reset: {
-          value: () => this.state && def.id in this.state.overrides ? presetFor(this.state.level)[def.id] ?? def.default : undefined,
-          apply: () => this.quality?.clearOverride(def.id),
-        } })
-        row.classList.add('is-fine')
+        const row = this.fineRow(def)
         if (at) { at.after(row); at = row } else fold.append(row)
       }
       if (!shared) host.append(fold)
@@ -398,26 +447,35 @@ export class PerformancePanel {
   }
 
   /**
-   * The resolution row: the player's percentage (or Auto, with what Auto draws now), and the
-   * render size in pixels. `preview` is a value being dragged, not yet applied.
+   * Show the current framebuffer size. While dragging, preview the selectable size until release.
    */
   private renderResolution(preview?: number): void {
     const state = this.state
     if (!state || state.devicePixelRatio === undefined) return
     const dpr = state.devicePixelRatio || 1
+    const range = this.resolutionRange
+    if (preview === undefined && range.matches(':active')) return
+    if (preview !== undefined) preview = renderResolution(preview) ?? RENDER_RESOLUTION.min
     const chosen = preview ?? state.resolution
     const ratio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
-    const share = chosen ?? ratio / dpr
-    const range = this.resolutionRange
-    // A slider in the player's hand keeps its own position.
-    if (preview === undefined && document.activeElement !== range) range.value = String(Math.round(Math.min(1, Math.max(0.5, share)) * 20) * 5)
+    const percent = Math.round((preview ?? ratio / dpr) * 100)
+    // Auto can land below the manual minimum or between selectable steps. A native
+    // range would otherwise clamp its thumb even while its output showed the live value.
+    range.min = String(Math.min(RENDER_RESOLUTION.min * 100, percent))
+    const step = RENDER_RESOLUTION.step * 100
+    range.step = String(percent % step === 0 ? step : 1)
+    range.value = String(percent)
     this.resRow.classList.toggle('is-auto', chosen === null)
     // At Auto the number is what Auto draws now; the filled Auto button says who chose it.
-    this.resValueEl.textContent = `${formatInt(Math.round(share * 100))}%`
+    this.resValueEl.textContent = `${formatInt(percent)}%`
     this.resAutoBtn.setAttribute('aria-pressed', String(chosen === null)); this.resAutoBtn.classList.toggle('is-on', chosen === null)
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'Auto', name: 'Render resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${chosen === null ? ' · set by Auto' : ''}`
+    let detail = chosen === null ? ' · set by Auto' : ''
+    if (preview === undefined && state.resolution !== null && ratio < topRatio(dpr, state.resolution) - 0.005) {
+      detail = ` · Auto reduced from ${formatInt(Math.round(state.resolution * 100))}%`
+    }
+    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${detail}`
   }
 
   private levelName(index: number): string {

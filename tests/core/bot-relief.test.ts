@@ -17,6 +17,14 @@ function fleet(carried: number, requested: number, costly = true) {
 }
 
 describe('bots in the quality system', () => {
+  it('can shed costly bots with a hand-set render resolution', () => {
+    const g = new QualityGovernor({ level: 3, devicePixelRatio: 3, resolution: .75 })
+    const { bots, relief } = fleet(1, 1)
+    g.bots = relief
+    for (let t = 0; t < 60000 && bots.carried; t += 50) g.sample(50)
+    expect(bots.sheds).toBe(1)
+    expect(g.settings.pixelRatio).toBe(2.25)
+  })
   it('offers bots after the post effects and before the resolution, one at a time', () => {
     const g = new QualityGovernor({ level: 4, auto: true, devicePixelRatio: 2 })
     g.setPostActive(true)

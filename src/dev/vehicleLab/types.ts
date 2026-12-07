@@ -62,6 +62,11 @@ export interface LabContext {
    * when another vehicle is selected. Absent where exhibits are built without the lab's studio.
    */
   setUnderwater?(on: boolean): void
+  /** The studio's night, for a study that offers its own choice of light. */
+  setNight?(on: boolean): void
+  /** Moves the lab's camera: by azimuth and elevation in degrees round the model, or to a place looking at a target (world metres). */
+  orbit?(az: number, el: number, dist?: number): void
+  look?(position: number[], target: number[]): void
 }
 
 export interface LabModel {

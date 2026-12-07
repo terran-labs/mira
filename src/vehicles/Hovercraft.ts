@@ -1,9 +1,10 @@
+import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
-import { hoverStunts, hoverSubMode } from '../../shared/previewParams'
+import { hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle } from './Vehicle'
@@ -97,6 +98,34 @@ export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Mag
 export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
 /** How fast the rudders bring the yaw rate to what the steering asks, per second. */
 const YAW_RESPONSE = 4
+/**
+ * The lean into a turn (issue 409; hover.turnBank, hover.brakeTurnBank). The most bank ever asked
+ * for, whatever the settings (degrees); the spring that takes the hull there and its damping
+ * (per s squared and per s); and the most roll acceleration it may apply (rad per s squared).
+ * A spring to a bounded angle measured from the ground under the pads: it cannot wind the craft
+ * over, and it lets go as the hull leaves level ground or the pads lose their cushion.
+ */
+export const HOVER_BANK_MOST = 32
+const BANK_STIFFNESS = 70, BANK_DAMPING = 15, BANK_ACCEL_MOST = 50
+/** Past this bank (rad, 30 degrees) the spring may only bring the hull back: a reversal's momentum cannot be added to. */
+const BANK_STOP = Math.PI/6
+/** The spring reaches full strength once this much bank is asked for (rad, 4 degrees). */
+const BANK_ASKED = 4*Math.PI/180
+/**
+ * The bank asked for, degrees, positive leaning to the right (into a right turn). `steer` is the
+ * stick (-1 to 1, right positive), `spin` the yaw rate as a share of the plain turn rate (right
+ * positive; a brake turn reaches `boost`), `brakes` whether they are held. The stick leads, so a
+ * reversal rocks the hull over at once, and the spin carries it: the faster it spins, the deeper
+ * the lean, and a brake turn at full spin adds the whole of `brakeBank`.
+ */
+export function hoverBankTarget(steer:number,spin:number,brakes:boolean,turnBank:number,brakeBank:number,boost:number):number {
+  if(!(turnBank>0)&&!(brakeBank>0))return 0
+  const clamp=THREE.MathUtils.clamp
+  const x=clamp(Number.isFinite(steer)?steer:0,-1,1),s=Number.isFinite(spin)?spin:0
+  const plain=clamp(.5*x+.5*clamp(s,-1,1),-1,1)
+  const hard=brakes?clamp(.4*x+.6*s/Math.max(1,boost),-1,1):0
+  return clamp(Math.max(0,turnBank)*plain+Math.max(0,brakeBank)*hard,-HOVER_BANK_MOST,HOVER_BANK_MOST)
+}
 export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', label: 'Brake steering multiplier', group: 'Hovercraft', scope: 'world', default: 2.75, min: 1, max: 4, step: .1 })
 const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Sideways grip at full brake steer', group: 'Hovercraft', scope: 'world', default: .35, min: 0, max: 1, step: .05 })
 const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
@@ -686,6 +715,25 @@ export class Hovercraft extends Vehicle {
     const torque=this.f.copy(up).multiplyScalar(yaw)
       .addScaledVector(right,-pitchRate*damper*I.x)
       .addScaledVector(forward,-rollRate*damper*I.z)
+    // The lean into a turn (issue 409). Off (both settings 0) this adds nothing at all.
+    if((hoverTurnBank.value>0||hoverBrakeTurnBank.value>0)&&total>0){
+      // Only on its cushion, near level and not while the landing assist has the hull.
+      const hold=cushion*THREE.MathUtils.smoothstep(up.y,.6,.85)*Math.max(0,1-Math.min(1,levelEngage))*(1-freeAir)
+      if(hold>0){
+        const rate=Math.max(1e-3,hoverTurnRate.value*Math.PI/180)
+        const want=hoverBankTarget(this.input.x,-w.dot(up)/rate,this.input.brakes,hoverTurnBank.value,hoverBrakeTurnBank.value,hoverBrakeTurnBoost.value)*THREE.MathUtils.DEG2RAD
+        // The bank it has, from the ground under the pads: right side down is positive.
+        const has=-Math.asin(THREE.MathUtils.clamp(right.dot(avgNormal),-1,1))
+        let accel=THREE.MathUtils.clamp(BANK_STIFFNESS*(want-has)-BANK_DAMPING*rollRate,-BANK_ACCEL_MOST,BANK_ACCEL_MOST)
+        if(Math.abs(has)>BANK_STOP&&accel*has>0)accel=0
+        // Only while the driver is turning (the stick is over, or the brakes are held) and a lean is
+        // asked for. Driving straight the spring is silent, however the ground swings the nose, so
+        // the hull keeps its own rocking over rough ground and levels on its pads as it always has.
+        const turning=this.input.brakes?1:Math.min(1,Math.abs(this.input.x)/.15)
+        const asked=Math.min(1,Math.abs(want)/BANK_ASKED)*turning
+        torque.addScaledVector(forward,accel*hold*asked*I.z)
+      }
+    }
     if (freeAir > 0) {
       const pitch = -this.input.y * hoverAirPitch.value * THREE.MathUtils.DEG2RAD
       const roll = this.input.x * hoverAirRoll.value * THREE.MathUtils.DEG2RAD
@@ -767,7 +815,7 @@ export class Hovercraft extends Vehicle {
     }
     const ground=rest?0:this.verticalGap(at.x,at.y,at.z)
     const braking=this.input.brakes||this.input.y<0
-    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
+    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene),sampleBodyHeadlight(this.object,dt))
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
     this.study.plume.mesh.visible=!rest
     if(!rest)this.study.plume.setWater(this.terrain,dt)

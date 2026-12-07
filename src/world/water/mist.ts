@@ -127,7 +127,7 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 }
 
 export class WaterfallMist {
-  private mesh: THREE.Mesh | null = null
+  private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
   private readonly clock = uniform(0)
   private readonly wind = uniform(new THREE.Vector2())
@@ -138,6 +138,22 @@ export class WaterfallMist {
   private readonly exposureDim = uniform(1)
 
   constructor(private readonly parent: THREE.Object3D) {}
+
+  get coveredMesh() { return waterfallMist.value > 0 ? this.mesh : null }
+
+  drawCovered(draw: (root: THREE.Mesh) => void): void {
+    const mesh = this.coveredMesh
+    if (!mesh) return
+    const visible = mesh.visible, side = mesh.material.side
+    try {
+      mesh.visible = true
+      draw(mesh)
+    } finally {
+      // The double-sided transparent pass changes side between its two draws.
+      mesh.material.side = side
+      mesh.visible = visible
+    }
+  }
 
   /** Replace the falls. `tileSize` is the world's wrap width. */
   set(falls: readonly Fall[], tileSize: number): void {

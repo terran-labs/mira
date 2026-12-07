@@ -1,10 +1,12 @@
 import * as T from 'three/webgpu'
+import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
-import { MORPH_START, RING_RADIUS as R, ringHole, ringIndices, ringVertexInto, snapRing } from './clipmapGrid'
+import { APRON_ANCHOR, APRON_CELLS, createClipmapLattice } from './clipmapLattice'
+import { ClipmapCutover, MORPH_START, RING_RADIUS, ringHole, ringVertexInto, snapRing } from './clipmapGrid'
 import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
@@ -12,77 +14,122 @@ import { HeightSampler } from './sampler'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
-export function createClipmap(data: TerrainData, material: T.Material, field: ClipmapField): TerrainMeshes {
+export function createClipmap(data: TerrainData, material: T.Material, field: ClipmapField,
+  clock: () => number = () => performance.now()): TerrainMeshes {
   const group = new T.Group()
   group.name = 'terrain-clipmap'
   const sampler = new HeightSampler(data)
   field.update(data)
-  // Every ring shares one lattice and one of five fixed index buffers.
-  const positions: number[] = []
-  for (let z = -R; z <= R; z++) for (let x = -R; x <= R; x++) positions.push(x, 0, z)
-  const grid = new T.Float32BufferAttribute(positions, 3)
-  const geometries = Array.from({ length: 5 }, (_, i) => {
-    const g = new T.BufferGeometry()
-    g.setAttribute('position', grid)
-    // Vertex positions are unit-grid coordinates until the vertex shader samples the atlas.
-    g.setIndex(new T.BufferAttribute(ringIndices(i === 4 ? null : { x: i % 2, z: i >> 1 }), 1))
-    return g
-  })
+  const lattice = createClipmapLattice()
   const rings: T.Mesh[] = []
-  let lastCell = -1
-  let lastSpacing = -1
-  let cachedFinest = data.cell
+  const cutover = new ClipmapCutover()
+  let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
+  let apronStep = 0, apronX = 0, apronZ = 0
+  const spacingFor = (target: number) => data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / target)))
+  const reserveMeshes = () => {
+    const smallest = spacingFor(0.5), half = data.size / 2
+    const levels = 1 + Math.max(0, Math.ceil(Math.log2(half / ((RING_RADIUS - 2) * smallest))))
+    const smallestCap = smallest * 2 ** Math.max(0, Math.floor(Math.log2(16 / smallest)))
+    const tiles = Math.ceil((Math.ceil(half / smallestCap) + 1) / APRON_CELLS)
+    while (rings.length < levels + 4 * tiles * tiles) {
+      const geometry = new T.BufferGeometry()
+      geometry.setAttribute('position', lattice.grid)
+      geometry.setIndex(lattice.index)
+      // Covered preparation can warm every object's bindings with one parked triangle.
+      geometry.setDrawRange(0, 3)
+      // The shader displaces this lattice; its centre is sufficient for opaque draw sorting.
+      geometry.boundingSphere = new T.Sphere(new T.Vector3(), Math.SQRT2 * APRON_ANCHOR)
+      const mesh = new T.Mesh(geometry, material)
+      mesh.name = 'terrain-clipmap-ring'
+      mesh.receiveShadow = true
+      mesh.frustumCulled = mesh.visible = false
+      group.add(mesh)
+      rings.push(mesh)
+    }
+  }
+  reserveMeshes()
+  const place = (step: number, x: number, z: number, first: number, length: number) => {
+    const mesh = rings[drawnCount++]
+    mesh.visible = true
+    mesh.geometry.setDrawRange(first, length)
+    if (mesh.scale.x !== step) mesh.scale.set(step, 1, step)
+    if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
+  }
+  let lastCell = -1, lastSpacing = -1, finest = data.cell
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
     field.eye.value.set(cx, cz)
-    // Dyadic subdivisions of a physics cell preserve its triangle edges in the inner grid.
     const spacing = clipmapSpacing.value
     if (data.cell !== lastCell || spacing !== lastSpacing) {
       lastCell = data.cell
       lastSpacing = spacing
-      cachedFinest = data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / spacing)))
+      finest = spacingFor(spacing)
     }
-    const finest = cachedFinest
+    const adaptive = adaptiveTerrainDetail.value
+    const target = adaptive ? terrainLodRadius.value : RING_RADIUS
+    const cap = adaptive ? terrainLodMaxStep.value : 0
+    const bias = adaptive ? terrainLodBias.value : 1
+    if (!adaptive || !drawnCount) cutover.settle(target, bias)
+    else cutover.approach(target, bias, clock)
+    radius = cutover.radius
+    field.morphBand.value.set(cutover.start, cutover.end)
+    field.maxMorphStep.value = cap ? cap / 2 : 1e10
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
     field.sea.value = seaLevel()
-    const halfSize = data.size * 0.5
-    let count = 0
+    group.userData.radius = radius
+    group.userData.maxStep = cap
+    group.userData.morphStart = cutover.start
+    const half = data.size / 2, ranges = lattice.rings.get(radius)!
+    const previous = drawnCount
+    drawnCount = ringCount = apronStep = 0
     for (let step = finest; ; step *= 2) {
-      const trim = count ? ringHole(cx, step) + 2 * ringHole(cz, step) : 4
-      let ring = rings[count++]
-      const geom = geometries[trim]
-      if (!ring) {
-        ring = new T.Mesh(geom, material)
-        ring.name = 'terrain-clipmap-ring'
-        ring.receiveShadow = true
-        ring.frustumCulled = false
-        rings.push(ring)
-        group.add(ring)
+      const covered = (radius - 2) * step >= half
+      if (!covered && step > field.maxMorphStep.value) {
+        // The terminal grid has no coarser parent. Align its hole to the child's
+        // snapped edge, then extend at this exact spacing to both wrap boundaries.
+        apronStep = step
+        apronX = snapRing(cx, step / 2)
+        apronZ = snapRing(cz, step / 2)
+        const reach = Math.ceil(half / step) + 1
+        const tiles = Math.ceil(reach / APRON_CELLS), span = Math.ceil(reach / tiles)
+        for (let q = 0; q < 4; q++) {
+          const sx = q & 1 ? -1 : 1, sz = q & 2 ? -1 : 1
+          for (let z = 0; z < tiles; z++) for (let x = 0; x < tiles; x++) {
+            const hole = ringCount && !x && !z ? radius / 2 : 0
+            const first = lattice.apronStart + 6 * (q * APRON_CELLS ** 2 + hole ** 2)
+            place(step, apronX + sx * (x * span + APRON_ANCHOR) * step,
+              apronZ + sz * (z * span + APRON_ANCHOR) * step, first, 6 * (span ** 2 - hole ** 2))
+          }
+        }
+        break
       }
-      ring.visible = true
-      if (ring.geometry !== geom) ring.geometry = geom
-      if (ring.scale.x !== step) ring.scale.set(step, 1, step)
-      const sx = snapRing(cx, step), sz = snapRing(cz, step)
-      if (ring.position.x !== sx || ring.position.z !== sz) ring.position.set(sx, 0, sz)
-      if ((R - 2) * step >= halfSize) break
+      const trim = ringCount ? ringHole(cx, step) + 2 * ringHole(cz, step) : 4
+      const range = ranges[trim]
+      place(step, snapRing(cx, step), snapRing(cz, step), range.start, range.count)
+      ringCount++
+      if (covered) break
     }
-    for (let i = count; i < rings.length; i++) rings[i].visible = false
+    for (let i = drawnCount; i < previous; i++) {
+      rings[i].visible = false
+      rings[i].geometry.setDrawRange(0, 3)
+    }
   }
   updateLod(new T.Vector3())
   function* updateSteps(next: TerrainData) {
     field.update(next)
     data = sampler.data = next
+    reserveMeshes()
     yield
   }
   // Ground effects and cords query the drawn triangle, including the moving transition strip.
   const vA = { x: 0, y: 0, z: 0 }, vB = { x: 0, y: 0, z: 0 }, vC = { x: 0, y: 0, z: 0 }, vD = { x: 0, y: 0, z: 0 }
-  const vertexInto = (ring: T.Mesh, ix: number, iz: number, out: { x: number; y: number; z: number }) => {
-    const s = ring.scale.x
+  const vertexInto = (s: number, ox: number, oz: number, ix: number, iz: number, out: { x: number; y: number; z: number }) => {
     const eye = field.eye.value
     const halfTile = data.size * 0.5
-    ringVertexInto(ix, iz, s, ring.position.x, ring.position.z, eye.x, eye.y, halfTile, out)
+    ringVertexInto(ix, iz, s, ox, oz, eye.x, eye.y, halfTile, out,
+      field.morphBand.value.x, field.morphBand.value.y, s <= field.maxMorphStep.value)
     let y = sampler.heightAt(out.x, out.z)
     if (s < data.cell) {
       const invCell = 1 / data.cell
@@ -103,15 +150,15 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         : ((wCorner & SMOOTH_FLAG) ? u + v - 1 : 0) + ((w01 & SMOOTH_FLAG) ? 1 - u : 0) + ((w10 & SMOOTH_FLAG) ? 1 - v : 0)
       if (sm > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
       if (s === field.finest.value && field.microGain.value > 0) {
-        const distance = Math.max(Math.abs(out.x - eye.x), Math.abs(out.z - eye.y)) / s
-        const range = 1 - T.MathUtils.smoothstep(distance, MICRO_FADE_START, MORPH_START)
+        const distance = Math.max(Math.abs(ox + ix * s - eye.x), Math.abs(oz + iz * s - eye.y)) / s
+        const range = 1 - T.MathUtils.smoothstep(distance, field.morphBand.value.x - (MORPH_START - MICRO_FADE_START), field.morphBand.value.x)
         const shore = T.MathUtils.smoothstep(base - field.sea.value, 1, 4)
         const gain = MICRO_HEIGHT * field.microGain.value * range * shore
-        if (gain > 1e-6) {
+        if (gain > 0) {
           const m = lowTri
             ? ((wCorner & MICRO_FLAG) ? 1 - u - v : 0) + ((w10 & MICRO_FLAG) ? u : 0) + ((w01 & MICRO_FLAG) ? v : 0)
             : ((wCorner & MICRO_FLAG) ? u + v - 1 : 0) + ((w01 & MICRO_FLAG) ? 1 - u : 0) + ((w10 & MICRO_FLAG) ? 1 - v : 0)
-          if (m > 0) {
+          if (gain * m > 1e-5) {
             const k = field.profile.value
             const bend = Math.sin(out.x * k.z + out.z * k.w)
             const phase = out.x * k.x + out.z * k.y + 1.5 * bend
@@ -135,6 +182,12 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     const v = ((q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x)) * invDet
     return u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9 ? p.y + (q.y - p.y) * u + (r.y - p.y) * v : Number.NaN
   }
+  const cellHeight = (s: number, ox: number, oz: number, i: number, j: number, x: number, z: number) => {
+    vertexInto(s, ox, oz, i, j, vA); vertexInto(s, ox, oz, i + 1, j, vB)
+    vertexInto(s, ox, oz, i, j + 1, vC); vertexInto(s, ox, oz, i + 1, j + 1, vD)
+    const h = triHeight(vA, vB, vC, x, z)
+    return Number.isNaN(h) ? triHeight(vD, vC, vB, x, z) : h
+  }
   return {
     group, updateLod, updateSteps,
     update(next) { for (const _ of updateSteps(next)) { /* synchronous rebuild */ } },
@@ -145,12 +198,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const relX = rawX - eyeX, relZ = rawZ - eyeZ
       const x = relX >= -half && relX < half ? rawX : nearestImage(rawX, eyeX, size)
       const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
-      const finest = rings[0].scale.x
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
-      if (finest === data.cell && distance < (MORPH_START - 1) * finest) return sampler.heightAt(x, z)
-      for (let level = 0; level < rings.length; level++) {
+      if (finest === data.cell && distance < (field.morphBand.value.x - 1) * finest) return sampler.heightAt(x, z)
+      for (let level = 0; level < ringCount; level++) {
         const ring = rings[level]
-        if (!ring.visible) continue
         const s = ring.scale.x, invS = 1 / s
         const ix = Math.floor((x - ring.position.x) * invS), iz = Math.floor((z - ring.position.z) * invS)
         const hx = ringHole(eyeX, s), hz = ringHole(eyeZ, s)
@@ -158,27 +209,30 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         // vertex can shift its triangle by at most one cell along either axis.
         for (let jo = 0; jo < 3; jo++) {
           const j = iz + CELL_OFFSETS[jo]
-          if (j < -R || j >= R) continue
+          if (j < -radius || j >= radius) continue
           for (let io = 0; io < 3; io++) {
             const i = ix + CELL_OFFSETS[io]
-            if (i < -R || i >= R) continue
-            if (level && i >= hx - R / 2 && i < hx + R / 2 && j >= hz - R / 2 && j < hz + R / 2) continue
-            vertexInto(ring, i, j, vA); vertexInto(ring, i + 1, j, vB)
-            vertexInto(ring, i, j + 1, vC); vertexInto(ring, i + 1, j + 1, vD)
-            const h1 = triHeight(vA, vB, vC, x, z)
-            if (h1 === h1) return h1
-            const h2 = triHeight(vD, vC, vB, x, z)
-            if (h2 === h2) return h2
+            if (i < -radius || i >= radius) continue
+            if (level && i >= hx - radius / 2 && i < hx + radius / 2 && j >= hz - radius / 2 && j < hz + radius / 2) continue
+            const h = cellHeight(s, ring.position.x, ring.position.z, i, j, x, z)
+            if (!Number.isNaN(h)) return h
           }
         }
+      }
+      if (apronStep) {
+        const i = Math.floor((x - apronX) / apronStep), j = Math.floor((z - apronZ) / apronStep)
+        const h = cellHeight(apronStep, apronX, apronZ, i, j, x, z)
+        if (!Number.isNaN(h)) return h
       }
       return sampler.heightAt(x, z)
     },
     stats() {
-      const levels = rings.filter(r => r.visible).map(() => 1)
-      return { levels, drawn: rings.reduce((n,r) => n+(r.visible ? r.geometry.index!.count/3 : 0),0),
-        full: 2*(data.resolution-1)**2 }
+      const levels: number[] = Array(ringCount).fill(1)
+      if (apronStep) levels.push(drawnCount - ringCount)
+      let drawn = 0
+      for (let i = 0; i < drawnCount; i++) drawn += rings[i].geometry.drawRange.count / 3
+      return { levels, drawn, full: 2 * (data.resolution - 1) ** 2 }
     },
-    dispose() { for (const g of geometries) g.dispose(); field.atlas.dispose() },
+    dispose() { for (const ring of rings) ring.geometry.dispose(); field.atlas.dispose() },
   }
 }

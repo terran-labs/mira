@@ -2,6 +2,11 @@
 import { defineParam } from './params'
 import './hoverSubParams'
 
+export const underwaterReachScale = defineParam<number>({
+  id: 'light.underwaterReachScale', label: 'Underwater headlight range multiplier', group: 'Vehicle looks', scope: 'world',
+  default: 1, betaDefault: 2.5, min: 1, max: 4, step: .1,
+})
+
 export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
   default: 1.45, min: 0, max: 2, step: 0.05,
@@ -29,6 +34,11 @@ export const fogValleyFalloff = defineParam<number>({
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
   default: true,
+})
+
+export const buggySkipCoastDrag = defineParam<number>({
+  id: 'water.buggy.skipCoastDrag', label: 'Buggy: off-throttle planing drag (1/s)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 0.16, min: 0, max: 1, step: 0.01,
 })
 
 export const waterDepthZones = defineParam<number>({
@@ -97,10 +107,24 @@ export const skyPlanetaryAtmo = defineParam<number>({
  * fill, sunset colours that reach the cirrus last, and the march's stripes filtered out. 0 is the
  * one flat layer as shipped. A client setting: it is a look, drawn only where a quality level
  * draws the volumetric clouds.
+ *
+ * Issue 384. 2 is the same strata with the low deck drawn from baked 3D noise
+ * (src/fx/post/cloudAtlas.ts) and the world's weather map (src/world/weather/weatherMap.ts), and
+ * lit by light scattered many times; 1 stays as it was, for comparing the two.
  */
 export const postCloudLook = defineParam<number>({
-  id: 'post.cloudLook', label: 'Cloud strata and sunlit scattering',
-  group: 'Post', scope: 'client', default: 1, min: 0, max: 1, step: 1, deferred: true,
+  id: 'post.cloudLook', label: 'Cloud look: 0 one layer, 1 strata, 2 strata from baked noise and weather (preview)',
+  group: 'Post', scope: 'client', default: 1, betaDefault: 2, min: 0, max: 2, step: 1, deferred: true,
+})
+
+/**
+ * Issue 386. Shadows of the low cloud deck on the ground and the sea: 0 none, 1 full. They are
+ * drawn only under cloud look 2 (post.cloudLook), whose weather map and noise they are cut from,
+ * and only where a quality level draws the volumetric clouds (PRESET_TABLE).
+ */
+export const weatherCloudShadows = defineParam<number>({
+  id: 'weather.cloudShadows', label: 'Cloud shadows on the ground and sea (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
 })
 
 export const skyAuroraStyle = defineParam<number>({
@@ -450,6 +474,17 @@ export const jetTailFoldTime = defineParam<number>({
   default: 1.2, min: 0.3, max: 4, step: 0.05,
 })
 
+/**
+ * Issue 402. The Mire's water by night: a glowing murk, algal bands and a mist over the bed,
+ * biofilm mats, plankton veils, gas-vent wisps and a sheen under the surface
+ * (src/world/water/mireGlow.ts). 0 is the dark water as shipped, 1 the full glow. It shows only
+ * in the Mire, by night, from under water; a quality level may hold it at 0 (PRESET_TABLE).
+ */
+export const waterMireNightGlow = defineParam<number>({
+  id: 'water.mireNightGlow', label: 'Mire night glow under water (preview)', group: 'Water', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+
 export const planktonWake = defineParam<number>({
   id: 'water.planktonWake', label: 'Headlight plankton and wake', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
@@ -463,6 +498,31 @@ export const underwaterOptics = defineParam<number>({
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Issue 409. The hovercraft leans into its turns (src/vehicles/Hovercraft.ts): degrees of bank
+ * at a full steady turn, and the further degrees a brake turn at full spin adds. 0 and 0 is the
+ * flat-turning craft as shipped. World settings: the lean is physics, the same for everyone in
+ * a room. Whatever they are set to, the bank asked for never passes HOVER_BANK_MOST.
+ */
+export const hoverTurnBank = defineParam<number>({
+  id: 'hover.turnBank', label: 'Lean into a turn (deg at full turn)', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 13, min: 0, max: 25, step: 0.5,
+})
+export const hoverBrakeTurnBank = defineParam<number>({
+  id: 'hover.brakeTurnBank', label: 'Further lean in a brake turn (deg at full spin)', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 15, min: 0, max: 25, step: 0.5,
+})
+
+/**
+ * Issue 411. A holographic card beside the planet under the pointer in the lobby
+ * (src/ui/galaxy/PlanetTooltip.ts): a short history and its facts (src/world/planetFacts.ts).
+ * Off, the lobby is as shipped. A client setting: it is a piece of interface.
+ */
+export const lobbyPlanetCards = defineParam<boolean>({
+  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', scope: 'client',
+  default: false, betaDefault: true,
 })
 
 export const hoverSubMode = defineParam<number>({
@@ -484,3 +544,79 @@ export const lavaCrustCracks = defineParam<number>({
   id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 358 (the owner, 5 December 2026). Day and night as the round planet has them
+ * (src/world/sky/terminator.ts): every point of the land, sea, clouds and air is lit by the sun's
+ * height over that point, so from high up a curved terminator rolls across the globe; the sun,
+ * moons, companion planets and stars are hidden by the planet's sphere and by nothing else; and
+ * the sun is drawn with a corona and rays. 0 is one sun height for the whole world, as shipped.
+ * Read only with sky.planetaryAtmo on. A world setting: everyone in a room sees the same day.
+ */
+export const skyOrbitalTerminator = defineParam<number>({
+  id: 'sky.orbitalTerminator', label: 'Round-planet day and night, and true eclipses (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Width of the twilight belt between day and night, as a multiple of the ground's own dusk. */
+export const skyTerminatorSoftness = defineParam<number>({
+  id: 'sky.terminatorSoftness', label: 'Terminator: twilight belt width', group: 'Sky', scope: 'world',
+  default: 1, min: 0.4, max: 3, step: 0.05,
+})
+/** How far the twilight belt's light leans to the planet's sunset colour. 1 is the ground's own low sun. */
+export const skyTerminatorWarmth = defineParam<number>({
+  id: 'sky.terminatorWarmth', label: 'Terminator: twilight warmth', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Moonlight and sky light on the far night side, as a multiple of the ground's own night. */
+export const skyTerminatorNight = defineParam<number>({
+  id: 'sky.terminatorNight', label: 'Terminator: night side light', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/**
+ * The sun's look with the preview on: 0 the plain disc, 1 the lobby's sun (core, bloom, haze and
+ * moving shafts), 2 an eclipse corona of streamers, 3 a starburst of fine spikes. The planet's
+ * edge cuts across all of it. A client setting: it is a look.
+ */
+export const skySunLook = defineParam<number>({
+  id: 'sky.sunLook', label: 'Sun look (preview): 0 disc, 1 lobby sun, 2 corona streamers, 3 starburst',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+export const skySunGlow = defineParam<number>({
+  id: 'sky.sunGlow', label: 'Sun: corona brightness', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const skySunRays = defineParam<number>({
+  id: 'sky.sunRays', label: 'Sun: ray strength', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const skySunSize = defineParam<number>({
+  id: 'sky.sunSize', label: 'Sun: corona size', group: 'Sky', scope: 'client',
+  default: 1, min: 0.3, max: 3, step: 0.05,
+})
+
+/**
+ * Issue 401 (the owner, 6 December 2026: all six techniques). How a lava river, pool or lake
+ * meets the ground (src/world/terrain/lavaBanks.ts). 0 is the shipped bank: a bright thread of
+ * melt lapping at the contact and untouched ground beside it. 1 to 3 cool the lava's edge to
+ * dark crust cut by ember fissures, scorch the ground beside it to basalt, light slopes that face
+ * the lava with its glow, set cooled lobes and clinker along the bank, clear plants from the hot
+ * margin and raise sparse embers and fumes:
+ *   1 Pahoehoe Crust: balanced ropy crust, amber fissures, natural levees.
+ *   2 Obsidian Scorch: glassy black crust, sharp bright veins, stronger glow on the banks.
+ *   3 Smoldering Caldera: wide ember banks, denser clinker, more fumes and shimmer.
+ * A look and nothing else: colliders, the ground's heights and where lava burns are unchanged.
+ * A client setting, and the three looks differ by uniforms alone.
+ */
+export const lavaBankStyle = defineParam<number>({
+  id: 'lava.bankStyle', label: 'Lava banks (preview): 0 shipped edge, 1 pahoehoe crust, 2 obsidian scorch, 3 smoldering caldera',
+  group: 'Lava', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+/** Scales on the chosen look (1 is the look's own). */
+export const lavaBankCrust = defineParam<number>({ id: 'lava.bankCrust', label: 'Lava banks: chilled crust width', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const lavaBankScorch = defineParam<number>({ id: 'lava.bankScorch', label: 'Lava banks: scorched ground', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const lavaBankBounce = defineParam<number>({ id: 'lava.bankBounce', label: 'Lava banks: glow on facing slopes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
+export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label: 'Lava banks: plant-free margin', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05, deferred: true })
+/** Cooled lobes and clinker along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
+export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
+export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })

@@ -14,7 +14,7 @@ import { pipeline } from 'node:stream/promises';
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.map':'application/json', '.wasm':'application/wasm', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon', '.mp3':'audio/mpeg', '.ogg':'audio/ogg', '.wav':'audio/wav', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf', '.glb':'model/gltf-binary', '.txt':'text/plain; charset=utf-8', '.webmanifest':'application/manifest+json' };
 const inside = (root, file) => { const p = relative(root, file); return p !== '..' && !p.startsWith('../') && !isAbsolute(p); };
 
-export async function serveStable({ dir, port }) {
+export async function serveStable({ dir, port, channel: namedChannel }) {
   const snapshot = await realpath(resolve(dir));
   const root = await realpath(join(snapshot, 'dist'));
   const snapshotRequire = createRequire(join(snapshot, 'package.json'));
@@ -30,6 +30,7 @@ export async function serveStable({ dir, port }) {
   const { Room, CLOCK_MS = 1000 } = await tsImport(pathToFileURL(join(snapshot, 'server/room.ts')).href, options);
   const { maxClientFrameBytes } = await tsImport(pathToFileURL(join(snapshot, 'shared/protocol.ts')).href, options);
   const { roomName } = await tsImport(pathToFileURL(join(snapshot, 'server/util.ts')).href, options);
+  const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, options);
   const { WebSocketServer, WebSocket } = loadDep('ws');
   const rooms = new Map();
   // The room's own clock, as server/dev.ts and the Worker run it. A snapshot frozen before
@@ -72,10 +73,13 @@ export async function serveStable({ dir, port }) {
     if (url.pathname !== '/ws') { socket.destroy(); return; }
     sockets.handleUpgrade(req, socket, head, ws => {
       const name = roomName(url.searchParams.get('room'));
+      // Match the Worker's request channel so a beta playtest keeps its advertised sky on welcome.
+      // A caller that names a channel gets it whatever the host (tools/hitch-bench.mjs).
+      const channel = namedChannel ?? channelOf((req.headers.host ?? '').replace(/:\d+$/, ''));
       let room = rooms.get(name);
-      if (!room) { room = new Room(name); rooms.set(name, room); }
+      if (!room) { room = new Room(name, { channel }); rooms.set(name, room); }
       const peer = { send: data => { if (ws.readyState === WebSocket.OPEN) ws.send(data); }, close: (code, reason) => ws.close(code, reason) };
-      room.connect(peer);
+      room.connect(peer, channel);
       ws.on('message', (data, binary) => {
         const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
         room.receive(peer, binary ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.toString());

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
 import { mkdtemp, mkdir, writeFile, symlink, unlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,7 +21,11 @@ test('pins snapshot, serves cache policy and rejects escaped files', async () =>
       await writeFile(join(dir, 'dist/index.html'), id);
       await writeFile(join(dir, 'dist/build.json'), JSON.stringify({ id }));
       await writeFile(join(dir, 'dist/assets/test-12345678.js'), 'export default 1');
-      await writeFile(join(dir, 'server/room.ts'), 'export class Room {}');
+      await writeFile(join(dir, 'server/room.ts'), `export class Room {
+        constructor(name, options) { this.channel = options.channel }
+        connect(peer, channel) { peer.send(JSON.stringify([this.channel, channel])) }
+        disconnect() {}
+      }`);
       await writeFile(join(dir, 'server/util.ts'), 'export const roomName = (name: string) => name');
       await writeFile(join(dir, 'shared/protocol.ts'), 'export const maxClientFrameBytes = () => 16384');
       await symlink(resolve('node_modules'), join(dir, 'node_modules'));
@@ -51,5 +57,25 @@ test('pins snapshot, serves cache policy and rejects escaped files', async () =>
     response = await fetch(base + '/presence');
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).byRecipe, []);
+    // The frozen client and its room must use the same channel's world defaults.
+    for (const [host, channel] of [['beta.localhost', 'beta'], ['localhost', 'production']]) {
+      const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws?room=' + channel, { headers: { Host: host + ':' + app.server.address().port } });
+      try {
+        const [message] = await once(ws, 'message');
+        assert.deepEqual(JSON.parse(message.toString()), [channel, channel]);
+      } finally { ws.close(); }
+    }
+    // A caller may also name the channel outright (tools/hitch-bench.mjs), whatever the host.
+    async function roomChannel(server) {
+      const ws = new WebSocket('ws://127.0.0.1:' + server.address().port + '/ws?room=channel');
+      try {
+        const [data] = await once(ws, 'message', { signal: AbortSignal.timeout(5000) });
+        return JSON.parse(data.toString())[0];
+      } finally { ws.close(); }
+    }
+    assert.equal(await roomChannel(app.server), 'production');
+    await app.close();
+    app = await serveStable({ dir: current, port: 0, channel: 'beta' });
+    assert.equal(await roomChannel(app.server), 'beta');
   } finally { if (app) await app.close(); await rm(root, { recursive: true, force: true }); }
 });

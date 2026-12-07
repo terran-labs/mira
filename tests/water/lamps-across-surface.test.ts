@@ -20,6 +20,7 @@ import { GroundPools, POOL_ORDER, POOL_ORDER_BEYOND_WATER } from '../../src/vehi
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { qualityLevel } from '../../src/core/quality'
 import { params } from '../../shared/params'
+import { underwaterReachScale } from '../../shared/previewParams'
 import { orderFor } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { beyondSurface } from '../../src/world/water/sideOfSurface'
@@ -116,7 +117,7 @@ describe('lamps across the water surface', () => {
   })
 
   /** A buggy with its front lamps `lampHeight` metres above a 4 m deep sea, and its cone batch written once. */
-  function coneRig(lampHeight: number, onTestFinished: (fn: () => void) => void) {
+  function coneRig(lampHeight: number, onTestFinished: (fn: () => void) => void, water = 0) {
     const prevLights = headlightsEnabled.value, prevCones = headlightCones.value, prevQuality = qualityLevel.value
     onTestFinished(() => {
       headlightsEnabled.value = prevLights
@@ -138,11 +139,12 @@ describe('lamps across the water surface', () => {
       add(s: System) { systems.push(s); return s },
       remove(s: System) { systems.splice(systems.indexOf(s), 1); s.dispose?.() },
     } as unknown as Game
-    const water = 0, bed = -4
+    const bed = water - 4
     const terrain = {
       size: 400, renderCellSize: 4,
       heightAt: () => bed,
       liquidHeightAt: () => water,
+      liquidLevelAt: () => water,
       liquidKindAt: () => 'water',
       normalAt: (_x: number, _z: number, out: T.Vector3) => out.set(0, 1, 0),
     } as unknown as Terrain
@@ -170,7 +172,7 @@ describe('lamps across the water surface', () => {
     const m = new T.Matrix4()
     far.getMatrixAt(0, m)
     const lampWater = far.geometry.getAttribute('lampWater')
-    return { game, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), pose }
+    return { game, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), inlandLevel: lampWater.getZ(0), pose }
   }
 
   it('limits plankton flares and parting to active submerged lamps and moving hulls', ({ onTestFinished }) => {
@@ -209,6 +211,16 @@ describe('lamps across the water surface', () => {
     // A lamp under water: its beam is kept under the surface, where it lights the bed.
     expect(rig.wet).toBe(1)
     expect(rig.sea).toBe(1)
+  })
+
+  it('clips a submerged high beam to its lake surface above sea level', ({ onTestFinished }) => {
+    const old = underwaterReachScale.value
+    onTestFinished(() => { underwaterReachScale.value = old })
+    underwaterReachScale.value = underwaterReachScale.def.betaDefault!
+    const rig = coneRig(-2, onTestFinished, 35)
+    expect(rig.wet).toBe(1)
+    expect(rig.sea).toBe(0)
+    expect(rig.inlandLevel).toBeCloseTo(35)
   })
 
   it('ends a beam from above the water at the surface, not in the deep under it', ({ onTestFinished }) => {

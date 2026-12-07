@@ -56,7 +56,7 @@ const BUILD_VERSION_RE = /^v?\d{1,4}\.\d{1,4}\.\d{1,6}$/
 const BUILD_FREEZE_RE = /^\d{8}-\d{6}-[0-9a-f]{7,64}$/
 const BUILD_COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const BACKEND_LABELS = { webgpu: 'WebGPU', webgl: 'WebGL 2', initializing: 'Initializing' } as const
-const EASING_LABELS = { base: 'None', post: 'Post effects', resolution: 'Resolution' } as const
+const EASING_LABELS = { base: 'None', post: 'Post effects', resolution: 'Resolution', terrain: 'Terrain detail' } as const
 
 function browserLabel(ua: string): string {
   for (let i = 0; i < BROWSER_PATTERNS.length; i++) {
