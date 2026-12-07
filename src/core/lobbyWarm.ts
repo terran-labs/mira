@@ -2,6 +2,19 @@ import type { CoveredWarm, System } from './Game'
 import type { CoveredPipelines } from './coveredPipelines'
 import type { Object3D } from 'three/webgpu'
 
+/** A caster override or a post quad cannot confirm the selected vehicle paint. */
+export function tracksLobbyLook(root?: Object3D, parts: readonly Object3D[] = []) {
+  return (object: object, material?: object): boolean => {
+    if (!material || !('material' in object)) return false
+    const assigned = object.material
+    if (assigned !== material && !(Array.isArray(assigned) && assigned.includes(material))) return false
+    for (let node: Object3D | null = object as Object3D; node; node = node.parent) {
+      if (node === root || parts.includes(node)) return true
+    }
+    return false
+  }
+}
+
 /** Preserve light and scene identity while submitting only the selected vehicle or equipment. */
 export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts: readonly Object3D[], draw: () => void): void {
   const keep = new Set<Object3D>()
@@ -70,24 +83,24 @@ export class LobbyWarm {
       for (const system of systems) {
         if (!system.warmCovered) continue
         const batch = batchFor()
+        // Without parallel driver compilation, a cold program link would block lobby input.
+        if (!batch) { this.complete = true; return }
         const requested = new Set<string>()
         const sweep = (discover: boolean) => system.warmCovered!({
           yieldFrame, wait,
-          prepared: key => confirmed.has(key) || (!discover && batch !== null && !requested.has(key)),
+          prepared: key => confirmed.has(key) || (!discover && !requested.has(key)),
           draw(kind, root, key, parts) {
             check()
-            if (batch) batch.run(discover, () => draw(kind, root, key, parts))
-            else draw(kind, root, key, parts)
-            if (key) (discover ? requested : confirmed).add(key)
+            const submitted = batch.run(discover, () => draw(kind, root, key, parts), key ? tracksLobbyLook(root, parts) : undefined)
+            if (key && submitted) confirmed.add(key)
+            else if (key && discover) requested.add(key)
           },
         })
-        await sweep(batch !== null)
+        await sweep(true)
         check()
-        if (!batch) continue
         if (!await wait(batch.ready())) continue
         check()
-        if (batch.needsConfirmation) await sweep(false)
-        else for (const key of requested) confirmed.add(key)
+        if (requested.size && batch.needsConfirmation) await sweep(false)
       }
       check()
       this.complete = true

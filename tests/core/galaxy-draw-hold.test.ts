@@ -73,7 +73,7 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
   game.systems = [{ warmCovered: unrelated }, {
     warmInLobby: true,
     async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
-      for (const key of ['player:jet', 'player:tank']) {
+      for (const key of ['player:jet', 'player:hovercraft']) {
         if (warm.prepared?.(key)) continue
         await warm.yieldFrame(key)
         warm.draw(key, vehicle, key)
@@ -81,7 +81,13 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
       }
     },
   }]
-  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(null)
+  const batch = {
+    run(_discover: boolean, draw: () => void, track: (object: object, material: object) => boolean) {
+      draw()
+      return track(vehicle, vehicle.material)
+    }, ready: async () => true,
+  }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(batch as unknown as CoveredPipelines)
   game.requestStartupPipelines(16, 0)
   await vi.advanceTimersByTimeAsync(34)
   expect(draws).toEqual(['player:jet'])
@@ -91,10 +97,30 @@ it('warms one real look per idle frame and skips its confirmed draw when the pla
   expect(draws).toEqual(['player:jet'])
   game.requestStartupPipelines(16, 0)
   await vi.advanceTimersByTimeAsync(100)
-  expect(draws).toEqual(['player:jet', 'player:tank'])
+  expect(draws).toEqual(['player:jet', 'player:hovercraft'])
   expect(game.renderer.render).toHaveBeenCalledTimes(2)
   expect(terrain.layers.mask).not.toBe(0)
   expect(unrelated).not.toHaveBeenCalled()
+})
+
+it('leaves vehicle work under cover when the driver lacks parallel compilation', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { hidden: false })
+  vi.stubGlobal('requestAnimationFrame', vi.fn((frame: () => void) => setTimeout(frame, 16)))
+  const game = flightGame()
+  Object.assign(game, { view: () => 'covered', paused: false, startupFrames: 3 })
+  game.quality.isLoading = false
+  const system = { warmInLobby: true, warmCovered: vi.fn() }
+  game.systems = [system]
+  const capability = vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(null)
+  game.requestStartupPipelines(16, 0)
+  await vi.advanceTimersByTimeAsync(40)
+  game.requestStartupPipelines(16, 0)
+  await vi.advanceTimersByTimeAsync(40)
+  expect(capability).toHaveBeenCalledOnce()
+  expect(system.warmCovered).not.toHaveBeenCalled()
+  expect(game.renderer.render).not.toHaveBeenCalled()
+  expect(game.confirmedVehicleLooks().size).toBe(0)
 })
 
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
@@ -115,7 +141,7 @@ it('releases an unfinished skin load on a planet tap without submitting its stal
       warm.draw('buggy', undefined, 'player:buggy')
     },
   }]
-  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(null)
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue({} as CoveredPipelines)
   game.requestStartupPipelines(16, 0)
   await vi.advanceTimersByTimeAsync(17)
   expect(waiting).toBe(true)

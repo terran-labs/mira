@@ -1,5 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
-import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
+import { drawLobbyLook, LobbyWarm, tracksLobbyLook } from './lobbyWarm'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches } from './flashSwitches'
@@ -1318,7 +1318,8 @@ export class Game {
       }
       check()
     }
-    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D,
+      omit?: THREE.Object3D[], track?: ReturnType<typeof tracksLobbyLook>): boolean => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -1349,14 +1350,16 @@ export class Game {
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
         const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        let submitted = false
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-          if (batch) batch.run(discover, submit)
+          if (batch) submitted = batch.run(discover, submit, track)
           else submit()
         })
         if (!discover) confirmationDraws++
         // A synchronous driver link can outlast the idle guard. A returned draw is
         // progress, even when the browser could not paint a new status in between.
         progress?.()
+        return submitted
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
@@ -1367,7 +1370,6 @@ export class Game {
       }
     }
     const preparedLevels = new Set<QualityLevel>()
-    const discoveredLooks = new Map<Set<string>, Set<string>>()
     const bots = this.systems.find(system => system.drawReliefFleet)
     const effects = this.systems.find(system => system.drawReliefEffects)
     const gear = this.systems.find(system => system.drawCoveredGear)
@@ -1423,16 +1425,9 @@ export class Game {
       const looks = this.confirmedVehicleLooks()
       const warm: CoveredWarm = {
         prepared: key => looks.has(key),
-        draw: (kind, root, key) => {
-          draw(kind, 'all', root)
-          if (key) {
-            if (!discover) looks.add(key)
-            else {
-              let requested = discoveredLooks.get(looks)
-              if (!requested) discoveredLooks.set(looks, requested = new Set())
-              requested.add(key)
-            }
-          }
+        draw: (kind, root, key, parts) => {
+          const submitted = draw(kind, 'all', root, undefined, key ? tracksLobbyLook(root, parts) : undefined)
+          if (submitted && key) looks.add(key)
         },
         yieldFrame,
       }
@@ -1537,9 +1532,6 @@ export class Game {
       // Discovery uses the actual scene and renderer cache. Parked models or changed
       // passes get confirmed again, while an unchanged entry needs only its final draw.
       if (batch.needsConfirmation) await sweep()
-      else if (ready) for (const [looks, requested] of discoveredLooks) {
-        for (const key of requested) looks.add(key)
-      }
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
       batch = null

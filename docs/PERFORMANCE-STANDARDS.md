@@ -269,8 +269,9 @@ pass (issues #398 and #399, 6 December 2026).
   Enforced by `tools/gl-error-probe.mjs`, one of the release
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. After startup, the idle galaxy prepares the available player
-  vehicles, bot reserve looks, Zorb shields and weapons one look per available frame. A
+  vehicle switch, and fails on any. On drivers with parallel pipeline compilation, the
+  idle galaxy prepares the available player vehicles, bot reserve looks, Zorb shields and
+  weapons one look per available frame. Other drivers prepare them under entry cover. A
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. World materials are prepared under entry cover
   and quality changes use the settings veil (`src/core/Game.ts`, issue #408, 7 December 2026).
