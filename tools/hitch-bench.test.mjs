@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -201,4 +201,37 @@ test('pipeline trace forwards backend calls and records bounded measured-frame i
   trace.active = false
   backend.createRenderPipeline(ro, promises)
   assert.deepEqual([trace.total, trace.omitted, trace.entries.length], [3, 1, 0])
+})
+
+test('measured window keeps both real edge frames, full hitch durations and their evidence', () => {
+  const rows = [[1, 1000, 1000], [2, 2000, 6000], [3, 8000, 100], [4, 8100, 400], [5, 8500, 10]]
+    .map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const details = rows.map(row => ({ ...row, focus: 'foreground', view: 'playing', spans: [], breadcrumbs: [{ frame: row.frame - 1 }] }))
+  const result = driveWindow(rows, details, 2490, 8300)
+  assert.deepEqual(result.intervals.map(f => f.frame), [2, 3, 4])
+  assert.deepEqual(result.coverage.edges, [
+    { frame: 2, beforeMs: 490, insideMs: 5510, afterMs: 0 },
+    { frame: 4, beforeMs: 0, insideMs: 200, afterMs: 200 },
+  ])
+  assert.equal(result.coverage.coveredMs, 5810)
+  assert.deepEqual(result.coverage.gaps, [])
+  const stats = summarize(result.intervals, result.longFrames)
+  assert.deepEqual(stats.hitches.map(f => [f.frame, f.intervalMs, f.edge.insideMs, f.breadcrumbs[0].frame]), [[2, 6000, 5510, 1], [4, 400, 200, 3]])
+  const single = driveWindow(rows, details, 3000, 4000)
+  assert.deepEqual(single.coverage.edges, [{ frame: 2, beforeMs: 1000, insideMs: 1000, afterMs: 4000 }])
+  assert.equal(single.intervals.length, 1)
+  assert.deepEqual(driveWindow(rows, details, 8000, 8100).intervals.map(f => f.frame), [3])
+})
+
+test('coverage uses the union without filling hidden gaps or inventing a final game frame', () => {
+  const rows = [[1, 0, 1500], [2, 1000, 500], [6, 2000, 300]].map(([frame, startMs, intervalMs]) => ({ frame, startMs, intervalMs }))
+  const { coverage, intervals, longFrames } = driveWindow(rows, [{ frame: 5, focus: 'background', view: 'playing' }], 0, 2400)
+  assert.deepEqual(intervals.map(f => f.frame), [1, 2, 6])
+  assert.deepEqual(longFrames, [])
+  assert.equal(coverage.coveredMs, 1800)
+  assert.equal(coverage.uncoveredMs, 600)
+  assert.deepEqual(coverage.gaps, [{ startMs: 1500, endMs: 2000 }, { startMs: 2300, endMs: 2400 }])
+  const none = driveWindow([], [], 100, 190)
+  assert.equal(none.intervals.length, 0)
+  assert.equal(none.coverage.uncoveredMs, 90)
 })

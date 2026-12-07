@@ -20,7 +20,9 @@ Measured drives trace backend.createRenderPipeline calls, retaining the first 51
 and counting every request. Durations are synchronous CPU time. Startup calls are excluded.
 A drive can qualify after a stock warm-up timeout. Reports retain the entry warnings. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
-Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
+Frame statistics use full durations of real foreground intervals overlapping the drive.
+Coverage counts only the union inside the drive window. Edge records identify the
+portion before, inside and after it. Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
 successive episode starts 10 to 30 seconds apart, inclusive. The finding describes timing.
 Cause attribution stays in the frame evidence. --fail-on-periodic exits 2 after collecting
 all complete runs if any contains a repeat. An incomplete run or tool error exits 1.
@@ -110,6 +112,35 @@ function periodicStalls(intervals) {
 export function runExitCode(runs, failOnPeriodic) {
   if (!runs.length || runs.some(run => !run.complete)) return 1
   return failOnPeriodic && runs.some(run => run.periodicStalls.detected) ? 2 : 0
+}
+
+// The recorder emits a frame only at the next game callback. Its durations are float32,
+// while its start times are doubles. Preserve full durations for statistics and evidence.
+export function driveWindow(rows, details, startMs, endMs) {
+  const intervals = [], edges = [], gaps = []
+  let coveredMs = 0, frontier = startMs, rounding = 0
+  for (const row of rows) {
+    const end = row.startMs + row.intervalMs
+    const left = Math.max(startMs, row.startMs), right = Math.min(endMs, end)
+    if (right <= left) continue
+    if (left > frontier + rounding) gaps.push({ startMs: frontier, endMs: left })
+    coveredMs += Math.max(0, right - Math.max(left, frontier))
+    if (right > frontier) {
+      frontier = right
+      rounding = row.intervalMs * 2 ** -23 + Number.EPSILON * Math.abs(end)
+    }
+    const beforeMs = left - row.startMs, afterMs = end - right
+    if (beforeMs || afterMs) {
+      const edge = { frame: row.frame, beforeMs, insideMs: right - left, afterMs }
+      edges.push(edge)
+      intervals.push({ ...row, edge })
+    } else intervals.push(row)
+  }
+  if (frontier + rounding < endMs) gaps.push({ startMs: frontier, endMs })
+  const frames = new Map(intervals.map(row => [row.frame, row]))
+  const longFrames = details.filter(row => frames.has(row.frame) && row.focus === 'foreground' && row.view === 'playing')
+    .map(row => frames.get(row.frame).edge ? { ...row, edge: frames.get(row.frame).edge } : row)
+  return { intervals, longFrames, coverage: { startMs, endMs, coveredMs, uncoveredMs: endMs - startMs - coveredMs, edges, gaps } }
 }
 
 export function summarize(intervals, longFrames) {
@@ -239,7 +270,7 @@ function poll({ intervalCursor, longCursor, init, trace, endAtMs }) {
   if (init) trace.active = true
   else if (state.atMs >= endAtMs) trace.active = false
   const requests = { total: trace.total, omitted: trace.omitted, entries: trace.entries.splice(0) }
-  return { requests, intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
+  return { requests, keyDown: init ? window.hitchKeyDown : undefined, intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
     state, transitions: window.hitchRungs.splice(0) }
 }
 
@@ -324,7 +355,15 @@ export function missingReadiness(state, { gfx, auto, playing, bots = false }) {
 
 async function run(browser, port, backend, config) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: config.dpr })
-  const issues = [], errors = [], states = [], transitions = [], intervals = [], longFrames = []
+  const issues = [], errors = [], states = [], transitions = []
+  let intervals = [], longFrames = []
+  const lost = { intervals: 0, long: 0 }
+  const collect = batch => {
+    intervals.push(...batch.intervals.frames)
+    longFrames.push(...batch.long.frames)
+    lost.intervals += batch.intervals.lost
+    lost.long += batch.long.lost
+  }
   const lobbySelection = backend === 'webgl' && config.gfx > 2
   const report = { backend, issues, errors, states, transitions, hostBefore: host(), preparation: [],
     entryRoute: lobbySelection ? 'select level in lobby' : 'autoplay' }
@@ -346,7 +385,6 @@ async function run(browser, port, backend, config) {
     } while (performance.now() - start < timeoutMs)
     throw Error('Still waiting for ' + step.missing.join(', '))
   }
-  const lost = { intervals: 0, long: 0 }
   page.on('pageerror', e => errors.push(e.message))
   report.preparationWarnings = []
   page.on('console', m => {
@@ -418,10 +456,18 @@ async function run(browser, port, backend, config) {
     }
     phase = 'measured drive'
     const trace = await page.evaluateHandle(installPipelineTrace)
+    await page.evaluate(() => {
+      window.addEventListener('keydown', event => {
+        if (event.code === 'KeyW') window.hitchKeyDown = { eventMs: event.timeStamp, handledMs: performance.now(), frame: window.mira.game.frames }
+      }, { once: true, capture: true })
+    })
+    const dispatch = performance.now()
     await page.keyboard.down('KeyW')
+    report.keyDownDispatchMs = performance.now() - dispatch
     let batch = await page.evaluate(poll, { trace, intervalCursor: 0, longCursor: 0, init: true })
     states.push(batch.state)
     const start = batch.state.atMs
+    if (batch.keyDown) report.input = { ...batch.keyDown, pollStartMs: start, eventToPollMs: start - batch.keyDown.eventMs }
     const requests = report.pipelineRequests = { phase: 'measured drive', limit: 512, ...batch.requests }
     if (batch.state.level !== config.gfx) throw Error('Requested graphics level was not active at drive start')
     do {
@@ -430,16 +476,38 @@ async function run(browser, port, backend, config) {
       requests.total = batch.requests.total
       requests.omitted = batch.requests.omitted
       requests.entries.push(...batch.requests.entries)
-      intervals.push(...batch.intervals.frames.filter(f => f.startMs >= start))
-      longFrames.push(...batch.long.frames.filter(f => f.startMs >= start && f.view === 'playing' && f.focus === 'foreground'))
+      collect(batch)
       states.push(batch.state)
       transitions.push(...batch.transitions)
-      lost.intervals += batch.intervals.lost
-      lost.long += batch.long.lost
     } while (batch.state.atMs - start < config.seconds * 1000)
     await page.keyboard.up('KeyW')
-    const elapsedMs = batch.state.atMs - start
-    const coveredMs = intervals.reduce((sum, f) => sum + f.intervalMs, 0)
+    const end = batch.state.atMs, elapsedMs = end - start
+    const tail = intervals.at(-1)
+    if ((!tail || tail.startMs + tail.intervalMs < end) && batch.state.foreground && batch.state.playing) {
+      // W is up and the window is frozen. Wait for one real callback to seal the
+      // interval open at the endpoint. Later frames never enter the statistics.
+      try {
+        const sealed = await page.waitForFunction(({ frame, intervalCursor, longCursor }) => {
+          const { game } = window.mira
+          if (game.frames <= frame) return false
+          return { intervals: game.readHitchIntervals(intervalCursor), long: game.readLongFrames(longCursor) }
+        }, { frame: batch.state.frame, intervalCursor: batch.intervals.cursor, longCursor: batch.long.cursor },
+        { polling: 50, timeout: 8000 })
+        collect(await sealed.jsonValue())
+        await sealed.dispose()
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error
+        issues.push('Final game interval did not seal within 8 s after the drive')
+      }
+    }
+    const windowed = driveWindow(intervals, longFrames, start, end)
+    intervals = windowed.intervals
+    longFrames = windowed.longFrames
+    report.coverage = windowed.coverage
+    const inputFrame = intervals.find(row => row.frame === report.input?.frame)
+    if (inputFrame) report.input.eventToNextGameFrameMs = inputFrame.startMs + inputFrame.intervalMs - report.input.eventMs
+    const { coveredMs, gaps } = windowed.coverage
+    if (gaps.length) issues.push('Recorder has an uncovered portion of the drive window')
     const first = states[0], last = states.at(-1)
     Object.assign(report, { elapsedMs, coveredMs, ...travel(states),
       pmremCaptures: last.pmrem && first.pmrem ? last.pmrem.captures - first.pmrem.captures : null,
@@ -482,6 +550,7 @@ function printSummary(r) {
   console.error(`Recurring >200 ms stalls: ${cadence.detected ? 'observed' : 'none observed'}, ${cadence.episodes.length} episodes, longest run ${cadence.longestRunEpisodes}, qualifying onset gaps (s): ${cadence.matchingGaps.map(g => (g.gapMs / 1000).toFixed(3)).join(', ') || 'none'}`)
   console.error('Planet clock rotation (degrees)', n(r.clockRotationDegrees), 'room seconds', n(r.roomElapsedSeconds), 'initial display', r.display)
   console.error('Entry timings', r.entry)
+  if (r.coverage) console.error('Drive coverage (ms)', r.coverage.coveredMs, 'uncovered', r.coverage.uncoveredMs, 'edge intervals', r.coverage.edges, 'gaps', r.coverage.gaps)
   if (r.pipelineRequests) {
     const requests = r.pipelineRequests
     console.error('Measured render pipeline requests', requests.total, 'identities omitted', requests.omitted)
