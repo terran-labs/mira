@@ -222,12 +222,16 @@ export function stressGrid(count: number, spacingX: number, spacingZ: number): [
 }
 
 /** Bounds of the visible meshes only: hidden detail levels and idle effects do not count. */
-export function visibleBounds(root: THREE.Object3D): THREE.Box3 {
+export function visibleBounds(root: THREE.Object3D, excludeLightVolumes = false): THREE.Box3 {
   const box = new THREE.Box3(), part = new THREE.Box3()
   root.updateWorldMatrix(true, true)
   root.traverseVisible(o => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
+    if (excludeLightVolumes) {
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      if (materials.every(material => material.blending === THREE.AdditiveBlending)) return
+    }
     if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).computeBoundingBox()
     else mesh.geometry.computeBoundingBox()
     const local = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).boundingBox! : mesh.geometry.boundingBox!

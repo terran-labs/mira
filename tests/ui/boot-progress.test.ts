@@ -56,6 +56,16 @@ describe('the startup set the build counts', () => {
     const b = bundle(); (b['assets/index-EEEE5555.css'] as { source: string }).source = '@font-face{src:url(/fonts/barlow-400-latin.woff2)}'
     expect(() => startupFiles(b, fonts)).toThrow(/barlow-500/)
   })
+  it.each(['dev/theLab/mount.ts', 'dev/vehicleLab/lab.ts', 'ui/galaxy/creationPortal.ts', 'ui/galaxy/solarCorona.ts'])(
+    'keeps %s behind the Sun even after the bundler splits shared chunks', source => {
+      const output = bundle()
+      const modules = { ['/checkout/src/' + source]: {} }
+      Object.assign(output['assets/GlassPost-DDDD4444.js'], { modules })
+      expect(() => startupFiles(output, fonts)).not.toThrow()
+      Object.assign(output['assets/vendor-FFFF6666.js'], { modules })
+      expect(() => startupFiles(output, fonts)).toThrow(/Sun must be opened/)
+    },
+  )
   it('writes the total into a slot of fixed width, and the veil adds up the same number from the emitted files', () => {
     const files: Map<string, number> = startupFiles(bundle(), fonts)
     const page = `<head><script>${bootSetScript(files)}</script></head><body>${'p'.repeat(700)}</body>`

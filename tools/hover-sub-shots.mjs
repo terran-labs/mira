@@ -3,7 +3,7 @@
  * 0, 50 and 100 % from the front and rear three quarter, in Surface and Underwater lighting,
  * at desktop and phone size. A capture for review, not a blocking check.
  *
- *   tools/heavy.sh node tools/hover-sub-shots.mjs http://127.0.0.1:5295/ /tmp/pico/hover-sub-295 [desktop,phone] [surface,underwater] [argonaut,sepia,ammonite,spirula,abalone] [views] [morphs]
+ *   tools/heavy.sh node tools/hover-sub-shots.mjs http://127.0.0.1:5295/ /tmp/pico/hover-sub-295 [desktop,phone] [surface,underwater] [mantle,dive,veil,lantern] [views] [morphs]
  *
  * `views` is a list of `name:azimuth:elevation[:distance scale]` (default `front:36:17,rear:-144:19`) and
  * `morphs` a list of percentages (default `0,50,100`), for a closer or a different look.
@@ -17,9 +17,9 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
-const [base = 'http://127.0.0.1:5295/', out = '/tmp/pico/hover-sub-295', sizesArg = 'desktop,phone', envsArg = 'surface,underwater', schemesArg = 'argonaut,sepia,ammonite,spirula,abalone', viewsArg = 'front:36:13,rear:-144:15', morphsArg = '0,50,100'] = process.argv.slice(2)
+const [base = 'http://127.0.0.1:5295/', out = '/tmp/pico/hover-sub-295', sizesArg = 'desktop,phone', envsArg = 'surface,underwater', schemesArg = 'mantle,dive,veil,lantern', viewsArg = 'front:36:13,rear:-144:15', morphsArg = '0,50,100'] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900, dist: 7 }, phone: { width: 390, height: 844, dist: 14 } }
-const SCHEMES = ['argonaut', 'sepia', 'ammonite', 'spirula', 'abalone']
+const SCHEMES = ['mantle', 'dive', 'veil', 'lantern']
 const VIEWS = Object.fromEntries(viewsArg.split(',').map(v => { const [name, az, el, scale = 1] = v.split(':'); return [name, [Number(az), Number(el), Number(scale)]] }))
 const MORPHS = morphsArg.split(',').map(Number)
 // The whole job is bounded: a hung page must not hold a heavy slot.
@@ -73,12 +73,12 @@ try {
     }
 
     // The lab's own controls: the panel over the view, with a scheme half way and fully morphed.
-    await open('scheme=sepia&morph=50&env=underwater')
+    await open('scheme=dive&morph=50&env=underwater')
     await page.evaluate(() => window.vehicleLab.frames(30))
-    await page.screenshot({ path: join(dir, 'panel-sepia-50-underwater.png') })
-    await open('scheme=argonaut&morph=100&env=surface')
+    await page.screenshot({ path: join(dir, 'panel-dive-50-underwater.png') })
+    await open('scheme=mantle&morph=100&env=surface')
     await page.evaluate(() => window.vehicleLab.frames(30))
-    await page.screenshot({ path: join(dir, 'panel-argonaut-100-surface.png') })
+    await page.screenshot({ path: join(dir, 'panel-mantle-100-surface.png') })
     console.log(join(dir, 'panel-*.png'))
     await page.close()
   }

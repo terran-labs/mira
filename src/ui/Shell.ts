@@ -36,7 +36,7 @@ import type { NetClient } from '../net'
 import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed } from '../../shared/params'
+import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
 import '../audio/params'
@@ -273,6 +273,7 @@ export class Shell implements System {
   private twinPadButtons: readonly boolean[] = []
   private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
+  private creationOpen = false
   private readonly nameInput: HTMLInputElement
   private readonly roomInput: HTMLInputElement
   private readonly overlay: HTMLElement
@@ -2155,6 +2156,7 @@ export class Shell implements System {
   private shotReady: File | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
+    if (this.creationOpen) return
     if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
@@ -2637,9 +2639,30 @@ export class Shell implements System {
     labels.append(ring)
     let focusedKey: HTMLButtonElement | undefined
     let projected: readonly LabelPlace[] = []
+    const sunKey = document.createElement('button')
+    sunKey.type = 'button'
+    sunKey.className = 'galaxy-world-key'
+    sunKey.setAttribute('aria-haspopup', 'dialog')
+    sunKey.textContent = 'Enter the Creation Void'
+    sunKey.disabled = !sunPortal.value
+    sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
+    sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
+    sunKey.addEventListener('blur', () => { focusedKey = undefined; ring.hidden = true })
+    labels.append(sunKey)
+    const stopFlag = params.onChange(id => { if (id === sunPortal.def.id) sunKey.disabled = !sunPortal.value })
+    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
+    let pointingSun = false
     const updateRing = () => {
-      const place = focusedKey && projected.find(place => place.id === focusedKey?.dataset.world)
       const sun = this.galaxy?.sunScreen
+      if (sun && (focusedKey === sunKey || (!focusedKey && pointingSun))) {
+        ring.style.translate = `${sun.x}px ${sun.y}px`
+        ring.style.setProperty('--world-focus-diameter', `${2 * sun.radius + 12}px`)
+        ring.classList.add('sun')
+        ring.hidden = false
+        return
+      }
+      ring.classList.remove('sun')
+      const place = focusedKey && projected.find(place => place.id === focusedKey?.dataset.world)
       if (!place?.visible || !sun || place.x < 0 || place.x >= innerWidth || place.y < 0 || place.y >= innerHeight) {
         ring.hidden = true
         return
@@ -2971,7 +2994,7 @@ export class Shell implements System {
         if (!cleared) break
       }
       for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
-      if (focusedKey) updateRing()
+      if (focusedKey || pointingSun) updateRing()
     }
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
@@ -3004,6 +3027,8 @@ export class Shell implements System {
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
       onTap: chosen => {
+        if (this.creationOpen) return true
+        if (chosen === 'sun') { void this.enterSun(sunKey); return true }
         if (this.twins && !this.galaxy?.live) return true
         return this.tapWorld(chosen)
       },
@@ -3013,7 +3038,14 @@ export class Shell implements System {
         control?.focus({ preventScroll: true })
       },
       // A hovered or pressed world gets first claim on caption space.
-      onPoint: id => { for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id) },
+      onPoint: id => {
+        if (pointingSun !== (id === 'sun')) {
+          pointingSun = id === 'sun'
+          this.overlay.classList.toggle('pointing-sun', pointingSun)
+          updateRing()
+        }
+        for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
+      },
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,
       // by the same amount at its peak share (shell.css --caption-pulse), as in v26.11.2504.
       onRest: pulses => worlds.forEach((world, i) => {
@@ -3273,6 +3305,33 @@ export class Shell implements System {
       chip.classList.toggle('is-locked', !open && id !== current)
     }
   }
+  private async enterSun(opener: HTMLButtonElement): Promise<void> {
+    const galaxy = this.galaxy
+    if (!sunPortal.value || !galaxy?.live || this.creationOpen || this.transitioning ||
+      !this.menuVisible || this.overlay.inert || !this.element.classList.contains('galaxy-open') ||
+      this.lobbySheets.some(sheet => sheet.isOpen)) return
+    this.creationOpen = true
+    const restoreKey = document.activeElement === opener
+    this.overlay.inert = true
+    const signal = this.abort.signal
+    const output = this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
+    try {
+      const { visitCreationVoid } = await import('./galaxy/creationPortal')
+      if (signal.aborted) return
+      const url = await visitCreationVoid(galaxy.sunScreen, output, this.lobbyAddress?.playURL() ?? new URL(location.href), signal, () => { galaxy.enabled = false })
+      if (url && !signal.aborted) location.assign(url.href)
+    } catch {
+      if (!signal.aborted) this.say('The Creation Void could not open. Try the Sun again.')
+    } finally {
+      this.creationOpen = false
+      if (!signal.aborted && this.menuVisible) {
+        this.overlay.inert = false
+        galaxy.enabled = true
+        if (restoreKey) opener.focus({ preventScroll: true })
+      }
+    }
+  }
+
   /** The galaxy is the index; any other panel opens over it. */
   private galaxyFor(panel: string): void {
     if (!this.galaxy && !this.twins) return

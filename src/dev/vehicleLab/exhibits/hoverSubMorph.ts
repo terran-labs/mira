@@ -1,17 +1,18 @@
 /**
- * Hover to submarine study (issue #373, after #295): five organic hovercraft that become
- * submarines, to choose between before the game's hovercraft is changed.
+ * Hover to submarine study (issue #373, second pass): the game's own hovercraft, with four ways
+ * of dressing it in Spirula's underwater fins, lights, tail and drive, to choose between before
+ * the game's hovercraft is changed.
  *
- * Vehicle lab only. The game's hovercraft is not touched: each variation is the study's own
- * hull (hoverSub/hull.ts), moved by hoverSub/rig.ts, with its drive's effects on the air and
- * the water from hoverSub/effects.ts.
+ * Vehicle lab only. The game's hovercraft is not touched: every variation draws the live body
+ * (vehicles/hover/HoverBody.ts) and adds its parts round it in hoverSub/rig.ts, with its
+ * drive's effects on the air and the water from hoverSub/effects.ts.
  *
  * The controls sit over the view (LabModel.overlay), so they are in reach on a phone with the
  * sheet closed and while orbiting; the same panel is in the sidebar under Submarine.
  *
- *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=argonaut|sepia|ammonite|spirula|abalone&morph=0..100&env=surface|underwater&auto=1
+ *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=mantle|dive|veil|lantern&morph=0..100&env=surface|underwater&auto=1
  *
- * For scripted frames: vehicleLab.control('sub.scheme', 0..4), control('sub.morph', 0..100),
+ * For scripted frames: vehicleLab.control('sub.scheme', 0..3), control('sub.morph', 0..100),
  * control('sub.sub', true|false) to play, control('sub.auto', true|false),
  * control('sub.underwater', true|false).
  */
@@ -41,8 +42,8 @@ export const hoverSubMorph: LabExhibit = {
   paramGroups: [],
   async designs() {
     return [{
-      id: 'organic-sub', name: 'Organic hovercraft: hover to submarine',
-      notes: ['Five organic hovercraft that become submarines. Pick one over the view, then press Sub or drag Morph. Underwater shows it where it would be used.', 'Lab study for issue #373. The game’s hovercraft is unchanged.'],
+      id: 'organic-sub', name: 'Hovercraft: hover to submarine',
+      notes: ['The game’s hovercraft, with four ways of becoming a Spirula submarine. Pick one over the view, then press Sub or drag Morph. Underwater shows it where it would be used.', 'At 0 % every variation is the live hovercraft; two of them add a low fin root on the rear deck. Lab study for issue #373. The game’s hovercraft is unchanged.'],
     }]
   },
   async build(_info, ctx) {
@@ -180,6 +181,7 @@ export const hoverSubMorph: LabExhibit = {
         craft.position.y = GAP.hover + (GAP.sub - GAP.hover) * s + bob
         rig.setLights(state.headlights, state.braking)
         rig.setHeight(craft.position.y)
+        rig.setHelm(moving ? state.steer : 0)
         rig.pose(scheme, f, clock)
         rig.spin(dt, moving ? Math.max(.35, state.throttle) : .6)
         // The water's light comes and goes over half a second.

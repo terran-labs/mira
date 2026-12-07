@@ -1,0 +1,17 @@
+dialog.sun-portal {
+  position: fixed; inset: 0; margin: 0; border: 0; padding: 0; max-width: none; max-height: none;
+  width: 100%; height: 100%; overflow: hidden; background: transparent; color: #563d27;
+}
+dialog.sun-portal::backdrop { background: transparent; }
+.sun-portal.has-arrived { background: #fff9ec; }
+.sun-portal .solar-plunge, .sun-portal-lab, .sun-portal-lab iframe {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0;
+}
+.sun-portal-lab { opacity: 0; }
+.sun-portal.is-ready .sun-portal-lab { opacity: 1; transition: opacity .32s ease-out; }
+.sun-portal > .card-close { position: absolute; right: max(16px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); color: #fff6e2; }
+.sun-portal.has-arrived > .card-close { color: #674b33; }
+.sun-portal .solar-loading { position: absolute; inset: 56% 12% auto; text-align: center; font: 500 16px/1.4 Barlow, sans-serif; }
+.sun-portal.solar-fallback .solar-plunge { background: radial-gradient(ellipse at center, #fff9ec, #e7bc7b 45%, #885838); animation: solar-fade-in 1.5s ease-out both; }
+@keyframes solar-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sun-portal.is-ready .sun-portal-lab { transition-duration: .08s; } }

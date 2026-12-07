@@ -40,7 +40,7 @@ let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
-import { defineParam, params, type ParamValue } from '../../../shared/params'
+import { defineParam, params, sunPortal, type ParamValue } from '../../../shared/params'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
@@ -435,13 +435,13 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
   return (on ?? shown.filter(e => e.d < margin).sort((a, b) => a.d - b.d)[0])?.s.id
 }
 /** Captions beat globe padding. A nearer disc owns its pixels if it crosses the button’s padding. */
-export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string): string | undefined {
+export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string, portal = false): string | undefined {
   const label = caption === undefined ? undefined : screen.find(place => place.id === caption)
   const sunDepth = insideDisc(sun, x, y) ? sun.depth ?? Infinity : Infinity
   const cutoff = Math.min(label?.depth ?? Infinity, sunDepth)
   if (cutoff === Infinity) return pickWorld(screen, x, y, margin)
   return pickWorld(screen.filter(place => place.depth < cutoff), x, y, 0) ??
-    (label && label.depth <= sunDepth ? label.id : undefined)
+    (label && label.depth <= sunDepth ? label.id : portal && sunDepth !== Infinity ? 'sun' : undefined)
 }
 /**
  * The feel of the view under a finger. The finger moves an aim; what is shown follows the aim
@@ -1745,6 +1745,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    this.pointAt(undefined)
     this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined
@@ -2630,7 +2631,7 @@ export class Galaxy {
   private pointerTarget(event: PointerEvent, margin: number, caption?: string): string | undefined {
     const box = this.canvas.getBoundingClientRect()
     const skipped = this.skipped?.pointer === event.pointerId ? this.skipped : null
-    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption)
+    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
   }
   refreshCaptions(): void { this.wake = 2 }
   activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }
