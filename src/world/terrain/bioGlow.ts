@@ -27,7 +27,7 @@
  */
 import { Vector4 } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
+  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, time, uniform, vec3,
 } from 'three/tsl'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylight } from '../water/daylight'
@@ -61,8 +61,14 @@ export const nightBloomNode = uniform(1).setGroup(renderGroup).onRenderUpdate(()
 // ---------------------------------------------------------------------------------------
 
 const unit = (s: N): N => s.mul(0.5).add(0.5)
+const hermite = (x: N, lo: number | N, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: N, lo: number | N, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
 /** 1 below `lo`, 0 above `hi`. */
-const fall = (lo: number | N, hi: number | N, x: N): N => float(1).sub(smoothstep(lo, hi, x))
+const fall = (lo: number, hi: number, x: N): N => invHermite(x, lo, 1 / (hi - lo))
 const hash1 = (x: N): N => fract(sin(x.mul(91.3458)).mul(47453.5453))
 const hash3 = (p: N): N => fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453))
 /** The moving value at the default, the resting one with `water.bioPulse` at 0. */
@@ -74,8 +80,8 @@ const breathe = (phase: N): N => {
 }
 /** A front at `s` moving up `x`: brightest at the front, with a tail fading behind it. */
 const front = (x: N, s: N, tail: number): N => {
-  const fade = smoothstep(s.sub(tail), s, x).toVar()
-  return fall(s, s.add(0.05), x).mul(fade).mul(fade)
+  const fade = hermite(x, s.sub(tail), 1 / tail).toVar()
+  return invHermite(x, s, 20).mul(fade).mul(fade)
 }
 /** Stirred light is bluer and paler than the organism's own. */
 const stirredColor = (color: N): N => mix(color, vec3(0.42, 0.86, 1.0), 0.55)
@@ -99,7 +105,7 @@ export function bioSwell(seed: N, lag: N | number = 0): N {
       const t = time.sub(lag).toVar()
       const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
       const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
-      out.assign(still(smoothstep(0.2, 0.92, fast.mul(0.6).add(slow.mul(0.4))), 0.35))
+      out.assign(still(hermite(fast.mul(0.6).add(slow.mul(0.4)), 0.2, 1 / 0.72), 0.35))
     })
     return out
   })()
@@ -292,9 +298,9 @@ export interface FungalInputs {
 export function fungalGlow(o: FungalInputs): N {
   const z = o.zone
   const lamellae = o.lamellae ?? 30
-  const gill = smoothstep(0.7, 1.0, z).mul(fall(2.0, 2.5, z)).mul(o.under ?? 1).toVar()
-  const rim = smoothstep(2.55, 3.0, z).mul(fall(3.0, 3.3, z)).toVar()
-  const top = smoothstep(3.3, 4.0, z).toVar()
+  const gill = hermite(z, 0.7, 1 / 0.3).mul(fall(2.0, 2.5, z)).mul(o.under ?? 1).toVar()
+  const rim = hermite(z, 2.55, 1 / 0.45).mul(fall(3.0, 3.3, z)).toVar()
+  const top = hermite(z, 3.3, 1 / 0.7).toVar()
   const stem = fall(0.9, 1.0, z).mul(z).mul(z)
   const radial = z.sub(1).clamp(0, 1).toVar()
   // Guard all 4 breathe sin() calls behind bioPulseNode > 0.001 (rest value is 0.6 when pulse is 0).
@@ -317,7 +323,7 @@ export function fungalGlow(o: FungalInputs): N {
       // 1 on a gill's edge, 0 in the dark between two gills.
       const ridge = float(1).sub(abs(sin(around.mul(lamellae * 0.5))))
       // Where the gills crowd together at the stem they merge into an even glow.
-      out.assign(mix(float(0.3), smoothstep(0.62, 0.97, ridge), smoothstep(0.04, 0.3, radial)))
+      out.assign(mix(float(0.3), hermite(ridge, 0.62, 1 / 0.35), hermite(radial, 0.04, 1 / 0.26)))
     })
     return out
   })().toVar()
@@ -396,7 +402,7 @@ export function polypGlow(o: PolypInputs): N {
           const d2 = dp.dot(dp).toVar()
           // Skip sqrt() and smoothsteps on the ~94% of cell volume outside radius 0.24.
           If(d2.lessThan(0.0576), () => {
-            const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(smoothstep(0.26, 0.3, bare)).toVar()
+            const polypVal = fall(0.09, 0.24, d2.sqrt()).mul(hermite(bare, 0.26, 25)).toVar()
             polyp.assign(polypVal)
             cellH.assign(h)
             cellH2.assign(h2)
@@ -499,7 +505,7 @@ export function mineralGlow(o: MineralInputs): N {
         pa.assign(a.mul(TAU * 7))
         fb.assign(b.mul(0.04).add(0.04))
         pb.assign(b.mul(TAU * 11))
-        rise.assign(still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35))
+        rise.assign(still(hermite(sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
       })
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
@@ -517,7 +523,7 @@ export function mineralGlow(o: MineralInputs): N {
           const riseDeep = float(0.35).toVar()
           If(bioPulseNode.greaterThan(0.001), () => {
             const t1 = t0.sub(1.1).toVar()
-            riseDeep.assign(still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35))
+            riseDeep.assign(still(hermite(sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
           })
           deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
         })
@@ -526,7 +532,7 @@ export function mineralGlow(o: MineralInputs): N {
         const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
         const heat = unit(mx_noise_float(heatAt)).toVar()
         const hot = still(heat.mul(heat), 0.3).toVar()
-        const throat = smoothstep(0.8, 0.95, m).toVar()
+        const throat = hermite(m, 0.8, 1 / 0.15).toVar()
         const crust = float(0).toVar()
         // Skip chimney surface crack 3D noise on solid-hot throat pixels (m >= 0.95, throat == 1).
         If(throat.lessThan(0.999), () => {
@@ -676,7 +682,7 @@ export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N 
     const out = float(1).toVar()
     // Solid foot (along <= footSolid) and zero clarity skip all ridge fract/smoothstep work.
     If(crystalClarityNode.greaterThan(0.001).and(o.along.greaterThan(CRYSTAL.footSolid)), () => {
-      const foot = smoothstep(CRYSTAL.footSolid, CRYSTAL.footClear, o.along)
+      const foot = hermite(o.along, CRYSTAL.footSolid, 1 / (CRYSTAL.footClear - CRYSTAL.footSolid))
       const ridge = float(0).toVar()
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
@@ -718,7 +724,7 @@ export function crystalGlow(o: CrystalInputs): N {
         pa.assign(a.mul(TAU * 7))
         fb.assign(b.mul(0.04).add(0.04))
         pb.assign(b.mul(TAU * 11))
-        rise.assign(still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35))
+        rise.assign(still(hermite(sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
       })
       const charge = swellLevel(rise).toVar()
       // The deeper sheet and the waves behind the veins: near the eye only.
@@ -732,7 +738,7 @@ export function crystalGlow(o: CrystalInputs): N {
           const riseDeep = float(0.35).toVar()
           If(bioPulseNode.greaterThan(0.001), () => {
             const t1 = t0.sub(1.1).toVar()
-            riseDeep.assign(still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35))
+            riseDeep.assign(still(hermite(sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
           })
           deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
         })
@@ -795,15 +801,15 @@ export function veinGlow(o: VeinInputs): N {
     const out = vec3(0).toVar()
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
-      const drop = smoothstep(1.3, 1.5, o.across).toVar()
+      const drop = hermite(o.across, 1.3, 5).toVar()
       // Check blade midrib before evaluating sap/breathe/bioSwell (8 sin() calls): ~90% of blade
       // pixels lie outside the midrib with drop == 0 and produce zero own light.
       // For single-rib blades (ribs === 1), unit(cos(across * PI)) > 0.93 only for |across| < 0.17,
-      // skipping cos() + smoothstep() on ~83% of blade pixels.
+      // skipping cos() + Hermite on ~83% of blade pixels.
       const line = float(0).toVar()
       const lineBand: N = ribs === 1 ? drop.lessThan(0.999).and(abs(o.across).lessThan(0.175)) : drop.lessThan(0.999)
       If(lineBand, () => {
-        line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * ribs)))))
+        line.assign(hermite(unit(cos(o.across.mul(Math.PI * ribs))), 0.93, 1 / 0.065))
       })
       const point = o.across.sub(1.6).mul(2.5).clamp(0, 1).toVar()
       const own = vec3(0).toVar()
@@ -828,7 +834,7 @@ export function veinGlow(o: VeinInputs): N {
         const vein = float(0).toVar()
         If(line.greaterThan(0.001), () => {
           const sap = sharedSap ?? computeSap()
-          const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
+          const bead = hermite(unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))), 0.8, 1 / 0.17)
           vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).add(0.1).mul(level).add(sap.mul(1.3))).mul(mask.mul(2.2)))
         })
         const dropLight = float(0).toVar()
@@ -894,12 +900,12 @@ export function shoalGlow(o: ShoalInputs): N {
       // Skip lateral-line photophore sin() and smoothsteps on fin-only pixels.
       const organs = float(0).toVar()
       If(body.greaterThan(0.001), () => {
-        const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(smoothstep(0.1, 0.2, o.tailward)).mul(fall(0.68, 0.8, o.tailward))
-        const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(smoothstep(0.2, 0.3, o.tailward)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
+        const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(hermite(o.tailward, 0.1, 10)).mul(fall(0.68, 0.8, o.tailward))
+        const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(hermite(o.tailward, 0.2, 10)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
         const band = flank.add(keel).toVar()
         // Skip photophore sin() outside the narrow lateral-line and belly strips (~80% of fish body pixels).
         If(band.greaterThan(0.001), () => {
-          const spot = smoothstep(0.55, 0.95, unit(sin(o.tailward.mul(TAU * 9))))
+          const spot = hermite(unit(sin(o.tailward.mul(TAU * 9))), 0.55, 2.5)
           organs.assign(spot.mul(band).mul(body))
         })
       })
@@ -909,7 +915,7 @@ export function shoalGlow(o: ShoalInputs): N {
       const ownLight = vec3(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
         const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn).toVar()
-        const calling = smoothstep(0.82, 0.96, unit(sin(clock))).toVar()
+        const calling = hermite(unit(sin(clock)), 0.82, 1 / 0.14).toVar()
         // ~85% of fish are not signalling at a given moment; skip front() pulse math when quiet.
         const runPulse = float(0).toVar()
         If(calling.greaterThan(0.001), () => {
@@ -919,7 +925,7 @@ export function shoalGlow(o: ShoalInputs): N {
         })
         const signal = still(runPulse, 0.1).toVar()
         // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
-        const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
+        const edge = o.fin.mul(hermite(o.tailward, 0.86, 1 / 0.14)).mul(signal.mul(0.5).add(0.03))
         const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
         ownLight.assign(o.color.mul(light).mul(nightVisNode))
       })
@@ -972,7 +978,7 @@ export function conduitGlow(o: ConduitInputs): N {
       const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT).toVar()
       const seg = floor(q).toVar(), f = fract(q).toVar()
       // Since 0.03 < 0.5, smoothstep(0.012, 0.03, f) * (1 - smoothstep(0.97, 0.988, f)) === smoothstep(0.012, 0.03, min(f, 1 - f)).
-      const joint = smoothstep(0.012, 0.03, min(f, float(1).sub(f))).toVar()
+      const joint = hermite(min(f, float(1).sub(f)), 0.012, 1 / 0.018).toVar()
       If(joint.greaterThan(0.001), () => {
         const site = o.site.toVar()
         const pulseVal = float(0.6).toVar()
