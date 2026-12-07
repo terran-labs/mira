@@ -11,15 +11,24 @@ export type RoomKind = 'public' | 'universe' | 'private'
 export interface Moderator { id: number; host: boolean; role?: 'creator'; bot?: boolean }
 export type ModerationReason = 'creator' | 'host-bot' | 'host-private' | 'not-host' | 'public-world' | 'self' | 'target-creator' | 'unknown'
 
+const OK_CREATOR = Object.freeze({ ok: true, reason: 'creator' as const })
+const OK_HOST_BOT = Object.freeze({ ok: true, reason: 'host-bot' as const })
+const OK_HOST_PRIVATE = Object.freeze({ ok: true, reason: 'host-private' as const })
+const DENY_NOT_HOST = Object.freeze({ ok: false, reason: 'not-host' as const })
+const DENY_PUBLIC_WORLD = Object.freeze({ ok: false, reason: 'public-world' as const })
+const DENY_SELF = Object.freeze({ ok: false, reason: 'self' as const })
+const DENY_TARGET_CREATOR = Object.freeze({ ok: false, reason: 'target-creator' as const })
+const DENY_UNKNOWN = Object.freeze({ ok: false, reason: 'unknown' as const })
+
 export function botManagement(host: boolean): { ok: boolean; reason: ModerationReason } {
-  return host ? { ok: true, reason: 'host-bot' } : { ok: false, reason: 'not-host' }
+  return host ? OK_HOST_BOT : DENY_NOT_HOST
 }
 
 export function canModerate(actor: Moderator | undefined, target: Moderator | undefined, kind: RoomKind): { ok: boolean; reason: ModerationReason } {
-  if (!actor || !target || actor.bot) return { ok: false, reason: 'unknown' }
-  if (actor.id === target.id) return { ok: false, reason: 'self' }
-  if (target.role === 'creator') return { ok: false, reason: 'target-creator' }
-  if (actor.role === 'creator') return { ok: true, reason: 'creator' }
-  if (kind === 'public') return { ok: false, reason: 'public-world' }
-  return actor.host ? { ok: true, reason: 'host-private' } : { ok: false, reason: 'not-host' }
+  if (!actor || !target || actor.bot) return DENY_UNKNOWN
+  if (actor.id === target.id) return DENY_SELF
+  if (target.role === 'creator') return DENY_TARGET_CREATOR
+  if (actor.role === 'creator') return OK_CREATOR
+  if (kind === 'public') return DENY_PUBLIC_WORLD
+  return actor.host ? OK_HOST_PRIVATE : DENY_NOT_HOST
 }
