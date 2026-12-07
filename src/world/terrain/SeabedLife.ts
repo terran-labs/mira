@@ -1821,8 +1821,14 @@ export class SeabedLife implements System {
       if (!(morphVal > 0)) return kelpMorphAt.set(0, 1, 0)
       const reach = Math.max(0, waterKelpDetail.value) * KELP_LOD_REACH[levelNumber(qualityLevel.value)]
       const band = Math.min(reach, morphVal)
-      return band > 0 ? kelpMorphAt.set(reach - band, reach, 1) : kelpMorphAt.set(0, 1, 0)
+      return band > 0 ? kelpMorphAt.set(reach - band, 1 / band, 1) : kelpMorphAt.set(0, 1, 0)
     })
+    const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
+      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
+    const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
+      float(1).sub(hermite(x, e1, invSpan))
     const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /**
@@ -1849,7 +1855,7 @@ export class SeabedLife implements System {
             const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
             const hDist = hDistSq.mul(invHDist)
             const inVert = smoothstep(maxVert, height.mul(0.32), dy)
-            const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
+            const inHoriz = invHermite(hDist, 1.3, 1 / 6.7)
             const radial = vec2(dx, dz).mul(invHDist)
             const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
             out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
@@ -1892,7 +1898,7 @@ export class SeabedLife implements System {
     // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
     // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
     // Evaluate the fade in the vertex stage (cobbles are <1 m across) to skip per-fragment length().
-    const varietyW = float(1).sub(smoothstep(50, 100, positionView.length())).toVarying('vCobbleVar')
+    const varietyW = invHermite(positionView.length(), 50, 0.02).toVarying('vCobbleVar')
     const variety = Fn(() => {
       const out = float(1).toVar()
       const w = varietyW.toVar()
@@ -1963,7 +1969,7 @@ export class SeabedLife implements System {
     const grassTuftSwell = Fn(() => {
       const out = float(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
-        const lit = smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract()).toVar()
+        const lit = hermite(gSpin.y.mul(3.7).fract(), 0.62, 10).toVar()
         If(lit.greaterThan(0.001), () => {
           out.assign(lit.mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)))
         })
@@ -1978,7 +1984,7 @@ export class SeabedLife implements System {
     ).toVarying('vGrassBio')
     const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vGrassGlowCol')
     const tuftSwell = grassBio.y, grassFlare = grassBio.z
-    const tipDrop = smoothstep(0.8, 1.0, grassBio.w)
+    const tipDrop = hermite(grassBio.w, 0.8, 5)
     grassMat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
       const td = tipDrop.toVar()
@@ -2029,7 +2035,7 @@ export class SeabedLife implements System {
         const w = float(0).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
           const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
-          w.assign(smoothstep(kelpMorphU.x, kelpMorphU.y, middle.sub(cameraPosition).length()))
+          w.assign(hermite(middle.sub(cameraPosition).length(), kelpMorphU.x, kelpMorphU.y))
         })
         return w
       })().toVar() : float(0)
@@ -2203,7 +2209,7 @@ export class SeabedLife implements System {
           const distSq = levelSq.add(awayY2).toVar()
           If(distSq.lessThan(49.0), () => {
             const invLevel = inverseSqrt(max(levelSq, 0.09))
-            const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).mul(invLevel).toVar()
+            const shy = invHermite(distSq.sqrt(), 1.5, 1 / 5.5).mul(2.4).mul(invLevel).toVar()
             out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
           })
         })
