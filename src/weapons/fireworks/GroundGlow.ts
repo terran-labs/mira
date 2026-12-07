@@ -27,7 +27,8 @@ interface Slot {
   beyond: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
   detachHalf: () => void
   fade: { value: number }
-  tint: { value: T.Color }
+  litTint: { value: T.Color }
+  baseTint: T.Color
   start: number
   seconds: number
   invSeconds: number
@@ -59,13 +60,12 @@ export class GroundGlow {
         existing.beyond.geometry = geometry
         continue
       }
-      const fade = uniform(0), tint = uniform(new T.Color())
+      const fade = uniform(0), litTint = uniform(new T.Color())
       const makeMaterial = (half: 'near' | 'far') => {
         const material = new T.MeshBasicNodeMaterial({
           name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
           transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         })
-        const vGlowTint: N = (tint as N).mul(fade).mul(hotExposureNode()).toVarying(half === 'far' ? 'vGgFarTint' : 'vGgNearTint')
         // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on the 21.5% outer disc corners (r >= 1) and inactive water half.
         const shape: N = Fn(() => {
           const out = float(0).toVar()
@@ -79,7 +79,7 @@ export class GroundGlow {
           })
           return out
         })().toVar()
-        material.colorNode = vGlowTint.mul(shape)
+        material.colorNode = (litTint as N).mul(hotExposureNode()).mul(shape)
         material.opacityNode = shape.mul(fade)
         material.fog = false
         material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
@@ -90,7 +90,7 @@ export class GroundGlow {
       const beyond = new T.Mesh(geometry, makeMaterial('far'))
       const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
-      this.slots.push({ mesh, beyond, detachHalf, fade, tint, start: -Infinity, seconds: 1, invSeconds: 1 })
+      this.slots.push({ mesh, beyond, detachHalf, fade, litTint, baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })
     }
   }
 
@@ -105,21 +105,36 @@ export class GroundGlow {
     const position = slot.mesh.geometry.getAttribute('position') as T.BufferAttribute
     const arr = position.array as Float32Array
     const n = slot.mesh.geometry.parameters.widthSegments + 1
-    const step = 2 / (n - 1)
+    const radiusStep = (2 / (n - 1)) * radius
+    const xStart = x - radius
+    const zStart = z - radius
+    const flatY = ground + LIFT
     let off = 0
-    for (let row = 0; row < n; row++) {
-      const wz = z + (row * step - 1) * radius
-      for (let col = 0; col < n; col++, off += 3) {
-        // The grid's own corners are -1..1; place each point on the terrain under it.
-        const wx = x + (col * step - 1) * radius
-        const h = heightAt ? heightAt(wx, wz) : ground
-        arr[off] = wx
-        arr[off + 1] = (Number.isFinite(h) ? h : ground) + LIFT
-        arr[off + 2] = wz
+    if (heightAt) {
+      for (let row = 0; row < n; row++) {
+        const wz = zStart + row * radiusStep
+        for (let col = 0; col < n; col++, off += 3) {
+          // The grid's own corners are -1..1; place each point on the terrain under it.
+          const wx = xStart + col * radiusStep
+          const h = heightAt(wx, wz)
+          arr[off] = wx
+          arr[off + 1] = (Number.isFinite(h) ? h : ground) + LIFT
+          arr[off + 2] = wz
+        }
+      }
+    } else {
+      for (let row = 0; row < n; row++) {
+        const wz = zStart + row * radiusStep
+        for (let col = 0; col < n; col++, off += 3) {
+          arr[off] = xStart + col * radiusStep
+          arr[off + 1] = flatY
+          arr[off + 2] = wz
+        }
       }
     }
     position.needsUpdate = true
-    slot.tint.value.copy(color)
+    slot.baseTint.copy(color)
+    slot.litTint.value.setRGB(0, 0, 0)
     slot.start = this.clock + delay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
     const end = slot.start + seconds
     if (end > this.maxEnd) this.maxEnd = end
@@ -135,8 +150,12 @@ export class GroundGlow {
       const t = (this.clock - s.start) * s.invSeconds
       const on = t >= 0 && t < 1
       s.mesh.visible = on
-      s.fade.value = on ? (t === 0 ? 1 : (1 - t) ** 1.6) : 0
-      if (on) visible = true
+      const f = on ? (t === 0 ? 1 : (1 - t) ** 1.6) : 0
+      s.fade.value = f
+      if (on) {
+        s.litTint.value.setRGB(s.baseTint.r * f, s.baseTint.g * f, s.baseTint.b * f)
+        visible = true
+      }
     }
     this.anyVisible = visible
   }
@@ -144,11 +163,12 @@ export class GroundGlow {
   /** Move every glow by (dx, dz), for a world seam. */
   shift(dx: number, dz: number): void {
     if (this.clock >= this.maxEnd) return
-    for (const s of this.slots) {
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i]
       if (this.clock >= s.start + s.seconds) continue
       const p = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
       const arr = p.array as Float32Array
-      for (let i = 0; i < arr.length; i += 3) { arr[i] += dx; arr[i + 2] += dz }
+      for (let j = 0; j < arr.length; j += 3) { arr[j] += dx; arr[j + 2] += dz }
       p.needsUpdate = true
     }
   }
@@ -156,14 +176,20 @@ export class GroundGlow {
   reset(): void {
     this.maxEnd = -Infinity
     this.anyVisible = false
-    for (const s of this.slots) { s.start = -Infinity; s.fade.value = 0; s.mesh.visible = false }
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i]
+      s.start = -Infinity; s.fade.value = 0; s.litTint.value.setRGB(0, 0, 0); s.mesh.visible = false
+    }
   }
 
   /** Every slot's meshes, hidden until a burst: drawn under the world entry's cover (Game.precompile). */
   *precompileMeshes(): Iterable<T.Mesh> { for (const s of this.slots) { yield s.mesh; yield s.beyond } }
 
   dispose(): void {
-    for (const s of this.slots) { s.detachHalf(); s.beyond.dispose(); s.beyond.material.dispose(); s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose() }
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i]
+      s.detachHalf(); s.beyond.dispose(); s.beyond.material.dispose(); s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose()
+    }
     this.slots = []; this.level = -1
   }
 }
