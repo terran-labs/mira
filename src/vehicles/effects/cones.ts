@@ -151,38 +151,34 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
     const activeHalf = half === 'far' ? hasMedium.and(cameraInWaterNode.lessThan(0.999)) : hasMedium
     If(activeHalf, () => {
-      // The sea surface here: whether one is live, and how far above it this fragment is.
-      const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
-      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)).toVar() as N
-      // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
-      const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
-      // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
-      // the air must not glow through a dark sea. The near half there is the water's own side.
-      const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
-      // Skip depth copy fetch, fog-bank fetch, 2x exp, pow(2.6), and 2x normalize on the inactive water half.
-      If(halfWeight.greaterThan(0.001), () => {
-        // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
-        const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
-        const inland = smoothstep(0, SIDE_BAND, water.z.sub(positionWorld.y))
-        const kept = mix(float(1), ownSide, side.x.mul(water.y)).mul(inland).toVar() as N
-        If(kept.greaterThan(0.001), () => {
-          // How far along the cone (0 at the lamp, 1 at its end).
-          const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
-          // Brightest through the middle of the beam, nothing at its rim.
-          // On the unit cone (radius == -z == along), radial.y === positionGeometry.y / along, and |vec3(radial, eye.w)| === sqrt(1 + eye.w^2).
-          const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12)))).toVar()
-          const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
-          const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
-          const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
-          const up = smoothstep(-0.2, 1.0, radial.y)
-          const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
-          // Skip pow(1 - along, 2.6), depth read, 2x exp(), and fog-bank fetch on grazing cone rims.
-          If(rim.greaterThan(0.0001), () => {
-            const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
-            const rf = rim.mul(fall).toVar()
-            // Skip viewport depth read + perspectiveDepthToViewZ division, 2x exp(), and fog-bank fetch
-            // on transparent cone apex and far base where rim*fall is already near zero.
-            If(rf.greaterThan(0.0001), () => {
+      // Evaluate cheap local cone rim and axial falloff before sampling the 10-sine wave surface,
+      // depth buffer, and fog-bank map, skipping all of them on grazing rims and faded cone ends.
+      const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
+      const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12)))).toVar()
+      const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
+      const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
+      const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
+      const up = smoothstep(-0.2, 1.0, radial.y)
+      const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
+      If(rim.greaterThan(0.0001), () => {
+        const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
+        const rf = rim.mul(fall).toVar()
+        If(rf.greaterThan(0.0001), () => {
+          // The sea surface here: whether one is live, and how far above it this fragment is.
+          const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
+          const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)).toVar() as N
+          // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
+          const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
+          // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
+          // the air must not glow through a dark sea. The near half there is the water's own side.
+          const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
+          // Skip depth copy fetch, fog-bank fetch, and 2x exp on the inactive water half.
+          If(halfWeight.greaterThan(0.001), () => {
+            // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
+            const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
+            const inland = smoothstep(0, SIDE_BAND, water.z.sub(positionWorld.y))
+            const kept = mix(float(1), ownSide, side.x.mul(water.y)).mul(inland).toVar() as N
+            If(kept.greaterThan(0.001), () => {
               const soft = float(1).toVar()
               If(midPassCopyNode.greaterThan(0.5), () => {
                 const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
@@ -231,7 +227,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   return mesh
 }
 
-const tilt = new T.Matrix4()
+let cachedPitch = Number.NaN, cachedPitchCos = 1, cachedPitchSin = 0
 let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
 /**
  * Write one vehicle's cones from its lamp points (even ones are the front headlights) at
@@ -258,23 +254,33 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (lampWater) lampWater.needsUpdate = true
     return index
   }
+  const se = scratch.elements
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
+    const pe = points[i].matrixWorld.elements
     // The lamp's world height is the translation row of its matrix.
-    const depth = depths?.[k] ?? lampDepth(points[i].matrixWorld.elements[13])
-    tilt.makeRotationX(-lampPitch(pose, lampRangeScale(depth)))
+    const depth = depths?.[k] ?? lampDepth(pe[13])
+    const pitch = -lampPitch(pose, lampRangeScale(depth))
+    if (pitch !== cachedPitch) { cachedPitch = pitch; cachedPitchCos = Math.cos(pitch); cachedPitchSin = Math.sin(pitch) }
+    const cp = cachedPitchCos, sp = cachedPitchSin
     const boost = underwaterBeam(depth)
     const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const slope = cachedSpreadTan
     // A cone that met no ground runs to the reach, which the water extends.
     const length = Math.max(.1, lengths[k] ?? pose.reach * boost.reach), radius = length * slope
-    scratch.copy(points[i].matrixWorld).multiply(tilt)
-    const se = scratch.elements
-    se[0] *= radius; se[1] *= radius; se[2] *= radius
-    se[4] *= radius; se[5] *= radius; se[6] *= radius
-    se[8] *= length; se[9] *= length; se[10] *= length
+    // Apply X-rotation tilt and (radius, radius, length) scale directly to columns of points[i].matrixWorld.
+    se[0] = pe[0] * radius; se[1] = pe[1] * radius; se[2] = pe[2] * radius; se[3] = 0
+    se[4] = (pe[4] * cp + pe[8] * sp) * radius
+    se[5] = (pe[5] * cp + pe[9] * sp) * radius
+    se[6] = (pe[6] * cp + pe[10] * sp) * radius
+    se[7] = 0
+    se[8] = (-pe[4] * sp + pe[8] * cp) * length
+    se[9] = (-pe[5] * sp + pe[9] * cp) * length
+    se[10] = (-pe[6] * sp + pe[10] * cp) * length
+    se[11] = 0
+    se[12] = pe[12]; se[13] = pe[13]; se[14] = pe[14]; se[15] = 1
     let fade = 1
-    if (camera) fade = insideFade(scratch, camera, radius, length)
+    if (camera) fade = insideFadeOrthogonal(se, camera, radius, length)
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0
@@ -292,6 +298,32 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
 }
 
 const inverse = new T.Matrix4(), local = new T.Vector3()
+function insideFadeLocal(radius: number, length: number): number {
+  const along = -local.z
+  if (along > 1.2) return 1
+  // Metres outside the cone's wall, roughly: the radial gap at this depth, or the distance
+  // behind the lamp.
+  const outside = along <= 0
+    ? Math.sqrt((local.x * local.x + local.y * local.y) * radius * radius + along * along * length * length)
+    : (Math.sqrt(local.x * local.x + local.y * local.y) - along) * radius
+  const t = Math.min(1, Math.max(0, outside * (1 / CONE_INSIDE_FADE)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Fast orthogonal-column inverse transform for cone world matrices built in writeVehicleCones. */
+function insideFadeOrthogonal(e: ArrayLike<number>, camera: T.Vector3, radius: number, length: number): number {
+  const dx = camera.x - e[12], dy = camera.y - e[13], dz = camera.z - e[14]
+  const c0Sq = e[0] * e[0] + e[1] * e[1] + e[2] * e[2]
+  const c1Sq = e[4] * e[4] + e[5] * e[5] + e[6] * e[6]
+  const c2Sq = e[8] * e[8] + e[9] * e[9] + e[10] * e[10]
+  local.set(
+    c0Sq > 0 ? (dx * e[0] + dy * e[1] + dz * e[2]) / c0Sq : 0,
+    c1Sq > 0 ? (dx * e[4] + dy * e[5] + dz * e[6]) / c1Sq : 0,
+    c2Sq > 0 ? (dx * e[8] + dy * e[9] + dz * e[10]) / c2Sq : 0,
+  )
+  return insideFadeLocal(radius, length)
+}
+
 /**
  * A shell of a cone cannot show the beam from inside it (its walls would draw as a tunnel), so
  * a cone fades out as the camera comes within CONE_INSIDE_FADE metres of its surface and is
@@ -299,15 +331,7 @@ const inverse = new T.Matrix4(), local = new T.Vector3()
  */
 export function insideFade(matrix: T.Matrix4, camera: T.Vector3, radius: number, length = CONE_LENGTH): number {
   local.copy(camera).applyMatrix4(inverse.copy(matrix).invert())
-  const along = -local.z
-  if (along > 1.2) return 1
-  // Metres outside the cone's wall, roughly: the radial gap at this depth, or the distance
-  // behind the lamp.
-  const outside = along <= 0
-    ? Math.sqrt(local.x * local.x * radius * radius + local.y * local.y * radius * radius + along * along * length * length)
-    : (Math.sqrt(local.x * local.x + local.y * local.y) - (along > 0 ? along : 0)) * radius
-  const t = Math.min(1, Math.max(0, outside * (1 / CONE_INSIDE_FADE)))
-  return t * t * (3 - 2 * t)
+  return insideFadeLocal(radius, length)
 }
 /** Metres from a cone's surface over which it fades as the camera comes in. */
 export const CONE_INSIDE_FADE = 2
