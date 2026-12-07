@@ -257,6 +257,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   scene.add(sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
 
+  // Whether the land's shadow is in the light graph (issue 357). It goes in the first time
+  // light.landShadow is on and stays: Low turns the setting off and Medium turns it on again, and
+  // making the sun's shadow node and the sky light anew at every crossing rebuilt every lit
+  // material (on WebGL 2 past the settings veil, 6 December 2026). Off, its strength is a uniform
+  // at 0 (terrainShade.ts published.amount) and the light is exactly as without it. A page that
+  // never has it on, production today, keeps the shipped graph.
+  let landEverOn = false
+  const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
+
   // Sun or moon: one directional light with cascaded shadows -----------------------------
   // Three's own lights with the gate off; with sky.orbitalTerminator each place has its own share of them.
   const light = new TerminatorSunLight(0xffffff, 1)
@@ -279,8 +288,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     }
     setMap(light.shadow)
     csmAspect = 0
-    // The land's shadow is part of the shadow graph: a change of it builds the node anew.
-    const land = Number(landShadow.value) > 0
+    // The land's shadow is part of the shadow graph: the first time it is on builds the node anew.
+    const land = landInGraph()
     if (csm && cascades === cascadeCount && csm.land === land) {
       csm.enabled.value = enabled
       for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
@@ -325,14 +334,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   })
   const makeHemi = () => {
     const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
-    if (Number(landShadow.value) > 0) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
+    if (landInGraph()) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
     return made
   }
   let hemi = makeHemi()
-  let hemiLand = Number(landShadow.value) > 0
+  let hemiLand = landInGraph()
   scene.add(hemi)
   const rebuildHemi = () => {
-    const land = Number(landShadow.value) > 0
+    const land = landInGraph()
     if (land === hemiLand) return
     hemiLand = land
     const made = makeHemi()
@@ -488,7 +497,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const unlisten = params.onChange((id, value) => {
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
-    else if (id === landShadow.def.id) { if (csm?.land !== Number(value) > 0) buildLight(P.shadowQuality.value); rebuildHemi() }
+    else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
       if (name) {
