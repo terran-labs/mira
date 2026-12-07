@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
-import { CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, placePlanetCard, planetCardShown } from '../../src/ui/galaxy/PlanetTooltip'
+import { CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, placePlanetCard, planetCardShown } from '../../src/ui/galaxy/PlanetTooltip'
 import { PLANETS } from '../../src/world/planets'
 
 const place = { x: 400, y: 300, radius: 40, visible: true }
@@ -55,6 +55,21 @@ describe('where the card stands', () => {
     // Hard against the right edge there is no room outside it.
     expect(placePlanetCard({ x: 1400, y: 450, radius: 30, visible: true }, host, box).side).toBe('left')
     expect(placePlanetCard({ x: 40, y: 450, radius: 30, visible: true }, host, box).side).toBe('right')
+  })
+
+  it('never lies over the sun at the centre of the view when anywhere else fits', () => {
+    const box = { width: 336, height: 350 }
+    // A window too short to hold the card over or under a planet level with the sun is the case where nowhere else fits.
+    for (const host of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+      const cx = host.width / 2, cy = host.height / 2
+      for (let x = 30; x < host.width; x += 23) for (let y = 30; y < host.height; y += 29) {
+        // A planet is never drawn on the sun itself.
+        if (Math.hypot(x - cx, y - cy) < 80) continue
+        const at = placePlanetCard({ x, y, radius: 22, visible: true, caption: 100 }, host, box)
+        const over = cx > at.x - SUN_CLEAR && cx < at.x + box.width + SUN_CLEAR && cy > at.y - SUN_CLEAR && cy < at.y + box.height + SUN_CLEAR
+        expect(over, `${host.width}x${host.height} planet ${x},${y} card ${at.side}`).toBe(false)
+      }
+    }
   })
 
   it('starts clear of the planet\'s own name under it', () => {

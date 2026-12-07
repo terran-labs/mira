@@ -17,8 +17,15 @@ import './planet-tooltip.css'
 
 /** Clear space between the planet's disc and the card, and between the card and the view's edge, px. */
 export const CARD_GAP = 18, CARD_MARGIN = 12
-/** Where the strip stands under a finger, px from the top or the bottom edge. */
-export const STRIP_TOP = 76, STRIP_BOTTOM = 96
+/** Clear space kept round the sun at the centre of the view, px. */
+export const SUN_CLEAR = 46
+/** Height of a planet's name under its disc, px: a card under the planet starts below it. */
+export const CAPTION_DROP = 28
+/**
+ * Where the strip stands under a finger, px from the top or the bottom edge. The bottom figure
+ * clears the lobby's own buttons, which stand in the lowest 170 px of a phone.
+ */
+export const STRIP_TOP = 76, STRIP_BOTTOM = 184
 
 export interface CardPlace { x: number; y: number; radius: number; visible: boolean; /** Half the width of the planet's own caption, px: the card starts clear of it. */ caption?: number }
 export interface CardState {
@@ -51,16 +58,24 @@ export function placePlanetCard(place: CardPlace, host: { width: number; height:
   }
   // Clear of the disc, and of the planet's own name under it.
   const reach = Math.max(place.radius + CARD_GAP, (place.caption ?? 0) + CARD_MARGIN)
-  const right = place.x + reach, left = place.x - reach - box.width
-  const fitsRight = right + box.width <= host.width - CARD_MARGIN, fitsLeft = left >= CARD_MARGIN
-  const preferRight = place.x >= host.width / 2
   const y = clampY(place.y - box.height / 2)
-  if (preferRight ? fitsRight : !fitsLeft && fitsRight) return { x: right, y, side: 'right' }
-  if (fitsLeft) return { x: left, y, side: 'left' }
-  if (fitsRight) return { x: right, y, side: 'right' }
-  // No room beside it: above if there is room, else below. Never over the planet.
-  const above = place.y - reach - box.height
-  return above >= CARD_MARGIN ? { x: clampX(place.x - box.width / 2), y: above, side: 'above' } : { x: clampX(place.x - box.width / 2), y: clampY(place.y + reach), side: 'below' }
+  const preferRight = place.x >= host.width / 2
+  type Spot = { x: number; y: number; side: 'left' | 'right' | 'above' | 'below'; fits: boolean }
+  const right: Spot = { x: place.x + reach, y, side: 'right', fits: place.x + reach + box.width <= host.width - CARD_MARGIN }
+  const left: Spot = { x: place.x - reach - box.width, y, side: 'left', fits: place.x - reach - box.width >= CARD_MARGIN }
+  // Above and below, only the disc and the name under it are in the way, not the name's width.
+  const over = place.radius + CARD_GAP, under = over + (place.caption ? CAPTION_DROP : 0)
+  const above: Spot = { x: clampX(place.x - box.width / 2), y: place.y - over - box.height, side: 'above', fits: place.y - over - box.height >= CARD_MARGIN }
+  const below: Spot = { x: clampX(place.x - box.width / 2), y: place.y + under, side: 'below', fits: place.y + under + box.height <= host.height - CARD_MARGIN }
+  // The sun stands at the centre of the view: a card may not lie over it.
+  const cx = host.width / 2, cy = host.height / 2
+  const overSun = (s: Spot) => cx > s.x - SUN_CLEAR && cx < s.x + box.width + SUN_CLEAR && cy > s.y - SUN_CLEAR && cy < s.y + box.height + SUN_CLEAR
+  const order = preferRight ? [right, left, above, below] : [left, right, above, below]
+  const pick = order.find(s => s.fits && !overSun(s)) ?? order.find(s => s.fits)
+  if (pick) return { x: pick.x, y: pick.y, side: pick.side }
+  // Nowhere fits whole (a view barely larger than the card): over or under the planet, whichever has more room.
+  const up = place.y > host.height / 2
+  return { x: above.x, y: clampY(up ? above.y : below.y), side: up ? 'above' : 'below' }
 }
 
 /** One 16 px line icon per fact, as an SVG path. Drawn, not loaded. */
