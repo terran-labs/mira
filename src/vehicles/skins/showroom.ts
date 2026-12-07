@@ -20,7 +20,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt, length,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4,
+  select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -218,13 +218,20 @@ export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+const hermite = (x: N, e0: number, invSpan: number): T.Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): T.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
+
 type StatorEmission = { tip: number; glow: N; authored: N }
 const statorEmissions = new WeakMap<T.Material, StatorEmission>()
 
 /** Opt the packed buggy stator into sharing. Each mesh supplies its own four RGB values. */
 export function addStatorGlow(material: T.MeshStandardNodeMaterial, tip: number): void {
   const base = material.emissiveNode
-  const glow = attribute<'vec3'>('statorGlow', 'vec3').mul(smoothstep(tip - .1, tip, abs(positionGeometry.z))).mul(2.5)
+  const glow = attribute<'vec3'>('statorGlow', 'vec3').mul(hermite(abs(positionGeometry.z), tip - .1, 10)).mul(2.5)
   const authored = base ? (base as N).add(glow) : glow
   material.emissiveNode = authored
   if (base && standardEmission.has(base) && mergedSurfaces.has(material)) {
@@ -391,7 +398,7 @@ export const hexCell = Fn(([p]: [N]) => {
 /** Height of one scale, 0 in the groove to about 1 on its raised lip. */
 const scale = (p: N, lean: number): N => {
   const c = hexCell(p).toVar()
-  return smoothstep(0, .13, c.x).mul(float(1).add(c.y.mul(lean * 2)))
+  return hermite(c.x, 0, 1 / .13).mul(float(1).add(c.y.mul(lean * 2)))
 }
 
 /**
@@ -403,7 +410,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
   const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
   const footprint = posFootprint.mul(invSpan)
   // Full relief down to about three pixels per scale, gone at about one and a half.
-  const fade = smoothstep(.7, .3, footprint).toVar()
+  const fade = invHermite(footprint, .3, 2.5).toVar()
   const h = Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
@@ -418,7 +425,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
   })().toVar()
   // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
-  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, smoothstep(0, .45, h), fade).toVar(), fade }
+  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, hermite(h, 0, 1 / .45), fade).toVar(), fade }
 }
 
 /**
@@ -430,20 +437,20 @@ function tyreHeight(activeMask: N | null): N {
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
   const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar(), radius = r2.mul(invRSafe)
   const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
-  const fade = smoothstep(.6, .15, footprint).toVar()
+  const fade = invHermite(footprint, .15, 1 / .45).toVar()
   return Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
       const angle = atan(p.y, p.z).toVar()
-      const sidewall = smoothstep(.5, .85, abs(normalGeometry.x)).toVar()
+      const sidewall = hermite(abs(normalGeometry.x), .5, 1 / .35).toVar()
       const tread = float(0).toVar()
       const ribs = float(0).toVar()
       // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
       If(sidewall.lessThan(0.999), () => {
         const ax = abs(p.x).mul(invRSafe).toVar()
         const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
-        tread.assign(smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax)))
+        tread.assign(hermite(lug, .1, 10).mul(hermite(ax, .02, 20)))
       })
       If(sidewall.greaterThan(0.001), () => {
         ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
@@ -482,15 +489,15 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
-  const fade = smoothstep(.35, .15, fwidth(phase)).toVar()
+  const fade = invHermite(fwidth(phase), .15, 5).toVar()
   // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
   const raised = Fn(() => {
     const out = float(0).toVar()
     If(fade.greaterThan(0.001), () => {
       // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
       out.assign(
-        smoothstep(half + .07, half - .03, abs(fract(phase).sub(.5)))
-          .mul(smoothstep(0, .06, across.min(float(1).sub(across)))),
+        invHermite(abs(fract(phase).sub(.5)), half - .03, 10)
+          .mul(hermite(across.min(float(1).sub(across)), 0, 1 / .06)),
       )
     })
     return out
@@ -652,7 +659,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
-    const near = smoothstep(.9, .25, posFootprint!.mul(400))
+    const near = invHermite(posFootprint!.mul(400), .25, 1 / .65)
     const flakeWeight = paintControls().flakes.mul(flake).mul(near)
     normal = Fn(([base, w]: [N, N]) => {
       const out = vec3(base).toVar()
@@ -790,7 +797,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
     const footprint = length(fwidth(positionLocal)).mul(invCanopyCell)
-    const latticeFade = smoothstep(.7, .3, footprint).toVar()
+    const latticeFade = invHermite(footprint, .3, 2.5).toVar()
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
@@ -807,7 +814,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade).toVar()
+          const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
           // Only evaluate the travelling sine band on hex lattice edges (~14% of canopy pixels).
           If(lattice.greaterThan(0.001), () => {
             const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
