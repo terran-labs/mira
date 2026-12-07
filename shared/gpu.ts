@@ -8,24 +8,49 @@
 export const GPU_VENDORS = ['apple', 'nvidia', 'amd', 'intel', 'qualcomm', 'arm', 'imagination', 'microsoft', 'google', 'mesa', 'other', 'unknown'] as const
 export type GpuVendor = (typeof GPU_VENDORS)[number]
 
+const RE_GOOGLE = /swiftshader|google/
+const RE_MESA = /llvmpipe|softpipe|mesa/
+const RE_MICROSOFT = /\bwarp\b|microsoft basic render/
+const RE_APPLE = /apple/
+const RE_NVIDIA = /nvidia|geforce|quadro|\brtx\b/
+const RE_AMD = /\bamd\b|\bati\b|radeon/
+const RE_INTEL = /intel|iris|uhd graphics/
+const RE_QUALCOMM = /qualcomm|adreno/
+const RE_ARM = /\barm\b|mali/
+const RE_IMAGINATION = /imagination|powervr/
+
 /** A vendor from any of the strings a browser gives (WebGPU vendor, WebGL renderer). */
 export function gpuVendor(...texts: (string | null | undefined)[]): GpuVendor {
-  const t = texts.filter(Boolean).join(' ').toLowerCase()
-  if (!t.trim()) return 'unknown'
-  if (/swiftshader|google/.test(t)) return 'google'
-  if (/llvmpipe|softpipe|mesa/.test(t)) return 'mesa'
-  if (/\bwarp\b|microsoft basic render/.test(t)) return 'microsoft'
-  if (/apple/.test(t)) return 'apple'
-  if (/nvidia|geforce|quadro|\brtx\b/.test(t)) return 'nvidia'
-  if (/\bamd\b|\bati\b|radeon/.test(t)) return 'amd'
-  if (/intel|iris|uhd graphics/.test(t)) return 'intel'
-  if (/qualcomm|adreno/.test(t)) return 'qualcomm'
-  if (/\barm\b|mali/.test(t)) return 'arm'
-  if (/imagination|powervr/.test(t)) return 'imagination'
+  let joined = ''
+  for (let i = 0; i < texts.length; i++) {
+    const part = texts[i]
+    if (part) joined = joined ? `${joined} ${part}` : part
+  }
+  const t = joined.trim().toLowerCase()
+  if (!t) return 'unknown'
+  if (RE_GOOGLE.test(t)) return 'google'
+  if (RE_MESA.test(t)) return 'mesa'
+  if (RE_MICROSOFT.test(t)) return 'microsoft'
+  if (RE_APPLE.test(t)) return 'apple'
+  if (RE_NVIDIA.test(t)) return 'nvidia'
+  if (RE_AMD.test(t)) return 'amd'
+  if (RE_INTEL.test(t)) return 'intel'
+  if (RE_QUALCOMM.test(t)) return 'qualcomm'
+  if (RE_ARM.test(t)) return 'arm'
+  if (RE_IMAGINATION.test(t)) return 'imagination'
   return 'other'
 }
 
 export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 +-]{0,39}$/
+const RE_ANGLE = /^ANGLE \(([^,]*),\s*(.*?)(?:,\s*[^,]*)?\)$/
+const RE_ANGLE_METAL = /ANGLE Metal Renderer:\s*/i
+const RE_HEX_ID = /\((?:0x)?[0-9a-f]{4,}\)/gi
+const RE_API_TAIL = /\b(?:Direct3D\s*\d+|D3D\d+|vs_\d_\d|ps_\d_\d|OpenGL(?: ES)?(?: Engine)?|Vulkan[\d. ]*|Metal|Unspecified Version|Compatibility Profile Context)\b.*$/i
+const RE_VENDOR_PREFIX = /\b(?:NVIDIA|AMD|Intel\(R\)|Intel|Qualcomm|ARM)\s+(?=\S)/gi
+const RE_INTEL_WORD = /intel/i
+const RE_MARKS = /\((?:R|TM)\)|®|™/gi
+const RE_NON_MODEL = /[^A-Za-z0-9 +-]+/g
+const RE_MULTI_WS = /\s+/g
 
 /**
  * A groupable model family from a renderer string: ANGLE's wrapper, API and driver details,
@@ -36,16 +61,16 @@ export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 +-]{0,39}$/
  */
 export function gpuFamily(raw: string | null | undefined): string {
   let s = (raw ?? '').trim()
-  const angle = /^ANGLE \(([^,]*),\s*(.*?)(?:,\s*[^,]*)?\)$/.exec(s)
+  const angle = RE_ANGLE.exec(s)
   if (angle) s = angle[2]
   s = s
-    .replace(/ANGLE Metal Renderer:\s*/i, '')
-    .replace(/\((?:0x)?[0-9a-f]{4,}\)/gi, ' ')
-    .replace(/\b(?:Direct3D\s*\d+|D3D\d+|vs_\d_\d|ps_\d_\d|OpenGL(?: ES)?(?: Engine)?|Vulkan[\d. ]*|Metal|Unspecified Version|Compatibility Profile Context)\b.*$/i, '')
-    .replace(/\b(?:NVIDIA|AMD|Intel\(R\)|Intel|Qualcomm|ARM)\s+(?=\S)/gi, (m) => (/intel/i.test(m) ? 'Intel ' : ''))
-    .replace(/\((?:R|TM)\)|®|™/gi, '')
-    .replace(/[^A-Za-z0-9 +-]+/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(RE_ANGLE_METAL, '')
+    .replace(RE_HEX_ID, ' ')
+    .replace(RE_API_TAIL, '')
+    .replace(RE_VENDOR_PREFIX, (m) => (RE_INTEL_WORD.test(m) ? 'Intel ' : ''))
+    .replace(RE_MARKS, '')
+    .replace(RE_NON_MODEL, ' ')
+    .replace(RE_MULTI_WS, ' ')
     .trim()
     .slice(0, 40)
     .trim()
@@ -67,9 +92,13 @@ export const GPU_FEATURES: Readonly<Record<string, string>> = {
 const CODES = new Set(Object.values(GPU_FEATURES))
 
 export function featureCodes(features: Iterable<string> | null | undefined): string {
+  if (!features) return ''
   const out = new Set<string>()
-  for (const f of features ?? []) if (GPU_FEATURES[f]) out.add(GPU_FEATURES[f])
-  return [...out].sort().join(',')
+  for (const f of features) {
+    const code = GPU_FEATURES[f]
+    if (code) out.add(code)
+  }
+  return out.size ? [...out].sort().join(',') : ''
 }
 
 /** A feature list as sent, if every code is ours. */
