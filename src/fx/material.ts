@@ -155,7 +155,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // The bank (issue 401, lava.bankStyle; lavaBanks.ts BANK_LOOKS): (crust depth m, cover, warp,
   // fissure width), (fissure light, 1 while on, 0, 0) and the crust's colour in this light.
   // All uniforms: the shipped edge with the second at 0, and a change of look builds nothing.
-  const bankA = uniform(new Vector4()), bankB = uniform(new Vector4()), bankCrustCol = uniform(new Vector3())
+  const bankA = uniform(new Vector4()), bankB = uniform(new Vector4()), bankInv = uniform(new Vector4(1, 1, 1, 1)), bankCrustCol = uniform(new Vector3())
   const bankLook: BankLook = bankLookNow()
   // Swell: (kx, kz, phase, amplitude) per component, precomputed wavelengths on CPU, and shoaling.
   const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
@@ -436,20 +436,20 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       If(bankActive.and(d.greaterThan(-0.4)), () => {
         const w1 = noise(metres.mul(0.38).add(vec2(3.7, 9.1))), w2 = noise(metres.mul(1.35).add(vec2(-5.3, 2.2)))
         const warped = cool.add(w1.sub(0.5).mul(1.1).add(w2.sub(0.5).mul(0.45)).mul(bankA.z).mul(bankA.x)).toVar()
-        const share = float(1).sub(smoothstep(bankA.x.mul(0.5), bankA.x, warped)).mul(bankA.y).toVar()
+        const share = invHermite(warped, bankA.x.mul(0.5), bankInv.x).mul(bankA.y).toVar()
         // Fissures: thin level lines of a field carried by the flow, in the stretches where the
         // crust is still parting, and dying toward the cold bank. Skip both noises outside the crust.
         const fissure = float(0).toVar()
         If(share.greaterThan(0.001).and(warped.greaterThan(0.001)), () => {
           const bankParting = hermite(noise(q.mul(0.55).add(vec2(-9.3, 4.4))), 0.42, 1 / 0.28).toVar()
           If(bankParting.greaterThan(0.001), () => {
-            const line = float(1).sub(smoothstep(float(0), bankA.w, noise(q.mul(2.6).add(vec2(13.1, -7.7))).sub(0.5).abs()))
-            fissure.assign(line.mul(bankParting).mul(smoothstep(float(0), bankA.x.mul(0.7), warped)).mul(share))
+            const line = invHermite(noise(q.mul(2.6).add(vec2(13.1, -7.7))).sub(0.5).abs(), 0, bankInv.y)
+            fissure.assign(line.mul(bankParting).mul(hermite(warped, 0, bankInv.z)).mul(share))
           })
         })
         bankEdge.assign(vec2(share, fissure))
         shore.x.assign(0)
-        shore.y.assign(max(shore.y, float(1).sub(smoothstep(bankA.x, bankReach, warped))))
+        shore.y.assign(max(shore.y, invHermite(warped, bankA.x, bankInv.w)))
       })
       rim = shore.x
       margin = shore.y
@@ -635,6 +635,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     bankLookNow(bankLook)
     bankA.value.set(bankLook.crustDepth, bankLook.crustCover, bankLook.crustWarp, bankLook.fissureWidth)
     bankB.value.set(bankLook.fissureGlow, bankLook.crustDepth > 0 && bankLook.crustCover > 0 ? 1 : 0, 0, 0)
+    const invBankDepth = 1 / Math.max(1e-4, bankLook.crustDepth)
+    bankInv.value.set(invBankDepth * 2, 1 / Math.max(1e-4, bankLook.fissureWidth), invBankDepth * (1 / 0.7), invBankDepth * (1 / 1.6))
     // The crust is unlit like the rest of the lava, so it is given the light the ground beside it has.
     const bankLight = bankLightNow(), sheen = 1 + bankLook.crustSheen * 6
     bankCrustCol.value.set(BANK_CRUST_RGB[0] * bankLight.x * sheen, BANK_CRUST_RGB[1] * bankLight.y * sheen, BANK_CRUST_RGB[2] * bankLight.z * sheen)
@@ -790,11 +792,17 @@ type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 type F = Node<'float'>
 export interface FireLookNodes { width: F; height: F; flow: F; grain: F; filament: F; reach: F; light: F; cover: F; warmth: F; haze: F; emberSize: F; emberLight: F; smoke: F }
 let fireLookShared: FireLookNodes | null = null
+let fireInvReachShared: F | null = null
 export function fireLookNodes(): FireLookNodes {
   if (fireLookShared) return fireLookShared
   const keys = ['width', 'height', 'flow', 'grain', 'filament', 'reach', 'light', 'cover', 'warmth', 'haze', 'emberSize', 'emberLight', 'smoke'] as const
   const group = (u: unknown, read: () => number) => (u as { setGroup(g: unknown): { onRenderUpdate(f: () => number): F } }).setGroup(renderGroup).onRenderUpdate(read)
   return fireLookShared = Object.fromEntries(keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])) as unknown as FireLookNodes
+}
+function fireInvReachNode(): F {
+  if (fireInvReachShared) return fireInvReachShared
+  const read = () => 1 / Math.max(1e-4, 1 - p.fireLook().reach)
+  return fireInvReachShared = (uniform(read()) as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => number): F } }).setGroup(renderGroup).onRenderUpdate(read)
 }
 
 /** What a wisp hands back: how much gas is at this pixel and how hot it is, both 0 to 1, and its root glow. */
@@ -819,7 +827,7 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       const t = flow.mul(L.flow).toVar()
       const edgeFade = invHermite(absX, 0.6, 1 / 0.38).toVar()
       const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y).toVar()
-      const topBase = float(1).sub(smoothstep(L.reach, 1, y)).toVar()
+      const topBase = invHermite(y, L.reach, fireInvReachNode()).toVar()
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
         // The whole column sways and folds, more the higher it is: slow, large, never a shear.
