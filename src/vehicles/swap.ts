@@ -5,6 +5,7 @@ import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
+import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKind } from './index'
 import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
@@ -103,7 +104,7 @@ export function createVehicleSwapper(
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
 ): VehicleSwapper {
-  const lights = [0,1].map(() => new THREE.SpotLight(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
+  const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
   const cache = new Map<string, Vehicle>([[canonicalVehicleKind(slot.current.kind), slot.current]])
   let detach = attachEffects(slot.current)

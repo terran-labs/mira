@@ -1,3 +1,4 @@
+import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
@@ -308,7 +309,7 @@ export class WaterEffects implements System {
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
     const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
-    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
+    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(dt, vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
     shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
     this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
     let splitView=false
@@ -351,7 +352,7 @@ export class WaterEffects implements System {
    * a Zorb's ball has none.
    */
   private addFaunaStimulus(
-    v:Vehicle,size:number,camX:number,camY:number,camZ:number,night:number,
+    v:Vehicle,size:number,camX:number,camY:number,camZ:number,night:number,dt:number,
     knownPos?:{x:number;y:number;z:number}|null,knownVel?:{x:number;y:number;z:number}|null,
   ):void {
     const out=this.stirring
@@ -363,11 +364,12 @@ export class WaterEffects implements System {
     s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
     // The body's forward, -z, turned by its rotation.
     s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
-    s.beam=v.zorbed?0:night
+    s.beam=v.zorbed?0:sampleBodyHeadlight(v.object,dt)??night
     s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
     out.push(s)
   }
   private faunaStimuli(
+    dt:number,
     activeVehicles?:Iterable<Vehicle>,
     playerPos?:{x:number;y:number;z:number}|null,
     playerVel?:{x:number;y:number;z:number}|null,
@@ -375,12 +377,12 @@ export class WaterEffects implements System {
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,camera=game.camera.position,out=this.stirring
     out.length=0
     const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)*2.5,0,1)
-    this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night,playerPos,playerVel)
+    this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night,dt,playerPos,playerVel)
     const list=activeVehicles??(net?net.audibleVehicles():this.bots.vehicles)
     if(Array.isArray(list)){
-      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)}
+      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night,dt)}
     }else{
-      for(const v of list)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
+      for(const v of list)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night,dt)
     }
     return out
   }

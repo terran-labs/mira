@@ -11,7 +11,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
  * Ultra). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
-import { headlightsEnabled } from '../../vehicles/effects/headlights'
+import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph } from '../../../shared/previewParams'
@@ -2631,7 +2631,7 @@ export class SeabedLife implements System {
     }
     const p=this.vehicleVec, t=this.swimClock, ease=this.lastShoalEase, a=shoal.offsets
     const arr=a.array as Float32Array
-    const hlOn=headlightsEnabled.value
+    const hlOn=headlightsEnabled.value || headlightFadeIn.value>0 || headlightFadeOut.value>0
     const wasDisplaced=shoal.displaced
     let displaced=false
     let centerX=Infinity, centerZ=Infinity, sourceY=p.y, speed=this.fishSpeed

@@ -797,6 +797,10 @@ export class ProceduralTerrain implements Terrain {
     return ground
   }
 
+  isInsideCavernAt(x: number, y: number, z: number): boolean {
+    return nearCavern(this.data, x, z, 0, y)
+  }
+
   renderHeightAt(x: number, z: number): number {
     return this.meshes.heightAt(x, z)
   }

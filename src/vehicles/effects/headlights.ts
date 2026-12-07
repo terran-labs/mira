@@ -35,6 +35,55 @@ export const headlightBrightness = defineParam<number>({
   default: 0.125, min: 0, max: 1, step: 0.025,
 })
 
+export const headlightFadeIn = defineParam<number>({
+  id: 'light.headlightFadeIn', label: 'Headlight fade in (s)', group: 'Light', scope: 'client',
+  default: 0, betaDefault: 0.45, min: 0, max: 3, step: 0.05,
+})
+export const headlightFadeOut = defineParam<number>({
+  id: 'light.headlightFadeOut', label: 'Headlight fade out (s)', group: 'Light', scope: 'client',
+  default: 0, betaDefault: 0.65, min: 0, max: 3, step: 0.05,
+})
+
+/** One envelope per vehicle, shared by its skin, both cameras and every light batch. */
+export class HeadlightFade {
+  value: number | undefined
+  private phase = 0
+  private lastFrame = -1
+
+  constructor(private readonly frame: () => number, private readonly target: () => number) {}
+
+  sample(dt: number): number | undefined {
+    const up = headlightFadeIn.value, down = headlightFadeOut.value
+    if (up === 0 && down === 0) { this.phase = 0; this.value = undefined; this.lastFrame = -1; return undefined }
+    const frame = this.frame()
+    if (frame >= 0 && frame === this.lastFrame) return this.value
+    this.lastFrame = frame
+    const current = this.value ?? 0
+    const reading = this.target()
+    if (!Number.isFinite(reading) || !Number.isFinite(dt) || dt < 0) return this.value = current
+    const target = Math.min(1, Math.max(0, reading))
+    if (target === current) return this.value = current
+    const rising = target > current
+    const seconds = rising ? up : down
+    const delta = seconds > 0 ? dt / seconds : 1
+    const phase = Math.max(0, Math.min(1, this.phase + (rising ? delta : -delta)))
+    const light = phase * phase * (3 - 2 * phase)
+    if (rising ? light < target : light > target) {
+      this.phase = phase
+      return this.value = light
+    }
+    // Keep the exact twilight level. Inverting smoothstep here lets a reversal start
+    // from the same point on the curve, including after the daylight sensor moves.
+    this.phase = target === 0 || target === 1 ? target : .5 - Math.sin(Math.asin(1 - 2 * target) / 3)
+    return this.value = target
+  }
+}
+
+/** A standalone model has no effects rig and continues to use its own lighting. */
+export function sampleBodyHeadlight(object: { userData: Record<string, unknown> }, dt: number): number | undefined {
+  return (object.userData.headlightFade as HeadlightFade | undefined)?.sample(dt)
+}
+
 /** Restore the two personal controls before the first vehicle is drawn. */
 export function restoreHeadlightPreferences(): void {
   const controls = [headlightsEnabled.def.id, headlightBrightness.def.id]

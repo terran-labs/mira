@@ -3,16 +3,53 @@
  * (effects/lamps.ts). Bug: they were three separately authored poses and drifted apart, so a
  * beam in mist pointed one way while its light lay on the ground somewhere else.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
 import { createConeBatch, createConeHaze, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { GroundPools } from '../../src/vehicles/effects/pools'
-import { LAMP_POSES, groundHit, lampAxis, lampPoseFor, poseSpot } from '../../src/vehicles/effects/lamps'
+import { LAMP_POSES, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot } from '../../src/vehicles/effects/lamps'
+import { underwaterReachScale } from '../../shared/previewParams'
 
 const flat = () => 0
 const kinds = ['buggy', 'hovercraft', 'jet', 'tank'] as const
 
 describe('one lamp pose for every view of a headlight', () => {
+  it.each(kinds)('%s: the extended spot, visible cone and remote pool land twice as far along the bed', (kind) => {
+    const previous = underwaterReachScale.value
+    const pools = new GroundPools(1), mesh = createConeBatch(createConeHaze()), pose = lampPoseFor(kind)
+    onTestFinished(() => { underwaterReachScale.value = previous; pools.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose() })
+    const object = new T.Group(), lamp = new T.Object3D(), spot = new T.SpotLight()
+    const bed = -60, depth = -bed - pose.restHeight
+    object.position.y = bed + pose.restHeight - pose.y
+    lamp.position.set(pose.x, pose.y, pose.z)
+    object.add(lamp); object.updateMatrixWorld(true)
+    const point = lamp.getWorldPosition(new T.Vector3()), m = new T.Matrix4()
+    poseSpot(spot, pose, pose.x, 1, -Infinity)
+    const dryColour = spot.color.clone()
+    const measure = (setting: number) => {
+      underwaterReachScale.value = setting
+      const sourceGain = poseSpot(spot, pose, pose.x, 1, depth)
+      expect(spot.color.clone().multiplyScalar(1 / sourceGain).toArray()).toEqual(dryColour.toArray().map(channel => expect.closeTo(channel)))
+      const axis = lampAxis(pose, new T.Vector3(), lampRangeScale(depth))
+      const length = groundHit(point, axis, spot.distance, () => bed)!
+      writeVehicleCones(mesh, 0, object, [lamp], new T.Color(1, 1, 1), 1, m, undefined, pose, [length], [1, 1], [depth])
+      mesh.getMatrixAt(0, m)
+      const tip = new T.Vector3(0, 0, -1).applyMatrix4(m)
+      expect(tip.y).toBeCloseTo(bed, 2)
+      pools.update([{ object, pose, size: 1, strength: 1 }], point, flat, () => {}, 4, 0, () => bed)
+      const attr = pools.mesh.geometry.getAttribute('poolAxis')
+      const poolLanding = pose.restHeight * attr.getZ(0) / attr.getY(0)
+      return { cone: point.z - tip.z, poolLanding, reach: attr.getW(0), face: spot.color.r }
+    }
+    const old = measure(1), extended = measure(underwaterReachScale.def.betaDefault!)
+    expect(extended.cone).toBeGreaterThanOrEqual(2 * old.cone)
+    expect(extended.poolLanding).toBeGreaterThanOrEqual(2 * old.poolLanding)
+    expect(extended.reach).toBeGreaterThanOrEqual(2 * old.reach)
+    expect(extended.face).toBe(old.face)
+    expect(lampRangeScale(-1)).toBe(1)
+    const spotAxis = spot.target.position.clone().sub(spot.position)
+    expect(pose.restHeight * spotAxis.z / spotAxis.y).toBeCloseTo(extended.cone, 1)
+  })
   it.each(kinds)('%s: the cone runs along the spot\'s axis and ends where it lands on flat ground', (kind) => {
     const pose = lampPoseFor(kind), axis = lampAxis(pose, new T.Vector3())
     // The real spot light.

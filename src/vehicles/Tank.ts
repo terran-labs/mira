@@ -1,3 +1,4 @@
+import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
@@ -85,6 +86,7 @@ export class Tank extends Vehicle {
   private lastBrakes:boolean|null=null
   private lastHeadOn:boolean|null=null
   private lastHeadLevel=NaN
+  private lastTailLevel=NaN
   private generated?:ExpeditionTank
   private design:TankBody|null|undefined
   private chassis?:RAPIER.Collider
@@ -299,10 +301,11 @@ export class Tank extends Vehicle {
         podsDirty=true
       }
     }
-    const brakes=this.input.brakes,headOn=!this.zorbed,headLevel=headlightLevel(this.game.scene)
-    if(brakes!==this.lastBrakes||headOn!==this.lastHeadOn||headLevel!==this.lastHeadLevel){
-      this.lastBrakes=brakes;this.lastHeadOn=headOn;this.lastHeadLevel=headLevel
-      tank.setLights(brakes,headOn,headLevel)
+    const brakes=this.input.brakes,headOn=!this.zorbed,night=headlightLevel(this.game.scene)
+    const headLevel=sampleBodyHeadlight(this.object,dt)??night
+    if(brakes!==this.lastBrakes||headOn!==this.lastHeadOn||headLevel!==this.lastHeadLevel||night!==this.lastTailLevel){
+      this.lastBrakes=brakes;this.lastHeadOn=headOn;this.lastHeadLevel=headLevel;this.lastTailLevel=night
+      tank.setLights(brakes,headOn,night,headLevel)
     }
     if(podsDirty)tank.pose()
   }
