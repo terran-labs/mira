@@ -70,9 +70,16 @@ export class PageLifecycle {
     if (next === this.current) return
     const previous = this.current
     this.current = next
+    const count = this.listeners.length
+    if (count === 0) return
     let failure: unknown
-    for (const listener of [...this.listeners]) {
-      try { listener(next, previous) } catch (error) { failure ??= error }
+    if (count === 1) {
+      try { this.listeners[0](next, previous) } catch (error) { failure = error }
+    } else {
+      const snapshot = this.listeners.slice()
+      for (let i = 0; i < snapshot.length; i++) {
+        try { snapshot[i](next, previous) } catch (error) { failure ??= error }
+      }
     }
     if (failure !== undefined) console.error('A system failed to follow the page becoming ' + next, failure)
   }
