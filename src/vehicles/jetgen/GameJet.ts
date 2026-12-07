@@ -65,6 +65,7 @@ export class GameJet {
   private accent: THREE.ColorRepresentation = this.design.accent
   private detachDetail = () => {}
   private attached = false
+  private portPushZero = false
 
   constructor() { this.object.scale.setScalar(this.size); this.plume.setColor(this.accent); this.object.add(this.plume.mesh) }
 
@@ -126,11 +127,14 @@ export class GameJet {
   attach(): void {
     if (this.attached) return
     this.attached = true
-    this.nearModel?.showroom(); this.mediumModels.forEach(j => j?.showroom())
+    this.nearModel?.showroom()
+    this.mediumModels[0]?.showroom()
+    this.mediumModels[1]?.showroom()
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
   }
 
   setLevel(level: Level): void {
+    if (level === this.level && this.lastShownLevel === level) return
     this.level = level
     this.show()
   }
@@ -164,28 +168,38 @@ export class GameJet {
         criticalEase(this.steering[2], this.controls.z, time, step))
     }
     if (hover && wash?.submerged) {
-      const front = THREE.MathUtils.clamp(wash.lift - wash.pitch, 0, 1)
-      const rearR = THREE.MathUtils.clamp(wash.lift + wash.pitch - wash.rollYaw, 0, 1)
-      const rearL = THREE.MathUtils.clamp(wash.lift + wash.pitch + wash.rollYaw, 0, 1)
+      const f0 = wash.lift - wash.pitch
+      const front = f0 < 0 ? 0 : f0 > 1 ? 1 : f0
+      const rr0 = wash.lift + wash.pitch - wash.rollYaw
+      const rearR = rr0 < 0 ? 0 : rr0 > 1 ? 1 : rr0
+      const rl0 = wash.lift + wash.pitch + wash.rollYaw
+      const rearL = rl0 < 0 ? 0 : rl0 > 1 ? 1 : rl0
       const drive = Math.max(front, rearR, rearL)
       this.plume.set(drive, true, dt, drive === 0, repulsorLoad)
       // Port push is relative to the common plume. A push of -1 extinguishes that pad.
+      this.portPushZero = false
       this.plume.setPortPush(front - 1, rearR - 1, rearL - 1, 0, true)
     } else if (hover) {
       const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
       const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
       this.plume.set(drive, true, dt, grounded, repulsorLoad)
-      if ((grounded && drive <= .01) || !wash) this.plume.setPortPush(0, 0, 0, 0)
-      else {
-        const liftBias = THREE.MathUtils.clamp((wash.lift - .5) * 1.1, -.55, .7)
-        const front = THREE.MathUtils.clamp(liftBias - wash.pitch * .85, -.85, 1.4)
-        const rearR = THREE.MathUtils.clamp(liftBias + wash.pitch * .8 - wash.rollYaw * .65, -.85, 1.4)
-        const rearL = THREE.MathUtils.clamp(liftBias + wash.pitch * .8 + wash.rollYaw * .65, -.85, 1.4)
+      if ((grounded && drive <= .01) || !wash) {
+        if (!this.portPushZero) { this.portPushZero = true; this.plume.setPortPush(0, 0, 0, 0) }
+      } else {
+        const lb0 = (wash.lift - .5) * 1.1
+        const liftBias = lb0 < -.55 ? -.55 : lb0 > .7 ? .7 : lb0
+        const f0 = liftBias - wash.pitch * .85
+        const front = f0 < -.85 ? -.85 : f0 > 1.4 ? 1.4 : f0
+        const rr0 = liftBias + wash.pitch * .8 - wash.rollYaw * .65
+        const rearR = rr0 < -.85 ? -.85 : rr0 > 1.4 ? 1.4 : rr0
+        const rl0 = liftBias + wash.pitch * .8 + wash.rollYaw * .65
+        const rearL = rl0 < -.85 ? -.85 : rl0 > 1.4 ? 1.4 : rl0
+        this.portPushZero = false
         this.plume.setPortPush(front, rearR, rearL, 0)
       }
     } else {
       this.plume.set(throttle, false, dt, grounded)
-      this.plume.setPortPush(0, 0, 0, 0)
+      if (!this.portPushZero) { this.portPushZero = true; this.plume.setPortPush(0, 0, 0, 0) }
     }
     this.show()
   }
@@ -197,8 +211,9 @@ export class GameJet {
     // A jet arrives hovering, so with its tail stowed.
     this.fold = this.foldable && Number(jetTailFold.value) > 0 ? 1 : 0
     this.controls.set(0, 0, 0); this.steered.set(0, 0, 0)
-    for (const s of this.steering) s.x = s.v = 0
+    for (let i = 0; i < 3; i++) { this.steering[i].x = 0; this.steering[i].v = 0 }
     this.plume.set(0, true, undefined, true)
+    this.portPushZero = true
     this.plume.setPortPush(0, 0, 0, 0)
     this.plume.mesh.visible = true
     if (this.nearModel && this.level !== 0) this.poseNear(this.nearModel)
@@ -255,12 +270,17 @@ export class GameJet {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
     this.body = body; this.accent = accent
     this.plume.setColor(accent)
-    this.nearModel?.setColors(body, accent); this.mediumModels.forEach(j => j?.setColors(body, accent))
+    this.nearModel?.setColors(body, accent)
+    this.mediumModels[0]?.setColors(body, accent)
+    this.mediumModels[1]?.setColors(body, accent)
     if (this.farModel) this.farModel.material.color.set(body)
   }
 
   dispose(): void {
-    this.plume.dispose(); this.detachDetail(); this.nearModel?.dispose(); this.mediumModels.forEach(j => j?.dispose())
+    this.plume.dispose(); this.detachDetail()
+    this.nearModel?.dispose()
+    this.mediumModels[0]?.dispose()
+    this.mediumModels[1]?.dispose()
     this.farModel?.material.dispose()
   }
 }
