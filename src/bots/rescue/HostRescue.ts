@@ -64,6 +64,10 @@ const ASK_PERSON_S = 300
 const SELF_RESCUE_S = 30
 /** A quiet episode (trouble not yet called a rescue) ends once the trouble has been gone this long. */
 const QUIET_CLEAR_S = 3
+const ZERO_TROUBLE = { stuck: 0, flipped: 0, bog: 0 }
+const TROUBLE_RADII = [30, 60, 100, 150] as const
+const TROUBLE_COS = Float64Array.from({ length: 16 }, (_, k) => Math.cos((k / 16) * Math.PI * 2))
+const TROUBLE_SIN = Float64Array.from({ length: 16 }, (_, k) => Math.sin((k / 16) * Math.PI * 2))
 
 export type RescueEvent =
   | { kind: 'stuck'; stuck: number; clumsy: boolean; count: number }
@@ -257,7 +261,8 @@ export class HostRescue {
       const self = this.selfRescue.get(id)
       if (self && this.time < self.until && brain.rescues === self.recoveries) continue
       this.selfRescue.delete(id)
-      const kind = stuckKind(brain.trouble)
+      const t = brain.trouble
+      const kind = stuckKind(t)
       // Trouble is noticed at once but called a rescue only after the bot has failed to free
       // itself for bots.rescueAfter seconds, or at once when it plainly cannot. Meanwhile its
       // own self-help runs and its hop home is held, so the clock is not cut short.
@@ -269,10 +274,14 @@ export class HostRescue {
         }
         continue
       }
-      const t = brain.trouble
-      if (!q) this.quiet.set(id, { since: this.time - Math.max(t.stuck, t.bog, t.flipped), clearSince: -1 })
-      else q.clearSince = -1
-      const since = this.quiet.get(id)!.since
+      let since: number
+      if (!q) {
+        since = this.time - Math.max(t.stuck, t.bog, t.flipped)
+        this.quiet.set(id, { since, clearSince: -1 })
+      } else {
+        q.clearSince = -1
+        since = q.since
+      }
       if (!(kind === 'flipped' || this.sunk(v)) && this.time - since < rescueAfter.value) { brain.holdRecovery = true; continue }
       this.quiet.delete(id)
       const name = this.net.displayName(id)
@@ -300,7 +309,10 @@ export class HostRescue {
 
   private assist(r: Rescue, input: InputState): boolean {
     if (!this.rescues.has(r.stuck)) return false
-    const towing = [...r.rescuers.values()].find((t) => t.phase === 'tow')
+    let towing: TowRescue | undefined
+    for (const tow of r.rescuers.values()) {
+      if (tow.phase === 'tow') { towing = tow; break }
+    }
     if (towing) towing.assist(input)
     else { input.x = input.y = input.z = input.w = 0; input.brakes = false; input.fire = false }
     return true
@@ -330,7 +342,7 @@ export class HostRescue {
     if (brain && brain.rescues > r.recoveries) { this.end(r); return }
     const elapsed = this.time - r.since
     // Did it get out on its own (or did someone else's pull do it)?
-    if (!r.person && !r.rescuers.size && !stuckKind(brain?.trouble ?? { stuck: 0, flipped: 0, bog: 0 })) { this.finish(r, true); return }
+    if (!r.person && !r.rescuers.size && !stuckKind(brain?.trouble ?? ZERO_TROUBLE)) { this.finish(r, true); return }
     // Progress: the stuck vehicle got farther from where it was stuck than ever before.
     const s = stuckVehicle.body.translation()
     const mdx = s.x - r.from.x, mdz = s.z - r.from.z
@@ -338,17 +350,23 @@ export class HostRescue {
     if (moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
     // Out, judged here when no bot's tow is judging it (a person pulled it, or it crawled out
     // while the rescuers were still on their way): upright, out of the liquid, off the spot.
-    if (!r.person && ![...r.rescuers.values()].some((t) => t.phase === 'tow' || t.phase === 'ease')) {
-      const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-      const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
-      const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
-      r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
-      if (r.freeFor >= 1) { this.finish(r, true); return }
+    if (!r.person) {
+      let judging = false
+      for (const tow of r.rescuers.values()) {
+        if (tow.phase === 'tow' || tow.phase === 'ease') { judging = true; break }
+      }
+      if (!judging) {
+        const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
+        const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
+        const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
+        r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
+        if (r.freeFor >= 1) { this.finish(r, true); return }
+      }
     }
     // The backstop: minutes of real attempts and no progress at all.
     const patience = rescuePatience.value
     if (patience > 0 && this.time - r.progressAt > patience * 60 && r.attempts > 0) {
-      const caller = [...r.rescuers.keys()][0]
+      const caller = r.rescuers.keys().next().value
       if (caller !== undefined) this.onEvent({ kind: 'calloff', bot: caller, stuck: r.stuck })
       this.stats.calledOff++
       this.finish(r, false)
@@ -370,9 +388,11 @@ export class HostRescue {
       if (!v || tow.finished) continue
       const p = v.body.translation(), q = v.body.rotation()
       const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-      const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
-      const wheeled = v.kind !== 'hovercraft' && v.kind !== 'jet'
-      const bogged = wheeled && liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) < liquid - 0.5
+      let bogged = false
+      if (v.kind !== 'hovercraft' && v.kind !== 'jet') {
+        const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
+        bogged = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) < liquid - 0.5
+      }
       const trouble = bogged || upY < 0.3 ? (this.troubleOf.get(id) ?? 0) + DECIDE : 0
       this.troubleOf.set(id, trouble)
       if (trouble < 3) continue
@@ -408,7 +428,7 @@ export class HostRescue {
     // the rescue grinds on without progress.
     // A person still hooked on counts as someone working on it.
     let personPulling = false
-    for (const pid of r.hooked) { const c = this.net.playerCord?.(pid); if (c && !c.flying && c.to === r.stuck) personPulling = true }
+    for (const pid of r.hooked) { const c = this.net.playerCord?.(pid); if (c && !c.flying && c.to === r.stuck) { personPulling = true; break } }
     const working = r.rescuers.size > 0 || personPulling
     if (!r.person && this.time - r.pointedAt > (working ? WAITING_S : 14)) {
       if (!working) { r.pointedAt = this.time; this.onEvent({ kind: 'pointed', stuck: r.stuck }) }
@@ -588,13 +608,13 @@ export class HostRescue {
   }
 
   private clear(): void {
-    for (const r of [...this.rescues.values()]) {
+    for (const r of this.rescues.values()) {
       for (const [id, tow] of r.rescuers) { tow.abort(); this.release(id) }
       const brain = r.person ? undefined : this.brain(r.stuck)
       if (brain) { brain.holdRecovery = false; if (brain.directive?.kind === 'control') brain.directive = null }
     }
     this.rescues.clear()
-    for (const id of this.quiet.keys()) { const brain = this.brain(id); if (brain && !this.rescues.has(id)) brain.holdRecovery = false }
+    for (const id of this.quiet.keys()) { const brain = this.brain(id); if (brain) brain.holdRecovery = false }
     this.quiet.clear()
   }
 
@@ -605,16 +625,25 @@ export class HostRescue {
    * on another errand. A turn that comes due while it is busy waits for it.
    */
   private misbehave(): void {
-    const names = this.bots.vehicles.map((_, i) => this.net.displayName(BOT_ID_BASE + i))
-    if (!names.length) return
-    if (!this.clumsyName || !names.includes(this.clumsyName)) {
+    const count = this.bots.vehicles.length
+    if (!count) return
+    let clumsyIndex = -1
+    if (this.clumsyName) {
+      for (let k = 0; k < count; k++) {
+        if (this.net.displayName(BOT_ID_BASE + k) === this.clumsyName) { clumsyIndex = k; break }
+      }
+    }
+    if (clumsyIndex < 0) {
       // The clumsiest voice present; ties go to the first.
       let best = -1
-      names.forEach((n, i) => { const c = VOICES[voiceFor(this.identity(BOT_ID_BASE + i))].clumsy; if (c > best) { best = c; this.clumsyName = n } })
+      for (let k = 0; k < count; k++) {
+        const c = VOICES[voiceFor(this.identity(BOT_ID_BASE + k))].clumsy
+        if (c > best) { best = c; this.clumsyName = this.net.displayName(BOT_ID_BASE + k); clumsyIndex = k }
+      }
       this.mishaps = new MishapSchedule(this.clumsyName ?? 'clumsy', this.time, () => botMishaps.value)
     }
     if (!this.mishaps?.due(this.time)) return
-    const i = names.indexOf(this.clumsyName!)
+    const i = clumsyIndex
     const id = BOT_ID_BASE + i, brain = this.bots.brainList[i], v = this.bots.vehicles[i]
     if (!brain?.mind || brain.directive || brain.raceGoal || this.rescues.has(id) || this.rescuing(id) || this.escorting(id) !== null) return
     const p = v.body.translation()
@@ -629,11 +658,13 @@ export class HostRescue {
   /** A spot a few metres into liquid beside dry ground within 150 m: a shore to misjudge. */
   private troubleNear(x: number, z: number): { x: number; z: number } | null {
     const wet = (a: number, b: number) => { const l = this.terrain.liquidHeightAt?.(a, b); return l != null && Number.isFinite(l) && this.terrain.heightAt(a, b) < l - 0.4 }
-    for (const r of [30, 60, 100, 150]) {
+    for (let ri = 0; ri < TROUBLE_RADII.length; ri++) {
+      const r = TROUBLE_RADII[ri]
       for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r
+        const cx = TROUBLE_COS[k], sx = TROUBLE_SIN[k]
+        const px = x + cx * r, pz = z + sx * r
         // Wet here, dry a few metres back towards the bot: the edge of a shore.
-        if (wet(px, pz) && !wet(px - Math.cos(a) * 6, pz - Math.sin(a) * 6)) return { x: px, z: pz }
+        if (wet(px, pz) && !wet(px - cx * 6, pz - sx * 6)) return { x: px, z: pz }
       }
     }
     return null
