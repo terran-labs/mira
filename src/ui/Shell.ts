@@ -62,7 +62,7 @@ import { LobbySettings } from './LobbySettings'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
-import { FocusHud } from './inspector/FocusHud'
+import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
@@ -320,6 +320,7 @@ export class Shell implements System {
   private worldDirty = true
   private readonly inspector: Inspector
   private readonly focusHud: FocusHud
+  private readonly forwardHold: HTMLElement
   /** The frame rate meter (Settings > Diagnostics), over everything in the lower right. */
   private readonly fpsMeter: FpsMeter
   private readonly raceHud: RaceHud
@@ -420,6 +421,7 @@ export class Shell implements System {
     </section>
     <dialog class="in-play-about" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
+    <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Panels</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
@@ -440,6 +442,7 @@ export class Shell implements System {
     this.nameInput.value = identity.name
     this.nameSource = identity.source
     this.speed = this.element.querySelector('.shell-speed strong')!
+    this.forwardHold = this.element.querySelector('.buggy-forward-hold')!
     this.panels = new SlidingPanels(this.element.querySelector('.lobby-panels')!)
     // The lobby's Multiplayer panel, which drew this board, is gone (the in-play board is the
     // Players card's). The board stays, detached, for its join and leave messages.
@@ -3962,6 +3965,8 @@ export class Shell implements System {
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
     const focus = this.syncPanels()
     const activePlay = this.started && !this.menuVisible && !this.game.input.suspended
+    const held = activePlay && !this.game.input.typing && buggyForwardHeld(this.drivenVehicle)
+    if (held === this.forwardHold.hidden) this.forwardHold.hidden = !held
     this.performancePanel.setContext(activePlay, focus)
     this.raceHud.update(activePlay, focus, this.self, this.ground?.size)
     const diag = diagnostics.value
