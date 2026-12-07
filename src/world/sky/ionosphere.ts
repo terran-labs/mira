@@ -262,6 +262,44 @@ export function sheetMoments(f0: number, f1: number, width: number, out: [number
   return out
 }
 
+function curvedPart(u0: number, b: number, c: number, invW: number, from: number, to: number, side: number, out: [number, number, number]): void {
+  const h = to - from
+  if (!(h > 0)) return
+  // In the part's own span 0 to 1, so its numbers stay near 1 in single precision.
+  const uFrom = u0 + (b + c * from) * from
+  const a0 = Math.max(0, 1 - side * uFrom * invW)
+  const a1 = -side * (b + 2 * c * from) * h * invW
+  const a2 = -side * c * h * h * invW
+  const k0 = a0 * a0, k1 = 2 * a0 * a1, k2 = a1 * a1 + 2 * a0 * a2, k3 = 2 * a1 * a2, k4 = a2 * a2
+  const i0 = k0 + k1 * 0.5 + k2 * (1 / 3) + k3 * 0.25 + k4 * 0.2
+  const i1 = k0 * 0.5 + k1 * (1 / 3) + k2 * 0.25 + k3 * 0.2 + k4 * (1 / 6)
+  const i2 = k0 * (1 / 3) + k1 * 0.25 + k2 * 0.2 + k3 * (1 / 6) + k4 * (1 / 7)
+  out[0] += h * i0
+  out[1] += h * (from * i0 + h * i1)
+  out[2] += h * (from * from * i0 + 2 * from * h * i1 + h * h * i2)
+}
+
+function curvedReach(u0: number, b: number, c: number, from: number, to: number, uFrom: number, uTo: number, way: number, level: number): number {
+  if (way * (level - uFrom) <= 0) return from
+  if (way * (level - uTo) >= 0) return to
+  const root = Math.sqrt(Math.max(0, b * b - 4 * c * (u0 - level)))
+  // The root on this run: the form that does not cancel, by which way the curve starts.
+  const v = b * way >= 0 ? 2 * (level - u0) / (b + way * root) : (way * root - b) / (2 * c)
+  return Math.min(to, Math.max(from, v))
+}
+
+function curvedRun(u0: number, b: number, c: number, width: number, invW: number, from: number, to: number, out: [number, number, number]): void {
+  if (!(to > from)) return
+  const uFrom = u0 + (b + c * from) * from
+  const uTo = u0 + (b + c * to) * to
+  const way = uTo >= uFrom ? 1 : -1
+  const first = curvedReach(u0, b, c, from, to, uFrom, uTo, way, -way * width)
+  const line = curvedReach(u0, b, c, from, to, uFrom, uTo, way, 0)
+  const last = curvedReach(u0, b, c, from, to, uFrom, uTo, way, way * width)
+  curvedPart(u0, b, c, invW, first, line, -way, out)
+  curvedPart(u0, b, c, invW, line, last, way, out)
+}
+
 /**
  * The means over a piece of pulse(u), pulse(u) s and pulse(u) s squared, where the fold value
  * less its nearest whole number runs u0 + b s + c s squared for s from 0 to 1: a curve, with a
@@ -272,41 +310,10 @@ export function sheetMoments(f0: number, f1: number, width: number, out: [number
  */
 export function curvedMoments(u0: number, b: number, c: number, width: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
   out[0] = out[1] = out[2] = 0
-  const at = (v: number): number => u0 + (b + c * v) * v
-  /** The pulse's side `side` (-1 under the sheet's line, 1 over it) between two points of the piece. */
-  const part = (from: number, to: number, side: number): void => {
-    const h = to - from
-    if (!(h > 0)) return
-    // In the part's own span 0 to 1, so its numbers stay near 1 in single precision.
-    const a0 = Math.max(0, 1 - side * at(from) / width), a1 = -side * (b + 2 * c * from) * h / width, a2 = -side * c * h * h / width
-    const k0 = a0 * a0, k1 = 2 * a0 * a1, k2 = a1 * a1 + 2 * a0 * a2, k3 = 2 * a1 * a2, k4 = a2 * a2
-    const i0 = k0 + k1 / 2 + k2 / 3 + k3 / 4 + k4 / 5
-    const i1 = k0 / 2 + k1 / 3 + k2 / 4 + k3 / 5 + k4 / 6
-    const i2 = k0 / 3 + k1 / 4 + k2 / 5 + k3 / 6 + k4 / 7
-    out[0] += h * i0
-    out[1] += h * (from * i0 + h * i1)
-    out[2] += h * (from * from * i0 + 2 * from * h * i1 + h * h * i2)
-  }
-  /** A run where the curve only rises or only falls. */
-  const run = (from: number, to: number): void => {
-    if (!(to > from)) return
-    const uFrom = at(from), uTo = at(to), way = uTo >= uFrom ? 1 : -1
-    /** Where the run reaches `level`, held to the run. */
-    const reach = (level: number): number => {
-      if (way * (level - uFrom) <= 0) return from
-      if (way * (level - uTo) >= 0) return to
-      const root = Math.sqrt(Math.max(0, b * b - 4 * c * (u0 - level)))
-      // The root on this run: the form that does not cancel, by which way the curve starts.
-      const v = b * way >= 0 ? 2 * (level - u0) / (b + way * root) : (way * root - b) / (2 * c)
-      return Math.min(to, Math.max(from, v))
-    }
-    const first = reach(-way * width), line = reach(0), last = reach(way * width)
-    part(first, line, -way)
-    part(line, last, way)
-  }
+  const invW = 1 / width
   const turn = Math.abs(c) > 1e-9 ? Math.min(1, Math.max(0, -b / (2 * c))) : 1
-  run(0, turn)
-  run(turn, 1)
+  curvedRun(u0, b, c, width, invW, 0, turn, out)
+  curvedRun(u0, b, c, width, invW, turn, 1, out)
   return out
 }
 /**
@@ -399,6 +406,12 @@ export const IONO_WAVES = [
   { k: [-0.62, 0.78], bendK: [0.88, 0.47], bend: 0.7, drift: -0.04, bendDrift: -0.09 },
   { k: [0.3, -0.95], bendK: [0.66, 0.21], bend: 0.7, drift: -0.07, bendDrift: -0.13 },
 ] as const
+const IONO_WAVE_SCALES = [
+  TAU / IONO_WARP_WAVELENGTH[0],
+  TAU / IONO_WARP_WAVELENGTH[1],
+  TAU / IONO_WARP_WAVELENGTH[2],
+] as const
+
 /**
  * The three waves at a ground point (metres) and a time (the aurora's clock), each -1..1: a
  * sine whose phase another sine bends, so no two crests are alike. Sines, not noise: a ray
@@ -407,24 +420,28 @@ export const IONO_WAVES = [
  */
 export function ionoWaves(x: number, z: number, clock: number, out: number[] = new Array<number>(9)): number[] {
   for (let i = 0; i < 3; i++) {
-    const w = IONO_WAVES[i], scale = TAU / IONO_WARP_WAVELENGTH[i]
+    const w = IONO_WAVES[i], scale = IONO_WAVE_SCALES[i]
     const px = x * scale, pz = z * scale
     const inner = px * w.bendK[0] + pz * w.bendK[1] + clock * w.bendDrift
     const phase = px * w.k[0] + pz * w.k[1] + w.bend * Math.sin(inner) + clock * w.drift
     const turn = Math.cos(phase) * scale, bent = w.bend * Math.cos(inner)
-    out[i * 3] = Math.sin(phase)
-    out[i * 3 + 1] = turn * (w.k[0] + bent * w.bendK[0])
-    out[i * 3 + 2] = turn * (w.k[1] + bent * w.bendK[1])
+    const o = i * 3
+    out[o] = Math.sin(phase)
+    out[o + 1] = turn * (w.k[0] + bent * w.bendK[0])
+    out[o + 2] = turn * (w.k[1] + bent * w.bendK[1])
   }
   return out
 }
-/** The three waves' values alone. */
+/** The three waves' values alone (skips 6 cosine/slope evaluations). */
 export function ionoWarp(x: number, z: number, clock: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
-  const all = ionoWaves(x, z, clock, _waves)
-  out[0] = all[0]; out[1] = all[3]; out[2] = all[6]
+  for (let i = 0; i < 3; i++) {
+    const w = IONO_WAVES[i], scale = IONO_WAVE_SCALES[i]
+    const px = x * scale, pz = z * scale
+    const inner = px * w.bendK[0] + pz * w.bendK[1] + clock * w.bendDrift
+    out[i] = Math.sin(px * w.k[0] + pz * w.k[1] + w.bend * Math.sin(inner) + clock * w.drift)
+  }
   return out
 }
-const _waves = new Array<number>(9).fill(0)
 
 export interface IonoLight {
   /**
@@ -440,6 +457,10 @@ export const createIonoLight = (): IonoLight => ({ near: [0, 0], far: [0, 0], ev
 /** A step end: both families' fold values, their slopes along the ray, their along-sheet coordinates, and the light there in each colour. */
 interface Boundary { f1: number; f2: number; m1: number; m2: number; a1: number; a2: number; lo: number; hi: number }
 const boundaryZero = (): Boundary => ({ f1: 0, f2: 0, m1: 0, m2: 0, a1: 0, a2: 0, lo: 0, hi: 0 })
+function copyBoundary(dst: Boundary, src: Boundary): void {
+  dst.f1 = src.f1; dst.f2 = src.f2; dst.m1 = src.m1; dst.m2 = src.m2
+  dst.a1 = src.a1; dst.a2 = src.a2; dst.lo = src.lo; dst.hi = src.hi
+}
 const _prev = boundaryZero(), _cur = boundaryZero(), _mid = boundaryZero(), _from = boundaryZero()
 const _m1: [number, number, number] = [0, 0, 0], _m2: [number, number, number] = [0, 0, 0], _line: [number, number, number] = [0, 0, 0], _wave = new Array<number>(9).fill(0)
 
@@ -462,11 +483,13 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
   out.near[0] = out.near[1] = out.far[0] = out.far[1] = 0
   out.evaluations = 0
   if (!(s.gain > 0.001) || s.layers < 1) return out
-  const R = s.radius, rc = R + altitude, mu = dir[1], thick = s.top - s.base
+  const R = s.radius, rc = R + altitude, mu = dir[1], thick = s.top - s.base, invThick = 1 / thick
   const horizontal = Math.hypot(dir[0], dir[2]), inv = 1 / Math.max(horizontal, 1e-5)
   const hx = dir[0] * inv, hz = dir[2] * inv
   const toward = hx * s.poleHeading[0] + hz * s.poleHeading[1]
   const impact = rc * horizontal
+  const fade = 1 / s.fadeInverse
+  const f1h = s.fold1[0] * hx + s.fold1[1] * hz, f2h = s.fold2[0] * hx + s.fold2[1] * hz
   const boundary = (t: number, x: number, o: Boundary): void => {
     const rho = R * Math.atan2(horizontal * t, rc + mu * t)
     const wx = s.origin[0] + hx * rho, wz = s.origin[1] + hz * rho
@@ -476,13 +499,13 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
     o.f2 = lin2 + s.warp * (IONO_WARP[0] * wave[3] - IONO_WARP[1] * wave[6]) - s.clock * 0.0095
     // The folds' slopes along the ray: their slopes over the ground, along the ray's track, at the pace it covers ground here.
     const r = R + s.base + x * thick, pace = R * impact / (r * r)
-    const slope = (i: number) => wave[i * 3 + 1] * hx + wave[i * 3 + 2] * hz
-    o.m1 = (s.fold1[0] * hx + s.fold1[1] * hz + s.warp * (IONO_WARP[0] * slope(0) + IONO_WARP[1] * slope(2))) * pace
-    o.m2 = (s.fold2[0] * hx + s.fold2[1] * hz + s.warp * (IONO_WARP[0] * slope(1) - IONO_WARP[1] * slope(2))) * pace
+    const s0 = wave[1] * hx + wave[2] * hz, s1 = wave[4] * hx + wave[5] * hz, s2 = wave[7] * hx + wave[8] * hz
+    o.m1 = (f1h + s.warp * (IONO_WARP[0] * s0 + IONO_WARP[1] * s2)) * pace
+    o.m2 = (f2h + s.warp * (IONO_WARP[0] * s1 - IONO_WARP[1] * s2)) * pace
     // Along each sheet: the other axis of the same ground, so the rays stand still on it.
     o.a1 = (s.fold1[0] * wz - s.fold1[1] * wx) * IONO_RAY_FREQUENCY + wave[3] * 3
     o.a2 = (s.fold2[0] * wz - s.fold2[1] * wx) * IONO_RAY_FREQUENCY + wave[0] * 3
-    const p = ionoProfile(x, 1 / s.fadeInverse)
+    const p = ionoProfile(x, fade)
     const side = smooth(-0.55, 0.75, toward * rho / (rho + IONO_POLE_REACH)) * 0.88 + 0.12
     // The light swells and sinks along a sheet, slowly: the two long waves, apart from the one that bends it.
     const swell = 1 - IONO_SWELL * (0.5 + 0.3 * wave[3] - 0.2 * wave[0])
@@ -532,7 +555,7 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
     // The piece's light is start * w0 + end * w1, for the light w0 and w1 at its ends.
     const start = (_m1[0] - end1) * r1 + (_m2[0] - end2) * r2 + s.diffuse * (1 - even)
     const end = end1 * r1 + end2 * r2 + s.diffuse * even
-    const dt = (tb - ta) / thick
+    const dt = (tb - ta) * invThick
     sum[0] += (start * a.lo + end * b.lo) * dt
     sum[1] += (start * a.hi + end * b.hi) * dt
   }
@@ -543,7 +566,7 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
       // In pieces along the smooth curve through the step's ends and their slopes; the light on its own curve.
       const dt = t - tPrev, q = stepCurve(tPrev - lowest, t - lowest), sum = back ? out.far : out.near
       let tFrom = tPrev
-      Object.assign(_from, _prev)
+      copyBoundary(_from, _prev)
       // The curve's slopes in fold change a piece, as a piece's own change is measured.
       const pieces = IONO_PIECES
       const perPiece = dt / pieces, m10 = _prev.m1 * perPiece, m20 = _prev.m2 * perPiece, m11 = _cur.m1 * perPiece, m21 = _cur.m2 * perPiece
@@ -564,11 +587,11 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
         const tTo = tPrev + dt * v
         stretch(_from, _mid, tFrom, tTo, sum)
         tFrom = tTo
-        Object.assign(_from, _mid)
+        copyBoundary(_from, _mid)
       }
     }
     tPrev = t
-    Object.assign(_prev, _cur)
+    copyBoundary(_prev, _cur)
   })
   for (let i = 0; i < 2; i++) { out.near[i] *= s.gain; out.far[i] *= s.gain }
   return out
