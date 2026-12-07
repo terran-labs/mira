@@ -40,6 +40,10 @@ export function shaftTaps(tier: PostTier): number {
   return tier === 'full' ? 48 : tier === 'lite' ? 24 : 0
 }
 
+const INV_SCREEN_SPAN = 1 / (1.1 - 0.5)
+const INV_HORIZON_SPAN = 1 / (0.04 - -0.03)
+const INV_LOW_SUN_SPAN = 1 / (0.55 - 0.08)
+
 /**
  * How visible the sun is for shafts and flare, 0 to 1, from where it lands on screen.
  * `uv` is the sun's position in 0..1 screen space and `inFront` whether it is in front of
@@ -47,8 +51,13 @@ export function shaftTaps(tier: PostTier): number {
  */
 export function sunScreenFade(u: number, v: number, inFront: boolean): number {
   if (!inFront) return 0
-  const edge = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5))
-  return 1 - smooth(0.5, 1.1, edge)
+  const du = u - 0.5, dv = v - 0.5
+  const au = du < 0 ? -du : du, av = dv < 0 ? -dv : dv
+  const edge = au > av ? au : av
+  if (edge <= 0.5) return 1
+  if (edge >= 1.1) return 0
+  const t = (edge - 0.5) * INV_SCREEN_SPAN
+  return 1 - t * t * (3 - 2 * t)
 }
 
 /**
@@ -56,7 +65,15 @@ export function sunScreenFade(u: number, v: number, inFront: boolean): number {
  * sun by `lowSun` (0 none) so golden hour gets the strongest rays.
  */
 export function sunHeightFactor(sunY: number, lowSun: number): number {
-  return smooth(-0.03, 0.04, sunY) * (1 + lowSun * lowSunAmount(sunY))
+  if (sunY <= -0.03) return 0
+  let up: number
+  if (sunY >= 0.04) {
+    up = 1
+  } else {
+    const t = (sunY + 0.03) * INV_HORIZON_SPAN
+    up = t * t * (3 - 2 * t)
+  }
+  return lowSun === 0 ? up : up * (1 + lowSun * lowSunAmount(sunY))
 }
 
 /**
@@ -65,15 +82,16 @@ export function sunHeightFactor(sunY: number, lowSun: number): number {
  * Rays are light through air: 1 in air, 0 once the blend reaches `fadeBy`, smooth between.
  */
 export function rayDryness(underwater: number, fadeBy = 0.5): number {
-  return 1 - smooth(0, fadeBy, underwater)
+  if (underwater <= 0) return 1
+  if (underwater >= fadeBy) return 0
+  const t = underwater / fadeBy
+  return 1 - t * t * (3 - 2 * t)
 }
 
 /** 1 for a sun near the horizon, 0 once it is high (sin of elevation above about 0.55). */
 export function lowSunAmount(sunY: number): number {
-  return 1 - smooth(0.08, 0.55, sunY)
-}
-
-function smooth(e0: number, e1: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
-  return t * t * (3 - 2 * t)
+  if (sunY <= 0.08) return 1
+  if (sunY >= 0.55) return 0
+  const t = (sunY - 0.08) * INV_LOW_SUN_SPAN
+  return 1 - t * t * (3 - 2 * t)
 }
