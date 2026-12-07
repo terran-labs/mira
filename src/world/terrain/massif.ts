@@ -12,12 +12,16 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
   const v = layout.volcano
   const u = (x * v.gentleX + dz * v.gentleZ) / v.radius
   const w = (dz * v.gentleX - x * v.gentleZ) / v.radius
-  const edge = length(u / (u > 0 ? 1.3 : 1), w)
-  if (edge >= 1) return 0
+  const ue = u > 0 ? u / 1.3 : u
+  const edgeSq = ue * ue + w * w
+  if (edgeSq >= 1) return 0
+  const edge = Math.sqrt(edgeSq)
   const noise = perlin(u * 4, w * 4, layout.seeds.gully)
   const cross = w + 0.09 * noise
   const apron = smoothstep(1, 0.25, edge)
-  const crags = roughness * (1 - Math.abs(perlin(u * 11, w * 8, layout.seeds.ridge))) ** 4
+  const c1 = 1 - Math.abs(perlin(u * 11, w * 8, layout.seeds.ridge))
+  const c2 = c1 * c1
+  const crags = roughness * c2 * c2
   let relief: number
   if (layout.massif === 1) {
     // Horseshoe around a high basin. The two horns die away at different
@@ -25,7 +29,7 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const ring = length(u * 0.95, cross * 1.19)
     const lip = v.calderaRadius / v.radius + 0.14 + 0.045 * noise
     const crest = smoothstep(0.35, 0, Math.abs(ring - lip))
-    const downstream = Math.max(0, -u) * v.radius
+    const downstream = u < 0 ? -u * v.radius : 0
     const channel = w + canyonOffset(downstream, v.radius, layout.seeds.gully) / v.radius
     const back = smoothstep(-0.34, -0.02, u + 1.05 * Math.abs(channel) + channel * 0.35)
     relief = 0.44 + crest * back * (0.40 + cross * 0.30 + 0.24 * crags)
@@ -44,10 +48,10 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const ledge = smoothstep(0.88, 0.58, length(u * 0.93, cross * 1.32))
     relief = 0.20 + ledge * scarp * (0.55 + 0.28 * w - 0.16 * u + 0.08 * crags)
   }
-  // The arrival flank is a sloping fan. The terraces that appear when a road
-  // is cut through a summit wall disappear when the traverses follow its fan.
-  const station = u + 0.28 * w * w
+  // The arrival flank is a sloping fan. Skip fan/shoulder math outside the fan envelope.
+  if (u <= 0.02 || Math.abs(w) >= 0.82) return v.height * apron * relief
   const fan = smoothstep(0.02, 0.26, u) * smoothstep(0.82, 0.49, Math.abs(w))
+  const station = u + 0.28 * w * w
   const landing = Math.max(0.25, (v.calderaRadius + 14) / v.radius)
   const slope = Math.min(1, Math.max(0, (1.06 - station) / (1.06 - landing)))
   const shoulder = 0.48 * slope + 0.025 * noise * slope
