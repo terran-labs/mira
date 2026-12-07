@@ -18,6 +18,9 @@ const BADGE_LOOKALIKES = new RegExp([
 
 /** Remove from a typed name every character that could imitate the badge or hide text. */
 export function stripBadgeLookalikes(s: string): string {
-  return s.replace(BADGE_LOOKALIKES, '')
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) > 0x7f) return s.replace(BADGE_LOOKALIKES, '')
+  }
+  return s
 }
 
