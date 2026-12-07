@@ -55,8 +55,13 @@ export class WeatherSystem implements System {
     const terrain = this.terrain()
     if (terrain !== this.lastTerrain) { setWindTerrain(terrain); this.lastTerrain = terrain }
     const f = currentWindFrame(terrain, this.frame)
+    const vehicles = this.vehicles()
     if (f.atmosphere <= 0) {
-      for (const v of this.vehicles()) { v.thermalAirspeed = 0; v.wind.set(0, 0, 0) }
+      if (Array.isArray(vehicles)) {
+        for (let i = 0; i < vehicles.length; i++) { const v = vehicles[i]; v.thermalAirspeed = 0; v.wind.set(0, 0, 0) }
+      } else {
+        for (const v of vehicles) { v.thermalAirspeed = 0; v.wind.set(0, 0, 0) }
+      }
       return
     }
     const t = weatherTime()
@@ -67,7 +72,11 @@ export class WeatherSystem implements System {
     const locTherm = columns ? localizedThermals.value : 0
     const climbVal = locTherm ? thermalClimb.value : 0
     const gravVal = locTherm ? worldGravity.value : 0
-    for (const v of this.vehicles()) this.apply(v, f, t, terrain, columns, thVal, liftVal, locTherm, climbVal, gravVal)
+    if (Array.isArray(vehicles)) {
+      for (let i = 0; i < vehicles.length; i++) this.apply(vehicles[i], f, t, terrain, columns, thVal, liftVal, locTherm, climbVal, gravVal)
+    } else {
+      for (const v of vehicles) this.apply(v, f, t, terrain, columns, thVal, liftVal, locTherm, climbVal, gravVal)
+    }
   }
 
   /** Set one vehicle's wind for this step. Public for tests. */
@@ -117,9 +126,7 @@ export class WeatherSystem implements System {
    *    the vehicle to be slower than 3 m/s, and a steady wind sliding it along would stop it.
    */
   private exposed(v: WindVehicle, p: Vec3Like, terrain: Terrain | null): boolean {
-    if (v.zorbed) return true
-    if (v.stuck || v.lavaDepth > 0) return false
-    if (!terrain) return true
+    if (v.zorbed || !terrain) return true
     const r = v.body.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
     if (upY < 0.3) {
