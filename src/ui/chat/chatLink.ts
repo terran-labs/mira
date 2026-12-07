@@ -44,7 +44,7 @@ export const chatLink = {
   setUnread(count: number, person: boolean): void {
     if (count === unread && person === fromPerson) return
     unread = count; fromPerson = person
-    for (const fn of listeners) fn(unread, fromPerson)
+    if (listeners.size > 0) for (const fn of listeners) fn(unread, fromPerson)
   },
 
   get unread(): number { return unread },
