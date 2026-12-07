@@ -9,6 +9,8 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { positionLocal } from 'three/tsl'
+import { headlightFadeIn, headlightFadeOut } from '../../src/vehicles/effects/headlights'
 import { defaultForChannel, params } from '../../shared/params'
 import { headlampOptics } from '../../shared/previewParams'
 import { buggyBody } from '../../src/vehicles/buggygen/body'
@@ -150,6 +152,44 @@ describe('what the batch writes each frame', () => {
     expect(b.drawn).toEqual({ lamps: 2, pods: 0, glares: 2 })
     expect(light(b, 0)).toBeGreaterThan(.8); expect(light(b, 1)).toBeGreaterThan(.8)
     b.dispose()
+  })
+
+  it('keeps the front-facing glare on a moving lamp while it fades, on either side of water', () => {
+    const up = headlightFadeIn.value, down = headlightFadeOut.value
+    const batch = new HeadlampBatch()
+    try {
+      params.set(headlightFadeIn.def.id, .45)
+      const vehicle = new T.Matrix4().makeTranslation(124, -20, 45)
+      const camera = new T.PerspectiveCamera()
+      camera.position.set(124, -19, 35)
+      camera.lookAt(124, -20, 45)
+      camera.updateMatrixWorld(true)
+      const pose = lampPoseFor('buggy')
+      batch.setCount(2)
+      batch.begin(camera)
+      batch.write(vehicle, headlampMounts('buggy', pose)!, lampAxis(pose, new T.Vector3()), .5)
+      batch.end()
+      expect(batch.drawn.glares).toBe(2)
+      for (const glare of [batch.glare, batch.glareBeyond]) {
+        const matrix = new T.Matrix4()
+        glare.getMatrixAt(0, matrix)
+        expect(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(new T.Vector3(124, -20, 45))).toBeLessThan(3)
+        // Three transforms positionLocal by the instance matrix before evaluating positionNode.
+        const node = (glare.material as T.NodeMaterial).positionNode
+        let retainsMount = node === null
+        node?.traverse(n => { if (n === positionLocal) retainsMount = true })
+        expect(retainsMount, glare.name).toBe(true)
+        expect(batch.fading.value).toBe(1)
+      }
+      params.set(headlightFadeIn.def.id, 0)
+      params.set(headlightFadeOut.def.id, 0)
+      batch.begin(camera)
+      expect(batch.fading.value).toBe(0)
+    } finally {
+      params.set(headlightFadeIn.def.id, up)
+      params.set(headlightFadeOut.def.id, down)
+      batch.dispose()
+    }
   })
 
   it('from behind and from the seat: the lamps are drawn but no glare is', () => {

@@ -38,11 +38,13 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
-import { groundHit, lampAxis, type LampPose } from './lamps'
+import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
+import { grazingGain } from './headlightSpot'
+import { underwaterReachScale } from '../../../shared/previewParams'
 
 type N = any // TSL node
 
@@ -123,7 +125,7 @@ export class GroundPools {
     this.capacity = capacity
     const geometry = new T.BufferGeometry()
     this.positions = new Float32Array(capacity * VERTS * 3)
-    this.slopes = new Float32Array(capacity * VERTS * 2)
+    this.slopes = new Float32Array(capacity * VERTS * 3)
     this.indices = new Uint32Array(capacity * INDICES)
     this.strengths = new Float32Array(capacity * VERTS)
     this.beneath = new Float32Array(capacity * VERTS)
@@ -133,7 +135,7 @@ export class GroundPools {
     this.axes = new Float32Array(capacity * VERTS * 4)
     // Stream these buffers to avoid a full upload on every render pass.
     geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 2).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 3).setUsage(T.StreamDrawUsage))
     geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.StreamDrawUsage))
     geometry.setAttribute('poolBeneath', new T.BufferAttribute(this.beneath, 1).setUsage(T.StreamDrawUsage))
     geometry.setAttribute('poolTint', new T.BufferAttribute(this.tints, 3).setUsage(T.StreamDrawUsage))
@@ -182,7 +184,13 @@ export class GroundPools {
       // The lamp's place and axis in the world, from its one pose.
       const pose = s.pose
       lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
-      lampAxis(pose, axis).applyQuaternion(o.quaternion)
+      let scale = 1
+      if (underwaterReachScale.value > 1 && groundAt) {
+        const level = heightAt(lamp.x, lamp.z)
+        if (level > lamp.y && level > groundAt(lamp.x, lamp.z) + .01) scale = lampRangeScale(level - lamp.y)
+      }
+      const reach = pose.reach * scale
+      lampAxis(pose, axis, scale).applyQuaternion(o.quaternion)
       // Light falls on the bed under transparent water, never on the water's surface, whether the
       // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
       // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
@@ -190,14 +198,14 @@ export class GroundPools {
       // No pool unless the lower edge of the light reaches the ground within the reach.
       local.set(1, 0, 0).applyQuaternion(o.quaternion)
       lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread))
-      if (groundHit(lamp, lower, pose.reach, surfaceAt) === null) continue
+      if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
       // nearly straight down), as wide as the spread at each distance.
       along.set(axis.x, 0, axis.z)
       if (along.lengthSq() < .04) along.set(0, 0, -1).applyQuaternion(o.quaternion).setY(0)
       along.normalize()
       // Bound the cone projected onto the horizontal plane, including a lamp aimed down.
-      const reach = pose.reach, radius = reach * Math.tan(pose.spread)
+      const radius = reach * Math.tan(pose.spread)
       const endX = lamp.x + axis.x * reach, endZ = lamp.z + axis.z * reach
       const rx = radius * Math.sqrt(Math.max(0, 1 - axis.x * axis.x))
       const rz = radius * Math.sqrt(Math.max(0, 1 - axis.z * axis.z))
@@ -243,8 +251,9 @@ export class GroundPools {
           const v = rowBase + i
           const hasW = i > 0, hasE = i + 1 < cols
           const west = hasW ? v - 1 : v, east = hasE ? v + 1 : v
-          slopes[v * 2] = (positions[east * 3 + 1] - positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
-          slopes[v * 2 + 1] = (positions[(v + southOff) * 3 + 1] - positions[(v + northOff) * 3 + 1]) * scaleZ
+          slopes[v * 3] = (positions[east * 3 + 1] - positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+          slopes[v * 3 + 1] = (positions[(v + southOff) * 3 + 1] - positions[(v + northOff) * 3 + 1]) * scaleZ
+          slopes[v * 3 + 2] = scale
           if (!hasE || !hasS) continue
           indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
           indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
@@ -300,7 +309,7 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight) and lamp-tinted ground color to vertex varyings.
   const vPoolSt = varying((attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK), 'vPoolSt') as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
-  const slope = attribute('poolSlope', 'vec2') as N
+  const slope = attribute('poolSlope', 'vec3') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
   const vPoolBase = varying(lamp.mul(tint), 'vPoolBase') as N
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
@@ -325,7 +334,8 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
           const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
           const cutoff = cutBase.mul(cutBase) as N
           // decay 1, as the player's own spots: a linear fall with distance.
-          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
+          const rangeGain = grazingGain(distance, slope.z).mul(mix(float(1), under, smoothstep(1, 1.25, slope.z)))
+          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
           out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
         })
       })

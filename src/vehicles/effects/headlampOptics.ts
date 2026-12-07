@@ -30,7 +30,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
-  normalGeometry, normalView, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld,
+  normalGeometry, normalView, normalViewGeometry, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView, positionWorld,
   refract, sin, smoothstep, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
@@ -39,6 +39,7 @@ import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { hotExposureNode } from '../skins/hotExposure'
 import type { LampPose } from './lamps'
+import { headlightFadeIn, headlightFadeOut } from './headlights'
 
 export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
 
@@ -209,7 +210,7 @@ export function headlampPodGeometry(): T.BufferGeometry {
 const turn = Fn(([v, q]: [N, N]) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2))) as (v: N, q: N) => N
 
 /** The bezel, lens and pod's one material. `sparkle` is light.headlampScintillation. */
-export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
+export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMaterial {
   const m = new T.MeshPhysicalNodeMaterial()
   m.name = 'headlamp-optics'
   const lens = attribute('lampPart', 'float') as N
@@ -225,7 +226,9 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const light = attribute('lampLight', 'vec4') as N
   // Pack hot-exposed emissive colour and lit flag into one vec4 varying so unlit headlamps
   // skip duplicate view transforms, bowl speculars, core exp(), and bezel rim math.
-  const vHotLight = vec4(light.xyz.mul(hotExposureNode()), light.w).toVarying('vHeadlampLight')
+  // Both shipped backends read zero emission from the old normal-node cycle. Keep that
+  // output for an instant switch, and feed the physical projector during a fade.
+  const vHotLight = vec4(light.xyz.mul(hotExposureNode()).mul(fading), light.w).toVarying('vHeadlampLight')
   const P = positionGeometry as N
   // Guard all interior lens optics (refract, atan, 3x sin, exp, normalize) behind lens > 0.5
   // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
@@ -246,7 +249,9 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   })().toVar() as N
   const r = lensRay.z as N
   const lensShade = Fn(() => {
-    const out = vec4(normalView, float(0)).toVar() as N
+    // normalView resolves this material's own normalNode. Starting from it makes this
+    // function recursive: Three then reads a fresh zero W for emission outside NORMAL.
+    const out = vec4(normalViewGeometry, float(0)).toVar() as N
     const isLit = vHotLight.w.greaterThan(0.001)
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
@@ -329,16 +334,20 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
 }
 
 /** The glare at a lit lens: a soft core, a wide faint halo and a thin streak, all gone by the quad's edge. */
-export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
+export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })
   m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
   const depthTex = new GatedViewportDepthTexture()
   // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
   // hotExposure once per vertex, pack into one vec4 varying, and collapse inactive-half quads to zero area.
   const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVar() as N
-  const vGlare = vec4((attribute('glareLight', 'vec4') as N).xyz.mul(hotExposureNode()).mul(sideVert), sideVert)
+  const light = attribute('glareLight', 'vec4')
+  const vGlare = vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), sideVert)
     .toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
-  m.positionNode = positionGeometry.mul(sideVert.greaterThan(0.001).select(float(1), float(0)))
+  // Three applies the lamp's instance matrix before positionNode. Retain that transform
+  // on the active water half. The zero-duration profile keeps the shipped vertex path.
+  const placed = fading.greaterThan(0).select(positionLocal, positionGeometry)
+  m.positionNode = sideVert.greaterThan(.001).select(placed, vec3(0))
   m.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
@@ -399,6 +408,7 @@ function uploadBatch(mesh: T.InstancedMesh, attrs: readonly T.InstancedBufferAtt
 
 /** Every vehicle's lamps: the instanced draws and what is written to them each frame. */
 export class HeadlampBatch {
+  readonly fading = uniform(0)
   readonly sparkle = uniform(Number(headlampScintillation.value))
   readonly housing: T.InstancedMesh
   readonly pods: T.InstancedMesh
@@ -434,7 +444,7 @@ export class HeadlampBatch {
   private readonly peak = { lamps: 1, pods: 1, glares: 1 }
 
   constructor() {
-    const material = headlampMaterial(this.sparkle)
+    const material = headlampMaterial(this.sparkle, this.fading)
     this.housing = new T.InstancedMesh(headlampGeometry(), material, MAX_HEADLAMPS)
     this.housing.name = 'headlamps'
     this.pods = new T.InstancedMesh(headlampPodGeometry(), material, MAX_HEADLAMPS)
@@ -443,10 +453,10 @@ export class HeadlampBatch {
     addCurvePivots(quad, MAX_HEADLAMPS)
     quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
     quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
-    this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near'), MAX_HEADLAMPS)
+    this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near', this.fading), MAX_HEADLAMPS)
     this.glare.name = 'headlamp-glare'
     this.glare.renderOrder = GLARE_ORDER
-    this.glareBeyond = new T.InstancedMesh(quad, headlampGlareMaterial('far'), MAX_HEADLAMPS)
+    this.glareBeyond = new T.InstancedMesh(quad, headlampGlareMaterial('far', this.fading), MAX_HEADLAMPS)
     // One set of instances for both halves: written once, drawn twice.
     this.glareBeyond.instanceMatrix = this.glare.instanceMatrix
     for (const mesh of [this.housing, this.pods, this.glare, this.glareBeyond]) {
@@ -493,6 +503,7 @@ export class HeadlampBatch {
     this.eyeRx = ce[0] * invRl; this.eyeRy = ce[1] * invRl; this.eyeRz = ce[2] * invRl
     this.eyeUx = ce[4] * invUl; this.eyeUy = ce[5] * invUl; this.eyeUz = ce[6] * invUl
     this.eyeFx = ce[8] * invFl; this.eyeFy = ce[9] * invFl; this.eyeFz = ce[10] * invFl
+    this.fading.value = Number(headlightFadeIn.value > 0 || headlightFadeOut.value > 0)
     this.sparkle.value = Number(headlampScintillation.value)
   }
 

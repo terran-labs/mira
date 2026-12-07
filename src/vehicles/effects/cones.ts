@@ -26,7 +26,8 @@ import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
-import { MAX_SPREAD, lampDepth, lampPitch, underwaterBeam, type LampPose } from './lamps'
+import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
+import { underwaterReachScale } from '../../../shared/previewParams'
 
 type N = any // TSL node
 
@@ -107,8 +108,8 @@ function coneGeometry(): T.BufferGeometry {
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   addCurvePivots(g, MAX_CONES)
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
-  // and 1 where the water its beam meets is the sea the shader's surface is (0: no clipping).
-  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2), 2).setUsage(T.StreamDrawUsage))
+  // whether its beam meets the sea, and the local ceiling of a submerged inland beam.
+  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 3), 3).setUsage(T.StreamDrawUsage))
   return g
 }
 
@@ -136,7 +137,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
   const vCone = vec4(vec3(instanceColor).mul(CONE_GAIN), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying(half === 'far' ? 'vConeFar' : 'vConeNear')
-  const water = attribute('lampWater', 'vec2') as N
+  const water = attribute('lampWater', 'vec3') as N
+  const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
@@ -145,7 +147,9 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
     const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
     const hasAirHaze = hasHeightHaze.or(hasBankHaze)
-    const activeHalf = half === 'far' ? hasAirHaze.and(cameraInWaterNode.lessThan(0.999)) : hasAirHaze
+    const waterDensity = water.x.mul(wetScatter).mul(.006)
+    const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
+    const activeHalf = half === 'far' ? hasMedium.and(cameraInWaterNode.lessThan(0.999)) : hasMedium
     If(activeHalf, () => {
       // The sea surface here: whether one is live, and how far above it this fragment is.
       const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
@@ -159,7 +163,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
       If(halfWeight.greaterThan(0.001), () => {
         // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
         const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
-        const kept = mix(float(1), ownSide, side.x.mul(water.y)).toVar() as N
+        const inland = smoothstep(0, SIDE_BAND, water.z.sub(positionWorld.y))
+        const kept = mix(float(1), ownSide, side.x.mul(water.y)).mul(inland).toVar() as N
         If(kept.greaterThan(0.001), () => {
           // How far along the cone (0 at the lamp, 1 at its end).
           const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
@@ -194,7 +199,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
                 If(hasBankHaze, () => {
                   bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
                 })
-                const density = height.add(bank).toVar()
+                const density = max(height.add(bank), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
                   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
                   out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
@@ -238,14 +243,14 @@ let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
  * attribute): the lamp's wetness, and 1 where its beam meets the sea. Left out, nothing is clipped.
  * Returns the next free index.
  */
-export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[]): number {
+export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[]): number {
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   const active = object.visible && brightness > 0
   if (!active) {
     for (let i = 0; i < points.length && index < MAX_CONES; i += 2, index++) {
       lampEye.setXYZW(index, 0, 0, 1, 0)
-      if (lampWater) lampWater.setXY(index, 0, 0)
+      if (lampWater) lampWater.setXYZ(index, 0, 0, 1e9)
       mesh.setMatrixAt(index, hidden)
       mesh.setColorAt(index, zeroColour)
     }
@@ -253,16 +258,16 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (lampWater) lampWater.needsUpdate = true
     return index
   }
-  tilt.makeRotationX(-lampPitch(pose))
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     // The lamp's world height is the translation row of its matrix.
-    const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
+    const depth = depths?.[k] ?? lampDepth(points[i].matrixWorld.elements[13])
+    tilt.makeRotationX(-lampPitch(pose, lampRangeScale(depth)))
+    const boost = underwaterBeam(depth)
     const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const slope = cachedSpreadTan
     // A cone that met no ground runs to the reach, which the water extends.
-    const hit = lengths[k] ?? pose.reach
-    const length = Math.max(.1, hit >= pose.reach ? pose.reach * boost.reach : hit), radius = length * slope
+    const length = Math.max(.1, lengths[k] ?? pose.reach * boost.reach), radius = length * slope
     scratch.copy(points[i].matrixWorld).multiply(tilt)
     const se = scratch.elements
     se[0] *= radius; se[1] *= radius; se[2] *= radius
@@ -271,7 +276,11 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     let fade = 1
     if (camera) fade = insideFade(scratch, camera, radius, length)
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
-    if (lampWater) lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0)
+    if (lampWater) {
+      const sea = water?.[k * 2 + 1] ?? 0
+      const inlandLevel = !sea && depth > 0 && underwaterReachScale.value > 1 ? points[i].matrixWorld.elements[13] + depth : 1e9
+      lampWater.setXYZ(index, water?.[k * 2] ?? 0, sea, inlandLevel)
+    }
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)

@@ -2,6 +2,11 @@
 import { defineParam } from './params'
 import './hoverSubParams'
 
+export const underwaterReachScale = defineParam<number>({
+  id: 'light.underwaterReachScale', label: 'Underwater headlight range multiplier', group: 'Vehicle looks', scope: 'world',
+  default: 1, betaDefault: 2.5, min: 1, max: 4, step: .1,
+})
+
 export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
   default: 1.45, min: 0, max: 2, step: 0.05,

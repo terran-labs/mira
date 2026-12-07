@@ -229,10 +229,11 @@ export class MiraBuggySkin implements BuggySkin {
   private headLamps?: THREE.Color
   private headlightsOn = true
   private lampNight = 1
+  private lampFade?: number
   /** Follows the headlight setting and active headlight state while this skin lives; removed in dispose. */
   private updateHeadLamps() {
-    const lit = this.headlightsOn && (headlightsEnabled.value || headlightCones.value > 0)
-    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? this.lampNight * headlightScale().lamp * headlightBrightness.value : 0)
+    const level = this.lampFade ?? ((headlightsEnabled.value || headlightCones.value > 0) ? this.lampNight : 0)
+    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(this.headlightsOn ? level * headlightScale().lamp * headlightBrightness.value : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
     if (id === buggyHeadlights.def.id || id === headlightsEnabled.def.id || id === headlightBrightness.def.id || id === headlightCones.def.id) this.updateHeadLamps()
@@ -754,13 +755,14 @@ export class MiraBuggySkin implements BuggySkin {
   private lastWingPitch = NaN
   private lastWingScan: boolean | null = null
 
-  setLights(braking: boolean, headlights = true, night = 1): void {
-    if (braking === this.lastBraking && headlights === this.headlightsOn && night === this.lampNight) return
+  setLights(braking: boolean, headlights = true, night = 1, fade?: number): void {
+    if (braking === this.lastBraking && headlights === this.headlightsOn && night === this.lampNight && fade === this.lampFade) return
     if (braking !== this.lastBraking || night !== this.lampNight) {
       this.lastBraking = braking
       this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP * night, 0, 0)
     }
-    if (headlights !== this.headlightsOn || night !== this.lampNight) {
+    if (headlights !== this.headlightsOn || night !== this.lampNight || fade !== this.lampFade) {
+      this.lampFade = fade
       this.lampNight = night
       this.headlightsOn = headlights
       this.updateHeadLamps()

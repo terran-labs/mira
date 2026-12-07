@@ -8,7 +8,7 @@ import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite} from '../../src/vehicles/effects/sprites'
 import {attachVehicleEffects,writeVehicleLamps} from '../../src/vehicles/effects'
-import {buggyHeadlights,headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {buggyHeadlights,HeadlightFade,headlightFadeIn,headlightFadeOut,headlightsEnabled} from '../../src/vehicles/effects/headlights'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {qualityLevel} from '../../src/core/quality'
 import {params} from '../../shared/params'
@@ -76,6 +76,77 @@ function scene(){
  const world=()=>systems[0] as unknown as {marks:RibbonBatch,dust:ParticleBatch,update(dt:number):void}
  return {game,terrain,systems,effects,world}
 }
+
+describe('shared vehicle headlight fade', () => {
+ it('reverses from its current level, settles exactly, and advances only once per frame', ({onTestFinished}) => {
+  const up=headlightFadeIn.value, down=headlightFadeOut.value
+  onTestFinished(()=>{headlightFadeIn.value=up; headlightFadeOut.value=down})
+  headlightFadeIn.value=1; headlightFadeOut.value=2
+  let frame=0, target=0
+  const fade=new HeadlightFade(()=>frame,()=>target)
+  expect(fade.sample(.1)).toBe(0)
+  target=1; frame++
+  const rising=fade.sample(.5)!
+  expect(rising).toBeGreaterThan(0); expect(rising).toBeLessThan(1)
+  expect(fade.sample(.5)).toBe(rising)
+  for(const bad of [NaN,Infinity,-Infinity,-1]){frame++;expect(fade.sample(bad)).toBe(rising)}
+  for(const bad of [NaN,Infinity,-Infinity]){frame++;target=bad;expect(fade.sample(.1)).toBe(rising)}
+  target=0; frame++
+  const falling=fade.sample(.25)!
+  expect(falling).toBeGreaterThan(0); expect(falling).toBeLessThan(rising)
+  target=.625; frame++
+  expect(fade.sample(2)).toBe(.625)
+  target=1; frame++
+  expect(fade.sample(2)).toBe(1)
+  target=0; frame++
+  expect(fade.sample(3)).toBe(0)
+  frame++; expect(fade.sample(1)).toBe(0)
+  headlightFadeIn.value=0; headlightFadeOut.value=0
+  expect(fade.sample(.01)).toBeUndefined()
+ })
+ it('shares the manual fade with spots, remote pools, cones and optics in a dark world', ({onTestFinished}) => {
+  const up=headlightFadeIn.value, down=headlightFadeOut.value, optics=headlampOptics.value, enabled=headlightsEnabled.value, cones=headlightCones.value
+  onTestFinished(()=>{headlightFadeIn.value=up;headlightFadeOut.value=down;headlampOptics.value=optics;headlightsEnabled.value=enabled;headlightCones.value=cones})
+  headlightFadeIn.value=.2;headlightFadeOut.value=.2;headlampOptics.value=1;headlightCones.value=1
+  const s=scene(), own=stand(), remote=stand()
+  let submerged=false, sheltered=false
+  s.terrain.liquidKindAt=()=>submerged?'water':null
+  s.terrain.liquidHeightAt=()=>submerged?5:-Infinity
+  s.terrain.isInsideCavernAt=()=>sheltered
+  s.game.scene.userData.headlightLevel=1
+  s.game.scene.add(own.object,remote.object)
+  const disposeOwn=attachVehicleEffects(s.game,s.terrain,own as unknown as Vehicle,{local:true})
+  const disposeRemote=attachVehicleEffects(s.game,s.terrain,remote as unknown as Vehicle,{local:false})
+  onTestFinished(()=>{disposeRemote();disposeOwn()})
+  const spot=s.game.scene.getObjectByName('Left headlight') as T.SpotLight
+  const pool=s.game.scene.getObjectByName("Other vehicles' headlight pools") as T.Mesh
+  const lamp=s.game.scene.getObjectByName('headlamps') as T.InstancedMesh
+  const beam=s.game.scene.getObjectByName('headlight-cones') as T.InstancedMesh
+  const render=(mesh:T.InstancedMesh)=>mesh.onBeforeRender({} as never,s.game.scene,s.game.camera,mesh.geometry,mesh.material as T.Material,s.game.scene as never)
+  const sample=()=>{
+   s.world().update(.1);s.game.scene.updateMatrixWorld()
+   render(lamp);render(beam)
+   return [spot.intensity,pool.visible?pool.geometry.attributes.poolStrength.getX(0):0,
+    lamp.geometry.attributes.lampLight.getW(0),beam.visible?beam.instanceColor!.getX(0):0]
+  }
+  headlightsEnabled.value=true
+  const half=sample(),full=sample()
+  full.forEach((value,i)=>{expect(value).toBeGreaterThan(0);expect(half[i]/value).toBeCloseTo(.5)})
+  headlightsEnabled.value=false
+  expect(sample()).toEqual(half)
+  expect(sample()).toEqual([0,0,0,0])
+  expect(lamp.visible).toBe(true)
+  // Daylight keeps both vehicles dark until their own lamp goes under water or a roof.
+  headlightsEnabled.value=true;s.game.scene.userData.headlightLevel=0
+  expect(sample()).toEqual([0,0,0,0])
+  submerged=true;expect(sample()[0]).toBeCloseTo(half[0]);expect(sample()[0]).toBeCloseTo(full[0])
+  submerged=false;expect(sample()[0]).toBeCloseTo(half[0]);expect(sample()[0]).toBe(0)
+  sheltered=true;params.set(headlightCones.def.id,0)
+  const cave=sample();expect(cave[0]).toBeCloseTo(half[0]);expect(cave[3]).toBe(0)
+  expect(sample()[0]).toBeCloseTo(full[0]);sheltered=false
+  expect(sample()[0]).toBeCloseTo(half[0]);expect(sample()[0]).toBe(0)
+ })
+})
 
 describe('buggy headlights',()=>{
  beforeEach(()=>{headlightsEnabled.value=true;return ()=>{headlightsEnabled.value=false}})

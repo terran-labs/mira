@@ -253,6 +253,11 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 `tests/water/underwater-fx-refraction.test.ts` blocks a release on this.
 
+Vehicle headlight fades and underwater range changes reuse the local spotlights and the
+shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface
+must keep the same lights and materials in the scene, with no extra shadow map or render
+pass (issues #398 and #399, 6 December 2026).
+
 ## 6. Shaders, materials and assets
 
 - **Nothing is built in view.** During the first 26 seconds of play, the probe counts native

@@ -131,6 +131,18 @@ describe('the portal cut', () => {
     }
   })
 
+  it('places headlights in shelter inside the chamber, with daylight above it and before the portal', () => {
+    const { data, ground } = world('volcanic', 3, 1)
+    const c = data.caverns![0], w = { x: 0, z: 0 }
+    toWorld(c, c.length, centreline(c, c.length), w)
+    const lampY = ground.heightAt(w.x, w.z) + 1
+    expect(nearCavern(data, w.x, w.z, 0, lampY)).toBe(true)
+    expect(nearCavern(data, w.x + data.size, w.z, 0, lampY)).toBe(true)
+    expect(nearCavern(data, w.x, w.z, 0, lampY + 1000)).toBe(false)
+    toWorld(c, c.portal - 2, centreline(c, c.portal - 2), w)
+    expect(nearCavern(data, w.x, w.z, 0, ground.heightAt(w.x, w.z) + 1)).toBe(false)
+  })
+
   it('keeps the clipmap on the carved floor through the mouth and into the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const c = data.caverns![0]

@@ -1,3 +1,4 @@
+import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
  * The Mira buggy (kinds 'buggy' and 'buggy-syn3h', the default), ported from the Syn3h Unity
@@ -1639,7 +1640,7 @@ export class MiraBuggy extends Vehicle {
       }
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
-    this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed, headlightLevel(this.game.scene))
+    this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed, headlightLevel(this.game.scene), sampleBodyHeadlight(this.object, dt))
     // The skin rewrites every wing vertex, so only call it when something visible changed.
     const w = this.lastWings
     const ws = this.wingState, wx = this.inputSmoothed.x, wp = this.motorInputSmoothed
