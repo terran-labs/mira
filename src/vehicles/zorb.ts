@@ -49,7 +49,7 @@ import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
-  positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+  positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
@@ -1074,9 +1074,18 @@ const shieldData = (object: THREE.Object3D | null | undefined): ShieldData | und
   object?.userData.zorbShield as ShieldData | undefined
 
 /** The Ramp.png facing-ratio curve: white below .08, falling to .14 by .78 (sampled from the asset). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const zorbHermite = (x: any, e0: number | any, invSpan: number): THREE.Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const zorbInvHermite = (x: any, e1: number | any, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(zorbHermite(x, e1, invSpan))
+
 const facingRamp = Fn(() => {
   const facing = abs(dot(normalView, positionViewDirection))
-  return mix(float(0.14), float(1), float(1).sub(smoothstep(0.08, 0.78, facing)))
+  return mix(float(0.14), float(1), zorbInvHermite(facing, 0.08, 1 / 0.7))
 })
 
 function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
@@ -1097,7 +1106,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
         const patch = float(0).toVar()
         // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
         If(contact.greaterThan(0.001), () => {
-          patch.assign(smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact))
+          patch.assign(zorbHermite(dot(dir, contactDir), 0.93, 1 / 0.07).mul(contact))
         })
         const ramp = facingRamp()
         if (cheap) {
@@ -1211,7 +1220,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const sweep = (u: N, span: number) => {
           const at: N = u.add(wisp.mul(0.035)).toVar()
           const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
-          const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at)).toVar()
+          const covered: N = zorbInvHermite(at, front.sub(w), 1 / (2 * w)).toVar()
           const d: N = at.sub(front).mul(1 / w).toVar()
           const d2: N = d.mul(d).toVar()
           const edge: N = float(0).toVar()
@@ -1236,7 +1245,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
             // Ribs of longitude, faded where they run together at the nose and tail.
             const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
-            const hub: N = smoothstep(0.04, 0.4, axial).toVar()
+            const hub: N = zorbHermite(axial, 0.04, 1 / 0.36).toVar()
             const body: N = float(0).toVar()
             If(a.covered.greaterThan(0.001), () => {
               const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
@@ -1263,9 +1272,9 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
             If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
             If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
             const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
-            const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint))).toVar()
+            const lattice: N = zorbInvHermite(wall, 0, 1 / 0.085).mul(zorbInvHermite(footprint, 0.3, 2.5)).toVar()
             // A cell flashes whole as the front reaches it, then only its walls stay lit.
-            const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh()).mul(0.5)
+            const panel: N = zorbHermite(wall, 0.02, 1 / 0.28).mul(b.fresh()).mul(0.5)
             bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
           })
           pat.assign(vec2(b.edge, bloom))
@@ -1274,7 +1283,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           const rise: N = dir.y.mul(0.5).add(0.5).toVar()
           const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
           // The petals run together into a plain ring where they meet at the floor and the roof.
-          const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0))).toVar()
+          const crown: N = zorbHermite(sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)), 0.08, 1 / 0.42).toVar()
           const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown).toVar()
           const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
           const unfurl: N = c.edge.mul(1.45).toVar()
