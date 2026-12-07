@@ -18,13 +18,22 @@ export function reliefHarmonics(look: number): [number, number] {
 
 /** Crest direction and cross-wind bending frequency in radians per metre.
  * Whole cycles per tile keep the relief continuous through world wraps. */
+const TWO_PI = 2 * Math.PI
+const INV_TWO_PI = 1 / TWO_PI
+
 export function reliefProfile(look: number, size: number) {
-  const profile = look === 1 || look === 3 ? [1.8, 0.48, -0.24, 0.37] // sand
-    : look === 2 || look === 4 ? [0.63, 0.91, 0.62, -0.39] // snow and scree
-    : look === 7 ? [0.78, -0.54, 0.63, 0.69] // regolith
-    : [1.22, -0.82, 0.32, 0.93] // folded rock strata
-  const cycle = 2 * Math.PI / size
-  return profile.map(k => Math.round(k / cycle) * cycle)
+  const cycle = TWO_PI / size
+  const invCycle = size * INV_TWO_PI
+  if (look === 1 || look === 3) {
+    return [Math.round(1.8 * invCycle) * cycle, Math.round(0.48 * invCycle) * cycle, Math.round(-0.24 * invCycle) * cycle, Math.round(0.37 * invCycle) * cycle]
+  }
+  if (look === 2 || look === 4) {
+    return [Math.round(0.63 * invCycle) * cycle, Math.round(0.91 * invCycle) * cycle, Math.round(0.62 * invCycle) * cycle, Math.round(-0.39 * invCycle) * cycle]
+  }
+  if (look === 7) {
+    return [Math.round(0.78 * invCycle) * cycle, Math.round(-0.54 * invCycle) * cycle, Math.round(0.63 * invCycle) * cycle, Math.round(0.69 * invCycle) * cycle]
+  }
+  return [Math.round(1.22 * invCycle) * cycle, Math.round(-0.82 * invCycle) * cycle, Math.round(0.32 * invCycle) * cycle, Math.round(0.93 * invCycle) * cycle]
 }
 
 export function reliefExclusions(data: TerrainData) {
@@ -36,14 +45,28 @@ export function reliefExclusions(data: TerrainData) {
     // Cover every corner whose interpolation footprint overlaps the feature.
     const r = radius * invCell + 2, r2 = r * r
     const j0 = Math.ceil(cz - r), j1 = Math.floor(cz + r)
-    const i0 = Math.ceil(cx - r), i1 = Math.floor(cx + r)
-    for (let j = j0; j <= j1; j++) {
-      const dz = j - cz, rem = r2 - dz * dz
-      if (rem < 0) continue
-      const row = (isPow2 ? j & mask : ((j % n) + n) % n) * n
-      for (let i = i0; i <= i1; i++) {
-        const dx = i - cx
-        if (dx * dx <= rem) excluded[row + (isPow2 ? i & mask : ((i % n) + n) % n)] = 1
+    if (isPow2) {
+      for (let j = j0; j <= j1; j++) {
+        const dz = j - cz, rem = r2 - dz * dz
+        if (rem < 0) continue
+        const span = Math.sqrt(rem)
+        const x0 = Math.ceil(cx - span), x1 = Math.floor(cx + span)
+        const row = (j & mask) * n
+        for (let i = x0; i <= x1; i++) excluded[row + (i & mask)] = 1
+      }
+    } else {
+      for (let j = j0; j <= j1; j++) {
+        const dz = j - cz, rem = r2 - dz * dz
+        if (rem < 0) continue
+        const span = Math.sqrt(rem)
+        const x0 = Math.ceil(cx - span), x1 = Math.floor(cx + span)
+        let bj = j % n; if (bj < 0) bj += n
+        const row = bj * n
+        let bi = x0 % n; if (bi < 0) bi += n
+        for (let i = x0; i <= x1; i++) {
+          excluded[row + bi] = 1
+          if (++bi === n) bi = 0
+        }
       }
     }
   }
