@@ -64,34 +64,56 @@ const GATE_AURA_GAP = 1.5
  * bed, and so is that part of each sheet: the shader fades it out above the ground.
  */
 function gateAuraGeometry(site: SunkenSite): THREE.BufferGeometry {
-  const pos: number[] = [], uvs: number[] = [], col: number[] = [], sheet: number[] = [], index: number[] = []
   const s = site.scale, r = GATE_AURA_RADIUS * s, RINGS = 6, SEG = 40
+  const vertsPerSheet = 1 + RINGS * SEG
+  const totalVerts = GATE_AURA_SHEETS * vertsPerSheet
+  const trisPerSheet = SEG + (RINGS - 1) * SEG * 2
+  const pos = new Float32Array(totalVerts * 3)
+  const uvs = new Float32Array(totalVerts * 2)
+  const col = new Float32Array(totalVerts * 3)
+  const sheet = new Float32Array(totalVerts)
+  const index = new Uint16Array(GATE_AURA_SHEETS * trisPerSheet * 3)
   const color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x48e8d8)
+  const cr = color.r, cg = color.g, cb = color.b
+  const cosS = new Float64Array(SEG), sinS = new Float64Array(SEG)
+  const stepA = (Math.PI * 2) / SEG
+  for (let j = 0; j < SEG; j++) { const a = j * stepA; cosS[j] = Math.cos(a); sinS[j] = Math.sin(a) }
+  const invRings = 1 / RINGS
+  const cy = GATE_CENTRE_Y * s
+  let vIdx = 0, iOff = 0
   for (let k = 0; k < GATE_AURA_SHEETS; k++) {
-    const first = pos.length / 3, z = (k - (GATE_AURA_SHEETS - 1) / 2) * GATE_AURA_GAP * s
+    const first = vIdx
+    const z = (k - (GATE_AURA_SHEETS - 1) * 0.5) * GATE_AURA_GAP * s
     const put = (x: number, y: number): void => {
-      pos.push(x * r, GATE_CENTRE_Y * s + y * r, z)
-      uvs.push(x, y)
-      col.push(color.r, color.g, color.b)
-      sheet.push(k)
+      const p3 = vIdx * 3, u2 = vIdx * 2
+      pos[p3] = x * r; pos[p3 + 1] = cy + y * r; pos[p3 + 2] = z
+      uvs[u2] = x; uvs[u2 + 1] = y
+      col[p3] = cr; col[p3 + 1] = cg; col[p3 + 2] = cb
+      sheet[vIdx] = k
+      vIdx++
     }
     put(0, 0)
-    for (let i = 1; i <= RINGS; i++) for (let j = 0; j < SEG; j++) {
-      const a = (j / SEG) * Math.PI * 2
-      put(Math.cos(a) * i / RINGS, Math.sin(a) * i / RINGS)
+    for (let i = 1; i <= RINGS; i++) {
+      const f = i * invRings
+      for (let j = 0; j < SEG; j++) put(cosS[j] * f, sinS[j] * f)
     }
-    const at = (i: number, j: number): number => first + 1 + (i - 1) * SEG + (j % SEG)
     for (let j = 0; j < SEG; j++) {
-      index.push(first, at(1, j), at(1, j + 1))
-      for (let i = 1; i < RINGS; i++) index.push(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1))
+      const jn = j + 1 < SEG ? j + 1 : 0
+      index[iOff++] = first; index[iOff++] = first + 1 + j; index[iOff++] = first + 1 + jn
+      for (let i = 1; i < RINGS; i++) {
+        const r0 = first + 1 + (i - 1) * SEG, r1 = r0 + SEG
+        const a = r0 + j, b = r1 + j, c = r1 + jn, d = r0 + jn
+        index[iOff++] = a; index[iOff++] = b; index[iOff++] = c
+        index[iOff++] = a; index[iOff++] = c; index[iOff++] = d
+      }
     }
   }
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
-  g.setAttribute('auraSheet', new THREE.Float32BufferAttribute(sheet, 1))
-  g.setIndex(index)
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.setAttribute('auraSheet', new THREE.BufferAttribute(sheet, 1))
+  g.setIndex(new THREE.BufferAttribute(index, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()
   return g
@@ -107,29 +129,6 @@ const COLUMN_MIN = 3
  * site; null where there is no room for one. A ring gate has none: see `gateAuraGeometry`.
  */
 function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry | null {
-  const pos: number[] = []
-  const uvs: number[] = []
-  const col: number[] = []
-  const alpha: number[] = []
-
-  const pushColor = (c: THREE.Color, a: number): void => {
-    col.push(c.r, c.g, c.b)
-    alpha.push(a)
-  }
-
-  const addRibbon = (cx: number, y0: number, cz: number, height: number, w0: number, w1: number, ang: number, c: THREE.Color, a: number): void => {
-    const dx = Math.cos(ang), dz = Math.sin(ang)
-    const x0a = cx - dx * w0, z0a = cz - dz * w0
-    const x0b = cx + dx * w0, z0b = cz + dz * w0
-    const x1a = cx - dx * w1, z1a = cz - dz * w1
-    const x1b = cx + dx * w1, z1b = cz + dz * w1
-    const y1 = y0 + height
-    pos.push(x0a, y0, z0a, x0b, y0, z0b, x1b, y1, z1b)
-    pos.push(x0a, y0, z0a, x1b, y1, z1b, x1a, y1, z1a)
-    uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1)
-    for (let k = 0; k < 6; k++) pushColor(c, a)
-  }
-
   const s = site.scale
   let color = new THREE.Color(0x4ef2ff)
   let baseStrength = 0.24
@@ -177,13 +176,36 @@ function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry | nul
   // As tall as the design asks, and never past the water over it.
   height = Math.min(height, sea - site.y - baseY - COLUMN_SURFACE_CLEAR)
   if (!(height >= COLUMN_MIN)) return null
-  for (let i = 0; i < 4; i++) addRibbon(cx, baseY, cz, height, w0, w1, (i * Math.PI) / 4, color, baseStrength)
+  const pos = new Float32Array(24 * 3)
+  const uvs = new Float32Array(24 * 2)
+  const col = new Float32Array(24 * 3)
+  const alpha = new Float32Array(24)
+  const cr = color.r, cg = color.g, cb = color.b
+  const y1 = baseY + height
+  let pOff = 0, uOff = 0, cOff = 0, aOff = 0
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) * 0.25
+    const dx = Math.cos(ang), dz = Math.sin(ang)
+    const x0a = cx - dx * w0, z0a = cz - dz * w0
+    const x0b = cx + dx * w0, z0b = cz + dz * w0
+    const x1a = cx - dx * w1, z1a = cz - dz * w1
+    const x1b = cx + dx * w1, z1b = cz + dz * w1
+    pos[pOff++] = x0a; pos[pOff++] = baseY; pos[pOff++] = z0a
+    pos[pOff++] = x0b; pos[pOff++] = baseY; pos[pOff++] = z0b
+    pos[pOff++] = x1b; pos[pOff++] = y1; pos[pOff++] = z1b
+    pos[pOff++] = x0a; pos[pOff++] = baseY; pos[pOff++] = z0a
+    pos[pOff++] = x1b; pos[pOff++] = y1; pos[pOff++] = z1b
+    pos[pOff++] = x1a; pos[pOff++] = y1; pos[pOff++] = z1a
+    uvs[uOff++] = 0; uvs[uOff++] = 0; uvs[uOff++] = 1; uvs[uOff++] = 0; uvs[uOff++] = 1; uvs[uOff++] = 1
+    uvs[uOff++] = 0; uvs[uOff++] = 0; uvs[uOff++] = 1; uvs[uOff++] = 1; uvs[uOff++] = 0; uvs[uOff++] = 1
+    for (let k = 0; k < 6; k++) { col[cOff++] = cr; col[cOff++] = cg; col[cOff++] = cb; alpha[aOff++] = baseStrength }
+  }
 
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
-  g.setAttribute('beamAlpha', new THREE.Float32BufferAttribute(alpha, 1))
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.setAttribute('beamAlpha', new THREE.BufferAttribute(alpha, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()
   return g
@@ -233,7 +255,9 @@ export class SunkenStructures implements System {
     const growth = Fn(() => {
       const out = float(0).toVar()
       const gm = growthMask.toVar()
-      If(gm.greaterThan(0.001), () => {
+      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> smoothstep(0.35, 0.95) === 0:
+      // skip 3D Perlin noise on all vertical walls and undersides (>60% of sunken structure surfaces).
+      If(gm.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)), () => {
         const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
         const settled = smoothstep(0.15, 0.85, normalWorld.y).mul(0.75).add(patch.mul(0.35))
         out.assign(smoothstep(0.35, 0.95, settled).mul(gm))
@@ -307,11 +331,12 @@ export class SunkenStructures implements System {
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float')
     const vAuraFade = smoothstep(0.4, 3.2, positionGeometry.y).mul(smoothstep(2.5, 10, positionView.z.negate())).toVarying('vSunkenAuraFade')
-    const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
+    // auraGain is purely uniform per draw: evaluate directly instead of spending a varying slot.
+    const auraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25)))
     const auraOut = Fn(() => {
       const res = vec2(0, 0).toVar()
       const r2 = disc.dot(disc).toVar()
-      If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(vAuraGain.greaterThan(0.001)), () => {
+      If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(auraGain.greaterThan(0.001)), () => {
         const r = r2.sqrt().toVar()
         const within = float(1).sub(smoothstep(0.35, 1.0, r)).toVar()
         const m = within.mul(vAuraFade).toVar()
@@ -329,7 +354,7 @@ export class SunkenStructures implements System {
     })().toVar()
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), auraOut.x)
-    auraMat.opacityNode = auraOut.y.mul(vAuraGain)
+    auraMat.opacityNode = auraOut.y.mul(auraGain)
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 
