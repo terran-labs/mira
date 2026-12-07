@@ -50,7 +50,8 @@ let switchedAt = -Infinity
 export const CLOCK_SWITCH_SECONDS = 1.2
 const HALF_CLOCK_SWITCH = CLOCK_SWITCH_SECONDS * 0.5
 const INV_HALF_CLOCK_SWITCH = 1 / HALF_CLOCK_SWITCH
-const wall = () => (typeof performance === 'undefined' ? Date.now() : performance.now()) / 1000
+const HAS_PERF = typeof performance !== 'undefined'
+const wall = () => (HAS_PERF ? performance.now() : Date.now()) * 0.001
 
 /**
  * Change the clock the sea follows. The two clocks disagree by however long this client has
@@ -190,24 +191,41 @@ class SeaWaves {
     const windCurve = this.lastWindCurveOut
     const a = this.fan(k)
     const b = this.fan(k + 1)
+    const aComps = a.components
+    const bComps = b.components
     const out = this.merged.components
+    const weightA = 1 - s
+    const weightB = s
     let total = 0
-    for (let i = 0; i < SEA_COMPONENTS; i++) {
-      const j = i < WAVE_COUNT ? i : i - WAVE_COUNT
-      const from: WaveComponent = i < WAVE_COUNT ? a.components[i] : b.components[j]
+    for (let j = 0; j < WAVE_COUNT; j++) {
       const floor = COMPONENT_CALM_FLOOR[j]
       const windGain = floor + (1 - floor) * windCurve
-      const weight = (i < WAVE_COUNT ? 1 - s : s) * windGain
-      let c = out[i]
-      if (c) {
-        c.kx = from.kx; c.kz = from.kz
-        c.amplitude = from.amplitude * weight
-        c.omega = from.omega; c.phase0 = from.phase0
-        c.length = from.length; c.lightOnly = from.lightOnly
+      const fromA: WaveComponent = aComps[j]
+      const ampA = fromA.amplitude * weightA * windGain
+      let cA = out[j]
+      if (cA) {
+        cA.kx = fromA.kx; cA.kz = fromA.kz
+        cA.amplitude = ampA
+        cA.omega = fromA.omega; cA.phase0 = fromA.phase0
+        cA.length = fromA.length; cA.lightOnly = fromA.lightOnly
       } else {
-        c = out[i] = { ...from, amplitude: from.amplitude * weight }
+        cA = out[j] = { ...fromA, amplitude: ampA }
       }
-      if (!c.lightOnly) total += c.amplitude
+      if (!cA.lightOnly) total += ampA
+
+      const idxB = j + WAVE_COUNT
+      const fromB: WaveComponent = bComps[j]
+      const ampB = fromB.amplitude * weightB * windGain
+      let cB = out[idxB]
+      if (cB) {
+        cB.kx = fromB.kx; cB.kz = fromB.kz
+        cB.amplitude = ampB
+        cB.omega = fromB.omega; cB.phase0 = fromB.phase0
+        cB.length = fromB.length; cB.lightOnly = fromB.lightOnly
+      } else {
+        cB = out[idxB] = { ...fromB, amplitude: ampB }
+      }
+      if (!cB.lightOnly) total += ampB
     }
     this.merged.amplitude = total
     this.merged.dominantLength = a.dominantLength
@@ -240,7 +258,8 @@ class SeaWaves {
     if (!(depth > 0)) return 0
     const set = this.waves
     if (set.amplitude <= 0) return 0
-    return waveScale() * shoalFactor(depth, set.dominantLength) * waveOffset(set, this.phasesFor(set), x, z)
+    const v = shoalFactor(depth, set.dominantLength) * waveOffset(set, this.phasesFor(set), x, z)
+    return switchedAt === -Infinity ? v : waveScale() * v
   }
 
   /** Vertical speed of the surface at (x, z), m/s, shoaled like the height. */
@@ -249,16 +268,19 @@ class SeaWaves {
     if (!(depth > 0)) return 0
     const set = this.waves
     if (set.amplitude <= 0) return 0
-    return waveScale() * shoalFactor(depth, set.dominantLength) * waveVerticalSpeed(set, this.phasesFor(set), x, z)
+    const v = shoalFactor(depth, set.dominantLength) * waveVerticalSpeed(set, this.phasesFor(set), x, z)
+    return switchedAt === -Infinity ? v : waveScale() * v
   }
 
   /** Surface slope in deep water (dh/dx, dh/dz), every component. */
   slopeAt(x: number, z: number, out = { x: 0, z: 0 }): { x: number; z: number } {
     const set = this.waves
     waveSlope(set, this.phasesFor(set), x, z, out)
-    const k = waveScale()
-    out.x *= k
-    out.z *= k
+    if (switchedAt !== -Infinity) {
+      const k = waveScale()
+      out.x *= k
+      out.z *= k
+    }
     return out
   }
 }
