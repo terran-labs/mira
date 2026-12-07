@@ -436,6 +436,8 @@ export class PostChain {
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   private drewGraph = false
+  private lastShaftReach = Number.NaN
+  private lastGlareReach = Number.NaN
   private cleanFrame = false
   private cleanDraw = <T>(draw: () => T): T => {
     this.cleanFrame = true
@@ -608,8 +610,11 @@ export class PostChain {
     u.shaftLength.value = P.postShaftLength.value
     u.shaftHaze.value = P.postShaftHaze.value
     const shaftReachVal = Math.max(1e-4, P.postShaftReach.value)
-    u.shaftReach.value = shaftReachVal
-    u.invShaftReach.value = 1 / shaftReachVal
+    if (shaftReachVal !== this.lastShaftReach) {
+      this.lastShaftReach = shaftReachVal
+      u.shaftReach.value = shaftReachVal
+      u.invShaftReach.value = 1 / shaftReachVal
+    }
     u.gapGain.value = P.postGapShafts.value * P.postGapContrast.value
     if (spec.shaftRework) {
       // Light through air: none above the planet's air or on a world without any.
@@ -626,8 +631,11 @@ export class PostChain {
     const air = this.sun.clouds ? Math.min(1.5, Math.max(0, this.sun.clouds.atmosphere)) : 1
     u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
     const glareReachVal = Math.max(1e-4, P.postSunGlareReach.value)
-    u.glareReach.value = glareReachVal
-    u.negInvGlareReach.value = -1 / glareReachVal
+    if (glareReachVal !== this.lastGlareReach) {
+      this.lastGlareReach = glareReachVal
+      u.glareReach.value = glareReachVal
+      u.negInvGlareReach.value = -1 / glareReachVal
+    }
     const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
     const kindVal = kindParam?.value
     const postLook = P.postLook.value
@@ -656,7 +664,7 @@ export class PostChain {
       u.saturation.value = g.saturation
     }
     u.vignette.value = P.postVignette.value
-    u.grain.value = P.postGrain.value * (tier === 'base' ? 1 : 1)
+    u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     const b = this.built!
@@ -714,11 +722,15 @@ export class PostChain {
     } else guard.w = 0
     u.time.value = (this.lastAt * 0.001) % 1000
     u.xray.value = monumentPhenomena.value && sanctuaryVisit.effect === 2 ? sanctuaryVisit.strength : 0
-    u.sanctuaryFlash.value = monumentPhenomena.value && sanctuaryVisit.effect === 3
-      ? Math.max(0, 1 - sanctuaryVisit.elapsed / 0.24) ** 2 : 0
+    if (monumentPhenomena.value && sanctuaryVisit.effect === 3) {
+      const sf = Math.max(0, 1 - sanctuaryVisit.elapsed * (1 / 0.24))
+      u.sanctuaryFlash.value = sf * sf
+    } else {
+      u.sanctuaryFlash.value = 0
+    }
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
-    const built = this.built!
+    const built = b
     const sunLit = sunVis > 0.001
     const debugView = Math.round(P.postDebug.value)
     if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
