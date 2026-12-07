@@ -7,9 +7,14 @@ function luminance(color: Color): number {
 /** Exposed irradiance on level ground. The horizon guard makes twilight sky glow
  * unable to hold the lamps off after the sun sets, including on airless worlds. */
 export function daylightToHeadlights(sunY: number, direct: Color, ambient: Color, exposure: number): number {
-  const ground = (luminance(direct) * Math.max(0, sunY) + luminance(ambient)) * exposure
-  const day = Math.max(0, Math.min(1, (ground - 0.04) / 0.12, (sunY - 0.025) / 0.1))
-  return 1 - day * day * (3 - 2 * day)
+  if (sunY <= 0.025) return 1
+  const sunTerm = (sunY - 0.025) / 0.1
+  const ground = (luminance(direct) * sunY + luminance(ambient)) * exposure
+  const groundTerm = (ground - 0.04) / 0.12
+  if (groundTerm <= 0) return 1
+  const minTerm = groundTerm < sunTerm ? groundTerm : sunTerm
+  if (minTerm >= 1) return 0
+  return 1 - minTerm * minTerm * (3 - 2 * minTerm)
 }
 
 export function headlightLevel(scene: Scene): number {
