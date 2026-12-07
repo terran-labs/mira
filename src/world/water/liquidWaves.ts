@@ -204,6 +204,43 @@ const fields = { sea: newField(), lava: newField(), inland: newField() }
 const caches = { sea: newCache(), lava: newCache(), inland: newCache() }
 function newField(): LiquidWaveField { return { components: [], shoalDepth: 3.6, shoalFloor: 0.35, shoalLip: 0.3 } }
 
+interface PackedWaves {
+  count: number
+  kx: Float64Array
+  kz: Float64Array
+  amp: Float64Array
+  ampOmega: Float64Array
+  phase: Float64Array
+}
+const MAX_PACKED = 16
+const newPacked = (): PackedWaves => ({
+  count: 0,
+  kx: new Float64Array(MAX_PACKED),
+  kz: new Float64Array(MAX_PACKED),
+  amp: new Float64Array(MAX_PACKED),
+  ampOmega: new Float64Array(MAX_PACKED),
+  phase: new Float64Array(MAX_PACKED),
+})
+const packedFields = { sea: newPacked(), lava: newPacked(), inland: newPacked() }
+function syncPacked(field: LiquidWaveField, dst: PackedWaves, scale: number): void {
+  const comps = field.components
+  const len = comps.length
+  let active = 0
+  for (let i = 0; i < len; i++) {
+    const c = comps[i]
+    const amp = scale === 1 ? c.amplitude : (c.amplitude *= scale)
+    if (amp !== 0 && active < MAX_PACKED) {
+      dst.kx[active] = c.kx
+      dst.kz[active] = c.kz
+      dst.amp[active] = amp
+      dst.ampOmega[active] = amp * c.omega
+      dst.phase[active] = c.phase
+      active++
+    }
+  }
+  dst.count = active
+}
+
 /**
  * The waves on a body now: components with their phases at `waterTime()`, amplitudes already
  * scaled by the wind and the clock-change fade, and the shoaling numbers. Recomputed once per
@@ -219,8 +256,7 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
     if (cache.t === t && cache.k === k && cache.tile === tileSize && cache.grav === grav) return fields.lava
     liquidWavesAt(body, t, fields.lava)
     cache.t = t; cache.k = k; cache.tile = tileSize; cache.grav = grav
-    const comps = fields.lava.components
-    for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
+    syncPacked(fields.lava, packedFields.lava, k)
     return fields.lava
   }
   const wt = weatherTime(), windStr = prevailingWindStrength(), wDir = windDirection.value
@@ -234,8 +270,7 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
     liquidWavesAt(body, t, fields.inland)
     cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
     cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav; cache.wturn = wturn
-    const comps = fields.inland.components
-    for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
+    syncPacked(fields.inland, packedFields.inland, k)
     return fields.inland
   }
   const seed = worldSeed.value | 0
@@ -249,8 +284,7 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
   cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
   cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav
   cache.seed = seed; cache.wh = wh; cache.wl = wl; cache.wturn = wturn
-  const comps = fields.sea.components
-  for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
+  syncPacked(fields.sea, packedFields.sea, k)
   return fields.sea
 }
 const fieldOf = (body: LiquidBody) => (body.frozen || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
@@ -276,6 +310,13 @@ export function liquidWavesAt(body: LiquidBody, t: number, out: LiquidWaveField 
   } else bodyField(which === 'lava' ? LAVA : INLAND, out, t)
   return out
 }
+function packedOf(f: LiquidWaveField): PackedWaves | null {
+  if (f === fields.sea) return packedFields.sea
+  if (f === fields.inland) return packedFields.inland
+  if (f === fields.lava) return packedFields.lava
+  return null
+}
+
 /** Height of a field above rest at (x, z) where the water is `depth` deep at rest. */
 export function fieldOffset(f: LiquidWaveField, x: number, z: number, depth: number): number {
   const comps = f.components
@@ -283,11 +324,18 @@ export function fieldOffset(f: LiquidWaveField, x: number, z: number, depth: num
   if (len === 0) return 0
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
+  const packed = packedOf(f)
   let h = 0
-  for (let i = 0; i < len; i++) {
-    const c = comps[i]
-    const amp = c.amplitude
-    if (amp !== 0) h += amp * Math.sin(c.kx * x + c.kz * z + c.phase)
+  if (packed && len <= MAX_PACKED) {
+    const n = packed.count
+    const pkx = packed.kx, pkz = packed.kz, pamp = packed.amp, pph = packed.phase
+    for (let i = 0; i < n; i++) h += pamp[i] * Math.sin(pkx[i] * x + pkz[i] * z + pph[i])
+  } else {
+    for (let i = 0; i < len; i++) {
+      const c = comps[i]
+      const amp = c.amplitude
+      if (amp !== 0) h += amp * Math.sin(c.kx * x + c.kz * z + c.phase)
+    }
   }
   return s * h
 }
@@ -298,11 +346,18 @@ export function fieldSpeed(f: LiquidWaveField, x: number, z: number, depth: numb
   if (len === 0) return 0
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
+  const packed = packedOf(f)
   let v = 0
-  for (let i = 0; i < len; i++) {
-    const c = comps[i]
-    const amp = c.amplitude
-    if (amp !== 0) v -= amp * c.omega * Math.cos(c.kx * x + c.kz * z + c.phase)
+  if (packed && len <= MAX_PACKED) {
+    const n = packed.count
+    const pkx = packed.kx, pkz = packed.kz, pao = packed.ampOmega, pph = packed.phase
+    for (let i = 0; i < n; i++) v -= pao[i] * Math.cos(pkx[i] * x + pkz[i] * z + pph[i])
+  } else {
+    for (let i = 0; i < len; i++) {
+      const c = comps[i]
+      const amp = c.amplitude
+      if (amp !== 0) v -= amp * c.omega * Math.cos(c.kx * x + c.kz * z + c.phase)
+    }
   }
   return s * v
 }
