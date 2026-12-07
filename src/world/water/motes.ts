@@ -142,20 +142,6 @@ export class Motes {
     })().toVar()
     const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava).mul(mix(float(1), float(2.4), veil)), float(0)).toVar()
     material.scaleNode = vec2(size, size)
-    const disc = Fn(() => {
-      const out = float(0).toVar()
-      const pUv = uv().sub(0.5).toVar()
-      const r2 = pUv.dot(pUv).toVar()
-      If(r2.lessThan(0.25), () => {
-        // Skip sqrt + smoothstep inside the flat bright core (r <= 0.15 => r^2 <= 0.0225).
-        If(r2.lessThanEqual(0.0225), () => {
-          out.assign(1)
-        }).Else(() => {
-          out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())))
-        })
-      })
-      return out
-    })()
     // Pack per-instance colour and opacity into one vec4 varying so fragments only evaluate the radial disc.
     const moteCol = Fn(() => {
       const col = vec3(0).toVar()
@@ -196,8 +182,24 @@ export class Motes {
       return col
     })()
     const vMote = vec4(moteCol, moteAlphaVert).toVarying('vMote')
+    const discAlpha = Fn(() => {
+      const out = float(0).toVar()
+      If(vMote.w.greaterThan(0.001), () => {
+        const pUv = uv().sub(0.5).toVar()
+        const r2 = pUv.dot(pUv).toVar()
+        If(r2.lessThan(0.25), () => {
+          // Skip sqrt + smoothstep inside the flat bright core (r <= 0.15 => r^2 <= 0.0225).
+          If(r2.lessThanEqual(0.0225), () => {
+            out.assign(vMote.w)
+          }).Else(() => {
+            out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())).mul(vMote.w))
+          })
+        })
+      })
+      return out
+    })()
     material.colorNode = vMote.xyz
-    material.opacityNode = disc.mul(vMote.w)
+    material.opacityNode = discAlpha
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false
@@ -232,9 +234,12 @@ export class Motes {
   }
 
   updatePlankton(game: Game, wet: boolean) {
-    this.plankton.value = wet && this.count > 0 ? planktonWake.value : 0
-    this.parting.value = this.plankton.value > 0 || (wet && this.count > 0 && mireGlowUniforms.strength.value > 0) ? 1 : 0
-    if (this.parting.value) samplePlanktonSources(game, this.sources)
+    const active = wet && this.count > 0
+    const nextPlankton = active ? planktonWake.value : 0
+    if (this.plankton.value !== nextPlankton) this.plankton.value = nextPlankton
+    const nextParting = nextPlankton > 0 || (active && mireGlowUniforms.strength.value > 0) ? 1 : 0
+    if (this.parting.value !== nextParting) this.parting.value = nextParting
+    if (nextParting) samplePlanktonSources(game, this.sources)
   }
 
   get count(): number { return this.mesh.geometry.instanceCount }
