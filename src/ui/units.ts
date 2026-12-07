@@ -42,12 +42,14 @@ export const MPH_PER_MPS = 3600 / 1609.344
 export const KMH_PER_MPS = 3.6
 export const FEET_PER_METRE = 1 / 0.3048
 const METRES_PER_MILE = 1609.344
+const INV_METRES_PER_MILE = 1 / METRES_PER_MILE
 
-const imperial = (system = displayUnits.value) => Math.round(system) === IMPERIAL
+const imperial = (system = displayUnits.value) => system === IMPERIAL || (system !== METRIC && Math.round(system) === IMPERIAL)
 
 /** A speed in the chosen units, from metres per second; never negative. */
 export function speedValue(metresPerSecond: number, system?: number): number {
-  const speed = Math.abs(Number.isFinite(metresPerSecond) ? metresPerSecond : 0)
+  const raw = Number.isFinite(metresPerSecond) ? metresPerSecond : 0
+  const speed = raw < 0 ? -raw : raw
   return speed * (imperial(system) ? MPH_PER_MPS : KMH_PER_MPS)
 }
 export const speedUnit = (system?: number) => imperial(system) ? 'mph' : 'km/h'
@@ -67,12 +69,12 @@ export function wholeNumber(value: number): string {
 
 /** A distance to something, from metres: "350 m" or "1.2 km", "900 ft" or "0.4 mi". */
 export function distanceText(metres: number, system?: number): string {
-  const d = Math.max(0, Number.isFinite(metres) ? metres : 0)
+  const d = Number.isFinite(metres) && metres > 0 ? metres : 0
   if (imperial(system)) {
     const feet = d * FEET_PER_METRE
-    return feet < 1000 ? `${formatInt(feet)} ft` : `${formatDecimal(d / METRES_PER_MILE, 1)} mi`
+    return feet < 1000 ? `${formatInt(feet)} ft` : `${formatDecimal(d * INV_METRES_PER_MILE, 1)} mi`
   }
-  return d < 1000 ? `${formatInt(d)} m` : `${formatDecimal(d / 1000, 1)} km`
+  return d < 1000 ? `${formatInt(d)} m` : `${formatDecimal(d * 0.001, 1)} km`
 }
 
 const KEY = 'mira.units'
