@@ -51,6 +51,11 @@ export const FAR_BOTS = 6
 
 const INV_LOG_SPAN_PERSON = 1 / Math.log(DISTANCE.person.smallAt / DISTANCE.person.largeAt)
 const INV_LOG_SPAN_BOT = 1 / Math.log(DISTANCE.bot.smallAt / DISTANCE.bot.largeAt)
+const INV_LARGE_PERSON = 1 / DISTANCE.person.largeAt
+const INV_LARGE_BOT = 1 / DISTANCE.bot.largeAt
+const INV_FADE_PERSON = 1 / (DISTANCE.person.range - DISTANCE.person.fadeAt)
+const INV_FADE_BOT = 1 / (DISTANCE.bot.range - DISTANCE.bot.fadeAt)
+const EASE_RATE = -3000 / FADE_MS
 
 /** The name's ideal size in CSS pixels at `distance` (not yet snapped). */
 export function namePx(distance: number, bot: boolean): number {
@@ -58,7 +63,8 @@ export function namePx(distance: number, bot: boolean): number {
   if (distance <= d.largeAt) return d.namePx
   if (distance >= d.smallAt) return MIN_TEXT_PX
   const invSpan = bot ? INV_LOG_SPAN_BOT : INV_LOG_SPAN_PERSON
-  const t = Math.log(distance / d.largeAt) * invSpan
+  const invLarge = bot ? INV_LARGE_BOT : INV_LARGE_PERSON
+  const t = Math.log(distance * invLarge) * invSpan
   return d.namePx + (MIN_TEXT_PX - d.namePx) * t
 }
 /**
@@ -78,7 +84,9 @@ export function compactAt(distance: number, bot: boolean, wasCompact: boolean): 
 export function distanceOpacity(distance: number, bot: boolean): number {
   const d = bot ? DISTANCE.bot : DISTANCE.person
   if (!(distance >= 0)) return 0
-  return Math.max(0, Math.min(1, (d.range - distance) / (d.range - d.fadeAt)))
+  if (distance <= d.fadeAt) return 1
+  if (distance >= d.range) return 0
+  return (d.range - distance) * (bot ? INV_FADE_BOT : INV_FADE_PERSON)
 }
 
 /**
@@ -112,7 +120,7 @@ export function spring(s: Spring, target: number, dt: number, omega = 22): numbe
  */
 export function easeOpacity(alpha: number, target: number, dt: number, instant = false): number {
   if (alpha === target || instant || !Number.isFinite(alpha)) return target
-  const next = target + (alpha - target) * Math.exp(-dt * 3000 / FADE_MS)
+  const next = target + (alpha - target) * Math.exp(dt * EASE_RATE)
   return Math.abs(next - target) < .004 ? target : next
 }
 
@@ -134,6 +142,7 @@ export interface Placement { id: string; nudged: boolean; overSoft: boolean }
 
 /** Pixels a plate keeps from the screen's sides. */
 export const EDGE = 4
+const EDGE3 = EDGE * 3
 /**
  * Where a plate of `width` starts for an anchor at `x`: centred over the anchor, but kept on
  * screen (a name half off the edge cannot be read), and always with the anchor under the plate,
@@ -141,21 +150,21 @@ export const EDGE = 4
  * continuous in x: nothing jumps.
  */
 export function plateLeft(x: number, width: number, screenWidth: number): number {
-  const onScreen = Math.max(EDGE, Math.min(screenWidth - EDGE - width, x - width / 2))
-  return Math.max(x - width + EDGE * 3, Math.min(x - EDGE * 3, onScreen))
+  const onScreen = Math.max(EDGE, Math.min(screenWidth - EDGE - width, x - width * 0.5))
+  return Math.max(x - width + EDGE3, Math.min(x - EDGE3, onScreen))
 }
 
 /** The plate's box for a candidate at a nudge. `x` is the plate's centre. */
 export function plateRect(c: Pick<Candidate, 'x' | 'y' | 'width' | 'height'>, nudged: boolean, out: Rect = { left: 0, top: 0, right: 0, bottom: 0 }): Rect {
+  const halfW = c.width * 0.5
   out.bottom = c.y - GAP - (nudged ? NUDGE : 0); out.top = out.bottom - c.height
-  out.left = c.x - c.width / 2; out.right = c.x + c.width / 2
+  out.left = c.x - halfW; out.right = c.x + halfW
   return out
 }
 const sortedCandidates: Candidate[] = []
 const takenIds: string[] = []
 const takenRects: Rect[] = []
 const scratchRect: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
-const scratchTest: Rect = { left: 0, top: 0, right: 0, bottom: 0 }
 /** Priority: people, then nearer, then id for a stable order. */
 export const priority = (a: Candidate, b: Candidate) => Number(a.bot) - Number(b.bot) || a.distance - b.distance || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -177,10 +186,12 @@ export function placeLabels(candidates: readonly Candidate[], exclusions: readon
   let takenCount = 0
   let farBots = 0
   stackedBehind?.clear()
-  sortedCandidates.length = candidates.length
-  for (let i = 0; i < candidates.length; i++) sortedCandidates[i] = candidates[i]
-  sortedCandidates.sort(priority)
-  for (let ci = 0; ci < sortedCandidates.length; ci++) {
+  const n = candidates.length
+  sortedCandidates.length = n
+  for (let i = 0; i < n; i++) sortedCandidates[i] = candidates[i]
+  if (n > 1) sortedCandidates.sort(priority)
+  const exLen = exclusions.length
+  for (let ci = 0; ci < n; ci++) {
     const c = sortedCandidates[ci]
     if (!Number.isFinite(c.x + c.y + c.width + c.height)) continue
     if (c.bot && c.compact && ++farBots > FAR_BOTS) continue
@@ -189,21 +200,23 @@ export function placeLabels(candidates: readonly Candidate[], exclusions: readon
       const nudged = c.held ? (step === 0 ? c.nudged : !c.nudged) : step === 1
       const rect = plateRect(c, nudged, scratchRect)
       if (rect.right < 0 || rect.left > width || rect.bottom < 0 || rect.top > height) continue
-      let test: Rect
+      let tl: number, tt: number, tr: number, tb: number
       if (c.held && nudged === c.nudged) {
-        scratchTest.left = rect.left + HOLD_SLACK; scratchTest.top = rect.top + HOLD_SLACK
-        scratchTest.right = rect.right - HOLD_SLACK; scratchTest.bottom = rect.bottom - HOLD_SLACK
-        test = scratchTest
-      } else test = rect
+        tl = rect.left + HOLD_SLACK; tt = rect.top + HOLD_SLACK
+        tr = rect.right - HOLD_SLACK; tb = rect.bottom - HOLD_SLACK
+      } else {
+        tl = rect.left; tt = rect.top; tr = rect.right; tb = rect.bottom
+      }
       let blockerId: string | undefined
       for (let ti = 0; ti < takenCount; ti++) {
-        if (overlaps(test, takenRects[ti])) { blockerId = takenIds[ti]; break }
+        const b = takenRects[ti]
+        if (tl < b.right && tr > b.left && tt < b.bottom && tb > b.top) { blockerId = takenIds[ti]; break }
       }
       if (blockerId !== undefined) { behind ??= blockerId; continue }
       let hardHit = false, softHit = false
-      for (let ei = 0; ei < exclusions.length; ei++) {
+      for (let ei = 0; ei < exLen; ei++) {
         const b = exclusions[ei]
-        if (!overlaps(test, b)) continue
+        if (!(tl < b.right && tr > b.left && tt < b.bottom && tb > b.top)) continue
         if (b.soft) softHit = true
         else { hardHit = true; break }
       }
@@ -211,11 +224,17 @@ export function placeLabels(candidates: readonly Candidate[], exclusions: readon
       if (softHit) { soft ??= { id: c.id, nudged, overSoft: true }; continue }
       placed = { id: c.id, nudged, overSoft: false }; break
     }
+    const usedDirect = placed !== undefined
     placed ??= soft
     if (!placed) { if (behind !== undefined) stackedBehind?.set(c.id, behind); continue }
     let slot = takenRects[takenCount]
     if (!slot) { slot = { left: 0, top: 0, right: 0, bottom: 0 }; takenRects[takenCount] = slot }
-    plateRect(c, placed.nudged, slot)
+    if (usedDirect) {
+      slot.left = scratchRect.left; slot.top = scratchRect.top
+      slot.right = scratchRect.right; slot.bottom = scratchRect.bottom
+    } else {
+      plateRect(c, placed.nudged, slot)
+    }
     takenIds[takenCount] = c.id
     takenCount++
     result.push(placed)
