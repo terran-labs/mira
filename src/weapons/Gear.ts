@@ -92,8 +92,9 @@ export interface GearSystems {
 const NO_ACTIONS: readonly GearAction[] = Object.freeze([])
 
 const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink']
-
+const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed] as const
 const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed }
+const DIGIT_RE = /^Digit([1-9])$/
 
 export class GearRack implements System {
   private chosen: GearId = 'beam'
@@ -113,13 +114,19 @@ export class GearRack implements System {
     target.addEventListener('keydown', (e) => {
       if (e.repeat || game.input.suspended) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
-      const m = /^Digit([1-9])$/.exec(e.code)
+      const m = DIGIT_RE.exec(e.code)
       if (m) {
         const g = this.list()[Number(m[1]) - 1]
         if (g) this.select(g)
       }
     })
-    params.onChange(() => this.notifyIfChanged())
+    params.onChange((id) => {
+      if (
+        id === lasersAllowed.def.id || id === bigRedAllowed.def.id
+        || id === pesterAllowed.def.id || id === bungeeAllowed.def.id
+        || id === yoinkAllowed.def.id
+      ) this.notifyIfChanged()
+    })
   }
 
   private listMask = -1
@@ -128,7 +135,7 @@ export class GearRack implements System {
   /** Gear the host allows, in rack order. Never empty: the tag beam stands in. */
   list(): GearId[] {
     let mask = 0
-    for (let i = 0; i < ORDER.length; i++) if (ALLOWED[ORDER[i]].value) mask |= 1 << i
+    for (let i = 0; i < ORDER.length; i++) if (ALLOWED_PARAMS[i].value) mask |= 1 << i
     if (mask === this.listMask) return this.cachedList
     this.listMask = mask
     const on: GearId[] = []
@@ -140,7 +147,7 @@ export class GearRack implements System {
   /** The chosen gear if allowed, else the first allowed. Same as `list()` gives, without allocating. */
   get current(): GearId {
     if (ALLOWED[this.chosen].value) return this.chosen
-    for (let i = 0; i < ORDER.length; i++) if (ALLOWED[ORDER[i]].value) return ORDER[i]
+    for (let i = 0; i < ORDER.length; i++) if (ALLOWED_PARAMS[i].value) return ORDER[i]
     return 'beam'
   }
 
@@ -191,9 +198,14 @@ export class GearRack implements System {
       }
     }
     const k = this.shownKey
+    const bound = sys !== null
     const units = displayUnits.value
-    if (this.shown && k.gear === gear && k.state === state && Object.is(k.detail, detail) && k.bound === Boolean(sys) && k.units === units) return this.shown
-    k.gear = gear; k.state = state; k.detail = detail; k.bound = Boolean(sys); k.units = units
+    if (
+      this.shown && k.gear === gear && k.state === state
+      && (k.detail === detail || (k.detail !== k.detail && detail !== detail))
+      && k.bound === bound && k.units === units
+    ) return this.shown
+    k.gear = gear; k.state = state; k.detail = detail; k.bound = bound; k.units = units
     this.shown = this.build(gear, state, detail)
     return this.shown
   }
