@@ -137,7 +137,7 @@ export class SwishField {
     const top = 1 + HOLD * invRise
     let changed = false
     if (this.activeCount > 0 && dt > 0) {
-      const fall = dt * invRise, b = this.bend, d = this.data, invTop255 = 255 / top
+      const fall = dt * invRise, b = this.bend, d = this.data, dX = this.dirX, dZ = this.dirZ, invTop255 = 255 / top
       const list = this.activeList
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = list[idx]
@@ -148,8 +148,8 @@ export class SwishField {
         // During the HOLD window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
         if (v < 1 || prev < 1) {
           const w = v < 1 ? v : 1
-          const nx = (128.5 + 127 * this.dirX[i] * w) | 0
-          const nz = (128.5 + 127 * this.dirZ[i] * w) | 0
+          const nx = (128.5 + 127 * dX[i] * w) | 0
+          const nz = (128.5 + 127 * dZ[i] * w) | 0
           if (d[o] !== nx) { d[o] = nx; changed = true }
           if (d[o + 1] !== nz) { d[o + 1] = nz; changed = true }
         }
@@ -180,14 +180,21 @@ export class SwishField {
       dirty = true
     } else {
       // The cells entering on the leading edge share their indices with those leaving behind.
-      const prevOx = ox - dx, prevOz = oz - dz
-      for (let k = 0; k < Math.abs(dx); k++) {
+      const prevOx = ox - dx, prevOz = oz - dz, b = this.bend
+      const absDx = dx < 0 ? -dx : dx, absDz = dz < 0 ? -dz : dz
+      for (let k = 0; k < absDx; k++) {
         const col = mod(dx > 0 ? prevOx + SWISH_N + k : ox + k, SWISH_N)
-        for (let r = 0; r < SWISH_N; r++) if (this.clearCell(r * SWISH_N + col)) dirty = true
+        for (let r = 0; r < SWISH_N; r++) {
+          const idx = r * SWISH_N + col
+          if (b[idx] > 0) { this.clearCell(idx); dirty = true }
+        }
       }
-      for (let k = 0; k < Math.abs(dz); k++) {
-        const row = mod(dz > 0 ? prevOz + SWISH_N + k : oz + k, SWISH_N)
-        for (let c = 0; c < SWISH_N; c++) if (this.clearCell(row * SWISH_N + c)) dirty = true
+      for (let k = 0; k < absDz; k++) {
+        const rowOff = mod(dz > 0 ? prevOz + SWISH_N + k : oz + k, SWISH_N) * SWISH_N
+        for (let c = 0; c < SWISH_N; c++) {
+          const idx = rowOff + c
+          if (b[idx] > 0) { this.clearCell(idx); dirty = true }
+        }
       }
     }
     if (dirty) this.texture.needsUpdate = true
