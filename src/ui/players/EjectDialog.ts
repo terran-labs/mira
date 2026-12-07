@@ -53,6 +53,8 @@ export class EjectDialog {
   private readonly cancel = document.createElement('button')
   private readonly confirm = document.createElement('button')
   private readonly banish = document.createElement('div')
+  private readonly ticks: HTMLSpanElement[] = []
+  private readonly trackEl: HTMLElement
   private index = 0
   private confirmFn: ((stop: BanishStop) => void) | null = null
   private returnFocus: HTMLElement | null = null
@@ -74,13 +76,19 @@ export class EjectDialog {
     s.setAttribute('role', 'slider'); s.setAttribute('aria-labelledby', 'banish-heading')
     s.setAttribute('aria-valuemin', '0'); s.setAttribute('aria-valuemax', String(BANISH_STOPS.length - 1))
     s.innerHTML = '<span class="banish-track"><span class="banish-fill"></span></span><span class="banish-thumb"></span>'
+    this.trackEl = s.querySelector<HTMLElement>('.banish-track')!
     const ticks = document.createElement('div'); ticks.className = 'banish-stops'; ticks.setAttribute('aria-hidden', 'true')
-    BANISH_STOPS.forEach((stop, i) => {
-      const tick = Object.assign(document.createElement('span'), { textContent: stop.short })
-      tick.style.setProperty('--at', String(i / (BANISH_STOPS.length - 1)))
-      tick.addEventListener('click', () => this.set(i))
+    const lastStop = BANISH_STOPS.length - 1
+    for (let i = 0; i < BANISH_STOPS.length; i++) {
+      const stop = BANISH_STOPS[i]
+      const tick = document.createElement('span')
+      tick.textContent = stop.short
+      tick.style.setProperty('--at', String(i / lastStop))
+      const idx = i
+      tick.addEventListener('click', () => this.set(idx))
+      this.ticks.push(tick)
       ticks.append(tick)
-    })
+    }
     s.append(ticks)
     this.says.className = 'banish-says'; this.says.setAttribute('aria-live', 'polite')
     this.scope.className = 'banish-scope'; this.scope.textContent = BANISH_SCOPE
@@ -145,21 +153,24 @@ export class EjectDialog {
     this.slider.setAttribute('aria-valuenow', String(index))
     this.slider.setAttribute('aria-valuetext', stop.words)
     this.slider.style.setProperty('--at', String(index / (BANISH_STOPS.length - 1)))
-    this.slider.querySelectorAll('.banish-stops > span').forEach((tick, i) => tick.classList.toggle('is-current', i === index))
+    for (let i = 0; i < this.ticks.length; i++) this.ticks[i].classList.toggle('is-current', i === index)
     this.says.textContent = stop.says
     this.scope.hidden = stop.seconds === 0
   }
 
   private drag(event: PointerEvent): void {
-    const track = this.slider.querySelector('.banish-track')!.getBoundingClientRect()
-    if (track.width > 0) this.set(stopAt((event.clientX - track.left) / track.width))
+    const track = this.trackEl.getBoundingClientRect()
+    if (track.width > 0) {
+      const next = stopAt((event.clientX - track.left) / track.width)
+      if (next !== this.index) this.set(next)
+    }
   }
 
   private key(event: KeyboardEvent): void {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(); return }
     if (event.key !== 'Tab') return
     // Keep Tab inside the card.
-    const stops = [this.banish.hidden ? null : this.slider, this.cancel, this.confirm].filter(Boolean) as HTMLElement[]
+    const stops: HTMLElement[] = this.banish.hidden ? [this.cancel, this.confirm] : [this.slider, this.cancel, this.confirm]
     const at = stops.indexOf(document.activeElement as HTMLElement)
     const next = (at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length
     event.preventDefault(); stops[next].focus()
