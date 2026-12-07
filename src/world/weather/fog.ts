@@ -113,21 +113,27 @@ export const STORM_LIFT = 0.3
 
 /** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
 export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
+let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
 export function updateFogLighting(night: number): void {
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
-    rgb.set(0, 0, 0)
+    if (rgb.x !== 0 || rgb.y !== 0 || rgb.z !== 0) rgb.set(0, 0, 0)
     return
   }
   // Preserve the recipe's ash, violet or ice-blue hue even after the sun has set.
-  const r2 = hazeTintR.value * hazeTintR.value
-  const g2 = hazeTintG.value * hazeTintG.value
-  const b2 = hazeTintB.value * hazeTintB.value
-  const r4 = r2 * r2, g4 = g2 * g2, b4 = b2 * b2
-  const maxC = r4 > g4 ? (r4 > b4 ? r4 : b4) : (g4 > b4 ? g4 : b4)
-  const scale = night * fogNightLight.value / (maxC > 1e-6 ? maxC : 1e-6)
-  rgb.set(r4 * scale, g4 * scale, b4 * scale)
+  const r = hazeTintR.value, g = hazeTintG.value, b = hazeTintB.value
+  if (r !== lastNightTintR || g !== lastNightTintG || b !== lastNightTintB) {
+    lastNightTintR = r; lastNightTintG = g; lastNightTintB = b
+    const r2 = r * r, g2 = g * g, b2 = b * b
+    const r4 = r2 * r2, g4 = g2 * g2, b4 = b2 * b2
+    const maxC = r4 > g4 ? (r4 > b4 ? r4 : b4) : (g4 > b4 ? g4 : b4)
+    const invMax = 1 / (maxC > 1e-6 ? maxC : 1e-6)
+    cachedNightR = r4 * invMax; cachedNightG = g4 * invMax; cachedNightB = b4 * invMax
+  }
+  const scale = night * fogNightLight.value
+  rgb.set(cachedNightR * scale, cachedNightG * scale, cachedNightB * scale)
 }
 
 /** The haze numbers the shader uses now, from the sliders, storminess and the atmosphere. */
@@ -174,7 +180,14 @@ export interface FogSun {
 function meanExp(ac: N, ec: N, ap: N): N {
   const apv = ap.toVar() as N
   const d = apv.sub(ac).toVar() as N
-  return select(abs(d).lessThan(1e-3), ec.mul(float(1).sub(d.mul(0.5))), ec.sub(exp(apv.negate())).div(d))
+  const out = float(0).toVar() as N
+  // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level).
+  If(abs(d).lessThan(1e-3), () => {
+    out.assign(ec.mul(float(1).sub(d.mul(0.5))))
+  }).Else(() => {
+    out.assign(ec.sub(exp(apv.negate())).div(d))
+  })
+  return out
 }
 
 /**
@@ -281,7 +294,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
   const valleyFalloff = live(fogValleyFalloff.value, () => fogValleyFalloff.value)
-  const invValleyFalloff = live(1 / Math.max(fogValleyFalloff.value, 1e-4), () => 1 / Math.max(fogValleyFalloff.value, 1e-4))
+  let lastValleyFalloff = NaN, cachedInvValleyFalloff = 1
+  const invValleyFalloff = live(1 / Math.max(fogValleyFalloff.value, 1e-4), () => {
+    const v = fogValleyFalloff.value
+    if (v !== lastValleyFalloff) { lastValleyFalloff = v; cachedInvValleyFalloff = 1 / Math.max(v, 1e-4) }
+    return cachedInvValleyFalloff
+  })
   const cam = cameraPosition as N
   const pXZ = (positionWorld as N).xz
   const y = (positionWorld as N).y
@@ -459,8 +477,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const view = fogDir as N
     const sunGlow = Fn(([sDir, sCol]: [N, N]) => {
       const out = vec3(0).toVar() as N
-      // Guard skips c^8, share division, and sun.lit when aerial is off or c1 <= 0.25 (0.25^8 = 1.5e-5, invisible).
-      If((aerialDensity as N).greaterThan(1e-7), () => {
+      // Guard skips c^8, share division, and sun.lit when aerial is off, haze is zero, or c1 <= 0.25.
+      If((aerialDensity as N).greaterThan(1e-7).and(tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999)), () => {
         const c1 = dot(view, sDir).toVar() as N
         If(c1.greaterThan(0.25), () => {
           // The eighth power as three squarings: pow costs a log and an exp per pixel.
