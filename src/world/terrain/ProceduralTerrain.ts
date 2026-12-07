@@ -944,8 +944,10 @@ export class ProceduralTerrain implements Terrain {
       const sea = seaLevel(), lava = (worldSeaKind.value as number) === 0
       this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea)); this.mapKey = key
     }
-    const n = MAP_GRID, size = this.data.size
-    const ix = Math.min(n - 1, Math.floor((wrapCoord(x, size) / size + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wrapCoord(z, size) / size + 0.5) * n))
+    const n = MAP_GRID, size = this.data.size, half = size * 0.5, invSize = 1 / size
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const ix = Math.min(n - 1, Math.floor((wx * invSize + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wz * invSize + 0.5) * n))
     return this.mapGrid![iz * n + ix]
   }
   private mapColourKeyVer = -1
@@ -985,22 +987,28 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.lava.lake) magmaGeyserForce(this.data, t, x, y, z, out)
     if (this.data.monument) monumentForceAt(this.data, t, x, y, z, out)
     const seaKind = worldSeaKind.value as number
-    if (seaKind === 1) sunkenGateForceAt(this.data, seaLevel(), seaKind, t, x, y, z, out, vx, vz)
+    if (seaKind === 1 && !(this.data.settings.dry > 0)) sunkenGateForceAt(this.data, seaLevel(), seaKind, t, x, y, z, out, vx, vz)
     if (this.data.arches && this.data.arches.length > 0) archSlipstreamForceAt(this.data, x, y, z, out, vx, vz)
     if (this.seabed.sites.length > 0) out.y += this.seabed.ventAcceleration(x, y, z)
   }
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
-    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || this.data.lava.rivers.length === 0) return 0
+    const rivers = this.data.lava.rivers
+    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || rivers.length === 0) return 0
     let bestD2 = 9025 // 95^2
-    const size = this.data.size
-    for (const r of this.data.lava.rivers) {
-      for (const drop of r.drops) {
-        const q = r.points[(drop.start + drop.end) >> 1]
+    const size = this.data.size, half = size * 0.5
+    const px = p.x, py = p.y, pz = p.z
+    for (let ri = 0; ri < rivers.length; ri++) {
+      const r = rivers[ri], drops = r.drops, pts = r.points
+      for (let di = 0; di < drops.length; di++) {
+        const drop = drops[di]
+        const q = pts[(drop.start + drop.end) >> 1]
         if (!q) continue
-        const dx = wrapDelta(p.x, q.x, size)
-        const dy = p.y - q.y
-        const dz = wrapDelta(p.z, q.z, size)
+        let dx = px - q.x
+        if (dx > half) dx -= size; else if (dx < -half) dx += size
+        const dy = py - q.y
+        let dz = pz - q.z
+        if (dz > half) dz -= size; else if (dz < -half) dz += size
         const d2 = dx * dx + dy * dy + dz * dz
         if (d2 < bestD2) bestD2 = d2
       }
