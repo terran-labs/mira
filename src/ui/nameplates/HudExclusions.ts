@@ -30,8 +30,15 @@ export class HudExclusions {
   private stale = false
   private measuredAt = 0
   private timer: ReturnType<typeof setTimeout> | undefined
+  private pendingWidth = 0
+  private pendingHeight = 0
   private readonly observer: MutationObserver
   private readonly onResize = () => { this.stale = true }
+  private readonly onMeasureTimer = () => {
+    this.timer = undefined
+    const view = this.root.ownerDocument.defaultView
+    this.measure(view?.innerWidth ?? this.pendingWidth, view?.innerHeight ?? this.pendingHeight)
+  }
   constructor(private readonly root: HTMLElement) {
     const outside = (r: MutationRecord) => !(r.target instanceof Element ? r.target : r.target.parentElement)?.closest('.vehicle-nameplates')
     // Only an element that is, or holds, one of SELECTORS arriving or leaving changes the list.
@@ -46,9 +53,15 @@ export class HudExclusions {
       return false
     }
     this.observer = new MutationObserver(records => {
-      for (const r of records) if (outside(r)) {
+      if (this.stale && this.listDirty) return
+      for (let i = 0; i < records.length; i++) {
+        const r = records[i]
+        if (!outside(r)) continue
         this.stale = true
-        if (r.type === 'childList' && (hasElement(r.addedNodes) || hasElement(r.removedNodes))) this.listDirty = true
+        if (!this.listDirty && r.type === 'childList' && (hasElement(r.addedNodes) || hasElement(r.removedNodes))) {
+          this.listDirty = true
+          break
+        }
       }
     })
     this.observer.observe(root.ownerDocument.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] })
@@ -58,11 +71,9 @@ export class HudExclusions {
   read(width: number, height: number): Exclusion[] {
     if (!this.boxes) return this.measure(width, height)
     if (!this.timer && (this.stale || performance.now() - this.measuredAt > BACKSTOP_MS)) {
-      this.timer = setTimeout(() => {
-        this.timer = undefined
-        const view = this.root.ownerDocument.defaultView
-        this.measure(view?.innerWidth ?? width, view?.innerHeight ?? height)
-      }, 0)
+      this.pendingWidth = width
+      this.pendingHeight = height
+      this.timer = setTimeout(this.onMeasureTimer, 0)
     }
     return this.boxes
   }
@@ -73,7 +84,7 @@ export class HudExclusions {
     if (ok) {
       const s = getComputedStyle(el)
       if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < .02) ok = false
-      else if (el.parentElement) ok = this.isVisible(el.parentElement)
+      else if (el !== this.root.ownerDocument.body && el.parentElement) ok = this.isVisible(el.parentElement)
     }
     this.visCache.set(el, ok)
     return ok
