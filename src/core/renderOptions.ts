@@ -1,12 +1,18 @@
+const IOS_UA = /iPhone|iPad|iPod/
+const MAC_UA = /Macintosh/
+const SAFARI_UA = /Safari\//
+const IOS_ALT_BROWSER = /CriOS|FxiOS|EdgiOS|OPiOS/
+const GFX_LEVEL_RE = /^[0-5]$/
+
 /** Detection is ready for a guarded fallback, but does not change backend defaults. */
 export function isIOSOrIPadSafari(userAgent: string, touchPoints: number): boolean {
-  const ios = /iPhone|iPad|iPod/.test(userAgent) || /Macintosh/.test(userAgent) && touchPoints > 1
-  return ios && /Safari\//.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(userAgent)
+  const ios = IOS_UA.test(userAgent) || MAC_UA.test(userAgent) && touchPoints > 1
+  return ios && SAFARI_UA.test(userAgent) && !IOS_ALT_BROWSER.test(userAgent)
 }
 /** A quality level chosen in the address for one page load: ?gfx=0 (Minimal) to ?gfx=5 (Ultra). */
 export function graphicsOverride(search: string): 0 | 1 | 2 | 3 | 4 | 5 | undefined {
   const value = new URLSearchParams(search).get('gfx')
-  return value !== null && /^[0-5]$/.test(value) ? Number(value) as 0 | 1 | 2 | 3 | 4 | 5 : undefined
+  return value !== null && GFX_LEVEL_RE.test(value) ? Number(value) as 0 | 1 | 2 | 3 | 4 | 5 : undefined
 }
 
 /**
