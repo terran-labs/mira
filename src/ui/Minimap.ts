@@ -215,7 +215,8 @@ export function cameraHeading(q: { x: number; y: number; z: number; w: number },
   const hx = fx * level - ux * fy, hz = fz * level - uz * fy
   return hx * hx + hz * hz > .0025 && Number.isFinite(hx + hz) ? Math.atan2(-hx, -hz) : last
 }
-const TWO_PI = Math.PI * 2, INV_TWO_PI = 1 / TWO_PI
+const TWO_PI = Math.PI * 2, INV_TWO_PI = 1 / TWO_PI, INV_FOLLOW_STEP = 1 / .0175
+const INV_TWO_HANDOVER = 1 / (2 * HANDOVER)
 /** An angle in (-π, π]. */
 const wrapAngle = (a: number): number => a - TWO_PI * Math.round(a * INV_TWO_PI)
 /**
@@ -225,7 +226,7 @@ const wrapAngle = (a: number): number => a - TWO_PI * Math.round(a * INV_TWO_PI)
  */
 export function followTurn(current: number, target: number): number {
   const d = wrapAngle(target - current)
-  return wrapAngle(current + d * Math.min(1, Math.max(.35, Math.abs(d) / .0175)))
+  return wrapAngle(current + d * Math.min(1, Math.max(.35, Math.abs(d) * INV_FOLLOW_STEP)))
 }
 /**
  * A world offset (east `dx`, south `dz`, metres) turned onto the map, where `turn` is the
@@ -250,7 +251,7 @@ export interface MarkPlace { x: number; y: number; distance: number; bearing: nu
 export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: number, out: MarkPlace): MarkPlace {
   const distance = Math.sqrt(dx * dx + dz * dz), r = distance * unitsPerMetre
   const bearing = Math.atan2(dz, dx)
-  const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) / (2 * HANDOVER)))
+  const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) * INV_TWO_HANDOVER))
   const blend = s * s * (3 - 2 * s)
   const radius = r + blend * (RIM_UNITS + lane - r)
   if (distance > 0) {
@@ -613,7 +614,7 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
-    const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS / unitsPerMetre, farthest = size * Math.SQRT1_2
+    const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
