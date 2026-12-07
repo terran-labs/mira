@@ -28,7 +28,7 @@
  * builds nothing. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, Loop, abs, dot, exp, float, fract, interleavedGradientNoise, max, screenCoordinate, select, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, Loop, abs, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, select, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -47,6 +47,8 @@ export const STREAK_FLOOR = 0.3
  * is a round glow and the streaks are wide where they start: fine ones at the disc read as needles.
  */
 export const STREAK_FROM = 0.03, STREAK_FULL = 0.24
+const INV_STREAK_SPAN = 1 / (STREAK_FULL - STREAK_FROM)
+const INV_NEAR_SPAN = 1 / (0.98 - 0.35)
 
 /**
  * Share of the air's light shown in front of cloud. Cloud is far off, with most of the lit air
@@ -218,7 +220,7 @@ export interface GodRayFrame {
  * low one (golden hour is warmer, stronger and darker between the beams), and the sliders
  * scale them. Every output is finite and bounded whatever comes in.
  */
-export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuning): GodRayFrame {
+export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuning, out?: GodRayFrame): GodRayFrame {
   const look = GOD_RAY_LOOKS[style]
   const low = lowSunAmount(finite(sunY, 1))
   const pick = (pair: Pair) => lerp(pair[0], pair[1], low)
@@ -227,26 +229,51 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
   const corona = Math.max(0, finite(tuning.corona, 1))
   // Warmth 0 is white light, 1 the look's own colour, 2 as far again from white.
   const th = look.tintHigh, tl = look.tintLow
-  const tint: [number, number, number] = [
-    Math.max(0, 1 + (lerp(th[0], tl[0], low) - 1) * warmth),
-    Math.max(0, 1 + (lerp(th[1], tl[1], low) - 1) * warmth),
-    Math.max(0, 1 + (lerp(th[2], tl[2], low) - 1) * warmth),
-  ]
+  const t0 = Math.max(0, 1 + (lerp(th[0], tl[0], low) - 1) * warmth)
+  const t1 = Math.max(0, 1 + (lerp(th[1], tl[1], low) - 1) * warmth)
+  const t2 = Math.max(0, 1 + (lerp(th[2], tl[2], low) - 1) * warmth)
   const far = pick(look.far)
+  const strength = Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1))
+  const core0 = look.core[0] * corona, core1 = look.core[1]
+  const wide0 = look.wide[0] * corona * far, wide1 = look.wide[1]
+  const mie0 = look.mie[0] * far, mie1 = look.mie[1]
+  const warm = clamp01(pick(look.warm) * Math.min(1, warmth))
+  const lift = pick(look.lift)
+  const shade = clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air
+  const streak = Math.min(2, Math.max(0, look.streak * finite(tuning.silk, 1)))
+  const cap = Math.max(0.05, look.cap * Math.max(0, finite(tuning.ceiling, 1)))
+  const length = Math.min(LENGTH_MAX, Math.max(0.05, look.length * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT))
+  if (out) {
+    out.strength = strength
+    out.tint[0] = t0; out.tint[1] = t1; out.tint[2] = t2
+    out.core[0] = core0; out.core[1] = core1
+    out.wide[0] = wide0; out.wide[1] = wide1
+    out.mie[0] = mie0; out.mie[1] = mie1
+    out.warm = warm
+    out.lift = lift
+    out.shade = shade
+    out.streak = streak
+    out.cap = cap
+    out.cloudPower = look.cloudPower
+    out.spread = look.spread
+    out.length = length
+    out.falloff = look.falloff
+    return out
+  }
   return {
-    strength: Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1)),
-    tint,
-    core: [look.core[0] * corona, look.core[1]],
-    wide: [look.wide[0] * corona * far, look.wide[1]],
-    mie: [look.mie[0] * far, look.mie[1]],
-    warm: clamp01(pick(look.warm) * Math.min(1, warmth)),
-    lift: pick(look.lift),
-    shade: clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air,
-    streak: Math.min(2, Math.max(0, look.streak * finite(tuning.silk, 1))),
-    cap: Math.max(0.05, look.cap * Math.max(0, finite(tuning.ceiling, 1))),
+    strength,
+    tint: [t0, t1, t2],
+    core: [core0, core1],
+    wide: [wide0, wide1],
+    mie: [mie0, mie1],
+    warm,
+    lift,
+    shade,
+    streak,
+    cap,
     cloudPower: look.cloudPower,
     spread: look.spread,
-    length: Math.min(LENGTH_MAX, Math.max(0.05, look.length * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT)),
+    length,
     falloff: look.falloff,
   }
 }
@@ -314,11 +341,12 @@ export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
 /** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
   // Small angles: the chord is the angle, without acos.
-  const negAngle = sqrt(max(float(1).sub(cosAngle), 0).mul(2)).negate().toVar()
-  const den = max(g.mie.z.sub(g.mie.y.mul(cosAngle)), 1e-6)
+  const cosVal = cosAngle.toVar()
+  const negAngle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).negate().toVar()
+  const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
   return g.corona.x.mul(exp(negAngle.mul(g.corona.y)))
     .add(g.corona.z.mul(exp(negAngle.mul(g.corona.w))))
-    .add(g.mie.x.mul(g.mie.w).div(den.mul(sqrt(den))))
+    .add(g.mie.x.mul(g.mie.w).mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen))
 }
 
 /**
@@ -377,18 +405,22 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: nu
  */
 export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
   const lum = vec3(0.2126, 0.7152, 0.0722)
-  const streaked = smoothstep(STREAK_FROM, STREAK_FULL, sqrt(max(float(1).sub(cosAngle), 0).mul(2)))
-  const x = blurred.r.mul(max(swing.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR)).mul(share).mul(g.light.x).toVar()
+  const cosVal = cosAngle.toVar()
+  const shareVal = share.toVar()
+  const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
+  const streaked = streakT.mul(streakT).mul(float(3).sub(streakT.mul(2)))
+  const x = blurred.r.mul(max(swing.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR)).mul(shareVal).mul(g.light.x).toVar()
   // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
   // shows on a bright sky) and adds warm light.
-  const lift = x.mul(g.shape.w)
-  const warm = x.mul(g.light.z)
+  const lift = x.mul(g.shape.w).toVar()
+  const warm = x.mul(g.light.z).toVar()
   // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
   // however bright the source or the pixel.
   const added = dot(colour, lum).mul(exposure).mul(lift).add(dot(g.tint, lum).mul(warm))
   const rolled = float(1).div(added.div(g.light.w).add(1))
   // Air whose way to the sun is shut is a little darker, most toward the sun.
-  const near = smoothstep(0.35, 0.98, cosAngle)
-  const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(share))
+  const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
+  const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))
+  const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
   return colour.mul(dark).add(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
 }

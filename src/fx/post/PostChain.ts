@@ -73,7 +73,7 @@ import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/s
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
-import { CLOUD_AIR_SHARE, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
+import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
@@ -393,6 +393,11 @@ export class PostChain {
   private lastAt = 0
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
+  private readonly godRayTuning: GodRayTuning = { amount: 0, air: 0, beams: 1, corona: 1, silk: 1, warmth: 1, shade: 1, ceiling: 1, length: 0.9 }
+  private readonly godRayFrameBuf: GodRayFrame = {
+    strength: 0, tint: [1, 1, 1], core: [0, 1], wide: [0, 1], mie: [0, 0],
+    warm: 0, lift: 0, shade: 0, streak: 0, cap: 1, cloudPower: 1, spread: 0, length: 0.9, falloff: 0.3,
+  }
   private lastGradeKind: ParamValue | undefined = undefined
   private lastGradeLook = NaN
   private lastGradeContrast = NaN
@@ -618,11 +623,17 @@ export class PostChain {
     u.gapGain.value = P.postGapShafts.value * P.postGapContrast.value
     if (spec.shaftRework) {
       // Light through air: none above the planet's air or on a world without any.
-      const air = shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1)
-      writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, {
-        amount: shaftAmount, air, beams: P.postShaftBeams.value, corona: P.postShaftCorona.value, silk: P.postShaftSilk.value,
-        warmth: P.postShaftWarmth.value, shade: P.postShaftShade.value, ceiling: P.postShaftCeiling.value, length: P.postShaftLength.value,
-      }), godRayTaps(spec.tier))
+      const gt = this.godRayTuning
+      gt.amount = shaftAmount
+      gt.air = shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1)
+      gt.beams = P.postShaftBeams.value
+      gt.corona = P.postShaftCorona.value
+      gt.silk = P.postShaftSilk.value
+      gt.warmth = P.postShaftWarmth.value
+      gt.shade = P.postShaftShade.value
+      gt.ceiling = P.postShaftCeiling.value
+      gt.length = P.postShaftLength.value
+      writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
@@ -1858,11 +1869,13 @@ export class PostChain {
                 // The reworked shafts: the cascade's light, streaked by the lobby's silk pattern,
                 // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
                 // haze share (the lit air in front of them); near things such as the vehicle none.
-                const view = getViewPosition(at, d, u.projInv).toVar()
-                const viewSq = dot(view, view).toVar()
-                const invDist = inverseSqrt(max(viewSq, 1e-10)).toVar()
+                const view = vec3(0).toVar()
+                const invDist = float(1).toVar()
                 const haze = float(CLOUD_AIR_SHARE).toVar()
                 If(solid.greaterThan(0.5), () => {
+                  view.assign(getViewPosition(at, d, u.projInv))
+                  const viewSq = dot(view, view).toVar()
+                  invDist.assign(inverseSqrt(max(viewSq, 1e-10)))
                   haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
                 })
                 If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
@@ -1875,11 +1888,18 @@ export class PostChain {
                     .add(raysTex.sample(at.sub(flip)).level(float(0)))
                     .mul(0.25).toVar()
                   If(blurred.r.greaterThan(0.0005).or(blurred.g.lessThan(0.995)), () => {
+                    const skyOpen = float(0).toVar()
+                    // Defer sky view projection and mask fetch so solid pixels skip maskTex and
+                    // unlit sky pixels skip getViewPosition/inverseSqrt.
+                    If(solid.lessThan(0.5), () => {
+                      view.assign(getViewPosition(at, d, u.projInv))
+                      invDist.assign(inverseSqrt(max(dot(view, view), 1e-10)))
+                      skyOpen.assign(maskTex.sample(at).level(float(0)).a)
+                    })
                     const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
-                    // The mask is coarser than the screen: solid pixels take only the haze share.
-                    const skyOpen = maskTex.sample(at).level(float(0)).a.mul(float(1).sub(solid))
-                    const share = mix(haze, float(1), skyOpen).mul(inAir)
-                    const lit = godRayLight(out, blurred, share, burstSwing(ray, this.burst, 3), dot(ray, this.burst.sun), u.exposure, u.invExposure, this.godRays)
+                    const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
+                    const cosSun = dot(ray, this.burst.sun).toVar()
+                    const lit = godRayLight(out, blurred, share, burstSwing(ray, this.burst, 3), cosSun, u.exposure, u.invExposure, this.godRays)
                     out.assign(max(lit, vec3(0)))
                   })
                 })
