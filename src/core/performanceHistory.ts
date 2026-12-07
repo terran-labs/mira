@@ -3,7 +3,7 @@ import type { PerformanceBots, PerformanceLongFrames, PerformancePipelines, Perf
 import { thermalHeadroom, thermalStatus } from './thermal'
 
 export const PERFORMANCE_POLICY = Object.freeze({ historyPoints: 120, windowMs: 1000, warmupMs: 5000, slowMs: 10000, slowRatio: .8, interruptedMs: 1000, maxWindowFrames: 2048 })
-const compareAsc = (a: number, b: number) => a - b
+const SLOW_FRAME_SCALE = 1000 / PERFORMANCE_POLICY.slowRatio
 export const RECOMMENDATION_IGNORE_KEY = 'mira.performance.ignore'
 /**
  * Counts pipeline objects by identity from the renderer's own cache, read once per frame. A size
@@ -17,8 +17,9 @@ export class PipelineCounter {
   /** Returns pipelines not seen before, or null when there is no cache to read. */
   scan(cache: { readonly size: number; values(): Iterable<object> } | null | undefined): { live: number; fresh: number } | null {
     if (!cache || typeof cache.values !== 'function') return null
+    const seen = this.seen
     let fresh = 0
-    for (const pipeline of cache.values()) if (!this.seen.has(pipeline)) { this.seen.add(pipeline); fresh++ }
+    for (const pipeline of cache.values()) if (!seen.has(pipeline)) { seen.add(pipeline); fresh++ }
     this.created += fresh
     this.result.live = cache.size
     this.result.fresh = fresh
@@ -28,7 +29,9 @@ export class PipelineCounter {
 /** Bounded observation, never changes rendering. Decisions stay with QualityController. */
 export class PerformanceHistory {
   private points: PerformancePoint[] = []
-  private frames: number[] = []
+  private cachedHistory: readonly PerformancePoint[] | null = null
+  private readonly frames = new Float64Array(PERFORMANCE_POLICY.maxWindowFrames)
+  private frameCount = 0
   private elapsed = 0
   private physics = 0
   private draws = 0
@@ -80,9 +83,11 @@ export class PerformanceHistory {
   }
   ignored = false
   recommendation: Readonly<PerformanceRecommendation> | null = null
-  get history(): readonly PerformancePoint[] { return Object.freeze(this.points.slice()) }
+  get history(): readonly PerformancePoint[] {
+    return this.cachedHistory ??= Object.freeze(this.points.slice())
+  }
   resetEvidence() {
-    this.frames.length = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
+    this.frameCount = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
     this.pipelineWindow = this.pipelines ? 0 : null
     this.warmup = this.slow = 0; this.recommendation = null
   }
@@ -100,12 +105,12 @@ export class PerformanceHistory {
     }
     this.clock += ms
     // A pathological stream must not turn one window into an unbounded allocation.
-    if (this.frames.length >= PERFORMANCE_POLICY.maxWindowFrames) { this.resetEvidence(); return false }
-    this.frames.push(ms); this.elapsed += ms
+    if (this.frameCount >= PERFORMANCE_POLICY.maxWindowFrames) { this.resetEvidence(); return false }
+    this.frames[this.frameCount++] = ms; this.elapsed += ms
     this.physics += metrics.physicsMs; this.draws += metrics.drawCalls; this.triangles += metrics.triangles
     if (ms > 50) this.stalls++
     if (this.elapsed < PERFORMANCE_POLICY.windowMs) return false
-    const n = this.frames.length, invN = 1 / n, sorted = this.frames.sort(compareAsc)
+    const n = this.frameCount, invN = 1 / n, sorted = this.frames.subarray(0, n).sort()
     const p50 = sorted[Math.min(n - 1, (n * 0.5) | 0)]
     const p90 = sorted[Math.min(n - 1, (n * 0.9) | 0)]
     const p95 = sorted[Math.min(n - 1, (n * 0.95) | 0)]
@@ -114,6 +119,7 @@ export class PerformanceHistory {
     const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: p50, p90Ms: p90, p95Ms: p95, physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
+    this.cachedHistory = null
     // A freeze closes the window and is its largest sample. Keep it in history,
     // but judge sustained pressure only from the other intervals in the window.
     const pressureMs = freeze ? this.elapsed - ms : this.elapsed
@@ -123,7 +129,7 @@ export class PerformanceHistory {
     // Match the governor's p90 pressure test. Let Auto exhaust its cheap sheds first.
     const exhausted = !quality.auto || quality.rung === quality.rungs - 1
     if (pressureFrames > 0) {
-      const slow = sorted[Math.floor(pressureFrames * .9)] > 1000 / quality.targetFps / PERFORMANCE_POLICY.slowRatio
+      const slow = sorted[Math.floor(pressureFrames * .9)] > SLOW_FRAME_SCALE / quality.targetFps
       this.slow = exhausted && slow ? this.slow + pressureMs : 0
     }
     // Bots are part of the offer when they measurably cost frames: fewer bots, or a lower level
@@ -132,7 +138,7 @@ export class PerformanceHistory {
     const fewerBots = !!currentBots && currentBots.carried > 0 && currentBots.costly
     this.recommendation = !this.ignored && (quality.level > 0 || fewerBots) && this.warmup >= PERFORMANCE_POLICY.warmupMs && this.slow >= PERFORMANCE_POLICY.slowMs
       ? Object.freeze({ level: quality.level, targetLevel: Math.max(0, quality.level-1) as GraphicsLevel, observedFps: fps, bots: currentBots?.carried ?? 0, fewerBots }) : null
-    this.frames.length = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
+    this.frameCount = 0; this.elapsed = this.physics = this.draws = this.triangles = this.stalls = 0
     this.pipelineWindow = this.pipelines ? 0 : null
     this.unpublished = 0; this.dirty = false
     return true
