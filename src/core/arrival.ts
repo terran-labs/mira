@@ -33,27 +33,35 @@ export interface ArrivalPath {
   pose(t: number, position: Vector3, look: Vector3): number
 }
 
+const LOG_ARRIVAL_START_HEIGHT = Math.log(ARRIVAL_START_HEIGHT)
+
 export function arrivalPath(input: ArrivalInput): ArrivalPath {
   const { floor, arm } = input
-  const at = new Vector3(input.x, floor, input.z)
-  const ahead = new Vector3(-Math.sin(input.heading), 0, -Math.cos(input.heading))
+  const atX = input.x, atZ = input.z
+  const aheadX = -Math.sin(input.heading), aheadZ = -Math.cos(input.heading)
   const body = floor + Math.max(0.5, input.altitude)
-  const end = new Vector3(at.x - ahead.x * arm, body + arm * input.heightRatio, at.z - ahead.z * arm)
-  const endLook = end.clone().addScaledVector(ahead, 60)
+  const end = new Vector3(atX - aheadX * arm, body + arm * input.heightRatio, atZ - aheadZ * arm)
+  const endLookX = end.x + aheadX * 60
+  const endLookY = end.y
+  const endLookZ = end.z + aheadZ * 60
+  const lookDx = endLookX - atX, lookDy = endLookY - floor, lookDz = endLookZ - atZ
   const endHeight = Math.max(1.5, end.y - floor)
-  const top = new Vector3(at.x - ahead.x * ARRIVAL_START_BACK, floor + ARRIVAL_START_HEIGHT, at.z - ahead.z * ARRIVAL_START_BACK)
+  const logDelta = Math.log(endHeight) - LOG_ARRIVAL_START_HEIGHT
+  const backDelta = arm - ARRIVAL_START_BACK
+  const fovDelta = input.fov - ARRIVAL_START_FOV
+  const top = new Vector3(atX - aheadX * ARRIVAL_START_BACK, floor + ARRIVAL_START_HEIGHT, atZ - aheadZ * ARRIVAL_START_BACK)
   return {
     top, end,
     pose(t, position, look) {
-      const u = Math.max(0, Math.min(1, t))
+      const u = t <= 0 ? 0 : t >= 1 ? 1 : t
       // It falls fast at first, carrying on the dive's speed, and slows into place; the view
       // turns from straight down to level along the vehicle's heading late in the fall.
       const fall = 1 - (1 - u) ** 2.4, turnTo = u * u * u * (u * (u * 6 - 15) + 10)
-      const height = Math.exp(Math.log(ARRIVAL_START_HEIGHT) + (Math.log(endHeight) - Math.log(ARRIVAL_START_HEIGHT)) * fall)
-      const back = ARRIVAL_START_BACK + (arm - ARRIVAL_START_BACK) * fall
-      position.set(at.x - ahead.x * back, floor + height, at.z - ahead.z * back)
-      look.copy(at).lerp(endLook, turnTo)
-      return ARRIVAL_START_FOV + (input.fov - ARRIVAL_START_FOV) * fall
+      const height = Math.exp(LOG_ARRIVAL_START_HEIGHT + logDelta * fall)
+      const back = ARRIVAL_START_BACK + backDelta * fall
+      position.set(atX - aheadX * back, floor + height, atZ - aheadZ * back)
+      look.set(atX + lookDx * turnTo, floor + lookDy * turnTo, atZ + lookDz * turnTo)
+      return ARRIVAL_START_FOV + fovDelta * fall
     },
   }
 }
