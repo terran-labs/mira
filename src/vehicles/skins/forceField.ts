@@ -19,7 +19,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, cameraFar, cameraNear, clamp, dot, exp, float, fwidth, normalLocal, normalView, perspectiveDepthToViewZ,
-  positionLocal, positionView, positionViewDirection, renderGroup, smoothstep, uniform, uniformArray,
+  positionLocal, positionView, positionViewDirection, renderGroup, uniform, uniformArray,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import type Node from 'three/src/nodes/core/Node.js'
@@ -27,6 +27,15 @@ import { hexCell } from './showroom'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
+  const s = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermite = (x: N, hi: number, invSpan: number): T.Node<'float'> => {
+  const s = clamp(float(hi).sub(x).mul(invSpan), 0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 
 /** Impacts a field shows at once. */
 export const ABSORB_SLOTS = 4
@@ -98,7 +107,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const out = float(0).toVar()
       const fpSq = dot(fw, fw).toVar()
       If(fpSq.lessThan(maxFootprintSq), () => {
-        const lf = smoothstep(.7, .3, fpSq.sqrt().mul(invCell)).toVar()
+        const lf = invHermite(fpSq.sqrt().mul(invCell), 0.7, 2.5).toVar()
         If(lf.greaterThan(0.001), () => {
           const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
           const p = positionLocal.mul(invCell).toVar()
@@ -106,7 +115,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          out.assign(float(1).sub(smoothstep(0, .07, edge)).mul(lf))
+          out.assign(invHermite(edge, 0.07, 1 / 0.07).mul(lf))
         })
       })
       return out
@@ -123,11 +132,11 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const c = float(0).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
         const behind = positionView.z.sub(perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar)).toVar()
-        // Skip both smoothsteps and squaring on the 95%+ of field pixels away from solid intersections.
+        // Skip both Hermite ramps and squaring on the 95%+ of field pixels away from solid intersections.
         If(behind.greaterThan(-0.05).and(behind.lessThan(CONTACT_DEPTH)), () => {
-          const near: N = float(1).sub(smoothstep(0, CONTACT_DEPTH, behind)).toVar()
+          const near: N = invHermite(behind, CONTACT_DEPTH, 1 / CONTACT_DEPTH).toVar()
           // Nothing in front of the field counts (that part of it is hidden anyway).
-          c.assign(near.mul(near).mul(smoothstep(-.05, 0, behind)))
+          c.assign(near.mul(near).mul(hermite(behind, -0.05, 20)))
         })
       })
       return c
