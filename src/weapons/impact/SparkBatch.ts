@@ -159,41 +159,60 @@ export class SparkBatch {
       })().toVar()
       const drawVert: N = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
       const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
-      const away: N = Fn(() => {
-        const d = float(1).toVar()
-        If(drawVert, () => { d.assign(cameraPosition.sub(centre).length()) })
-        return d
-      })().toVar()
-      const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive).toVar()
-      const baseLength: N = Fn(() => {
-        const len = float(0).toVar()
-        If(drawVert, () => {
-          const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
-          const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v).toVar()
-          const speed: N = dot(vel, vel).sqrt()
-          len.assign(speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength))
-        })
-        return len
-      })().toVar()
-      m.positionNode = Fn(() => {
-        const pos = vec3(centre).toVar()
-        If(drawVert, () => {
-          const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
-          const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v).toVar()
-          const velSq: N = dot(vel, vel).toVar()
-          const invSpeed: N = inverseSqrt(max(velSq, 1e-6))
-          const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0)).toVar()
-          const toCam: N = cameraPosition.sub(centre)
-          const side: N = normalize(cross(along, toCam))
-          pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
-        })
-        return pos
-      })()
-      // Carry per-spark colour and life*waterHalf fade from vertex to fragment in one vec4 varying.
-      const vColFade: N = vec4(vertColor, vertFade.mul(halfWeight)).toVarying(half === 'far' ? 'vSparkFarCF' : 'vSparkNearCF')
-      m.colorNode = vColFade.xyz
-      m.opacityNode = quadShape.mul(vColFade.w)
-      if (incandescent) {
+      if (!incandescent) {
+        // Non-incandescent sparks only need velocity, distance, width, and length inside positionNode:
+        // compute all of them once inside a single drawVert guard.
+        m.positionNode = Fn(() => {
+          const pos = vec3(centre).toVar()
+          If(drawVert, () => {
+            const toCam: N = cameraPosition.sub(centre).toVar()
+            const away: N = toCam.length()
+            const baseWidth: N = cfg.z.max(away.mul(this.minWidth))
+            const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
+            const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v).toVar()
+            const velSq: N = dot(vel, vel).toVar()
+            const invSpeed: N = inverseSqrt(max(velSq, 1e-6)).toVar()
+            const speed: N = velSq.greaterThan(1e-6).select(velSq.mul(invSpeed), float(0))
+            const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength)
+            const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0)).toVar()
+            const side: N = normalize(cross(along, toCam))
+            pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
+          })
+          return pos
+        })()
+        // Carry per-spark colour and life*waterHalf fade from vertex to fragment in one vec4 varying.
+        const vColFade: N = vec4(vertColor, vertFade.mul(halfWeight)).toVarying(half === 'far' ? 'vSparkFarCF' : 'vSparkNearCF')
+        m.colorNode = vColFade.xyz
+        m.opacityNode = quadShape.mul(vColFade.w)
+      } else {
+        // Compute bounced velocity and camera distance once per live vertex for both positionNode and vShape.
+        const vertKin: N = Fn(() => {
+          const kv = vec4(0, 1, 0, 1).toVar()
+          If(drawVert, () => {
+            const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
+            const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
+            const away: N = cameraPosition.sub(centre).length()
+            kv.assign(vec4(vel, away))
+          })
+          return kv
+        })().toVar()
+        const away: N = vertKin.w
+        const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive).toVar()
+        const vel: N = vertKin.xyz
+        const velSq: N = dot(vel, vel).toVar()
+        const invSpeed: N = inverseSqrt(max(velSq, 1e-6)).toVar()
+        const speed: N = velSq.greaterThan(1e-6).select(velSq.mul(invSpeed), float(0))
+        const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength).mul(alive).toVar()
+        m.positionNode = Fn(() => {
+          const pos = vec3(centre).toVar()
+          If(drawVert, () => {
+            const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0)).toVar()
+            const toCam: N = cameraPosition.sub(centre)
+            const side: N = normalize(cross(along, toCam))
+            pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
+          })
+          return pos
+        })()
         // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
         // the distance is about a pixel and a half): the core is a share of the width, but never
         // under a pixel or so, or a far star would be too thin to light anything.
@@ -252,7 +271,8 @@ export class SparkBatch {
           })
           return res
         })(q2, back, trail, invCore2, x, streaked).toVar()
-        const vHotGain: N = (solid ? float(1) : hotExposureNode().mul(this.glow)).toVarying(half === 'far' ? 'vSparkFarHg' : 'vSparkNearHg')
+        // hotExposureNode() and this.glow are uniforms; avoid burning a varying slot for their product.
+        const hotGain: N = solid ? float(1) : hotExposureNode().mul(this.glow)
         const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
         // Skip emberTint/whiteHot/mix ALU on outer quad corners when incandescent look is active and phb == 0.
         const shaded: N = Fn(([pv, hv, bv]: [N, N, N]) => {
@@ -269,7 +289,7 @@ export class SparkBatch {
                 const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
                 const hot: N = mix(whiteHot, body.mul(1.6), uHot)
                 const litA = hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3))))
-                out.assign(vec4(litA.mul(vHotGain), this.opacity.mul(fade).mul(flicker)))
+                out.assign(vec4(litA.mul(hotGain), this.opacity.mul(fade).mul(flicker)))
               }
             })
           }).Else(() => {
@@ -284,7 +304,7 @@ export class SparkBatch {
             } else {
               const litA: N = mix(colour, hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3)))), this.look)
               const shownA: N = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
-              out.assign(vec4(litA.mul(vHotGain), shownA))
+              out.assign(vec4(litA.mul(hotGain), shownA))
             }
           })
           return out
@@ -317,7 +337,7 @@ export class SparkBatch {
 
   /** One spark, born now or `delay` seconds from now (a firework's later stages). */
   emit(at: { x: number; y: number; z: number }, velocity: { x: number; y: number; z: number }, spec: SparkSpec, color: T.Color, delay = 0): void {
-    const i = this.next; this.next = (i + 1) % this.capacity; this.emitted++
+    const i = this.next; const next = i + 1; this.next = next >= this.capacity ? 0 : next; this.emitted++
     const birth = this.clock.value + Math.max(0, delay)
     const expiry = birth + spec.life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
