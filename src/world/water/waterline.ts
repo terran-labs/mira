@@ -355,9 +355,11 @@ export class Waterline {
 
           const baseAlpha = max(lineAlpha, bodyAlpha).toVar()
           const alpha = max(baseAlpha, wetAlpha).toVar()
-          const baseColour = mix(under, lineColour, lineAlpha.div(max(baseAlpha, 1e-3)))
-          const colour = mix(baseColour, dropColOut, wetAlpha.div(max(alpha, 1e-3)))
-          out.assign(vec4(colour, alpha))
+          If(alpha.greaterThan(0.001), () => {
+            const baseColour = mix(under, lineColour, lineAlpha.div(max(baseAlpha, 1e-3)))
+            const colour = mix(baseColour, dropColOut, wetAlpha.div(max(alpha, 1e-3)))
+            out.assign(vec4(colour, alpha))
+          })
         })
       })
       return out
@@ -388,11 +390,12 @@ export class Waterline {
       this.emergedFromWater = this.lastSubmergedKind === 'water'
     }
     this.wasUnder = under
-    const preview = this.emergedFromWater && surfacingDrops.value > 0 && surfacingDetail.value > 0
-    const gain = preview ? Math.max(surfacingDetail.value, waterLensDrops.value) : waterLensDrops.value
-    const dripSeconds = Math.max(0.2, waterLensDripSeconds.value + (preview ? 0.3 : 0))
-    this.surfaced = Math.min(99, this.surfaced + Math.max(0, dt))
-    const dropsActive = !under && this.surfaced < dripSeconds && gain > 0
+    if (this.surfaced < 99) this.surfaced = Math.min(99, this.surfaced + Math.max(0, dt))
+    const canDrip = !under && this.surfaced < 99
+    const preview = canDrip && this.emergedFromWater && surfacingDrops.value > 0 && surfacingDetail.value > 0
+    const gain = canDrip ? (preview ? Math.max(surfacingDetail.value, waterLensDrops.value) : waterLensDrops.value) : 0
+    const dripSeconds = canDrip ? Math.max(0.2, waterLensDripSeconds.value + (preview ? 0.3 : 0)) : DRIP_SECONDS
+    const dropsActive = canDrip && this.surfaced < dripSeconds && gain > 0
     this.previewFilm.value = preview && dropsActive ? 1 : 0
     const nearSea = lensNearSeaNow()
     const probe = waterlineProbeNow()
