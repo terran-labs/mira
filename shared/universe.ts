@@ -106,18 +106,24 @@ function retirementReady(planet: UniversePlanet, report: UniverseRoomReport, now
     && now - Math.max(report.emptySince, planet.lastReservationExpiresAt ?? planet.createdAt) >= policy.minimumEmptyMs
 }
 
-function needsSpare(planet: UniversePlanet, active: readonly UniversePlanet[], now: number): boolean {
-  const others = active.filter(other => other.id !== planet.id && other.biome === planet.biome)
-  if (others.length === 0) return true
+const growthNeeded = Math.floor(growthThreshold) + 1
 
+function needsSpare(planet: UniversePlanet, active: readonly UniversePlanet[], now: number): boolean {
+  let otherCount = 0
   // A single join can cross the threshold on one planet. Unknown counts may already
   // be above it, so only fresh observations can prove the spare is unnecessary.
   let joinsToGrow = 0
-  for (const other of others) {
+  for (let i = 0; i < active.length; i++) {
+    const other = active[i]
+    if (other.id === planet.id || other.biome !== planet.biome) continue
+    otherCount++
     const report = freshReport(other, now)
-    if (report) joinsToGrow += Math.max(0, Math.floor(growthThreshold) + 1 - report.connectedHumans)
+    if (report) {
+      const rem = growthNeeded - report.connectedHumans
+      if (rem > 0) joinsToGrow += rem
+    }
   }
-  return joinsToGrow <= 1
+  return otherCount === 0 || joinsToGrow <= 1
 }
 
 function confirmsDrain(report: UniverseRoomReport, drain: UniverseDrain): boolean {
@@ -134,14 +140,26 @@ function confirmsDrain(report: UniverseRoomReport, drain: UniverseDrain): boolea
 export function decideUniverseLifecycle(snapshot: UniverseSnapshot, now: number): UniverseAction | null {
   if (!Number.isFinite(now)) return null
   const { planets } = snapshot
-  const missing = RECIPE_IDS.find(biome => !planets.some(planet => planet.kind === 'anchor' && planet.biome === biome))
-  if (missing) return { type: 'create', biome: missing, kind: 'anchor' }
+  const anchorBiomes = new Set<RecipeId>()
+  const active: UniversePlanet[] = []
+  const overflow: UniversePlanet[] = []
+  for (let i = 0; i < planets.length; i++) {
+    const planet = planets[i]
+    if (planet.kind === 'anchor') anchorBiomes.add(planet.biome)
+    else overflow.push(planet)
+    if (!planet.drain) active.push(planet)
+  }
+  for (let i = 0; i < RECIPE_IDS.length; i++) {
+    const biome = RECIPE_IDS[i]
+    if (!anchorBiomes.has(biome)) return { type: 'create', biome, kind: 'anchor' }
+  }
 
-  const active = planets.filter(planet => !planet.drain)
-  const overflow = planets.filter(planet => planet.kind === 'overflow').sort((a, b) =>
-    a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  if (overflow.length > 1) {
+    overflow.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  }
 
-  for (const planet of overflow) {
+  for (let i = 0; i < overflow.length; i++) {
+    const planet = overflow[i]
     const { id, generation, drain } = planet
     if (!drain) continue
     const report = freshReport(planet, now)
@@ -154,7 +172,8 @@ export function decideUniverseLifecycle(snapshot: UniverseSnapshot, now: number)
     }
   }
 
-  for (const planet of overflow) {
+  for (let i = 0; i < overflow.length; i++) {
+    const planet = overflow[i]
     const { id, generation } = planet
     const report = freshReport(planet, now)
     if (!planet.drain && report && retirementReady(planet, report, now) && !needsSpare(planet, active, now)) {
@@ -165,14 +184,22 @@ export function decideUniverseLifecycle(snapshot: UniverseSnapshot, now: number)
     }
   }
 
-  for (const biome of RECIPE_IDS) {
-    const sameBiome = planets.filter(planet => planet.biome === biome)
-    const latestCreation = Math.max(snapshot.lastCreatedAt[biome] ?? -Infinity, ...sameBiome.map(planet => planet.createdAt))
-    if (now - latestCreation < policy.creationCooldownMs) continue
-    if (sameBiome.length > 0 && sameBiome.every(planet =>
-      !planet.drain && (freshReport(planet, now)?.connectedHumans ?? 0) > growthThreshold)) {
-      return { type: 'create', biome, kind: 'overflow' }
+  for (let b = 0; b < RECIPE_IDS.length; b++) {
+    const biome = RECIPE_IDS[b]
+    let latestCreation = snapshot.lastCreatedAt[biome] ?? -Infinity
+    let count = 0
+    let allOver = true
+    for (let i = 0; i < planets.length; i++) {
+      const planet = planets[i]
+      if (planet.biome !== biome) continue
+      count++
+      if (planet.createdAt > latestCreation) latestCreation = planet.createdAt
+      if (allOver && (planet.drain || (freshReport(planet, now)?.connectedHumans ?? 0) <= growthThreshold)) {
+        allOver = false
+      }
     }
+    if (now - latestCreation < policy.creationCooldownMs) continue
+    if (count > 0 && allOver) return { type: 'create', biome, kind: 'overflow' }
   }
   return null
 }
