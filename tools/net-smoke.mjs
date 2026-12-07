@@ -834,25 +834,46 @@ try {
     check('match display: A holds, scores in seconds, target 60', held?.mode === 'koth' && held.holderName === 'Alice' && !held.holderIsYou && held.target === 60 && held.scores.find((x) => x.name === 'Alice')?.score >= 2 && held.scores.some((x) => x.you), held)
     await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
 
-    // Re-seat A right before B joins so A has not drifted off a sloped crater rim during the solo scoring wait.
-    await park(a, spotA)
-    await park(b, spotB)
-    // Both pages must have seen the contest before the baseline is taken. The room sends any
-    // point it scored before the hill became contested ahead of the 'contest' update, so a page
-    // that shows "contested" has every earlier point. Waiting on B alone and reading the score on
-    // A raced: on 20 November A's page, at 7 fps, had not yet applied the point scored just
-    // before the contest (9 then 10) while B already showed it (10) and "contested".
-    await settle(() => Promise.all([a, b].map((p) => p.evaluate(() => window.miraNet.game.koth.contested))), (both) => both.every((c) => c === true))
-    const s1 = await score(idA)
-    // A measured window, not a wait for readiness: nobody may score while the hill is contested.
-    await wait(2500)
-    const s2 = await score(idA)
-    const contested = await b.evaluate(() => window.miraNet.game.koth.contested)
-    const hudB = await b.evaluate(() => document.getElementById('hud').textContent)
-    check('B joins and the hill is contested, nobody scores', contested && s2 === s1 && hudB.includes('CONTESTED'), { contested, s1, s2 })
-    const cont = await b.evaluate(() => ({ last: window.__match.at(-1), updates: window.__match.length, botName: window.miraNet.displayName(0xff00) }))
-    check('match display: contested, few updates, seeded bot name', cont.last?.contested === true && cont.last.holderName === null && cont.updates < 40 && cont.botName.startsWith('bot-4242:65280'), cont)
-    await b.screenshot({ path: '/tmp/syn3h-koth.png' })
+    // A teleport stops a buggy for one tick. Hold both positions on the slope while the room
+    // receives their ordinary poses and scores the stationary contest.
+    const heldAxes = []
+    try {
+      for (const [page, spot] of [[a, spotA], [b, spotB]]) {
+        const axes = await page.evaluate(() => {
+          const body = window.mira.player.body
+          const { x, y, z } = body.effectiveInvMass()
+          body.lockTranslations(true, true)
+          return [x > 0, y > 0, z > 0]
+        })
+        heldAxes.push({ page, axes })
+        await park(page, spot)
+      }
+      const readContest = () => Promise.all([a, b].map(page => page.evaluate(([alice, bob]) => {
+        const net = window.miraNet, game = net.game
+        const pos = window.mira.player.body.translation()
+        const peer = net.remotes.get(net.id === alice ? bob : alice)
+        return {
+          contested: game.koth.contested, hud: document.getElementById('hud').textContent.includes('CONTESTED'),
+          alice: game.scores[alice] ?? 0, bob: game.scores[bob] ?? 0,
+          position: [pos.x, pos.y, pos.z], peerAgeMs: peer ? Math.round(performance.now() - peer.lastPushedAt) : null,
+        }
+      }, [idA, idB])))
+      // The room delivers any last solo point before its contest update. Both pages must have
+      // received that update before the scoring window starts.
+      const bothContested = rows => rows.every(r => r.contested && r.hud && r.alice === rows[0].alice && r.bob === rows[0].bob)
+      const { value: before } = await settle(readContest, bothContested)
+      await wait(2500)
+      const after = await readContest()
+      const steady = bothContested(before) && bothContested(after) && after[0].alice === before[0].alice && after[0].bob === before[0].bob
+      check('B joins and the hill is contested, nobody scores', steady, { before, after })
+      const cont = await b.evaluate(() => ({ last: window.__match.at(-1), updates: window.__match.length, botName: window.miraNet.displayName(0xff00) }))
+      check('match display: contested, few updates, seeded bot name', cont.last?.contested === true && cont.last.holderName === null && cont.updates < 40 && cont.botName.startsWith('bot-4242:65280'), cont)
+      await b.screenshot({ path: '/tmp/syn3h-koth.png' })
+    } finally {
+      await Promise.all(heldAxes.map(({ page, axes }) => page.evaluate(([x, y, z]) => {
+        window.mira.player.body.setEnabledTranslations(x, y, z, true)
+      }, axes)))
+    }
 
     // Into the lava lake, if this terrain has one at the summit caldera (or under the zone's centre).
     const lavaSpot = await b.evaluate((zone) => {
