@@ -20,6 +20,9 @@ export const ON_LIFT = .8
 export const PRESS_GROWTH = 43.5 / 35 - 1
 /** Round labels are rasterised this much larger and scaled down at rest, so they stay crisp as they grow (shader-surface.css). */
 const ROUND_LABEL_RASTER = 47 / 35
+const INV_ROUND_LABEL_RASTER = 1 / ROUND_LABEL_RASTER
+const PRESS_END_MS = pressCurve[pressCurve.length - 1][0]
+const RELEASE_END_MS = releaseCurve[releaseCurve.length - 1][0]
 
 /** A button's rest outline: centre x, y and half size z, w, CSS px. Equal halves are a circle. */
 export interface RestBox { readonly x: number; readonly y: number; readonly z: number; readonly w: number }
@@ -52,21 +55,27 @@ export function pressAllowances(boxes: readonly RestBox[], wants: readonly numbe
     let allowed = wi > 0 ? wi : 0
     if (allowed > 0) {
       const bi = boxes[i]
+      const bix = bi.x, biy = bi.y, biz = bi.z, biw = bi.w
       const biRound = isRound(bi)
       for (let j = 0; j < n; j++) {
         if (j === i) continue
         const bj = boxes[j]
-        let sep: number
-        if (biRound && isRound(bj)) {
-          const dx = bi.x - bj.x, dy = bi.y - bj.y
-          sep = Math.sqrt(dx * dx + dy * dy) - bi.z - bj.z
-        } else {
-          sep = Math.max(Math.abs(bi.x - bj.x) - bi.z - bj.z, Math.abs(bi.y - bj.y) - bi.w - bj.w)
-        }
-        const budget = sep - air
         const wj = wants[j]
         const b = wj > 0 ? wj : 0
-        if (wi + b <= budget) continue
+        let budget: number
+        if (biRound && isRound(bj)) {
+          const dx = bix - bj.x, dy = biy - bj.y
+          const sumR = biz + bj.z
+          const need = wi + b + sumR + air
+          const dSq = dx * dx + dy * dy
+          if (need <= 0 || dSq >= need * need) continue
+          budget = Math.sqrt(dSq) - sumR - air
+        } else {
+          const sx = Math.abs(bix - bj.x) - biz - bj.z
+          const sy = Math.abs(biy - bj.y) - biw - bj.w
+          budget = (sx > sy ? sx : sy) - air
+          if (wi + b <= budget) continue
+        }
         allowed = Math.min(allowed, budget <= 0 ? 0 : b > 0 ? budget * wi / (wi + b) : budget)
         if (allowed <= 0) break
       }
@@ -148,7 +157,8 @@ export class GlassPress {
     if (this.moving) {
       const elapsed = now - this.start
       const curve = this.target ? pressCurve : releaseCurve
-      if (elapsed >= curve[curve.length - 1][0] || this.reduced.matches) {
+      const endMs = this.target ? PRESS_END_MS : RELEASE_END_MS
+      if (elapsed >= endMs || this.reduced.matches) {
         this.sizeProgress = this.lift = this.target
         this.moving = false
       } else {
@@ -184,14 +194,16 @@ export class GlassPress {
   apply(growth: number) {
     const { box, radius, face } = this
     if (!box || !radius || !face) return
-    const r = this.restRadius
+    const rest = this.rest
+    const corners = this.corners
+    const r = rest.z < rest.w ? rest.z : rest.w
     const scale = r > 0 ? (r + growth) / r : 1
-    box.z = this.rest.z + growth
-    box.w = this.rest.w + growth
-    radius.set(this.corners.x * scale, this.corners.y * scale, this.corners.z * scale, this.corners.w * scale)
+    box.z = rest.z + growth
+    box.w = rest.w + growth
+    radius.set(corners.x * scale, corners.y * scale, corners.z * scale, corners.w * scale)
     face.w = Math.max(this.lift, this.on ? ON_LIFT : 0)
     if (this.label?.parentNode !== this.button) this.wrapLabel()
-    const labelScale = this.round ? scale / ROUND_LABEL_RASTER : scale
+    const labelScale = isRound(rest) ? scale * INV_ROUND_LABEL_RASTER : scale
     if (this.label && this.labelScale !== labelScale) {
       this.labelScale = labelScale
       this.label.style.transform = labelScale === 1 ? '' : 'scale(' + labelScale + ')'
