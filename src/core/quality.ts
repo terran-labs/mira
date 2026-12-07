@@ -594,6 +594,9 @@ export class QualityGovernor {
   last: FrameWindow | null = null
   /** A level climb that has earned its headroom and waits for a covered moment. */
   canClimbVisible?: (level: QualityLevel) => boolean
+  deferLevelDrops = false
+  revision = 0
+  pendingDrop = false
   pendingLevel: QualityLevel | null = null
   /** True until the first shed: climbs wait a quarter as long. */
   calibrating = true
@@ -749,7 +752,8 @@ export class QualityGovernor {
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   private change(reason: GovernorReason, settleMs = GOVERNOR.settleMs): GovernorChange {
-    this.settle = settleMs; this.clearEvidence(); this.pendingLevel = null
+    this.revision++
+    this.settle = settleMs; this.clearEvidence(); this.pendingLevel = null; this.pendingDrop = false
     return { level: this.level, rung: this.rung, reason, settings: this.settings }
   }
   private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = 0 }
@@ -846,6 +850,7 @@ export class QualityGovernor {
     const clean = w.p95 <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
     this.cleanMs = clean ? this.cleanMs + w.durationMs : 0
+    if (!slow) this.pendingDrop = false
     if (!clean) this.pendingLevel = null
     // Bots come after the post effects and before the resolution: only when they measurably
     // cost frame time, so a device bound by its graphics loses resolution, not company.
@@ -860,6 +865,10 @@ export class QualityGovernor {
     if (slow) {
       const timing = this.shedTiming()
       if (!timing || this.slowMs < timing.shedMs) return null
+      if (this.deferLevelDrops && this.rung === this.ladder.length - 1) {
+        this.pendingDrop = true
+        return null
+      }
       return this.shed()
     }
     const wait = this.climbWaitMs()
@@ -896,6 +905,10 @@ export class QualityGovernor {
     const level = Math.max(0, Math.min(5, this.level + (up ? 1 : -1))) as QualityLevel
     this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.changes++
     return this.change(up ? 'level-climb' : 'level-drop')
+  }
+  applyPendingDrop(): GovernorChange | null {
+    if (!this.pendingDrop || !this.auto || this.levelPinned || this.level === 0 || this.rung !== this.ladder.length - 1) return null
+    return this.shed()
   }
   private shed(): GovernorChange {
     if (this.probe && this.clock < this.probe.until) {
@@ -1072,6 +1085,7 @@ export class QualityController implements QualitySource {
     if(!offer || offer.level!==g.level || g.level===0 || this.disposed)return false
     // The player accepted a lower level: same authority as choosing it, without restoring cost already shed.
     const target = (g.level - 1) as QualityLevel
+    this.governor.pendingDrop = false
     this.manualChange(target, () => {
       if (this.disposed || g.level !== offer.level) return
       g.lowerManualLevel()
@@ -1179,6 +1193,7 @@ export class QualityController implements QualitySource {
   setLevel(level: number) {
     if (this.disposed) return
     const target = levelNumber(level)
+    this.governor.pendingDrop = false
     this.manualChange(target, () => {
       if (this.disposed) return
       this.transient = false
@@ -1257,6 +1272,16 @@ export class QualityController implements QualitySource {
    */
   holdPendingClimb = false
   pendingClimbReady(): boolean { return this.governor.pendingClimbReady() }
+  /** Called only by a preparation that draws the destination before revealing it. */
+  takePendingDrop(): GovernorChange | null {
+    const change = this.governor.applyPendingDrop()
+    if (change) {
+      this.lastReason = change.reason
+      this.settleCoveredPostBudget()
+      this.apply('governor', true)
+    }
+    return change
+  }
   /** Take the pending climb now, as frame() takes it at a covered moment. */
   takePendingClimb(): GovernorChange | null {
     const change = this.governor.applyPendingClimb()
@@ -1268,9 +1293,10 @@ export class QualityController implements QualitySource {
    * `counted` when it ran out of time behind the veil (the device is too slow for `to`); not when
    * the world went away under it.
    */
-  abandonClimb(level: QualityLevel, to: QualityLevel, counted: boolean): void {
+  abandonClimb(level: QualityLevel, to: QualityLevel, counted: boolean, previousRung?: number): void {
     if (counted) this.governor.noteAbandon(to)
     const change = this.governor.reset(level, 'climb-abandoned')
+    if (previousRung !== undefined) this.governor.rung = previousRung
     this.lastReason = change.reason
     this.apply('governor', true)
   }
@@ -1430,6 +1456,7 @@ export class QualityController implements QualitySource {
   }
   attachRenderer(renderer: WebGPURenderer) {
     this.renderer = renderer
+    this.governor.deferLevelDrops = true
     // Sun shadows held off on WebKit and touch devices running WebGPU (flashSwitches.ts), written as
     // the level's own value so nothing is saved as the player's choice.
     gateSunShadows((renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true, !midPassCopyProven())
@@ -1473,6 +1500,14 @@ export class QualityController implements QualitySource {
   }
 
   private applySettings(by: 'player' | 'governor' | 'start', covered: boolean) {
+    if (covered || by === 'player' || this.lastReason === 'thermal' || this.lastReason === 'auto-off') {
+      // Warm the destination's full graph at shed strength. Recovery can raise
+      // uniforms without encountering another cold layout in play.
+      this.holdFullPost = covered && by === 'governor' && this.lastReason === 'level-drop' && this.targetPostBudget === 0
+    }
+    else if (this.lastReason === 'shed' && this.targetPostBudget === 0 && this.budget > 0) {
+      this.holdFullPost = this.reducedPostReady?.() === false
+    }
     this.history.resetEvidence()
     const g = this.governor, level = g.level, budget = LEVELS[level], s = g.settings
     const levelChanged = this.appliedLevel !== level || this.reapply
@@ -1510,6 +1545,8 @@ export class QualityController implements QualitySource {
     }
     return wrote
   }
+  reducedPostReady?: () => boolean
+  holdFullPost = false
   private budget = 1
   private postOn() { return this.governor.ladder[0].post > 0 }
   /**
@@ -1522,7 +1559,7 @@ export class QualityController implements QualitySource {
   private get targetPostBudget() {
     return this.governor.settings.kind === 'base' || this.governor.settings.post > 0 || !this.postOn() ? 1 : 0
   }
-  settleCoveredPostBudget(): void { this.budget = this.targetPostBudget }
+  settleCoveredPostBudget(): void { this.holdFullPost = false; this.budget = this.targetPostBudget }
   /** Tell the governor a post chain is drawing effects (or has stopped), so it can fade them first. */
   setPostActive(on: boolean) { const change = this.governor.setPostActive(on); if (change) { this.lastReason = change.reason; this.apply() } }
   /** Older three-step reading of what the graphics stack can do. Use postTier and the level budget instead. */

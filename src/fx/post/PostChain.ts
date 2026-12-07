@@ -151,6 +151,7 @@ export interface PostChainHost {
    */
   readonly quality: {
     readonly postTier?: PostTier
+    readonly holdFullPost?: boolean
     readonly postBudget?: number
     getQualityState?(): { readonly level: QualityLevel }
     setPostActive?(on: boolean): void
@@ -440,7 +441,7 @@ export class PostChain {
   get selectedGlassPrepared(): boolean {
     if (!this.scope || !this.glass || !liquidSelected()) return false
     const tier = P.postOn.value ? postTier({ on: true, tier: this.host.quality.postTier ?? 'full',
-      shed: 1 - Math.min(1, Math.max(0, this.host.quality.postBudget ?? 1)) }) : 'base'
+      shed: this.host.quality.holdFullPost ? 0 : 1 - Math.min(1, Math.max(0, this.host.quality.postBudget ?? 1)) }) : 'base'
     if (tier === 'off') return false
     const key = this.describeGraph(this.scope.renderer, this.scope.scene, tier).key
     return !!(this.built?.key === key ? this.built : this.standby.get(key))?.glass
@@ -454,6 +455,14 @@ export class PostChain {
     const key = tier === 'off' ? 'off' : this.describeGraph(scope.renderer, scope.scene, tier, preset).key
     this.rememberPreset(preset.level, key, preset.shed)
     return key
+  }
+
+  /** Identity matters: an evicted and rebuilt graph needs its own fleet draw. */
+  reducedTarget(preset: PostGraphPreset): object | undefined {
+    if (!this.scope) return undefined
+    const key = this.describeGraph(this.scope.renderer, this.scope.scene, this.coveredTier(preset), preset).key
+    const graph = this.built?.key === key ? this.built : this.standby.get(key)
+    return graph && (!this.glass || !liquidSelected() || graph.glass) ? graph : undefined
   }
 
   hasRenderPreset(preset: PostGraphPreset): boolean {
@@ -472,7 +481,7 @@ export class PostChain {
     const scope = this.scope
     if (!scope) return false
     const budget = this.host.quality.postBudget
-    const shed = shedOverride ?? (1 - Math.min(1, Math.max(0, budget ?? 1)))
+    const shed = shedOverride ?? (this.host.quality.holdFullPost ? 0 : 1 - Math.min(1, Math.max(0, budget ?? 1)))
     const qualityTier = this.host.quality.postTier ?? 'full'
     const glassOnly = !P.postOn.value && !!this.glass && liquidSelected()
     const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed })
@@ -524,7 +533,7 @@ export class PostChain {
     const level = this.host.quality.getQualityState?.().level
     const qualityTier = this.host.quality.postTier ?? 'full'
     const glassOnly = !P.postOn.value && !!this.glass && liquidSelected()
-    const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed })
+    const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed: this.host.quality.holdFullPost ? 0 : shed })
     // The quality level owns which effects exist, through their strengths. Tier only
     // separates the look alone (base) from a chain that draws effects (lite, full).
     const effects = drawsEffects(tier)

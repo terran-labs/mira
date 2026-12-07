@@ -38,6 +38,42 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
+  it('fades bloom to zero on the live target and switches to the exact reduced target after a covered draw', async () => {
+    const quality = { postTier: 'full' as const, postBudget: 1, holdFullPost: false }
+    const chain = new LivePostChain({ quality }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const renderer = { toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360) } as THREE.WebGPURenderer
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const build = vi.spyOn(chain as never, 'build')
+    const draw = () => chain.render(renderer, scene, camera)
+    const reduced: PostGraphPreset = { level: 4, tier: 'full', shed: true, value: () => undefined }
+    try {
+      draw()
+      const full = chain['built']
+      quality.holdFullPost = true
+      quality.postBudget = 0
+      draw()
+      expect(chain['built']).toBe(full)
+      expect(chain['u'].bloom.value).toBe(0)
+      expect(chain.reducedTarget(reduced)).toBeUndefined()
+      expect(build).toHaveBeenCalledTimes(1)
+      quality.postBudget = 0.25
+      draw()
+      expect(chain['built']).toBe(full)
+      expect(build).toHaveBeenCalledTimes(1)
+      quality.postBudget = 0
+      await chain.warmCovered({ draw, yieldFrame: async () => {} }, reduced)
+      const prepared = chain.reducedTarget(reduced)
+      expect(prepared).toBeDefined()
+      expect(prepared).not.toBe(full)
+      quality.holdFullPost = false
+      draw()
+      expect(chain['built']).toBe(prepared)
+      expect(build).toHaveBeenCalledTimes(2)
+    } finally { chain.dispose(); pipeline.mockRestore() }
+  })
+
   it('draws both underwater focus passes under the veil even when the camera is dry', () => {
     const previous = P.postUnderwaterFocus.value
     const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })

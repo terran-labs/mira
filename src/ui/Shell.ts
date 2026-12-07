@@ -1405,7 +1405,9 @@ export class Shell implements System {
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
   get enteringSavedWorld(): boolean { return this.savedEntering }
+  private returnAfterQuality = false
   openMenu(panel = 'index'): void {
+    this.returnAfterQuality = false
     if (!this.started) return
     const fromPlay = !this.menuVisible
     this.closeAbout()
@@ -1705,6 +1707,7 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
+    if (this.game.prepareGalaxyReturn?.()) { this.returnAfterQuality = true; return }
     this.lobbyAddress?.showPlay(this.room)
     this.sessionNet()?.returnToWorld()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
@@ -1796,6 +1799,10 @@ export class Shell implements System {
     } finally {
       veil.remove()
       this.qualityVeil = null
+      if (this.returnAfterQuality) {
+        this.returnAfterQuality = false
+        if (!this.abort.signal.aborted && this.menuVisible) this.closeMenu()
+      }
     }
   }
 

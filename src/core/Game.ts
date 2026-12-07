@@ -736,6 +736,7 @@ export class Game {
     if (draw && longFrames.tracing) longFrames.probeQueue((this.renderer.backend as { device?: GPUDevice }).device?.queue)
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
+    this.prepareGalaxyDrop(view)
     if (!this.applyingQuality && judged) {
       // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
       // in slices (takeCoveredClimb). A climb to Cinematic or Ultra is applied on the covered frame
@@ -875,11 +876,14 @@ export class Game {
   /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
   abortCoveredClimb(): void { this.climbRun?.abort() }
 
-  private takeCoveredClimb(): Promise<void> {
-    this.climbLevel = this.quality.governor.pendingLevel as QualityLevel
+  private preparingDrop = false
+
+  private takeCoveredClimb(drop = false): Promise<void> {
+    this.preparingDrop = drop
+    this.climbLevel = (drop ? this.quality.governor.level - 1 : this.quality.governor.pendingLevel) as QualityLevel
     this.climbVeiled = false
-    return this.runCoveredClimb().catch(error => console.warn('Covered climb failed', error))
-      .finally(() => { this.climbJob = null; this.climbVeiled = false })
+    return this.runCoveredClimb(drop).catch(error => console.warn('Covered climb failed', error))
+      .finally(() => { this.climbJob = null; this.climbVeiled = false; this.preparingDrop = false })
   }
 
   /**
@@ -898,11 +902,16 @@ export class Game {
    * mid-job stops it at its next step. One climb taken on a single out-of-play frame used to cost a
    * frame of up to half a second and, on WebGPU, a first frame in play of over a second.
    */
-  private async runCoveredClimb(): Promise<void> {
+  private async runCoveredClimb(drop = false): Promise<void> {
     const q = this.quality, from = q.governor.level, start = performance.now()
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const run = this.climbRun = new CoveredClimbRun(CLIMB_VEIL_MS)
-    const check = () => run.check()
+    let undoDrop: (() => void) | undefined
+    let revision: number | undefined
+    const check = () => {
+      if (drop && revision !== undefined && q.governor.revision !== revision) run.abort()
+      run.check()
+    }
     // Between slices: behind an open menu, after input has had its turn (idle callback), then the
     // next frame; behind the veil, the next frame.
     const next = async () => {
@@ -915,12 +924,18 @@ export class Game {
     let climbed = false, to = from
     const work = async () => {
       await frame(); check()
-      if (!q.pendingClimbReady()) return
+      if (drop ? !q.governor.pendingDrop || (this.view() !== 'covered' && !this.climbVeiled) : !q.pendingClimbReady()) return
       this.applyingQuality = true
-      slice(() => { climbed = q.takePendingClimb() !== null })
+      slice(() => {
+        if (drop) {
+          undoDrop = this.takeEntryDrop()
+          climbed = !!undoDrop
+          revision = q.governor.revision
+        } else climbed = q.takePendingClimb() !== null
+      })
       if (!climbed) return
       to = q.governor.level
-      longFrames.event('Covered climb')
+      longFrames.event(drop ? 'Covered level drop' : 'Covered climb')
       progress('Updating graphics settings')
       await frame(); await frame(); check() // systems adopt the new level in their own updates
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
@@ -977,14 +992,18 @@ export class Game {
       slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, done: standInsDone, collect: fleetStandIns }, draws(true)))
       await next()
       progress('Compiling graphics pipelines')
-      if (batch && !await batch.ready()) console.warn('Covered climb: a graphics pipeline failed')
+      if (batch && !await batch.ready()) {
+        if (drop) throw new Error('Could not prepare the deferred graphics level')
+        console.warn('Covered climb: a graphics pipeline failed')
+      }
       check()
       progress('Drawing the new level')
       if (batch) slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, standIns: [...standIns, ...fleetStandIns] }, draws(false)))
       await frame(); check()
       // The first presented frame at the new level: its render scale is applied with it (deferPixelRatio).
       slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16) })
-      await this.finishWorldFrame(run.signal, check, false)
+      const drained = await this.finishWorldFrame(run.signal, check, false)
+      if (drop && !drained) throw new Error('Deferred graphics level did not finish submitting')
       check()
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
       this.applyingQuality = false
@@ -1001,7 +1020,8 @@ export class Game {
       else if (climbed) {
         // Out of time behind the veil counts against the level (backoff, then no more tries this
         // session); a world that went away, or a failure, only puts the level back.
-        q.abandonClimb(from, to, outcome === 'veil')
+        if (drop) undoDrop?.()
+        else q.abandonClimb(from, to, outcome === 'veil')
         this.climbStats.abandoned++
         longFrames.event('Covered climb abandoned')
         console.warn('Covered climb abandoned:', outcome === 'veil' ? `not done ${CLIMB_VEIL_MS / 1000} s after the veil went up` : outcome === 'aborted' ? 'the world changed' : 'it failed')
@@ -1066,6 +1086,7 @@ export class Game {
     signal.addEventListener('abort', cancel, { once: true })
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let applied = false
+    let undoDrop: (() => void) | undefined
     // The level this change replaces, for falling back to if the new one cannot be prepared.
     const previous = this.quality.governor.level
     this.applyingQuality = true
@@ -1076,12 +1097,16 @@ export class Game {
         stop.signal.throwIfAborted()
         applied = true
         apply()
+        // A manual level choice has already cancelled any ordinary drop. Post-only
+        // settings can share this covered fleet preparation with the queued level.
+        if (this.quality.governor.pendingDrop) undoDrop = this.takeEntryDrop()
         this.quality.takePixelRatio() // under the veil: the new scale at once
-        this.quality.settleCoveredPostBudget()
+        if (!undoDrop) this.quality.settleCoveredPostBudget()
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
-        await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        await this.warmVisibleQuality(stop.signal, progress, prepareGlass, !!undoDrop)
+        undoDrop = undefined
         if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
@@ -1103,17 +1128,18 @@ export class Game {
           this.manualQualityFallbacks++
           // The shell queues this behind its veil (Shell.ts manualChange), where the previous level,
           // live a moment ago, prepares at once.
-          this.quality.setLevel(previous)
+          if (!undoDrop) this.quality.setLevel(previous)
         } else if (!applied) apply()
       }
     } finally {
       stop.abort()
+      undoDrop?.()
       signal.removeEventListener('abort', cancel)
       this.applyingQuality = false
     }
   }
 
-  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean): Promise<void> {
+  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean, requireConfirmation = false): Promise<void> {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const submit = () => {
       signal.throwIfAborted()
@@ -1135,6 +1161,9 @@ export class Game {
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
       }
     }
+    const confirm = async (batch: CoveredPipelines) => {
+      if (!await batch.ready() && requireConfirmation) throw new Error('Could not confirm the deferred settings preset')
+    }
     progress('Preparing visible surfaces')
     await frame()
     signal.throwIfAborted()
@@ -1142,7 +1171,7 @@ export class Game {
     if (batch) {
       batch.run(true, submit)
       progress('Compiling graphics pipelines')
-      await batch.ready()
+      await confirm(batch)
     }
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
@@ -1156,7 +1185,7 @@ export class Game {
             draw: () => { if (batch) batch.run(true, submit); else submit() } }, target)
         }
       }
-      if (batch) await batch.ready()
+      if (batch) await confirm(batch)
     }
     // Every look of every bot kind and every parked player vehicle at the new level. This draws
     // only what is on screen now: a look no bot shows at this moment (another detail level, another
@@ -1174,12 +1203,13 @@ export class Game {
         yieldFrame: async () => { if (!batch) await frame(); signal.throwIfAborted() },
       })
       signal.throwIfAborted()
-      if (batch) await batch.ready()
+      if (batch) await confirm(batch)
     }
     progress('Drawing the new level')
     await frame()
     submit()
-    await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
+    const drained = await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
+    if (requireConfirmation && !drained) throw new Error('Deferred settings preset did not finish submitting')
     signal.throwIfAborted()
     // Let the ordinary camera, governor and post chain present both temporal targets
     // behind the veil. A slow GPU drain can leave the camera far from its last draw.
@@ -1193,6 +1223,50 @@ export class Game {
     }
   }
 
+  /** Service ordinary pressure only where the galaxy hides the sliced destination draws. */
+  private prepareGalaxyDrop(view: ReturnType<Game['view']>): void {
+    if (view !== 'covered' || !this.quality.governor.pendingDrop || this.holdDraws || this.applyingQuality ||
+        this.climbJob || !this.onCoveredClimb || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    this.climbJob = this.takeCoveredClimb(true)
+  }
+
+  /** Install the existing bounded veil before the shell reveals an unfinished destination. */
+  prepareGalaxyReturn(): boolean {
+    if (this.view() !== 'covered') return false
+    this.prepareGalaxyDrop('covered')
+    if (!this.climbJob || !this.preparingDrop) return false
+    if (!this.climbVeiled) {
+      this.climbVeiled = true
+      this.onCoveredClimb?.(this.climbLevel, this.climbJob)
+      this.climbRun?.veilShown()
+    }
+    return true
+  }
+
+  private takeEntryDrop(): (() => void) | undefined {
+    const q = this.quality
+    if (!q?.governor?.pendingDrop) return
+    const { level, rung } = q.governor
+    const held = q.holdFullPost
+    const thermalDrops = q.governor.thermalDrops
+    const drop = q.takePendingDrop()
+    if (!drop) return
+    const revision = q.governor.revision
+    return () => {
+      if (q.governor.revision === revision) {
+        q.abandonClimb(level, drop.level, false, rung)
+        q.holdFullPost = held
+      } else if (q.governor.thermalDrops === thermalDrops || q.governor.levelPinned || !q.governor.auto) return
+      if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+      // A cascade-count change replaces the shadow node in both directions. Submit
+      // the restored layout too while the caller still owns the entry/settings cover.
+      q.takePixelRatio()
+      this.viewFit?.fit()
+      this.prepareClimbedLevel({ systems: true, fleet: true }, draw => draw())
+      drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+    }
+  }
+
   /**
    * Build the shaders and pipelines for everything in the scene before play shows it, by
    * drawing two real frames through the post chain with culling off, so what the camera cannot
@@ -1202,6 +1276,9 @@ export class Game {
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
     this.quality?.prepareForEntry?.()
+    const undo = this.quality?.governor?.pendingDrop ? this.takeEntryDrop() : undefined
+    if (!undo && this.quality?.holdFullPost) this.quality.settleCoveredPostBudget()
+    this.preparedReduced = undefined
     this.entryQualityLevel = this.quality?.governor.level
     this.incompleteEntryLevel = this.entryQualityLevel
     const start = performance.now()
@@ -1218,7 +1295,7 @@ export class Game {
       if (label !== undefined) progress?.(label)
     }
     try {
-      const work = this.warmEntry(stop.signal, () => deadline, phase)
+      const work = this.warmEntry(stop.signal, () => deadline, phase, !!undo)
       let result = await withDeadline(work, limit)
       while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
         result = await withDeadline(work, Math.max(1, deadline - performance.now()))
@@ -1232,13 +1309,14 @@ export class Game {
     } finally {
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
+      if (this.incompleteEntryLevel !== undefined) undo?.()
       const end = performance.now()
       recordStartupPrecompile(end - start)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, requireConfirmation = false): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -1337,6 +1415,8 @@ export class Game {
         } else submit()
       })
     }
+    let reducedFleet: Game['preparedReduced']
+    let pipelinesReady = true
     const sweep = async () => {
       const chain = this.postChain
       const governor = this.quality?.governor
@@ -1382,6 +1462,7 @@ export class Game {
           await system.warmCovered(warm)
         } catch (error) {
           check()
+          pipelinesReady = false
           recordEntryWarmIssue('System warm-up failed', index + 1)
           console.warn('Covered system warm-up failed', systemName(system), error)
         }
@@ -1390,7 +1471,13 @@ export class Game {
       // exist, draw their actual poses into the reduced target before any bot arrives.
       if (reduced && bots && chain?.warmCovered) {
         const level = reduced.level
-        await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => draw(undefined, 'quality')) }, reduced)
+        let submitted = false
+        await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => { draw(undefined, 'quality'); submitted = true }) }, reduced)
+        const target = chain.reducedTarget?.(reduced)
+        if (submitted && target) reducedFleet = {
+          target, level, transition: this.quality.levelChanges.at(-1),
+          shadow: Number(params.get('gfx.shadowQuality')?.value), shading: vehicleShading.value,
+        }
       }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
@@ -1461,7 +1548,7 @@ export class Game {
     }
     drawPriority()
     if (drewPriority && batch && discover) {
-      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
+      if (!await batch.ready()) { pipelinesReady = false; recordEntryWarmIssue('Pipeline compilation failed') }
       check()
       discover = false
       try { drawPriority() }
@@ -1469,7 +1556,7 @@ export class Game {
     }
     await sweep()
     if (batch) {
-      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
+      if (!await batch.ready()) { pipelinesReady = false; recordEntryWarmIssue('Pipeline compilation failed') }
       check()
       discover = false
       // Discovery uses the actual scene and renderer cache. Parked models or changed
@@ -1486,15 +1573,19 @@ export class Game {
     // Submission can return before Metal finishes work for the first draw. Drain our
     // world queue while the cover is still opaque, independently of the galaxy renderer.
     await yieldFrame('Finishing graphics')
-    await this.finishWorldFrame(signal, check, true)
+    const finished = await this.finishWorldFrame(signal, check, true)
+    check()
+    if (requireConfirmation && (!finished || !pipelinesReady)) throw new Error('Could not confirm the deferred entry preset')
+    if (finished && pipelinesReady) this.preparedReduced = reducedFleet
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
   }
 
-  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {
+  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<boolean> {
     const backend = this.renderer.backend as { device?: GPUDevice; gl?: WebGL2RenderingContext }
     if (backend.device) {
       const result = await withDeadline(backend.device.queue.onSubmittedWorkDone(), 2_000)
       if (entry && !signal.aborted && !result.ok) recordEntryWarmIssue(result.reason === 'timeout' ? 'GPU completion timed out' : 'GPU completion failed')
+      return result.ok
     } else if (backend.gl) {
       const gl = backend.gl
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
@@ -1502,10 +1593,12 @@ export class Game {
         try {
           gl.flush()
           const deadline = performance.now() + 2_000
-          while (!gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+          while (!gl.isContextLost()) {
+            const result = gl.clientWaitSync(fence, 0, 0)
+            if (result !== gl.TIMEOUT_EXPIRED) return result !== gl.WAIT_FAILED
             if (performance.now() >= deadline) {
               if (entry) recordEntryWarmIssue('GPU completion timed out')
-              break
+              return false
             }
             check()
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
@@ -1513,13 +1606,18 @@ export class Game {
         } finally { gl.deleteSync(fence) }
       }
     }
+    return false
   }
 
+  private preparedReduced?: {
+    target: object; level: QualityLevel; transition?: QualityController['levelChanges'][number]; shadow: number; shading: number
+  }
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
     readonly activeGraphKey?: string | null
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
+    reducedTarget?(preset: AdjacentRenderPreset): object | undefined
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
     needsLiveBuild?(shedOverride?: number): boolean
   }) | null = null
@@ -1530,6 +1628,14 @@ export class Game {
    */
   setPostChain(chain: Game['postChain']): void {
     this.postChain = chain
+    this.preparedReduced = undefined
+    this.quality.reducedPostReady = () => {
+      const level = this.quality.governor.level
+      const proof = this.preparedReduced
+      return !!proof && proof.level === level && proof.transition === this.quality.levelChanges.at(-1) &&
+        proof.shadow === Number(params.get('gfx.shadowQuality')?.value) && proof.shading === vehicleShading.value &&
+        proof.target === chain?.reducedTarget?.(this.quality.renderPreset(level, true, true))
+    }
     this.quality.governor.canClimbVisible = level => {
       const last = this.quality.levelChanges.at(-1)
       if (last?.from !== level) return false

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Scene } from 'three/webgpu'
 import { Game } from '../../src/core/Game'
 import { params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, effectiveQuality, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
@@ -278,6 +279,103 @@ describe('levels, fine-tuning and the governor', () => {
     play(c, 60000, 40); expect(c.getQualityState().level).toBe(4)
     c.dispose()
   })
+  it('keeps the live Cinematic preset until its destination is drawn under an opaque galaxy', async () => {
+    const { c, events } = await boot({ adapter: 'available' })
+    const renderer = { backend: { isWebGPUBackend: true }, setPixelRatio: vi.fn(), render: vi.fn() }
+    c.attachRenderer(renderer as never)
+    c.setLevel(4)
+    c.setAuto(true)
+    c.setPostActive(true)
+    c.reducedPostReady = () => false
+    params.set('lava.particleBudget', 480)
+    play(c, 60000, 40)
+    expect(c.postBudget).toBe(0)
+    expect(c.holdFullPost).toBe(true)
+    const floor = effectiveQuality()
+    const notifications = events.length
+    expect(c.governor.pendingDrop).toBe(true)
+    play(c, 8000, 40)
+    expect(effectiveQuality()).toBe(floor)
+    expect(events).toHaveLength(notifications)
+    vi.stubGlobal('requestAnimationFrame', (tick: () => void) => setTimeout(tick, 0))
+    const game = Object.assign(Object.create(Game.prototype), {
+      quality: c, renderer, postChain: null, view: () => 'lobby', scene: new Scene(), systems: [],
+      onCoveredClimb: vi.fn(), finishWorldFrame: vi.fn(async () => true), climbStats: { taken: 0 },
+
+      prepareClimbedLevel: vi.fn(() => {
+        expect(c.governor.level).toBe(3)
+        expect(params.get('gfx.shadowQuality')?.value).toBe(presetFor(3)['gfx.shadowQuality'])
+      }),
+    })
+    game.prepareGalaxyReturn()
+    expect(c.governor.level).toBe(4)
+    expect(game.prepareClimbedLevel).not.toHaveBeenCalled()
+    expect(params.get('gfx.shadowQuality')?.value).toBe(presetFor(4)['gfx.shadowQuality'])
+    game.view = () => 'covered'
+    game.prepareGalaxyDrop('covered')
+    expect(game.climbJob).toBeInstanceOf(Promise)
+    expect(game.onCoveredClimb).not.toHaveBeenCalled()
+    game.prepareGalaxyReturn()
+    expect(game.onCoveredClimb).toHaveBeenCalledWith(3, game.climbJob)
+    await game.climbJob
+    expect(game.prepareClimbedLevel).toHaveBeenCalled()
+    expect(game.finishWorldFrame).toHaveBeenCalledOnce()
+    expect(c.holdFullPost).toBe(true)
+    expect(c.postBudget).toBe(0)
+    expect(renderer.render).toHaveBeenCalledOnce()
+    expect(c.levelChanges.at(-1)).toMatchObject({ from: 4, to: 3, covered: true })
+    expect(params.get('lava.particleBudget')?.value).toBe(480)
+    expect(c.governor.pendingDrop).toBe(false)
+    c.dispose()
+  })
+
+  it('submits the restored fleet after a failed covered confirmation and respects a newer manual choice', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    c.governor.deferLevelDrops = true
+    c.setLevel(4); c.setAuto(true)
+    play(c, 60000, 40)
+    vi.stubGlobal('requestAnimationFrame', (tick: () => void) => setTimeout(tick, 0))
+    const drawn: number[] = []
+    const game = Object.assign(Object.create(Game.prototype), {
+      quality: c, renderer: { backend: {}, render: vi.fn() }, postChain: null, scene: new Scene(), systems: [],
+      view: () => 'covered', onCoveredClimb: vi.fn(), finishWorldFrame: vi.fn(async () => false),
+      prepareClimbedLevel: () => drawn.push(c.governor.level), climbStats: { abandoned: 0 },
+    })
+    game.prepareGalaxyDrop('covered')
+    await game.climbJob
+    expect(drawn).toContain(3)
+    expect(drawn.at(-1)).toBe(4)
+    expect(c.governor.level).toBe(4)
+    expect(c.governor.pendingDrop).toBe(false)
+    play(c, 60000, 40)
+    game.finishWorldFrame = async () => { c.setLevel(2); return false }
+    game.prepareGalaxyDrop('covered')
+    await game.climbJob
+    expect(c.getQualityState()).toMatchObject({ level: 2, pinned: true })
+    c.dispose()
+  })
+
+  it('cancels a pending ordinary drop on recovery, manual selection or an emergency thermal drop at the floor', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    c.governor.deferLevelDrops = true
+    c.setLevel(4)
+    c.setAuto(true)
+    play(c, 60000, 40)
+    expect(c.governor.pendingDrop).toBe(true)
+    play(c, 4000, 14)
+    expect(c.takePendingDrop()).toBeNull()
+    play(c, 60000, 40)
+    expect(c.governor.pendingDrop).toBe(true)
+    c.setLevel(4)
+    expect(c.takePendingDrop()).toBeNull()
+    c.setAuto(true)
+    play(c, 60000, 40)
+    expect(c.governor.pendingDrop).toBe(true)
+    expect(c.governor.noteThermal(GOVERNOR.thermalDropAt)).toMatchObject({ reason: 'thermal', level: 3 })
+    expect(c.takePendingDrop()).toBeNull()
+    c.dispose()
+  })
+
   it('takes a level climb at a covered moment and records what it built', async () => {
     // The automatic ceiling held to High's own ratio: no resolution to earn first, the level climb is the first move.
     const { c } = await boot({ adapter: 'available', local: store({ [MAX_RATIO_KEY]: String(LEVELS[3].pixelRatio) }) })

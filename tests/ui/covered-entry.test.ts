@@ -6,6 +6,18 @@ import { startupReportLines } from '../../src/core/diagnostics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { Shell } from '../../src/ui/Shell'
 
+it('keeps keyboard and touch suspended when Return is waiting for a covered destination draw', () => {
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    started: true, menuVisible: true, game: { prepareGalaxyReturn: () => true, input: { suspended: true } },
+    touch: { enabled: false }, overlay: { hidden: false },
+  })
+  shell.closeMenu()
+  expect(shell.game.input.suspended).toBe(true)
+  expect(shell.touch.enabled).toBe(false)
+  expect(shell.overlay.hidden).toBe(false)
+  expect(shell.returnAfterQuality).toBe(true)
+})
+
 function entry(systems: System[], gpuDone: () => Promise<void>) {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))

@@ -161,6 +161,9 @@ How the governor applies them:
   the resolution axis in play, whatever the level; a level only says where on the axis it
   starts (the table's start pixel ratio). The top in force is the display's ratio, the highest
   automatic render scale or the player's chosen render resolution, whichever is lowest.
+- During driving, Auto can ease post effects, reduce costly bot work and lower render scale.
+  When a lower level needs a new shadow or shader layout, Auto keeps the current preset until
+  it can prepare the lower one under cover. The native thermal guard can still drop a level immediately.
 - **Heat is heard before it is felt**, in the Mira app only. The app reports Android's thermal
   status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
   climbs at the hold status and drops a level at each step to the drop status and past it. A
