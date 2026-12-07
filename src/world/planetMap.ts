@@ -106,10 +106,9 @@ function valueNoise(t: Float32Array, x: number, y: number, z: number): number {
   const fx0 = Math.floor(x), fy0 = Math.floor(y), fz0 = Math.floor(z)
   let fx = x - fx0, fy = y - fy0, fz = z - fz0
   fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz)
-  const m = LATTICE - 1
-  const x0 = fx0 & m, y0 = fy0 & m, z0 = fz0 & m, x1 = (x0 + 1) & m, y1 = (y0 + 1) & m, z1 = (z0 + 1) & m
-  const r00 = (z0 * LATTICE + y0) * LATTICE, r10 = (z0 * LATTICE + y1) * LATTICE
-  const r01 = (z1 * LATTICE + y0) * LATTICE, r11 = (z1 * LATTICE + y1) * LATTICE
+  const x0 = fx0 & 31, y0 = fy0 & 31, z0 = fz0 & 31, x1 = (x0 + 1) & 31, y1 = (y0 + 1) & 31, z1 = (z0 + 1) & 31
+  const r00 = ((z0 << 5) | y0) << 5, r10 = ((z0 << 5) | y1) << 5
+  const r01 = ((z1 << 5) | y0) << 5, r11 = ((z1 << 5) | y1) << 5
   const ab = t[r00 + x0] + (t[r00 + x1] - t[r00 + x0]) * fx, cd = t[r10 + x0] + (t[r10 + x1] - t[r10 + x0]) * fx
   const ef = t[r01 + x0] + (t[r01 + x1] - t[r01 + x0]) * fx, gh = t[r11 + x0] + (t[r11 + x1] - t[r11 + x0]) * fx
   const lo = ab + (cd - ab) * fy, hi = ef + (gh - ef) * fy
@@ -132,15 +131,18 @@ function stamp(grid: Float32Array, n: number, half: number, cell: number, x: num
   const cx = Math.round((x + half) * invCell), cz = Math.round((z + half) * invCell)
   const z0 = Math.max(0, cz - r), z1 = Math.min(n - 1, cz + r)
   const x0 = Math.max(0, cx - r), x1 = Math.min(n - 1, cx + r)
-  for (let iz = z0; iz <= z1; iz++) {
-    const dz = -half + iz * cell - z
+  const dxStart = -half + x0 * cell - x
+  let dz = -half + z0 * cell - z
+  for (let iz = z0; iz <= z1; iz++, dz += cell) {
     const dz2 = dz * dz
+    if (dz2 >= maxDistSq) continue
+    const remSq = maxDistSq - dz2
     const row = iz * n
-    for (let ix = x0; ix <= x1; ix++) {
-      const dx = -half + ix * cell - x
-      const d2 = dx * dx + dz2
-      if (d2 >= maxDistSq) continue
-      const t = 0.5 + (radius - Math.sqrt(d2)) * inv3Cell
+    let dx = dxStart
+    for (let ix = x0; ix <= x1; ix++, dx += cell) {
+      const dx2 = dx * dx
+      if (dx2 >= remSq) continue
+      const t = 0.5 + (radius - Math.sqrt(dx2 + dz2)) * inv3Cell
       const v = (t >= 1 ? 1 : t <= 0 ? 0 : t) * value
       if (v > grid[row + ix]) grid[row + ix] = v
     }
@@ -158,9 +160,13 @@ function overlays(data: TerrainData): Overlays {
   for (const p of pools) stamp(liquid, n, half, cell, p.x, p.z, p.radius)
   for (const r of rivers) for (const p of r.points) stamp(liquid, n, half, cell, p.x, p.z, Math.max(r.width * 0.5, cell * 0.75))
   const t = data.trees
+  const invCell = 1 / cell
   for (let i = 0; i + 3 < t.length; i += 4) {
-    const ix = Math.round((t[i] + half) / cell), iz = Math.round((t[i + 2] + half) / cell)
-    if (ix >= 0 && iz >= 0 && ix < n && iz < n) trees[iz * n + ix] = Math.min(1, trees[iz * n + ix] + 0.5)
+    const ix = Math.round((t[i] + half) * invCell), iz = Math.round((t[i + 2] + half) * invCell)
+    if (ix >= 0 && iz >= 0 && ix < n && iz < n) {
+      const idx = iz * n + ix
+      trees[idx] = Math.min(1, trees[idx] + 0.5)
+    }
   }
   return { n, cell, liquid, trees }
 }
@@ -176,9 +182,10 @@ function bilerp(grid: Float32Array, n: number, i: number, fx: number, fz: number
 
 /** Share of the tile above the sea, read from the generated heights. */
 function landShareOf(data: TerrainData, seaLevel: number): number {
+  const heights = data.heights
   let above = 0
-  for (const h of data.heights) if (h > seaLevel) above++
-  return above / data.heights.length
+  for (let i = 0; i < heights.length; i++) if (heights[i] > seaLevel) above++
+  return above / heights.length
 }
 
 // ---------------------------------------------------------------------------------------
@@ -258,8 +265,10 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   }
 
   // Value noise read twice on turned axes and averaged: one read alone shows its lattice as squares.
-  const soft = (x: number, y: number, z: number, f: number, o: number) =>
-    (valueNoise(N, x * f + o, y * f, z * f) + valueNoise(N, (x * 0.8 - z * 0.6) * f * 1.37 + o + 17.3, (y * 0.8 + x * 0.36) * f * 1.37, (z * 0.8 + x * 0.48 + y * 0.36) * f * 1.37)) * 0.5
+  const soft = (x: number, y: number, z: number, f: number, o: number) => {
+    const f2 = f * 1.37
+    return (valueNoise(N, x * f + o, y * f, z * f) + valueNoise(N, (x * 0.8 - z * 0.6) * f2 + o + 17.3, (y * 0.8 + x * 0.36) * f2, (z * 0.8 + x * 0.48 + y * 0.36) * f2)) * 0.5
+  }
   // Bare ground for the far side of a world with no sea: the palette mottled at two scales,
   // with dark basins, so it reads as the same dust as the mapped square.
   const farGround = (nx: number, ny: number, nz: number) => {
@@ -306,6 +315,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     for (let li = 0; li < CRATER_LAYERS.length; li++) {
       const layer = CRATER_LAYERS[li]
       const scale = layer[0], thresh = layer[1] * craterScale, salt = layer[2]
+      const saltSeed = salt + seedI, s1 = salt + 1, s2 = salt + 2, s3 = salt + 3, s4 = salt + 4
       // A crater reaches at most 0.45 of a cell from its centre: only the cells within that of this point.
       const px = nx * scale, py = ny * scale, pz = nz * scale, ix = Math.floor(px - 0.45), iy = Math.floor(py - 0.45), iz = Math.floor(pz - 0.45)
       const ax = Math.floor(px + 0.45) - ix, ay = Math.floor(py + 0.45) - iy, az = Math.floor(pz + 0.45) - iz
@@ -315,12 +325,14 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
           const cy = iy + b
           for (let c = 0; c <= az; c++) {
             const cz = iz + c
-            const h = hash3(cx, cy, cz, salt + seedI)
+            const h = hash3(cx, cy, cz, saltSeed)
             if (h > thresh) continue
-            const ox = cx + hash3(cx, cy, cz, salt + 1) - px, oy = cy + hash3(cx, cy, cz, salt + 2) - py, oz = cz + hash3(cx, cy, cz, salt + 3) - pz
-            const radius = 0.14 + 0.22 * hash3(cx, cy, cz, salt + 4)
-            const maxR = radius * 1.25
+            const ox = cx + hash3(cx, cy, cz, s1) - px, oy = cy + hash3(cx, cy, cz, s2) - py, oz = cz + hash3(cx, cy, cz, s3) - pz
             const dSq = ox * ox + oy * oy + oz * oz
+            // Max possible maxR is (0.14 + 0.22) * 1.25 = 0.45 (dSq = 0.2025): skip 4th hash outside it.
+            if (dSq > 0.2025) continue
+            const radius = 0.14 + 0.22 * hash3(cx, cy, cz, s4)
+            const maxR = radius * 1.25
             if (dSq > maxR * maxR) continue
             const dist = Math.sqrt(dSq)
             const d = dist / radius
@@ -334,7 +346,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     return shade
   }
   // Dry ground at world (x, z), height h, into col. Returns how much a lake or river covers it.
-  const ground = (h: number, gi: number, fx: number, fz: number, wx: number, wz: number, nx: number, ny: number, nz: number): number => {
+  const groundAt = (h: number, gi: number, fx: number, fz: number, ogi: number, ofx: number, ofz: number, nx: number, ny: number, nz: number): number => {
     const slope = bilerp(slopeGrid, n, gi, fx, fz), shade = bilerp(shadeGrid, n, gi, fx, fz)
     // Mottling on the sphere itself, so it has no seam where the tile wraps.
     // (Finer grain than this is the lobby shader's, at close range: see Galaxy.)
@@ -356,11 +368,6 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     }
     // Beach.
     if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)
-    // Shared bilinear coords for the fine overlay grids (trees and inland liquid).
-    let ogx = (wx + half) * ovInvCell, ogz = (wz + half) * ovInvCell
-    ogx = ogx < 0 ? 0 : ogx > ovMaxIdx ? ovMaxIdx : ogx
-    ogz = ogz < 0 ? 0 : ogz > ovMaxIdx ? ovMaxIdx : ogz
-    const oix = ogx | 0, oiz = ogz | 0, ofx = ogx - oix, ofz = ogz - oiz, ogi = oiz * ovN + oix
     // Trees.
     const tree = bilerp(ov.trees, ovN, ogi, ofx, ofz)
     if (tree > 0) mixInto(col, C.tree, clamp01(tree * 1.4) * 0.75)
@@ -383,16 +390,10 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     }
     return 0
   }
-  // The tile at world (x, z): sets col, returns how wet it is (0 dry ground, 1 sea). The coast
-  // is blended across a couple of metres of height, so it is a smooth curve, not stair steps.
-  const tile = (wx: number, wz: number, nx: number, ny: number, nz: number): number => {
-    let gx = (wx + half) * invCell, gz = (wz + half) * invCell
-    gx = gx < 0 ? 0 : gx > maxIdx ? maxIdx : gx
-    gz = gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz
-    const ix = gx | 0, iz = gz | 0, fx = gx - ix, fz = gz - iz, gi = iz * n + ix
+  const tileIndexed = (gi: number, fx: number, fz: number, ogi: number, ofx: number, ofz: number, nx: number, ny: number, nz: number): number => {
     const h = bilerp(H, n, gi, fx, fz), t = dry ? 1 : smooth(seaLevel - 1.5, seaLevel + 1.5, h)
     let wet = 0
-    if (t > 0) { wet = ground(h, gi, fx, fz, wx, wz, nx, ny, nz); if (t < 1) { land[0] = col[0]; land[1] = col[1]; land[2] = col[2] } }
+    if (t > 0) { wet = groundAt(h, gi, fx, fz, ogi, ofx, ofz, nx, ny, nz); if (t < 1) { land[0] = col[0]; land[1] = col[1]; land[2] = col[2] } }
     if (t < 1) {
       // Sea: shallower water lightens, a lava sea glows brighter toward its shore.
       liquid(lavaSea, smooth(lavaSea ? -30 : -60, 0, h - seaLevel), nx, ny, nz)
@@ -400,6 +401,19 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       wet = wet * t + (1 - t) * seaWet
     }
     return wet
+  }
+  // The tile at world (x, z): sets col, returns how wet it is (0 dry ground, 1 sea). The coast
+  // is blended across a couple of metres of height, so it is a smooth curve, not stair steps.
+  const tile = (wx: number, wz: number, nx: number, ny: number, nz: number): number => {
+    let gx = (wx + half) * invCell, gz = (wz + half) * invCell
+    gx = gx < 0 ? 0 : gx > maxIdx ? maxIdx : gx
+    gz = gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz
+    const ix = gx | 0, iz = gz | 0
+    let ogx = (wx + half) * ovInvCell, ogz = (wz + half) * ovInvCell
+    ogx = ogx < 0 ? 0 : ogx > ovMaxIdx ? ovMaxIdx : ogx
+    ogz = ogz < 0 ? 0 : ogz > ovMaxIdx ? ovMaxIdx : ogz
+    const oix = ogx | 0, oiz = ogz | 0
+    return tileIndexed(iz * n + ix, gx - ix, gz - iz, oiz * ovN + oix, ogx - oix, ogz - oiz, nx, ny, nz)
   }
   // The same world's ground where the tile does not reach: noise of its land share.
   const beyond = (nx: number, ny: number, nz: number): number => {
@@ -414,13 +428,24 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   }
 
   const keep: RGB = [0, 0, 0]
-  // Precompute longitude trig and wrapped world X once per column (512x fewer trig calls than per-pixel).
+  // Precompute longitude trig, wrapped world X, and X bilinear grid indices once per column.
   const cosLon = new Float64Array(width), sinLon = new Float64Array(width), wxTable = new Float64Array(width)
+  const ixTable = new Int32Array(width), fxTable = new Float64Array(width)
+  const oixTable = new Int32Array(width), ofxTable = new Float64Array(width)
   for (let px = 0; px < width; px++) {
     const lon = ((px + 0.5) / width) * Math.PI * 2 - Math.PI
     cosLon[px] = Math.cos(lon)
     sinLon[px] = Math.sin(lon)
-    wxTable[px] = wrap(lon * perRadian)
+    const wx = wrap(lon * perRadian)
+    wxTable[px] = wx
+    let gx = (wx + half) * invCell
+    gx = gx < 0 ? 0 : gx > maxIdx ? maxIdx : gx
+    const ix = gx | 0
+    ixTable[px] = ix; fxTable[px] = gx - ix
+    let ogx = (wx + half) * ovInvCell
+    ogx = ogx < 0 ? 0 : ogx > ovMaxIdx ? ovMaxIdx : ogx
+    const oix = ogx | 0
+    oixTable[px] = oix; ofxTable[px] = ogx - oix
   }
   const volcano = data.layout.volcano
   const vx = volcano.x, vz = volcano.z, vRad = volcano.radius, vRadSq = vRad * vRad, invVRad = 1 / vRad
@@ -433,6 +458,12 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     // Polar caps: frost on a water world (thicker on a snowy one), dark crust on a lava sea.
     const polar = smooth(0.93, 0.985, Math.abs(sinLat))
     const wz = wrap(-lat * perRadian)
+    let gz = (wz + half) * invCell
+    gz = gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz
+    const iz = gz | 0, fz = gz - iz, izRow = iz * n
+    let ogz = (wz + half) * ovInvCell
+    ogz = ogz < 0 ? 0 : ogz > ovMaxIdx ? ovMaxIdx : ogz
+    const oiz = ogz | 0, ofz = ogz - oiz, oizRow = oiz * ovN
     const dzV = wz - vz, dzVSq = dzV * dzV
     const rowOff = py * width * 4
     const ny = sinLat
@@ -443,7 +474,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       let wet = 0
       if (away < 1) {
         const wx = wxTable[px]
-        wet = tile(wx, wz, nx, ny, nz)
+        wet = tileIndexed(izRow + ixTable[px], fxTable[px], fz, oizRow + oixTable[px], ofxTable[px], ofz, nx, ny, nz)
         // The polar projection below owns the summit. Across the repeating longitude
         // bands continue the surrounding lowlands instead of painting extra calderas.
         const dxV = wx - vx
@@ -468,7 +499,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       }
       if (polar > 0 && ny < 0.96) {
         if (lavaSea && wet > 0.5) mixInto(col, C.crust, polar * 0.7)
-        else if (!lavaSea && !dry) { mixInto(col, C.snow, polar * (snowy ? 0.9 : 0.35)); wet *= 1 - polar * (snowy ? 0.9 : 0.35) }
+        else if (!lavaSea && !dry) { const pAmt = polar * (snowy ? 0.9 : 0.35); mixInto(col, C.snow, pAmt); wet *= 1 - pAmt }
       }
       // Project the real caldera and its ridges onto a tangent plane at the pole.
       if (polarBlend > 0) {
@@ -482,7 +513,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       const o = rowOff + px * 4
       // Alpha is dryness: 255 ground, 0 open sea, lake or river. The lobby reads it for
       // glints on water and the glow of lava, so it never has to guess from the colour.
-      out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2]; out[o + 3] = Math.round(255 * (1 - clamp01(wet)))
+      out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2]; out[o + 3] = (255 * (1 - clamp01(wet)) + 0.5) | 0
     }
   }
   const pad = data.layout.spawns[0]
