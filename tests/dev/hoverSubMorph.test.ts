@@ -2,45 +2,118 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { visibleBounds } from '../../src/dev/vehicleLab/logic'
 import { HoverSubRig, SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
+import { HoverBody } from '../../src/vehicles/hover/HoverBody'
+import { LOWWING, LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 
 /**
- * The vehicle lab's hover to submarine study (issue #373). The owner, 6 December 2026: nothing
- * may drop through what looks like a solid surface; the pieces have to assemble mechanically.
- * These hold that: through every morph of every variation, no panel, fin, shell or carriage that
- * moves in the open reaches into the hull, every pose is finite, and a morph there and back
- * ends where it began.
+ * The vehicle lab's hover to submarine study (issue #373, second pass). The owner, 6 December
+ * 2026: start from the body of the current hovercraft and add Spirula's accents to the
+ * underwater mode; above water only the rear fin may change. These hold that: at the surface
+ * every variation is the live hovercraft, vertex for vertex, plus at most a fin root; every
+ * pose from hover to submarine is finite and moves smoothly; and a morph there and back ends
+ * where it began.
  */
 describe('hover to submarine study', () => {
   const rig = new HoverSubRig()
-  const bounds = (o: THREE.Object3D) => { o.updateMatrixWorld(true); return visibleBounds(o).clone() }
   const schemes = SUB_SCHEMES.map((s, i) => [s.id, i] as const)
-  /** A panel's hinge edge bows a few millimetres off its straight hinge line; more than this is a part through the skin. */
-  const SKIN = .012
+  const shown = (o: THREE.Object3D, root: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p && p !== root.parent; p = p.parent) if (!p.visible) return false; return true }
+  /** Every vertex of the meshes on show under `root`, in the craft's frame, to the tenth of a millimetre. */
+  const vertices = (root: THREE.Object3D): Set<string> => {
+    root.updateMatrixWorld(true)
+    const out = new Set<string>(), p = new THREE.Vector3()
+    root.traverse(o => {
+      if (!(o instanceof THREE.Mesh) || !shown(o, root)) return
+      const position = o.geometry.getAttribute('position')
+      for (let i = 0; i < position.count; i++) {
+        p.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld)
+        out.add(`${Math.round(p.x * 1e4)},${Math.round(p.y * 1e4)},${Math.round(p.z * 1e4)}`)
+      }
+    })
+    return out
+  }
+  /** Each mesh on show with its vertices in the craft's frame, for measuring how far a step moves them. */
+  const cloud = (): Map<THREE.Mesh, Float32Array> => {
+    rig.object.updateMatrixWorld(true)
+    const out = new Map<THREE.Mesh, Float32Array>(), p = new THREE.Vector3()
+    rig.object.traverse(o => {
+      if (!(o instanceof THREE.Mesh) || !shown(o, rig.object)) return
+      const position = o.geometry.getAttribute('position'), flat = new Float32Array(position.count * 3)
+      for (let i = 0; i < position.count; i++) { p.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld); flat[i * 3] = p.x; flat[i * 3 + 1] = p.y; flat[i * 3 + 2] = p.z }
+      out.set(o, flat)
+    })
+    return out
+  }
 
-  it('has the five variations, each with its own hull', () => {
-    expect(SUB_SCHEMES.map(s => s.id)).toEqual(['argonaut', 'sepia', 'ammonite', 'spirula', 'abalone'])
-    expect(new Set(SUB_SCHEMES.map(s => JSON.stringify(s.hull.rows))).size).toBe(5)
+  it('has four variations, all in the hovercraft’s own paint, that differ in fins, lights, tail or drive', () => {
+    expect(SUB_SCHEMES.map(s => s.id)).toEqual(['mantle', 'dive', 'veil', 'lantern'])
+    for (const s of SUB_SCHEMES) { expect(s.paint).toBe(LOWWING.paint); expect(s.accent).toBe(LOWWING.accent) }
+    const signature = (s: typeof SUB_SCHEMES[number]) => JSON.stringify([s.fins.map(f => [f.kind, f.z0, f.z1]), s.lines, s.tail, s.drive, s.bowplanes])
+    expect(new Set(SUB_SCHEMES.map(signature)).size).toBe(SUB_SCHEMES.length)
   })
 
-  it.each(schemes)('%s stays finite and keeps every moving part out of the hull, from hover to submarine', (id, scheme) => {
-    for (let i = 0; i <= 100; i += 2) {
-      rig.setHeight(.3 + .75 * i / 100)
-      rig.pose(scheme, i / 100, i * .13)
-      rig.spin(.016, .5)
+  it.each(schemes)('%s at the surface is the live hovercraft, vertex for vertex', (id, scheme) => {
+    const live = new HoverBody(LOWWING_SPEC, 0, false, false)
+    const real = vertices(live.object)
+    rig.pose(scheme, 0, 0)
+    const study = vertices(rig.body.object)
+    expect(real.size).toBeGreaterThan(5000)
+    // Nothing of the hovercraft is missing or moved, and its body shows nothing the game's does not.
+    let missing = 0, extra = 0
+    for (const v of real) if (!study.has(v)) missing++
+    for (const v of study) if (!real.has(v)) extra++
+    expect(missing, `${id}: vertices of the live hull missing at the surface`).toBe(0)
+    expect(extra, `${id}: vertices at the surface that the live hull does not have`).toBe(0)
+    live.dispose()
+  })
+
+  it.each(schemes)('%s adds nothing above water but the fin roots the owner allowed', (id, scheme) => {
+    rig.pose(scheme, 0, 0)
+    const allowed = rig.allowedAtSurface()
+    expect(rig.surfaceParts(), id).toEqual(allowed)
+    // Only a variation with its own tail has anything to show, and it is a fin root and its capped stage.
+    expect(allowed).toEqual(SUB_SCHEMES[scheme].tail === 'torpedo' ? [] : ['tail-fin-root', 'tail-fin-stage'])
+    // As a submarine it shows its fins.
+    rig.pose(scheme, 1, 0)
+    expect(rig.surfaceParts().some(name => name.endsWith('-fin'))).toBe(true)
+  })
+
+  it.each(schemes)('%s stays finite and moves smoothly from hover to submarine', (id, scheme) => {
+    let last: Map<THREE.Mesh, Float32Array> | null = null
+    let widest = 0
+    for (let i = 0; i <= 100; i++) {
+      rig.setHeight(.3 + .4 * i / 100)
+      // Time and the helm are held still, so what moves between steps is the morph alone.
+      rig.setHelm(.5)
+      rig.pose(scheme, i / 100, 2)
+      rig.spin(0, .5)
       expect(rig.matrices().every(Number.isFinite), `${id} at ${i} %`).toBe(true)
-      const box = bounds(rig.object)
+      const box = visibleBounds(rig.object).clone()
       expect([...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite), `${id} bounds at ${i} %`).toBe(true)
-      const deepest = rig.clearance()
-      expect(deepest.depth, `${id} at ${i} %: ${deepest.part} is ${(deepest.depth * 1000).toFixed(1)} mm inside the hull`).toBeLessThan(SKIN)
+      const now = cloud()
+      for (const [mesh, flat] of now) {
+        for (let k = 0; k < flat.length; k++) if (!Number.isFinite(flat[k])) throw new Error(`${id} at ${i} %: ${mesh.parent?.name} has a vertex that is not finite`)
+        const before = last?.get(mesh)
+        if (!before || before.length !== flat.length) continue
+        for (let k = 0; k < flat.length; k += 3) {
+          const d = Math.hypot(flat[k] - before[k], flat[k + 1] - before[k + 1], flat[k + 2] - before[k + 2])
+          if (d > widest) widest = d
+        }
+      }
+      last = now
     }
+    // One percent of the morph never moves any point of the craft more than a hand's width.
+    expect(widest, `${id}: the furthest any vertex moves in one percent of the morph, metres`).toBeLessThan(.09)
+    expect(widest).toBeGreaterThan(0)
   })
 
   it.each(schemes)('%s returns to its hover shape after a full morph', (_id, scheme) => {
+    rig.setHeight(.3); rig.setHelm(0)
     rig.pose(scheme, 0, 3)
-    const rest = rig.matrices()
+    const rest = rig.matrices(), hull = vertices(rig.body.object)
     rig.pose(scheme, 1, 7)
     expect(rig.matrices()).not.toEqual(rest)
     rig.pose(scheme, 0, 3)
     expect(rig.matrices()).toEqual(rest)
+    expect(vertices(rig.body.object)).toEqual(hull)
   })
 })

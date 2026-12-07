@@ -274,7 +274,7 @@ begins). To compare variations, return several designs; give them a `group` to r
 | `src/dev/vehicleLab/underwater.ts` | What the underwater look is made of: the caustic net, the water backdrop and the silt. |
 | `src/dev/vehicleLab/materials.ts` | Preview materials, lamps and headlight beams. |
 | `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle), `hoverSubMorph.ts` (the hover to submarine study). |
-| `src/dev/vehicleLab/hoverSub/` | The hover to submarine study: `hull.ts` is the organic hull and the panels cut from it, `rig.ts` holds the five variations and moves them, `effects.ts` is what the drive does to the air and the water, `parts.ts` and `materials.ts` are the fittings' shapes and light. |
+| `src/dev/vehicleLab/hoverSub/` | The hover to submarine study: `rig.ts` draws the game's own hovercraft body and holds the four ways of dressing it, `hull.ts` is the hull as numbers for placing parts on it, `effects.ts` is what the drive does to the air and the water, `parts.ts` and `materials.ts` are the fittings' shapes and light. |
 
 ## Design studies extras
 
@@ -289,39 +289,39 @@ begins). To compare variations, return several designs; give them a `group` to r
 
 ## Hover to submarine study
 
-`?vehicle=hover-sub-morph` (issue #373, after #295) shows five organic hovercraft that become
-submarines, to choose between before the game's hovercraft is changed. It is a lab study: nothing
-under `src/vehicles/` is edited or drawn.
+`?vehicle=hover-sub-morph` (issue #373, second pass) shows the game's own hovercraft with four
+ways of becoming a Spirula submarine, to choose between before the game's hovercraft is changed.
+It is a lab study: nothing under `src/vehicles/` is edited.
 
-The owner's direction of 6 December 2026, after the first study: the Cuttlefish's large glowing
-side fins are the theme; the hull is Nautilus-style organics, for contrast with the hard metallic
-vehicles; the rear takes Torpedo's sweeping spoiler and two-stage tail fin, with a permanent fin
-in hover that grows a second section as a submarine; Manta is dropped; and the hull itself is
-reshaped so that nothing drops through a surface that looks solid.
+The owner's direction of 6 December 2026, on the first pass's five organic hulls: "I love the way
+Spirula looks underwater, but it looks terrible as a hovercraft above ground. You were supposed
+to start with the body style we had from our current hovercraft and add these accents and
+structural details to the underwater mode ... I did give you permission to modify the rear fin
+design above water, for example, but not to completely resculpt the body down into a simple
+shape."
 
-So each variation is its own hull (`hoverSub/hull.ts`): one lofted shell with growth ribs and a
-shell marking, and a real channel pressed into each flank for the mantle fin. What the five share:
+So every variation draws the live body (`HoverBody` over the Lowwing design, at full detail, with
+the wing sweep, retracting lift blisters, chine light and Torpedo fittings it carries for
+`hover.subMode`). At 0 % that body is all there is, vertex for vertex, except that two variations
+stand a low fin root on the rear deck. What comes out of it as it dives:
 
-- **Mantle fins** rooted on the floor of the flank channels. They slide out, level off and ripple.
-- **Fairing petals** cut from the hull's own skin, flush over the channel in hover, each swinging
-  clear on its own hinge, one after another from nose to tail.
-- **A tail fin in two stages**: a sleeve that is always there, and a second stage nested inside
-  it whose lit tip caps the sleeve in hover and which rises along the fin's own rake.
-- **A spoiler that sweeps back**, its two halves pivoting inside a bullet fairing on the fin.
-- **Live effects** (`hoverSub/effects.ts`): in hover, a maglev cushion on the floor, a field
-  column under each belly pad, dust blown out along the floor, and a thrust flame with sparks;
-  as a submarine, the fins' own light, wash rings and bubbles behind each propulsor, and
-  headlight beams. They cross over with the morph.
+- **Fins**: lit membranes rooted under the chine's ledge. They slide out, level off and ripple aft.
+- **Light**: a lateral line, ribs branching up the flank, or a brow round the canopy's foot, each
+  drawing itself from nose to tail. The canopy and chine take the game's own underwater light.
+- **Tail**: the game's two-stage dorsal fin, or a second stage rising out of a permanent root.
+- **Drive**: the game's twin ring ducts, or one propulsor on a boom drawn out of the stern duct.
+- **Live effects** (`hoverSub/effects.ts`): in hover, a cushion on the floor, a field column under
+  each of the real lift ports and dust blown out along the floor; as a submarine, the fins' own
+  light, wash and bubbles behind each drive, and dive lamps. They cross over with the morph.
 
 What sets each apart:
 
-| Variation | Hull | Fin channel | Tail | Drive |
-| --- | --- | --- | --- | --- |
-| **1 Argonaut** | Teardrop with nautilus growth ribs and bands | Eight petals hinge up | Spoiler in a bullet on the fin | Pump-jet whose twelve nozzle petals close down |
-| **2 Sepia** | Broad, low, pleated, zebra-marked | Always open: the fins stand half out, angled down, as a maglev skirt in hover | Spoiler tips rest on end plates, which fold into stern planes | Twin ring thrusters on carriages that draw rods out of sockets |
-| **3 Ammonite** | Short tall dome with a whorl coiled on its back | Six petals hinge down and stay out as strakes | Short fin, modest sweep | Three drive rings telescope out of the nozzle |
-| **4 Spirula** | Long, slender, smooth, with a lateral line of light | Nine pairs of lips part up and down | The tallest fin, a small spoiler swept hard | Pump-jet |
-| **5 Abalone** | Smooth, with a two-part carapace over the back | Seven petals hinge up | End plates; the fin rises between the parted shells | Pump-jet; the carapace halves swing apart over lit gills |
+| Variation | Fins | Light | Tail | Drive | Above water |
+| --- | --- | --- | --- | --- | --- |
+| **1 Mantle** | One long fin down each flank | Lateral line with ribs | The game's two-stage dorsal fin | One propulsor out of the stern duct, turning with the helm | The live hovercraft, nothing added |
+| **2 Dive** | Swept dive fins forward, a mantle fin aft | Lateral line | The game's dorsal fin, with its bow planes | The game's twin ring ducts | The live hovercraft, nothing added |
+| **3 Veil** | Three overlapping scallops, out of step | Ribs with no line | A tall sail rising out of a root; the wing sweeps 12 degrees further | The game's twin ring ducts | A low fin root on the rear deck |
+| **4 Lantern** | Broad pectorals and trailing tail streamers | Canopy brow and lateral line | A canted pair rising out of roots | One propulsor out of the stern duct | Two low canted fin roots beside the cowl |
 
 The panel over the view (and under **Submarine** in the sidebar) has the variation, a line saying
 what it is, **Hover** and **Sub** (which play the morph one way or the other), **Auto** (there
@@ -329,22 +329,24 @@ and back, over and over), the **Morph** slider, the lighting (**Surface** or **U
 under **What moves, and how it swims** the mechanism and the handling it is paired with. The
 address bar keeps the variation, morph and lighting, so a copied link reopens them:
 
-- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=argonaut&morph=0&env=surface`
-- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=sepia&morph=100&env=underwater`
-- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=ammonite&morph=55&env=surface`
-- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=spirula&morph=100&env=underwater&auto=1`
-- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=abalone&morph=100&env=underwater`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=mantle&morph=0&env=surface`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=dive&morph=100&env=underwater`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=veil&morph=55&env=surface`
+- `vehicle-lab.html?vehicle=hover-sub-morph&scheme=lantern&morph=100&env=underwater&auto=1`
 
-For scripted frames: `control('sub.scheme', 0..4)`, `control('sub.morph', 0..100)`,
+For scripted frames: `control('sub.scheme', 0..3)`, `control('sub.morph', 0..100)`,
 `control('sub.sub', true)` to play, `control('sub.auto', true)`, `control('sub.underwater', true)`.
 `tools/hover-sub-shots.mjs` captures every variation and builds contact sheets.
 
-`tests/dev/hoverSubMorph.test.ts` holds the mechanical promise: through every morph of every
-variation, no petal, fin, shell or carriage that moves in the open reaches into the hull.
+`tests/dev/hoverSubMorph.test.ts` holds the owner's requirement: at the surface every variation
+is the live hovercraft vertex for vertex and adds nothing but its fin roots, every pose from
+hover to submarine is finite and no point moves more than a hand's width in one percent of the
+morph, and a morph there and back ends where it began.
 
-What the study does not do: the two fin stages, the spoiler roots and the drive rings nest inside
-one another without modelled seals; the dust is drawn as soft sprites with no heat shimmer; and
-the handling notes are intent, not a physics model. A variation chosen for the game would need
+What the study does not do: the fins, the propulsor and the fin stages come out of the body
+without modelled doors or seals, as the game's own Torpedo fittings do; the hull's underwater
+caustic light is on the added parts only; the dust is drawn as soft sprites with no heat shimmer;
+and the handling notes are intent, not a physics model. A variation chosen for the game would need
 its level of detail, its collision shape and its swimming model built.
 
 ## The live lab
