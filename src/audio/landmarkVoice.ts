@@ -56,6 +56,9 @@ const TONE_NORM = 1 / (2 * WEIGHTS.reduce((a, b) => a + b, 0))
 const BASE = 0.15
 /** dB the chord is down at the edge of its range before the last fade. */
 const EDGE_DB = 22
+const EDGE_DECAY = (-EDGE_DB / 20) * Math.LN10
+const INV_FADE_BAND = 1 / 0.3
+const INV_PAN_SPAN = 1 / 26
 
 function hash(n: number): number {
   let h = Math.imul((n | 0) + 0x9e3779b9, 0x45d9f3b)
@@ -78,11 +81,19 @@ export function landmarkChord(kind: number, seed: number): LandmarkChord {
   const s = Number.isFinite(seed) ? seed : 0
   const shift = Math.floor(hash(s) * 5) - 2
   const root = ROOTS[k] * 2 ** (shift / 12)
-  const tones = LANDMARK_MODES[k].map(r => root * r)
+  const mode = LANDMARK_MODES[k]
   // Half the landmarks lift their second tone an octave: the same chord, voiced wider.
-  if (hash(s + 1) < 0.5) tones[1] *= 2
-  const beats = tones.map((_, i) => 0.12 + 0.3 * hash(s + 2 + i))
-  const shimmer = [tones[1] * 4, tones[2] * 4, tones[3] * 3]
+  const t1 = root * mode[1] * (hash(s + 1) < 0.5 ? 2 : 1)
+  const t2 = root * mode[2]
+  const t3 = root * mode[3]
+  const tones = [root * mode[0], t1, t2, t3]
+  const beats = [
+    0.12 + 0.3 * hash(s + 2),
+    0.12 + 0.3 * hash(s + 3),
+    0.12 + 0.3 * hash(s + 4),
+    0.12 + 0.3 * hash(s + 5),
+  ]
+  const shimmer = [t1 * 4, t2 * 4, t3 * 3]
   return { tones, beats, shimmer }
 }
 
@@ -95,8 +106,8 @@ export function landmarkLevel(distance: number, range: number): number {
   const r = Math.max(1, Number.isFinite(range) ? range : 360)
   const t = (Number.isFinite(distance) ? Math.max(0, distance) : Infinity) / r
   if (!(t < 1)) return 0
-  const fade = Math.min(1, (1 - t) / 0.3)
-  return 10 ** (-EDGE_DB * t / 20) * fade * fade * (3 - 2 * fade)
+  const fade = Math.min(1, (1 - t) * INV_FADE_BAND)
+  return Math.exp(EDGE_DECAY * t) * fade * fade * (3 - 2 * fade)
 }
 
 export interface LandmarkMix {
@@ -134,14 +145,14 @@ export function landmarkMix(
     out.gain = 0
     out.cutoff = 420 + 1600 * sw
     out.shimmer = 0
-    out.pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
+    out.pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) * INV_PAN_SPAN)))
     return out
   }
   const distance = Math.sqrt(dSq)
   const open = landmarkLevel(distance, r)
   const level = Math.max(0, Math.min(2, Number.isFinite(volume) ? volume : 0)) * Math.min(1, effect)
   const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
-  const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
+  const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) * INV_PAN_SPAN)))
   if (open === 0) {
     out.gain = 0
     out.cutoff = 420 + 1600 * sw
@@ -253,7 +264,8 @@ export class LandmarkVoice {
     if (this.disposed) return this.last
     const visit = sanctuaryVisit
     const phenomena = monumentPhenomena.value
-    if (!s.active && this.lastGain === 0 && this.lastShimmer === 0 && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
+    if ((!s.active || !enabled) && this.lastGain === 0 && this.lastShimmer === 0 && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
+      this.last.gain = 0; this.last.cutoff = 420; this.last.shimmer = 0; this.last.pan = 0
       return this.last
     }
     if (s.active && (!this.chordInit || s.kind !== this.chordKind || s.seed !== this.chordSeed)) {
@@ -298,8 +310,8 @@ export class LandmarkVoice {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    for (const o of this.sources) { try { o.stop() } catch { /* never started */ } }
-    for (const node of this.nodes) node.disconnect()
+    for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started */ } }
+    for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
     this.nodes.length = 0
   }
 }
