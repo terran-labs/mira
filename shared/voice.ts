@@ -47,6 +47,14 @@ export const VOICE_TURN_TTL_S = 30 * 60
 export const VOICE_TURN_REFRESH = 0.75
 
 const encoder = new TextEncoder()
+const SDP_START = /^v=0\r?\n/
+const LINE_SPLIT = /\r?\n/
+const RTPMAP_OPUS = /^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?$/i
+const BANDWIDTH_AS = /^b=AS:(\d+)$/i
+const FMTP_LINE = /^a=fmtp:(\d+)\s+(.+)$/i
+const MID_PATTERN = /^[A-Za-z0-9_#.-]{1,16}$/
+const ICE_URL_PATTERN = /^(stun|turns?):[^\s]{1,200}$/
+const ICE_PORT53 = /:53(\?|$)/
 
 function boundedText(value: unknown, maxBytes: number): value is string {
   return typeof value === 'string' && value.length <= maxBytes && encoder.encode(value).length <= maxBytes
@@ -54,7 +62,7 @@ function boundedText(value: unknown, maxBytes: number): value is string {
 
 /** An SDP from a browser: bounded, and shaped like a session description. */
 export function cleanSdp(value: unknown): string | null {
-  return boundedText(value, MAX_VOICE_SDP_BYTES) && /^v=0\r?\n/.test(value) ? value : null
+  return boundedText(value, MAX_VOICE_SDP_BYTES) && SDP_START.test(value) ? value : null
 }
 
 /**
@@ -67,23 +75,26 @@ export function cleanPublishSdp(value: unknown, mid: string): string | null {
   if (!sdp || !mid) return null
   const endsWithCrLf = sdp.endsWith('\r\n')
   const endsWithLf = sdp.endsWith('\n')
-  const rawLines = sdp.split(/\r?\n/)
-  if (endsWithLf && rawLines.at(-1) === '') rawLines.pop()
+  const rawLines = sdp.split(LINE_SPLIT)
+  if (endsWithLf && rawLines[rawLines.length - 1] === '') rawLines.pop()
   let mediaIndex = -1
   for (let i = 0; i < rawLines.length; i++) {
-    if (!rawLines[i].startsWith('m=')) continue
-    if (mediaIndex >= 0 || !rawLines[i].startsWith('m=audio ')) return null
+    const line = rawLines[i]
+    if (!line.startsWith('m=')) continue
+    if (mediaIndex >= 0 || !line.startsWith('m=audio ')) return null
     mediaIndex = i
   }
   if (mediaIndex < 0) return null
-  const mediaLines = rawLines.slice(mediaIndex)
-  if (!mediaLines.some(line => line === `a=mid:${mid}`)) return null
+  const expectedMid = `a=mid:${mid}`
+  let hasMid = false
   const opusPts = new Set<string>()
-  for (const line of mediaLines) {
-    const match = /^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?$/i.exec(line)
+  for (let i = mediaIndex; i < rawLines.length; i++) {
+    const line = rawLines[i]
+    if (line === expectedMid) { hasMid = true; continue }
+    const match = RTPMAP_OPUS.exec(line)
     if (match) opusPts.add(match[1])
   }
-  if (!opusPts.size) return null
+  if (!hasMid || !opusPts.size) return null
 
   const out: string[] = []
   let hasAs = false
@@ -93,12 +104,12 @@ export function cleanPublishSdp(value: unknown, mid: string): string | null {
     let line = rawLines[i]
     if (i > mediaIndex) {
       if (firstAttrAt < 0 && line.startsWith('a=')) firstAttrAt = out.length
-      const asMatch = /^b=AS:(\d+)$/i.exec(line)
+      const asMatch = BANDWIDTH_AS.exec(line)
       if (asMatch) {
         hasAs = true
         line = `b=AS:${Math.min(64, Number(asMatch[1]))}`
       } else {
-        const fmtpMatch = /^a=fmtp:(\d+)\s+(.+)$/i.exec(line)
+        const fmtpMatch = FMTP_LINE.exec(line)
         if (fmtpMatch && opusPts.has(fmtpMatch[1])) {
           seenFmtp.add(fmtpMatch[1])
           line = `a=fmtp:${fmtpMatch[1]} ${clampOpusFmtp(fmtpMatch[2])}`
@@ -119,10 +130,12 @@ export function cleanPublishSdp(value: unknown, mid: string): string | null {
 }
 
 function clampOpusFmtp(params: string): string {
-  const parts = params.split(';').map(p => p.trim()).filter(Boolean)
+  const parts = params.split(';')
   const kept: string[] = []
   let bitrate = 48_000
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim()
+    if (!part) continue
     const eq = part.indexOf('=')
     const key = (eq >= 0 ? part.slice(0, eq) : part).trim().toLowerCase()
     const val = eq >= 0 ? Number(part.slice(eq + 1).trim()) : NaN
@@ -139,7 +152,7 @@ function clampOpusFmtp(params: string): string {
 
 /** A media id as the browser reports it: short, printable. */
 export function cleanMid(value: unknown): string | null {
-  return typeof value === 'string' && /^[A-Za-z0-9_#.-]{1,16}$/.test(value) ? value : null
+  return typeof value === 'string' && MID_PATTERN.test(value) ? value : null
 }
 
 /** A generation number the room issued. */
@@ -151,7 +164,8 @@ export function isVoiceGen(value: unknown): value is number {
 export function cleanIds(value: unknown, max = 64): number[] | null {
   if (!Array.isArray(value) || value.length > max) return null
   const ids = new Set<number>()
-  for (const id of value) {
+  for (let i = 0; i < value.length; i++) {
+    const id = value[i]
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return null
     ids.add(id)
   }
@@ -164,14 +178,19 @@ export function cleanIds(value: unknown, max = 64): number[] | null {
  * slows gathering).
  */
 export function cleanIceServers(raw: unknown): VoiceIceServer[] {
-  const list = Array.isArray(raw) ? raw : []
+  if (!Array.isArray(raw)) return []
   const out: VoiceIceServer[] = []
-  for (const entry of list.slice(0, 8)) {
+  const limit = Math.min(8, raw.length)
+  for (let i = 0; i < limit; i++) {
+    const entry = raw[i]
     if (!entry || typeof entry !== 'object') continue
     const e = entry as Record<string, unknown>
-    const urls = (Array.isArray(e.urls) ? e.urls : [e.urls])
-      .filter((u): u is string => typeof u === 'string' && /^(stun|turns?):[^\s]{1,200}$/.test(u) && !/:53(\?|$)/.test(u))
-      .slice(0, 8)
+    const rawUrls = Array.isArray(e.urls) ? e.urls : [e.urls]
+    const urls: string[] = []
+    for (let j = 0; j < rawUrls.length && urls.length < 8; j++) {
+      const u = rawUrls[j]
+      if (typeof u === 'string' && ICE_URL_PATTERN.test(u) && !ICE_PORT53.test(u)) urls.push(u)
+    }
     if (!urls.length) continue
     const server: VoiceIceServer = { urls }
     if (typeof e.username === 'string' && e.username.length <= 512) server.username = e.username
