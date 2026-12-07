@@ -130,6 +130,11 @@ function whiteNoise(context: BaseAudioContext): AudioBuffer {
   return buffer
 }
 
+const EMPTY_TONE_OPTS: { to?: number; delay?: number; type?: OscillatorType } = {}
+const EMPTY_BURST_OPTS: { delay?: number; sweep?: number } = {}
+const ICE_MODES: readonly (readonly [number, number])[] = [[1, 0.55], [1.55, 0.4], [2.26, 0.3]]
+const GLASS_FREQS: readonly number[] = [2300, 3650, 5100, 6900]
+
 /**
  * Play one impact into `output`. A bounded one-shot: every node is stopped and disconnected
  * when it ends, and `onEnd` is called. The returned function ends it at once.
@@ -144,9 +149,10 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
   const master = context.createGain(); master.gain.value = level; nodes.push(master)
   /** Where the voices go: the master, or for a vehicle a lowpass in front of it that opens with strength. */
   let bus: AudioNode = master
+  const noiseBuf = whiteNoise(context)
 
   /** A sine (or other wave) that starts at `hz`, optionally glides to `to`, and dies away over `decay` seconds. */
-  const tone = (hz: number, peak: number, decay: number, o: { to?: number; delay?: number; type?: OscillatorType } = {}) => {
+  const tone = (hz: number, peak: number, decay: number, o: { to?: number; delay?: number; type?: OscillatorType } = EMPTY_TONE_OPTS) => {
     const at = now + (o.delay ?? 0), osc = context.createOscillator(), gain = context.createGain()
     osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(hz, at)
     if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, at + decay)
@@ -155,9 +161,9 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
     nodes.push(osc, gain); sources.push(osc); until(at + decay + 0.02, osc)
   }
   /** Noise through one filter with its own envelope. `sweep` moves the filter to that frequency as it decays. */
-  const burst = (type: BiquadFilterType, hz: number, q: number, peak: number, attack: number, decay: number, o: { delay?: number; sweep?: number } = {}) => {
+  const burst = (type: BiquadFilterType, hz: number, q: number, peak: number, attack: number, decay: number, o: { delay?: number; sweep?: number } = EMPTY_BURST_OPTS) => {
     const at = now + (o.delay ?? 0), source = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain()
-    source.buffer = whiteNoise(context); source.loop = true
+    source.buffer = noiseBuf; source.loop = true
     filter.type = type; filter.Q.value = q; filter.frequency.setValueAtTime(hz, at)
     if (o.sweep) filter.frequency.exponentialRampToValueAtTime(o.sweep, at + attack + decay)
     gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + attack); gain.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay)
@@ -207,12 +213,12 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
     case 'ice':
       tone(85, 0.3, 0.16 * long, { to: 50 })
       burst('bandpass', 3800 * tune, 2, 0.5, 0.001, 0.04)
-      for (const [ratio, decay] of [[1, 0.55], [1.55, 0.4], [2.26, 0.3]] as const) tone(1900 * ratio * tune, 0.11, decay * long)
+      for (let i = 0; i < ICE_MODES.length; i++) tone(1900 * ICE_MODES[i][0] * tune, 0.11, ICE_MODES[i][1] * long)
       break
     case 'glass':
       tone(90, 0.25, 0.1 * long, { to: 55 })
       burst('highpass', 5000, 0.7, 0.3, 0.001, 0.03)
-      for (const hz of [2300, 3650, 5100, 6900]) tone(hz * tune * (1 + (random() - 0.5) * 0.06), 0.09, (0.25 + random() * 0.25) * long)
+      for (let i = 0; i < GLASS_FREQS.length; i++) tone(GLASS_FREQS[i] * tune * (1 + (random() - 0.5) * 0.06), 0.09, (0.25 + random() * 0.25) * long)
       // Shards, falling after.
       for (let i = 0; i < 2 + Math.round(4 * s); i++) tone(3000 + random() * 5000, 0.05, 0.06 + random() * 0.08, { delay: 0.06 + random() * 0.4 })
       break
@@ -235,9 +241,9 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
   if (directOut) master.connect(output)
 
   let ended = false
-  const clean = () => { if (ended) return; ended = true; for (const node of nodes) node.disconnect(); onEnd() }
+  const clean = () => { if (ended) return; ended = true; for (let i = 0; i < nodes.length; i++) nodes[i].disconnect(); onEnd() }
   if (lastSource) lastSource.onended = clean
-  return () => { for (const source of sources) { try { source.stop() } catch { /* already stopped */ } } clean() }
+  return () => { for (let i = 0; i < sources.length; i++) { try { sources[i].stop() } catch { /* already stopped */ } } clean() }
 }
 
 type Tone = (hz: number, peak: number, decay: number, o?: { to?: number; delay?: number; type?: OscillatorType }) => void
@@ -334,9 +340,13 @@ export class ScrapeVoice {
   private readonly grit: BiquadFilterNode
   private ended = false
   private released = false
+  private lastLevel = NaN
+  private lastBand = NaN
+  private lastGrit = NaN
   constructor(private readonly context: BaseAudioContext, output: AudioNode, hull?: string, seed = 1, private readonly onEnd: () => void = () => {}) {
     const keep = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
-    const noise = (offset: number) => { const n = keep(context.createBufferSource()); n.buffer = whiteNoise(context); n.loop = true; n.start(context.currentTime, offset); this.sources.push(n); return n }
+    const noiseBuf = whiteNoise(context)
+    const noise = (offset: number) => { const n = keep(context.createBufferSource()); n.buffer = noiseBuf; n.loop = true; n.start(context.currentTime, offset); this.sources.push(n); return n }
     const filter = (type: BiquadFilterType, hz: number, q: number) => { const f = keep(context.createBiquadFilter()); f.type = type; f.frequency.value = hz; f.Q.value = q; return f }
     const gain = (value: number) => { const g = keep(context.createGain()); g.gain.value = value; return g }
     const h = hullOf(hull), r = ((seed * 2654435761) >>> 0) / 4294967296
@@ -356,9 +366,11 @@ export class ScrapeVoice {
     if (this.released) return
     const t = this.context.currentTime, v = Number.isFinite(slide) ? Math.max(0, slide) : 0
     const level = unit((v - 0.4) / 9) ** 0.7 * 0.3 * (0.55 + 0.45 * unit(press)) * scrapeVolume.value
-    this.out.gain.setTargetAtTime(level, t, 0.03)
-    this.band.frequency.setTargetAtTime(Math.min(3500, 420 + 140 * v) * impactBrightness.value, t, 0.05)
-    this.grit.frequency.setTargetAtTime(Math.min(6000, 1400 + 200 * v), t, 0.05)
+    const bandFreq = Math.min(3500, 420 + 140 * v) * impactBrightness.value
+    const gritFreq = Math.min(6000, 1400 + 200 * v)
+    if (level !== this.lastLevel) { this.lastLevel = level; this.out.gain.setTargetAtTime(level, t, 0.03) }
+    if (bandFreq !== this.lastBand) { this.lastBand = bandFreq; this.band.frequency.setTargetAtTime(bandFreq, t, 0.05) }
+    if (gritFreq !== this.lastGrit) { this.lastGrit = gritFreq; this.grit.frequency.setTargetAtTime(gritFreq, t, 0.05) }
   }
   /** Fade out, then clean up. */
   release(): void {
