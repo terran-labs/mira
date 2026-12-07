@@ -11,16 +11,25 @@
 /** The public room's internal name. Protocol only; never shown or written into an address. */
 export const DEFAULT_ROOM = 'lobby'
 
+const NON_ROOM_RE = /[^a-z0-9_-]+/g
+const TRIM_DASH_RE = /^-+|-+$/g
+const PUBLIC_ROOM_RE = /^public-[a-z0-9]+$/
+const PARALLEL_ROOM_RE = /^p-[a-z0-9]{22}$/
+
 /** The server's room name rules (server/util.ts roomName): one room, however it is typed. */
 export const canonicalRoom = (room: string): string =>
-  room.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || DEFAULT_ROOM
+  room.trim().toLowerCase().replace(NON_ROOM_RE, '-').replace(TRIM_DASH_RE, '').slice(0, 32) || DEFAULT_ROOM
 
 /**
  * True for a public room: no room at all, old links that said ?room=lobby, and a planet's public
  * room by its internal name, "public-<recipe>" (core/publicWorlds.ts). None is ever written into
  * an address. DEFAULT_ROOM stays the sentinel for "the public room of whichever planet".
  */
-export const isDefaultRoom = (room: string | null | undefined): boolean => !room?.trim() || canonicalRoom(room) === DEFAULT_ROOM || /^public-[a-z0-9]+$/.test(canonicalRoom(room))
+export function isDefaultRoom(room: string | null | undefined): boolean {
+  if (!room || !room.trim()) return true
+  const canonical = canonicalRoom(room)
+  return canonical === DEFAULT_ROOM || PUBLIC_ROOM_RE.test(canonical)
+}
 
 /** The room an address asks for. No ?room= means the public room. */
 export function roomFromQuery(query: URLSearchParams): string {
@@ -35,4 +44,9 @@ export function writeRoom(url: URL, room: string): URL {
 
 /** The room in words for people: "Public room" for the default, otherwise its name. */
 /** A parallel universe (net/parallel.ts, "p-" and 22 random characters) is never named in words. */
-export const roomLabel = (room: string): string => isDefaultRoom(room) ? 'Public room' : /^p-[a-z0-9]{22}$/.test(canonicalRoom(room)) ? 'Parallel universe' : room
+export function roomLabel(room: string): string {
+  if (!room.trim()) return 'Public room'
+  const canonical = canonicalRoom(room)
+  if (canonical === DEFAULT_ROOM || PUBLIC_ROOM_RE.test(canonical)) return 'Public room'
+  return PARALLEL_ROOM_RE.test(canonical) ? 'Parallel universe' : room
+}
