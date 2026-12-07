@@ -182,6 +182,14 @@ export class Underwater {
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
       const lit = vec3(output.rgb).toVar()
+      const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
+        const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+        return s.mul(s).mul(float(3).sub(s.mul(2)))
+      }
+      const invHermite = (x: N, hi: number, invSpan: number): T.Node<'float'> => {
+        const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+        return s.mul(s).mul(float(3).sub(s.mul(2)))
+      }
       if (!waterSurfaceMaterials.has(builder.material)) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
@@ -193,11 +201,11 @@ export class Underwater {
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
             const distance = distSq.sqrt()
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
-            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, below))).mul(float(1).sub(smoothstep(40, 160, distance)))
+            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM))).mul(invHermite(distance, 160, 1 / 120))
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
-              const upFace = smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10)))).toVar()
+              const upFace = hermite(flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10))), 0.12, 1 / 0.43).toVar()
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
                 const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
@@ -212,14 +220,14 @@ export class Underwater {
                 const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
                 // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
                 If(s.abs().lessThan(0.92), () => {
-                  const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
+                  const lines = invHermite(s.abs(), 0.4, 2.5).toVar()
                   // A slow second pattern dims and brightens the network so it never reads as a grid.
                   const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
                   const mainSq = lines.mul(lines).toVar()
                   const shift = r.add(causticSunDisp).toVar()
                   const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
                   const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-                  const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
+                  const lines2 = invHermite(s2.abs(), 0.4, 2.5).toVar()
                   const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
                   const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
                   lit.mulAssign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)).add(vec3(1, 1, 1)))
@@ -237,10 +245,6 @@ export class Underwater {
       // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
       // light reaches the undersides of what hangs over them. Added as light of the surface's own,
       // so the water between it and the lens dims and tints it like anything else.
-      const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
-        const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
-        return s.mul(s).mul(float(3).sub(s.mul(2)))
-      }
       if (!waterSurfaceMaterials.has(builder.material)) {
         If(mire.greaterThan(0.001), () => {
           // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
@@ -355,7 +359,7 @@ export class Underwater {
                 const g = exp(d.mul(d).negate())
                 sum = sum ? sum.add(g) : g
               }
-              return sum.min(1).mul(hermite(depth, ALGAL_FROM, 0.25)).mul(float(1).sub(hermite(depth, ALGAL_TO - 6, 1 / 6)))
+              return sum.min(1).mul(hermite(depth, ALGAL_FROM, 0.25)).mul(invHermite(depth, ALGAL_TO, 1 / 6))
             }
             const camDepth = causticLevel.sub(cameraPosition.y).toVar()
             const bands = band(camDepth.sub(view.y.mul(reach.mul(0.3)))).add(band(camDepth.sub(view.y.mul(reach.mul(0.8))))).mul(0.5)
@@ -400,7 +404,7 @@ export class Underwater {
                     // The wisp wanders as it rises.
                     const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(swayAmp)
                     const off = rawOff.sub(sway).toVar()
-                    const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(hermite(height, 0, 1 / 1.5)).mul(float(1).sub(hermite(height, VENT_HEIGHT * 0.45, 1 / (VENT_HEIGHT * 0.55))))
+                    const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(hermite(height, 0, 1 / 1.5)).mul(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55)))
                     glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
                   })
                 })
@@ -414,7 +418,7 @@ export class Underwater {
         const mediumColor = vec3(water).toVar()
         If(lava.greaterThan(0.001), () => {
           const cell = mx_noise_float(cameraPosition.add(view.mul(3)).mul(0.35).add(vec3(0, time.mul(0.4), time.mul(0.15)))).mul(0.5).add(0.5)
-          const crust = smoothstep(0.62, 0.75, mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5))
+          const crust = hermite(mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5), 0.62, 1 / 0.13)
           const upward = view.y.mul(0.5).add(0.5)
           const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
           const molten = mix(glow, lit.add(tint.mul(0.25)), kept).toVar()
