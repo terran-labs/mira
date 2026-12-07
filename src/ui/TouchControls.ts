@@ -112,12 +112,18 @@ export class TouchControls {
   onZoom = (deltaY: number): void => { window.dispatchEvent(new CustomEvent('mira:zoom', { detail: { deltaY } })) }
   /** The gear behind the Tag button. Unbound, Tag holds the tag control as it always did. */
   tag?: TouchTag
+  private readonly aimOpts = { speed: 0, radius: 0, curve: 0 }
   private readonly tagStick = new TagStick({
     fire: (on) => { this.input.external.fire = on },
     tap: () => { if (this.tag) this.tag.tap(); else this.input.external.fire = true },
     cancel: () => { this.tag?.cancel(); this.input.external.fire = false },
     look: (dx, dy) => this.onLook(dx, dy),
-  }, () => ({ speed: touchAimSpeed.value, radius: touchAimRadius.value, curve: touchAimCurve.value }))
+  }, () => {
+    this.aimOpts.speed = touchAimSpeed.value
+    this.aimOpts.radius = touchAimRadius.value
+    this.aimOpts.curve = touchAimCurve.value
+    return this.aimOpts
+  })
   private lastFrame = 0
   private fadeTimer = 0
   private cancelRing?: HTMLElement
@@ -261,7 +267,8 @@ export class TouchControls {
     const start = (event: PointerEvent) => {
       pending = null; pointer = event.pointerId
       origin.x = down.x; origin.y = down.y
-      half = base.offsetWidth / 2; radius = stickRadius(base.offsetWidth)
+      const width = base.offsetWidth
+      half = width * 0.5; radius = stickRadius(width)
       try { base.setPointerCapture(pointer) } catch { /* The window listeners below still follow it. */ }
       place(); base.classList.add('is-active')
       if (!this.driven) { this.driven = true; writeDriven(); this.syncHint() }
@@ -282,29 +289,35 @@ export class TouchControls {
     base.addEventListener('lostpointercapture', end, { signal })
   }
 
+  private pointInside(el: Element | null, x: number, y: number): boolean {
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  }
+
   /** What a touch that just went down should do: see `touchRole`. */
   private role(event: PointerEvent, camera = false): 'drive' | 'aim' | null {
     if (event.pointerType !== 'touch') return null
     const target = event.target
-    const inside = (el: Element | null) => {
-      if (!el) return false
-      const r = el.getBoundingClientRect()
-      return r.width > 0 && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom
-    }
+    const x = event.clientX, y = event.clientY
     // A driving notice (the slow-frames offer, race status) shows exactly while someone drives,
     // where the steering thumb rests. Its body lets touches through (touch-stick.css); a touch
     // that lands on one of its buttons may still become the stick if it drags, which captures
     // the pointer so the button is never pressed. A tap that does not drag presses it as before.
     // On the aiming side such a button stays a plain button.
     const onNotice = target instanceof Element && !!target.closest('.drive-notices button')
-    if (camera && (onNotice || Array.from(document.querySelectorAll('.drive-notices > :not([hidden]), #mira-build-notice:not([hidden]), .gs-drum')).some(inside))) return null
+    if (camera) {
+      if (onNotice) return null
+      const blockers = document.querySelectorAll('.drive-notices > :not([hidden]), #mira-build-notice:not([hidden]), .gs-drum')
+      for (let i = 0; i < blockers.length; i++) if (this.pointInside(blockers[i], x, y)) return null
+    }
     const role = touchRole({
-      x: event.clientX, width: innerWidth, leftHanded: touchLeftHanded.value,
+      x, width: innerWidth, leftHanded: touchLeftHanded.value,
       onGameView: onNotice || target === document.body || target === document.documentElement || (target instanceof HTMLCanvasElement && !target.closest('.mira-shell, .touch-controls')),
       // The minimap lets touches through to the canvas, and the gaps between action buttons are
       // canvas too, so both are tested by position.
-      onMinimap: inside(document.querySelector('.shell-minimap')),
-      onActions: inside(this.actionsEl ?? null),
+      onMinimap: this.pointInside(document.querySelector('.shell-minimap'), x, y),
+      onActions: this.pointInside(this.actionsEl ?? null, x, y),
     })
     return onNotice && role !== 'drive' ? null : role
   }
@@ -517,18 +530,20 @@ export class TouchControls {
       for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
     }
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
-    const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : this.input.state.special) && !this.input.state.zorb
+    const state = this.input.state
+    const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
       this.lastSpecialPressed = specialOn
       pressed(this.specialButton, specialOn)
     }
-    const zorbOn = this.input.state.zorb
+    const zorbOn = state.zorb
     if (zorbOn !== this.lastZorbPressed) {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)
     }
   }
   private flipReady = false
+  private lastHighlight: string | null | undefined = undefined
   /**
    * Offer Flip upright: while the vehicle lies on its side or roof, nearly still
    * (Vehicle.canFlip), FLIP takes BRAKE's place in the thumb grid, where the thumb rests and
@@ -542,6 +557,8 @@ export class TouchControls {
   }
   /** Pulse one button, to go with a hint that names it. Null clears it. */
   highlight(action: string | null): void {
+    if (action === this.lastHighlight) return
+    this.lastHighlight = action
     for (let i = 0; i < this.allButtons.length; i++) {
       const button = this.allButtons[i]
       button.classList.toggle('is-hinted', button.dataset.action === action)
