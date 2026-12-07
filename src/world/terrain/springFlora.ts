@@ -25,8 +25,11 @@ const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(),
 export class SpringFlora {
   private index: SceneryOccupancy<Plant & { clearance: number; category: string }>
   private active = new Map<Plant, Active>()
+  private activeList: Active[] = []
   private hasPlants = false
+  private readonly halfSize: number
   constructor(private world: RAPIER.World, private size: number) {
+    this.halfSize = size * 0.5
     this.index = new SceneryOccupancy(size)
   }
   register(plant: Plant) {
@@ -34,12 +37,16 @@ export class SpringFlora {
     this.index.register(Object.assign(plant, { clearance: 65, category: 'flora' }))
   }
   step(body: RAPIER.RigidBody, dt: number) {
-    if (!this.hasPlants && this.active.size === 0) return
+    if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos), v = body.linvel(velocity)
-    const size = this.size
-    for (const plant of this.index.candidates(p.x, p.z)) {
+    const size = this.size, half = this.halfSize
+    const cands = this.index.candidates(p.x, p.z)
+    for (let c = 0; c < cands.length; c++) {
+      const plant = cands[c]
       if (Math.abs(p.y - plant.y) > 65) continue
-      const x = nearestImage(plant.x, p.x, size), z = nearestImage(plant.z, p.z, size)
+      const rx = plant.x - p.x, rz = plant.z - p.z
+      const x = rx >= -half && rx <= half ? plant.x : nearestImage(plant.x, p.x, size)
+      const z = rz >= -half && rz <= half ? plant.z : nearestImage(plant.z, p.z, size)
       const dx = p.x - x, dz = p.z - z
       if (dx * dx + dz * dz > 4225 || !plant.visible()) continue
       const existing = this.active.get(plant)
@@ -47,22 +54,27 @@ export class SpringFlora {
       if (existing) this.remove(existing)
       const hinge = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(x, plant.y, z).setRotation(rotation.setFromAxisAngle(up, plant.yaw)))
-      for (const shape of plant.shapes()) this.world.createCollider(shape.setFriction(0.45)
+      const shapes = plant.shapes()
+      for (let s = 0; s < shapes.length; s++) this.world.createCollider(shapes[s].setFriction(0.45)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
-      this.active.set(plant, { plant, hinge, x, z, lean: newLean(), touching: false })
+      const entry: Active = { plant, hinge, x, z, lean: newLean(), touching: false }
+      this.active.set(plant, entry)
+      this.activeList.push(entry)
     }
-    if (this.active.size === 0) return
+    const list = this.activeList
+    if (list.length === 0) return
     let liftBudget = Math.max(0, 10 - v.y)
     let speed = -1
     let bodyNumColliders = -1
     let bodyMass = -1
     const stemK = 17 * sceneryStemStrength.value + 1
     const maxBend = floraBend.value
-    for (const entry of this.active.values()) {
+    for (let k = list.length - 1; k >= 0; k--) {
+      const entry = list[k]
       const { plant, hinge, x, z, lean } = entry
       const dx = p.x - x, dz = p.z - z
       const d2 = dx * dx + dz * dz
-      if (d2 > 4225 || Math.abs(p.y - plant.y) > 65 || !plant.visible()) { this.remove(entry); continue }
+      if (d2 > 4225 || Math.abs(p.y - plant.y) > 65 || !plant.visible()) { this.removeAt(k); continue }
       let touching = false
       const reach = plant.radius + 8
       if (d2 < reach * reach) {
@@ -77,7 +89,7 @@ export class SpringFlora {
         }
       }
       if (touching) {
-        if (speed < 0) speed = Math.hypot(v.x, v.z)
+        if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
         if (speed > 0.1) {
           const impact = Math.min(16, speed)
           const rate = entry.touching ? Math.min(1, 10 * dt) : 1
@@ -96,20 +108,37 @@ export class SpringFlora {
       entry.touching = touching
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
       recover(lean, dt, stemK, 4, maxBend)
-      const angle = Math.hypot(lean.x, lean.z)
+      const angleSq = lean.x * lean.x + lean.z * lean.z
       tilt.identity()
-      if (angle) tilt.setFromAxisAngle(axis.set(lean.z / angle, 0, -lean.x / angle), angle)
+      if (angleSq > 0) {
+        const angle = Math.sqrt(angleSq), invAngle = 1 / angle
+        tilt.setFromAxisAngle(axis.set(lean.z * invAngle, 0, -lean.x * invAngle), angle)
+      }
       hinge.setNextKinematicRotation(rotation.setFromAxisAngle(up, plant.yaw).premultiply(tilt))
       plant.draw(tilt)
     }
   }
-  private remove(entry: Active) {
+  private removeAt(idx: number) {
+    const list = this.activeList
+    const entry = list[idx]
     entry.plant.draw(tilt.identity())
     this.world.removeRigidBody(entry.hinge)
     this.active.delete(entry.plant)
+    const last = list.length - 1
+    if (idx !== last) list[idx] = list[last]
+    list.length = last
+  }
+  private remove(entry: Active) {
+    const idx = this.activeList.indexOf(entry)
+    if (idx >= 0) this.removeAt(idx)
+    else {
+      entry.plant.draw(tilt.identity())
+      this.world.removeRigidBody(entry.hinge)
+      this.active.delete(entry.plant)
+    }
   }
   dispose() {
-    for (const entry of this.active.values()) this.remove(entry)
+    for (let k = this.activeList.length - 1; k >= 0; k--) this.removeAt(k)
   }
 }
 
@@ -137,8 +166,15 @@ export function shrubShapes(height: number, radius: number) {
 
 export function reefShapes(sources: Float32Array[], scale: number, girth: number) {
   const result: RAPIER.ColliderDesc[] = []
-  for (const hull of sources) {
-    const desc = RAPIER.ColliderDesc.convexHull(hull.map((v, j) => v * (j % 3 === 1 ? scale : girth)))
+  for (let i = 0; i < sources.length; i++) {
+    const hull = sources[i]
+    const scaled = new Float32Array(hull.length)
+    for (let j = 0; j < hull.length; j += 3) {
+      scaled[j] = hull[j] * girth
+      scaled[j + 1] = hull[j + 1] * scale
+      scaled[j + 2] = hull[j + 2] * girth
+    }
+    const desc = RAPIER.ColliderDesc.convexHull(scaled)
     if (desc) result.push(desc)
   }
   return result

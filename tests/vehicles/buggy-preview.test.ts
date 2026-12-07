@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { applyChannelDefaults } from '../../shared/params'
+import { applyChannelDefaults, params } from '../../shared/params'
 import { FIXED_DT } from '../../src/core/physics'
 import { buggyFollowMax, buggyFollowSmoothing } from '../../src/vehicles/buggyParams'
 import { fullLock, resetParams, spawn } from './miraScenarios'
@@ -10,6 +10,12 @@ afterEach(() => {
 })
 
 it('holds a tighter full-lock turn without rolling or swapping ends', async () => {
+  // Compare the two handling profiles under identical inputs.
+  params.set('buggy.steerLimit', 2)
+  params.set('buggy.cornerDownforce', 0)
+  params.set('buggy.slide', 3.3)
+  params.set('buggy.followMax', 30)
+  params.set('buggy.followSmoothing', 0)
   const shipped = await fullLock(45)
   applyChannelDefaults('beta')
   resetParams()

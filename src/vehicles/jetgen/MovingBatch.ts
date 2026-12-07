@@ -16,24 +16,54 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
  */
 export class MovingBatch {
   readonly mesh: THREE.Mesh
-  private readonly parts: { source: THREE.Mesh; offset: number; count: number; last: Float32Array; hidden: boolean | null }[] = []
+  private readonly parts: {
+    source: THREE.Mesh
+    offset: number
+    count: number
+    srcCount: number
+    pSrc: Float32Array
+    nSrc: Float32Array
+    idxArr: THREE.TypedArray | null
+    last: Float32Array
+    hidden: boolean | null
+  }[] = []
+  private readonly posAttr: THREE.BufferAttribute
+  private readonly norAttr: THREE.BufferAttribute
+  private readonly posDst: Float32Array
+  private readonly norDst: Float32Array
   private readonly matrix = new THREE.Matrix4()
   private readonly normalMatrix = new THREE.Matrix3()
 
   constructor(private readonly root: THREE.Object3D, sources: THREE.Mesh[], name: string) {
     const geometries: THREE.BufferGeometry[] = []
     let offset = 0
-    for (const source of sources) {
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i]
       const g = source.geometry.index ? source.geometry.toNonIndexed() : source.geometry.clone()
       for (const attribute of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(attribute)) g.deleteAttribute(attribute)
       const count = g.attributes.position.count
-      this.parts.push({ source, offset, count, last: new Float32Array(16), hidden: null }); offset += count
+      const sg = source.geometry
+      const idx = sg.index
+      this.parts.push({
+        source,
+        offset,
+        count,
+        srcCount: idx ? idx.count : sg.attributes.position.count,
+        pSrc: sg.attributes.position.array as Float32Array,
+        nSrc: sg.attributes.normal.array as Float32Array,
+        idxArr: idx ? idx.array : null,
+        last: new Float32Array(16),
+        hidden: null,
+      })
+      offset += count
       geometries.push(g); source.visible = false
     }
     const geometry = mergeGeometries(geometries)
     geometries.forEach(g => g.dispose())
-    ;(geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
-    ;(geometry.attributes.normal as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+    this.posAttr = (geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+    this.norAttr = (geometry.attributes.normal as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+    this.posDst = this.posAttr.array as Float32Array
+    this.norDst = this.norAttr.array as Float32Array
     this.mesh = new THREE.Mesh(geometry, sources[0].material); this.mesh.name = name
     this.mesh.castShadow = sources.some(o => o.castShadow)
     // The parts move inside one buffer, so a bounding sphere taken now would go stale.
@@ -44,10 +74,12 @@ export class MovingBatch {
 
   /** Call after the handles have moved. Does not allocate. */
   update(): void {
-    const positions = this.mesh.geometry.attributes.position as THREE.BufferAttribute, normals = this.mesh.geometry.attributes.normal as THREE.BufferAttribute
+    const posDst = this.posDst, norDst = this.norDst
+    const parts = this.parts
     let posFrom = Infinity, posTo = -Infinity
     let norFrom = Infinity, norTo = -Infinity
-    for (const part of this.parts) {
+    for (let pi = 0; pi < parts.length; pi++) {
+      const part = parts[pi]
       const { source, offset } = part
       // Check ancestor visibility first so already-hidden stowed parts skip matrix premultiplies.
       let hidden = false
@@ -55,13 +87,12 @@ export class MovingBatch {
         if (!o.visible) { hidden = true; break }
       }
       if (hidden && part.hidden === true) continue
-      const g = source.geometry, p = g.attributes.position, n = g.attributes.normal
-      const idx = g.index
-      const count = idx ? idx.count : p.count
-      const posDst = positions.array as Float32Array
+      const count = part.srcCount
       if (hidden) {
         part.hidden = true
-        posFrom = Math.min(posFrom, offset); posTo = Math.max(posTo, offset + part.count)
+        if (offset < posFrom) posFrom = offset
+        const end = offset + part.count
+        if (end > posTo) posTo = end
         // Zero-area triangles at the root's origin: nothing is drawn. The normals keep their last values.
         posDst.fill(0, offset * 3, (offset + count) * 3)
         continue
@@ -80,43 +111,66 @@ export class MovingBatch {
       }
       part.hidden = false
       last.set(e)
-      posFrom = Math.min(posFrom, offset); posTo = Math.max(posTo, offset + part.count)
-      norFrom = Math.min(norFrom, offset); norTo = Math.max(norTo, offset + part.count)
-      this.normalMatrix.getNormalMatrix(this.matrix)
-      const nm = this.normalMatrix.elements
+      if (offset < posFrom) posFrom = offset
+      if (offset < norFrom) norFrom = offset
+      const end = offset + part.count
+      if (end > posTo) posTo = end
+      if (end > norTo) norTo = end
       const m00 = e[0], m01 = e[4], m02 = e[8], m03 = e[12]
       const m10 = e[1], m11 = e[5], m12 = e[9], m13 = e[13]
       const m20 = e[2], m21 = e[6], m22 = e[10], m23 = e[14]
-      const n00 = nm[0], n01 = nm[3], n02 = nm[6]
-      const n10 = nm[1], n11 = nm[4], n12 = nm[7]
-      const n20 = nm[2], n21 = nm[5], n22 = nm[8]
-      const pSrc = p.array as Float32Array
-      const nSrc = n.array as Float32Array
-      const norDst = normals.array as Float32Array
-      const idxArr = idx ? idx.array : null
+      const pSrc = part.pSrc, nSrc = part.nSrc, idxArr = part.idxArr
+      // Pure rigid rotations (all control surfaces, petals, collars) preserve unit normals directly,
+      // skipping 3x3 normalMatrix inversion and per-vertex Math.sqrt normalizations.
+      const c0Sq = m00 * m00 + m10 * m10 + m20 * m20
+      const c1Sq = m01 * m01 + m11 * m11 + m21 * m21
+      const c2Sq = m02 * m02 + m12 * m12 + m22 * m22
+      const rigid = Math.abs(c0Sq - 1) < 1e-4 && Math.abs(c1Sq - 1) < 1e-4 && Math.abs(c2Sq - 1) < 1e-4
+        && Math.abs(m00 * m01 + m10 * m11 + m20 * m21) < 1e-4
+        && Math.abs(m00 * m02 + m10 * m12 + m20 * m22) < 1e-4
+        && Math.abs(m01 * m02 + m11 * m12 + m21 * m22) < 1e-4
       let dst = offset * 3
-      for (let i = 0; i < count; i++, dst += 3) {
-        const src = (idxArr ? idxArr[i] : i) * 3
-        const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
-        posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
-        posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
-        posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
-        const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
-        let rx = n00 * nx + n01 * ny + n02 * nz
-        let ry = n10 * nx + n11 * ny + n12 * nz
-        let rz = n20 * nx + n21 * ny + n22 * nz
-        const lenSq = rx * rx + ry * ry + rz * rz
-        if (lenSq > 0) {
-          const invLen = 1 / Math.sqrt(lenSq)
-          rx *= invLen; ry *= invLen; rz *= invLen
+      if (rigid) {
+        for (let i = 0; i < count; i++, dst += 3) {
+          const src = (idxArr ? idxArr[i] : i) * 3
+          const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+          posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+          posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+          posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+          const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+          norDst[dst] = m00 * nx + m01 * ny + m02 * nz
+          norDst[dst + 1] = m10 * nx + m11 * ny + m12 * nz
+          norDst[dst + 2] = m20 * nx + m21 * ny + m22 * nz
         }
-        norDst[dst] = rx
-        norDst[dst + 1] = ry
-        norDst[dst + 2] = rz
+      } else {
+        this.normalMatrix.getNormalMatrix(this.matrix)
+        const nm = this.normalMatrix.elements
+        const n00 = nm[0], n01 = nm[3], n02 = nm[6]
+        const n10 = nm[1], n11 = nm[4], n12 = nm[7]
+        const n20 = nm[2], n21 = nm[5], n22 = nm[8]
+        for (let i = 0; i < count; i++, dst += 3) {
+          const src = (idxArr ? idxArr[i] : i) * 3
+          const px = pSrc[src], py = pSrc[src + 1], pz = pSrc[src + 2]
+          posDst[dst] = m00 * px + m01 * py + m02 * pz + m03
+          posDst[dst + 1] = m10 * px + m11 * py + m12 * pz + m13
+          posDst[dst + 2] = m20 * px + m21 * py + m22 * pz + m23
+          const nx = nSrc[src], ny = nSrc[src + 1], nz = nSrc[src + 2]
+          let rx = n00 * nx + n01 * ny + n02 * nz
+          let ry = n10 * nx + n11 * ny + n12 * nz
+          let rz = n20 * nx + n21 * ny + n22 * nz
+          const lenSq = rx * rx + ry * ry + rz * rz
+          if (lenSq > 0) {
+            const invLen = 1 / Math.sqrt(lenSq)
+            rx *= invLen; ry *= invLen; rz *= invLen
+          }
+          norDst[dst] = rx
+          norDst[dst + 1] = ry
+          norDst[dst + 2] = rz
+        }
       }
     }
-    if (posTo >= 0) { this.send(positions, posFrom, posTo, this.posSent); this.posSent = true }
-    if (norTo >= 0) { this.send(normals, norFrom, norTo, this.norSent); this.norSent = true }
+    if (posTo >= 0) { this.send(this.posAttr, posFrom, posTo, this.posSent); this.posSent = true }
+    if (norTo >= 0) { this.send(this.norAttr, norFrom, norTo, this.norSent); this.norSent = true }
   }
 
   /**

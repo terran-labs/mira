@@ -74,6 +74,7 @@ for (let i = 0; i < CHOP.length; i++) {
   }
 }
 const CHOP_DETAIL_SCALE = CHOP_DETAIL_TOTAL > 0 ? VISUAL_DETAIL_MAX / CHOP_DETAIL_TOTAL : 0
+const CHOP_SCALED_A = CHOP_A.map((a) => a * CHOP_DETAIL_SCALE)
 
 /** Fold shared epoch seconds in float64 into a continuous triangle wave [0, halfPeriod]. */
 export function sharedNoiseTime(t: number, halfPeriod = NOISE_HALF_PERIOD): number {
@@ -216,16 +217,17 @@ export function seaDetailSnapshot(t: number = waterTime(), tw: number = weatherT
  * Normalised by the sum of the amplitudes, so it never exceeds VISUAL_DETAIL_MAX in size.
  */
 export function visualDetailHeight(x: number, z: number, t: number, warpX: number, warpZ: number, strength: number, patch: number, near: number): number {
-  let d = 0, total = 0
-  CHOP.forEach(([length, heading, steepness], i) => {
-    if (length < DETAIL_GEOMETRY_LENGTH) return
-    const k = TAU / length, a = steepness / k
-    total += a
-    d += a * Math.sin(k * (x * Math.cos(heading) + z * Math.sin(heading)) - t * Math.sqrt(9.81 * k) + warpX * WARP[i][0] + warpZ * WARP[i][1])
-  })
-  const unit = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
-  const scale = unit(strength) * (0.35 + 0.65 * unit(patch)) * unit(near)
-  return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * scale : 0
+  if (CHOP_DETAIL_TOTAL <= 0) return 0
+  let d = 0
+  for (let j = 0; j < CHOP_DETAIL_INDICES.length; j++) {
+    const i = CHOP_DETAIL_INDICES[j]
+    d += CHOP_A[i] * Math.sin(x * CHOP_KX[i] + z * CHOP_KZ[i] - t * CHOP_OMEGA[i] + warpX * WARP[i][0] + warpZ * WARP[i][1])
+  }
+  const uStrength = Number.isFinite(strength) ? (strength < 0 ? 0 : strength > 1 ? 1 : strength) : 0
+  const uPatch = Number.isFinite(patch) ? (patch < 0 ? 0 : patch > 1 ? 1 : patch) : 0
+  const uNear = Number.isFinite(near) ? (near < 0 ? 0 : near > 1 ? 1 : near) : 0
+  const scale = uStrength * (0.35 + 0.65 * uPatch) * uNear
+  return d * CHOP_DETAIL_SCALE * scale
 }
 
 const windDirVec = new THREE.Vector2(1, 0)
@@ -303,12 +305,14 @@ export const patchiness = uniform(waterGusts.value).setGroup(renderGroup).onRend
 export const seaWindStrength = uniform(0).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).windStrength)
 export const seaWindDir = uniform(windDirVec).setGroup(renderGroup).onRenderUpdate((f) => {
   const s = currentSnapshot(f)
-  return windDirVec.set(s.windCos, s.windSin)
+  if (windDirVec.x !== s.windCos || windDirVec.y !== s.windSin) windDirVec.set(s.windCos, s.windSin)
+  return windDirVec
 })
 export const seaNoiseTime = uniform(0).setGroup(renderGroup).onRenderUpdate((f) => currentSnapshot(f).noiseT)
 export const seaSeedOffset = uniform(seedOffsetVec).setGroup(renderGroup).onRenderUpdate((f) => {
   const s = currentSnapshot(f)
-  return seedOffsetVec.set(s.seedOx, s.seedOz)
+  if (seedOffsetVec.x !== s.seedOx || seedOffsetVec.y !== s.seedOz) seedOffsetVec.set(s.seedOx, s.seedOz)
+  return seedOffsetVec
 })
 export const chopPhase0 = uniform(chopPhase0Vec).setGroup(renderGroup).onRenderUpdate((f) => {
   const p = currentSnapshot(f).phases
@@ -320,11 +324,17 @@ export const chopPhase1 = uniform(chopPhase1Vec).setGroup(renderGroup).onRenderU
 })
 export const chopWeight0 = uniform(chopWeight0Vec).setGroup(renderGroup).onRenderUpdate((f) => {
   const w = currentSnapshot(f).weights
-  return chopWeight0Vec.set(w[0], w[1], w[2], w[3])
+  if (chopWeight0Vec.x !== w[0] || chopWeight0Vec.y !== w[1] || chopWeight0Vec.z !== w[2] || chopWeight0Vec.w !== w[3]) {
+    chopWeight0Vec.set(w[0], w[1], w[2], w[3])
+  }
+  return chopWeight0Vec
 })
 export const chopWeight1 = uniform(chopWeight1Vec).setGroup(renderGroup).onRenderUpdate((f) => {
   const w = currentSnapshot(f).weights
-  return chopWeight1Vec.set(w[4], w[5], w[6], w[7])
+  if (chopWeight1Vec.x !== w[4] || chopWeight1Vec.y !== w[5] || chopWeight1Vec.z !== w[6] || chopWeight1Vec.w !== w[7]) {
+    chopWeight1Vec.set(w[4], w[5], w[6], w[7])
+  }
+  return chopWeight1Vec
 })
 export const gustPhase = uniform(gustPhaseVec).setGroup(renderGroup).onRenderUpdate((f) => {
   const s = currentSnapshot(f)
@@ -387,7 +397,7 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
     const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
     const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
     const arg = along.mul(CHOP_KX[i]).add(across.mul(CHOP_KZ[i])).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
-    d.addAssign(sin(arg).mul(CHOP_A[i]).mul(weight).mul(smoothstep(c3, c5, float(length))))
+    d.addAssign(sin(arg).mul(CHOP_SCALED_A[i]).mul(weight).mul(smoothstep(c3, c5, float(length))))
   }
   // CHOP_DETAIL_INDICES is sorted descending by wavelength, and detailHeight already guarantees
   // cell < CHOP[0][0] / 3 (c3 < length[0]). Nest monotonic guards so coarse rings skip shorter waves.
@@ -406,28 +416,23 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
   }
   emitNested(0)
   const patch = float(0.35).add(patchHere.mul(0.65))
-  return d.mul(CHOP_DETAIL_SCALE).mul(strength).mul(patch)
+  return d.mul(strength).mul(patch)
 }
 
 /**
  * CPU twin of Three.js TSL `mx_perlin_noise_float` for 3D inputs (`mx_hash_int_2` + `mx_gradient_float_1`),
  * matching shader Perlin noise bit-for-bit so CPU-baked near-plane patches agree with the sea mesh.
  */
-const MX_HASH_SEED3 = (0xdeadbeef + (3 << 2) + 13) >>> 0
-const rotl32 = (x: number, k: number): number => ((x << k) | (x >>> (32 - k))) >>> 0
-function bjfinal(aIn: number, bIn: number, cIn: number): number {
-  let a = aIn >>> 0, b = bIn >>> 0, c = cIn >>> 0
-  c = (c ^ b) >>> 0; c = (c - rotl32(b, 14)) >>> 0
-  a = (a ^ c) >>> 0; a = (a - rotl32(c, 11)) >>> 0
-  b = (b ^ a) >>> 0; b = (b - rotl32(a, 25)) >>> 0
-  c = (c ^ b) >>> 0; c = (c - rotl32(b, 16)) >>> 0
-  a = (a ^ c) >>> 0; a = (a - rotl32(c, 4)) >>> 0
-  b = (b ^ a) >>> 0; b = (b - rotl32(a, 14)) >>> 0
-  c = (c ^ b) >>> 0; c = (c - rotl32(b, 24)) >>> 0
-  return c
+const MX_HASH_SEED3 = (0xdeadbeef + (3 << 2) + 13) | 0
+function bjfinal32(a: number, b: number, c: number): number {
+  c = (c ^ b) - ((b << 14) | (b >>> 18)) | 0
+  a = (a ^ c) - ((c << 11) | (c >>> 21)) | 0
+  b = (b ^ a) - ((a << 25) | (a >>> 7)) | 0
+  c = (c ^ b) - ((b << 16) | (b >>> 16)) | 0
+  a = (a ^ c) - ((c << 4) | (c >>> 28)) | 0
+  b = (b ^ a) - ((a << 14) | (a >>> 18)) | 0
+  return (c ^ b) - ((b << 24) | (b >>> 8)) | 0
 }
-const hashInt3 = (x: number, y: number, z: number): number =>
-  bjfinal((MX_HASH_SEED3 + (x | 0)) >>> 0, (MX_HASH_SEED3 + (y | 0)) >>> 0, (MX_HASH_SEED3 + (z | 0)) >>> 0)
 
 function grad3(hash: number, x: number, y: number, z: number): number {
   const h = hash & 15
@@ -443,17 +448,20 @@ const smooth01 = (a: number, b: number, x: number): number => {
 
 export function mxPerlin3D(px: number, py: number, pz: number): number {
   const fx0 = Math.floor(px), fy0 = Math.floor(py), fz0 = Math.floor(pz)
-  const X = fx0 | 0, Y = fy0 | 0, Z = fz0 | 0
+  const a0 = (MX_HASH_SEED3 + (fx0 | 0)) | 0, a1 = (a0 + 1) | 0
+  const b0 = (MX_HASH_SEED3 + (fy0 | 0)) | 0, b1 = (b0 + 1) | 0
+  const c0 = (MX_HASH_SEED3 + (fz0 | 0)) | 0, c1 = (c0 + 1) | 0
   const fx = px - fx0, fy = py - fy0, fz = pz - fz0
+  const fx1 = fx - 1, fy1 = fy - 1, fz1 = fz - 1
   const u = fadeQuintic(fx), v = fadeQuintic(fy), w = fadeQuintic(fz)
-  const v0 = grad3(hashInt3(X, Y, Z), fx, fy, fz)
-  const v1 = grad3(hashInt3((X + 1) | 0, Y, Z), fx - 1, fy, fz)
-  const v2 = grad3(hashInt3(X, (Y + 1) | 0, Z), fx, fy - 1, fz)
-  const v3 = grad3(hashInt3((X + 1) | 0, (Y + 1) | 0, Z), fx - 1, fy - 1, fz)
-  const v4 = grad3(hashInt3(X, Y, (Z + 1) | 0), fx, fy, fz - 1)
-  const v5 = grad3(hashInt3((X + 1) | 0, Y, (Z + 1) | 0), fx - 1, fy, fz - 1)
-  const v6 = grad3(hashInt3(X, (Y + 1) | 0, (Z + 1) | 0), fx, fy - 1, fz - 1)
-  const v7 = grad3(hashInt3((X + 1) | 0, (Y + 1) | 0, (Z + 1) | 0), fx - 1, fy - 1, fz - 1)
+  const v0 = grad3(bjfinal32(a0, b0, c0), fx, fy, fz)
+  const v1 = grad3(bjfinal32(a1, b0, c0), fx1, fy, fz)
+  const v2 = grad3(bjfinal32(a0, b1, c0), fx, fy1, fz)
+  const v3 = grad3(bjfinal32(a1, b1, c0), fx1, fy1, fz)
+  const v4 = grad3(bjfinal32(a0, b0, c1), fx, fy, fz1)
+  const v5 = grad3(bjfinal32(a1, b0, c1), fx1, fy, fz1)
+  const v6 = grad3(bjfinal32(a0, b1, c1), fx, fy1, fz1)
+  const v7 = grad3(bjfinal32(a1, b1, c1), fx1, fy1, fz1)
   const lx0 = v0 + (v1 - v0) * u
   const lx1 = v2 + (v3 - v2) * u
   const ly0 = lx0 + (lx1 - lx0) * v

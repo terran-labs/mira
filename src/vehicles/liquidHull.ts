@@ -236,10 +236,19 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const needsCoasting = p.sink !== undefined && effort < 1 && (p.coast ?? 0) > 0
   if (p.sink !== undefined) {
     const ls = Math.max(0.5, p.liftSpeed ?? 3)
-    const moving = THREE.MathUtils.smoothstep(Math.sqrt(lin.x * lin.x + lin.z * lin.z), 0.4 * ls, ls)
-    const atSurface = 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
+    const minS = 0.4 * ls
+    const speedSq = lin.x * lin.x + lin.z * lin.z
+    let moving: number
+    if (speedSq <= minS * minS) moving = 0
+    else if (speedSq >= ls * ls) moving = 1
+    else {
+      const u = (Math.sqrt(speedSq) - minS) / (ls - minS)
+      moving = u * u * (3 - 2 * u)
+    }
+    const atSurface = s.mean <= 0.92 ? 1 : s.mean >= 1 ? 0 : 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
-    const wantLift = Math.max(Math.sqrt(effort), moving) * atSurface
+    const effRoot = effort <= 0 ? 0 : effort >= 1 ? 1 : Math.sqrt(effort)
+    const wantLift = Math.max(effRoot, moving) * atSurface
     if (s.lift !== wantLift) {
       if (dt !== lastLiftDt) { lastLiftDt = dt; lastLiftAlpha = 1 - Math.exp(-dt * (1 / 0.3)) }
       s.lift += (wantLift - s.lift) * lastLiftAlpha
@@ -293,7 +302,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     if (sub <= 0 && s.wet[i] < 0.01) { s.wet[i] = 0; continue }
     total += sub
     // Force at the column's centre of buoyancy, half way up its wet part.
-    const cx = bx, cy = lo + Math.min(sub, 1) * (hi - lo) * 0.5, cz = bz
+    const cx = bx, cy = lo + sub * (hi - lo) * 0.5, cz = bz
     if (!angVel) { angVel = body.angvel(); wCom = body.worldCom(); ryPos = pos.y - wCom.y }
     const rx = cx - wCom!.x, ry = cy - wCom!.y, rz = cz - wCom!.z
     const vpx = lin.x + (angVel.y * rz - angVel.z * ry)
@@ -301,7 +310,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const vpz = lin.z + (angVel.x * ry - angVel.y * rx)
     flow.x = 0; flow.z = 0
     terrain.liquidFlowAt?.(cx, cz, flow)
-    const vx = vpx - flow.x, vz = vpz - flow.z, vh = Math.sqrt(vx * vx + vz * vz)
+    const vx = vpx - flow.x, vz = vpz - flow.z, vhSq = vx * vx + vz * vz, vh = vhSq > 0 ? Math.sqrt(vhSq) : 0
     // Planing wets less hull, but only under power: coasting, the bow ploughs in.
     const drag = Math.min(maxDrag, p.thickness * (p.linear + p.quadratic * vh) * sub * skim * bulk)
     // Lazily query bed height for coasting drag only once at least one corner is wet.
@@ -318,7 +327,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const plough = Math.min(maxDrag - drag, coasting * (1 + vh * 0.0625) * Math.min(1, sub * 2) * ploughScale)
     // Wholly under, a column falls or rises through the liquid with `sunkHeave` instead of the
     // surface's `heave`; the two blend over the last tenth of its height.
-    const under = p.sunkHeave === undefined ? 0 : THREE.MathUtils.smoothstep(sub, 0.9, 1)
+    const under = p.sunkHeave === undefined || sub <= 0.9 ? 0 : sub >= 1 ? 1 : THREE.MathUtils.smoothstep(sub, 0.9, 1)
     const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) * 10) * bulk)
     f.x = -vx * drag * share
     f.z = -vz * drag * share
@@ -340,7 +349,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     // lifting and pulling its corner. Only at the surface (a band of wetness, nothing when the
     // tyre is clear or under), only under throttle, and only with the hull and the wheels both
     // fast: a buggy that has slowed or begun to sink is not rescued by it.
-    if (tyreFastBelow > 0) {
+    if (tyreFastBelow > 0 && sub > 0.02 && sub < 0.8) {
       const band = THREE.MathUtils.smoothstep(sub, 0.02, 0.15) * (1 - THREE.MathUtils.smoothstep(sub, 0.5, 0.8))
       const k = band * tyreFastBelow
       if (k > 0) {
@@ -402,22 +411,27 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // Report the drier axle's wetness: once either pair of wheels is on the bank, it may climb.
   s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) * 0.5
   // Righting: a buoyant hull floats right way up. Weak, so it rocks; enough to undo a flip.
-  torque.copy(up).cross(worldUp).multiplyScalar(m * 6 * mean * (up.y < 0.3 ? 3 : 1))
+  // up x (0, 1, 0) = (-up.z, 0, up.x).
+  const rightScale = m * 6 * mean * (up.y < 0.3 ? 3 : 1)
+  let rtx = -up.z * rightScale, rty = 0, rtz = up.x * rightScale
   // Capsized: the buggy's weight sits low in its chassis, so upside down its centre of mass
   // rides above the hull's centre of buoyancy and the liquid rolls it back over, harder the
   // more the liquid lifts it. Without this a flipped hull in lava, which floats high, rested
   // on its roof for good (the owner's report, 18 November 2026). It does not vanish on the
   // roof itself, where the lean above does: there it rolls over sideways, about the nose.
   if (up.y < CAPSIZE.below) {
-    roll.copy(up).cross(worldUp)
-    const sign = Math.sign(roll.dot(fwd)) || 1
-    roll.addScaledVector(fwd, sign * 0.3).normalize()
-    torque.addScaledVector(roll, buoyancy * m * g * mean * CAPSIZE.arm)
+    const sign = Math.sign(-up.z * fwd.x + up.x * fwd.z) || 1
+    const rx = -up.z + fwd.x * (sign * 0.3), ry = fwd.y * (sign * 0.3), rz = up.x + fwd.z * (sign * 0.3)
+    const rLen = Math.sqrt(rx * rx + ry * ry + rz * rz)
+    if (rLen > 0) {
+      const capScale = (buoyancy * m * g * mean * CAPSIZE.arm) / rLen
+      rtx += rx * capScale; rty += ry * capScale; rtz += rz * capScale
+    }
   }
   const w = angVel ?? body.angvel()
-  torqueScratch.x = netTx + torque.x - w.x * m * 1.2 * mean
-  torqueScratch.y = netTy - w.y * m * 0.3 * mean * Math.min(2, p.thickness)
-  torqueScratch.z = netTz + torque.z - w.z * m * 1.2 * mean
+  torqueScratch.x = netTx + rtx - w.x * m * 1.2 * mean
+  torqueScratch.y = netTy + rty - w.y * m * 0.3 * mean * Math.min(2, p.thickness)
+  torqueScratch.z = netTz + rtz - w.z * m * 1.2 * mean
   body.addTorque(torqueScratch, true)
   return s.axle
 }
@@ -462,24 +476,34 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
   const wingBaseY = pos.y + normal.y * WING.up - fwd.y * WING.back
   const wingBaseZ = pos.z + normal.z * WING.up - fwd.z * WING.back
   let wet = 0
+  let lin: { x: number; y: number; z: number } | null = null
+  let angVel: { x: number; y: number; z: number } | null = null
+  let wCom: { x: number; y: number; z: number } | null = null
+  let netFx = 0, netFy = 0, netFz = 0
+  let netTx = 0, netTy = 0, netTz = 0
   for (let k = 0; k < 2; k++) {
     const sgn = k ? 1 : -1
-    wingPoint.set(wingBaseX + side.x * (sgn * WING.span), wingBaseY + side.y * (sgn * WING.span), wingBaseZ + side.z * (sgn * WING.span))
+    const wx = wingBaseX + side.x * (sgn * WING.span)
+    const wy = wingBaseY + side.y * (sgn * WING.span)
+    const wz = wingBaseZ + side.z * (sgn * WING.span)
     // Check liquidKindAt before liquidHeightAt so dry or mismatched wings skip wave evaluation.
-    const kind = terrain.liquidKindAt ? terrain.liquidKindAt(wingPoint.x, wingPoint.z) : 'lava'
+    const kind = terrain.liquidKindAt ? terrain.liquidKindAt(wx, wz) : 'lava'
     if (kind !== liquid) continue
-    const surface = terrain.liquidHeightAt?.(wingPoint.x, wingPoint.z) ?? -Infinity
+    const surface = terrain.liquidHeightAt?.(wx, wz) ?? -Infinity
     if (!Number.isFinite(surface)) continue
     // The plate is thin: it goes from dry to wholly wet over a hand's breadth of depth.
-    const x = THREE.MathUtils.clamp((surface - wingPoint.y + 0.15) * (1 / 0.3), 0, 1)
+    const x = THREE.MathUtils.clamp((surface - wy + 0.15) * (1 / 0.3), 0, 1)
     const sub = x * x * (3 - 2 * x)
     if (sub <= 0) continue
     wet += sub * 0.5
     flow.x = 0; flow.z = 0
-    terrain.liquidFlowAt?.(wingPoint.x, wingPoint.z, flow)
-    const rise = terrain.liquidVerticalSpeedAt?.(wingPoint.x, wingPoint.z) ?? 0
-    const v = body.velocityAtPoint(wingPoint)
-    const vx = v.x - flow.x, vy = v.y - (Number.isFinite(rise) ? rise : 0), vz = v.z - flow.z
+    terrain.liquidFlowAt?.(wx, wz, flow)
+    const rise = terrain.liquidVerticalSpeedAt?.(wx, wz) ?? 0
+    if (!angVel) { lin = known?.lin ?? body.linvel(); angVel = body.angvel(); wCom = body.worldCom() }
+    const drx = wx - wCom!.x, dry = wy - wCom!.y, drz = wz - wCom!.z
+    const vx = lin!.x + (angVel.y * drz - angVel.z * dry) - flow.x
+    const vy = lin!.y + (angVel.z * drx - angVel.x * drz) - (Number.isFinite(rise) ? rise : 0)
+    const vz = lin!.z + (angVel.x * dry - angVel.y * drx) - flow.z
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
     // Pilot: pitch tilts both plates, roll tilts them oppositely, as flaps do.
     const tilt = THREE.MathUtils.clamp(-input.y * 0.35 + sgn * input.x * 0.35, -0.6, 0.6)
@@ -504,22 +528,28 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     // back to the middle as it meets it square.
     const vnRatio = speed > 0.05 ? vn / speed : 0
     const along = speed > 0.05 ? Math.sqrt(Math.max(0, 1 - vnRatio * vnRatio)) : 0
-    cp.copy(fwd).multiplyScalar(WING.chord * (0.3 * along + 0.25 * Math.sin(s.shed[k] + 1))).add(wingPoint)
+    const cpOff = WING.chord * (0.3 * along + 0.25 * Math.sin(s.shed[k] + 1))
+    const crx = drx + fwd.x * cpOff, cry = dry + fwd.y * cpOff, crz = drz + fwd.z * cpOff
     const buoy = p.buoyancy * halfM * g * sub
     const pushMinusVnSkin = push - vn * skin
-    forceScratch.x = unx * pushMinusVnSkin + vx * skin
-    forceScratch.y = uny * pushMinusVnSkin + vy * skin + buoy
-    forceScratch.z = unz * pushMinusVnSkin + vz * skin
-    body.addForceAtPoint(forceScratch, cp, true)
+    const fx = unx * pushMinusVnSkin + vx * skin
+    const fy = uny * pushMinusVnSkin + vy * skin + buoy
+    const fz = unz * pushMinusVnSkin + vz * skin
+    netFx += fx; netFy += fy; netFz += fz
+    netTx += cry * fz - crz * fy
+    netTy += crz * fx - crx * fz
+    netTz += crx * fy - cry * fx
   }
   if (wet > 0) {
+    forceScratch.x = netFx; forceScratch.y = netFy; forceScratch.z = netFz
+    body.addForce(forceScratch, true)
     // The flaps also bite when barely moving: a little direct authority, so a slow rise can be steered.
     const scale = m * WING.control * wet * p.authority
     const lx = -input.y, lz = -input.x
     // Rotate (lx, 0, lz) by q using basis columns (side, normal, -fwd).
-    torqueScratch.x = (side.x * lx - fwd.x * lz) * scale
-    torqueScratch.y = (side.y * lx - fwd.y * lz) * scale
-    torqueScratch.z = (side.z * lx - fwd.z * lz) * scale
+    torqueScratch.x = netTx + (side.x * lx - fwd.x * lz) * scale
+    torqueScratch.y = netTy + (side.y * lx - fwd.y * lz) * scale
+    torqueScratch.z = netTz + (side.z * lx - fwd.z * lz) * scale
     body.addTorque(torqueScratch, true)
   }
   return wet

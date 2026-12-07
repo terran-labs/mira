@@ -7,7 +7,7 @@ import { place, ride } from './zorbBounceProbe'
 
 beforeAll(initPhysics)
 const settings = [zorbGroundExposure, zorbAnchor]
-beforeEach(() => { for (const p of settings) params.set(p.def.id, p.def.betaDefault!) })
+beforeEach(() => { for (const p of settings) params.set(p.def.id, p.def.default) })
 afterEach(() => { for (const p of settings) params.set(p.def.id, p.def.default) })
 
 it('holds position against a summit gust on a dry slope with Brake', () => {

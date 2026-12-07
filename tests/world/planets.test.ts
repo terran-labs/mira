@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { params, worldSeed } from '../../shared/params'
+import { previewFixture } from '../core/previewFixture'
+import { defineParam, params, worldSeed } from '../../shared/params'
 import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
+
+defineParam<number>(previewFixture)
 
 // A portable link carries shared previews even when the sender left them at their defaults.
 function defaultLink(recipe: string, seed: number): string {

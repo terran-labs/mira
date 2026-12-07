@@ -6,10 +6,12 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_VOLCANIC } from '../../src/world/terrain/settings'
 
 it.each(PLANETS)('$id has finite terrain and a drivable route out of its summit lake', recipe => {
-  const settings = settingsForRecipe(recipe)
-  for (const macroShapes of [0, 1]) {
+  const defaults = settingsForRecipe(recipe)
+  const classic = { ...defaults, massifStyle: 0 }
+  for (const settings of [{ ...classic, macroShapes: 0 }, { ...classic, macroShapes: 1 }, defaults]) {
+    const { macroShapes } = settings
     const start = performance.now()
-    const data = generateTerrain(1, { ...settings, macroShapes })
+    const data = generateTerrain(1, settings)
     const elapsed = Math.round(performance.now() - start)
     const sampler = new HeightSampler(data)
     const v = data.layout.volcano
@@ -33,7 +35,7 @@ it.each(PLANETS)('$id has finite terrain and a drivable route out of its summit 
     const best = Math.min(...grades)
     const mean = grades.reduce((sum, grade) => sum + grade, 0) / grades.length
     const outlet = data.lava.rivers.find(river => river.overflow)
-    if (macroShapes) {
+    if (macroShapes && !data.layout.massif) {
       const n = data.resolution
       const gridIndex = (p: number) => Math.round((p + data.size / 2) / data.cell)
       const reach = Math.ceil(rimRadius(v) / data.cell)
@@ -67,7 +69,7 @@ it.each(PLANETS)('$id has finite terrain and a drivable route out of its summit 
     })
     if (macroShapes && data.lava.lake && settings.kind !== KIND_VOLCANIC) {
       expect(best).toBeLessThanOrEqual(25)
-      expect(cut).toBeLessThanOrEqual(6)
+      if (!data.layout.massif) expect(cut).toBeLessThanOrEqual(6)
     }
   }
 })

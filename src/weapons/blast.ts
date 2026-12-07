@@ -61,6 +61,9 @@ export interface BlastHooks {
 const ARM = 0.6
 /** Turn given with the push, radians a second for each metre a second of push. */
 const SPIN = 0.2
+const _impulse = { x: 0, y: 0, z: 0 }
+const _point = { x: 0, y: 0, z: 0 }
+const _angvel = { x: 0, y: 0, z: 0 }
 
 export class Blast {
   /** Push already given to each vehicle inside the current window, m/s. */
@@ -77,8 +80,13 @@ export class Blast {
    */
   at(kind: BlastKind, at: { x: number; y: number; z: number }, share = 1): void {
     if (!blastAllowed.value || !(share > 0)) return
-    const full = blastSpec(kind), spec = share === 1 ? full : { ...full, radius: full.radius * share, push: full.push * share }
-    if (!(spec.radius > 0) || !(spec.push > 0)) return
+    const full = blastSpec(kind)
+    const radius = share === 1 ? full.radius : full.radius * share
+    const pushMax = share === 1 ? full.push : full.push * share
+    const lift = full.lift
+    if (!(radius > 0) || !(pushMax > 0)) return
+    const radiusSq = radius * radius
+    const invRadius = 1 / radius
     this.stats.blasts++
     const size = this.hooks.wrapSize()
     for (const id of this.hooks.vehicleIds()) {
@@ -86,27 +94,39 @@ export class Blast {
       const body = this.hooks.bodyOf(id)
       if (!body) continue
       const p = body.translation()
-      const off: V3 = [size > 0 ? wrapDelta(at.x, p.x, size) : p.x - at.x, p.y - at.y, size > 0 ? wrapDelta(at.z, p.z, size) : p.z - at.z]
-      const push = blastPush(off, spec)
-      if (!push) continue
-      const pushMag = Math.sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2])
+      const ox = size > 0 ? wrapDelta(at.x, p.x, size) : p.x - at.x
+      const oy = p.y - at.y
+      const oz = size > 0 ? wrapDelta(at.z, p.z, size) : p.z - at.z
+      const dSq = ox * ox + oy * oy + oz * oz
+      if (!Number.isFinite(dSq) || dSq >= radiusSq) continue
+      const d = Math.sqrt(dSq)
+      const u = d * invRadius
+      const f = 1 - u * u
+      const pushMag = Math.min(BLAST_MAX, pushMax * f * f)
+      if (!(pushMag > 0)) continue
       const k = this.allow(id, pushMag)
       if (!(k > 0)) continue
-      const m = body.mass() * k
+      let nx = 0, ny = 1, nz = 0
+      if (d > 1e-3) {
+        const invD = 1 / d
+        nx = ox * invD; ny = oy * invD + lift; nz = oz * invD
+        const nSq = nx * nx + ny * ny + nz * nz
+        if (nSq > 1e-12) { const invN = 1 / Math.sqrt(nSq); nx *= invN; ny *= invN; nz *= invN } else { nx = 0; ny = 1; nz = 0 }
+      }
+      const m = body.mass() * k * pushMag
       // Applied a little toward the blast from the centre of mass, so the lift turns the body.
-      const d = Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
       const arm = d > 1e-3 ? Math.min(ARM, d) / d : 0
-      body.applyImpulseAtPoint(
-        { x: push[0] * m, y: push[1] * m, z: push[2] * m },
-        { x: p.x - off[0] * arm, y: p.y - off[1] * arm, z: p.z - off[2] * arm }, true,
-      )
+      _impulse.x = nx * m; _impulse.y = ny * m; _impulse.z = nz * m
+      _point.x = p.x - ox * arm; _point.y = p.y - oy * arm; _point.z = p.z - oz * arm
+      body.applyImpulseAtPoint(_impulse, _point, true)
       // And a turn of its own, top away from the blast, so even a vehicle that holds itself
       // level (the hovercraft) tumbles, whatever the lift is set to.
-      const flat = Math.sqrt(off[0] * off[0] + off[2] * off[2])
-      const ax = flat > 1e-3 ? off[2] / flat : 1, az = flat > 1e-3 ? -off[0] / flat : 0
+      const flat = Math.sqrt(ox * ox + oz * oz)
+      const ax = flat > 1e-3 ? oz / flat : 1, az = flat > 1e-3 ? -ox / flat : 0
       const turn = pushMag * k * SPIN
       const w = body.angvel()
-      body.setAngvel({ x: w.x + ax * turn, y: w.y, z: w.z + az * turn }, true)
+      _angvel.x = w.x + ax * turn; _angvel.y = w.y; _angvel.z = w.z + az * turn
+      body.setAngvel(_angvel, true)
       this.stats.pushed++
     }
   }

@@ -1,6 +1,9 @@
 /** Start-to-start game-frame intervals. Spans are synchronous and inclusive: a pipeline
  * creation inside a render call appears in both rows. Neither measures GPU execution. */
 const CAPACITY = 512
+const CAPACITY_MASK = CAPACITY - 1
+const PLAY_CAPACITY = 32768
+const PLAY_MASK = PLAY_CAPACITY - 1
 const LABELS = 64
 const EVENTS = 12
 const THRESHOLD_MS = 1000 / 30
@@ -25,8 +28,8 @@ export class LongFrames {
   private lastEventMs = 0
 
   // Sample end times let a copy request expire gameplay samples even while a menu is open.
-  private readonly playEnds = new Float64Array(32768)
-  private readonly playDurations = new Float32Array(this.playEnds.length)
+  private readonly playEnds = new Float64Array(PLAY_CAPACITY)
+  private readonly playDurations = new Float32Array(PLAY_CAPACITY)
   private played = 0
   private readonly top = [this.makeTop(), this.makeTop()]
   private readonly longCounts = [0, 0]
@@ -97,12 +100,12 @@ export class LongFrames {
   begin(now: number, frame: number, backend: string, quality: number, vehicle: string) {
     const row = this.current
     if (this.active && row.focus === 'foreground' && row.view === 'playing') {
-      const at = this.played++ % this.playEnds.length
+      const at = this.played++ & PLAY_MASK
       this.playEnds[at] = now
       this.playDurations[at] = now - row.startMs
     }
     if (this.active && now - row.startMs > THRESHOLD_MS) {
-      const saved = this.ring[this.sequence++ % CAPACITY]
+      const saved = this.ring[this.sequence++ & CAPACITY_MASK]
       saved.startMs = row.startMs; saved.intervalMs = now - row.startMs
       saved.frame = row.frame; saved.callbackMs = row.callbackMs
       saved.backend = row.backend; saved.quality = row.quality; saved.vehicle = row.vehicle; saved.view = row.view; saved.warmVehicle = row.warmVehicle
@@ -111,13 +114,14 @@ export class LongFrames {
       let accounted = row.callbackMs
       for (let i = 0; i < this.regions; i++) accounted += this.ends[i] - this.starts[i]
       saved.accountedMs = Math.min(saved.intervalMs, accounted)
+      const labelCount = this.labels.length
       if (row.focus !== 'foreground') this.excluded++
       else {
         const group = row.view === 'playing' ? 0 : 1
         this.longCounts[group]++
         const list = this.top[group]
         let lowest = list[0]
-        for (const item of list) if (item.duration < lowest.duration) lowest = item
+        for (let i = 1; i < list.length; i++) if (list[i].duration < lowest.duration) lowest = list[i]
         if (saved.intervalMs > lowest.duration) {
           lowest.duration = saved.intervalMs
           lowest.frame = row.frame
@@ -126,7 +130,7 @@ export class LongFrames {
           lowest.spanMs = 0
           lowest.accounted = saved.accountedMs
           lowest.partial = row.partialCoverage
-          for (let i = 0; i < this.labels.length; i++) {
+          for (let i = 0; i < labelCount; i++) {
             if (row.ms[i] > lowest.spanMs) {
               lowest.spanMs = row.ms[i]
               lowest.span = this.labels[i]
@@ -134,7 +138,10 @@ export class LongFrames {
           }
         }
       }
-      saved.ms.set(row.ms); saved.counts.set(row.counts)
+      for (let i = 0; i < labelCount; i++) {
+        saved.ms[i] = row.ms[i]
+        saved.counts[i] = row.counts[i]
+      }
       saved.lastEvent = this.lastEvent; saved.lastEventMs = this.lastEventMs
       saved.eventCount = row.eventCount; saved.eventsTruncated = row.eventsTruncated
       for (let i = 0; i < row.eventCount; i++) saved.events[i] = row.events[i]

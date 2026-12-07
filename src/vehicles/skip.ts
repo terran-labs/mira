@@ -104,10 +104,13 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   if (!(c.wet > 0) || !(c.share > 0) || !(c.full > 0) || !(c.g > 0) || !(c.planing > 0) || !Number.isFinite(c.planing)) return out
   const un = c.vx * c.nx + c.vy * c.ny + c.vz * c.nz
   const tx = c.vx - un * c.nx, ty = c.vy - un * c.ny, tz = c.vz - un * c.nz
-  const vt = Math.sqrt(tx * tx + ty * ty + tz * tz)
-  if (!Number.isFinite(un + vt)) return out
+  const vtSq = tx * tx + ty * ty + tz * tz
+  if (!Number.isFinite(un + vtSq)) return out
   const min = skipMinSpeed.value
-  const fast = min > 0 ? THREE.MathUtils.smoothstep(vt, min * (1 - SKIP_MIN_FADE), min) : 1
+  const minLo = min * (1 - SKIP_MIN_FADE)
+  if (min > 0 && vtSq <= minLo * minLo) return out
+  const vt = Math.sqrt(vtSq)
+  const fast = min > 0 ? THREE.MathUtils.smoothstep(vt, minLo, min) : 1
   if (!(fast > 0)) return out
   // Only a hull moving into the water at a shallow angle planes; rising out, it is the same lift.
   const flat = un < 0
@@ -503,9 +506,11 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // has longer to build, and at top speed a full cap threw the buggy onto its roof.
     let atTyre = 0
     if (tyreCap > 0 && tyreN > 0) {
-      const vtHere = Math.sqrt(contact.vx * contact.vx + contact.vy * contact.vy + contact.vz * contact.vz)
-      const torqueRatio = TYRE_TORQUE_SPEED * planing / Math.max(1e-3, vtHere)
-      atTyre = Math.min(1, tyreCap * Math.min(1, torqueRatio * torqueRatio) / tyreN)
+      const vSq = contact.vx * contact.vx + contact.vy * contact.vy + contact.vz * contact.vz
+      const lim = TYRE_TORQUE_SPEED * planing
+      const limSq = lim * lim
+      const ratioSq = vSq > limSq ? limSq / vSq : 1
+      atTyre = Math.min(1, tyreCap * ratioSq / tyreN)
     }
     if (atTyre > 0) {
       const mAt = mass * atTyre, mRem = mass - mAt
@@ -668,7 +673,7 @@ export const wetGripFront = defineParam({ ...WG, id: 'water.buggy.keelFront', la
 /** A wheeled hull's wheels for the wet grip: hub half track and half wheelbase, tyre radius, steer (radians, about up; front and rear axles). */
 export interface WetWheels { x: number; z: number; radius: number; steerFront?: number; steerRear?: number }
 
-const wp = new THREE.Vector3(), hub = new THREE.Vector3(), frontLat = new THREE.Vector3(), rearLat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }, wetForce = { x: 0, y: 0, z: 0 }
+const wp = new THREE.Vector3(), hub = new THREE.Vector3(), frontLat = new THREE.Vector3(), rearLat = new THREE.Vector3(), wflow = { x: 0, z: 0 }, wetForce = { x: 0, y: 0, z: 0 }
 /**
  * Sideways grip of each wet tyre while wallowing (see above). `bottom` is the tyres' bottom in
  * the body frame (liquidHull.ts `hullBottom`), `skipping` this step's planing lift over weight

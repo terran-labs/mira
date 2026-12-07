@@ -153,6 +153,7 @@ export class HostRescue {
   private readonly quiet = new Map<number, { since: number; clearSince: number }>()
   /** Bots freeing themselves after a rescue gave up: until when, and their recoveries then. */
   private readonly selfRescue = new Map<number, { until: number; recoveries: number }>()
+  private readonly manageScratch: Rescue[] = []
   private time = 0
   private decideTime = 0
   private mishaps: MishapSchedule | null = null
@@ -186,7 +187,13 @@ export class HostRescue {
     if (!botRescue.value || !bungeeAllowed.value) { this.clear(); return }
     this.track()
     this.notice()
-    for (const r of [...this.rescues.values()]) this.manage(r)
+    if (this.rescues.size > 0) {
+      const list = this.manageScratch
+      list.length = 0
+      for (const r of this.rescues.values()) list.push(r)
+      for (let i = 0; i < list.length; i++) this.manage(list[i])
+      list.length = 0
+    }
     this.misbehave()
   }
 
@@ -227,15 +234,18 @@ export class HostRescue {
 
   /** Each bot's recent positions, for the way it came in. */
   private track(): void {
+    const cutoff = this.time - TRACK * 3
     for (let i = 0; i < this.bots.vehicles.length; i++) {
       const v = this.bots.vehicles[i], id = BOT_ID_BASE + i
       if (!v.body.isValid()) continue
       const p = v.body.translation()
-      const list = this.tracks.get(id) ?? []
+      let list = this.tracks.get(id)
+      if (!list) { list = []; this.tracks.set(id, list) }
       const last = list[list.length - 1]
       if (!last || (p.x - last.x) * (p.x - last.x) + (p.z - last.z) * (p.z - last.z) > 2.25) list.push({ t: this.time, x: p.x, z: p.z })
-      while (list.length && this.time - list[0].t > TRACK * 3) list.shift()
-      this.tracks.set(id, list)
+      let drop = 0
+      while (drop < list.length && list[drop].t < cutoff) drop++
+      if (drop > 0) list.splice(0, drop)
     }
   }
 

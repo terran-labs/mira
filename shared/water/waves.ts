@@ -41,6 +41,10 @@ const ANGLE = [0, 0.42, -0.33, 0.78, -0.69]
  * equal across components, the shape of a wind sea, so the short chop is low.
  */
 const WEIGHT = LENGTH_RATIO.map((r) => r)
+const WEIGHT_SUM = WEIGHT.reduce((a, b) => a + b, 0)
+const INV_WEIGHT_SUM = 1 / WEIGHT_SUM
+const usedM = new Int32Array(WAVE_COUNT)
+const usedN = new Int32Array(WAVE_COUNT)
 
 export interface WaveSettings {
   /** Tile width in metres; every wave repeats at it. */
@@ -101,33 +105,49 @@ function phaseFromSeed(seed: number, i: number): number {
  * fits the tile a whole number of times; two components never share a vector.
  */
 export function buildWaves(s: WaveSettings): WaveSet {
-  const components: WaveComponent[] = []
-  const used = new Set<string>()
-  const weightSum = WEIGHT.reduce((a, b) => a + b, 0)
-  const height = Math.max(0, Math.min(WAVE_MAX_HEIGHT, s.height))
+  const components: WaveComponent[] = new Array(WAVE_COUNT)
+  const heightHalf = Math.max(0, Math.min(WAVE_MAX_HEIGHT, s.height)) * 0.5
+  const ampScale = heightHalf * INV_WEIGHT_SUM
+  const tauOverTile = TAU / s.tileSize
+  const gravity = Math.max(0, s.gravity)
+  const minGeomLen = s.minGeometricLength ?? 0
+  let totalAmp = 0
   for (let i = 0; i < WAVE_COUNT; i++) {
     const wanted = Math.max(1, s.length * LENGTH_RATIO[i])
     const angle = s.direction + ANGLE[i]
-    let m = Math.round((s.tileSize / wanted) * Math.cos(angle))
-    let n = Math.round((s.tileSize / wanted) * Math.sin(angle))
+    const ca = Math.cos(angle), sa = Math.sin(angle)
+    const tileOverWanted = s.tileSize / wanted
+    let m = Math.round(tileOverWanted * ca)
+    let n = Math.round(tileOverWanted * sa)
     if (m === 0 && n === 0) m = 1
     // Nudge off a duplicate so two components do not add into one doubled wave.
-    while (used.has(`${m},${n}`)) Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle)) ? (m += Math.sign(m) || 1) : (n += Math.sign(n) || 1)
-    used.add(`${m},${n}`)
-    const kx = (TAU * m) / s.tileSize
-    const kz = (TAU * n) / s.tileSize
-    const k = Math.hypot(kx, kz)
-    components.push({
+    for (;;) {
+      let dup = false
+      for (let j = 0; j < i; j++) if (usedM[j] === m && usedN[j] === n) { dup = true; break }
+      if (!dup) break
+      if (Math.abs(ca) > Math.abs(sa)) m += Math.sign(m) || 1
+      else n += Math.sign(n) || 1
+    }
+    usedM[i] = m
+    usedN[i] = n
+    const kx = tauOverTile * m
+    const kz = tauOverTile * n
+    const k = Math.sqrt(kx * kx + kz * kz)
+    const length = TAU / k
+    const lightOnly = length < minGeomLen
+    const amplitude = ampScale * WEIGHT[i]
+    if (!lightOnly) totalAmp += amplitude
+    components[i] = {
       kx,
       kz,
-      amplitude: (height / 2) * (WEIGHT[i] / weightSum),
-      omega: Math.sqrt(Math.max(0, s.gravity) * k),
+      amplitude,
+      omega: Math.sqrt(gravity * k),
       phase0: phaseFromSeed(s.seed, i),
-      length: TAU / k,
-      lightOnly: TAU / k < (s.minGeometricLength ?? 0),
-    })
+      length,
+      lightOnly,
+    }
   }
-  return { components, amplitude: components.reduce((a, c) => a + (c.lightOnly ? 0 : c.amplitude), 0), dominantLength: Math.max(1, s.length) }
+  return { components, amplitude: totalAmp, dominantLength: Math.max(1, s.length) }
 }
 
 /**
@@ -149,8 +169,10 @@ export function wavePhases(set: WaveSet, t: number, out: number[] = []): number[
  * the water is a tenth of the dominant wavelength deep. Smoothstep, as in the shader.
  */
 export function shoalFactor(depth: number, dominantLength: number): number {
+  if (!(depth > 0)) return 0
   const full = Math.max(0.5, dominantLength * 0.1)
-  const x = Math.min(1, Math.max(0, depth / full))
+  if (depth >= full) return 1
+  const x = depth / full
   return x * x * (3 - 2 * x)
 }
 

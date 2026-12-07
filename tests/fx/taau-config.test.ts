@@ -11,12 +11,12 @@ afterEach(() => {
 
 describe('TAAU and cloud tuning parameters', () => {
   it('registers AA, TAAU, sharpen, and cloud knobs with safe production defaults', () => {
-    expect(postTaauPreset.def.default).toBe(false)
+    expect(postTaauPreset.def.default).toBe(true)
     expect(postAAMode.def.default).toBe(0)
-    expect(postTaauScale.def.default).toBe(1)
-    expect(postSharpen.def.default).toBe(0)
-    expect(postCloudScale.def.default).toBe(0.5)
-    expect(postCloudSteps.def.default).toBe(24)
+    expect(postTaauScale.def.default).toBe(0.75)
+    expect(postSharpen.def.default).toBe(0.45)
+    expect(postCloudScale.def.default).toBe(0.35)
+    expect(postCloudSteps.def.default).toBe(16)
   })
 
   it('enables Zero-MRT TAAU 0.75x + RCAS 0.45 + lighter clouds on Medium and High on beta while preserving Cinematic and Ultra', () => {

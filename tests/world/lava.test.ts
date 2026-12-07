@@ -20,7 +20,14 @@ describe('lava and vents', () => {
       expect(lake!.surface).toBeGreaterThan(lake!.floor)
       expect(rivers.length).toBeGreaterThanOrEqual(2)
       expect(rivers.length).toBeLessThanOrEqual(9)
-      expect(pools.length).toBe(rivers.length)
+      for (const river of rivers) {
+        if (river.overflow && river.pool.surface === 0) {
+          // The sea receives this outflow directly.
+          expect(pools).not.toContain(river.pool)
+        } else {
+          expect(pools).toContain(river.pool)
+        }
+      }
       expect(d.vents.length).toBeGreaterThanOrEqual(10)
       expect(d.vents.length).toBeLessThanOrEqual(30)
       for (const v of d.vents) expect(['flame', 'embers', 'smoke']).toContain(v.kind)

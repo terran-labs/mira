@@ -39,6 +39,9 @@ export class Motes {
     lamps: [new T.Vector4(0,0,0,0), new T.Vector4(0,0,0,0)],
   }))
   private warmed = false
+  private lastTintR = Number.NaN
+  private lastTintG = Number.NaN
+  private lastTintB = Number.NaN
 
   constructor(private readonly scene: T.Scene) {
     const plane = new T.PlaneGeometry(1, 1)
@@ -117,37 +120,45 @@ export class Motes {
       const pUv = uv().sub(0.5).toVar()
       const r2 = pUv.dot(pUv).toVar()
       If(r2.lessThan(0.25), () => {
-        out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())))
+        // Skip sqrt + smoothstep inside the flat bright core (r <= 0.15 => r^2 <= 0.0225).
+        If(r2.lessThanEqual(0.0225), () => {
+          out.assign(1)
+        }).Else(() => {
+          out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())))
+        })
       })
       return out
     })()
     // Pack per-instance colour and opacity into one vec4 varying so fragments only evaluate the radial disc.
     const moteCol = Fn(() => {
-      const col = mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava).toVar()
-      If(this.plankton.greaterThan(0).and(moteAlphaVert.greaterThan(0.001)), () => {
-        const pos = displaced.toVar()
-        const flare = float(0).toVar()
-        for (const source of sources) for (const lamp of source.lamps) {
-          If(lamp.w.greaterThan(0.001), () => {
-            const ray = pos.sub(lamp.xyz).toVar()
-            const distSq = ray.dot(ray).toVar()
-            // Falloff reaches 0 at 32 m (1024 m^2).
-            If(distSq.lessThan(1024), () => {
-              const invDist = inverseSqrt(distSq.max(1e-6)).toVar()
-              const distance = distSq.mul(invDist)
-              const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
-              If(angle.greaterThan(source.axis.w), () => {
-                const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-                const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance))).toVar()
-                If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
+      const col = vec3(0).toVar()
+      If(moteAlphaVert.greaterThan(0.001), () => {
+        col.assign(mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava))
+        If(this.plankton.greaterThan(0), () => {
+          const pos = displaced.toVar()
+          const flare = float(0).toVar()
+          for (const source of sources) for (const lamp of source.lamps) {
+            If(lamp.w.greaterThan(0.001), () => {
+              const ray = pos.sub(lamp.xyz).toVar()
+              const distSq = ray.dot(ray).toVar()
+              // Falloff reaches 0 at 32 m (1024 m^2).
+              If(distSq.lessThan(1024), () => {
+                const invDist = inverseSqrt(distSq.max(1e-6)).toVar()
+                const distance = distSq.mul(invDist)
+                const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
+                If(angle.greaterThan(source.axis.w), () => {
+                  const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
+                  const contrib = cone.mul(lamp.w).mul(float(1).sub(smoothstep(2, 32, distance))).toVar()
+                  If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
+                })
               })
             })
+          }
+          If(flare.greaterThan(0.0001), () => {
+            col.assign(mix(vec3(.25,.71,.69), vec3(6,4.5,2.7), flare.sqrt()))
+          }).Else(() => {
+            col.assign(vec3(.25,.71,.69))
           })
-        }
-        If(flare.greaterThan(0.0001), () => {
-          col.assign(mix(vec3(.25,.71,.69), vec3(6,4.5,2.7), flare.sqrt()))
-        }).Else(() => {
-          col.assign(vec3(.25,.71,.69))
         })
       })
       return col
@@ -178,7 +189,12 @@ export class Motes {
     this.amount.value = amount
     this.lava.value = kind === 'lava' ? 1 : 0
     // Lift the water's colour toward white: silt catches the light.
-    this.tint.value.copy(tint).lerp(WHITE, 0.5)
+    if (tint.r !== this.lastTintR || tint.g !== this.lastTintG || tint.b !== this.lastTintB) {
+      this.lastTintR = tint.r
+      this.lastTintG = tint.g
+      this.lastTintB = tint.b
+      this.tint.value.copy(tint).lerp(WHITE, 0.5)
+    }
   }
 
   updatePlankton(game: Game, wet: boolean) {

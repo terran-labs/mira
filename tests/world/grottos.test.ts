@@ -130,6 +130,7 @@ describe('mushroom grottos on land (#37)', () => {
     await initPhysics()
     const w = land('swamp')
     const scene = new THREE.Scene(), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    params.set(worldGrottos.def.id, 0)
     expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 0, 0, 1)).toEqual([])
     const grottos = new Grottos(scene, world, w.s, undefined, w.liquidTop, w.wet)
     const group = scene.getObjectByName('grottos')!

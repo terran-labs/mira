@@ -105,8 +105,9 @@ export class BotGear {
     const dy = to.y + this.aimUp - from.y
     let dz = to.z - from.z
     if (size > 0) {
-      dx -= Math.round(dx / size) * size
-      dz -= Math.round(dz / size) * size
+      const half = size * 0.5
+      if (dx > half || dx < -half) dx -= Math.round(dx / size) * size
+      if (dz > half || dz < -half) dz -= Math.round(dz / size) * size
     }
     const lenSq = dx * dx + dy * dy + dz * dz
     const inv = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 0

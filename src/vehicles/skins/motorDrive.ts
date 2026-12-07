@@ -35,20 +35,26 @@ const REGEN_SPEED = 0.5
 export function motorDrive(s: MotorDriveInput, out: MotorDrive = {effort: 0, regen: false}): MotorDrive {
   out.effort = 0; out.regen = false
   const y = s.throttle
-  if (s.brakes || s.wingsOpen || Math.abs(y) < DEADZONE) return out
-  if (Math.sign(y) !== Math.sign(s.forwardSpeed) && Math.abs(s.forwardSpeed) > REGEN_SPEED) {
+  const absY = y < 0 ? -y : y
+  if (s.brakes || s.wingsOpen || absY < DEADZONE) return out
+  const fwd = s.forwardSpeed
+  const absFwd = fwd < 0 ? -fwd : fwd
+  if ((y > 0) !== (fwd > 0) && absFwd > REGEN_SPEED) {
     // Braking load scales with the speed being shed; quiet below a jog.
     out.regen = true
-    out.effort = Math.abs(y) * Math.min(1, Math.abs(s.forwardSpeed) * (1 / 6))
+    const f = absFwd * (1 / 6)
+    out.effort = absY * (f < 1 ? f : 1)
     return out
   }
   // The classic motor's torque falls linearly to nothing at top speed (VB 280-285), so the
   // hardest work is full throttle from rest. A spinning tyre is the motor straining; an
   // unloaded wheel in the air is not.
-  let effort = Math.abs(y) * (1 - Math.min(1, Math.abs(s.motorSpeed) / Math.max(1e-3, s.topSpeed)))
+  const absMotor = s.motorSpeed < 0 ? -s.motorSpeed : s.motorSpeed
+  const ratio = absMotor / (s.topSpeed > 1e-3 ? s.topSpeed : 1e-3)
+  let effort = absY * (1 - (ratio < 1 ? ratio : 1))
   if (s.sliding) effort += .25
   if (!s.grounded) effort *= .35
-  out.effort = Math.min(1, Math.max(0, effort))
+  out.effort = effort <= 0 ? 0 : effort >= 1 ? 1 : effort
   return out
 }
 
@@ -97,10 +103,13 @@ export interface MotorLoadInput {
  */
 export function motorLoad(s: MotorLoadInput): number {
   const y = s.throttle
-  if (s.brakes || s.wingsOpen || !s.grounded || s.afloat || Math.abs(y) < DEADZONE) return 0
+  const absY = y < 0 ? -y : y
+  if (s.brakes || s.wingsOpen || !s.grounded || s.afloat || absY < DEADZONE) return 0
   // The reverse key while rolling forward regenerates: braking, not driving.
   if (y < 0 && s.forwardSpeed > REGEN_SPEED) return 0
-  return Math.min(1, Math.max(0, Math.abs(y) - (s.forwardSpeed * Math.sign(y)) / Math.max(1e-3, s.topSpeed)))
+  const signedFwd = y > 0 ? s.forwardSpeed : -s.forwardSpeed
+  const load = absY - signedFwd / (s.topSpeed > 1e-3 ? s.topSpeed : 1e-3)
+  return load <= 0 ? 0 : load >= 1 ? 1 : load
 }
 
 /**

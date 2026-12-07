@@ -54,10 +54,25 @@ export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
  */
 export function plasmaSprite(red: boolean): Sprite {
   return (p, seed, age, octaves, _life, pLen) => {
-    const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
-    const heat = float(1).sub(smoothstep(.05, .92, (pLen ?? p.length()).add(n.mul(.32)))).mul(n.mul(.35).add(1)).toVar()
-    const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
-    return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
+    if (pLen) {
+      const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+      const heat = float(1).sub(smoothstep(.05, .92, pLen.add(n.mul(.32)))).mul(n.mul(.35).add(1)).toVar()
+      const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
+      return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
+    }
+    const rgb = Fn(() => {
+      const out = vec3(0, 0, 0).toVar()
+      const r2 = p.dot(p).toVar()
+      // Outside |p| >= 1.24, |p| + n*0.32 >= 0.92 (since n >= -1) -> heat == 0; skip 3D FBM and sqrt.
+      If(r2.lessThan(1.54), () => {
+        const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+        const heat = float(1).sub(smoothstep(.05, .92, r2.sqrt().add(n.mul(.32)))).mul(n.mul(.35).add(1)).toVar()
+        const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
+        out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+      })
+      return out
+    })()
+    return { rgb, alpha: float(1) }
   }
 }
 
@@ -134,11 +149,11 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
     return out
   })()
   // World-anchored patchiness: slight on a print, more on a scuff, which comes and goes.
-  // Skip 3D Simplex noise past 70 m where RibbonBatch replaces pattern with a constant smear.
-  const amount = mix(float(.4), float(.12), tread).toVar()
+  // Skip 3D Simplex noise and mix past 70 m where RibbonBatch replaces pattern with a constant smear.
   const patch = Fn(() => {
     const p = float(1).toVar()
     If(viewDist.lessThan(70), () => {
+      const amount = mix(float(.4), float(.12), tread).toVar()
       p.assign(mx_noise_float(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
     })
     return p
@@ -419,9 +434,17 @@ export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLe
   const rgb = Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const d2 = p.dot(p).toVar()
-    If(d2.lessThan(1).or(p.x.abs().lessThan(0.5)), () => {
-      const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
-      const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())).toVar(), halo = haloBase.mul(haloBase).mul(.22)
+    const ax = p.x.abs().toVar()
+    If(d2.lessThan(1).or(ax.lessThan(0.5)), () => {
+      const core = float(0).toVar()
+      If(ax.lessThan(0.5), () => {
+        core.assign(float(1).sub(smoothstep(.08, .5, ax)).mul(float(1).sub(smoothstep(.25, 1, p.y.abs()))))
+      })
+      const halo = float(0).toVar()
+      If(d2.lessThan(1), () => {
+        const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())).toVar()
+        halo.assign(haloBase.mul(haloBase).mul(.22))
+      })
       const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
       out.assign(fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker))
     })

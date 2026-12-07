@@ -90,9 +90,13 @@ export class CameraDirector {
     }
     // A hill between camera and car is a shot of a hill. Give it a moment, then cut.
     let blocked = false
-    for (let i = 1; i < 8 && !blocked; i++) {
-      const t = i / 8, x = position.x + (target.x - position.x) * t, z = position.z + (target.z - position.z) * t
-      blocked = position.y + (target.y - position.y) * t < this.surface(terrain, x, z)
+    const sx = (target.x - position.x) * 0.125
+    const sy = (target.y - position.y) * 0.125
+    const sz = (target.z - position.z) * 0.125
+    let pxRay = position.x, pyRay = position.y, pzRay = position.z
+    for (let i = 1; i < 8; i++) {
+      pxRay += sx; pyRay += sy; pzRay += sz
+      if (pyRay < this.surface(terrain, pxRay, pzRay)) { blocked = true; break }
     }
     this.blockedTime = blocked ? this.blockedTime + dt : 0
     if (this.blockedTime > 0.7) { this.next(); return false }

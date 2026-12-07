@@ -3,9 +3,8 @@ import { cascadeFar, cascadeNormalBias, casterHeight, fadeEnd, fadeStart, lowSun
 
 const radians = Math.PI / 180
 
-it('keeps the shadow floor confined to the beta preview', () => {
-  expect(lowSunShadow.def.default).toBe(false)
-  expect(lowSunShadow.def.betaDefault).toBe(true)
+it('enables the low sun shadow floor by default', () => {
+  expect(lowSunShadow.def.default).toBe(true)
   for (let pitch = 0; pitch <= 90; pitch++) {
     const height = Math.sin(pitch * radians), horizontal = Math.cos(pitch * radians)
     const caster = casterHeight(height, horizontal, shadowFloor.value)

@@ -69,7 +69,7 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
       }
     }
     expect(field.atlas.image.width).toBe(n-1)
-    expect(terrainClipmap.def.default).toBe(0)
+    expect(terrainClipmap.def.default).toBe(1)
     expect(terrainClipmap.def.scope).toBe('client')
   } finally {
     params.set(clipmapSpacing.def.id, previous)

@@ -10,10 +10,10 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wrapDelta } from '../../shared/wrap'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
-it('enables the water previews only on beta by default', () => {
+it('enables the water previews by default', () => {
   for (const param of [reactiveFauna, surfacingDrops, thermalVents]) {
-    expect(param.def.default).toBe(0)
-    expect(param.def.betaDefault).toBe(1)
+
+    expect(param.def.default).toBe(1)
   }
 })
 

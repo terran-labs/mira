@@ -37,7 +37,7 @@
  *
  *  - `zorb.morph` 1 to 3 (#226) replace the one-second grow and the 1.4 s shrink with a fast
  *    eased morph over `zorb.morphTime`, the car carried on the ball's base (`carry`), drawn by
- *    the morph shell (`morphMaterial`). 0, the default, is everything above unchanged.
+ *    the morph shell (`morphMaterial`). 0 selects the original transition.
  *
  * Frames: Unity is left handed with +Z forward, ours is right handed with -Z forward and a
  * three.js camera looks down its -Z. A Unity camera-local direction (x, y, z) is (x, y, -z) in
@@ -139,7 +139,7 @@ export const ZORB_KEEL = 0.35
 /** Metres per second a switched-off ball shrinks, so the car is set down rather than dropped. */
 export const ZORB_SHRINK_SPEED = 4
 /** How fast the shrink speeds up. Below g, so the car stays on the ball instead of falling. */
-const SHRINK_RAMP = 6
+export const ZORB_SHRINK_RAMP = 6
 /** Radius below which a shrinking ball is removed: the wheels reach the ground about here. */
 export const ZORB_RELEASE_RADIUS = 1
 /** Smallest collider radius while growing; Rapier needs a non-degenerate ball. */
@@ -381,12 +381,15 @@ export class ZorbBall {
 
   /** Begin a fast morph from the present radius toward `goal`, over its share of `zorb.morphTime`. */
   private beginMorph(dir: -1 | 1, goal: number): void {
+    const resizing = dir === 1 && this.radius > 0 && this.morphS === 1 && this.on
     this.morphDir = dir
     this.morphS = 0
     this.morphFrom = this.radius
     this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
     this.morphSeconds = Math.max(FIXED_DT, zorbMorphTime.value) * THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, MORPH_MIN_SHARE, 1)
+    // A live size adjustment keeps a rolling vehicle supported as its radius changes.
+    if (resizing) this.morphSeconds = Math.max(this.morphSeconds, 2 * Math.abs(goal - this.radius) / ZORB_SHRINK_SPEED)
   }
 
   private support(next: number, terrain?: ZorbLiquidTerrain): ZorbSupport | undefined {
@@ -549,10 +552,15 @@ export class ZorbBall {
         // riding the ball's base to the ground (see `carry`), then the collider goes.
         if (this.morphDir !== -1) this.beginMorph(-1, ZORB_RELEASE_RADIUS)
         this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
-        const next = Math.min(this.radius, this.morphRadius(this.morphS))
-        this.carry(next, dt, this.support(next, terrain))
+        const wanted = Math.min(this.radius, this.morphRadius(this.morphS))
+        const support = this.support(wanted, terrain)
+        // The visual scan finishes on time. The supporting collider lowers the chassis
+        // continuously until its wheels can take the load, including on a slope.
+        const speed = Math.min(ZORB_SHRINK_SPEED, Math.sqrt(2 * ZORB_SHRINK_RAMP * Math.max(0, this.radius - ZORB_RELEASE_RADIUS)))
+        const next = support ? Math.max(wanted, this.radius - speed * support.up * dt) : wanted
+        this.carry(next, dt, support)
         this.radius = next
-        if (this.morphS >= 1 || this.radius <= ZORB_RELEASE_RADIUS) {
+        if (this.radius <= ZORB_RELEASE_RADIUS) {
           const lent = this.carriedDescent
           this.remove()
           this.carriedDescent = lent
@@ -561,7 +569,7 @@ export class ZorbBall {
         else this.collider.setRadius(this.radius)
         return
       }
-      this.shrinkSpeed = Math.min(ZORB_SHRINK_SPEED, this.shrinkSpeed + SHRINK_RAMP * dt)
+      this.shrinkSpeed = Math.min(ZORB_SHRINK_SPEED, this.shrinkSpeed + ZORB_SHRINK_RAMP * dt)
       this.radius -= this.shrinkSpeed * dt
       // A collider shrinking under the car is not a moving contact to Rapier: gravity builds a
       // fall speed the contact never removes, and the car would hit the ground with it. On the
@@ -1362,6 +1370,9 @@ export function warmZorbShields(game: Game): System {
     })
   }
   return {
+    // The first Zorb can open on either the full or the reduced post target.
+    precompileFirstMeshes: prepare,
+    precompileQualityMeshes: prepare,
     precompileMeshes() {
       // The first covered world draw can run even when entry runs out of time before
       // the per-system warm pass. Game reveals these meshes only for that draw.

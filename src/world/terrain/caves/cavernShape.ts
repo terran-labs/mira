@@ -105,7 +105,15 @@ export function centreline(c: CavernPlacement, s: number): number {
 
 /** The driven floor's height at `s`: a 2 per cent fall into the hill, level inside the chamber. */
 export function floorAt(c: CavernPlacement, s: number): number {
-  const along = s < 0 ? 0 : s > c.length ? c.length : s
+  // Round both grade changes over 16 m. On a 4 m grid even a diagonal
+  // triangle then interpolates the floor to within a centimetre.
+  const halfBlend = 8
+  const roundedRise = (distance: number) => {
+    if (distance <= -halfBlend) return 0
+    if (distance >= halfBlend) return distance
+    return (distance + halfBlend) ** 2 / (4 * halfBlend)
+  }
+  const along = roundedRise(s) - roundedRise(s - c.length)
   return c.y - 0.02 * along
 }
 

@@ -34,9 +34,15 @@ export const stickResponse = (value: number): number => Math.abs(value) < STICK_
  */
 export function stickVector(origin: Readonly<StickPoint>, fingerX: number, fingerY: number, radius: number, out: StickPoint): StickPoint {
   if (!(radius > 0)) { out.x = 0; out.y = 0; return out }
-  const x = (fingerX - origin.x) / radius, y = (fingerY - origin.y) / radius
-  const length = Math.max(1, Math.hypot(x, y))
-  out.x = x / length; out.y = y / length
+  const invR = 1 / radius
+  const x = (fingerX - origin.x) * invR, y = (fingerY - origin.y) * invR
+  const lenSq = x * x + y * y
+  if (lenSq > 1) {
+    const invLen = 1 / Math.sqrt(lenSq)
+    out.x = x * invLen; out.y = y * invLen
+  } else {
+    out.x = x; out.y = y
+  }
   return out
 }
 /** True once a touch has moved far enough from where it went down to be a drag. */
@@ -116,7 +122,13 @@ export class TouchControls {
   private fadeTimer = 0
   private cancelRing?: HTMLElement
   private cordButtons: HTMLElement[] = []
+  private throttleButtons: HTMLElement[] = []
+  private allButtons: HTMLElement[] = []
   private specialButton?: HTMLElement
+  private flipButton?: HTMLElement
+  private brakesButton?: HTMLElement
+  private actionsEl?: HTMLElement
+  private stickLabel?: HTMLElement
   private hoverSubEnabled = false
   private hoverSubActive = false
   private hoverCanDive = false
@@ -138,8 +150,14 @@ export class TouchControls {
     parent.append(this.element)
     // Read every frame by update(): held once, as the markup above is built once.
     this.cordButtons = [...this.element.querySelectorAll<HTMLElement>('[data-action="letOut"], [data-action="letGo"]')]
+    this.throttleButtons = [...this.element.querySelectorAll<HTMLElement>('[data-action^="throttle"]')]
+    this.allButtons = [...this.element.querySelectorAll<HTMLElement>('button')]
     this.specialButton = this.element.querySelector<HTMLElement>('[data-action="special"]') ?? undefined
     this.zorbButton = this.element.querySelector<HTMLElement>('[data-action="zorb"]') ?? undefined
+    this.flipButton = this.element.querySelector<HTMLElement>('[data-action="flip"]') ?? undefined
+    this.brakesButton = this.element.querySelector<HTMLElement>('[data-action="brakes"]') ?? undefined
+    this.actionsEl = this.element.querySelector<HTMLElement>('.touch-actions') ?? undefined
+    this.stickLabel = this.element.querySelector<HTMLElement>('.touch-stick-label') ?? undefined
     const signal = this.abort.signal
     this.hint = this.element.querySelector<HTMLElement>('.touch-stick-hint')!
     this.cancelRing = this.element.querySelector<HTMLElement>('.touch-cancel')!
@@ -286,7 +304,7 @@ export class TouchControls {
       // The minimap lets touches through to the canvas, and the gaps between action buttons are
       // canvas too, so both are tested by position.
       onMinimap: inside(document.querySelector('.shell-minimap')),
-      onActions: inside(this.element.querySelector('.touch-actions')),
+      onActions: inside(this.actionsEl ?? null),
     })
     return onNotice && role !== 'drive' ? null : role
   }
@@ -409,8 +427,7 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    const label = this.element.querySelector('.touch-stick-label')
-    if (label) label.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.kind === 'jet' ? 'fly' : 'drive'}`
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.kind === 'jet' ? 'fly' : 'drive'}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */
@@ -441,7 +458,8 @@ export class TouchControls {
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    for (const button of this.element.querySelectorAll<HTMLElement>('[data-action^="throttle"]')) button.hidden = kind !== 'jet' && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !this.hoverSubActive
+    for (let i = 0; i < this.throttleButtons.length; i++) this.throttleButtons[i].hidden = hideThrottle
     const special = this.specialButton
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
@@ -519,13 +537,15 @@ export class TouchControls {
   setFlipReady(ready: boolean): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
-    const flip = this.element.querySelector<HTMLElement>('[data-action="flip"]'), brakes = this.element.querySelector<HTMLElement>('[data-action="brakes"]')
-    if (flip) flip.hidden = !ready
-    if (brakes) brakes.hidden = ready
+    if (this.flipButton) this.flipButton.hidden = !ready
+    if (this.brakesButton) this.brakesButton.hidden = ready
   }
   /** Pulse one button, to go with a hint that names it. Null clears it. */
   highlight(action: string | null): void {
-    for (const button of this.element.querySelectorAll<HTMLElement>('button')) button.classList.toggle('is-hinted', button.dataset.action === action)
+    for (let i = 0; i < this.allButtons.length; i++) {
+      const button = this.allButtons[i]
+      button.classList.toggle('is-hinted', button.dataset.action === action)
+    }
   }
   private reset(): void { for (const reset of this.resetters) reset() }
   dispose(): void { this.reset(); this.abort.abort(); this.element.remove() }

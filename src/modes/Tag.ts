@@ -44,9 +44,13 @@ export class TagMarker implements System {
   update(dt: number): void {
     this.t += dt
     const v = this.target
-    this.marker.visible = Boolean(v) && v !== this.local
-    if (!v) return
-    this.marker.position.copy(v.object.position)
+    const show = Boolean(v) && v !== this.local
+    if (!show) {
+      if (this.marker.visible) this.marker.visible = false
+      return
+    }
+    this.marker.visible = true
+    this.marker.position.copy(v!.object.position)
     this.marker.position.y += 3.2 + Math.sin(this.t * 3) * 0.25
     this.marker.rotation.y = this.t * 2
   }
@@ -56,6 +60,8 @@ export class TagMarker implements System {
     this.game.scene.remove(this.marker)
   }
 }
+
+const _halvedVel = { x: 0, y: 0, z: 0 }
 
 /** Puts the local vehicle back if it falls off the world, and tames runaway speed. */
 export class BoundsGuard implements System {
@@ -68,7 +74,7 @@ export class BoundsGuard implements System {
   postPhysics(): void {
     const b = this.player.body
     const p = b.translation()
-    const half = this.terrain.size / 2 + 200
+    const half = this.terrain.size * 0.5 + 200
     // A wrapping world has no edge to leave by: only falling through it counts.
     const outside = !this.terrain.wrapSize && (Math.abs(p.x) > half * 4 || Math.abs(p.z) > half * 4)
     if (p.y < -300 || outside || !Number.isFinite(p.y)) {
@@ -80,6 +86,9 @@ export class BoundsGuard implements System {
       return
     }
     const v = b.linvel()
-    if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) b.setLinvel({ x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }, true)
+    if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) {
+      _halvedVel.x = v.x * 0.5; _halvedVel.y = v.y * 0.5; _halvedVel.z = v.z * 0.5
+      b.setLinvel(_halvedVel, true)
+    }
   }
 }

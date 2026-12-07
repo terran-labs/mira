@@ -48,7 +48,7 @@ describe('roads', () => {
 
   it('give every scenic overlook a road to the ring round the volcano', () => {
     for (const seed of SEEDS) {
-      const d = sharedTerrain(seed, settings)
+      const d = sharedTerrain(seed, { ...settings, massifStyle: 0 })
       const ring = d.roads.find((r) => r.kind === 'plain' && r.closed)!
       expect(ring).toBeTruthy()
       const approaches = d.roads.filter((r) => r.kind === 'plain' && !r.closed)
@@ -175,7 +175,7 @@ describe('roads', () => {
   it('keeps road vertical curvature smooth without sharp grade breaks and joins approaches flush to foot ring', () => {
     for (const biome of ['volcanic', 'badlands'] as const) {
       applyPlanet(biome, 17)
-      const d = sharedTerrain(17, currentTerrainSettings())
+      const d = sharedTerrain(17, { ...currentTerrainSettings(), massifStyle: 0 })
       const foot = d.roads.find((r) => r.kind === 'plain' && r.closed)!
       for (const app of d.roads.filter((r) => r.kind === 'plain' && !r.closed)) {
         const end = app.points[app.points.length - 1]

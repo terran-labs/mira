@@ -109,8 +109,10 @@ void main() {
   vec3 c = mix(vec3(0.075, 0.12, 0.22), vec3(0.012, 0.022, 0.045), smoothstep(0.0, 0.75, far));
   vec2 cell = floor(px / max(2.0, uBox.z * 0.012));
   float star = step(0.9965, hash(vec3(cell, uSeed)));
-  float twinkle = 0.6 + 0.4 * sin(uTime * (0.7 + hash(vec3(cell, 3.0)) * 1.5) + hash(vec3(cell, 2.0)) * 40.0);
-  c += vec3(0.7, 0.8, 1.0) * star * twinkle * (0.25 + 0.75 * hash(vec3(cell, 4.0)));
+  if (star > 0.0) {
+    float twinkle = 0.6 + 0.4 * sin(uTime * (0.7 + hash(vec3(cell, 3.0)) * 1.5) + hash(vec3(cell, 2.0)) * 40.0);
+    c += vec3(0.7, 0.8, 1.0) * twinkle * (0.25 + 0.75 * hash(vec3(cell, 4.0)));
+  }
   // Dither keeps the dark gradient smooth.
   c += (hash(vec3(gl_FragCoord.xy, 7.0)) - 0.5) / 255.0;
   color = vec4(c, 1.0) * uOpacity;
@@ -145,7 +147,7 @@ void main() {
   // Brightest at the letter, falling smoothly to nothing at the rim; the bands also carry
   // the glow further out where they are bright.
   float d = min(1.0, vReach / (0.35 + 0.65 * b));
-  float falloff = exp(-1.8 * d) * (1.0 - d * d * (3.0 - 2.0 * d));
+  float falloff = d < 1.0 ? exp(-1.8 * d) * (1.0 - d * d * (3.0 - 2.0 * d)) : 0.0;
   float a = clamp(uStrength * falloff * mix(0.3, 1.0, b), 0.0, 1.0) * uOpacity;
   // Warm corona with blue highlights near the letters, warming toward the outer edge.
   vec3 c = mix(mix(uGlow, vec3(143.0, 227.0, 255.0) / 255.0, 0.25), uGlowEdge, smoothstep(0.0, 0.6, d));
@@ -287,6 +289,12 @@ export class LogoRenderer {
   /** The wordmark's distance field, baked on the first draw and again when drawn much larger. */
   distanceField: WordmarkField | null = null
   private readonly uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>()
+  private readonly markLoc = (name: string): WebGLUniformLocation | null => this.location(this.mark!, name)
+  private uSpace!: { uTarget: WebGLUniformLocation | null; uBox: WebGLUniformLocation | null; uOpacity: WebGLUniformLocation | null; uGlow: WebGLUniformLocation | null; uOrigin: WebGLUniformLocation | null; uTime: WebGLUniformLocation | null; uSeed: WebGLUniformLocation | null }
+  private uField!: { uTarget: WebGLUniformLocation | null; uBox: WebGLUniformLocation | null; uOpacity: WebGLUniformLocation | null; uGlow: WebGLUniformLocation | null; uWidth: WebGLUniformLocation | null; uFlow: WebGLUniformLocation | null; uStrength: WebGLUniformLocation | null; uGlowEdge: WebGLUniformLocation | null }
+  private uPlasma!: { uTarget: WebGLUniformLocation | null; uBox: WebGLUniformLocation | null; uOpacity: WebGLUniformLocation | null; uGlow: WebGLUniformLocation | null; uFlow: WebGLUniformLocation | null; uMinPoint: WebGLUniformLocation | null; uSize: WebGLUniformLocation | null; uGlowEdge: WebGLUniformLocation | null; uStrength: WebGLUniformLocation | null }
+  private uMark!: { uTarget: WebGLUniformLocation | null; uBox: WebGLUniformLocation | null; uOpacity: WebGLUniformLocation | null; uGlow: WebGLUniformLocation | null; uFace: WebGLUniformLocation | null; uEdge: WebGLUniformLocation | null; uHalf: WebGLUniformLocation | null }
+  private readonly defaultView: GlViewport = { x: 0, y: 0, width: 0, height: 0 }
   /** Read once, here, and never again: see SavedState. */
   private readonly host: SavedState
   /** Particle attribute locations, looked up once when the programs are built. */
@@ -331,6 +339,23 @@ export class LogoRenderer {
       this.particleAttributes = ([['aOutline', 0], ['aSeed', 16]] as const).map(([name, offset]): [number, number] => [gl.getAttribLocation(this.plasma!, name), offset]).filter(([at]) => at >= 0)
       this.plasmaVao = gl.createVertexArray(); this.plasmaBuffer = gl.createBuffer()
       this.fillParticles()
+      const loc = (p: WebGLProgram, n: string) => this.location(p, n)
+      this.uSpace = {
+        uTarget: loc(this.space, 'uTarget'), uBox: loc(this.space, 'uBox'), uOpacity: loc(this.space, 'uOpacity'), uGlow: loc(this.space, 'uGlow'),
+        uOrigin: loc(this.space, 'uOrigin'), uTime: loc(this.space, 'uTime'), uSeed: loc(this.space, 'uSeed'),
+      }
+      this.uField = {
+        uTarget: loc(this.field, 'uTarget'), uBox: loc(this.field, 'uBox'), uOpacity: loc(this.field, 'uOpacity'), uGlow: loc(this.field, 'uGlow'),
+        uWidth: loc(this.field, 'uWidth'), uFlow: loc(this.field, 'uFlow'), uStrength: loc(this.field, 'uStrength'), uGlowEdge: loc(this.field, 'uGlowEdge'),
+      }
+      this.uPlasma = {
+        uTarget: loc(this.plasma, 'uTarget'), uBox: loc(this.plasma, 'uBox'), uOpacity: loc(this.plasma, 'uOpacity'), uGlow: loc(this.plasma, 'uGlow'),
+        uFlow: loc(this.plasma, 'uFlow'), uMinPoint: loc(this.plasma, 'uMinPoint'), uSize: loc(this.plasma, 'uSize'), uGlowEdge: loc(this.plasma, 'uGlowEdge'), uStrength: loc(this.plasma, 'uStrength'),
+      }
+      this.uMark = {
+        uTarget: loc(this.mark, 'uTarget'), uBox: loc(this.mark, 'uBox'), uOpacity: loc(this.mark, 'uOpacity'), uGlow: loc(this.mark, 'uGlow'),
+        uFace: loc(this.mark, 'uFace'), uEdge: loc(this.mark, 'uEdge'), uHalf: loc(this.mark, 'uHalf'),
+      }
       return true
     } finally { this.restore() }
   }
@@ -400,7 +425,13 @@ export class LogoRenderer {
   draw(seconds: number, box: PixelRect, viewport?: GlViewport): void {
     const gl = this.gl
     if (!this.ok || gl.isContextLost()) return
-    const view = viewport ?? { x: 0, y: 0, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight }
+    let view: GlViewport
+    if (viewport) {
+      view = viewport
+    } else {
+      view = this.defaultView
+      view.x = 0; view.y = 0; view.width = gl.drawingBufferWidth; view.height = gl.drawingBufferHeight
+    }
     if (view.width < 1 || view.height < 1 || box.height <= 0) return
     const look = this.look
     // Shown again after being hidden: the fade starts over, unless the caller has skipped it.
@@ -414,32 +445,34 @@ export class LogoRenderer {
       // The bake binds its own target, then the framebuffer the host had when this renderer
       // was made: the lobby and LogoMark both draw to the screen.
       if (look.drawMark && this.distanceField!.ensure(box.height, this.host.framebuffer)) gl.viewport(view.x, view.y, view.width, view.height)
-      const centre: [number, number] = [box.x + box.width / 2, box.y + box.height / 2], height = box.height
+      const cx = box.x + box.width * 0.5, cy = box.y + box.height * 0.5, height = box.height
       // The silhouette fades in first, then the glow, more slowly; each eased at both ends.
       const glowStart = look.markFade + look.glowGap
       const markOpacity = this.markOpacity = look.opacity * smooth(0, look.markFade, intro)
       const glowOpacity = look.opacity * smooth(glowStart, glowStart + look.glowFade, intro)
       // A slow breath in the plasma's brightness, the same for every particle.
       const breath = 0.92 + 0.08 * Math.sin(seconds * 0.5)
+      const glow = look.glow, glowEdge = look.glowEdge, flow = seconds * look.flowSpeed
 
       gl.viewport(view.x, view.y, view.width, view.height)
       gl.colorMask(true, true, true, true)
-      for (const cap of [gl.DEPTH_TEST, gl.CULL_FACE, gl.STENCIL_TEST, gl.RASTERIZER_DISCARD, gl.SAMPLE_ALPHA_TO_COVERAGE, gl.SCISSOR_TEST]) gl.disable(cap)
+      gl.disable(gl.DEPTH_TEST)
+      gl.disable(gl.CULL_FACE)
+      gl.disable(gl.STENCIL_TEST)
+      gl.disable(gl.RASTERIZER_DISCARD)
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE)
+      gl.disable(gl.SCISSOR_TEST)
       gl.blendEquation(gl.FUNC_ADD)
-
-      const common = (program: WebGLProgram, opacity: number) => {
-        gl.useProgram(program)
-        gl.uniform2f(this.location(program, 'uTarget'), view.width, view.height)
-        gl.uniform3f(this.location(program, 'uBox'), centre[0], centre[1], height)
-        gl.uniform1f(this.location(program, 'uOpacity'), opacity)
-        gl.uniform3f(this.location(program, 'uGlow'), ...look.glow)
-      }
 
       // 1. Space, opaque, over the whole viewport: only for icons and cards.
       if (look.space) {
-        common(this.space!, markOpacity)
-        const u = (name: string) => this.location(this.space!, name)
-        gl.uniform2f(u('uOrigin'), view.x, view.y); gl.uniform1f(u('uTime'), seconds); gl.uniform1f(u('uSeed'), look.seed % 1000)
+        const us = this.uSpace
+        gl.useProgram(this.space!)
+        gl.uniform2f(us.uTarget, view.width, view.height)
+        gl.uniform3f(us.uBox, cx, cy, height)
+        gl.uniform1f(us.uOpacity, markOpacity)
+        gl.uniform3f(us.uGlow, glow[0], glow[1], glow[2])
+        gl.uniform2f(us.uOrigin, view.x, view.y); gl.uniform1f(us.uTime, seconds); gl.uniform1f(us.uSeed, look.seed % 1000)
         gl.disable(gl.BLEND)
         gl.bindVertexArray(this.spaceVao); gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
@@ -447,11 +480,16 @@ export class LogoRenderer {
 
       // 2. The plasma's body. Where its band overlaps itself the brighter wins (MAX), so
       // corners and close letters glow no harder than anywhere else.
-      common(this.field!, glowOpacity)
-      gl.uniform1f(this.location(this.field!, 'uWidth'), look.glowWidth)
-      gl.uniform1f(this.location(this.field!, 'uFlow'), seconds * look.flowSpeed)
-      gl.uniform1f(this.location(this.field!, 'uStrength'), 0.9 * look.glowStrength * breath)
-      gl.uniform3f(this.location(this.field!, 'uGlowEdge'), ...look.glowEdge)
+      const uf = this.uField
+      gl.useProgram(this.field!)
+      gl.uniform2f(uf.uTarget, view.width, view.height)
+      gl.uniform3f(uf.uBox, cx, cy, height)
+      gl.uniform1f(uf.uOpacity, glowOpacity)
+      gl.uniform3f(uf.uGlow, glow[0], glow[1], glow[2])
+      gl.uniform1f(uf.uWidth, look.glowWidth)
+      gl.uniform1f(uf.uFlow, flow)
+      gl.uniform1f(uf.uStrength, 0.9 * look.glowStrength * breath)
+      gl.uniform3f(uf.uGlowEdge, glowEdge[0], glowEdge[1], glowEdge[2])
       gl.blendEquation(gl.MAX)
       gl.bindVertexArray(this.fieldVao); gl.drawArrays(gl.TRIANGLES, 0, this.fieldVertices)
       gl.blendEquation(gl.FUNC_ADD)
@@ -459,31 +497,39 @@ export class LogoRenderer {
       // 3. The particles, screened on: it brightens what is there but never past white, so where
       // many overlap it saturates gently instead of blowing out.
       const count = Math.min(Math.round(look.particles), this.builtParticles)
-      common(this.plasma!, glowOpacity)
-      const u = (name: string) => this.location(this.plasma!, name)
-      gl.uniform1f(u('uFlow'), seconds * look.flowSpeed)
-      gl.uniform1f(u('uMinPoint'), 1.6)
+      const up = this.uPlasma
+      gl.useProgram(this.plasma!)
+      gl.uniform2f(up.uTarget, view.width, view.height)
+      gl.uniform3f(up.uBox, cx, cy, height)
+      gl.uniform1f(up.uOpacity, glowOpacity)
+      gl.uniform3f(up.uGlow, glow[0], glow[1], glow[2])
+      gl.uniform1f(up.uFlow, flow)
+      gl.uniform1f(up.uMinPoint, 1.6)
       // Smaller budgets draw each particle a little larger, so they still overlap into one
       // glow instead of showing their spacing; the fill still falls, as the square root of
       // the count. Each also shines brighter, so every budget gives about the same light.
       const share = DESIGN_PARTICLES / Math.max(1, count), grow = Math.min(1.5, Math.max(0.8, Math.sqrt(Math.sqrt(share))))
-      gl.uniform1f(u('uSize'), look.plasmaSize * grow)
-      gl.uniform3f(u('uGlowEdge'), ...look.glowEdge)
-      gl.uniform1f(u('uStrength'), 0.14 * look.glowStrength * breath * Math.min(3, Math.max(0.5, share / (grow * grow))))
+      gl.uniform1f(up.uSize, look.plasmaSize * grow)
+      gl.uniform3f(up.uGlowEdge, glowEdge[0], glowEdge[1], glowEdge[2])
+      gl.uniform1f(up.uStrength, 0.14 * look.glowStrength * breath * Math.min(3, Math.max(0.5, share / (grow * grow))))
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.bindVertexArray(this.plasmaVao); gl.drawArrays(gl.POINTS, 0, count)
 
       // 4. The wordmark: face and edge line in one quad, from the distance field.
       if (!look.drawMark) return
-      common(this.mark!, markOpacity)
-      const mark = (name: string) => this.location(this.mark!, name)
-      gl.uniform3f(mark('uFace'), ...look.face)
+      const um = this.uMark, face = look.face
+      gl.useProgram(this.mark!)
+      gl.uniform2f(um.uTarget, view.width, view.height)
+      gl.uniform3f(um.uBox, cx, cy, height)
+      gl.uniform1f(um.uOpacity, markOpacity)
+      gl.uniform3f(um.uGlow, glow[0], glow[1], glow[2])
+      gl.uniform3f(um.uFace, face[0], face[1], face[2])
       // About 2.7 path units wide, but never thinner than one and a half pixels.
-      gl.uniform1f(mark('uEdge'), Math.max(0.012, 1.5 / height))
+      gl.uniform1f(um.uEdge, Math.max(0.012, 1.5 / height))
       // The box, and three pixels round it for the antialiased edge.
       const margin = 3 / height
-      gl.uniform2f(mark('uHalf'), ASPECT / 2 + margin, 0.5 + margin)
-      this.distanceField!.bind(mark)
+      gl.uniform2f(um.uHalf, ASPECT / 2 + margin, 0.5 + margin)
+      this.distanceField!.bind(this.markLoc)
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.bindVertexArray(this.markVao); gl.drawArrays(gl.TRIANGLES, 0, 6)
     } finally { this.restore() }

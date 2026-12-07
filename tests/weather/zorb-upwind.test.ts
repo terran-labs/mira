@@ -9,7 +9,7 @@ import { ride } from '../vehicles2/zorbBounceProbe'
 beforeAll(initPhysics)
 it('rolls into a summit gust under forward input', () => {
   const original = zorbGroundExposure.value
-  params.set(zorbGroundExposure.def.id, zorbGroundExposure.def.betaDefault!)
+  params.set(zorbGroundExposure.def.id, zorbGroundExposure.def.default)
   const r = ride()
   try {
     r.v.zorbView = new Quaternion()

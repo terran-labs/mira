@@ -48,7 +48,15 @@ export class WingTipAnchors {
     }
     const index = this.tips[side < 0 ? 0 : 1]
     if (index < 0) return false
-    out.fromBufferAttribute(position, index).applyMatrix4(this.transform)
+    const e = this.transform.elements
+    const arr = position.array
+    const o = index * position.itemSize
+    const x = arr[o], y = arr[o + 1], z = arr[o + 2]
+    out.set(
+      e[0] * x + e[4] * y + e[8] * z + e[12],
+      e[1] * x + e[5] * y + e[9] * z + e[13],
+      e[2] * x + e[6] * y + e[10] * z + e[14],
+    )
     return true
   }
 }

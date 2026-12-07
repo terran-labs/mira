@@ -215,9 +215,10 @@ export class NextJet {
   }
 
   private updateGearBatches(): void {
-    if (!this.gearBatches.length || this.lastBatchedGear === this.gearAmount) return
+    const batches = this.gearBatches
+    if (!batches.length || this.lastBatchedGear === this.gearAmount) return
     this.lastBatchedGear = this.gearAmount
-    for (const batch of this.gearBatches) batch.update()
+    for (let i = 0; i < batches.length; i++) batches[i].update()
   }
 
   /**
@@ -273,13 +274,16 @@ export class NextJet {
     this.gearAmount = g
     this.gear.visible = g > .001
     const open = ease(g / .3), swing = ease((g - .12) / .6), extend = ease((g - .6) / .4)
-    for (const l of this.legs) {
+    const legs = this.legs
+    for (let i = 0; i < legs.length; i++) {
+      const l = legs[i]
       const axis = l.spec.fold === 'in' ? 'z' : 'x'
       const stowed = l.spec.fold === 'aft' ? -1.62 : l.spec.fold === 'fore' ? 1.62 : -Math.sign(l.spec.hinge[0]) * 1.62
       const angle = stowed * (1 - swing)
       l.pivot.rotation[axis] = angle; l.foot.rotation[axis] = -angle
       l.piston.position.y = -l.upper + (1 - extend) * l.travel
-      for (const d of l.doors) d.group.rotation[d.axis] = d.sign * 1.5 * open
+      const doors = l.doors
+      for (let j = 0; j < doors.length; j++) { const d = doors[j]; d.group.rotation[d.axis] = d.sign * 1.5 * open }
     }
     this.updateGearBatches()
   }
@@ -305,12 +309,18 @@ export class NextJet {
     if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && pods === this.podVector.y && this.vectorSet) return
     this.vectorSet = true
     this.vector.set(x, y); this.podVector.set(r, pods)
-    for (const v of this.vanes) {
+    const vanes = this.vanes
+    for (let i = 0; i < vanes.length; i++) {
+      const v = vanes[i]
       if (v.axis === 'x') v.group.rotation.x = -x
       else v.group.rotation.y = y
     }
     // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
-    for (const p of this.pods) p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, y * pods, 0, 'YXZ')
+    const podList = this.pods
+    for (let i = 0; i < podList.length; i++) {
+      const p = podList[i]
+      p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, y * pods, 0, 'YXZ')
+    }
     this.nozzleBatch?.update()
   }
 
@@ -326,19 +336,26 @@ export class NextJet {
     const p = clampRange(pitch, -1, 1), r = clampRange(roll, -1, 1), y = clampRange(yaw, -1, 1)
     if (p === this.controls.x && r === this.controls.y && y === this.controls.z && travel === this.travel) return
     this.controls.set(p, r, y); this.travel = travel
-    this.turnFlaps()
+    this.turnFlaps(true)
   }
   private travel = .35
+  private lastFlapGain = NaN
 
-  private turnFlaps(): void {
+  private turnFlaps(controlsChanged: boolean): void {
     const { x: p, y: r, z: y } = this.controls
     // The ring's surfaces centre and lock as its fold begins (TailFold.controlGain).
     const gain = this.tail?.controlGain ?? 1
-    for (const f of this.flaps) {
-      const wanted = f.normal.y * (p + r * f.side) + f.normal.x * y
-      f.group.quaternion.setFromAxisAngle(f.axis, this.travel * clampRange(wanted, -1, 1) * (f.tail ? gain : 1))
+    if (controlsChanged || gain !== this.lastFlapGain) {
+      this.lastFlapGain = gain
+      const flaps = this.flaps
+      for (let i = 0; i < flaps.length; i++) {
+        const f = flaps[i]
+        const wanted = f.normal.y * (p + r * f.side) + f.normal.x * y
+        f.group.quaternion.setFromAxisAngle(f.axis, this.travel * clampRange(wanted, -1, 1) * (f.tail ? gain : 1))
+      }
     }
-    for (const batch of this.flapBatches) batch.update()
+    const batches = this.flapBatches
+    for (let i = 0; i < batches.length; i++) batches[i].update()
   }
 
   /**
@@ -348,7 +365,7 @@ export class NextJet {
    */
   setTailFold(amount: number): void {
     if (!this.tail?.pose(amount)) return
-    this.turnFlaps()
+    this.turnFlaps(false)
     this.nozzleBatch?.update()
   }
 

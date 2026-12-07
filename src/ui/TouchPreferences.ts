@@ -67,7 +67,7 @@ export const touchAimCurve = defineParam({
 /** Finger spread to zoom: wheel pixels per pixel of change in the distance between two fingers. */
 export const touchCameraGestures = defineParam({
   id: 'touch.cameraGestures', label: 'Camera taps and two-finger swipe', group: 'Input', scope: 'client',
-  default: false, betaDefault: true,
+  default: true,
 })
 
 export const touchPinchSpeed = defineParam({

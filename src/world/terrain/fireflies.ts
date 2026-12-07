@@ -216,27 +216,31 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const flyGain: Node = f.glow.mul(f.brightness).mul(8)
   // Pre-multiply uniform flyGain into tint in the vertex stage (drops extra vFireflyGain varying slot).
   const lit: Node = varying(vec4(tint.mul(flyGain) as Node, flyLook.y) as Node, 'vFirefly')
-  // Guard radial sqrt/smoothstep behind r2 < 1.0 (skips 21.5% outer quad corners).
-  const shape = Fn(() => {
-    const out = vec2(0, 0).toVar() // (body, body + halo)
+  // Guard radial sqrt/smoothstep behind r2 < 1.0 (skips 21.5% outer quad corners),
+  // and compute colour blend inside the core disc (r2 < 0.0576, 5.8% of disc) so outer halo skips mix().
+  const flyGainFrag: Node = flyGain.toVar()
+  const shaded = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
     const pUv = uv().mul(2).sub(1).toVar()
     const r2 = pUv.dot(pUv).toVar()
     If(r2.lessThan(1.0), () => {
       const r = r2.sqrt().toVar()
-      const body = float(0).toVar()
-      // Core disc is r < 0.24 (~5.8% of unit disc): skip core smoothstep on outer halo pixels.
-      If(r2.lessThan(0.0576), () => {
-        body.assign(smoothstep(0.24, 0.05, r))
-      })
       const h = float(1).sub(r).toVar()
       const halo = h.mul(h).mul(h).mul(0.22)
-      out.assign(vec2(body, body.add(halo)))
+      const body = float(0).toVar()
+      const col = vec3(lit.xyz).toVar()
+      If(r2.lessThan(0.0576), () => {
+        const b = smoothstep(0.24, 0.05, r).toVar()
+        body.assign(b)
+        col.assign(mix(lit.xyz, vec3(flyGainFrag), b.mul(0.35)))
+      })
+      out.xyz.assign(col)
+      out.w.assign(body.add(halo).mul(lit.w))
     })
     return out
   })().toVar()
-  const flyGainFrag: Node = flyGain.toVar()
-  material.colorNode = mix(lit.xyz, vec3(flyGainFrag), shape.x.mul(0.35))
-  material.opacityNode = shape.y.mul(lit.w)
+  material.colorNode = shaded.xyz
+  material.opacityNode = shaded.w
   material.name = 'fireflies'
   applyCurve(material)
   return material
@@ -257,18 +261,22 @@ export class FireflyScare {
   private readonly nearest: { o: THREE.Object3D | null; d2: number; clearance: number }[] =
     Array.from({ length: SCARERS / 2 }, () => ({ o: null, d2: Infinity, clearance: 0 }))
   private frame = 0
+  private anyActive = true
 
   /** `heightAt` is the ground under a point; vehicles more than 6 m up do not reach the flies. */
   update(dt: number, cam: THREE.Vector3, vehicles: Iterable<THREE.Object3D> | null, heightAt: (x: number, z: number) => number): void {
     const flee = fireflyFlee.value, scare = fireflies.scare
-    if (flee <= 0) {
-      for (let i = 0; i < SCARERS; i++) scare[i].value.w = 0
+    if (flee <= 0 || !vehicles) {
+      if (this.anyActive) {
+        for (let i = 0; i < SCARERS; i++) scare[i].value.w = 0
+        this.anyActive = false
+      }
       return
     }
     const slots = this.nearest
-    for (const s of slots) { s.o = null; s.d2 = Infinity }
+    for (let i = 0; i < slots.length; i++) { slots[i].o = null; slots[i].d2 = Infinity }
     this.frame++
-    for (const o of vehicles ?? []) {
+    for (const o of vehicles) {
       const x = o.position.x, z = o.position.z
       const dx = x - cam.x, dz = z - cam.z
       const d2 = dx * dx + dz * dz
@@ -285,9 +293,15 @@ export class FireflyScare {
     const invDt = dt > 0 ? 1 / dt : 0
     const rEase = Math.min(1, dt * 2)
     const lag = Math.min(1, dt * (2 / 3))
+    let activeNow = false
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i], live = scare[i * 2].value, ghost = scare[i * 2 + 1].value
-      if (!s.o) { live.w = 0; ghost.w = 0; continue }
+      if (!s.o) {
+        if (live.w !== 0) live.w = 0
+        if (ghost.w !== 0) ghost.w = 0
+        continue
+      }
+      activeNow = true
       const x = s.o.position.x, z = s.o.position.z
       let m = this.seen.get(s.o)
       const moved = m ? Math.sqrt((x - m.x) * (x - m.x) + (z - m.z) * (z - m.z)) : 0
@@ -305,5 +319,6 @@ export class FireflyScare {
       live.set(x, z, Math.max(0.5, m.r), 1)
       ghost.set(m.gx, m.gz, Math.max(0.5, m.r * 0.85), 0.5)
     }
+    this.anyActive = activeNow
   }
 }

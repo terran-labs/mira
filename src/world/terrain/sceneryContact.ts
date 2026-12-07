@@ -12,9 +12,14 @@ export function recover(lean: Lean, dt: number, stiffness: number, damping: numb
   lean.x += lean.vx * dt
   lean.z += lean.vz * dt
   const lenSq = lean.x * lean.x + lean.z * lean.z
-  const length = Math.sqrt(lenSq)
-  if (length > limit) { const inv = limit / length; lean.x *= inv; lean.z *= inv; return true }
-  if (length > 0.0002 || length + Math.sqrt(lean.vx * lean.vx + lean.vz * lean.vz) > 0.0002) return true
+  if (lenSq > limit * limit) {
+    const inv = limit / Math.sqrt(lenSq)
+    lean.x *= inv; lean.z *= inv
+    return true
+  }
+  if (lenSq > 4e-8) return true
+  const velSq = lean.vx * lean.vx + lean.vz * lean.vz
+  if (velSq > 4e-8 || Math.sqrt(lenSq) + Math.sqrt(velSq) > 0.0002) return true
   lean.x = lean.z = lean.vx = lean.vz = 0
   return false
 }

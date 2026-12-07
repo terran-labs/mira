@@ -951,7 +951,13 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   let lastBoundTier = -1, lastBoundEnv: T.Texture | null | undefined = undefined, lastBoundGloss = Number.NaN, lastBoundCanopy: boolean | null = null
   /** The scene this model is in, or null for a model that is not in one (a viewer mid-build). */
   const sceneOf = (): T.Scene | null => {
-    let top: T.Object3D = root
+    const p = root.parent
+    if (!p) return null
+    if ((p as Partial<T.Scene>).isScene) return p as T.Scene
+    const gp = p.parent
+    if (!gp) return null
+    if ((gp as Partial<T.Scene>).isScene) return gp as T.Scene
+    let top: T.Object3D = gp
     while (top.parent) top = top.parent
     return (top as Partial<T.Scene>).isScene ? top as T.Scene : null
   }
@@ -1034,6 +1040,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     warm = null
   }
   const stepWarm = (): void => {
+    if ((!remote || !far) && !warm && lastWarmTier === 0) return
     if (reducedDetail.has(root)) return
     const quality = effectiveQuality(), tier = nearTier()
     // A new quality state may replace attachments or pass variants, even within one legacy tier.

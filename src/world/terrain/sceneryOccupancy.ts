@@ -34,8 +34,10 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     if (this.count === 0) return EMPTY
     const n = this.cells
     const inv = this.invCellSize
-    const ix = ((Math.floor(x * inv) % n) + n) % n
-    const iz = ((Math.floor(z * inv) % n) + n) % n
+    let ix = Math.floor(x * inv) % n
+    if (ix < 0) ix += n
+    let iz = Math.floor(z * inv) % n
+    if (iz < 0) iz += n
     return this.buckets[iz * n + ix] ?? EMPTY
   }
 
@@ -63,8 +65,11 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     if (this.terrain) {
       const { resolution, cell, size, roadDist } = this.terrain
       const half = size * 0.5
-      let ix = Math.round((wrapDelta(0, x, size) + half) / cell)
-      let iz = Math.round((wrapDelta(0, z, size) + half) / cell)
+      const invCell = 1 / cell
+      const wx = x >= -half && x < half ? x : wrapDelta(0, x, size)
+      const wz = z >= -half && z < half ? z : wrapDelta(0, z, size)
+      let ix = Math.round((wx + half) * invCell)
+      let iz = Math.round((wz + half) * invCell)
       if (ix < 0) ix = 0; else if (ix >= resolution) ix = resolution - 1
       if (iz < 0) iz = 0; else if (iz >= resolution) iz = resolution - 1
       if (roadDist[iz * resolution + ix] < ROAD_FLAT_HALF + radius + clearance) return true

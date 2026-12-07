@@ -83,6 +83,7 @@ function audioHarness(terrainConfig: { liquidHeightAt?: (x: number, z: number) =
     motion: { zorbed: false, kind: 'buggy', speed: 0, throttle: 0, airborne: false, wings: false, slip: 0, slide: 0, altitude: 0, clearance: 0 },
     engine: { update: vi.fn(), noise: null },
     world: { update: vi.fn() },
+    ambience: { update: vi.fn() },
     weatherWind,
     score,
     submerge,

@@ -120,9 +120,8 @@ describe('lava opacity and contact collars', () => {
     for (const v of [contact.wx, contact.wz, contact.motion, state.vx, state.vz]) expect(Number.isFinite(v)).toBe(true)
   })
 
-  it('keeps the shipped contact look at the production default, moving or not', () => {
-    expect(lavaCrustCracks.def.default).toBe(0)
-    expect(lavaCrustCracks.def.betaDefault).toBe(1)
+  it('keeps the shipped contact look with cracks disabled, moving or not', () => {
+    expect(lavaCrustCracks.def.default).toBe(1)
     lavaCrustCracks.value = 0
     const surface = createLavaMaterial({ clipmap: true, far: true })
     setLavaContacts([{ ...still, wx: -6, wz: 0, motion: 1 }])

@@ -15,15 +15,15 @@ beforeAll(initPhysics)
 /** With the hover hold on, as the owner may set it (jet.hoverHold; off by default since issue 74). */
 const holdOn=(fn:()=>void)=>()=>{const old=jetHoverHold.value;jetHoverHold.value=1;try{fn()}finally{jetHoverHold.value=old}}
 describe('Jet hover and flight',()=>{
- it.each(['x', 'w'] as const)('turns faster with beta hover brakes on axis %s and settles on release', axis => {
+ it.each(['x', 'w'] as const)('turns faster with hover brakes on axis %s and settles on release', axis => {
    const previous = jetHoverBrakeTurn.value
    try {
      for (const hz of [50, 60]) {
-       jetHoverBrakeTurn.value = jetHoverBrakeTurn.def.default
+       jetHoverBrakeTurn.value = 0
        const normal = brakeTurn(axis, false, hz)
        expect(brakeTurn(axis, true, hz).rate).toBeLessThan(normal.rate)
        const flight = brakeTurn(axis, true, hz, true)
-       jetHoverBrakeTurn.value = jetHoverBrakeTurn.def.betaDefault!
+       jetHoverBrakeTurn.value = jetHoverBrakeTurn.def.default
        const held = brakeTurn(axis, true, hz)
        expect(held.rate).toBeGreaterThan(normal.rate)
        expect(held.minUp).toBeGreaterThan(0)

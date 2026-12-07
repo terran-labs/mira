@@ -121,8 +121,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const stillDirection = uniform(new Vector2())
   // Precomputed per-frame uniform reciprocals and HDR colour products (avoid per-pixel divs/muls across lava sea).
   const invStretch = uniform(1), coordScale = uniform(0), flowMag = uniform(0)
+  const flowOffset = uniform(new Vector2()), stillFlowOffset = uniform(new Vector2())
   const hotCol = uniform(new Vector3()), whiteCol = uniform(new Vector3()), amberCol = uniform(new Vector3())
   const crustFloorCol = uniform(new Vector3()), crustEmberCol = uniform(new Vector3()), farCol = uniform(new Vector3())
+  const farBaseCol = uniform(new Vector3()), invFarWeight = uniform(1)
   const farInvSize = uniform(1.6 / 150), farFlow = uniform(new Vector2()), farCover = uniform(0.35)
   const farGold = uniform(new Vector3()), farCrustBase = uniform(new Vector3()), farUnderglow = uniform(new Vector3())
   const bedMap = texture(NO_BED)
@@ -186,14 +188,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // Shared by every pattern drawn on this surface: the distance, bubbles, the vehicle collars
   // and the depth of lava over the bed. In world metres, so a river and the pool it enters have
   // the same ones.
-  const distance = positionWorld.sub(cameraPosition).length().toVar()
+  const toCam = positionWorld.sub(cameraPosition).toVar()
+  const distSq = toCam.dot(toCam).toVar()
+  const distance = distSq.sqrt().toVar()
   const farFade = o.far ? smoothstep(250, 1400, distance).toVar() : float(0)
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5).and(distance.lessThan(380)), () => {
+    If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
       const g = positionWorld.xz.mul(1 / cellSize).toVar()
       const id = floor(g).toVar()
       const h2 = hash(id.add(17.1)).toVar()
@@ -322,13 +326,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
    * The surface's colour for one pattern: `metres` are its coordinates and `direction` the way it
    * creeps in them. Everything it builds is its own, so two patterns can each sit in a branch.
    */
-  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>, crackBand: Node<'float'>): Node<'vec3'> => Fn(() => {
+  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, offset: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>, crackBand: Node<'float'>): Node<'vec3'> => Fn(() => {
     // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
     // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
     const across = vec2(direction.y.negate(), direction.x).toVar()
     const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).mul(invStretch)))
     const coordinates = flowFrame.mul(coordScale).toVar()
-    const offset = direction.mul(flowMag).toVar()
     // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
     // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
     const warp = vec2(0, 0).toVar()
@@ -439,12 +442,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const depth = shoreDepthNode ? shoreDepthNode.toVar() : null
       const b = bubble.toVar(), rimGlow = hullRim.toVar(), core = hullCore.toVar(), band = crackBand.toVar()
       const out = vec3(0, 0, 0).toVar()
-      If(settle.lessThan(0.999), () => { out.assign(shade(uv(), direction, depth, b, rimGlow, core, band).mul(float(1).sub(settle))) })
-      If(settle.greaterThan(0.001), () => { out.addAssign(shade(positionWorld.xz, stillDirection, depth, b, rimGlow, core, band).mul(settle)) })
+      If(settle.lessThan(0.999), () => { out.assign(shade(uv(), direction, flowOffset, depth, b, rimGlow, core, band).mul(float(1).sub(settle))) })
+      If(settle.greaterThan(0.001), () => { out.addAssign(shade(positionWorld.xz, stillDirection, stillFlowOffset, depth, b, rimGlow, core, band).mul(settle)) })
       return out
     })()
   } else {
-    near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore, crackBand)
+    near = shade(river ? uv() : positionWorld.xz, direction, flowOffset, shoreDepthNode, bubble, hullRim, hullCore, crackBand)
   }
 
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
@@ -463,9 +466,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const farMacro = (): Node<'vec3'> => {
     const invSize = farInvSize
     const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
-    const foot = distance.mul(distance).div(height).mul(0.0015).mul(invSize).toVar()
+    const foot = distSq.div(height).mul(0.0015).mul(invSize).toVar()
     const keep = float(1).sub(smoothstep(0.16, 0.7, foot)).mul(macroContrast).clamp(0, 1.5).toVar()
-    const baseFar = macroStyle.lessThan(1.5).select(farColour.mul(0.8), macroStyle.lessThan(2.5).select(farColour, farColour.mul(0.5))).toVar()
+    const baseFar = farBaseCol
     const out = vec3(baseFar).toVar()
     // Distant horizon pixels (foot >= 0.7) fade completely to baseFar: skip 4x sin(), 2x noise(), and style math.
     If(keep.greaterThan(0.001), () => {
@@ -546,7 +549,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         far.assign(farMacro())
         If(ff.lessThan(0.999), () => {
           const weight = vec3(0.5, 0.4, 0.1)
-          shade.assign(mix(float(1), far.dot(weight).div(max(farColour.dot(weight), float(1e-4))).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
+          shade.assign(mix(float(1), far.dot(weight).mul(invFarWeight).clamp(0.12, 2.5), smoothstep(0.001, 0.3, ff)))
         })
       })
       const out = vec3(far).toVar()
@@ -600,6 +603,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const dx = river ? 0 : lastFCos, dz = river ? 1 : lastFSin
     direction.value.set(dx, dz)
     stillDirection.value.set(lastFCos, lastFSin)
+    flowOffset.value.set(dx * flowMag.value, dz * flowMag.value)
+    stillFlowOffset.value.set(lastFCos * flowMag.value, lastFSin * flowMag.value)
     const gR = p.glowRed.value, gG = p.glowGreen.value, gB = p.glowBlue.value
     molten.value.setRGB(gR, gG, gB)
     const gd = glow.value * dim.value
@@ -615,7 +620,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const cEmberGain = cMoltenGain * 0.09 * cg
     crustEmberCol.value.set(gR * cEmberGain, gG * cEmberGain, gB * cEmberGain)
     const farGain = wear.far * (1 - 0.45 * crust.value * wear.skin)
-    farCol.value.set(hotCol.value.x * farGain, hotCol.value.y * farGain, hotCol.value.z * farGain)
+    const fx = hotCol.value.x * farGain, fy = hotCol.value.y * farGain, fz = hotCol.value.z * farGain
+    farCol.value.set(fx, fy, fz)
+    const baseGain = macroStyle.value < 1.5 ? 0.8 : macroStyle.value < 2.5 ? 1 : 0.5
+    farBaseCol.value.set(fx * baseGain, fy * baseGain, fz * baseGain)
+    invFarWeight.value = 1 / Math.max(fx * 0.5 + fy * 0.4 + fz * 0.1, 1e-4)
     farInvSize.value = (1.6 / 150) / (macroScale.value * Math.max(0.5, fissureGap.value))
     const farTravel = flowMag.value * 3
     farFlow.value.set(dx * farTravel, dz * farTravel)

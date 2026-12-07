@@ -59,6 +59,7 @@ describe('seabed colliders (issue #145)', () => {
     const data = sharedTerrain(17, currentTerrainSettings())
     const world = createWorld(9.81)
     const reef = new BenthicReef(new THREE.Scene(), world, new HeightSampler(data))
+    const visitor = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
     const held = (reef as unknown as { colliders: (Held & { x: number; z: number })[] }).colliders
     world.step()
     const layout = buildBenthicLayout(data, 0, 1)
@@ -76,6 +77,18 @@ describe('seabed colliders (issue #145)', () => {
       const shape = buildReefShape(kind, layout.shapeSeed, layout.look)
       for (const c of byKind[kind]) {
         const handles = new Set(held.filter(h => h.x === c.x && h.z === c.z).map(h => h.collider.handle))
+        if (kind === BENTHIC_KIND.tubeCoral) {
+          // Tube stands carry their hulls on a spring hinge when a vehicle approaches.
+          visitor.setTranslation({ x: c.x, y: c.y + 5, z: c.z }, true)
+          reef.interact(visitor, 1 / 60)
+          world.step()
+          world.forEachRigidBody(body => {
+            if (!body.isKinematic()) return
+            const at = body.translation()
+            if (Math.hypot(at.x - c.x, at.y - c.y, at.z - c.z) > 0.001) return
+            for (let i = 0; i < body.numColliders(); i++) handles.add(body.collider(i).handle)
+          })
+        }
         const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
         const where = `kind ${kind} at ${c.x.toFixed(0)},${c.z.toFixed(0)}`
         expect(handles.size, where).toBe(shape.hulls.length)

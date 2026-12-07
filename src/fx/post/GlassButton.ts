@@ -96,6 +96,8 @@ export class GlassButton {
   private readonly hover = matchMedia('(hover: hover)')
   private readonly reduced = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)')
   private controls: HTMLElement[] = []
+  private readonly rectScratch: (DOMRect | null)[] = []
+  private presentDirty = true
   private cardStack: HTMLElement | null = null
   private registryDirty = true
   private readonly membership = new MutationObserver(() => { this.registryDirty = true; this.invalidate() })
@@ -220,11 +222,21 @@ export class GlassButton {
       this.dirty = true
     }
     if (this.pairBrake?.hidden || this.pairZorb?.hidden) this.dirty = true
-    const poseTime = performance.now()
-    if (this.clock.advance(poseTime)) this.dirty = true
-    if (!this.dirty) { this.advancePresses(); this.followZorbScale(); this.updatePairStrength(); return }
-    const start = performance.now()
+    let poseTime = 0
+    if (this.clock.active) {
+      poseTime = performance.now()
+      if (this.clock.advance(poseTime)) this.dirty = true
+    }
+    if (!this.dirty) {
+      if (this.presses.size) this.advancePresses()
+      if (this.zorbScaling) this.followZorbScale()
+      if (this.pairSlots) this.updatePairStrength()
+      return
+    }
+    if (!poseTime) poseTime = performance.now()
+    const start = poseTime
     this.dirty = false
+    this.presentDirty = true
     this.drawn.clear()
     this.nativeCards.clear()
     const available = this.available
@@ -232,12 +244,18 @@ export class GlassButton {
     const scrolls = stack && (stack.scrollHeight > stack.clientHeight || stack.scrollWidth > stack.clientWidth)
     this.showTuning(available && !this.clearMaterial)
     const c = this.canvas.getBoundingClientRect()
-    const rects = this.controls.map(b => b.hidden ? null : b.getBoundingClientRect())
+    const rects = this.rectScratch
+    const controlCount = this.controls.length
+    rects.length = controlCount
+    for (let idx = 0; idx < controlCount; idx++) {
+      const b = this.controls[idx]
+      rects[idx] = b.hidden ? null : b.getBoundingClientRect()
+    }
     this.lastBoundsMs = performance.now() - start
     longFrames.end('Glass DOM bounds', start)
     this.viewport.value.set(c.width, c.height, 1, Number(this.clearMaterial))
     const boxes = this.boxes.array as Vector4[]
-    for (const v of boxes) v.z = 0
+    for (let idx = 0; idx < boxes.length; idx++) boxes[idx].z = 0
     let zorbSlot = -1, brakeSlot = -1
     let zorbGroup: Element | null = null, brakeGroup: Element | null = null
     this.pairBrake = this.pairZorb = undefined
@@ -249,12 +267,14 @@ export class GlassButton {
       if (!style) { style = getComputedStyle(el); styles.set(el, style) }
       return style
     }
-    for (const [index, b] of this.controls.entries()) {
+    const driveGlassOff = document.documentElement.dataset.driveGlass !== 'on'
+    for (let index = 0; index < controlCount; index++) {
+      const b = this.controls[index]
       if (this.drawn.size === this.capacity || !available) break
       let rect = rects[index]
       if (!rect || !rect.width || !rect.height) continue
       const style = styleFor(b)
-      if (!b.checkVisibility({ visibilityProperty: true }) || (document.documentElement.dataset.driveGlass !== 'on' && b.closest('[data-ui-frost="off"]'))) continue
+      if (!b.checkVisibility({ visibilityProperty: true }) || (driveGlassOff && b.closest('[data-ui-frost="off"]'))) continue
       let alpha = 1
       for (let el: Element | null = b; el; el = el.parentElement) {
         if (!visited.has(el)) { this.clock.follow(el, poseTime); visited.add(el) }
@@ -399,7 +419,10 @@ export class GlassButton {
   get hasSurface(): boolean { return this.drawn.size > 0 }
 
   present(): void {
-    for (const b of this.controls) {
+    if (!this.presentDirty) return
+    this.presentDirty = false
+    for (let i = 0; i < this.controls.length; i++) {
+      const b = this.controls[i]
       if (this.pairSlots && b.dataset.action === 'zorb') {
         b.toggleAttribute('data-glass-paired', this.pairSlots.value.x >= 0)
       }
@@ -427,6 +450,7 @@ export class GlassButton {
     this.drawn.clear()
     this.nativeCards.clear()
     this.surfaceCount.value = 0
+    this.presentDirty = true
     this.present()
     this.dirty = true
   }

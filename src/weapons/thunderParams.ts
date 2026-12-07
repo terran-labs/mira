@@ -44,11 +44,10 @@ export const thunderMapPing = defineParam({ id: 'thunder.mapPing', label: 'Minim
 /**
  * The plasma look (the owner, 4 December 2026, #294): fireworks drawn as incandescent sparks
  * (a pinpoint hot core, a tapered trail and a soft halo) in place of flat streaks, and the charge
- * as a funnel of plasma along the aim in place of a few flecks. In preview: on in beta, off in
- * production until the owner signs it off (AGENTS.md, betaDefault). It changes only what is
+ * as a funnel of plasma along the aim in place of a few flecks. It changes only what is
  * drawn. The room imports this module, so the room can tell a guest the default.
  */
-export const thunderPlasmaLook = defineParam({ id: 'thunder.plasmaLook', label: 'Plasma look: incandescent sparks and aimed charge', group, scope, default: false, betaDefault: true })
+export const thunderPlasmaLook = defineParam({ id: 'thunder.plasmaLook', label: 'Plasma look: incandescent sparks and aimed charge', group, scope, default: true })
 /** How bright the charge funnel draws. */
 export const thunderChargeGlow = defineParam({ id: 'thunder.chargeGlow', label: 'Charge funnel brightness', group, scope, default: 1, min: 0, max: 3, step: 0.05 })
 /** Distance from the cockpit to the centre of the orb at full charge, m. */

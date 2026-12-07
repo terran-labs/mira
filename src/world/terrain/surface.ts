@@ -88,12 +88,15 @@ export function sampleGrid(data: TerrainData, grid: Float32Array, x: number, z: 
   const wz = z >= -half && z < half ? z : wrapCoord(z, size)
   const gx = (wx + half) * invCell
   const gz = (wz + half) * invCell
-  const ix = Math.min(n - 2, Math.floor(gx))
-  const iz = Math.min(n - 2, Math.floor(gz))
+  const maxIdx = n - 2
+  const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
+  const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
   const fx = gx - ix
   const fz = gz - iz
   const i = iz * n + ix
-  const top = grid[i] + (grid[i + 1] - grid[i]) * fx
-  const bottom = grid[i + n] + (grid[i + n + 1] - grid[i + n]) * fx
+  const g00 = grid[i]
+  const top = g00 + (grid[i + 1] - g00) * fx
+  const g01 = grid[i + n]
+  const bottom = g01 + (grid[i + n + 1] - g01) * fx
   return top + (bottom - top) * fz
 }

@@ -30,7 +30,10 @@ export function covered(a: { x: number; y: number; radius: number }, b: { x: num
  * sun's disc on screen with its depth, when known.
  */
 export function captionHidden(place: LabelPlace, places: readonly LabelPlace[], sun?: ScreenDisc): boolean {
-  if (places.some(other => other.id !== place.id && other.visible && other.depth < place.depth && covered(place, other) > 0.5)) return true
+  for (let i = 0; i < places.length; i++) {
+    const other = places[i]
+    if (other.id !== place.id && other.visible && other.depth < place.depth && covered(place, other) > 0.5) return true
+  }
   return !!sun && sun.depth !== undefined && sun.depth < place.depth && covered(place, sun) > 0.5
 }
 
@@ -72,7 +75,8 @@ const SOLAR_STREAK_HEIGHT = 1.25
  * November 2026). The planet itself stays.
  */
 export function captionBlocked(box: ScreenBox, blockers: readonly ScreenBox[], margin = CONTROL_MARGIN): boolean {
-  return blockers.some(blocker => boxesOverlap(box, blocker, margin))
+  for (let i = 0; i < blockers.length; i++) if (boxesOverlap(box, blockers[i], margin)) return true
+  return false
 }
 
 function boxesOverlap(a: ScreenBox, b: ScreenBox, margin: number): boolean {
@@ -105,11 +109,17 @@ function discClearance(box: ScreenBox, disc: ScreenDisc): number {
   return Math.sqrt(dx * dx + dy * dy) - disc.radius
 }
 
+function screenDiscClearance(width: number, height: number, disc: ScreenDisc): number {
+  const dx = Math.max(-disc.x, disc.x - width, 0)
+  const dy = Math.max(-disc.y, disc.y - height, 0)
+  return Math.sqrt(dx * dx + dy * dy) - disc.radius
+}
+
 export interface CaptionSize { width: number; height: number }
 
 /** Clamp a caption under its planet, easing clear of the adjacent controls. */
 export function captionBox(place: LabelPlace, top: number, size: CaptionSize, width: number, height: number, blockers: readonly ScreenBox[] = []): ScreenBox | undefined {
-  if (discClearance({ left: 0, top: 0, right: width, bottom: height }, place) > 0) return
+  if (screenDiscClearance(width, height, place) > 0) return
   return placeCaption(place.x, top, size, width, height, blockers)
 }
 
@@ -169,23 +179,38 @@ const MIN_COMPACT_HEIGHT = 24
 
 /** Printed row bounds within the hit target. Row sizes are in projected pixels. */
 export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline?: CaptionOption['inline'], blockEnd?: true): ScreenBox[] {
-  let top = blockEnd ? box.bottom - rows.reduce((height, row) => height + row.height, 0) : box.top
-  return rows.map(({ width, height }) => {
+  const n = rows.length
+  let top = box.top
+  if (blockEnd) {
+    let total = 0
+    for (let i = 0; i < n; i++) total += rows[i].height
+    top = box.bottom - total
+  }
+  const out = new Array<ScreenBox>(n)
+  for (let i = 0; i < n; i++) {
+    const { width, height } = rows[i]
     const left = inline === 'start' ? box.left : inline === 'end' ? box.right - width : (box.left + box.right - width) / 2
-    const row = { left, right: left + width, top, bottom: top + height }
-    top = row.bottom
-    return row
-  })
+    const bottom = top + height
+    out[i] = { left, right: left + width, top, bottom }
+    top = bottom
+  }
+  return out
 }
 
 /** Candidate hit boxes. Keep the richer text if it fits near the disc. */
 export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space: CaptionSpace, places: readonly LabelPlace[], sun?: ScreenDisc): CaptionOption[] {
   const { width, height, blockers } = space
   const { scale, name, biome, count, moon } = metrics
-  const foreground = places.filter(other => other.visible && other.depth < place.depth)
-  const bodies: readonly ScreenDisc[] = sun?.depth !== undefined && sun.depth < place.depth ? [...foreground, sun] : foreground
-  if (discClearance({ left: 0, top: 0, right: width, bottom: height }, place) >= 0 ||
-      bodies.some(body => coversDisc(body, place))) return []
+  if (screenDiscClearance(width, height, place) >= 0) return []
+  const foreground: LabelPlace[] = []
+  for (let i = 0; i < places.length; i++) {
+    const other = places[i]
+    if (other.visible && other.depth < place.depth) {
+      if (coversDisc(other, place)) return []
+      foreground.push(other)
+    }
+  }
+  if (sun?.depth !== undefined && sun.depth < place.depth && coversDisc(sun, place)) return []
 
   const gap = 5 * scale
   const glare = sun && { ...sun, radius: sun.radius * SOLAR_GLARE_SCALE }
@@ -208,11 +233,18 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     { content: 'name', rows: [name] },
   ]
   for (const { content, rows } of alternatives) {
-    const inkSizes = rows.map(row => ({ width: row.width * scale, height: row.height * scale }))
+    const inkSizes = new Array<CaptionSize>(rows.length)
+    let maxRowWidth = MIN_CAPTION_WIDTH * scale
+    let totalRowHeight = 0
+    for (let i = 0; i < rows.length; i++) {
+      const rw = rows[i].width * scale, rh = rows[i].height * scale
+      inkSizes[i] = { width: rw, height: rh }
+      if (rw > maxRowWidth) maxRowWidth = rw
+      totalRowHeight += rh
+    }
     const size = {
-      width: Math.max(MIN_CAPTION_WIDTH * scale, ...inkSizes.map(row => row.width)),
-      height: Math.max((content === 'full' ? MIN_CAPTION_HEIGHT : MIN_COMPACT_HEIGHT) * scale,
-        inkSizes.reduce((height, row) => height + row.height, 0)),
+      width: maxRowWidth,
+      height: Math.max((content === 'full' ? MIN_CAPTION_HEIGHT : MIN_COMPACT_HEIGHT) * scale, totalRowHeight),
     }
     const side = place.radius + gap + size.width / 2
     const middleY = place.y - size.height / 2
@@ -226,28 +258,43 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     const below = { left: belowX - size.width / 2, right: belowX + size.width / 2, top: belowY, bottom: belowY + size.height }
     const belowInGlare = solarClearance(below, captionRows(below, inkSizes)[0]) <= 0
     type Scored = CaptionOption & { solarGap: number }
-    const build = (positions: readonly (readonly [number, number, string])[]): Scored[] => positions.flatMap(([x, y, anchor]): Scored[] => {
-      const box = placeCaption(x, y, size, width, height, blockers)
-      if (!box || discClearance(box, place) <= 1 || (sun && discClearance(box, sun) <= 1) ||
-          otherBodies.some(body => discClearance(box, body) <= bodyGap)) return []
-      const toward: CaptionOption['inline'] = place.x < (box.left + box.right) / 2 ? 'start' : 'end'
-      // Above a globe, align ink to the bottom of the hit box first so extra min-height padding
-      // sits above the text instead of opening a gap between the caption and its disc.
-      const alignments: Pick<CaptionOption, 'inline' | 'blockEnd'>[] = place.y >= box.bottom
-        ? [{ blockEnd: true }, { inline: toward, blockEnd: true }, {}, { inline: toward }]
-        : [{}, { inline: toward }]
-      let bright: Scored | undefined
-      for (const alignment of alignments) {
-        const ink = captionRows(box, inkSizes, alignment.inline, alignment.blockEnd)
-        // Leave a pixel for placement rounding and the difference between line and glyph bounds.
-        if (!ink.some(row => discClearance(row, place) <= nameHeight - 1)) continue
-        const solarGap = solarClearance(box, ink[0])
-        const option: Scored = { box, content, anchor, solarGap, ...alignment }
-        if (solarGap > 0) return [option]
-        bright ??= option
+    const build = (positions: readonly (readonly [number, number, string])[]): Scored[] => {
+      const out: Scored[] = []
+      for (let pi = 0; pi < positions.length; pi++) {
+        const [x, y, anchor] = positions[pi]
+        const box = placeCaption(x, y, size, width, height, blockers)
+        if (!box || discClearance(box, place) <= 1 || (sun && discClearance(box, sun) <= 1)) continue
+        let hitOther = false
+        for (let oi = 0; oi < otherBodies.length; oi++) {
+          if (discClearance(box, otherBodies[oi]) <= bodyGap) { hitOther = true; break }
+        }
+        if (hitOther) continue
+        const toward: CaptionOption['inline'] = place.x < (box.left + box.right) / 2 ? 'start' : 'end'
+        // Above a globe, align ink to the bottom of the hit box first so extra min-height padding
+        // sits above the text instead of opening a gap between the caption and its disc.
+        const alignments: Pick<CaptionOption, 'inline' | 'blockEnd'>[] = place.y >= box.bottom
+          ? [{ blockEnd: true }, { inline: toward, blockEnd: true }, {}, { inline: toward }]
+          : [{}, { inline: toward }]
+        let brightOption: Scored | undefined
+        let pickedClear = false
+        for (let ai = 0; ai < alignments.length; ai++) {
+          const alignment = alignments[ai]
+          const ink = captionRows(box, inkSizes, alignment.inline, alignment.blockEnd)
+          // Leave a pixel for placement rounding and the difference between line and glyph bounds.
+          let closeEnough = false
+          for (let ii = 0; ii < ink.length; ii++) {
+            if (discClearance(ink[ii], place) <= nameHeight - 1) { closeEnough = true; break }
+          }
+          if (!closeEnough) continue
+          const solarGap = solarClearance(box, ink[0])
+          const option: Scored = { box, content, anchor, solarGap, ...alignment }
+          if (solarGap > 0) { out.push(option); pickedClear = true; break }
+          brightOption ??= option
+        }
+        if (!pickedClear && brightOption) out.push(brightOption)
       }
-      return bright ? [bright] : []
-    })
+      return out
+    }
     const choices = build(anchors)
     // A dock corner can cover the space directly below and to one side.
     // Try the corners before suppressing the planet's name.
@@ -328,9 +375,18 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
   for (const caption of [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)) {
     const occupied = [...placed.values()]
     const separation = caption.moon ? MOON_CLEARANCE : CAPTION_SEPARATION
-    const free = (options: readonly CaptionOption[]) => options.find(option =>
-      !hitsReserved(caption.id, option.box, separation)
-      && occupied.every(other => !boxesOverlap(option.box, other.box, separation)))
+    const free = (options: readonly CaptionOption[]): CaptionOption | undefined => {
+      for (let i = 0; i < options.length; i++) {
+        const option = options[i]
+        if (hitsReserved(caption.id, option.box, separation)) continue
+        let overlap = false
+        for (let j = 0; j < occupied.length; j++) {
+          if (boxesOverlap(option.box, occupied[j].box, separation)) { overlap = true; break }
+        }
+        if (!overlap) return option
+      }
+      return undefined
+    }
     const clear = caption.options.filter(option => !option.inGlare)
     const clearSpot = free(clear)
     if (clearSpot) { placed.set(caption, clearSpot); continue }

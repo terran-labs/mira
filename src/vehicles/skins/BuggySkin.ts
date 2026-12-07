@@ -16,6 +16,7 @@ export interface BuggySkin {
   readonly motorSparksMesh?: THREE.Mesh
   drawCoveredMotorSparks?(draw: () => void): void
   /** Expose real wing draws under cover without changing the live wing pose. */
+  readonly coveredWingMeshes?: readonly THREE.Mesh[]
   drawCoveredWings?(draw: () => void): void
   /** Caller advances openAmount by dt * 2 for the original half-second transition. */
   setWings(openAmount: number, steer: number, pitch: number): void

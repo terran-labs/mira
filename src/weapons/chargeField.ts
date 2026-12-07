@@ -87,8 +87,9 @@ export class ChargeSlot {
     this.flow = (this.flow + dt * thunderChargeRush.value * (0.3 + 0.7 * c)) % 4096
     const invLen = 1 / length
     this.field.write(this.index, origin, aim.x * invLen, aim.y * invLen, aim.z * invLen, c, this.flow)
+    const wasActive = this.active
     this.active = true
-    this.field.touch(time)
+    this.field.touch(time, !wasActive)
   }
 
   clear(): void {
@@ -260,7 +261,7 @@ export class ChargeField {
     this.beyond = new T.Mesh(g, material('far'))
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
     game.scene.add(this.mesh)
-    this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
+    this.unwarm = warmGear(game, [], () => { this.warming = 2; this.sync() }, () => [this.mesh])
     // Unit tests build gear on a bare object with no systems.
     if (typeof game.add === 'function') { game.add(this, 'Thunder charge'); this.leave = () => game.remove(this, false) }
   }
@@ -268,8 +269,10 @@ export class ChargeField {
 
   /** Once per drawn frame: a warm-up draw ends, and the draw covers the slots charging now. */
   update(): void {
-    if (this.warming > 0) this.warming--
-    this.sync()
+    if (this.warming > 0) {
+      this.warming--
+      if (this.warming === 0) this.sync()
+    }
   }
 
   /** A slot for one vehicle's charge, or null when every slot is taken. */
@@ -290,7 +293,7 @@ export class ChargeField {
   }
 
   /** Once per frame from any slot's owner: the clock, the tuning, and whether there is anything to draw. */
-  touch(time: number): void {
+  touch(time: number, activated = true): void {
     this.clock.value = time % 4096
     this.detail.value = thunderChargeDetail.value
     // Additive light is weak against a bright sky: by day the funnel burns harder to hold its red.
@@ -301,7 +304,7 @@ export class ChargeField {
       this.lastFocusDeg = focusDeg
       this.focusTan.value = Math.tan(focusDeg * Math.PI / 180)
     }
-    this.sync()
+    if (activated) this.sync()
   }
 
   /** Size the draw to the slots charging now, and hide it when there are none. */

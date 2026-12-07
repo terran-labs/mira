@@ -140,7 +140,7 @@ export class GearRack implements System {
   /** The chosen gear if allowed, else the first allowed. Same as `list()` gives, without allocating. */
   get current(): GearId {
     if (ALLOWED[this.chosen].value) return this.chosen
-    for (const g of ORDER) if (ALLOWED[g].value) return g
+    for (let i = 0; i < ORDER.length; i++) if (ALLOWED[ORDER[i]].value) return ORDER[i]
     return 'beam'
   }
 

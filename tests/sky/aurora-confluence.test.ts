@@ -2,8 +2,8 @@ import { expect, it } from 'vitest'
 import { skyAuroraConfluence, skyAuroraActivity } from '../../shared/previewParams'
 import { auroraConfluence, spaceWeather } from '../../src/world/sky/auroraConfluence'
 
-it('keeps production on the original renderer gates and shares the beta switch with the room', () => {
-  expect(skyAuroraConfluence.def).toMatchObject({ default: 0, betaDefault: 1, scope: 'world' })
+it('shares the enabled aurora setting with the room', () => {
+  expect(skyAuroraConfluence.def).toMatchObject({ default: 1, scope: 'world' })
   expect(skyAuroraActivity.def.default).toBeLessThan(0)
 })
 

@@ -1,48 +1,48 @@
-/** Runtime preview settings shared by the game and the room, without renderer dependencies. */
+/** Runtime settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 import './hoverSubParams'
 
 export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
-  default: 0, betaDefault: 1.45, min: 0, max: 2, step: 0.05,
+  default: 1.45, min: 0, max: 2, step: 0.05,
 })
 export const fogDayDensity = defineParam<number>({
   id: 'weather.fogDayDensity', label: 'Daytime haze density', group: 'Weather', scope: 'world',
-  default: 1, betaDefault: 0.32, min: 0, max: 3, step: 0.01,
+  default: 0.32, min: 0, max: 3, step: 0.01,
 })
 export const fogNightDensity = defineParam<number>({
   id: 'weather.fogNightDensity', label: 'Nighttime haze density', group: 'Weather', scope: 'world',
-  default: 1, betaDefault: 1.65, min: 0, max: 3, step: 0.01,
+  default: 1.65, min: 0, max: 3, step: 0.01,
 })
 export const fogNightLight = defineParam<number>({
   id: 'weather.fogNightLight', label: 'Night mist radiance', group: 'Weather', scope: 'world',
-  default: 0, betaDefault: 0.024, min: 0, max: 0.12, step: 0.001,
+  default: 0.024, min: 0, max: 0.12, step: 0.001,
 })
 export const fogNightBankShare = defineParam<number>({
   id: 'weather.fogNightBankShare', label: 'Night bank share of dawn peak', group: 'Weather', scope: 'world',
-  default: 0.35, betaDefault: 0.95, min: 0, max: 1, step: 0.01,
+  default: 0.95, min: 0, max: 1, step: 0.01,
 })
 export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
-  default: 12, betaDefault: 28, min: 1, max: 80, step: 1,
+  default: 28, min: 1, max: 80, step: 1,
 })
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
-  default: false, betaDefault: true,
+  default: true,
 })
 
 export const waterDepthZones = defineParam<number>({
   id: 'water.depthZones', label: 'Depth-stratified water colour', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 export const underwaterAmbience = defineParam<number>({
   id: 'audio.underwaterAmbience', label: 'Underwater ambience gain', group: 'Audio', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 
 export const terrainClipmap = defineParam<number>({
   id: 'terrain.clipmap', label: 'Camera-centred terrain rings', group: 'Terrain', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+  default: 1, min: 0, max: 1, step: 1, deferred: true,
 })
 export const clipmapSpacing = defineParam<number>({
   id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
@@ -50,7 +50,7 @@ export const clipmapSpacing = defineParam<number>({
 })
 export const microDisplacement = defineParam<number>({
   id: 'terrain.microDisplacement', label: 'Close terrain relief', group: 'Terrain', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 export const microDisplacementScale = defineParam<number>({
   id: 'terrain.microDisplacementScale', label: 'Close terrain relief strength', group: 'Terrain', scope: 'client',
@@ -59,12 +59,12 @@ export const microDisplacementScale = defineParam<number>({
 
 export const rigidCurve = defineParam<number>({
   id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',
-  scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
 export const monumentPhenomena = defineParam<number>({
   id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 export const phenomenaDelay = defineParam<number>({
   id: 'monument.phenomenaDelay', label: 'Sanctuary charge time (s)', group: 'World',
@@ -77,7 +77,7 @@ export const phenomenaSelector = defineParam<number>({
 
 export const lobbyCelestial = defineParam<number>({
   id: 'sky.lobbyCelestial', label: 'Show celestial bodies from the lobby solar system',
-  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -87,7 +87,7 @@ export const lobbyCelestial = defineParam<number>({
  */
 export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
-  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -104,7 +104,7 @@ export const skyPlanetaryAtmo = defineParam<number>({
  */
 export const postCloudLook = defineParam<number>({
   id: 'post.cloudLook', label: 'Cloud look: 0 one layer, 1 strata, 2 strata from baked noise and weather (preview)',
-  group: 'Post', scope: 'client', default: 0, betaDefault: 2, min: 0, max: 2, step: 1, deferred: true,
+  group: 'Post', scope: 'client', default: 1, betaDefault: 2, min: 0, max: 2, step: 1, deferred: true,
 })
 
 /**
@@ -119,7 +119,7 @@ export const weatherCloudShadows = defineParam<number>({
 
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow, 4 alternate low arc and tall curtains',
-  group: 'Sky', scope: 'world', default: 0, betaDefault: 4, min: 0, max: 4, step: 1,
+  group: 'Sky', scope: 'world', default: 4, min: 0, max: 4, step: 1,
 })
 
 /**
@@ -130,7 +130,7 @@ export const skyAuroraStyle = defineParam<number>({
  */
 export const skyIonosphereAurora = defineParam<number>({
   id: 'sky.ionosphereAurora', label: 'Aurora in the ionosphere (fly into, through and above it)',
-  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /** The shell's lower edge above the ground, metres: the curtains' hem, above the cloud layer. */
 export const skyIonosphereBase = defineParam<number>({
@@ -145,7 +145,7 @@ export const skyIonosphereTop = defineParam<number>({
 
 export const skyAuroraConfluence = defineParam<number>({
   id: 'sky.auroraConfluence', label: 'Planetary aurora substorms', group: 'Sky', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 export const skyAuroraActivity = defineParam<number>({
   id: 'sky.auroraActivity', label: 'Aurora storm activity (-1 natural, 0 quiet, 1 extreme)', group: 'Sky', scope: 'world',
@@ -154,33 +154,33 @@ export const skyAuroraActivity = defineParam<number>({
 
 export const auroraFrequency = defineParam<number>({
   id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
-  group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,
+  group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
 })
 
 export const wingScan = defineParam<number>({
   id: 'buggy.wingScan', label: 'Horizontal wing lattice scan',
-  group: 'Buggy', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Buggy', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 export const zorbMorph = defineParam<number>({
   id: 'zorb.morph', label: 'Open and close style (0 classic, 1 meridian fold, 2 lattice bloom, 3 petal unfurl)',
-  group: 'Zorb', scope: 'world', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,
+  group: 'Zorb', scope: 'world', default: 2, min: 0, max: 3, step: 1,
 })
 
 /** Full open or close duration. A reversal uses the remaining share, with a 30 percent minimum. */
 export const zorbMorphTime = defineParam<number>({
   id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3',
-  group: 'Zorb', scope: 'world', default: 0.25, betaDefault: 0.60, min: 0.1, max: 1.5, step: 0.01,
+  group: 'Zorb', scope: 'world', default: 0.60, min: 0.1, max: 1.5, step: 0.01,
 })
 
 export const macroShapes = defineParam<number>({
   id: 'terrain.macroShapes', label: 'Rounded terrain and shallow summit outlets',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 export const massifStyle = defineParam<number>({
   id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
 })
 
 /**
@@ -193,7 +193,7 @@ export const massifStyle = defineParam<number>({
  */
 export const riverSeating = defineParam<number>({
   id: 'terrain.riverSeating', label: 'Rivers seated in their channels and blended into pools',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -205,43 +205,43 @@ export const riverSeating = defineParam<number>({
  */
 export const terrainCaves = defineParam<number>({
   id: 'terrain.caves', label: 'Caves grown out of the slope, and a prototype cavern',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /** A shared world setting because the monolith approach changes the driven terrain. */
 export const planetRouteStyles = defineParam<number>({
   id: 'terrain.planetRouteStyles', label: 'Planet route network: 0 classic, 1 planet routes',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 export const alpineRoadLook = defineParam<number>({
-  id: 'terrain.alpineRoadLook', label: 'Alpine roads (preview): 0 slate composite, 1 by route, 2 stone causeway, 3 basalt decking, 4 granite pass',
-  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+  id: 'terrain.alpineRoadLook', label: 'Alpine roads: 0 slate composite, 1 by route, 2 stone causeway, 3 basalt decking, 4 granite pass',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 4, step: 1,
 })
 
 export const worldGrottos = defineParam<number>({
-  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
-  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+  id: 'world.grottos', label: 'Mushroom grottos: 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
+  group: 'World', scope: 'world', default: 1, min: 0, max: 4, step: 1,
 })
 
 export const reactiveFauna = defineParam<number>({
   id: 'water.reactiveFauna', label: 'Parting shoals and luminous wakes', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const thermalVents = defineParam<number>({
   id: 'water.thermalVents', label: 'Hydrothermal chimneys and rising water', group: 'Water', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const surfacingDrops = defineParam<number>({
   id: 'water.surfacingDrops', label: 'Water beads after surfacing', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const scenerySpringPhysics = defineParam<number>({
   id: 'world.scenerySpringPhysics', label: 'Spring stems and resistant underwater brush',
-  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 export const floraBend = defineParam<number>({
@@ -272,20 +272,20 @@ export const sceneryBrushStrength = defineParam<number>({
  * opaque crystal as shipped. A world setting: everyone in a room sees the same reef.
  */
 export const crystalTranslucency = defineParam<number>({
-  id: 'water.crystalTranslucency', label: 'Translucent seabed crystals with drifting inner light (preview)',
-  group: 'Water', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'water.crystalTranslucency', label: 'Translucent seabed crystals with drifting inner light',
+  group: 'Water', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
-/** Share of what is behind a crystal that shows through the middle of a flat face. Edges, ridges and the foot stay solid. Read only with the preview on. */
+/** Share of what is behind a crystal that shows through the middle of a flat face. Edges, ridges and the foot stay solid. Used when crystal translucency is enabled. */
 export const crystalClarity = defineParam<number>({
   id: 'water.crystalClarity', label: 'Crystal see-through on flat faces', group: 'Water', scope: 'client',
   default: 0.3, min: 0, max: 0.7, step: 0.01,
 })
-/** Brightness of the light inside a translucent crystal. Read only with the preview on. */
+/** Brightness of the light inside a translucent crystal. Used when crystal translucency is enabled. */
 export const crystalLight = defineParam<number>({
   id: 'water.crystalLight', label: 'Crystal inner light brightness', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 2.5, step: 0.05,
 })
-/** How fast the inner light climbs a crystal, as a multiple of its slow default. 0 holds it still. Read only with the preview on. */
+/** How fast the inner light climbs a crystal, as a multiple of its slow default. 0 holds it still. Used when crystal translucency is enabled. */
 export const crystalDrift = defineParam<number>({
   id: 'water.crystalDrift', label: 'Crystal inner light drift speed', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 4, step: 0.05,
@@ -293,7 +293,7 @@ export const crystalDrift = defineParam<number>({
 
 export const waterKelpMorph = defineParam<number>({
   id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)',
-  group: 'Water', scope: 'client', default: 0, betaDefault: 14, min: 0, max: 40, step: 1,
+  group: 'Water', scope: 'client', default: 14, min: 0, max: 40, step: 1,
 })
 
 export const waterWakeLook = defineParam<number>({
@@ -303,7 +303,7 @@ export const waterWakeLook = defineParam<number>({
 
 export const zorbGroundExposure = defineParam<number>({
   id: 'zorb.groundExposure', label: 'Grounded wind exposure', group: 'Zorb', scope: 'world',
-  default: 1, betaDefault: 0.36, min: 0, max: 1, step: 0.01,
+  default: 0.36, min: 0, max: 1, step: 0.01,
 })
 export const zorbSailTime = defineParam<number>({
   id: 'zorb.sailTime', label: 'Wind sail transition (s)', group: 'Zorb', scope: 'world',
@@ -311,7 +311,7 @@ export const zorbSailTime = defineParam<number>({
 })
 export const zorbAnchor = defineParam<number>({
   id: 'zorb.anchor', label: 'Ground brake grip (tenths of g)', group: 'Zorb', scope: 'world',
-  default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
+  default: 12, min: 0, max: 25, step: 1,
 })
 
 /**
@@ -322,7 +322,7 @@ export const zorbAnchor = defineParam<number>({
  */
 export const buggySteerLimit = defineParam({
   id: 'buggy.steerLimit', label: 'Steering at speed (x grip)', group: 'Buggy', scope: 'world',
-  default: 2, betaDefault: 4, min: 0.5, max: 4, step: 0.05,
+  default: 4, min: 0.5, max: 4, step: 0.05,
 })
 
 /**
@@ -332,13 +332,13 @@ export const buggySteerLimit = defineParam({
  */
 export const buggySlide = defineParam({
   id: 'buggy.slide', label: 'Grip at high speed', group: 'Buggy', scope: 'world',
-  default: 3.3, betaDefault: 4.6, min: 0.2, max: 5, step: 0.01,
+  default: 4.6, min: 0.2, max: 5, step: 0.01,
 })
 
 /** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
 export const buggyFollowMax = defineParam({
   id: 'buggy.followMax', label: 'Counter-steer limit (deg)', group: 'Buggy', scope: 'world',
-  default: 30, betaDefault: 22, min: 5, max: 45, step: 1,
+  default: 22, min: 5, max: 45, step: 1,
 })
 
 /**
@@ -348,13 +348,13 @@ export const buggyFollowMax = defineParam({
  */
 export const buggyFollowSmoothing = defineParam({
   id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
-  default: 0, betaDefault: 0.18, min: 0, max: 1, step: 0.01,
+  default: 0.18, min: 0, max: 1, step: 0.01,
 })
 
 /** Additional grounded downforce under full steering input, in g at 40 m/s. */
 export const buggyCornerDownforce = defineParam({
   id: 'buggy.cornerDownforce', label: 'Downforce while steering (g)', group: 'Buggy', scope: 'world',
-  default: 0, betaDefault: 0.2, min: 0, max: 1, step: 0.05,
+  default: 0.2, min: 0, max: 1, step: 0.05,
 })
 
 /**
@@ -365,13 +365,13 @@ export const buggyCornerDownforce = defineParam({
  * setting like the other lava looks: everyone in a room sees the same sea.
  */
 export const lavaFarTexture = defineParam<number>({
-  id: 'lava.farTexture', label: 'Distant lava (preview): 0 flat glow, 1 tectonic rifts, 2 convection swirls, 3 ash-veined crust',
-  group: 'Lava', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  id: 'lava.farTexture', label: 'Distant lava: 0 flat glow, 1 tectonic rifts, 2 convection swirls, 3 ash-veined crust',
+  group: 'Lava', scope: 'world', default: 1, min: 0, max: 3, step: 1,
 })
 
 export const fireflyGlades = defineParam<number>({
   id: 'terrain.fireflyGlades', label: 'Firefly swarm glades', group: 'Terrain', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -381,8 +381,8 @@ export const fireflyGlades = defineParam<number>({
  * daisy per cell as shipped. A world setting: everyone in a room sees the same meadow.
  */
 export const wildflowers = defineParam<number>({
-  id: 'terrain.wildflowers', label: 'Wildflower varieties in drifts (preview)', group: 'Terrain', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'terrain.wildflowers', label: 'Wildflower varieties in drifts', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -394,8 +394,8 @@ export const wildflowers = defineParam<number>({
  * room sees the same meadow. The four below tune it and do nothing while it is off.
  */
 export const vegBlend = defineParam<number>({
-  id: 'terrain.vegBlend', label: 'Plants blended into the ground (preview)', group: 'Terrain', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'terrain.vegBlend', label: 'Plants blended into the ground', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
 })
 /** How far up a plant the ground's colour reaches before its own takes over: higher is a longer, softer root. */
 export const vegRootBlend = defineParam<number>({
@@ -425,8 +425,8 @@ export const vegSeat = defineParam<number>({
  * how vehicles look to everyone, and with it on the jet's beam leaves its new lamp pods.
  */
 export const headlampOptics = defineParam<number>({
-  id: 'light.headlampOptics', label: 'Chrome headlamps with lenses and glare (preview)',
-  group: 'Vehicle looks', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'light.headlampOptics', label: 'Chrome headlamps with lenses and glare',
+  group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /** How bright a lit lamp's lens and bowl are. The beam on the ground is separate and unchanged. */
 export const headlampGlow = defineParam<number>({
@@ -455,8 +455,8 @@ export const headlampScintillation = defineParam<number>({
  * off unfolds a folding jet at once.
  */
 export const jetTailFold = defineParam<number>({
-  id: 'jet.tailFold', label: 'Tail ring folds away for hover (preview)', group: 'Jet',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'jet.tailFold', label: 'Tail ring folds away for hover', group: 'Jet',
+  scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /** Seconds for the whole fold, flight to hover or back. A fold that turns back takes the share it had covered. */
 export const jetTailFoldTime = defineParam<number>({
@@ -466,27 +466,27 @@ export const jetTailFoldTime = defineParam<number>({
 
 export const planktonWake = defineParam<number>({
   id: 'water.planktonWake', label: 'Headlight plankton and wake', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const voronoiCaustics = defineParam<number>({
   id: 'water.voronoiCaustics', label: 'Cellular sun caustics', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const underwaterOptics = defineParam<number>({
   id: 'post.underwaterOptics', label: 'Underwater lens dispersion and vignette', group: 'Post', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 export const hoverSubMode = defineParam<number>({
   id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
 export const hoverSubMorphTime = defineParam<number>({
@@ -501,5 +501,5 @@ export const hoverSubMorphTime = defineParam<number>({
  */
 export const lavaCrustCracks = defineParam<number>({
   id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })

@@ -208,6 +208,8 @@ export class Composer {
   private degree = 0
   private accents: readonly number[] = BASS_ACCENTS[0]
   private risen = false
+  private readonly stepLevels: Levels = { bpm: 0, pad: 0, drone: 0, arp: 0, bass: 0, drums: 0, air: 0, lead: 0, choir: 0, brightness: 0, drive: 0 }
+  private readonly contourBuf: number[] = new Array(16).fill(0)
   /**
    * Which sections may begin when the arc moves on. The conductor narrows this while the piece
    * builds (arc.ts): early on only `still` is open, so the music stays bare. A cue still jumps.
@@ -248,8 +250,18 @@ export class Composer {
    */
   setContour(heights: readonly number[] | null): void {
     if (!heights || heights.length < 16) { this.contour = null; return }
-    const low = Math.min(...heights), range = Math.max(...heights) - low
-    this.contour = range < 1.5 ? null : heights.slice(0, 16).map(h => Math.round(5 * (h - low) / range))
+    let low = heights[0], high = heights[0]
+    for (let i = 1; i < heights.length; i++) {
+      const h = heights[i]
+      if (h < low) low = h
+      if (h > high) high = h
+    }
+    const range = high - low
+    if (range < 1.5) { this.contour = null; return }
+    const scale = 5 / range
+    const buf = this.contourBuf
+    for (let i = 0; i < 16; i++) buf[i] = Math.round((heights[i] - low) * scale)
+    this.contour = buf
   }
   /** The nth tone of the chord now sounding, counted upward from `low`. For notes play adds on top, such as tag beams. */
   tone(n: number, low: number): number {
@@ -311,7 +323,7 @@ export class Composer {
 
   /** What plays on the next sixteenth. */
   step(mood: Mood): Step {
-    const i = unit(mood.intensity), level = levels(mood)
+    const i = unit(mood.intensity), level = levels(mood, this.stepLevels)
     const out: Step = { index: this.index++ }
     let turnedDarker = false
     if (this.jump) {
@@ -340,23 +352,28 @@ export class Composer {
     const breath = role === 'climb' && bar === 7 && s >= 8
     // A seventh, or a ninth in open air. Harmonic minor doubles the root instead: its sevenths grate.
     const colour = this.mode === 'harmonic' ? 7 : mood.lift > 0.5 || this.bright ? 8 : 6
-    const voices = (third: number) => [0, third, 4, colour].map(offset => fold(this.pitch(degree + offset), 50))
+    const degPitch = this.pitch(degree)
     // Every second chord arrives with its third suspended a step high and resolves a bar later.
     const suspended = chordIndex % 2 === 1
 
     if (inChord === 0) {
-      out.chord = { mode: this.mode, degree, pad: voices(suspended ? 3 : 2), root, tonic: this.key }
+      out.chord = {
+        mode: this.mode, degree, root, tonic: this.key,
+        pad: [fold(degPitch, 50), fold(this.pitch(degree + (suspended ? 3 : 2)), 50), fold(this.pitch(degree + 4), 50), fold(this.pitch(degree + colour), 50)],
+      }
       if (pos === 0 && (this.risen || (turnedDarker && i >= 0.3))) out.impact = true
       if (pos === 0) this.risen = false
     }
     if (turnedDarker && i >= 0.3) out.impact = true
-    if (suspended && inChord === STEPS_PER_BAR) out.resolve = voices(2)
+    if (suspended && inChord === STEPS_PER_BAR) {
+      out.resolve = [fold(degPitch, 50), fold(this.pitch(degree + 2), 50), fold(this.pitch(degree + 4), 50), fold(this.pitch(degree + colour), 50)]
+    }
     if (breath && s === 8) out.breath = true
 
     // The sequencer line: quarter notes when calm, eighths at a cruise, sixteenths only in a chase.
     const every = i < 0.3 ? 4 : i < 0.6 ? 2 : 1
     if (level.arp > 0 && s % every === 0 && !breath) {
-      const base = fold(this.pitch(degree), 36) - this.pitch(degree)
+      const base = fold(degPitch, 36) - degPitch
       const midi = this.pitch(degree + ARP_TONES[line[s]]) + base + (mood.lift > 0.6 || role === 'release' ? 12 : 0)
       out.arp = { midi, velocity: s % 4 === 0 ? 1 : 0.7, steps: every }
       if (s % 2 === 0) out.pluck = { midi: midi + 12, velocity: out.arp.velocity * 0.8, steps: 8 }
@@ -364,7 +381,7 @@ export class Composer {
       // Too calm for the sequencer (in practice, the lobby). A string picks out the chord, one
       // note to a beat; the synth leaves it out in the lobby unless audio.score.lobbyPluck asks.
       if (s % 4 === 0) {
-        const base = fold(this.pitch(degree), 48) - this.pitch(degree)
+        const base = fold(degPitch, 48) - degPitch
         out.pluck = { midi: this.pitch(degree + ARP_TONES[line[s]]) + base, velocity: s === 0 ? 0.7 : 0.45, steps: 16 }
       }
       // A high glass tone swells in on each chord's fifth, and on every second chord a softer
@@ -379,7 +396,10 @@ export class Composer {
     const pace = role === 'build' ? 4 : role === 'climb' ? (bar >= 6 ? 1 : 2) : role === 'release' || i >= 0.7 ? 2 : 0
     if (pace && s % pace === 0 && !breath) {
       const swell = role === 'build' ? 0.35 + 0.25 * (pos / STEPS_PER_SECTION) : role === 'climb' ? 0.55 + 0.45 * (pos / STEPS_PER_SECTION) : role === 'release' ? 0.8 : 0.6
-      out.strings = { midi: [0, 2, 4].map(offset => fold(this.pitch(degree + offset), 55)), velocity: swell * (s % 4 === 0 ? 1 : 0.75) }
+      out.strings = {
+        midi: [fold(degPitch, 55), fold(this.pitch(degree + 2), 55), fold(this.pitch(degree + 4), 55)],
+        velocity: swell * (s % 4 === 0 ? 1 : 0.75),
+      }
     }
 
     if (level.bass > 0 && !breath) {
@@ -404,7 +424,7 @@ export class Composer {
     const sings = role === 'release' ? 1 : role === 'climb' ? 0.6 : role === 'afterglow' ? 0.5 : Math.max(0.5, level.lead)
     if (phrase && !breath) for (const note of phrase) {
       if (note.at !== inChord) continue
-      const base = fold(this.pitch(degree), 65) - this.pitch(degree) + (role === 'release' ? 12 : 0)
+      const base = fold(degPitch, 65) - degPitch + (role === 'release' ? 12 : 0)
       out.lead = { midi: this.pitch(degree + note.offset) + base, velocity: sings, steps: note.steps }
       if (role === 'release') out.brass = { midi: out.lead.midi - 12, velocity: 1, steps: note.steps }
     }

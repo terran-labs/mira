@@ -39,7 +39,7 @@ describe('terrain generation', () => {
 
   it('has a northern volcano with a crater below its summit', () => {
     for (const seed of [1, 2, 3, 99, 12345]) {
-      const d = sharedTerrain(seed, settings)
+      const d = sharedTerrain(seed, { ...settings, massifStyle: 0 })
       const s = new HeightSampler(d)
       const v = d.layout.volcano
       expect(v.x).toBe(0)

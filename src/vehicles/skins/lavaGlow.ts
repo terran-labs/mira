@@ -17,10 +17,14 @@ export function heatOwner(object:T.Object3D):T.Object3D|null {
 
 const glowFromFn = Fn(([plane, heat]: [N, N]) => {
  const out=vec3(0).toVar()
- // Uniform guard skips plane dot, smoothstep, and exposure lookup on cold vehicles.
+ // Uniform guard skips plane dot, smoothstep, and exposure lookup on cold vehicles,
+ // and inner dist guard skips smoothstep + exposure multiply above the lava heat line.
  If(heat.greaterThan(.001),()=>{
-  const wet=smoothstep(.15,-.15,positionWorld.dot(plane.xyz).add(plane.w))
-  out.assign(vec3(.9,.055,.002).mul(heat.mul(heat)).mul(wet).mul(hotExposureNode()))
+  const dist=positionWorld.dot(plane.xyz).add(plane.w).toVar()
+  If(dist.lessThan(.15),()=>{
+   const wet=smoothstep(.15,-.15,dist)
+   out.assign(vec3(.9,.055,.002).mul(heat.mul(heat)).mul(wet).mul(hotExposureNode()))
+  })
  })
  return out
 })

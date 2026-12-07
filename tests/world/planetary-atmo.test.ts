@@ -162,9 +162,9 @@ describe('the planet\'s edge', () => {
 })
 
 describe('shipped off', () => {
-  it('is 0 in production and on in beta, and off leaves the fog and the horizon colours alone', () => {
-    expect(skyPlanetaryAtmo.def.betaDefault).toBe(1)
-    expect(skyPlanetaryAtmo.value).toBe(0)
+  it('is enabled by default, and off leaves the fog and the horizon colours alone', () => {
+    expect(skyPlanetaryAtmo.def.default).toBe(1)
+    expect(skyPlanetaryAtmo.value).toBe(1)
     atmoLive.on = 0
     expect(aerialHeightNow()).toBe(AERIAL_HEIGHT)
     atmoLive.on = 1; atmoLive.height = 720

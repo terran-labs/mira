@@ -12,6 +12,7 @@
  *    Catmull-Rom history filter to preserve crisp edges without ghosting.
  */
 import {
+  ClampToEdgeWrapping,
   HalfFloatType,
   LinearFilter,
   Matrix4,
@@ -32,6 +33,7 @@ import {
   If,
   OnAfterRenderPipeline,
   OnBeforeRenderPipeline,
+  abs,
   clamp,
   float,
   getScreenPositionFromClip,
@@ -106,6 +108,7 @@ export class TAAUNode extends Node {
   private readonly _reprojMatrix = uniform(new Matrix4())
   private readonly _savedProj = new Matrix4()
   private readonly _savedView = new Matrix4()
+  private _reprojIsIdentity = true
   private _velocityCtx: { setProjectionMatrix(m: Matrix4 | null): void } | null = null
 
   private readonly _historyTexNode: N
@@ -125,7 +128,14 @@ export class TAAUNode extends Node {
     this.camera = camera as TAAUNode['camera']
     this.renderScale = Math.max(0.5, Math.min(1, renderScale))
 
-    const opts = { depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter }
+    const opts = {
+      depthBuffer: false,
+      type: HalfFloatType,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      wrapS: ClampToEdgeWrapping,
+      wrapT: ClampToEdgeWrapping,
+    }
     const a = new RenderTarget(1, 1, opts)
     const b = new RenderTarget(1, 1, opts)
     a.texture.name = 'TAAU.historyA'
@@ -179,22 +189,31 @@ export class TAAUNode extends Node {
       }
       if (same) {
         this._stationary.value = 1
-        ;(this._reprojMatrix.value as Matrix4).identity()
+        if (!this._reprojIsIdentity) {
+          ;(this._reprojMatrix.value as Matrix4).identity()
+          this._reprojIsIdentity = true
+        }
       } else {
         this._stationary.value = 0
+        this._reprojIsIdentity = false
         this._curProjInv.copy(this._originalProjectionMatrix).invert()
         ;(this._reprojMatrix.value as Matrix4)
           .copy(this._savedProj)
           .multiply(this._savedView)
           .multiply(this.camera.matrixWorld)
           .multiply(this._curProjInv)
+        this._savedView.copy(this.camera.matrixWorldInverse)
+        this._savedProj.copy(this._originalProjectionMatrix)
       }
     } else {
       this._stationary.value = 0
-      ;(this._reprojMatrix.value as Matrix4).identity()
+      if (!this._reprojIsIdentity) {
+        ;(this._reprojMatrix.value as Matrix4).identity()
+        this._reprojIsIdentity = true
+      }
+      this._savedView.copy(this.camera.matrixWorldInverse)
+      this._savedProj.copy(this._originalProjectionMatrix)
     }
-    this._savedView.copy(this.camera.matrixWorldInverse)
-    this._savedProj.copy(this._originalProjectionMatrix)
     const [jx, jy] = _haltonOffsets[this._jitterIndex]
     // Jitter in low-res render-pixel units so sub-res samples reconstruct full-res detail.
     const w = Math.max(1, renderWidth), h = Math.max(1, renderHeight)
@@ -277,9 +296,11 @@ export class TAAUNode extends Node {
       const w12 = f.sub(f2).mul(0.5).add(1.0).toVar()
       const w2 = fHalf.add(f2.mul(2.0)).sub(f3Half.mul(3.0))
       const tc1Uv = tc1.mul(this._invOutputSize).toVar()
-      const tc0 = clamp(tc1Uv.sub(this._invOutputSize), vec2(0), vec2(1)).toVar()
-      const tc3 = clamp(tc1Uv.add(this._invOutputSize.mul(2)), vec2(0), vec2(1)).toVar()
-      const tc12 = clamp(tc1Uv.add(w2.div(max(w12, vec2(1e-5))).mul(this._invOutputSize)), vec2(0), vec2(1)).toVar()
+      // History targets use ClampToEdgeWrapping, and w12 is always in [1.0, 1.125] (sumW in [0.984375, 1.0]),
+      // so hardware clamping replaces 6 vec2 clamps and denominator max guards are unnecessary.
+      const tc0 = tc1Uv.sub(this._invOutputSize).toVar()
+      const tc3 = tc1Uv.add(this._invOutputSize.mul(2)).toVar()
+      const tc12 = tc1Uv.add(w2.div(w12).mul(this._invOutputSize)).toVar()
       const s0 = this._historyTexNode.sample(vec2(tc12.x, tc0.y)).level(float(0)).rgb
       const s1 = this._historyTexNode.sample(vec2(tc0.x, tc12.y)).level(float(0)).rgb
       const s2 = this._historyTexNode.sample(tc12).level(float(0)).rgb
@@ -291,8 +312,7 @@ export class TAAUNode extends Node {
       const cw3 = w3.x.mul(w12.y)
       const cw4 = w12.x.mul(w3.y)
       // Since w0 + w12 + w3 === 1 on each axis, cw0+cw1+cw2+cw3+cw4 === w12.x + w12.y - w12.x*w12.y.
-      const sumW = w12.x.add(w12.y).sub(cw2)
-      const invSumW = float(1).div(max(sumW, float(1e-5)))
+      const invSumW = float(1).div(w12.x.add(w12.y).sub(cw2))
       return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).mul(invSumW), vec3(0))
     })
 
@@ -315,7 +335,7 @@ export class TAAUNode extends Node {
         const lowMaxI: N = ivec2(lowMax).toVar()
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
-        const motion = float(0).toVar()
+        const velUv = vec2(0).toVar()
         let x0: N = null, x1: N = null, y0: N = null, y1: N = null
         if (this.velocityNode) {
           x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
@@ -334,12 +354,9 @@ export class TAAUNode extends Node {
           const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5)).toVar()
           const hUv = uvNode.sub(vel).toVar()
           historyUv.assign(hUv)
-          validUv.assign(
-            hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
-              .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
-          )
-          const velScaled = vel.mul(this._outputSizeOver64).toVar()
-          motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+          velUv.assign(vel)
+          const hOff = abs(hUv.sub(0.5)).toVar()
+          validUv.assign(max(hOff.x, hOff.y).lessThanEqual(0.5).select(float(1), float(0)))
         } else {
           // Zero-MRT single-matrix camera reprojection from center low-res depth; skip depth load,
           // mat4*vec4, divide, and motion sqrt completely when camera is stationary.
@@ -350,16 +367,24 @@ export class TAAUNode extends Node {
               : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
             const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos)).toVar()
             historyUv.assign(hUv)
-            validUv.assign(
-              hUv.x.greaterThanEqual(0).and(hUv.x.lessThanEqual(1))
-                .and(hUv.y.greaterThanEqual(0)).and(hUv.y.lessThanEqual(1)).select(float(1), float(0)),
-            )
-            const velScaled = uvNode.sub(hUv).mul(this._outputSizeOver64).toVar()
-            motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+            velUv.assign(uvNode.sub(hUv))
+            const hOff = abs(hUv.sub(0.5)).toVar()
+            validUv.assign(max(hOff.x, hOff.y).lessThanEqual(0.5).select(float(1), float(0)))
           })
         }
 
         If(validUv.greaterThan(0.5), () => {
+          // Compute motion only for valid on-screen reprojections, skipping dot+sqrt on disoccluded borders.
+          const motion = float(0).toVar()
+          if (this.velocityNode) {
+            const velScaled = velUv.mul(this._outputSizeOver64).toVar()
+            motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+          } else {
+            If(this._stationary.lessThan(0.5), () => {
+              const velScaled = velUv.mul(this._outputSizeOver64).toVar()
+              motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+            })
+          }
           if (!this.velocityNode) {
             x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
             y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()

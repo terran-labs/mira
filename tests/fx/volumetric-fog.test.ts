@@ -1,12 +1,12 @@
 /**
  * Volumetric fog (issue 328), what must stay true: a level below Cinematic never builds or
- * draws it, production ships it off, its numbers stay finite and bounded whatever a slider or
+ * draws it, its numbers stay finite and bounded whatever a slider or
  * a broken input gives it, and without shadow maps, at night or in a liquid it falls back to
  * nothing drawn, never to a wrong picture.
  */
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { applyChannelDefaults, type Param, type ParamValue } from '../../shared/params'
+import { type Param, type ParamValue } from '../../shared/params'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
@@ -21,17 +21,10 @@ describe('volumetric fog quality placement', () => {
   it('gives march steps to Cinematic and Ultra only', () => {
     expect(levels.map(level => presetFor(level)['post.volumetricFogSteps'])).toEqual([0, 0, 0, 0, 12, 16])
   })
-  it('ships off in production at every level and on in beta only where a level has steps', () => {
-    const strengths = () => levels.map(level => presetFor(level)['post.volumetricFog'])
-    expect(P.postVolumetricFog.def.default).toBe(0)
-    expect(strengths()).toEqual([0, 0, 0, 0, 0, 0])
-    try {
-      applyChannelDefaults('beta')
-      expect(strengths()).toEqual([0, 0, 0, 0, 1, 1])
-    } finally {
-      applyChannelDefaults('production')
-    }
-    expect(strengths()).toEqual([0, 0, 0, 0, 0, 0])
+  it('enables fog only where the level has march steps', () => {
+    const strength = P.postVolumetricFog.def.default
+    expect(strength).toBeGreaterThan(0)
+    expect(levels.map(level => presetFor(level)['post.volumetricFog'])).toEqual([0, 0, 0, 0, strength, strength])
   })
   it('is off unless both the switch and the level steps are on, whatever the inputs', () => {
     expect(volumetricFogSpec(1, 0, 0.3).steps).toBe(0)
@@ -46,7 +39,7 @@ describe('volumetric fog quality placement', () => {
   it('builds the same post graph as fog off where the level has no steps, and its own where it has', () => {
     const draw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const patched = [
-      [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0], [P.postAO, 0], [P.postGI, 0],
+      [P.postVolumetricFog, 0], [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0], [P.postAO, 0], [P.postGI, 0],
       [P.postContact, 0], [P.postClouds, 0], [P.postDebug, 0], [P.postMotionBlur, 0], [P.postHeat, 0], [P.postTemporal, false],
     ] as const
     const original = patched.map(([param]) => param.value)

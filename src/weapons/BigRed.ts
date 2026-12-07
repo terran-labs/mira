@@ -105,10 +105,11 @@ export class BigRed implements System {
   /** Point `aim` where a shot let go now would be sent. */
   private takeAim(body: RAPIER.RigidBody | undefined, o: THREE.Object3D): void {
     const control = this.hooks.control?.()
-    if (control) this.aim.set(...control.direction)
+    if (control) { const d = control.direction; this.aim.set(d[0], d[1], d[2]) }
     else if (body && this.game.world) this.aim.copy(aimFrom(this.game, body, 400, 0.4, 2.4, 0, true).d)
     else this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
-    if (!(this.aim.lengthSq() > 1e-8) || !Number.isFinite(this.aim.lengthSq())) this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
+    const lenSq = this.aim.lengthSq()
+    if (!(lenSq > 1e-8) || !Number.isFinite(lenSq)) this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
     this.aim.normalize()
   }
 
@@ -157,7 +158,7 @@ export class BigRed implements System {
       return false
     }
     const aim = aimFrom(this.game, body, 400, 0.4, 2.4, 0, !this.hooks.control)
-    if (this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
+    if (this.hooks.control) { const d = this.hooks.control().direction; aim.d.set(d[0], d[1], d[2]).normalize() }
     this.hooks.fire([aim.d.x, aim.d.y, aim.d.z])
     this.stats.sent++
     this.readyAt = this.game.time + bigRedCooldown.value
@@ -212,7 +213,7 @@ export class BigRed implements System {
       this.slot?.set(this.offset, this.aim, this.charge, this.game.time)
     } else this.dropSlot()
     this.motes.update(this.offset, o && !plasma ? this.charge : -1, this.game.time, o?.quaternion)
-    const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
+    const camClose = Boolean(this.game.camera && this.offset.distanceToSquared(this.game.camera.position) < 0.2025)
     if (this.charge < 0 || !o || camClose || (plasma && this.slot)) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     if (dim !== this.shared.look.lastDim) {

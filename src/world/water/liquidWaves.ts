@@ -224,20 +224,34 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
     return fields.lava
   }
   const wt = weatherTime(), windStr = prevailingWindStrength(), wDir = windDirection.value
+  const wturn = waterWaveTurn.value
+  if (which === 'inland') {
+    // Inland chop does not read worldSeed, waterWaveHeight, or waterWaveLength.
+    if (
+      cache.t === t && cache.k === k && cache.tile === tileSize && cache.wt === wt
+      && cache.windStr === windStr && cache.windDir === wDir && cache.grav === grav && cache.wturn === wturn
+    ) return fields.inland
+    liquidWavesAt(body, t, fields.inland)
+    cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
+    cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav; cache.wturn = wturn
+    const comps = fields.inland.components
+    for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
+    return fields.inland
+  }
   const seed = worldSeed.value | 0
-  const wh = waterWaveHeight.value, wl = waterWaveLength.value, wturn = waterWaveTurn.value
+  const wh = waterWaveHeight.value, wl = waterWaveLength.value
   if (
     cache.t === t && cache.k === k && cache.tile === tileSize && cache.wt === wt
     && cache.windStr === windStr && cache.windDir === wDir && cache.grav === grav
     && cache.seed === seed && cache.wh === wh && cache.wl === wl && cache.wturn === wturn
-  ) return fields[which]
-  liquidWavesAt(body, t, fields[which])
+  ) return fields.sea
+  liquidWavesAt(body, t, fields.sea)
   cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
   cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav
   cache.seed = seed; cache.wh = wh; cache.wl = wl; cache.wturn = wturn
-  const comps = fields[which].components
+  const comps = fields.sea.components
   for (let i = 0; i < comps.length; i++) comps[i].amplitude *= k
-  return fields[which]
+  return fields.sea
 }
 const fieldOf = (body: LiquidBody) => (body.frozen || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
 
@@ -264,11 +278,13 @@ export function liquidWavesAt(body: LiquidBody, t: number, out: LiquidWaveField 
 }
 /** Height of a field above rest at (x, z) where the water is `depth` deep at rest. */
 export function fieldOffset(f: LiquidWaveField, x: number, z: number, depth: number): number {
+  const comps = f.components
+  const len = comps.length
+  if (len === 0) return 0
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
   let h = 0
-  const comps = f.components
-  for (let i = 0, len = comps.length; i < len; i++) {
+  for (let i = 0; i < len; i++) {
     const c = comps[i]
     const amp = c.amplitude
     if (amp !== 0) h += amp * Math.sin(c.kx * x + c.kz * z + c.phase)
@@ -277,11 +293,13 @@ export function fieldOffset(f: LiquidWaveField, x: number, z: number, depth: num
 }
 /** Vertical speed of a field's surface at (x, z), m/s. */
 export function fieldSpeed(f: LiquidWaveField, x: number, z: number, depth: number): number {
+  const comps = f.components
+  const len = comps.length
+  if (len === 0) return 0
   const s = liquidShoal(f, depth)
   if (s <= 0) return 0
   let v = 0
-  const comps = f.components
-  for (let i = 0, len = comps.length; i < len; i++) {
+  for (let i = 0; i < len; i++) {
     const c = comps[i]
     const amp = c.amplitude
     if (amp !== 0) v -= amp * c.omega * Math.cos(c.kx * x + c.kz * z + c.phase)
@@ -290,15 +308,15 @@ export function fieldSpeed(f: LiquidWaveField, x: number, z: number, depth: numb
 }
 const EMPTY: LiquidWaveField = { components: [], shoalDepth: 1, shoalFloor: 0, shoalLip: 0.3 }
 
-/** Smoothstep. */
-const smooth = (a: number, b: number, x: number) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u) }
-
 /** Share of the waves at water `depth`: nothing at the waterline, a lapping floor, whole when deep. */
 export function liquidShoal(f: LiquidWaveField, depth: number): number {
   if (!(depth > 0)) return 0
-  if (depth >= f.shoalLip && depth >= f.shoalDepth) return 1
-  const lip = depth >= f.shoalLip ? 1 : smooth(0, f.shoalLip, depth)
-  const deep = depth >= f.shoalDepth ? 1 : smooth(0, f.shoalDepth, depth)
+  const lipD = f.shoalLip, deepD = f.shoalDepth
+  if (depth >= lipD && depth >= deepD) return 1
+  let lip = 1
+  if (depth < lipD) { const u = depth / lipD; lip = u * u * (3 - 2 * u) }
+  let deep = 1
+  if (depth < deepD) { const u = depth / deepD; deep = u * u * (3 - 2 * u) }
   return lip * (f.shoalFloor + (1 - f.shoalFloor) * deep)
 }
 

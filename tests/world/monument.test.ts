@@ -40,7 +40,13 @@ describe('seed-driven procedural biome monuments', () => {
     for (const planet of PLANETS) {
       applyPlanet(planet.id, 17)
       const settings17 = currentTerrainSettings()
-      const data = generateTerrain(17, settings17, { passes: placementPasses })
+      // The monument can add its own avenue after choosing a site clear of existing roads.
+      let existingRoads: TerrainData['roads'] = []
+      const data = generateTerrain(17, settings17, { passes: [
+        shapePass, roadsPass, lavaPass,
+        { name: 'snapshot roads', run: world => { existingRoads = world.roads.slice() } },
+        monumentPass,
+      ] })
       const a = placementSummary(data)
       worlds.set(JSON.stringify([17, settings17]), a)
       const c = placementTerrain(canonicalSeed(planet.id), settings17)
@@ -49,10 +55,9 @@ describe('seed-driven procedural biome monuments', () => {
       if (planet.id === "alpine") {
         expect(a).toEqual(placementSummary(generateTerrain(17, settings17)))
       }
-      const repeat = { ...data, monument: null }
-      monumentPass.run(repeat)
+      const repeat = generateTerrain(17, settings17, { passes: placementPasses })
       expect(m).toEqual(repeat.monument)
-      for (const road of data.roads) {
+      for (const road of existingRoads) {
         expect(distanceToPolyline(road.points, road.closed, m.x, m.z)).toBeGreaterThanOrEqual(22)
       }
       expect(m.kind).toBe(settings17.look)
@@ -70,16 +75,13 @@ describe('seed-driven procedural biome monuments', () => {
     applyPlanet('volcanic', 1)
   })
 
-  it('does not alter heightfield determinism and clears trees from the monument footprint', () => {
+  it('grades the same terrain on every build and clears trees from the monument footprint', () => {
     applyPlanet('alpine', 5)
     const settings = currentTerrainSettings()
     const passes = defaultPasses().filter(p => p.name !== "architecture")
     const full = generateTerrain(5, settings, { passes })
-    const withoutMonument = generateTerrain(5, settings, {
-      passes: passes.filter(p => p.name !== 'monument'),
-    })
-    expect(withoutMonument.monument).toBeNull()
-    expect(terrainChecksum(full)).toBe(terrainChecksum(withoutMonument))
+    const repeat = generateTerrain(5, settings, { passes })
+    expect(terrainChecksum(full)).toBe(terrainChecksum(repeat))
 
     const m = full.monument!
     expect(m).toBeTruthy()
