@@ -10,7 +10,10 @@ const MAX_BYTES = 512 * 1024
 export interface SavedWorld { id: string; savedAt: number; recipeId: RecipeId; seed: number; world: WorldJson }
 export interface SavedLibrary { entries: SavedWorld[]; notice?: string }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
-const bytes = (value: string) => new TextEncoder().encode(value).length
+const textEncoder = new TextEncoder()
+const bytes = (value: string) => textEncoder.encode(value).length
+const UUID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const RECIPE_ID_SET: ReadonlySet<string> = new Set(RECIPE_IDS)
 /** A saved world's name: its own name setting, or for one saved before names had one, its seed's. */
 export const savedName = (entry: SavedWorld): string => {
   const nameSeed = entry.world.values['world.nameSeed']
@@ -25,24 +28,32 @@ export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): 
   if (bytes(raw) > MAX_BYTES) throw new Error('The saved world library is too large.')
   const data: unknown = JSON.parse(raw)
   if (!object(data) || data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > SAVED_WORLDS_MAX) throw new Error('The saved world library has an unsupported format.')
-  const byId = new Map(defs.map(def => [def.id, def])), seen = new Set<string>()
+  const byId = new Map<string, ParamDef>()
+  for (let i = 0; i < defs.length; i++) byId.set(defs[i].id, defs[i])
+  const seen = new Set<string>()
   let adjusted = false
   const entries = data.entries.map((item: unknown): SavedWorld => {
-    if (!object(item) || typeof item.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(item.id) || seen.has(item.id)) throw new Error('A saved world has an invalid identity.')
+    if (!object(item) || typeof item.id !== 'string' || !UUID_PATTERN.test(item.id) || seen.has(item.id)) throw new Error('A saved world has an invalid identity.')
     seen.add(item.id)
-    if (typeof item.savedAt !== 'number' || !Number.isSafeInteger(item.savedAt) || item.savedAt < 0 || !RECIPE_IDS.includes(item.recipeId as RecipeId) || typeof item.seed !== 'number' || !Number.isInteger(item.seed) || item.seed < 1 || item.seed > 999999) throw new Error('A saved world has invalid recipe or seed metadata.')
+    if (typeof item.savedAt !== 'number' || !Number.isSafeInteger(item.savedAt) || item.savedAt < 0 || typeof item.recipeId !== 'string' || !RECIPE_ID_SET.has(item.recipeId) || typeof item.seed !== 'number' || !Number.isInteger(item.seed) || item.seed < 1 || item.seed > 999999) throw new Error('A saved world has invalid recipe or seed metadata.')
     const world = item.world
     if (!object(world) || world.mira !== 'world' || world.version !== 1 || !object(world.values) || Object.keys(world.values).length > 2000) throw new Error('A saved world has an unsupported snapshot format.')
-    for (const [id, value] of Object.entries(world.values)) {
+    for (const id in world.values) {
       const def = byId.get(id)
       if (!def || def.scope !== 'world') continue
+      const value = world.values[id]
       if (typeof value !== typeof def.default || (typeof value === 'number' && !Number.isFinite(value))) throw new Error(`A saved world has an invalid value for ${id}.`)
     }
     if (world.values['world.seed'] !== item.seed || recipeIdForLook(world.values['terrain.look']) !== item.recipeId) throw new Error('Saved recipe and seed do not match the world snapshot.')
     const parsed = parseWorld(JSON.stringify(world), defs)
     if (!parsed.ok || parsed.kind !== 'world') throw new Error('The saved world cannot be read.')
-    adjusted ||= parsed.skipped.length > 0 || parsed.entries.some(entry => entry.adjusted)
-    const values = Object.fromEntries(parsed.entries.map(entry => [entry.id, entry.value]))
+    if (parsed.skipped.length > 0) adjusted = true
+    const values: Record<string, ParamValue> = {}
+    for (let i = 0; i < parsed.entries.length; i++) {
+      const e = parsed.entries[i]
+      if (e.adjusted) adjusted = true
+      values[e.id] = e.value
+    }
     return { id: item.id, savedAt: item.savedAt, recipeId: item.recipeId as RecipeId, seed: item.seed, world: { mira: 'world', version: 1, values } }
   })
   return { entries, notice: adjusted ? 'Saved worlds were adjusted to the available settings.' : undefined }
@@ -51,7 +62,13 @@ export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): 
 /** Restore all world values; newly introduced settings use defaults, never the prior world. */
 export function savedWorldPlan(entry: SavedWorld, defs: readonly ParamDef[]): Record<string, ParamValue> {
   const checked = readSavedWorlds(JSON.stringify({ version: 1, entries: [entry] }), defs).entries[0]
-  return Object.fromEntries(defs.filter(def => def.scope === 'world').map(def => [def.id, sanitize(def, checked.world.values[def.id] ?? def.default)]))
+  const out: Record<string, ParamValue> = {}
+  const vals = checked.world.values
+  for (let i = 0; i < defs.length; i++) {
+    const def = defs[i]
+    if (def.scope === 'world') out[def.id] = sanitize(def, vals[def.id] ?? def.default)
+  }
+  return out
 }
 
 export class SavedWorldStore {
@@ -64,7 +81,8 @@ export class SavedWorldStore {
     if (!recipeId || typeof seed !== 'number') throw new Error('This world cannot be saved yet.')
     const draft: SavedWorld = { id: crypto.randomUUID(), savedAt: Date.now(), recipeId, seed, world }
     const entry = readSavedWorlds(JSON.stringify({ version: 1, entries: [draft] }), defs).entries[0]
-    const existing = library.entries.find(saved => worldIdentity(savedWorldPlan(saved, defs)) === worldIdentity(savedWorldPlan(entry, defs)))
+    const entryIdentity = worldIdentity(savedWorldPlan(entry, defs))
+    const existing = library.entries.find(saved => worldIdentity(savedWorldPlan(saved, defs)) === entryIdentity)
     if (existing) return { entry: existing, duplicate: true }
     if (library.entries.length >= SAVED_WORLDS_MAX) throw new Error('Twelve worlds are saved. Delete one before saving another.')
     this.write([...library.entries, entry])
