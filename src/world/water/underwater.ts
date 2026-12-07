@@ -154,6 +154,12 @@ export class Underwater {
     // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
     const mire: N = mireGlowUniforms.strength
     const jade = vec3(...MIRE_JADE), olive = vec3(...MIRE_OLIVE), amber = vec3(...MIRE_AMBER)
+    const mireBlend = (t: number) => vec3(
+      MIRE_JADE[0] + (MIRE_AMBER[0] - MIRE_JADE[0]) * t,
+      MIRE_JADE[1] + (MIRE_AMBER[1] - MIRE_JADE[1]) * t,
+      MIRE_JADE[2] + (MIRE_AMBER[2] - MIRE_JADE[2]) * t,
+    )
+    const mireBounceCol = mireBlend(0.5), mireMistCol = mireBlend(0.25), mireSheenCol = mireBlend(0.35), mireVentCol = mireBlend(0.55)
     const depths = new T.Vector2()
     let lastCausticDepthVal = NaN
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
@@ -252,7 +258,7 @@ export class Underwater {
               const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
               glow.assign(mix(jade, amber, warm).mul(mats.mul(breath).mul(smoothstep(0.15, 0.6, up)).mul(BIOFILM_LEVEL)))
             }).ElseIf(up.lessThan(-0.15), () => {
-              glow.assign(mix(jade, amber, float(0.5)).mul(smoothstep(0.15, 0.6, up.negate()).mul(smoothstep(4, 22, below)).mul(BOUNCE_LEVEL)))
+              glow.assign(mireBounceCol.mul(smoothstep(0.15, 0.6, up.negate()).mul(smoothstep(4, 22, below)).mul(BOUNCE_LEVEL)))
             })
             lit.addAssign(glow.mul(mire.mul(deep).mul(here)))
           })
@@ -337,10 +343,11 @@ export class Underwater {
             const mid = cameraPosition.add(view.mul(reach.mul(0.5))).toVar()
             const patch = sin(mid.x.mul(0.07).add(time.mul(0.05))).mul(sin(mid.z.mul(0.09).sub(time.mul(0.04)))).mul(sin(mid.y.mul(0.11).add(time.mul(0.03)))).mul(0.3).add(0.7)
             // Bands: suspended algae in level strata, read a third and four fifths of the way along.
-            const band = (depth: N): N => {
+            const band = (depthArg: N): N => {
+              const depth = depthArg.toVar()
               let sum: N = null
               for (const [at, half] of ALGAL_BANDS) {
-                const d = depth.sub(at).mul(1 / half)
+                const d = depth.sub(at).mul(1 / half).toVar()
                 const g = exp(d.mul(d).negate())
                 sum = sum ? sum.add(g) : g
               }
@@ -355,7 +362,7 @@ export class Underwater {
               const inMist = waterDist.min(float(MIST_HEIGHT).div(view.y.abs().max(0.12))).toVar()
               const amount = float(1).sub(exp(inMist.mul(-1 / (MIST_FALLOFF * 3))))
               const far = exp(waterDist.sub(inMist.mul(0.5)).mul(extinction).negate())
-              glow.addAssign(mix(jade, amber, float(0.25)).mul(amount.mul(far).mul(smoothstep(8, 20, camDepth.sub(view.y.mul(waterDist)))).mul(MIST_LEVEL)))
+              glow.addAssign(mireMistCol.mul(amount.mul(far).mul(smoothstep(8, 20, camDepth.sub(view.y.mul(waterDist)))).mul(MIST_LEVEL)))
             })
             // The underside of the surface: a warm green sheen where a line looking up reaches it.
             If(view.y.greaterThan(0.02), () => {
@@ -367,24 +374,25 @@ export class Underwater {
                 const at = cameraPosition.xz.add(view.xz.mul(toSurface)).toVar()
                 const mottle = sin(at.x.mul(0.21).add(time.mul(0.08))).mul(sin(at.y.mul(0.17).sub(time.mul(0.06)))).mul(0.4)
                   .add(sin(at.x.mul(0.57).sub(at.y.mul(0.43)).add(time.mul(0.05))).mul(0.15)).add(0.55)
-                glow.addAssign(mix(jade, amber, float(0.35)).mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(smoothstep(0.02, 0.3, view.y)).mul(UNDERSIDE_LEVEL)))
+                glow.addAssign(mireSheenCol.mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(smoothstep(0.02, 0.3, view.y)).mul(UNDERSIDE_LEVEL)))
               })
             })
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
             const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
-            const thick = inverseSqrt(flatSq).min(2.5)
+            const invFlatSq = float(1).div(flatSq).toVar()
+            const thick = inverseSqrt(flatSq).min(2.5).toVar()
             for (const vent of mireGlowUniforms.vents) {
               If(vent.w.greaterThan(0.5), () => {
-                const along = vent.xz.sub(cameraPosition.xz).dot(flat).div(flatSq).clamp(0, waterDist).toVar()
+                const along = vent.xz.sub(cameraPosition.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
                 const at = cameraPosition.add(view.mul(along)).toVar()
                 const height = at.y.sub(vent.y).toVar()
                 If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
                   // The wisp wanders as it rises.
                   const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(height.mul(0.04).add(0.25))
                   const off = at.xz.sub(vent.xz).sub(sway).toVar()
-                  const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS)
+                  const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS).toVar()
                   const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(smoothstep(0, 1.5, height)).mul(float(1).sub(smoothstep(VENT_HEIGHT * 0.45, VENT_HEIGHT, height)))
-                  glow.addAssign(mix(jade, amber, float(0.55)).mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+                  glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
                 })
               })
             }
