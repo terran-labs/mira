@@ -57,18 +57,10 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
         return status
       }
 
-      const v = pose ? pose.linvel : vehicle.body.linvel()
       const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
-      const flat = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
-      const forwardSpeed = (v.x * fwdX + v.z * fwdZ) / flat, speed = Math.sqrt(v.x * v.x + v.z * v.z)
-      const distance = Math.sqrt(distSq)
-      const error = Math.atan2(fwdX * dz - fwdZ * dx, fwdX * dx + fwdZ * dz)
-
-      // Corners cost speed, but keep steerage way: a crawling buggy cannot turn at all.
-      let target = Math.max(0, goal.speed) * (1 - 0.6 * Math.min(1, Math.abs(error)))
-      target = Math.max(target, Math.min(goal.speed, 4))
-      // Shed speed early enough to stop inside the radius (about 3 m/s^2 of braking).
-      if (goal.stopWithin !== undefined) target = Math.min(target, Math.sqrt(6 * Math.max(0.5, distance - goal.stopWithin * 0.5)))
+      const cross = fwdX * dz - fwdZ * dx
+      const dotFwd = fwdX * dx + fwdZ * dz
+      const error = Math.atan2(cross, dotFwd)
 
       checkTime += dt
       if (checkTime >= CHECK) {
@@ -92,6 +84,23 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       }
 
       if (status.airborne) { input.y = throttle = 0.3; input.x = steer = approach(steer, 0, 2 * dt); return status }
+
+      const v = pose ? pose.linvel : vehicle.body.linvel()
+      const flatSq = fwdX * fwdX + fwdZ * fwdZ
+      const flat = flatSq > 0 ? Math.sqrt(flatSq) : 1
+      const invFlat = 1 / flat
+      const forwardSpeed = (v.x * fwdX + v.z * fwdZ) * invFlat
+      const speedSq = v.x * v.x + v.z * v.z
+      const speed = speedSq > 0 ? Math.sqrt(speedSq) : 0
+      const distance = distSq > 0 ? Math.sqrt(distSq) : 0
+      const absErr = error < 0 ? -error : error
+
+      // Corners cost speed, but keep steerage way: a crawling buggy cannot turn at all.
+      let target = Math.max(0, goal.speed) * (1 - 0.6 * (absErr < 1 ? absErr : 1))
+      target = Math.max(target, Math.min(goal.speed, 4))
+      // Shed speed early enough to stop inside the radius (about 3 m/s^2 of braking).
+      if (goal.stopWithin !== undefined) target = Math.min(target, Math.sqrt(6 * Math.max(0.5, distance - goal.stopWithin * 0.5)))
+
       // Steer the way a driver does: by the arc that reaches the aim point (pure pursuit),
       // not by the heading error itself. The curvature of that arc is 2 sin(error) / distance,
       // so a far aim point asks for a little wheel and a near one for a lot, and the wheel
@@ -99,11 +108,14 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       // The arc is drawn to a point a look ahead distance along the bearing, never to a far
       // destination itself: the arc that reaches something 150 m away barely turns at all,
       // and the car would drift wide of its line for the whole way there.
-      const reach = Math.max(6, Math.min(distance, Math.max(10, speed * 1.2)))
-      const curvature = Math.abs(error) > Math.PI * 0.5 ? Math.sign(error) * INV_TURN_RADIUS : 2 * Math.sin(error) / reach
+      const lookAhead = speed * 1.2
+      const reach = Math.max(6, Math.min(distance, lookAhead > 10 ? lookAhead : 10))
+      // sin(atan2(cross, dotFwd)) === cross / (flat * distance) without calling Math.sin.
+      const sinErr = distance > 0 && flatSq > 0 ? cross * invFlat / distance : 0
+      const curvature = dotFwd < 0 ? Math.sign(error) * INV_TURN_RADIUS : 2 * sinErr / reach
       // Less lock at speed: full lock at 20 m/s spins the buggy.
       const lock = speed < 8 ? 1 : Math.max(0.35, 8 / speed)
-      const wanted = Math.abs(error) < 0.02 ? 0 : clamp(curvature * TURN_RADIUS, lock)
+      const wanted = absErr < 0.02 ? 0 : clamp(curvature * TURN_RADIUS, lock)
       // Hands move at a finite rate, slower at speed: about a third of a second lock to
       // centre when parking, most of a second at 20 m/s.
       steer = approach(steer, wanted, (speed < 20 ? 3.2 - speed * 0.085 : 1.5) * dt)
