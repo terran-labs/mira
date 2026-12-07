@@ -32,12 +32,12 @@ import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLoc
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
-const hermite = (x: Node, lo: Node, invSpan: number): Node => {
+const hermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => {
   const shifted = lo === 0 ? x : x.sub(lo)
   const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
   return u.mul(u).mul(float(3).sub(u.mul(2)))
 }
-const invHermite = (x: Node, lo: Node, invSpan: number): Node => float(1).sub(hermite(x, lo, invSpan))
+const invHermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => float(1).sub(hermite(x, lo, invSpan))
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
