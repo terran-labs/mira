@@ -23,7 +23,7 @@ const glowFromFn = Fn(([plane, heat]: [N, N]) => {
   const dist=positionWorld.dot(plane.xyz).add(plane.w).toVar()
   If(dist.lessThan(.15),()=>{
    const wet=smoothstep(.15,-.15,dist)
-   out.assign(vec3(.9,.055,.002).mul(heat.mul(heat)).mul(wet).mul(hotExposureNode()))
+   out.assign(vec3(.9,.055,.002).mul(heat.mul(heat).mul(wet).mul(hotExposureNode())))
   })
  })
  return out
@@ -37,13 +37,14 @@ const noPlane=new T.Vector4(0,1,0,1e9)
 const scratch={normal:new T.Vector3(),position:new T.Vector3(),rotation:new T.Quaternion()}
 function planeOf(vehicle:T.Object3D,out:T.Vector4):T.Vector4 {
  const state=vehicle.userData.vehicleHeat as LiquidState
+ let pos:T.Vector3,rot:T.Quaternion
  if(vehicle.parent?.type==='Scene'){
-  scratch.position.copy(vehicle.position);scratch.rotation.copy(vehicle.quaternion)
+  pos=vehicle.position;rot=vehicle.quaternion
  }else{
-  vehicle.getWorldPosition(scratch.position);vehicle.getWorldQuaternion(scratch.rotation)
+  pos=vehicle.getWorldPosition(scratch.position);rot=vehicle.getWorldQuaternion(scratch.rotation)
  }
- scratch.normal.copy(state.heatNormal).applyQuaternion(scratch.rotation)
- return out.set(scratch.normal.x,scratch.normal.y,scratch.normal.z,-scratch.normal.dot(scratch.position)-state.heatHeight)
+ const n=scratch.normal.copy(state.heatNormal).applyQuaternion(rot)
+ return out.set(n.x,n.y,n.z,-(n.x*pos.x+n.y*pos.y+n.z*pos.z)-state.heatHeight)
 }
 
 /**
@@ -53,7 +54,14 @@ function planeOf(vehicle:T.Object3D,out:T.Vector4):T.Vector4 {
  */
 function vehicleGlow(vehicle:T.Object3D):Node<'vec3'> {
  const planeValue=new T.Vector4().copy(noPlane)
- const plane=uniform(planeValue).setGroup(renderGroup).onRenderUpdate(()=>((vehicle.userData.vehicleHeat as LiquidState).heat>0?planeOf(vehicle,planeValue):noPlane))
+ let lastPlaneFrame=-1
+ const plane=uniform(planeValue).setGroup(renderGroup).onRenderUpdate((frame:{frameId?:number})=>{
+  if(!((vehicle.userData.vehicleHeat as LiquidState).heat>0))return noPlane
+  const fid=frame?.frameId??-1
+  if(fid>=0&&fid===lastPlaneFrame)return planeValue
+  lastPlaneFrame=fid
+  return planeOf(vehicle,planeValue)
+ })
  const heat=uniform(0).setGroup(renderGroup).onRenderUpdate(()=>(vehicle.userData.vehicleHeat as LiquidState).heat)
  return glowFrom(plane,heat)
 }
@@ -78,11 +86,16 @@ const ownerOf=(object:T.Object3D|undefined|null):T.Object3D|null=>{
 // out once per frame (its world position and rotation walk the parent chain) and reused by all
 // its meshes and passes.
 const planes=new WeakMap<T.Object3D,{frame:number;value:T.Vector4}>()
+let lastPlaneVehicle:T.Object3D|null=null
+let lastPlaneFrameId=-1
+let lastPlaneResult:T.Vector4=noPlane
 function sharedPlane(vehicle:T.Object3D|null,frame:number):T.Vector4 {
  if(!vehicle||!((vehicle.userData.vehicleHeat as LiquidState).heat>0))return noPlane
+ if(vehicle===lastPlaneVehicle&&frame===lastPlaneFrameId)return lastPlaneResult
  let cached=planes.get(vehicle)
  if(!cached){cached={frame:-1,value:new T.Vector4()};planes.set(vehicle,cached)}
  if(cached.frame!==frame){planeOf(vehicle,cached.value);cached.frame=frame}
+ lastPlaneVehicle=vehicle;lastPlaneFrameId=frame;lastPlaneResult=cached.value
  return cached.value
 }
 let shared:Node<'vec3'>|null=null
