@@ -28,16 +28,22 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
+const hermite = (x: Node, lo: Node, invSpan: number): Node => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: Node, lo: Node, invSpan: number): Node => float(1).sub(hermite(x, lo, invSpan))
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
-import { cameraInWaterNode, liquidDaylightNode } from './daylight'
+import { cameraInWaterNode, liquidDaylight } from './daylight'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -800,25 +806,39 @@ export class AbyssalFauna {
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
     this.unsubscribe = terrain.onRegenerate?.(() => this.field.clear(terrain.lookIndex?.() ?? 0))
 
-    const glow = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterAbyssalGlow.value)))
-    // 0 in daylight to 1 from dusk, as the seabed's own glow reads it (terrain/bioGlow.ts).
-    const night = smoothstep(float(0.65), float(0.08), liquidDaylightNode).toVar()
+    // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
+    const envVec = new T.Vector3(0.055, -1 / 14, 0.94)
+    let envDay = NaN, envGlow = NaN
+    const faunaEnv = uniform(envVec).setGroup(renderGroup).onRenderUpdate(() => {
+      const day = liquidDaylight.value
+      const glowVal = Math.max(0, Math.min(2, waterAbyssalGlow.value))
+      if (day !== envDay || glowVal !== envGlow) {
+        envDay = day
+        envGlow = glowVal
+        const t = Math.max(0, Math.min(1, (0.65 - day) * (1 / 0.57)))
+        const nightVal = t * t * (3 - 2 * t)
+        envVec.set(glowVal * (nightVal * 0.9 + 0.1) * 0.55, -1 / (nightVal * 26 + 14), day * 0.9 + 0.04)
+      }
+      return envVec
+    })
+    const emissionBase = faunaEnv.x
+    const negInvRange = faunaEnv.y
+    const lit = faunaEnv.z
     const at = attribute('faunaAt', 'vec4'), pose = attribute('faunaPose', 'vec4'), tint = attribute('faunaTint', 'vec4'), part = attribute('faunaPart', 'vec4')
     const hue = tint.xyz, flare = pose.w, phase = pose.z.mul(Math.PI * 2).toVar()
     // Two numbers that are the creature's own (0..1), for its tempo and for how often it pulses.
     const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
     /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
     const front = (x: Node, at: Node, tail: number): Node => {
-      const fade = smoothstep(at.sub(tail), at, x).toVar()
-      return float(1).sub(smoothstep(at, at.add(0.06), x)).mul(fade).mul(fade)
+      const fade = hermite(x, at.sub(tail), 1 / tail).toVar()
+      return invHermite(x, at, 1 / 0.06).mul(fade).mul(fade)
     }
     // A second colour a step round the wheel, for gradients along a tentacle or a wing.
     const hue2 = vec3(hue.z.mul(0.6).add(hue.x.mul(0.45)), hue.x.mul(0.3).add(hue.y.mul(0.5)), hue.y.mul(0.35).add(hue.z.mul(0.75)))
     // Faint by day, alive from dusk. The eye's exposure opens up in the dark, so a little light
     // goes a long way. What a beam or a wake adds is pulses through the body (below), and only
     // a little brightness all over.
-    const emission = glow.mul(night.mul(0.9).add(0.1)).mul(flare.mul(0.35).add(1)).mul(0.55)
-    const lit = liquidDaylightNode.mul(0.9).add(0.04)
+    const emission = emissionBase.mul(flare.mul(0.35).add(1))
     // The water's own fog would put out a light at the distance it hides a rock. A thing that
     // shines carries further than a thing that is lit, so the creatures leave the scene fog and
     // fade with distance themselves: soon by day, when they are only glass, far at night.
@@ -826,8 +846,8 @@ export class AbyssalFauna {
     // camera never fills the view. A flared creature can be brighter than white, which bloom
     // turns into a starburst: its light is capped, and dimmed near the lens with its opacity.
     const range = positionWorld.sub(cameraPosition).length().toVar()
-    const close = smoothstep(float(1), float(4), range).toVar()
-    const through = range.div(night.mul(26).add(14)).negate().exp().mul(close)
+    const close = hermite(range, 1, 1 / 3).toVar()
+    const through = range.mul(negInvRange).exp().mul(close)
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
     // Uniform-guard air-view depth extinction exp() so underwater camera views (wet == 1) skip it on every vertex.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
@@ -873,7 +893,7 @@ export class AbyssalFauna {
       // The pulse. Where a point is on the way light travels through the body, 0..1: down the
       // bell from the crown (0) to the margin (0.4), then out along the oral arms under the
       // crown (0.42..0.7) and down the tentacles from the rim (0.45..1).
-      const isArm = float(1).sub(smoothstep(float(0.4), float(0.7), part.w)).mul(isRibbon).toVar()
+      const isArm = invHermite(part.w, 0.4, 1 / 0.3).mul(isRibbon).toVar()
       const path = along.mul(0.4).mul(float(1).sub(isRibbon))
         .add(along.mul(0.55).add(0.45).mul(isRibbon.sub(isArm)))
         .add(along.mul(0.28).add(0.42).mul(isArm))
@@ -912,9 +932,9 @@ export class AbyssalFauna {
           const toCam = cameraPosition.sub(positionWorld).toVar()
           const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
           const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
-          const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs()).toVar()
-          const margin = smoothstep(float(0.8), float(1), along).toVar()
-          const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
+          const canal = hermite(sin(part.y.mul(Math.PI * 16)).abs(), 0.78, 1 / 0.22).toVar()
+          const margin = hermite(along, 0.8, 1 / 0.2).toVar()
+          const crown = invHermite(along, 0, 1 / 0.45)
           // The whole dome holds a little light, like a lantern's paper.
           const p95 = pulse.mul(0.95).toVar()
           const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
@@ -925,9 +945,9 @@ export class AbyssalFauna {
           // A ribbon slides from the first colour to the second toward its tip. The broad arms
           // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
           // each node lights as the pulse reaches it.
-          const tip = float(1).sub(smoothstep(float(0.7), float(1), along)).toVar()
+          const tip = invHermite(along, 0.7, 1 / 0.3).toVar()
           // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
-          const node = smoothstep(float(0), float(0.9), sin(along.mul(Math.PI * 14).add(part.y.mul(40)))).toVar()
+          const node = hermite(sin(along.mul(Math.PI * 14).add(part.y.mul(40))), 0, 1 / 0.9).toVar()
           const ribLight = float(0).toVar()
           // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
           If(vJellyFrontPath.w.greaterThan(0.5), () => {
@@ -976,32 +996,31 @@ export class AbyssalFauna {
       const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
       m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
       // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = smoothstep(float(-0.3), float(0.3), positionWorld.y.sub(cameraPosition.y)).toVar()
+      const belly = hermite(positionWorld.y.sub(cameraPosition.y), -0.3, 1 / 0.6).toVar()
       const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
       const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
-      const edge = float(1).sub(smoothstep(float(0), float(0.16), inside)).mul(float(1).sub(isTail.mul(0.65)))
+      const edge = invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))
       // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
       const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5).toVar()
       const swell = tide.mul(tide).max(flare).mul(0.55).add(0.45)
       const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
-      const vMantaWave = vec4(
+      const vMantaWave = vec3(
         emission,
         swell,
         phase.sub(time.mul(own1.mul(0.9).add(1.7))),
-        glow.mul(night.mul(0.9).add(0.1)).mul(0.55),
       ).toVarying('vMantaWave')
       const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar(), run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
-      // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/smoothsteps.
+      // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/Hermite.
       const shine = Fn(() => {
         const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
         const washOut = vec3(0, 0, 0).toVar()
         If(isTail.lessThan(0.5), () => {
-          const ray = float(1).sub(smoothstep(float(0.02), float(0.09), chord.mul(5).fract().sub(0.5).abs())).mul(smoothstep(float(0.1), float(0.35), span))
+          const ray = invHermite(chord.mul(5).fract().sub(0.5).abs(), 0.02, 1 / 0.07).mul(hermite(span, 0.1, 1 / 0.25))
           const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
           em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
-          washOut.assign(wash.mul(vMantaWave.w))
+          washOut.assign(wash.mul(emissionBase))
         })
         return em.mul(vMantaWave.x).add(washOut)
       })().toVar()
