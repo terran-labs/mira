@@ -1,0 +1,448 @@
+/**
+ * Lava banks (issue 401): how a lava river, pool or lake meets the ground beside it.
+ *
+ * The shipped bank is a bright thread of melt at the contact and untouched ground beside it, so
+ * a river reads as a glowing ribbon laid on the land. With lava.bankStyle on:
+ *
+ *  - the lava's own edge cools to dark crust cut by ember fissures (src/fx/material.ts);
+ *  - the ground beside it is sintered black at the contact, charred basalt and ash further out,
+ *    and slopes that face the lava take its orange glow (`bankGround`, in the terrain's shader);
+ *  - cooled lobes and clinker lie along the bank (LavaBankRocks.ts);
+ *  - plants stop short of the hot margin (`bankMargin`, groundcover.ts and flora.ts);
+ *  - sparse embers and fumes rise off the bank (LavaBankEmbers.ts).
+ *
+ * Everything asks one thing, how far the nearest lava is and where, and gets it from here:
+ * `bankAt` on the CPU, exact from the rivers' lines and the pools' circles, and in a shader two
+ * rolling textures round the camera (`LavaBankField`: half a metre a texel near, four metres far)
+ * that hold the same answer, as RoadField does for roads (terrain/material.ts).
+ *
+ * It is a look. Nothing here moves the ground, a collider or where lava burns.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, If, float, floor, fract, max, min, mix, mx_noise_float, renderGroup, sin, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { glowIntensity } from '../../fx/params'
+import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
+
+type N = any // TSL node; the published types do not compose across calls
+
+/** The cooled crust both sides of the contact settle to (the issue's #160c0a, linear): the lava's edge and the sintered ground. */
+export const BANK_CRUST_RGB: readonly [number, number, number] = [0.0080, 0.0037, 0.0030]
+
+/**
+ * One look: a row of numbers, every one a uniform, so choosing another builds nothing.
+ * Distances are metres; the rest are shares or gains.
+ */
+export interface BankLook {
+  /** Depth of lava over its bed, m, under which the surface has skinned over to crust. */
+  crustDepth: number
+  /** How fully the crust covers the melt under it, 0 to 1. */
+  crustCover: number
+  /** How far the crust's inner edge wanders, as a share of crustDepth. */
+  crustWarp: number
+  /** Width of the fissures in the crust, in pattern units, and their light. */
+  fissureWidth: number
+  fissureGlow: number
+  /** Share of the sky's light the crust returns: glassy crust shows the sky. */
+  crustSheen: number
+  /** Metres of sintered black ground at the contact. */
+  sinter: number
+  /** Metres over which charred basalt and ash give way to the planet's soil, and how dark it is. */
+  scorchReach: number
+  scorchDark: number
+  /** Share of pale ash in the outer scorch. */
+  ash: number
+  /** The lava's glow on slopes that face it: strength, and the distance at which it has halved twice. */
+  bounce: number
+  bounceReach: number
+  /** Metres from the lava's edge kept clear of plants. */
+  margin: number
+  /** Share of the bank that carries lobes and clinker, and embers and fumes, 0 to 1. */
+  rocks: number
+  embers: number
+  fumes: number
+  /** Gain on the heat shimmer over glowing lava (post.heat): 1 is the shipped shimmer. */
+  shimmer: number
+}
+
+export const BANK_LOOKS: readonly BankLook[] = [
+  // 1 Pahoehoe Crust: balanced ropy crust, warm amber fissures, natural levees.
+  { crustDepth: 0.62, crustCover: 0.9, crustWarp: 0.55, fissureWidth: 0.05, fissureGlow: 0.55, crustSheen: 0.05, sinter: 1.9, scorchReach: 5, scorchDark: 0.9, ash: 0.35, bounce: 0.55, bounceReach: 7.5, margin: 2.8, rocks: 0.6, embers: 0.5, fumes: 0.45, shimmer: 1.15 },
+  // 2 Obsidian Scorch: deeper glassy black crust, sharp bright veins, stronger glow on the banks.
+  { crustDepth: 0.72, crustCover: 1, crustWarp: 0.4, fissureWidth: 0.032, fissureGlow: 1.0, crustSheen: 0.16, sinter: 2.6, scorchReach: 6, scorchDark: 1, ash: 0.12, bounce: 0.95, bounceReach: 8.5, margin: 3.3, rocks: 0.45, embers: 0.4, fumes: 0.3, shimmer: 1 },
+  // 3 Smoldering Caldera: wide warm ember banks, denser clinker, more fumes and shimmer.
+  { crustDepth: 0.95, crustCover: 0.78, crustWarp: 0.7, fissureWidth: 0.075, fissureGlow: 0.8, crustSheen: 0.04, sinter: 2.1, scorchReach: 7.5, scorchDark: 0.86, ash: 0.5, bounce: 0.75, bounceReach: 10, margin: 3.8, rocks: 1, embers: 1, fumes: 0.9, shimmer: 1.6 },
+]
+const OFF: BankLook = { crustDepth: 0, crustCover: 0, crustWarp: 0, fissureWidth: 0.05, fissureGlow: 0, crustSheen: 0, sinter: 0, scorchReach: 1, scorchDark: 0, ash: 0, bounce: 0, bounceReach: 1, margin: 0, rocks: 0, embers: 0, fumes: 0, shimmer: 1 }
+
+/** The setting as a whole number 0 to 3, whatever it holds. */
+export function bankStyleNow(): number {
+  const v = Number(lavaBankStyle.value)
+  return Number.isFinite(v) ? Math.max(0, Math.min(BANK_LOOKS.length, Math.round(v))) : 0
+}
+const scaled = (v: number) => (Number.isFinite(v) ? Math.max(0, v) : 1)
+/** The look in force, with the sliders' scales on it; every number 0 when the setting is 0. */
+export function bankLookNow(out: BankLook = { ...OFF }): BankLook {
+  const style = bankStyleNow()
+  const look = style > 0 ? BANK_LOOKS[style - 1] : OFF
+  Object.assign(out, look)
+  if (style === 0) return out
+  out.crustDepth *= scaled(lavaBankCrust.value)
+  const scorch = scaled(lavaBankScorch.value)
+  out.sinter *= scorch; out.scorchDark = Math.min(1, out.scorchDark * scorch)
+  out.bounce *= scaled(lavaBankBounce.value)
+  out.margin *= scaled(lavaBankMargin.value)
+  return out
+}
+
+/** Gain on the heat shimmer over glowing lava now: 1 with the setting off. */
+export function bankShimmerNow(): number {
+  const style = bankStyleNow()
+  return style > 0 ? BANK_LOOKS[style - 1].shimmer : 1
+}
+
+/** Metres from the lava's edge kept clear of plants now: 0 with the setting off. */
+export function bankMarginNow(): number {
+  const style = bankStyleNow()
+  return style > 0 ? BANK_LOOKS[style - 1].margin * scaled(lavaBankMargin.value) : 0
+}
+
+// ---- Where the lava is ---------------------------------------------------------------------
+
+/** A river as it is drawn: its line (y the liquid's surface) and half its width. */
+export interface BankStrip { points: readonly { x: number; y: number; z: number }[]; half: number }
+/** A pool or the lake. */
+export interface BankDisc { x: number; z: number; radius: number; surface: number }
+export interface BankSources { strips: readonly BankStrip[]; discs: readonly BankDisc[]; worldSize: number }
+
+/** What `bankAt` found: metres to the lava's edge (0 inside it), the unit direction to it and its surface there. */
+export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number }
+const NO_HIT = 1e9
+
+/**
+ * The nearest lava edge to (x, z) within `reach` metres. Returns false when there is none, and
+ * `out.distance` is then large. The world repeats every `worldSize` metres.
+ */
+export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
+  out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
+  const size = sources.worldSize, wrap = size > 0
+  let best = reach
+  for (const disc of sources.discs) {
+    let dx = disc.x - x, dz = disc.z - z
+    if (wrap) { dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size) }
+    const centre = Math.hypot(dx, dz), d = Math.max(0, centre - disc.radius)
+    if (d >= best) continue
+    best = d
+    const inv = centre > 1e-6 ? 1 / centre : 0
+    out.distance = d; out.dirX = dx * inv; out.dirZ = dz * inv; out.surface = disc.surface
+  }
+  for (const strip of sources.strips) {
+    const pts = strip.points
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], c = pts[i + 1]
+      let ax = a.x - x, az = a.z - z
+      if (wrap) { const sx = size * Math.round((ax + (c.x - a.x) * 0.5) / size), sz = size * Math.round((az + (c.z - a.z) * 0.5) / size); ax -= sx; az -= sz }
+      const sx = c.x - a.x, sz = c.z - a.z, len2 = sx * sx + sz * sz
+      if (len2 < 1e-12) continue
+      const span = best + strip.half
+      if (Math.min(ax, ax + sx) > span || Math.max(ax, ax + sx) < -span || Math.min(az, az + sz) > span || Math.max(az, az + sz) < -span) continue
+      const t = Math.min(1, Math.max(0, -(ax * sx + az * sz) / len2))
+      const px = ax + sx * t, pz = az + sz * t
+      const centre = Math.hypot(px, pz), d = Math.max(0, centre - strip.half)
+      if (d >= best) continue
+      best = d
+      const inv = centre > 1e-6 ? 1 / centre : 0
+      out.distance = d; out.dirX = px * inv; out.dirZ = pz * inv; out.surface = a.y + (c.y - a.y) * t
+    }
+  }
+  return out.distance < NO_HIT
+}
+
+/**
+ * Whether a plant may stand at (x, z): not within the look's margin of the lava's edge. The
+ * margin is ragged (`ragged` is any number in 0..1 that varies over a few metres, a hash of the
+ * place) so the bare ground has no drawn outline. With the setting off every place may.
+ */
+export function bankAllowsPlant(distance: number, margin: number, ragged: number): boolean {
+  if (!(margin > 0)) return true
+  return distance > margin * (0.62 + 0.6 * Math.min(1, Math.max(0, ragged)))
+}
+
+// ---- The rolling field ---------------------------------------------------------------------
+
+const FIELD_N = 256
+const FIELD_MASK = FIELD_N - 1
+/** Metres a texel, near and far, and the lava's reach each holds. */
+export const BANK_NEAR_CELL = 0.5, BANK_FAR_CELL = 4
+export const BANK_NEAR_REACH = 12, BANK_FAR_REACH = 28
+/** The near field is used inside this distance of the camera, the far one out to the second. */
+export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
+const HYSTERESIS = 16
+
+const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
+
+/**
+ * One rolling window round the camera: per texel (metres to the lava's edge, direction to it x
+ * and z, the lava's surface height there). Toroidal, as RoadField: a texel's place in the
+ * texture is its world cell modulo the size, so moving the window writes only the new strips.
+ */
+class BankWindow {
+  readonly data = new Uint16Array(FIELD_N * FIELD_N * 4)
+  readonly texture = new THREE.DataTexture(this.data, FIELD_N, FIELD_N, THREE.RGBAFormat, THREE.HalfFloatType)
+  private ox = NaN
+  private oz = NaN
+  private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+  private readonly far: number
+  constructor(readonly cell: number, readonly reach: number, name: string) {
+    const t = this.texture
+    t.name = name
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.magFilter = t.minFilter = THREE.LinearFilter
+    t.generateMipmaps = false
+    this.far = half(reach)
+    this.clear()
+  }
+  get span(): number { return FIELD_N * this.cell }
+  clear(): void {
+    const d = this.data
+    for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }
+    this.ox = NaN; this.oz = NaN
+    this.texture.needsUpdate = true
+  }
+  /** Bring the window round (x, z). Returns the texels written. */
+  update(sources: BankSources, x: number, z: number): number {
+    const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
+    const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)
+    if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
+    const dx = nx - this.ox, dz = nz - this.oz
+    let written = 0
+    if (!known || Math.abs(dx) >= FIELD_N || Math.abs(dz) >= FIELD_N) written += this.stamp(sources, nx, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
+    else {
+      if (dx > 0) written += this.stamp(sources, this.ox + FIELD_N, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
+      else if (dx < 0) written += this.stamp(sources, nx, nz, this.ox - 1, nz + FIELD_N - 1)
+      const x0 = Math.max(nx, this.ox), x1 = Math.min(nx + FIELD_N - 1, this.ox + FIELD_N - 1)
+      if (x0 <= x1) {
+        if (dz > 0) written += this.stamp(sources, x0, this.oz + FIELD_N, x1, nz + FIELD_N - 1)
+        else if (dz < 0) written += this.stamp(sources, x0, nz, x1, this.oz - 1)
+      }
+    }
+    this.ox = nx; this.oz = nz
+    this.texture.needsUpdate = true
+    return written
+  }
+  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): number {
+    const d = this.data, cell = this.cell, hit = this.hit, reach = this.reach
+    // Sources within reach of the rectangle, so a texel asks only those.
+    const local = nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
+    const none = local.strips.length === 0 && local.discs.length === 0
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const o = (row + (ix & FIELD_MASK)) * 4
+        if (none || !bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
+        d[o] = half(hit.distance); d[o + 1] = half(hit.dirX); d[o + 2] = half(hit.dirZ); d[o + 3] = half(hit.surface)
+      }
+    }
+    return (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+  }
+  /** What the texture holds at a world point inside the window (nearest texel). For tests. */
+  read(x: number, z: number): BankHit {
+    const o = ((Math.floor(z / this.cell) & FIELD_MASK) * FIELD_N + (Math.floor(x / this.cell) & FIELD_MASK)) * 4
+    const f = THREE.DataUtils.fromHalfFloat
+    return { distance: f(this.data[o]), dirX: f(this.data[o + 1]), dirZ: f(this.data[o + 2]), surface: f(this.data[o + 3]) }
+  }
+  dispose(): void { this.texture.dispose() }
+}
+
+/** The sources that can reach a rectangle (centre, half extents), each strip cut to the stretches that can. */
+function nearSources(sources: BankSources, cx: number, cz: number, hx: number, hz: number): BankSources {
+  const size = sources.worldSize, wrap = size > 0
+  const rel = (v: number, c: number) => (wrap ? v - c - size * Math.round((v - c) / size) : v - c)
+  const discs = sources.discs.filter(d => Math.abs(rel(d.x, cx)) < hx + d.radius && Math.abs(rel(d.z, cz)) < hz + d.radius)
+  const strips: BankStrip[] = []
+  for (const strip of sources.strips) {
+    const pts = strip.points
+    let run: { x: number; y: number; z: number }[] | null = null
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], c = pts[i + 1]
+      const ax = rel(a.x, cx), az = rel(a.z, cz), bx = ax + (c.x - a.x), bz = az + (c.z - a.z)
+      const reaches = Math.min(ax, bx) < hx + strip.half && Math.max(ax, bx) > -hx - strip.half && Math.min(az, bz) < hz + strip.half && Math.max(az, bz) > -hz - strip.half
+      if (reaches) { if (!run) run = [a]; run.push(c) }
+      else if (run) { strips.push({ points: run, half: strip.half }); run = null }
+    }
+    if (run) strips.push({ points: run, half: strip.half })
+  }
+  return { strips, discs, worldSize: size }
+}
+
+// What shaders read. One world is drawn at a time: its field publishes itself here, so the
+// terrain, the bank's rocks and anything else can ask without being handed the volcanic system.
+const blank = new THREE.DataTexture(new Uint16Array([half(BANK_FAR_REACH), 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
+blank.name = 'Lava bank stand-in'
+blank.needsUpdate = true
+const nearMap = texture(blank) as N, farMap = texture(blank) as N
+const published = { on: 0, dim: 1, light: new THREE.Vector3(0.2, 0.2, 0.2), look: { ...OFF } }
+const live = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
+const groundA = new THREE.Vector4(), groundB = new THREE.Vector4()
+/**
+ * The light a level dark surface returns now (the sun on it and the sky), so the lava's unlit
+ * crust and the lit ground it meets are one colour at the contact. Set by the volcanic system.
+ */
+export function setBankLight(r: number, g: number, b: number): void { published.light.set(r, g, b) }
+export function bankLightNow(): Readonly<THREE.Vector3> { return published.light }
+
+/** 1 while a world with lava rivers, pools or a lake is drawn and lava.bankStyle is on. */
+export const bankOn: N = live(0, () => published.on)
+/** (sinter m, 1 / scorch reach, scorch darkness, ash share). */
+const groundLookA: N = live(groundA, () => groundA.set(published.look.sinter, 1 / Math.max(0.1, published.look.scorchReach), published.look.scorchDark, published.look.ash))
+/** (bounce strength as a share of the lava's own radiance now, 1 / bounce reach, fissure glow, unused). */
+const groundLookB: N = live(groundB, () => groundB.set(published.look.bounce * published.dim * Math.max(0, Number(glowIntensity.value) || 0), 1 / Math.max(0.1, published.look.bounceReach), published.look.fissureGlow * published.dim * Math.max(0, Number(glowIntensity.value) || 0), 0))
+const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_N * BANK_FAR_CELL)
+
+/**
+ * Distance to the nearest seam of a field of plates (cells one unit across): 0 on a seam, about
+ * half a unit in a plate's middle. Nine hashes; call it only where the cracks can show.
+ */
+const crackle = Fn(([at]: [N]) => {
+  const cell = floor(at).toVar(), f = fract(at).toVar()
+  const nearest = float(8).toVar(), second = float(8).toVar()
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const o = vec2(i, j)
+    const id = cell.add(o)
+    const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
+    const d = o.add(site).sub(f).toVar()
+    const d2 = d.dot(d).toVar()
+    If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
+  }
+  return min(second.sqrt().sub(nearest.sqrt()), 1)
+}) as unknown as (at: N) => N
+
+/** The glow of molten rock on what is beside it. */
+const BANK_GLOW: N = vec3(1.0, 0.27, 0.035)
+
+/**
+ * The field at a point of the flat world: (metres to the lava's edge, direction x, direction z,
+ * the lava's surface height). Call under `If(bankOn)` and inside the far range.
+ */
+export function bankSample(worldXZ: N, cameraDistance: N): N {
+  return Fn(() => {
+    const out = vec4(BANK_FAR_REACH, 0, 0, 0).toVar()
+    If(cameraDistance.lessThan(BANK_NEAR_RANGE), () => {
+      out.assign(nearMap.sample(worldXZ.mul(INV_NEAR_SPAN)).level(float(0)))
+      // The near window ends in a square; hand over to the far one before its edge.
+      If(cameraDistance.greaterThan(BANK_NEAR_RANGE - 10), () => {
+        out.assign(mix(out, farMap.sample(worldXZ.mul(INV_FAR_SPAN)).level(float(0)), smoothstep(BANK_NEAR_RANGE - 10, BANK_NEAR_RANGE, cameraDistance)))
+      })
+    }).Else(() => {
+      out.assign(farMap.sample(worldXZ.mul(INV_FAR_SPAN)).level(float(0)))
+    })
+    return out
+  })()
+}
+
+/**
+ * The bank on the ground: `colour` and `roughness` are the terrain's own at world point `p` with
+ * normal `normal`, `cameraDistance` the eye's. Returns the scorched colour and roughness and the
+ * light to add (the lava's glow on facing slopes and the fissures in the sintered contact).
+ * With `bankOn` at 0 it returns what it was given and reads nothing.
+ */
+export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
+  // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
+  const shares = Fn(() => {
+    const out = vec4(0, 0, 0, 1).toVar()
+    If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
+      const s = bankSample(p.xz, cameraDistance).toVar()
+      If(s.x.lessThan(BANK_FAR_REACH - 0.5), () => {
+        const above = max(p.y.sub(s.w), 0)
+        const away = vec2(s.x, above.mul(0.6)).length().toVar()
+        const scorchT = away.mul(groundLookA.y).toVar()
+        If(scorchT.lessThan(1.3), () => {
+          const fade = float(1).sub(smoothstep(BANK_FAR_RANGE * 0.7, BANK_FAR_RANGE, cameraDistance))
+          const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
+          const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
+          const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
+          const char: N = float(1).sub(smoothstep(0.34, 1, scorchT.add(ragged))).mul(groundLookA.z).mul(fade)
+          const sinterT: N = away.div(groundLookA.x.max(0.05)).add(ragged.mul(0.9))
+          const sinter: N = float(1).sub(smoothstep(0.45, 1.05, sinterT)).mul(fade)
+          const ash: N = smoothstep(0.5, 0.95, scorchT.add(ragged)).mul(groundLookA.w)
+          out.assign(vec4(char, sinter, ash, n2.mul(0.5).add(0.5)))
+        })
+      })
+    })
+    return out
+  })().toVar()
+  const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
+  const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
+  const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
+  const scorched: N = mix(mix(vec3(colour), ashen, shares.x), crust, shares.y).toVar()
+  const light = Fn(() => {
+    const out = vec3(0).toVar()
+    If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
+      const s = bankSample(p.xz, cameraDistance).toVar()
+      If(s.x.lessThan(BANK_FAR_REACH - 0.5), () => {
+        const above = max(p.y.sub(s.w), 0).toVar()
+        const away = vec2(s.x, above.mul(0.6)).length().toVar()
+        const fade = float(1).sub(smoothstep(BANK_FAR_RANGE * 0.7, BANK_FAR_RANGE, cameraDistance)).toVar()
+        // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
+        const toward = vec3(s.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), s.z).normalize()
+        const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
+        const t = away.mul(groundLookB.y).toVar()
+        If(t.lessThan(2), () => {
+          const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(float(1).sub(smoothstep(1.2, 2, t)))
+          // Even black crust returns some of so strong a light, so the contact glows too.
+          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+        })
+        // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.
+        If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
+          // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
+          // stretches still parting, so most of the contact is dark.
+          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
+          const parting = smoothstep(0.1, 0.5, mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)))
+          const fissure = float(1).sub(smoothstep(0.012, 0.05, seam)).mul(parting).mul(shares.y).mul(shares.y)
+          const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
+          out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(float(1).sub(smoothstep(24, 38, cameraDistance))).mul(0.55)))
+        })
+      })
+    })
+    return out
+  })()
+  return {
+    colour: scorched,
+    roughness: mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y),
+    light,
+  }
+}
+
+/**
+ * The fields and what they publish, owned by the volcanic system. `setSources` after a world is
+ * built, `update` each frame with the camera and the lava's own dimming.
+ */
+export class LavaBankField {
+  readonly near = new BankWindow(BANK_NEAR_CELL, BANK_NEAR_REACH, 'Lava bank near')
+  readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, 'Lava bank far')
+  private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
+  private readonly look: BankLook = { ...OFF }
+  get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
+  get current(): BankSources { return this.sources }
+  setSources(sources: BankSources): void {
+    this.sources = sources
+    this.near.clear(); this.far.clear()
+  }
+  /** Returns the texels written this call (0 on most frames). */
+  update(cameraX: number, cameraZ: number, dim: number): number {
+    const on = this.active && bankStyleNow() > 0
+    published.on = on ? 1 : 0
+    if (!on) {
+      if (nearMap.value === this.near.texture) { nearMap.value = blank; farMap.value = blank }
+      return 0
+    }
+    published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
+    Object.assign(published.look, bankLookNow(this.look))
+    nearMap.value = this.near.texture; farMap.value = this.far.texture
+    return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
+  }
+  dispose(): void {
+    if (nearMap.value === this.near.texture) { nearMap.value = blank; farMap.value = blank }
+    published.on = 0
+    this.near.dispose(); this.far.dispose()
+  }
+}

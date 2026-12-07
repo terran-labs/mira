@@ -146,6 +146,17 @@ Cloud look 2 (`post.cloudLook` 2, beta preview, issue #384, 6 December 2026) dra
 
 Cloud shadows (`weather.cloudShadows`, beta preview, issue #386, 6 December 2026) run at High, Cinematic and Ultra, the levels that draw the volumetric clouds, and only under cloud look 2. The shade is one node in the sun light's shadow node (`QualitySunShadow` in `src/world/Environment.ts`) and in the water surface's colour and sun glint, so it is in those shaders at every level behind a uniform (`cloudShade` in `src/world/weather/cloudShadow.ts`): a level change or the setting moves numbers and builds nothing. With the strength at 0 a lit fragment pays one branch. With it on, a lit fragment that takes shadows reads the weather map once and the 64 cubed shape texture once; a water fragment does the same. It adds no pass, no render target and no texture of its own. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
+Lava banks (beta preview `lava.bankStyle`, issue #401, 6 December 2026; `src/world/terrain/lavaBanks.ts`) are on volcanic worlds only, where a lava river, pool or lake is. Its three looks and every slider under it are uniforms: choosing a look builds nothing. What it adds:
+
+- Two rolling half-float textures round the camera, 256 by 256 with four channels each (512 KB each, 1 MB together): one at half a metre a texel, one at four metres. Each is rewritten on the main thread in strips as the camera crosses 16 texels (8 m and 64 m), as the road field is.
+- In the ground's shader, one read of those textures on fragments within 440 m of the camera, two noise reads within the scorch's reach of lava, and nine hashes for the cooling cracks within 38 m of the camera on the sintered contact alone. The read goes into the ground's shader the first time the setting is on in a page and stays, gated by a uniform, so a change of quality level or of look builds nothing for it; a page that never has it on (production today) and a world with no lava keep the shipped shader.
+- In the lava's shader, one uniform branch on shore fragments; inside it, with the setting on, four noise reads on the cooling edge. It is in the shipped shader at every level.
+- Cooled lobes and clinker (`LavaBankRocks.ts`): one lit material, instanced, in blocks of 48 m. A block draws 1,280 triangles a stone within 40 m of the camera, 80 a stone out to 230 m and nothing beyond. Which stones draw is a uniform (`lava.bankRocks`, none at Minimal and Low, 0.6 at Medium), read in the vertex stage: a stone that does not draw is collapsed, not removed, so its vertices are still processed. They cast no shadow.
+- Embers and fumes (`LavaBankEmbers.ts`): two additive instanced draws of at most 72 and 18 quads, written on the main thread each frame; none at Minimal and Low (`lava.bankEmbers`).
+- Ground cover asks one more distance question of a cell beside lava when it is planted.
+
+Its frame cost has not been measured on the reference phone or on an idle desktop.
+
 The frame-rate cap, the render-scale axis and the thermal guard:
 
 <!-- generated:axis (from src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->

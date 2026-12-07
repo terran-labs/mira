@@ -7,6 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
+import { bankGround } from './lavaBanks'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
@@ -332,6 +333,13 @@ export class RoadField {
 }
 
 export interface TerrainMaterial {
+  /**
+   * Put the lava banks (lavaBanks.ts, issue 401) into the ground's shader. Once in they stay,
+   * gated by a uniform: the first call rebuilds the material, later ones do nothing. Never
+   * called on a world without lava rivers or pools, or while lava.bankStyle has never been on,
+   * so those keep the shipped shader.
+   */
+  setLavaBanks(): void
   readonly roadField: RoadField
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
@@ -1228,7 +1236,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
-  material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
+  const baseEmissive: GroundNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
     // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
     .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
 
@@ -1381,7 +1389,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   material.roughnessNode = buildRoughness()
   material.normalNode = buildNormal(rich)
-  const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode })
+  material.emissiveNode = baseEmissive
+  // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
+  // added to the emissive. Called after every build of those two from the ground up.
+  let banks = false
+  const applyBank = () => {
+    if (!banks) { material.emissiveNode = baseEmissive; return }
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
+    material.colorNode = bank.colour
+    material.roughnessNode = bank.roughness
+    material.emissiveNode = baseEmissive.add(bank.light)
+  }
+  const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[rich, snapshot()]])
   const rebuild = () => {
     const saved = surfaces.get(rich)
@@ -1390,11 +1409,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.colorNode = saved.colorNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
+      material.emissiveNode = saved.emissiveNode
     } else {
       base = ground(p, surfaceNormal.y, volcanic)
       material.colorNode = buildColour()
       material.roughnessNode = buildRoughness()
       material.normalNode = buildNormal(rich)
+      applyBank()
       surfaces.set(rich, snapshot())
     }
     material.needsUpdate = true
@@ -1523,10 +1544,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       try { applyRich(); draw() }
       finally { tier = previous; applyRich() }
     },
+    setLavaBanks() {
+      if (banks) return
+      banks = true
+      surfaces.clear()
+      material.colorNode = buildColour()
+      material.roughnessNode = buildRoughness()
+      applyBank()
+      surfaces.set(rich, snapshot())
+      material.needsUpdate = true
+    },
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
       material.colorNode = buildColour()
+      material.roughnessNode = buildRoughness()
+      applyBank()
       surfaces.set(rich, snapshot())
       material.needsUpdate = true
     },

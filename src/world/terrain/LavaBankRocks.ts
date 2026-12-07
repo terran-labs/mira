@@ -1,0 +1,314 @@
+/**
+ * Cooled lobes and clinker along a lava bank (issue 401, technique 4).
+ *
+ * A lava river builds its own banks: where the flow slops over and cools it leaves low rounded
+ * toes of rock lying along the edge, a levee a few hand-widths to knee high, and loose clinker
+ * beyond it. Here they are one smooth welded blob, instanced: long and flat along the bank for a
+ * levee lobe, small and round for clinker. They stand where the ground meets the lava's surface
+ * (found from the heights, not from the river's planned width), sunk a little into the ground, in
+ * uneven runs with gaps, and never on a road's ford. Their surface is the bank's own: the same
+ * scorch, sintered contact, fissures and orange glow the ground beside them has (`bankGround`).
+ *
+ * A look only: no collider, and the ground under them is untouched.
+ *
+ * Every stone is planted once for a world. Which of them draw is a uniform: each has a rank in
+ * 0..1 and draws while that is under the look's share times lava.bankRocks, so the three looks
+ * and the quality levels differ by a number and build nothing. Stones are grouped in blocks of
+ * ground; a block draws its fine mesh near the camera, its coarse one further off and nothing
+ * beyond (discrete levels of detail, docs/PERFORMANCE-STANDARDS.md).
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, cameraPosition, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, smoothstep, step, time, uniform, vec3 } from 'three/tsl'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { nearestImage } from '../../../shared/wrap'
+import { lavaBankRocks } from '../../../shared/previewParams'
+import { applyCurve, markStaticCurveTree } from '../curve'
+import { hash2 } from './noise'
+import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
+
+type N = any // TSL node
+
+/** Metres of ground a block of stones covers, and how far its fine and coarse meshes draw. */
+export const ROCK_BLOCK = 48
+export const ROCK_NEAR = 40, ROCK_FAR = 230
+/** Metres between candidate places along a bank. */
+const STEP = 1.5
+/** Never on or beside a road: a ford stays clear. */
+const ROAD_CLEAR = 9
+
+export interface BankGround {
+  size: number
+  heightAt(x: number, z: number): number
+  /** Metres to the nearest road at a place, large when none is near. */
+  roadDistanceAt(x: number, z: number): number
+}
+
+/** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
+export interface BankStone { x: number; y: number; z: number; yaw: number; tilt: number; sx: number; sy: number; sz: number; rank: number }
+
+const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
+/** Smooth noise along a bank, 0..1: where a levee runs and where it breaks. */
+const run = (s: number, seed: number) => {
+  const i = Math.floor(s), f = s - i, t = f * f * (3 - 2 * f)
+  return unit(hash2(i, seed, 17), 3) * (1 - t) + unit(hash2(i + 1, seed, 17), 3) * t
+}
+
+/**
+ * The place the ground rises through the lava's surface, walking from (x, z) along (nx, nz):
+ * metres from the start, or -1 when it does not within `reach` (a bank missing, a fall).
+ */
+export function bankContact(ground: BankGround, x: number, z: number, nx: number, nz: number, surface: number, from: number, reach: number): number {
+  let previous = ground.heightAt(x + nx * from, z + nz * from) - surface
+  if (previous >= 0) return -1 // already dry at the start: the channel is narrower than its line here
+  for (let d = from + 0.3; d <= reach; d += 0.3) {
+    const h = ground.heightAt(x + nx * d, z + nz * d) - surface
+    if (h >= 0) return d - 0.3 * (h / Math.max(1e-6, h - previous))
+    previous = h
+  }
+  return -1
+}
+
+/**
+ * Every stone of a world's banks. Deterministic in the sources and the seed: the same world
+ * plants the same stones. `out` is appended to and returned.
+ */
+export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
+  let serial = 0
+  const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, lane: number, edge: number) => {
+    let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
+    if (contact < 0) {
+      // No channel here: the lava stands on the ground as a low slab, its edge draped down onto
+      // it. The bank is then the foot of that edge, if the ground there is near the surface.
+      const drop = surface - ground.heightAt(x + nx * edge, z + nz * edge)
+      if (!(drop > -0.2 && drop < 2.6)) return
+      contact = edge
+    }
+    const bx = x + nx * contact, bz = z + nz * contact
+    if (ground.roadDistanceAt(bx, bz) < ROAD_CLEAR) return
+    // A bank steeper than a scree slope carries nothing: the lava runs against a wall there.
+    const rise = ground.heightAt(bx + nx * 1.2, bz + nz * 1.2) - ground.heightAt(bx, bz)
+    if (rise > 1.5) return
+    const h = hash2(serial++, lane, seed)
+    const levee = run(along * 0.11, lane * 7 + seed)
+    const tangent = Math.atan2(-nx, nz)
+    // A levee lobe: long along the bank, low, in runs that break (rank low where the run is strong).
+    if (levee > 0.42) {
+      const strength = Math.min(1, (levee - 0.42) / 0.35)
+      // Toes of very different sizes, some pushed out over the bank and some held back: a row
+      // of equal stones reads as a kerb.
+      const out0 = -0.25 + 0.95 * unit(h, 0) * unit(h, 15)
+      const px = bx + nx * out0 - nz * (unit(h, 17) - 0.5) * 0.7, pz = bz + nz * out0 + nx * (unit(h, 17) - 0.5) * 0.7
+      const big = unit(h, 2) * unit(h, 9)
+      const height = 0.3 + 0.5 * strength * (0.35 + 0.65 * big)
+      out.push({
+        x: px, y: ground.heightAt(px, pz) - height * 0.42, z: pz,
+        yaw: tangent + (unit(h, 20) - 0.5) * 0.9, tilt: (unit(h, 5) - 0.5) * 0.22,
+        sx: 0.4 + 0.75 * big + 0.2 * unit(h, 12), sy: height, sz: 0.6 + 1.5 * big + 0.3 * unit(h, 6),
+        rank: 0.02 + 0.98 * Math.min(1, (1 - strength) * (0.4 + 0.5 * unit(h, 14)) + 0.3 * unit(h, 22)),
+      })
+    }
+    // Clinker: a few small stones scattered behind the contact, more where the levee is not.
+    const count = 1 + Math.floor(unit(h, 7) * 3)
+    for (let i = 0; i < count; i++) {
+      const g = hash2(serial++, lane + 31, seed)
+      const back = 0.5 + 2.6 * unit(g, 0) * unit(g, 10), side = (unit(g, 20) - 0.5) * STEP * 1.6
+      const px = bx + nx * back - nz * side, pz = bz + nz * back + nx * side
+      if (ground.roadDistanceAt(px, pz) < ROAD_CLEAR) continue
+      const size = 0.16 + 0.34 * unit(g, 4) * unit(g, 14)
+      out.push({
+        x: px, y: ground.heightAt(px, pz) - size * 0.3, z: pz,
+        yaw: unit(g, 2) * Math.PI * 2, tilt: (unit(g, 12) - 0.5) * 0.7,
+        sx: size * (0.8 + 0.5 * unit(g, 6)), sy: size * (0.55 + 0.35 * unit(g, 16)), sz: size * (0.8 + 0.6 * unit(g, 8)),
+        rank: 0.12 + 0.88 * unit(g, 18),
+      })
+    }
+  }
+  let lane = 0
+  for (const strip of sources.strips) {
+    const pts = strip.points
+    let along = 0, carry = 0
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], c = pts[i + 1]
+      const dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
+      if (len < 1e-6) continue
+      const ux = dx / len, uz = dz / len
+      for (let s = carry; s < len; s += STEP) {
+        const t = s / len, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
+        // Both banks, each its own lane of hashes so they do not mirror one another.
+        place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, lane, strip.half)
+        place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, lane + 1, strip.half)
+      }
+      carry = (carry + Math.ceil((len - carry) / STEP) * STEP) - len
+      along += len
+    }
+    lane += 2
+  }
+  for (const disc of sources.discs) {
+    const steps = Math.max(8, Math.floor(disc.radius * 2 * Math.PI / STEP))
+    for (let i = 0; i < steps; i++) {
+      const a = i / steps * Math.PI * 2, nx = Math.cos(a), nz = Math.sin(a)
+      place(disc.x, disc.z, nx, nz, disc.surface, Math.max(0, disc.radius - 4), disc.radius + 3.5, i * STEP, lane, disc.radius)
+    }
+    lane += 1
+  }
+  return out
+}
+
+/** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
+function stoneGeometry(detail: number): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(1, detail)
+  raw.deleteAttribute('uv')
+  const g = mergeVertices(raw, 1e-4)
+  raw.dispose()
+  const p = g.getAttribute('position') as THREE.BufferAttribute
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+    // Broad lumps and a ropy ripple across the long axis: the folded skin of pahoehoe.
+    const lump = 1 + 0.16 * Math.sin(x * 2.1 + 0.7) * Math.cos(z * 1.7 + y) + 0.1 * Math.sin(y * 3.1 + z * 2.3 + 1.9)
+    const rope = 0.035 * Math.sin(z * 9 + Math.sin(x * 3) * 1.4) * Math.max(0, y + 0.2)
+    const r = lump + rope
+    // Flat and tucked in below the middle, so it sits in the ground and does not perch on it.
+    p.setXYZ(i, x * r, (y < 0 ? y * 0.45 : y) * r, z * r)
+  }
+  g.computeVertexNormals()
+  g.computeBoundingSphere()
+  return g
+}
+
+/** Share of the stones that draw, 0..1: the look's own times lava.bankRocks (which a quality level may lower). */
+export function rockShareNow(): number {
+  const style = bankStyleNow()
+  if (style === 0) return 0
+  const amount = Number(lavaBankRocks.value)
+  return Math.max(0, Math.min(1, BANK_LOOKS[style - 1].rocks * (Number.isFinite(amount) ? amount : 1)))
+}
+
+interface Block { group: THREE.Group; fine: THREE.InstancedMesh; coarse: THREE.InstancedMesh; x: number; z: number }
+
+export class LavaBankRocks {
+  readonly group = new THREE.Group()
+  private readonly fineGeometry = stoneGeometry(3)
+  private readonly coarseGeometry = stoneGeometry(1)
+  private readonly material: THREE.MeshStandardNodeMaterial
+  private blocks: Block[] = []
+  private size = 0
+  /** Stones planted for the world now drawn, whatever share of them shows. */
+  planted = 0
+
+  constructor(parent: THREE.Object3D) {
+    this.group.name = 'lava-bank-rocks'
+    parent.add(this.group)
+    const share = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => rockShareNow())
+    const rank = attribute('rank', 'float') as N
+    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0 })
+    material.name = 'Lava bank stones'
+    // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
+    material.positionNode = (positionLocal as N).mul(step(rank, share))
+    const p = positionWorld as N
+    const camDist = p.sub(cameraPosition).length()
+    // Cooled basalt: near black, a little iron brown and grey in broad patches, finer mottle on it.
+    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5)
+    const fine = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+    const basalt = mix(vec3(0.014, 0.011, 0.01), vec3(0.075, 0.056, 0.046), broad.mul(broad).mul(0.75).add(fine.mul(0.25)))
+    const rough = mix(float(0.42), float(0.88), fine.mul(0.6).add(broad.mul(0.4)))
+    const bank = bankGround(p, normalWorld, camDist, basalt, rough, time)
+    material.colorNode = bank.colour
+    material.roughnessNode = bank.roughness
+    // A stone takes a little more of the lava's glow than open ground: it stands up into it.
+    material.emissiveNode = bank.light.mul(1.15).mul(float(1).sub(smoothstep(ROCK_FAR * 0.8, ROCK_FAR, camDist)))
+    applyCurve(material)
+    this.material = material
+  }
+
+  /** Throw away the stones and plant them for a world. */
+  rebuild(sources: BankSources, ground: BankGround, seed: number): void {
+    this.clear()
+    this.size = ground.size
+    const stones = plantBankStones(sources, ground, seed)
+    this.planted = stones.length
+    if (!stones.length) return
+    const byBlock = new Map<string, BankStone[]>()
+    for (const s of stones) {
+      const key = `${Math.floor(s.x / ROCK_BLOCK)},${Math.floor(s.z / ROCK_BLOCK)}`
+      let list = byBlock.get(key)
+      if (!list) byBlock.set(key, list = [])
+      list.push(s)
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
+    for (const [key, list] of byBlock) {
+      const [bx, bz] = key.split(',').map(Number)
+      const cx = (bx + 0.5) * ROCK_BLOCK, cz = (bz + 0.5) * ROCK_BLOCK
+      const ranks = new Float32Array(list.length)
+      const fine = new THREE.InstancedMesh(this.fineGeometry.clone(), this.material, list.length)
+      let low = Infinity, high = -Infinity
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i]
+        e.set(s.tilt, s.yaw, s.tilt * 0.6, 'YXZ')
+        q.setFromEuler(e)
+        m.compose(v.set(s.x - cx, s.y, s.z - cz), q, sc.set(s.sx, s.sy, s.sz))
+        fine.setMatrixAt(i, m)
+        ranks[i] = s.rank
+        if (s.y < low) low = s.y
+        if (s.y > high) high = s.y
+      }
+      // The rank rides with each instance; the coarse mesh shares the same matrices and ranks.
+      const rankAttribute = new THREE.InstancedBufferAttribute(ranks, 1)
+      fine.geometry.setAttribute('rank', rankAttribute)
+      const coarse = new THREE.InstancedMesh(this.coarseGeometry.clone(), this.material, list.length)
+      coarse.instanceMatrix = fine.instanceMatrix
+      coarse.geometry.setAttribute('rank', rankAttribute)
+      const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.hypot(ROCK_BLOCK * 0.75, (high - low) * 0.5 + 2))
+      for (const mesh of [fine, coarse]) {
+        mesh.boundingSphere = sphere
+        mesh.castShadow = false
+        mesh.receiveShadow = true
+        mesh.visible = false
+      }
+      const group = new THREE.Group()
+      group.position.set(cx, 0, cz)
+      group.add(fine, coarse)
+      this.group.add(group)
+      this.blocks.push({ group, fine, coarse, x: cx, z: cz })
+    }
+    markStaticCurveTree(this.group)
+  }
+
+  /** One mesh of each detail, for the covered preparation: every block shares their material. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    const first = this.blocks[0]
+    if (first) { yield first.fine; yield first.coarse }
+  }
+
+  /** Choose each block's level of detail for the camera. Returns the blocks drawn. */
+  update(cameraX: number, cameraZ: number): number {
+    const on = rockShareNow() > 0
+    let drawn = 0
+    for (const b of this.blocks) {
+      const x = nearestImage(b.x, cameraX, this.size), z = nearestImage(b.z, cameraZ, this.size)
+      const d = on ? Math.hypot(x - cameraX, z - cameraZ) : Infinity
+      const fine = d < ROCK_NEAR, coarse = !fine && d < ROCK_FAR
+      if (b.fine.visible !== fine) b.fine.visible = fine
+      if (b.coarse.visible !== coarse) b.coarse.visible = coarse
+      if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
+      if (fine || coarse) drawn++
+    }
+    return drawn
+  }
+
+  private clear(): void {
+    for (const b of this.blocks) {
+      this.group.remove(b.group)
+      b.fine.geometry.dispose(); b.coarse.geometry.dispose()
+      b.fine.dispose(); b.coarse.dispose()
+    }
+    this.blocks = []
+    this.planted = 0
+  }
+
+  dispose(): void {
+    this.clear()
+    this.fineGeometry.dispose(); this.coarseGeometry.dispose()
+    this.material.dispose()
+    this.group.parent?.remove(this.group)
+  }
+}

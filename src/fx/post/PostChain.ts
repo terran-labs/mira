@@ -1,4 +1,5 @@
 import { glassStyle } from '../../ui/inspector/params'
+import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { hoverSubMode, monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
@@ -677,7 +678,8 @@ export class PostChain {
     const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
     const seaKindVal = seaKindParam?.value
     const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
-    u.heat.value = hasLava ? P.postHeat.value * fade : 0
+    // (A lava bank look may ask for more of it, lavaBanks.ts: a uniform, 1 with lava.bankStyle off.)
+    u.heat.value = hasLava ? P.postHeat.value * fade * bankShimmerNow() : 0
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
     // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
     // The lens's liquid is remembered through the eased crossing, when its kind is already null.

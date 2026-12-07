@@ -1,0 +1,247 @@
+/**
+ * Embers and fumes off a lava bank (issue 401, technique 6; docs/ART-STYLE.md section 7).
+ *
+ * Sparse and slow. An ember is a hot pinpoint: a small white-hot core in a halo that is gone
+ * well before its quad's edge, rising a metre or two off the bank, drifting with the wind,
+ * cooling from amber to ember red and going out. A fume is a faint low wisp of warm gas: soft
+ * noise inside an envelope that falls to nothing on every side, lying along the bank and lifting
+ * as it thins. Never a disc, a shape or a ribbon.
+ *
+ * They rise from places on the bank near the camera, chosen from the same lines the bank's
+ * field is drawn from, and how many show is a number: the look's share times lava.bankEmbers,
+ * which the quality levels lower (PRESET_TABLE). Two instanced draws, two materials built with
+ * the world, no texture.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, If, float, instanceIndex, mx_noise_float, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { nearestImage } from '../../../shared/wrap'
+import { lavaBankEmbers } from '../../../shared/previewParams'
+import { applyCurve } from '../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { hash2 } from './noise'
+import { BANK_LOOKS, type BankSources, bankStyleNow } from './lavaBanks'
+
+type N = any // TSL node
+
+/** The most embers and fumes drawn at once, and how far from the camera a place may be. */
+export const EMBER_MAX = 72, FUME_MAX = 18
+export const EMBER_REACH = 62
+/** Metres the camera moves before the places are chosen again. */
+const RESITE = 9
+
+export interface EmberSite { x: number; y: number; z: number; seed: number; rank: number }
+
+const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
+
+/**
+ * Places on the banks within `reach` of (cameraX, cameraZ), each with a rank in 0..1 that does
+ * not depend on the camera: the same place keeps its rank as the camera moves, so embers do not
+ * jump when the list is rebuilt. Lowest ranks first, at most `most`.
+ */
+export function emberSites(sources: BankSources, cameraX: number, cameraZ: number, reach: number, most: number, out: EmberSite[] = []): EmberSite[] {
+  out.length = 0
+  const size = sources.worldSize, reach2 = reach * reach
+  const add = (x: number, y: number, z: number, key: number, lane: number) => {
+    const wx = size > 0 ? nearestImage(x, cameraX, size) : x, wz = size > 0 ? nearestImage(z, cameraZ, size) : z
+    const dx = wx - cameraX, dz = wz - cameraZ
+    if (dx * dx + dz * dz > reach2) return
+    const h = hash2(key, lane, 401)
+    out.push({ x: wx, y, z: wz, seed: unit(h, 0), rank: unit(h, 10) * 0.999 + unit(h, 20) * 0.001 })
+  }
+  let lane = 0
+  for (const strip of sources.strips) {
+    const pts = strip.points
+    let key = 0
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], c = pts[i + 1]
+      const dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
+      if (len < 1e-6) continue
+      const ux = dx / len, uz = dz / len, steps = Math.max(1, Math.round(len / 2.5))
+      for (let s = 0; s < steps; s++) {
+        const t = (s + 0.5) / steps, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
+        // Just inside each edge: off the crust, where gas and sparks come up.
+        const off = strip.half * 0.82
+        add(x - uz * off, y, z + ux * off, key++, lane)
+        add(x + uz * off, y, z - ux * off, key++, lane + 1)
+      }
+    }
+    lane += 2
+  }
+  for (const disc of sources.discs) {
+    const steps = Math.max(6, Math.round(disc.radius * 2 * Math.PI / 2.5))
+    for (let i = 0; i < steps; i++) {
+      const a = i / steps * Math.PI * 2, r = Math.max(0, disc.radius - 1.2)
+      add(disc.x + Math.cos(a) * r, disc.surface, disc.z + Math.sin(a) * r, i, lane)
+    }
+    lane++
+  }
+  out.sort((p, q) => p.rank - q.rank)
+  if (out.length > most) out.length = most
+  return out
+}
+
+/** Shares of the embers and of the fumes that show, 0..1: the look's own times lava.bankEmbers. */
+export function emberShareNow(): { embers: number; fumes: number } {
+  const style = bankStyleNow()
+  if (style === 0) return { embers: 0, fumes: 0 }
+  const raw = Number(lavaBankEmbers.value), amount = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1
+  const look = BANK_LOOKS[style - 1]
+  return { embers: Math.min(1, look.embers * amount), fumes: Math.min(1, look.fumes * amount) }
+}
+
+/**
+ * Where an ember is `age` (0..1) through its life: metres from its place, and its light 0..1.
+ * It rises fast and slows, sways a little, comes up to full light quickly and dies slowly.
+ */
+export function emberAt(age: number, seed: number, out: { x: number; y: number; z: number; light: number }): void {
+  const a = Math.min(1, Math.max(0, age))
+  out.y = (0.25 + 2.3 * (0.5 + 0.5 * seed)) * (1 - (1 - a) * (1 - a))
+  out.x = Math.sin(a * 5.1 + seed * 40) * 0.22 * a
+  out.z = Math.cos(a * 4.3 + seed * 23) * 0.22 * a
+  const rise = Math.min(1, a / 0.08), fall = 1 - Math.max(0, (a - 0.35) / 0.65)
+  out.light = rise * fall * fall
+}
+
+export class LavaBankEmbers {
+  private readonly emberMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+  private readonly fumeMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+  readonly embers = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.emberMaterial, EMBER_MAX)
+  readonly fumes = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.fumeMaterial, FUME_MAX)
+  private readonly fumeClock = uniform(0)
+  private sites: EmberSite[] = []
+  private sitedX = NaN
+  private sitedZ = NaN
+  private sitedFor: BankSources | null = null
+  private time = 0
+  private readonly colour = new THREE.Color()
+  private readonly at = { x: 0, y: 0, z: 0, light: 0 }
+
+  constructor(parent: THREE.Object3D) {
+    this.emberMaterial.name = 'Lava bank embers'
+    this.emberMaterial.opacityNode = Fn(() => {
+      const out = float(0).toVar()
+      const local = (uv() as N).sub(0.5).toVar()
+      const d2 = local.dot(local).toVar()
+      // Nothing outside the inscribed circle: the corners cost a compare.
+      If(d2.lessThan(0.25), () => {
+        const d = d2.sqrt().mul(2).toVar()
+        const core = float(1).sub(smoothstep(0.0, 0.22, d))
+        const fade = float(1).sub(d).toVar()
+        out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
+      })
+      return out
+    })()
+    this.fumeMaterial.name = 'Lava bank fumes'
+    this.fumeMaterial.opacityNode = Fn(() => {
+      const out = float(0).toVar()
+      const q = (uv() as N).sub(0.5).mul(2).toVar()
+      // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
+      const envelope = float(1).sub(smoothstep(0.15, 1, q.x.abs())).mul(float(1).sub(smoothstep(0.1, 1, q.y.abs()))).toVar()
+      If(envelope.greaterThan(0.002), () => {
+        const seed = float(instanceIndex).mul(7.31)
+        const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5)
+        out.assign(envelope.mul(envelope).mul(smoothstep(0.25, 0.85, n)))
+      })
+      return out
+    })()
+    for (const mesh of [this.embers, this.fumes]) {
+      mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+      mesh.setColorAt(0, this.colour.setRGB(0, 0, 0))
+      mesh.instanceColor?.setUsage(THREE.StreamDrawUsage)
+      mesh.frustumCulled = false
+      mesh.count = 0
+      applyCurve(mesh.material as THREE.Material)
+      registerAcrossWater(mesh, 'above')
+      parent.add(mesh)
+    }
+    this.embers.name = 'lava-bank-embers'
+    this.fumes.name = 'lava-bank-fumes'
+  }
+
+  /** Both meshes, for the covered preparation. */
+  *precompileMeshes(): Iterable<THREE.Mesh> { yield this.embers; yield this.fumes }
+
+  /**
+   * Move the embers and fumes. `dim` is the lava's own dimming as the exposure rises at night,
+   * `light` the light on the bank now (lavaBanks.ts bankLightNow) for the fumes, and `wind` the
+   * air's drift in metres a second.
+   */
+  update(dt: number, sources: BankSources, camera: THREE.Camera, dim: number, light: { x: number; y: number; z: number }, wind: { x: number; z: number }): void {
+    this.time += dt
+    this.fumeClock.value = this.time
+    const share = emberShareNow()
+    if (share.embers <= 0 && share.fumes <= 0) { this.embers.count = 0; this.fumes.count = 0; return }
+    const cx = camera.position.x, cz = camera.position.z
+    if (sources !== this.sitedFor || !(Math.hypot(cx - this.sitedX, cz - this.sitedZ) < RESITE)) {
+      emberSites(sources, cx, cz, EMBER_REACH, EMBER_MAX, this.sites)
+      this.sitedFor = sources; this.sitedX = cx; this.sitedZ = cz
+    }
+    // The camera's right and up, for quads that face it.
+    const e = camera.matrixWorld.elements
+    const rx = e[0], ry = e[1], rz = e[2], ux = e[4], uy = e[5], uz = e[6], fx = e[8], fy = e[9], fz = e[10]
+    const sites = this.sites, at = this.at, colour = this.colour
+    const emberCount = Math.min(sites.length, Math.round(EMBER_MAX * share.embers))
+    const em = this.embers.instanceMatrix.array as Float32Array
+    let n = 0
+    for (let i = 0; i < emberCount; i++) {
+      const s = sites[i]
+      const period = 3.2 + 4.2 * s.seed
+      const age = (this.time / period + s.rank * 17.3) % 1
+      emberAt(age, s.seed, at)
+      if (at.light <= 0.01) continue
+      const drift = age * period * 0.35
+      const x = s.x + at.x + wind.x * drift, y = s.y + 0.1 + at.y, z = s.z + at.z + wind.z * drift
+      // A pinpoint: a few centimetres, a little larger while it is brightest.
+      const size = 0.07 + 0.05 * at.light
+      const o = n * 16
+      em[o] = rx * size; em[o + 1] = ry * size; em[o + 2] = rz * size; em[o + 3] = 0
+      em[o + 4] = ux * size; em[o + 5] = uy * size; em[o + 6] = uz * size; em[o + 7] = 0
+      em[o + 8] = fx; em[o + 9] = fy; em[o + 10] = fz; em[o + 11] = 0
+      em[o + 12] = x; em[o + 13] = y; em[o + 14] = z; em[o + 15] = 1
+      // White-hot amber when young, ember red as it cools, with its own flicker.
+      const flicker = 0.8 + 0.2 * Math.sin(this.time * (11 + 9 * s.seed) + s.rank * 50)
+      const gain = at.light * flicker * dim * 5.5, cool = Math.min(1, age * 1.6)
+      this.embers.setColorAt(n, colour.setRGB(gain, gain * (0.62 - 0.4 * cool), gain * (0.2 - 0.17 * cool)))
+      n++
+    }
+    this.embers.count = n
+    if (n) { this.embers.instanceMatrix.needsUpdate = true; if (this.embers.instanceColor) this.embers.instanceColor.needsUpdate = true }
+
+    // Fumes rise from the lowest-ranked places only, a few at a time.
+    const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * share.fumes))
+    const fm = this.fumes.instanceMatrix.array as Float32Array
+    let f = 0
+    for (let i = 0; i < fumeCount; i++) {
+      const s = sites[i]
+      const period = 9 + 7 * s.seed
+      const age = (this.time / period + s.seed * 5.7) % 1
+      const fade = Math.min(1, age / 0.2) * (1 - age) * (1 - age)
+      if (fade <= 0.01) continue
+      const drift = age * period * 0.5
+      const width = 1.6 + 2.2 * age + s.seed, height = 0.7 + 1.3 * age
+      const x = s.x + wind.x * drift, y = s.y + 0.35 + 1.5 * age, z = s.z + wind.z * drift
+      const o = f * 16
+      fm[o] = rx * width; fm[o + 1] = ry * width; fm[o + 2] = rz * width; fm[o + 3] = 0
+      fm[o + 4] = ux * height; fm[o + 5] = uy * height; fm[o + 6] = uz * height; fm[o + 7] = 0
+      fm[o + 8] = fx; fm[o + 9] = fy; fm[o + 10] = fz; fm[o + 11] = 0
+      fm[o + 12] = x; fm[o + 13] = y; fm[o + 14] = z; fm[o + 15] = 1
+      // Warm grey gas in the bank's own light, with the lava's glow under it while it is low.
+      const glow = (1 - age) * 0.5 * dim, lit = 0.5
+      this.fumes.setColorAt(f, colour.setRGB((light.x * lit + glow) * fade * 0.5, (light.y * lit + glow * 0.3) * fade * 0.5, (light.z * lit + glow * 0.06) * fade * 0.5))
+      f++
+    }
+    this.fumes.count = f
+    if (f) { this.fumes.instanceMatrix.needsUpdate = true; if (this.fumes.instanceColor) this.fumes.instanceColor.needsUpdate = true }
+  }
+
+  dispose(): void {
+    for (const mesh of [this.embers, this.fumes]) {
+      unregisterAcrossWater(mesh)
+      mesh.parent?.remove(mesh)
+      mesh.geometry.dispose()
+      mesh.dispose()
+    }
+    this.emberMaterial.dispose()
+    this.fumeMaterial.dispose()
+  }
+}
