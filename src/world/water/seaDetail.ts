@@ -58,8 +58,12 @@ const NOISE_HALF_PERIOD = 1800
 
 const BAND_A_COS = Math.cos(0.18), BAND_A_SIN = Math.sin(0.18), BAND_A_K = TAU / 260, BAND_A_SPEED = 6.0
 const BAND_B_COS = Math.cos(-0.24), BAND_B_SIN = Math.sin(-0.24), BAND_B_K = TAU / 155, BAND_B_SPEED = 4.5
+const BAND_A_KX = BAND_A_COS * BAND_A_K, BAND_A_KZ = BAND_A_SIN * BAND_A_K
+const BAND_B_KX = BAND_B_COS * BAND_B_K, BAND_B_KZ = BAND_B_SIN * BAND_B_K
 const BAND_A_OMEGA = BAND_A_K * BAND_A_SPEED
 const BAND_B_OMEGA = BAND_B_K * BAND_B_SPEED
+const INV_PATCH_SPAN = 1 / 0.8
+const INV_NEAR_SPAN = 1 / 60
 const CHOP_K = CHOP.map(([length]) => TAU / length)
 const CHOP_OMEGA = CHOP_K.map((k) => Math.sqrt(9.81 * k))
 const CHOP_A = CHOP.map(([, , steepness], i) => steepness / CHOP_K[i])
@@ -165,7 +169,7 @@ function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: num
   if (driftDelta !== cachedDriftDelta) {
     cachedDriftDelta = driftDelta
     for (let i = 0; i < CHOP.length; i++) {
-      cachedChopWeights[i] = 0.6 + 0.4 * (0.5 + 0.5 * Math.cos(CHOP[i][1] - driftDelta))
+      cachedChopWeights[i] = 0.8 + 0.2 * Math.cos(CHOP[i][1] - driftDelta)
     }
   }
   const chopStrength = waterChop.value * (0.06 + 1.44 * cachedWindPowOut)
@@ -441,8 +445,10 @@ function grad3(hash: number, x: number, y: number, z: number): number {
   return ((h & 1) !== 0 ? -u : u) + ((h & 2) !== 0 ? -v : v)
 }
 const fadeQuintic = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
-const smooth01 = (a: number, b: number, x: number): number => {
-  const u = Math.min(1, Math.max(0, (x - a) / (b - a)))
+const smooth01Inv = (a: number, invSpan: number, x: number): number => {
+  const u = (x - a) * invSpan
+  if (u <= 0) return 0
+  if (u >= 1) return 1
   return u * u * (3 - 2 * u)
 }
 
@@ -475,10 +481,10 @@ export function mxPerlin3D(px: number, py: number, pz: number): number {
 function cpuPatchAtWind(along: number, across: number, snap: SeaDetailSnapshot): number {
   if (snap.patchDepth <= 0) return 1
   const n = mxPerlin3D(along * PATCH_ALONG_FREQ + snap.seedOx, across * PATCH_ACROSS_FREQ + snap.seedOz, snap.noiseT * PATCH_RATE)
-  const gA = Math.sin((along * BAND_A_COS + across * BAND_A_SIN) * BAND_A_K + snap.gustPhaseA)
-  const gB = Math.sin((along * BAND_B_COS + across * BAND_B_SIN) * BAND_B_K + snap.gustPhaseB)
+  const gA = Math.sin(along * BAND_A_KX + across * BAND_A_KZ + snap.gustPhaseA)
+  const gB = Math.sin(along * BAND_B_KX + across * BAND_B_KZ + snap.gustPhaseB)
   const raw = n * 0.65 + gA * 0.22 + gB * 0.13
-  return 1 + (smooth01(-0.45, 0.35, raw) - 1) * snap.patchDepth
+  return 1 + (smooth01Inv(-0.45, INV_PATCH_SPAN, raw) - 1) * snap.patchDepth
 }
 
 export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = seaDetailSnapshot()): number {
@@ -497,7 +503,7 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
   const s = snap ?? currentSeaDetailSnapshot(t)
   const strength = Math.min(1, Math.max(0, s.chopStrength * waterWaveVisual.value))
   if (strength <= 0) return 0
-  const near = d2 <= 400 ? 1 : 1 - smooth01(20, 80, Math.sqrt(d2))
+  const near = d2 <= 400 ? 1 : 1 - smooth01Inv(20, INV_NEAR_SPAN, Math.sqrt(d2))
   if (near <= 0) return 0
   const along = vx * s.windCos + vz * s.windSin
   const across = vz * s.windCos - vx * s.windSin
@@ -508,12 +514,13 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
   const wx = mxPerlin3D(qx, qz, qt)
   const wz = mxPerlin3D(qx + 17.3, qz + 5.1, qt)
   let d = 0
-  const c3 = 3 * cell, c5 = 5 * cell
+  const c3 = 3 * cell
+  const invCellSpan = 0.5 / cell
   for (let j = 0; j < CHOP_DETAIL_INDICES.length; j++) {
     const i = CHOP_DETAIL_INDICES[j]
     const length = CHOP[i][0]
     if (length <= c3) break
-    const fade = smooth01(c3, c5, length)
+    const fade = smooth01Inv(c3, invCellSpan, length)
     const arg = along * CHOP_KX[i] + across * CHOP_KZ[i] + s.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
     d += Math.sin(arg) * CHOP_A[i] * s.weights[i] * fade
   }
