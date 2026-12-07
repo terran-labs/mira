@@ -50,9 +50,20 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false): strin
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */
 const KEY_WORDS = new Set(['or', 'and', 'to', 'WASD', 'arrows', 'Space', 'Shift', 'Esc', 'Enter', 'Number', 'keys', 'click', 'Click', 'Right', 'right', 'left', 'mouse', 'Wheel', 'wheel'])
+const SINGLE_KEY_RE = /^[A-Z0-9?+\-−/]$/
 /** True when the text before a colon names keys ("L or click", "W / S"), not a gear or a mode ("Grapple"). */
 export function namesKeys(text: string): boolean {
-  return text.split(' ').every((w) => /^[A-Z0-9?+\-−/]$/.test(w) || KEY_WORDS.has(w))
+  let start = 0
+  const len = text.length
+  while (start <= len) {
+    let end = text.indexOf(' ', start)
+    if (end < 0) end = len
+    const w = text.slice(start, end)
+    if (!SINGLE_KEY_RE.test(w) && !KEY_WORDS.has(w)) return false
+    if (end === len) break
+    start = end + 1
+  }
+  return true
 }
 /**
  * One line of help, split into what to press and what it does. Each " · " part that reads
@@ -60,40 +71,62 @@ export function namesKeys(text: string): boolean {
  * column's, hud-column.css) followed by the action; anything else stays plain text.
  */
 export function helpParts(line: string): Array<{ keys?: string; text: string }> {
-  return line.split(' · ').map((part) => {
+  const parts = line.split(' · ')
+  const out: Array<{ keys?: string; text: string }> = new Array(parts.length)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
     const at = part.indexOf(': ')
-    return at > 0 && namesKeys(part.slice(0, at)) ? { keys: part.slice(0, at), text: part.slice(at + 2) } : { text: part }
-  })
+    out[i] = at > 0 && namesKeys(part.slice(0, at)) ? { keys: part.slice(0, at), text: part.slice(at + 2) } : { text: part }
+  }
+  return out
 }
 /**
  * A lone capital letter in a plain part of a help line ("Hold E to lift off", "in flight E /
  * Q", "A / D roll") is a key. A and I are keys only beside a "/" join; elsewhere they are
  * words. A letter joined to a word ("D-pad") is not a key.
  */
-const LONE_KEY = /(?<![\w-])([B-HJ-Z]|[AI](?= \/ )|(?<=\/ )[AI])(?![\w-])/
+const LONE_KEY_G = /(?<![\w-])([B-HJ-Z]|[AI](?= \/ )|(?<=\/ )[AI])(?![\w-])/g
 export function inlineParts(text: string): Array<{ key?: string; text?: string }> {
-  return text.split(new RegExp(LONE_KEY.source, 'g')).map((piece, i) => i % 2 ? { key: piece } : { text: piece }).filter((p) => p.key ?? p.text)
+  const pieces = text.split(LONE_KEY_G)
+  const out: Array<{ key?: string; text?: string }> = []
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i]
+    if (!piece) continue
+    out.push(i % 2 ? { key: piece } : { text: piece })
+  }
+  return out
 }
 export function inlineKeys(text: string): Node[] {
-  return inlineParts(text).map((p) => p.key !== undefined ? keycap(p.key) : document.createTextNode(p.text!))
+  const parts = inlineParts(text)
+  const out: Node[] = new Array(parts.length)
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]
+    out[i] = p.key !== undefined ? keycap(p.key) : document.createTextNode(p.text!)
+  }
+  return out
 }
 export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false): void {
-  element.replaceChildren()
   const lines = quick ? quickHelp(kind, touch, gear) : touch ? [touchHelp(kind, hoverSub), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind, hoverSub), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
-  for (const text of lines) {
+  const frag = document.createDocumentFragment()
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i]
     const line = document.createElement('div')
     // Touch has no keys: its lines stay plain text.
     if (touch) line.textContent = text
     else fillHelpLine(line, text)
-    element.append(line)
+    frag.append(line)
   }
+  element.replaceChildren(frag)
 }
 /** Fill an element with one help line, its keys as key glyphs. */
 export function fillHelpLine(element: HTMLElement, text: string): void {
-  element.replaceChildren()
-  helpParts(text).forEach((part, i) => {
-    if (i) element.append(' · ')
-    if (part.keys) element.append(...shortcut(part.keys), ' ')
-    element.append(...inlineKeys(part.text))
-  })
+  const frag = document.createDocumentFragment()
+  const parts = helpParts(text)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (i) frag.append(' · ')
+    if (part.keys) frag.append(...shortcut(part.keys), ' ')
+    frag.append(...inlineKeys(part.text))
+  }
+  element.replaceChildren(frag)
 }
