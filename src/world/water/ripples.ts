@@ -56,6 +56,7 @@ export class Ripples {
   private coeff = uniform(0.01)
   private keep = uniform(.992)
   private lastPersistence = -1
+  private lastSleepPersistence = -1
   private lastSpeed = -1
   private lastSizeForCoeff = -1
   private readonly savedClear = new T.Color()
@@ -118,10 +119,18 @@ export class Ripples {
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
-    const delta=worldXZ.sub(this.center).toVar()
-    const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-    const p=local.mul(this.invExtent).add(.5).toVar()
-    return this.sampleCoord(p,lighting)
+    const compute=Fn(([xz]:[any])=>{
+      const out=float(0).toVar()
+      // Uniform guard skips tile wrap, smoothsteps, and texture fetch when ripples are asleep.
+      If(this.active.greaterThan(.5),()=>{
+        const delta=xz.sub(this.center).toVar()
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
+        const p=local.mul(this.invExtent).add(.5).toVar()
+        out.assign(this.sampleCoord(p,lighting))
+      })
+      return out
+    })
+    return compute(worldXZ).toVar()
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -274,7 +283,10 @@ export class Ripples {
     if(this.pulses.count)this.pulses.step(dt,this.emitDisturb)
     // Per 120 Hz step, so the field falls to 1/e over water.ripplePersistence seconds.
     const persistence=Math.max(.05,waterRipplePersistence.value)
-    this.sleep.settle=Math.max(10,persistence*7)
+    if(persistence!==this.lastSleepPersistence){
+      this.lastSleepPersistence=persistence
+      this.sleep.settle=Math.max(10,persistence*7)
+    }
     // Asleep until something disturbs the water: no passes, no uploads, and the sea shader
     // reads a flat field through `active`. The targets and pipeline stay, so waking is free.
     if(!this.sleep.step(this.queue.events.length,dt)){
