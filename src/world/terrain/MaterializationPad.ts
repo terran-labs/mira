@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, smoothstep, uniform, uv, vec2, vec3, vec4,
+  positionView, smoothstep, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -40,37 +40,52 @@ function buildPadGeometry(): THREE.BufferGeometry {
     { r: 5.65, y: 0.048 },
     { r: PAD_OUTER_RADIUS, y: -0.025 },
   ]
-  const positions: number[] = []
-  const indices: number[] = []
+  const ringCount = rings.length
+  const vertCount = 1 + (ringCount - 1) * segs
+  const positions = new Float32Array(vertCount * 3)
+  const indices = new Uint16Array(segs * 3 + (ringCount - 2) * segs * 6)
+  // Precompute unit circle trig once across all concentric rings.
+  const cosTable = new Float32Array(segs)
+  const sinTable = new Float32Array(segs)
+  const step = (Math.PI * 2) / segs
+  for (let s = 0; s < segs; s++) {
+    const a = s * step
+    cosTable[s] = Math.cos(a)
+    sinTable[s] = Math.sin(a)
+  }
   // Center vertex
-  positions.push(0, rings[0].y, 0)
-  for (let ri = 1; ri < rings.length; ri++) {
+  positions[0] = 0; positions[1] = rings[0].y; positions[2] = 0
+  let p = 3
+  for (let ri = 1; ri < ringCount; ri++) {
     const { r, y } = rings[ri]
     for (let s = 0; s < segs; s++) {
-      const a = (s / segs) * Math.PI * 2
-      positions.push(Math.cos(a) * r, y, Math.sin(a) * r)
+      positions[p++] = cosTable[s] * r
+      positions[p++] = y
+      positions[p++] = sinTable[s] * r
     }
   }
   // Center fan (CCW looking from +Y -> normal +Y)
+  let ii = 0
   for (let s = 0; s < segs; s++) {
     const a = 1 + s
-    const b = 1 + ((s + 1) % segs)
-    indices.push(0, b, a)
+    const b = 1 + (s + 1 === segs ? 0 : s + 1)
+    indices[ii++] = 0; indices[ii++] = b; indices[ii++] = a
   }
   // Concentric quad bands
-  for (let ri = 1; ri < rings.length - 1; ri++) {
+  for (let ri = 1; ri < ringCount - 1; ri++) {
     const row0 = 1 + (ri - 1) * segs
     const row1 = 1 + ri * segs
     for (let s = 0; s < segs; s++) {
-      const n = (s + 1) % segs
+      const n = s + 1 === segs ? 0 : s + 1
       const i00 = row0 + s, i01 = row0 + n
       const i10 = row1 + s, i11 = row1 + n
-      indices.push(i00, i01, i11, i00, i11, i10)
+      indices[ii++] = i00; indices[ii++] = i01; indices[ii++] = i11
+      indices[ii++] = i00; indices[ii++] = i11; indices[ii++] = i10
     }
   }
   const geom = new THREE.BufferGeometry()
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geom.setIndex(indices)
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeVertexNormals()
   return geom
 }
@@ -82,11 +97,11 @@ export class MaterializationPad implements System {
   private readonly padMesh: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
   private clockSec = 0
-  private readonly breath = uniform(0.82)
   private readonly moteClock = uniform(0)
   private readonly moteRadius = uniform(padMoteRadius.value)
   private readonly fxActive = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x5ae8ff))
+  private readonly padEmit = uniform(new THREE.Color(0x5ae8ff).multiplyScalar(0.82 * 1.6))
   private pad = { x: 0, y: 14, z: 0, heading: 0 }
   private drawDistance = 1600
 
@@ -152,8 +167,8 @@ export class MaterializationPad implements System {
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
     mat.metalnessNode = mix(float(0.12), float(0.55), trimMask)
-    const vPadEmit = this.fxColor.mul(this.breath).mul(1.6).toVarying('vPadEmit')
-    mat.emissiveNode = vPadEmit.mul(inlay)
+    // Single CPU-scaled emissive uniform avoids a uniform-only vec3 varying across the pad mesh.
+    mat.emissiveNode = this.padEmit.mul(inlay)
     applyCurve(mat)
     this.padMaterial = mat
 
@@ -201,13 +216,11 @@ export class MaterializationPad implements System {
       })
       return out
     })()
-    // Pack per-mote tint and fade into one vec4 varying.
-    const vPadMote = vec4(
-      mix(this.fxColor, vec3(1, 1, 1), float(0.25)),
-      smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive),
-    ).toVarying('vPadMote')
-    fxMat.opacityNode = disc2.mul(vPadMote.w)
-    fxMat.colorNode = vPadMote.xyz
+    // Only the per-mote age fade varies across instances; keep uniform tint out of varyings.
+    const vPadMoteAlpha = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive).toVarying('vPadMoteAlpha')
+    fxMat.opacityNode = disc2.mul(vPadMoteAlpha)
+    const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
+    fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 
@@ -313,7 +326,9 @@ export class MaterializationPad implements System {
     this.clockSec += dt
     this.place()
     if (!this.group.visible) return
-    this.breath.value = Math.sin(this.clockSec * 1.6) * 0.18 + 0.82
+    const breathScale = (Math.sin(this.clockSec * 1.6) * 0.18 + 0.82) * 1.6
+    const fc = this.fxColor.value
+    this.padEmit.value.setRGB(fc.r * breathScale, fc.g * breathScale, fc.b * breathScale)
     if (this.fxMesh.visible) {
       this.moteClock.value += dt * padMoteSpeed.value
       this.moteRadius.value = padMoteRadius.value
