@@ -106,6 +106,17 @@ function seededNoise(cells: number, period: number, seed: number): Float32Array 
   }
   const out = new Float32Array(cells * cells)
   const step = lattice / cells
+  // Precompute x-axis lattice indices and smoothstep weights once instead of `cells` times.
+  const x0Arr = new Int32Array(cells)
+  const x1Arr = new Int32Array(cells)
+  const sxArr = new Float32Array(cells)
+  for (let x = 0; x < cells; x++) {
+    const fx = x * step
+    const ix = Math.floor(fx), tx = fx - ix
+    x0Arr[x] = ix % lattice
+    x1Arr[x] = (ix + 1) % lattice
+    sxArr[x] = tx * tx * (3 - 2 * tx)
+  }
   for (let z = 0; z < cells; z++) {
     const fz = z * step
     const iz = Math.floor(fz), tz = fz - iz, sz = tz * tz * (3 - 2 * tz), oneMinusSz = 1 - sz
@@ -113,10 +124,7 @@ function seededNoise(cells: number, period: number, seed: number): Float32Array 
     const z1 = ((iz + 1) % lattice) * lattice
     const row = z * cells
     for (let x = 0; x < cells; x++) {
-      const fx = x * step
-      const ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx), oneMinusSx = 1 - sx
-      const x0 = ix % lattice
-      const x1 = (ix + 1) % lattice
+      const x0 = x0Arr[x], x1 = x1Arr[x], sx = sxArr[x], oneMinusSx = 1 - sx
       out[row + x] = (g[z0 + x0] * oneMinusSx + g[z0 + x1] * sx) * oneMinusSz + (g[z1 + x0] * oneMinusSx + g[z1 + x1] * sx) * sz
     }
   }
@@ -167,8 +175,30 @@ function distanceTo(source: Uint8Array, n: number): Float32Array {
 /** Box blur, wrapping, radius `r` cells, separable O(n^2) sliding window. */
 function blur(src: Float32Array, n: number, r: number): Float32Array {
   const tmp = new Float32Array(n * n), out = new Float32Array(n * n), invK = 1 / (2 * r + 1)
-  const isPow2 = (n & (n - 1)) === 0, mask = n - 1
-  const wrap = isPow2 ? (v: number) => v & mask : (v: number) => ((v % n) + n) % n
+  if ((n & (n - 1)) === 0) {
+    const mask = n - 1
+    for (let z = 0; z < n; z++) {
+      const row = z * n
+      let s = 0
+      for (let i = -r; i <= r; i++) s += src[row + (i & mask)]
+      tmp[row] = s * invK
+      for (let x = 1; x < n; x++) {
+        s += src[row + ((x + r) & mask)] - src[row + ((x - r - 1) & mask)]
+        tmp[row + x] = s * invK
+      }
+    }
+    for (let x = 0; x < n; x++) {
+      let s = 0
+      for (let i = -r; i <= r; i++) s += tmp[(i & mask) * n + x]
+      out[x] = s * invK
+      for (let z = 1; z < n; z++) {
+        s += tmp[((z + r) & mask) * n + x] - tmp[((z - r - 1) & mask) * n + x]
+        out[z * n + x] = s * invK
+      }
+    }
+    return out
+  }
+  const wrap = (v: number) => ((v % n) + n) % n
   for (let z = 0; z < n; z++) {
     const row = z * n
     let s = 0
@@ -202,13 +232,14 @@ export const SPAWN_CLEAR = { from: 80, to: 220 }
 export function buildFogMap(ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS, clearings: ReadonlyArray<{ x: number; z: number }> = []): FogMap {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
+  const lavaCoast = fogLavaCoast.value
   for (let z = 0; z < n; z++) {
     const wz = -half + (z + 0.5) * cell, row = z * n
     for (let x = 0; x < n; x++) {
       const wx = -half + (x + 0.5) * cell
       const i = row + x, liquid = ground.liquidAt(wx, wz)
       h[i] = ground.heightAt(wx, wz) - sea
-      water[i] = liquid === 'water' || (fogLavaCoast.value && liquid === 'lava' && h[i] <= 0) ? 1 : 0
+      water[i] = liquid === 'water' || (lavaCoast && liquid === 'lava' && h[i] <= 0) ? 1 : 0
       land[i] = liquid ? 0 : 1
     }
   }
@@ -217,7 +248,9 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
   const patch = seededNoise(n, 10, seed), patchFine = seededNoise(n, 4, seed + 17)
   const data = new Float32Array(n * n * 4)
   const hasClearings = clearings.length > 0
+  const clearFromSq = SPAWN_CLEAR.from * SPAWN_CLEAR.from, clearToSq = SPAWN_CLEAR.to * SPAWN_CLEAR.to
   const inv700 = -cell / 700, inv250 = -cell / 250
+  const valleyRough2 = 2 * VALLEY_TOP_ROUGHNESS
   for (let z = 0; z < n; z++) {
     const pz = -half + (z + 0.5) * cell, row = z * n
     for (let x = 0; x < n; x++) {
@@ -228,26 +261,31 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
         let nearestSq = Infinity
         for (let ci = 0; ci < clearings.length; ci++) {
           const c = clearings[ci]
-          let dx = Math.abs(px - c.x) % size, dz = Math.abs(pz - c.z) % size
+          let dx = Math.abs(px - c.x), dz = Math.abs(pz - c.z)
+          if (dx >= size) dx %= size
+          if (dz >= size) dz %= size
           if (dx > half) dx = size - dx
           if (dz > half) dz = size - dz
           const d2 = dx * dx + dz * dz
           if (d2 < nearestSq) nearestSq = d2
         }
-        clear = smooth(SPAWN_CLEAR.from, SPAWN_CLEAR.to, Math.sqrt(nearestSq))
+        if (nearestSq <= clearFromSq) clear = 0
+        else if (nearestSq < clearToSq) clear = smooth(SPAWN_CLEAR.from, SPAWN_CLEAR.to, Math.sqrt(nearestSq))
       }
-      const broken = (0.45 + 0.75 * patch[i] * (0.7 + 0.3 * patchFine[i])) * clear
+      const pf = patchFine[i]
+      const broken = clear === 0 ? 0 : (0.45 + 0.75 * patch[i] * (0.7 + 0.3 * pf)) * clear
       // Coastal: thick over water within about 700 m of land, and up to about 250 m inland.
-      const coast = water[i] ? Math.exp(toLand[i] * inv700) : land[i] ? Math.exp(toWater[i] * inv250) : 0
+      const coast = broken === 0 ? 0 : water[i] ? (toLand[i] >= 1e8 ? 0 : Math.exp(toLand[i] * inv700)) : land[i] ? (toWater[i] >= 1e8 ? 0 : Math.exp(toWater[i] * inv250)) : 0
       // Valleys: ground lying below its surroundings by 4 to 35 m holds fog; none over liquid.
-      const valley = land[i] ? smooth(4, 35, around[i] - h[i]) : 0
+      const diff = around[i] - h[i]
+      const valley = broken === 0 || !land[i] || diff <= 4 ? 0 : smooth(4, 35, diff)
       const o = i * 4
       data[o] = Math.min(1, coast * broken)
       data[o + 1] = Math.min(1, valley * broken)
       // The valley fog's flat top: part way from the hollow's floor up to its surroundings,
       // blurred so neighbouring cells of one hollow share it.
       // The seeded fine noise breaks the top into an uneven, wispy surface.
-      data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * Math.max(0, around[i] - h[i]) + (patchFine[i] - 0.5) * 2 * VALLEY_TOP_ROUGHNESS)
+      data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * (diff > 0 ? diff : 0) + (pf - 0.5) * valleyRough2)
     }
   }
   return { data, cells: n, size, sea }
