@@ -85,8 +85,11 @@ export class LobbyAddress {
 /** World intent the public room already holds; shown only for other rooms. */
 const ROOM_HELD = ['world', 'planet', 'seed']
 
+const MULTI_SLASH = /\/{2,}/g
+
 function withoutDefaultRoom(url: URL): URL {
-  if (url.searchParams.has('room') && isDefaultRoom(url.searchParams.get('room'))) url.searchParams.delete('room')
+  const room = url.searchParams.get('room')
+  if (room !== null && isDefaultRoom(room)) url.searchParams.delete('room')
   // The entry campaign tag is read once for analytics (src/net/analytics.ts entryRef) and
   // never shown, reloaded with or passed on in an invite.
   url.searchParams.delete('ref')
@@ -107,7 +110,7 @@ export function visiblePlayURL(entry: URL): URL {
 export function inviteAddress(entry: URL, room: string, world?: string): string {
   // The path with repeated slashes collapsed: "//" alone would read as a link to another host,
   // and an address like https://mira.cc// threw here at startup.
-  const url = new URL(entry.pathname.replace(/\/{2,}/g, '/'), entry.origin)
+  const url = new URL(entry.pathname.replace(MULTI_SLASH, '/'), entry.origin)
   const version = entry.searchParams.get('v')
   if (version !== null) url.searchParams.set('v', version)
   writeRoom(url, room)
