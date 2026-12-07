@@ -16,7 +16,7 @@
  * cannot turn it. While the cord is tight on an upside-down vehicle, this adds the turning
  * effect the same pull would have if the hook sat on its roof (see `rightingTorque`).
  */
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { DriveGoal, Navigator, NavPoint, Pilot } from '../pilot/types'
@@ -95,16 +95,17 @@ export class TowRescue {
   private readonly baseDistance: number
   private readonly maxAttempts: number
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
-  private readonly q = new Quaternion()
   private readonly up = new Vector3()
   private readonly anchorPt: NavPoint = { x: 0, z: 0 }
   private readonly candPt: NavPoint = { x: 0, z: 0 }
+  private readonly bestPt: NavPoint = { x: 0, z: 0 }
   private readonly torqueOut = { x: 0, y: 0, z: 0 }
   private freedFor = 0
   private checkAt = 0
   private checkAlong = 0
   private pullUntil = 0
   private route: NavPoint[] | null = null
+  private routeIdx = 0
   private waypoint: NavPoint | null = null
   private waypointTime = 0
 
@@ -146,10 +147,11 @@ export class TowRescue {
   assist(input: InputState): void {
     input.x = 0; input.z = 0; input.w = 0; input.brakes = false; input.fire = false
     if (this.phase !== 'tow') { input.y = 0; return }
-    this.q.copy(this.stuck.body.rotation())
-    this.up.set(0, 0, -1).applyQuaternion(this.q)
+    const q = this.stuck.body.rotation()
+    const fx = -2 * (q.x * q.z + q.w * q.y)
+    const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
-    const towards = this.up.x * (r.x - s.x) + this.up.z * (r.z - s.z)
+    const towards = fx * (r.x - s.x) + fz * (r.z - s.z)
     input.y = towards >= 0 ? 1 : -1
   }
 
@@ -203,14 +205,16 @@ export class TowRescue {
         // and let driving away take up the strain.
         const s = this.stuck.body.translation()
         const sdx = s.x - here.x, sdy = s.y - here.y, sdz = s.z - here.z
-        const span = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+        const spanSq = sdx * sdx + sdy * sdy + sdz * sdz
         // Wheels near water: never reel. The grapple pulls the rescuer as hard as the stuck one,
         // and a buggy dragged into the shallows helps nobody. Hold the line and drive instead.
-        const wheeled = this.rescuer.kind !== 'hovercraft' && this.rescuer.kind !== 'jet'
-        const invSpan = span > 0 ? 1 / span : 1
-        const towardX = sdx * invSpan, towardZ = sdz * invSpan
-        const waterClose = wheeled && (this.wet(here.x, here.z) || this.wet(here.x + towardX * 5, here.z + towardZ * 5))
-        if (span > MIN_SPAN && !waterClose) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
+        let doReel = spanSq > MIN_SPAN * MIN_SPAN
+        if (doReel && this.rescuer.kind !== 'hovercraft' && this.rescuer.kind !== 'jet') {
+          const invSpan = 1 / Math.sqrt(spanSq)
+          const towardX = sdx * invSpan, towardZ = sdz * invSpan
+          if (this.wet(here.x, here.z) || this.wet(here.x + towardX * 5, here.z + towardZ * 5)) doReel = false
+        }
+        if (doReel) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
         const a = this.anchorInto(this.anchorPt)
         if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
         else this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
@@ -239,17 +243,21 @@ export class TowRescue {
     const adx = a.x - here.x, adz = a.z - here.z
     const nav = this.options.navigator
     if (nav && adx * adx + adz * adz > 1600) {
-      this.route ??= nav.route({ x: here.x, z: here.z }, a, this.pilot.profile)?.points ?? []
-      while (this.route.length > 1) {
-        const rx = this.route[0].x - here.x, rz = this.route[0].z - here.z
-        if (rx * rx + rz * rz >= 100) break
-        this.route.shift()
+      if (!this.route) {
+        this.route = nav.route({ x: here.x, z: here.z }, a, this.pilot.profile)?.points ?? []
+        this.routeIdx = 0
       }
-      if (this.route.length > 1) return this.route[0]
+      while (this.route.length - this.routeIdx > 1) {
+        const pt = this.route[this.routeIdx]
+        const rx = pt.x - here.x, rz = pt.z - here.z
+        if (rx * rx + rz * rz >= 100) break
+        this.routeIdx++
+      }
+      if (this.route.length - this.routeIdx > 1) return this.route[this.routeIdx]
     }
     if (this.clear(here, a)) return a
     const s = this.stuck.body.translation()
-    let best: NavPoint | null = null, cost = Infinity
+    let hasBest = false, cost = Infinity
     const cand = this.candPt
     for (let ri = 0; ri < CHOOSE_REACHES.length; ri++) {
       const reach = CHOOSE_REACHES[ri]
@@ -259,11 +267,13 @@ export class TowRescue {
         const c = Math.sqrt(dx1 * dx1 + dz1 * dz1) + Math.sqrt(dx2 * dx2 + dz2 * dz2)
         if (c < cost && this.level(wx, wz)) {
           cand.x = wx; cand.z = wz
-          if (this.clear(here, cand) && this.clear(cand, a)) { cost = c; best = { x: wx, z: wz } }
+          if (this.clear(here, cand) && this.clear(cand, a)) {
+            cost = c; this.bestPt.x = wx; this.bestPt.z = wz; hasBest = true
+          }
         }
       }
     }
-    return best ?? a
+    return hasBest ? this.bestPt : a
   }
 
   private wet(x: number, z: number): boolean {
@@ -306,13 +316,15 @@ export class TowRescue {
   private inSight(want: number): number {
     const s = this.stuck.body.translation()
     const roof = s.y + HITCH_UP
+    const inv12 = 1 / 12
     for (let d = want; d >= SIGHT_MIN; d -= 1) {
       const ax = s.x + this.pull.x * d, az = s.z + this.pull.z * d
       const ay = this.terrain.heightAt(ax, az) + 1.6
+      const dsx = s.x - ax, dsz = s.z - az, dsy = roof - ay
       let clear = true
-      for (let i = 1; i < 12 && clear; i++) {
-        const f = i / 12, x = ax + (s.x - ax) * f, z = az + (s.z - az) * f, y = ay + (roof - ay) * f
-        if (y < this.terrain.heightAt(x, z) + 0.15) clear = false
+      for (let i = 1; i < 12; i++) {
+        const f = i * inv12
+        if (ay + dsy * f < this.terrain.heightAt(ax + dsx * f, az + dsz * f) + 0.15) { clear = false; break }
       }
       if (clear) return d
     }
@@ -348,6 +360,7 @@ export class TowRescue {
     this.attempt++
     this.inPhase = 0
     this.route = null
+    this.routeIdx = 0
     this.waypointTime = 0
     // A different idea each time: swing the pull line by 35 degrees, alternating sides, and
     // stand closer in for a steeper line over a lip, then farther out on a longer one.
@@ -366,16 +379,19 @@ export class TowRescue {
    */
   private rightingTorque(dt: number): void {
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
-    this.q.copy(this.stuck.body.rotation())
-    this.up.set(0, 1, 0).applyQuaternion(this.q)
+    const q = this.stuck.body.rotation()
+    const ux = 2 * (q.x * q.y - q.w * q.z)
+    const uy = 1 - 2 * (q.x * q.x + q.z * q.z)
+    const uz = 2 * (q.y * q.z + q.w * q.x)
     let dx = r.x - s.x, dy = r.y - s.y, dz = r.z - s.z
-    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
-    const invLen = 1 / len
-    dx *= invLen; dy *= invLen; dz *= invLen
+    const lenSq = dx * dx + dy * dy + dz * dz
+    if (lenSq > 0) {
+      const invLen = 1 / Math.sqrt(lenSq)
+      dx *= invLen; dy *= invLen; dz *= invLen
+    }
     // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
-    const mass = this.stuck.body.mass()
-    const forceDt = mass * 9.81 * 2 * dt
-    const hx = this.up.x * HITCH_UP, hy = this.up.y * HITCH_UP, hz = this.up.z * HITCH_UP
+    const forceDt = this.stuck.body.mass() * 19.62 * dt
+    const hx = ux * HITCH_UP, hy = uy * HITCH_UP, hz = uz * HITCH_UP
     const tx = hy * dz - hz * dy, ty = hz * dx - hx * dz, tz = hx * dy - hy * dx
     const imp = this.torqueOut
     imp.x = tx * forceDt; imp.y = ty * forceDt; imp.z = tz * forceDt
@@ -390,7 +406,11 @@ export class TowRescue {
 
   private brake(input: InputState): void {
     input.x = 0; input.y = 0; input.z = 0; input.w = 0; input.brakes = true; input.fire = false
-    if (this.rescuer.kind === 'jet') { this.goal.x = this.rescuer.body.translation().x; this.goal.z = this.rescuer.body.translation().z; this.goal.speed = 0; this.goal.altitude = 4; this.goal.stopWithin = 1; this.pilot.drive(this.goal, input, 0.02) }
+    if (this.rescuer.kind === 'jet') {
+      const p = this.rescuer.body.translation()
+      this.goal.x = p.x; this.goal.z = p.z; this.goal.speed = 0; this.goal.altitude = 4; this.goal.stopWithin = 1
+      this.pilot.drive(this.goal, input, 0.02)
+    }
   }
 
   private set(phase: TowPhase): TowPhase {
