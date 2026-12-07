@@ -8,6 +8,8 @@ import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acros
 
 /** The most motes ever drawn: the instanced mesh is built for this many, so the count can be tuned without building anything. */
 const COUNT = 24
+const DEG_TO_RAD = Math.PI / 180
+const TWO_PI = Math.PI * 2
 const group = 'Gear: Plasma Thunder', scope = 'client' as const
 /**
  * The charge as a few bright flecks on a tidy spiral (the owner, #213: replace the
@@ -57,7 +59,7 @@ export class ChargeMotes {
   update(at: THREE.Vector3, charge: number, time: number, facing?: THREE.Quaternion): void {
     const active = charge >= 0
     if (!active && this.warming === 0) {
-      this.mesh.visible = false
+      if (this.mesh.visible) this.mesh.visible = false
       this.last = time
       return
     }
@@ -65,44 +67,56 @@ export class ChargeMotes {
     if (facing) this.mesh.quaternion.copy(facing)
     const few = levelNumber(graphicsLevel.value) === 0
     const count = Math.min(COUNT, Math.max(0, Math.round(thunderMotes.value * (few ? 0.5 : 1))))
-    this.mesh.count = Math.max(1, count)
+    const meshCount = count > 1 ? count : 1
+    this.mesh.count = meshCount
     const dt = Math.min(0.1, Math.max(0, time - this.last))
     this.last = time
     const c = Math.max(0, Math.min(1, charge))
     // It winds up: a slow turn as the charge starts, the full rate when it is ready.
-    this.turn = (this.turn + dt * thunderMoteTurns.value * (0.35 + 0.65 * c)) % 1
+    const nextTurn = this.turn + dt * thunderMoteTurns.value * (0.35 + 0.65 * c)
+    this.turn = nextTurn - Math.floor(nextTurn)
     const clearDeg = Math.max(5, Math.min(40, thunderMoteClear.value))
     if (clearDeg !== this.lastClearDeg) {
       this.lastClearDeg = clearDeg
-      this.cachedClearTan = Math.tan(clearDeg * Math.PI / 180)
+      this.cachedClearTan = Math.tan(clearDeg * DEG_TO_RAD)
     }
     const clear = this.cachedClearTan
-    const size = thunderMoteSize.value / 100 / 0.08
+    const size = thunderMoteSize.value * 0.125
     const arr = this.mesh.instanceMatrix.array as Float32Array
-    const invCount = 1 / Math.max(1, count)
+    const invCount = 1 / meshCount
     const timeOff = time * 0.22 + this.seed * 0.013
+    const timeOffFrac = timeOff - Math.floor(timeOff)
     const aheadScale = 1 - 0.2 * c
     const sizeScale = size * (0.7 + 0.5 * c)
-    for (let i = 0; i < this.mesh.count; i++) {
+    const angle0 = (this.turn + timeOffFrac) * TWO_PI
+    const stepAngle = invCount * TWO_PI
+    let cosA = Math.cos(angle0), sinA = Math.sin(angle0)
+    const stepC = Math.cos(stepAngle), stepS = Math.sin(stepAngle)
+    for (let i = 0; i < meshCount; i++) {
       // Evenly spaced along the spiral, all drifting in toward the muzzle and starting again.
-      const along = (i * invCount + timeOff) % 1
+      let along = i * invCount + timeOffFrac
+      if (along >= 1) along -= 1
       // 3 m ahead at the mouth, 1.1 m at the near end; the charge draws the whole spiral in a little.
       const ahead = (3 - 1.9 * along) * aheadScale
       // Just outside the clear angle at the near end, a few degrees wider at the mouth.
       const radius = ahead * (clear + 0.1 * (1 - along))
-      // One turn of the spiral from mouth to muzzle, so the flecks stand evenly round the view.
-      const angle = (this.turn + along) * Math.PI * 2
       // In at the mouth and out at the near end without a pop; a touch larger as the charge fills.
-      const fade = Math.min(1, along * 5, (1 - along) * 5)
+      const a5 = along * 5, b5 = (1 - along) * 5
+      let fade = a5 < b5 ? a5 : b5
+      if (fade > 1) fade = 1
       const sc = active && i < count ? sizeScale * fade : 0
       const o = i * 16
       arr[o] = sc; arr[o + 5] = sc; arr[o + 10] = sc
-      arr[o + 12] = Math.cos(angle) * radius; arr[o + 13] = Math.sin(angle) * radius; arr[o + 14] = -ahead
+      arr[o + 12] = cosA * radius; arr[o + 13] = sinA * radius; arr[o + 14] = -ahead
+      const nextCos = cosA * stepC - sinA * stepS
+      sinA = sinA * stepC + cosA * stepS
+      cosA = nextCos
     }
     this.mesh.instanceMatrix.clearUpdateRanges()
-    this.mesh.instanceMatrix.addUpdateRange(0, this.mesh.count * 16)
+    this.mesh.instanceMatrix.addUpdateRange(0, meshCount * 16)
     this.mesh.instanceMatrix.needsUpdate = true
-    this.mesh.visible = (active && count > 0) || this.warming > 0
+    const vis = (active && count > 0) || this.warming > 0
+    if (this.mesh.visible !== vis) this.mesh.visible = vis
     if (this.warming > 0) this.warming--
   }
 
