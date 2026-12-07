@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vite'
+import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
 
 // Build the two Lab documents separately so their renderer, styles and specimen
 // registry can never become dependencies of the game's startup chunks.
@@ -13,9 +14,18 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: true,
     assetsDir: 'assets/lab',
-    rolldownOptions: { input: pages },
+    rolldownOptions: {
+      input: pages,
+      output: {
+        // Physics exhibits reuse the game's content-addressed engine. Opening
+        // the showcase neither embeds its binary in JavaScript nor preloads it.
+        assetFileNames: asset => asset.names.some(name => name.endsWith('.wasm'))
+          ? 'assets/[name]-[hash][extname]'
+          : 'assets/lab/[name]-[hash][extname]',
+      },
+    },
   },
-  plugins: [{
+  plugins: [rapierWasmAsset({ preload: false }), {
     name: 'frozen-creation-documents',
     generateBundle: {
       order: 'post',
