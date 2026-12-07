@@ -294,11 +294,11 @@ export class TetherLook {
           const wide = float(1).sub(across.div(beadBand)).toVar()
           bead.assign(along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends))
         })
-        const light = col.xyz.mul(filament.mul(pulse.mul(0.8).add(0.9)).add(sheath).add(bead))
         const nightA = soft2.mul(0.42)
         const dayA = soft4.mul(DAY_DARKEN)
         const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade).toVar()
-        const rgb = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(vMeta.x).mul(hw)
+        const totalLight = filament.mul(pulse.mul(0.8).add(0.9)).add(sheath).add(bead).mul(fade).add(tintA.mul(TINT).mul(float(1).sub(this.day)))
+        const rgb = col.xyz.mul(totalLight).mul(vMeta.x).mul(hw)
         out.assign(vec4(rgb, tintA.mul(hw)))
       })
       return out
@@ -420,7 +420,9 @@ export class TetherLook {
     let total = 0
     segDist[0] = 0
     for (let i = 1; i <= n; i++) {
-      total += points[i].distanceTo(points[i - 1])
+      const a = points[i - 1], b = points[i]
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+      total += Math.sqrt(dx * dx + dy * dy + dz * dz)
       segDist[i] = total
     }
     const base = slot * CORD_VERTS
@@ -429,33 +431,36 @@ export class TetherLook {
     const pos = this.pos, along = this.along, color = this.color, fadeArr = this.fade
     const r0 = rgb[0], r1 = rgb[1], r2 = rgb[2]
     const edges0 = this.edges[0], edges1 = this.edges[1]
+    const camX = this.camPos.x, camY = this.camPos.y, camZ = this.camPos.z
     for (let i = 0; i <= n; i++) {
       const p = points[i]
+      const px = p.x, py = p.y, pz = p.z
       const s = segDist[i]
-      this.tan.subVectors(points[i < n ? i + 1 : n], points[i > 0 ? i - 1 : 0])
-      this.view.subVectors(this.camPos, p)
+      const pNext = points[i < n ? i + 1 : n], pPrev = points[i > 0 ? i - 1 : 0]
+      const tx = pNext.x - pPrev.x, ty = pNext.y - pPrev.y, tz = pNext.z - pPrev.z
+      const vx = camX - px, vy = camY - py, vz = camZ - pz
       // Kept in step with the cord shader, which rebuilds this width per pixel.
-      const w = Math.max(minW, this.view.length() * distScale)
-      this.side.crossVectors(this.tan, this.view)
-      const len = this.side.length()
-      if (len > 1e-8) this.side.multiplyScalar(w * 0.5 / len)
-      else this.side.set(w * 0.5, 0, 0)
+      const w = Math.max(minW, Math.sqrt(vx * vx + vy * vy + vz * vz) * distScale)
+      let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx
+      const len = Math.sqrt(sx * sx + sy * sy + sz * sz)
+      if (len > 1e-8) { const k = (w * 0.5) / len; sx *= k; sy *= k; sz *= k }
+      else { sx = w * 0.5; sy = 0; sz = 0 }
       // Preserve full width when airborne and clear. At surface contact (including
       // a wide ribbon whose edge would hit the ground), taper this endpoint to its
       // unchanged centre BEFORE edge draping. The adjoining triangles provide the
       // width ramp without new vertices. A buried centre skips this taper; the
       // edge drape still applies its visual fallback, not exact attachment.
-      if (surface && (i === 0 || i === n) && p.y >= surface.heightAt(p.x, p.z)) {
-        const leftGap = p.y - this.side.y - surface.heightAt(p.x - this.side.x, p.z - this.side.z)
-        const rightGap = p.y + this.side.y - surface.heightAt(p.x + this.side.x, p.z + this.side.z)
-        if (Math.min(leftGap, rightGap) <= CORD_CLEARANCE) this.side.set(0, 0, 0)
+      if (surface && (i === 0 || i === n) && py >= surface.heightAt(px, pz)) {
+        const leftGap = py - sy - surface.heightAt(px - sx, pz - sz)
+        const rightGap = py + sy - surface.heightAt(px + sx, pz + sz)
+        if ((leftGap < rightGap ? leftGap : rightGap) <= CORD_CLEARANCE) { sx = 0; sy = 0; sz = 0 }
       }
-      const sx = this.side.x, sy = this.side.y, sz = this.side.z
-      const px = p.x, py = p.y, pz = p.z
       const restS = total - s
       const v0 = base + i * 2, v1 = v0 + 1
-      edges0[i].set(px - sx, py - sy, pz - sz)
-      edges1[i].set(px + sx, py + sy, pz + sz)
+      if (surface) {
+        edges0[i].set(px - sx, py - sy, pz - sz)
+        edges1[i].set(px + sx, py + sy, pz + sz)
+      }
       const p0 = v0 * 3, p1 = v1 * 3
       pos[p0] = px - sx; pos[p0 + 1] = py - sy; pos[p0 + 2] = pz - sz
       pos[p1] = px + sx; pos[p1 + 1] = py + sy; pos[p1 + 2] = pz + sz
@@ -561,8 +566,12 @@ export class TetherLook {
     this.day.value = 1 - vehicleNightAmount(this.game.scene)
     camera.updateMatrixWorld()
     const e = camera.matrixWorld.elements
-    this.camRight.set(e[0], e[1], e[2]).normalize()
-    this.camUp.set(e[4], e[5], e[6]).normalize()
+    const rLenSq = e[0] * e[0] + e[1] * e[1] + e[2] * e[2]
+    if (Math.abs(rLenSq - 1) <= 1e-4) this.camRight.set(e[0], e[1], e[2])
+    else { const invR = rLenSq > 0 ? 1 / Math.sqrt(rLenSq) : 1; this.camRight.set(e[0] * invR, e[1] * invR, e[2] * invR) }
+    const uLenSq = e[4] * e[4] + e[5] * e[5] + e[6] * e[6]
+    if (Math.abs(uLenSq - 1) <= 1e-4) this.camUp.set(e[4], e[5], e[6])
+    else { const invU = uLenSq > 0 ? 1 / Math.sqrt(uLenSq) : 1; this.camUp.set(e[4] * invU, e[5] * invU, e[6] * invU) }
     this.camPos.set(e[12], e[13], e[14])
     return this.camPos
   }
@@ -662,12 +671,13 @@ export function paintGlow(body: string, accent: string, out: number[]): number[]
   if (!lab || chroma < 0.04) { for (let i = 0; i < 3; i++) out[i] = TAUT_RGB[i]; return out }
   // Same hue at a fixed light, colourful tone: OKLCH L 0.78, C 0.15, brought into gamut.
   const h = Math.atan2(lab[2], lab[1])
+  const cosH = Math.cos(h), sinH = Math.sin(h)
   let C = 0.15, r = 0, g = 0, bl = 0
   for (let k = 0; k < 8; k++, C *= 0.8) {
-    const L = 0.78, A = C * Math.cos(h), B = C * Math.sin(h)
-    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
-    const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
-    const s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3
+    const L = 0.78, A = C * cosH, B = C * sinH
+    const l0 = L + 0.3963377774 * A + 0.2158037573 * B, l = l0 * l0 * l0
+    const m0 = L - 0.1055613458 * A - 0.0638541728 * B, m = m0 * m0 * m0
+    const s0 = L - 0.0894841775 * A - 1.2914855480 * B, s = s0 * s0 * s0
     r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
     g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
     bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
