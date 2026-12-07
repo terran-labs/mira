@@ -1,64 +1,190 @@
-import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
+import { Fn, If, Loop, cubeTexture, float, positionWorldDirection, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { longFrames } from '../../core/longFrames'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
+const SIZE = 64
+const LAST_LOD = 3 // The roughest level is still an 8 px cubemap, as in Three's PMREM.
+const SAMPLES = 32
 const COS_BIG_JUMP = Math.cos(Math.PI / 18)
 const COS_STEP = Math.cos(Math.PI / 30)
 
-/** Sky-only PMREM: no terrain, vehicles or shadow passes in the reflection capture. */
+function target(mips: boolean) {
+  return new THREE.CubeRenderTarget(SIZE, {
+    minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: mips, type: THREE.HalfFloatType,
+    colorSpace: THREE.LinearSRGBColorSpace, depthBuffer: false,
+  })
+}
+
+// Precompute GGX importance samples once. With view = normal, the reflected ray has
+// cos(theta) = (1 - u - alpha²*u) / (1 - u + alpha²*u). Stratify the upper hemisphere
+// and choose a source mip by the solid angle represented by each direction.
+function kernel(lod: number): THREE.Vector4[] {
+  // Inverse of r187 PMREMNode's roughnessToMip(r) = maxLod * r * (2 - r).
+  const roughness = 1 - Math.sqrt(1 - lod / LAST_LOD)
+  const alpha2 = roughness ** 4
+  return Array.from({ length: SAMPLES }, (_, i) => {
+    if (!lod) return new THREE.Vector4(0, 0, 1, 0)
+    const u = (i + 0.5) / (SAMPLES * (1 + alpha2))
+    const denom = 1 - u + alpha2 * u
+    const z = (1 - u - alpha2 * u) / denom
+    const radial = Math.sqrt(Math.max(0, 1 - z * z))
+    const phi = i * Math.PI * (3 - Math.sqrt(5))
+    const mip = Math.log2(SIZE * Math.sqrt(6 * alpha2 / (SAMPLES * (1 + alpha2))) / denom) + 0.5
+    return new THREE.Vector4(radial * Math.cos(phi), radial * Math.sin(phi), z, Math.max(0, mip))
+  })
+}
+
+function skyFilter(source: THREE.CubeTexture, taps: ReturnType<typeof uniformArray<'vec4'>>, sharp: ReturnType<typeof uniform<'float'>>) {
+  const radiance = cubeTexture(source)
+  const material = new THREE.NodeMaterial()
+  material.name = 'Sky reflection GGX filter'
+  material.side = THREE.BackSide
+  material.depthWrite = material.depthTest = false
+  material.blending = THREE.NoBlending
+  material.fragmentNode = Fn(() => {
+    const n = positionWorldDirection.normalize().toVar()
+    const color = vec3(0).toVar()
+    If(sharp.greaterThan(0), () => {
+      color.assign(radiance.sample(n).level(float(0)).rgb)
+    }).Else(() => {
+      const up = n.z.abs().lessThan(0.999).select(vec3(0, 0, 1), vec3(1, 0, 0))
+      const t = up.cross(n).normalize().toVar()
+      const b = n.cross(t).toVar()
+      const weight = float(0).toVar()
+      Loop(SAMPLES, ({ i }) => {
+        const s = taps.element(i)
+        const direction = t.mul(s.x).add(b.mul(s.y)).add(n.mul(s.z))
+        color.addAssign(radiance.sample(direction).level(s.w).rgb.mul(s.z))
+        weight.addAssign(s.z)
+      })
+      color.divAssign(weight)
+    })
+    return vec4(color, 1)
+  })()
+  return material
+}
+
+/** Capture the live sky once per refresh, then filter one whole roughness level per draw. */
 export class SkyEnvironmentMap {
-  private readonly capture=new THREE.Scene()
-  private readonly generator:THREE.PMREMGenerator
-  private target:ReturnType<THREE.PMREMGenerator['fromScene']>|null=null
-  private dirty=true
-  private elapsed=Infinity
+  private readonly capture = new THREE.Scene()
+  private readonly source = target(true)
+  private readonly target = target(false)
+  private readonly skyCamera = new THREE.CubeCamera(0.1, 20000, this.source)
+  private readonly filterCamera = new THREE.CubeCamera(0.1, 10, this.target)
+  private readonly kernels = Array.from({ length: LAST_LOD + 1 }, (_, i) => kernel(i))
+  private readonly taps = uniformArray<'vec4'>(this.kernels[0], 'vec4')
+  private readonly sharp = uniform(1)
+  private readonly filter = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), skyFilter(this.source.texture, this.taps, this.sharp))
   private readonly capturedSun = new THREE.Vector3()
-  private readonly previous:THREE.Texture|null
-  private readonly previousIntensity:number
-  readonly stats={captures:0,lastCpuMs:0,totalCpuMs:0,size:64}
-  constructor(private readonly scene:THREE.Scene,renderer:THREE.WebGPURenderer,private readonly sky:AlienSkyMesh){
-    this.previous=scene.environment
-    this.previousIntensity=scene.environmentIntensity
-    // The scene already has sky-derived hemisphere lighting; keep this fill subdued.
-    scene.environmentIntensity=.15
-    this.generator=new THREE.PMREMGenerator(renderer)
-    // Sharing the material keeps all live scattering, cloud and night uniforms identical.
-    const proxy=new THREE.Mesh(sky.geometry,sky.material);proxy.scale.setScalar(10000)
+  private readonly previous: THREE.Texture | null
+  private readonly previousIntensity: number
+  private readonly previousStats: unknown
+  private disposed = false
+  private dirty = true
+  private elapsed = Infinity
+  private nextLod = -1
+  readonly stats = { captures: 0, lastCpuMs: 0, totalCpuMs: 0, size: SIZE }
+
+  constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGPURenderer, private readonly sky: AlienSkyMesh) {
+    this.previousStats = scene.userData.skyEnvironment
+    this.previous = scene.environment
+    this.previousIntensity = scene.environmentIntensity
+    scene.environmentIntensity = 0.15
+    const proxy = new THREE.Mesh(sky.geometry, sky.material)
+    proxy.scale.setScalar(10000)
     this.capture.add(proxy)
-    scene.userData.skyEnvironment=this.stats
+    // PMREMNode consumes the mip descriptors, including level zero, from the texture.
+    // Only the source gets ordinary hardware mips; every output mip is explicitly filtered.
+    Object.assign(this.target.texture, {
+      name: 'Filtered sky reflections', isPMREMTexture: true,
+      mipmaps: this.kernels.map((_, lod) => ({ width: SIZE >> lod, height: SIZE >> lod })),
+    })
+    scene.userData.skyEnvironment = this.stats
   }
-  invalidate(){this.dirty=true}
-  /** Whether the first capture has been made and the scene's environment is the sky map. */
-  get ready(){return this.target!==null}
-  update(dt:number,quality:number){
-    this.elapsed+=dt
-    const sun = this.sky.sunDirection.value
-    const dot = this.capturedSun.dot(sun)
-    // Large jumps (time-of-day edits or planet switches) refresh within ~1 s; gradual day-cycle
-    // motion waits for 6 deg / 4 s to avoid firing 90-pass PMREM spikes every few seconds.
-    const bigJump = dot < COS_BIG_JUMP
-    const minInterval = bigJump ? 2 / Math.max(1, quality) : 4
-    if(this.target&&!this.dirty&&this.elapsed < minInterval)return
-    if(this.target&&!this.dirty&&dot > COS_STEP)return
-    const start=performance.now()
-    // A camera volume does not appear in the sky-only capture. Keep the existing layer
-    // in reflections without changing coverage, drift, or the capture schedule.
-    const visible=this.sky.cloudLayerVisible
-    this.sky.cloudLayerVisible=true
-    try {
-      this.target=this.generator.fromScene(this.capture,0,.1,20000,{size:this.stats.size,renderTarget:this.target})
-    } finally {
-      longFrames.end('sky.pmrem', start)
-      this.sky.cloudLayerVisible=visible
+
+  invalidate() { this.dirty = true }
+  get ready() { return this.stats.captures > 0 }
+
+  update(dt: number, quality: number) {
+    if (this.disposed) return
+    this.elapsed += dt
+    if (this.ready && dt <= 0) return // Another draw of the same simulation frame.
+    if (this.nextLod < 0 && this.ready && !this.dirty) {
+      const dot = this.capturedSun.dot(this.sky.sunDirection.value)
+      const minInterval = dot < COS_BIG_JUMP ? 2 / Math.max(1, quality) : 4
+      if (this.elapsed < minInterval || dot > COS_STEP) return
     }
-    this.scene.environment=this.target.texture
-    this.stats.lastCpuMs=performance.now()-start;this.stats.totalCpuMs+=this.stats.lastCpuMs;this.stats.captures++
-    this.elapsed=0;this.capturedSun.copy(sun);this.dirty=false
+
+    const renderer = this.renderer
+    const previous = renderer.getRenderTarget()
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel()
+    const mrt = renderer.getMRT()
+    const xr = renderer.xr.enabled
+    const autoClear = renderer.autoClear
+    const autoClearColor = renderer.autoClearColor
+    const sourceMips = this.source.texture.mipmapsAutoUpdate
+    const filteredMips = this.target.texture.mipmapsAutoUpdate
+    const visible = this.sky.cloudLayerVisible
+    const start = longFrames.start()
+    try {
+      if (mrt) renderer.setMRT(null)
+      renderer.autoClear = renderer.autoClearColor = true
+      if (this.nextLod < 0) {
+        this.sky.cloudLayerVisible = true
+        this.skyCamera.update(renderer, this.capture)
+        this.capturedSun.copy(this.sky.sunDirection.value)
+        this.elapsed = 0
+        this.dirty = false
+        this.nextLod = 0
+        if (this.ready) return
+      }
+      // Before first presentation, initialize every mip and warm the one reusable filter
+      // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
+      do {
+        const lod = this.nextLod
+        this.taps.array = this.kernels[lod]
+        this.sharp.value = Number(lod === 0)
+        this.filterCamera.activeMipmapLevel = lod
+        this.filterCamera.update(renderer, this.filter)
+        this.nextLod++
+      } while (!this.ready && this.nextLod <= LAST_LOD)
+      if (this.nextLod > LAST_LOD) {
+        this.nextLod = -1
+        if (!this.ready) this.scene.environment = this.target.texture
+        this.stats.captures++
+      }
+    } catch (error) {
+      // CubeCamera restores these on success; also restore them if a draw threw mid-face.
+      this.source.texture.mipmapsAutoUpdate = sourceMips
+      this.target.texture.mipmapsAutoUpdate = filteredMips
+      renderer.xr.enabled = xr
+      renderer.setRenderTarget(previous, face, mip)
+      throw error
+    } finally {
+      if (mrt) renderer.setMRT(mrt)
+      renderer.autoClear = autoClear
+      renderer.autoClearColor = autoClearColor
+      this.sky.cloudLayerVisible = visible
+      this.stats.lastCpuMs = performance.now() - start
+      this.stats.totalCpuMs += this.stats.lastCpuMs
+      longFrames.end('sky.pmrem', start)
+    }
   }
-  dispose(){
-    if(this.scene.environment===this.target?.texture)this.scene.environment=this.previous
-    this.scene.environmentIntensity=this.previousIntensity
-    this.target?.dispose();this.generator.dispose();this.capture.clear()
-    delete this.scene.userData.skyEnvironment
+
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.scene.environment === this.target.texture) this.scene.environment = this.previous
+    this.scene.environmentIntensity = this.previousIntensity
+    this.source.dispose()
+    this.target.dispose()
+    this.filter.material.dispose()
+    this.filter.geometry.dispose()
+    this.capture.clear()
+    if (this.scene.userData.skyEnvironment === this.stats) {
+      if (this.previousStats === undefined) delete this.scene.userData.skyEnvironment
+      else this.scene.userData.skyEnvironment = this.previousStats
+    }
   }
 }

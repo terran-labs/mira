@@ -251,11 +251,29 @@ try {
     const recapture = () => a.evaluate(async () => {
       // Force a sky-only reflection capture now, through the real schedule (param invalidation).
       const s = window.mira, g = s.game, sky = g.scene.children.find(o => o.sunDirection && o.betaR), id = 'sky.turbidity', v = s.params.get(id).value
-      if (!window.pmremHooked) { window.pmremHooked = true; const T = await import(performance.getEntriesByType('resource').find(r => r.name.includes('/three_webgpu.js')).name), original = T.PMREMGenerator.prototype.fromScene; T.PMREMGenerator.prototype.fromScene = function (...args) { const target = original.apply(this, args); window.lastPmrem = target; return target } }
+      if (!window.pmremHooked) {
+        const T = await import(performance.getEntriesByType('resource').find(r => r.name.includes('/three_webgpu.js')).name)
+        const original = T.CubeCamera.prototype.update
+        T.CubeCamera.prototype.update = function (...args) {
+          const result = original.apply(this, args)
+          if (this.renderTarget.texture === g.scene.environment) window.lastPmrem = this.renderTarget
+          return result
+        }
+        window.pmremHooked = true
+      }
       const log = window.skyMixLog ??= []
       if (!window.skyMixWrapped) { window.skyMixWrapped = true; const node = sky.underwaterMix, original = node.update; node.update = function (frame) { const r = original.call(this, frame); log.push({ player: frame.camera === g.camera, value: this.value }); return r } }
       const before = s.game.scene.userData.skyEnvironment.captures
-      s.params.set(id, v + .01); await new Promise(r => setTimeout(r, 900)); s.params.set(id, v); await new Promise(r => setTimeout(r, 1500))
+      const waitForCapture = async count => {
+        const deadline = performance.now() + 15000
+        while (g.scene.userData.skyEnvironment.captures <= count) {
+          if (performance.now() > deadline) throw Error('Reflection capture timed out')
+          await new Promise(r => setTimeout(r, 50))
+        }
+      }
+      s.params.set(id, v + .01)
+      try { await waitForCapture(before) } finally { s.params.set(id, v) }
+      await waitForCapture(g.scene.userData.skyEnvironment.captures)
       const rt = window.lastPmrem, w = rt.width, h = rt.height
       if (g.scene.environment !== rt.texture) throw Error('Captured PMREM target is not scene.environment')
       const px = await g.renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h)
