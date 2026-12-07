@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -10,28 +10,49 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
 export function packClipmap(data: TerrainData): Float32Array {
-  const n = data.resolution - 1
+  const row = data.resolution
+  const n = row - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
-  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
-    const i = z * data.resolution + x, k = 4 * (z * n + x)
-    rgba[k] = data.heights[i]
-    rgba[k + 1] = data.volcanic[i]
-    rgba[k + 2] = data.roadDist[i]
-    const row = data.resolution
-    const nx = data.heights[z*row+(x+n-1)%n] - data.heights[z*row+(x+1)%n]
-    const nz = data.heights[((z+n-1)%n)*row+x] - data.heights[((z+1)%n)*row+x]
-    const norm = Math.abs(nx) + 2*data.cell + Math.abs(nz)
-    const halfScale = (0.5 / norm) * (NORMAL_RANGE - 1)
-    const halfOffset = 0.5 * (NORMAL_RANGE - 1)
-    const smooth = data.roadDist[i] > 20 && !nearWeldedRock(data, x*data.cell-data.size/2, z*data.cell-data.size/2)
-    rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
-    if (!smooth) {
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++)
-        excluded[((z+j+n)%n)*n+(x+i+n)%n] = 1
+  const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
+  const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
+  const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
+  for (let z = 0; z < n; z++) {
+    const zRow = z * row
+    const zmRow = (z === 0 ? n - 1 : z - 1) * row
+    const zpRow = (z === n - 1 ? 0 : z + 1) * row
+    const zN = z * n
+    const wz = z * cell - halfSize
+    for (let x = 0; x < n; x++) {
+      const i = zRow + x, k = 4 * (zN + x)
+      rgba[k] = heights[i]
+      rgba[k + 1] = volcanic[i]
+      rgba[k + 2] = roadDist[i]
+      const xm = x === 0 ? n - 1 : x - 1
+      const xp = x === n - 1 ? 0 : x + 1
+      const nx = heights[zRow + xm] - heights[zRow + xp]
+      const nz = heights[zmRow + x] - heights[zpRow + x]
+      const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
+      const halfScale = (0.5 / norm) * rangeM1
+      const smooth = roadDist[i] > 20 && !nearWeldedRock(data, x * cell - halfSize, wz)
+      rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
+      if (!smooth) {
+        for (let j = -1; j <= 1; j++) {
+          let zj = z + j
+          if (zj < 0) zj += n
+          else if (zj >= n) zj -= n
+          const rowOut = zj * n
+          for (let dx = -1; dx <= 1; dx++) {
+            let xi = x + dx
+            if (xi < 0) xi += n
+            else if (xi >= n) xi -= n
+            excluded[rowOut + xi] = 1
+          }
+        }
+      }
     }
   }
-  for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4*i+3] += MICRO_FLAG
+  for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4 * i + 3] += MICRO_FLAG
   return rgba
 }
 
@@ -92,13 +113,14 @@ export class ClipmapField {
     const at = clampedWorld.mul(this.invCell).add(this.halfPeriod).toVar()
     const ij = at.floor().toVar(), f = at.fract().toVar()
     const oneMinusFx = float(1).sub(f.x).toVar(), oneMinusFy = float(1).sub(f.y).toVar()
-    const read = (x: number, z: number) => texture(this.atlas, ij.add(vec2(x + 0.5, z + 0.5)).mul(this.invPeriod)).level(float(0))
+    const uvBase = ij.add(0.5).mul(this.invPeriod).toVar()
+    const read = (x: number, z: number) => texture(this.atlas, x === 0 && z === 0 ? uvBase : uvBase.add(vec2(this.invPeriod.mul(x), this.invPeriod.mul(z)))).level(float(0))
     // Each cell triangle uses (a, b, c) when f.x+f.y <= 1 or (d, c, b) otherwise: fetch only the 3 active
     // corners per vertex (-25% atlas texture fetches on all outer rings and non-bicubic vertices).
     const low = f.x.add(f.y).lessThanEqual(1).toVar()
     const b = read(1, 0).toVar(), c = read(0, 1).toVar()
-    const cornerOffset = low.select(vec2(0.5, 0.5), vec2(1.5, 1.5))
-    const corner = texture(this.atlas, ij.add(cornerOffset).mul(this.invPeriod)).level(float(0)).toVar()
+    const cornerUv = low.select(uvBase, uvBase.add(this.invPeriod))
+    const corner = texture(this.atlas, cornerUv).level(float(0)).toVar()
     const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
       low.select(pCorner.add(pB.sub(pCorner).mul(f.x)).add(pC.sub(pCorner).mul(f.y)),
         pCorner.add(pC.sub(pCorner).mul(oneMinusFx)).add(pB.sub(pCorner).mul(oneMinusFy)))
@@ -122,8 +144,8 @@ export class ClipmapField {
         const smoothMask = interpolateTri(unpackSmooth(corner), unpackSmooth(b), unpackSmooth(c))
         If(smoothMask.greaterThan(0.999), () => {
           // Load only the one opposite corner missing from the active triangle (12 bicubic fetches total).
-          const oppOffset = low.select(vec2(1.5, 1.5), vec2(0.5, 0.5))
-          const oppR = texture(this.atlas, ij.add(oppOffset).mul(this.invPeriod)).level(float(0)).r.toVar()
+          const oppUv = low.select(uvBase.add(this.invPeriod), uvBase)
+          const oppR = texture(this.atlas, oppUv).level(float(0)).r.toVar()
           const aR = low.select(corner.r, oppR).toVar()
           const dR = low.select(oppR, corner.r).toVar()
           const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
@@ -181,7 +203,8 @@ export class ClipmapField {
       volcanic: sample.y.toVarying(),
       road: sample.z.toVarying(),
       normal,
-      viewNormal: vec3(normal).transformDirection(cameraViewMatrix),
+      // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
+      viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
     }
   }
 }
