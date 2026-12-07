@@ -34,14 +34,30 @@ export interface Piece { part: 'strut' | 'shock'; role: string; geometry: THREE.
 
 export function buildStrut(detail: 0 | 1 | 2): Piece[] {
   const s = STRUT, n = detail === 0 ? 8 : detail === 1 ? 6 : 4
-  const metal = new Mesh(), chrome = new Mesh(), accent = new Mesh()
-  const stations: Station[] = [...s.arm, [s.span, s.rootChord, s.rootThick]].map(([z, c, t]) => [z, c, t, 0, -s.drop])
-  lensLoft(metal, detail === 2 ? [stations[0], stations[stations.length - 1]] : stations, n)
-  if (detail < 2) lensLoft(accent, [[s.rib.from, s.rib.chord0, s.rib.thick, 0, -s.rib.drop], [s.rib.to, s.rib.chord1, s.rib.thick, 0, -s.rib.drop]], 6)
+  const metal = new Mesh(), chrome = new Mesh()
+  const drop = -s.drop
+  if (detail === 2) {
+    const first = s.arm[0]
+    lensLoft(metal, [[first[0], first[1], first[2], 0, drop], [s.span, s.rootChord, s.rootThick, 0, drop]], n)
+  } else {
+    const armLen = s.arm.length
+    const stations: Station[] = new Array(armLen + 1)
+    for (let i = 0; i < armLen; i++) {
+      const a = s.arm[i]
+      stations[i] = [a[0], a[1], a[2], 0, drop]
+    }
+    stations[armLen] = [s.span, s.rootChord, s.rootThick, 0, drop]
+    lensLoft(metal, stations, n)
+  }
+  let accent: Mesh | null = null
+  if (detail < 2) {
+    accent = new Mesh()
+    lensLoft(accent, [[s.rib.from, s.rib.chord0, s.rib.thick, 0, -s.rib.drop], [s.rib.to, s.rib.chord1, s.rib.thick, 0, -s.rib.drop]], 6)
+  }
   lensLoft(chrome, [[s.boss.from, s.boss.chord, s.boss.thick, 0, 0], [s.boss.to, s.boss.chord, s.boss.thick, 0, 0]], n)
   if (detail < 2) tube(chrome, [-s.pinHalf, s.foot[1], s.foot[2]], [s.pinHalf, s.foot[1], s.foot[2]], s.pinRadius, s.pinRadius, n)
   const out: Piece[] = [{ part: 'strut', role: 'frame', geometry: metal.geometry(toOwn) }, { part: 'strut', role: 'chrome', geometry: chrome.geometry(toOwn) }]
-  if (accent.triangles) out.push({ part: 'strut', role: 'accent', geometry: accent.geometry(toOwn) })
+  if (accent && accent.triangles) out.push({ part: 'strut', role: 'accent', geometry: accent.geometry(toOwn) })
   return out
 }
 
