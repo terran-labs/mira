@@ -88,89 +88,99 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
     return new THREE.Vector3(cx, cy, wobbleZ)
   }
 
-  const centers: THREE.Vector3[] = []
-  for (let i = 0; i <= SEG_U; i++) centers.push(centerAt(i / SEG_U))
+  const centers: THREE.Vector3[] = new Array(SEG_U + 1)
+  const invSegU = 1 / SEG_U
+  for (let i = 0; i <= SEG_U; i++) centers[i] = centerAt(i * invSegU)
 
-  const pos: number[] = []
-  const archData: number[] = []
-  const indices: number[] = []
+  const vertCount = (SEG_U + 1) * SIDES
+  const pos = new Float32Array(vertCount * 3)
+  const archData = new Float32Array(vertCount * 3)
+  const indices = new Uint16Array(SEG_U * SIDES * 6)
   const tangent = new THREE.Vector3()
   const sideB = new THREE.Vector3(0, 0, 1)
   const radA = new THREE.Vector3()
+  const invHalfArchH = 1 / (a.archHeight * 0.5)
+  const iceVal = a.ice ? 1 : 0
+  const archH88 = a.archHeight * 0.88
+  const halfSegU = SEG_U * 0.5
+  let pOff = 0
 
   for (let iu = 0; iu <= SEG_U; iu++) {
-    const prev = centers[Math.max(0, iu - 1)]
-    const next = centers[Math.min(SEG_U, iu + 1)]
+    const prev = centers[iu > 0 ? iu - 1 : 0]
+    const next = centers[iu < SEG_U ? iu + 1 : SEG_U]
     tangent.copy(next).sub(prev).normalize()
     radA.crossVectors(tangent, sideB).normalize()
     const c = centers[iu]
-    const u = iu / SEG_U
+    const u = iu * invSegU
     const crownMix = Math.sin(u * Math.PI) // 0 at feet -> 1 at crown
     const footMix = Math.pow(1 - crownMix, 1.8)
     const legRx = a.pierRadius * (0.98 + 0.44 * footMix)
     const crownRx = Math.max(1.6, a.crownThick * 0.82)
     const rxBase = legRx * (1 - crownMix * 0.4) + crownRx * (crownMix * 0.4)
     const rzBase = a.pierRadius * (1.02 + 0.45 * footMix + 0.12 * crownMix)
+    const radX = radA.x * rxBase, radY = radA.y * rxBase, radZ = radA.z * rxBase
+    // Ledge noise depends only on ring centre (c.x, c.y, u), not ring angle `it` (22x fewer calls).
+    const ledge = caveReliefNoise(c.x * 0.15, c.y * 0.45, u * 5, a.seed + 41) * 0.12
+    const innerSign = iu <= halfSegU ? 1 : -1
+    const checkInner = c.y < archH88
 
     // One vertex for each place round the ring: the skin is welded where the ring closes, so
     // its smooth normals have no seam.
-    const invHalfArchH = 1 / (a.archHeight * 0.5)
-    const iceVal = a.ice ? 1 : 0
     for (let it = 0; it < SIDES; it++) {
       const cs = ARCH_RING_COS[it], sn = ARCH_RING_SIN[it]
-      const ox = radA.x * cs * rxBase + sideB.x * sn * rzBase
-      const oy = radA.y * cs * rxBase + sideB.y * sn * rzBase
-      const oz = radA.z * cs * rxBase + sideB.z * sn * rzBase
-      const crag = caveReliefNoise(
-        (c.x + ox) * 0.24 + 11,
-        (c.y + oy) * 0.28,
-        (c.z + oz) * 0.24 - 7,
-        a.seed + 17,
-      )
-      const ledge = caveReliefNoise(c.x * 0.15, c.y * 0.45, u * 5, a.seed + 41) * 0.12
+      const ox = radX * cs
+      const oy = radY * cs
+      const oz = radZ * cs + sn * rzBase
+      const px = c.x + ox, py = c.y + oy, pz = c.z + oz
+      const crag = caveReliefNoise(px * 0.24 + 11, py * 0.28, pz * 0.24 - 7, a.seed + 17)
       // Erosion at three sizes: broad crags, beds that run flatter than they stand tall, and
       // hand-sized pitting. Their sum stays within what the old single crag reached.
-      const beds = caveReliefNoise((c.x + ox) * 0.2 - 5, (c.y + oy) * 1.15, (c.z + oz) * 0.2 + 3, a.seed + 59)
-      const pits = caveReliefNoise((c.x + ox) * 0.75 + 23, (c.y + oy) * 0.7, (c.z + oz) * 0.75 - 13, a.seed + 83)
+      const beds = caveReliefNoise(px * 0.2 - 5, py * 1.15, pz * 0.2 + 3, a.seed + 59)
+      const pits = caveReliefNoise(px * 0.75 + 23, py * 0.7, pz * 0.75 - 13, a.seed + 83)
       const disp = 1 + crag * 0.24 + beds * 0.07 + pits * 0.05 + ledge
       // Keep inner portal clearance intact so bold rock ridges only jut outward/upward.
-      const innerFace = cs * (iu <= SEG_U / 2 ? 1 : -1)
-      const safeDisp = innerFace > 0.25 && c.y < a.archHeight * 0.88 ? Math.min(1.06, disp) : disp
+      const safeDisp = checkInner && cs * innerSign > 0.25 ? (disp > 1.06 ? 1.06 : disp) : disp
       const vx = c.x + ox * safeDisp
       const vy = c.y + oy * safeDisp
       const vz = c.z + oz * safeDisp
 
       const wx = a.x + vx * cosY + vz * sinY
       const wz = a.z - vx * sinY + vz * cosY
-      const ao = 0.7 + 0.3 * Math.max(0, Math.min(1, (vy + 1) * invHalfArchH))
+      const aoT = (vy + 1) * invHalfArchH
+      const ao = 0.7 + 0.3 * (aoT <= 0 ? 0 : aoT >= 1 ? 1 : aoT)
+      const gz = Math.round((wz + halfSize) * invCell)
+      const gx = Math.round((wx + halfSize) * invCell)
       const localVol = volcanicGrid[
-        Math.min(maxIdx, Math.max(0, Math.round((wz + halfSize) * invCell))) * res +
-        Math.min(maxIdx, Math.max(0, Math.round((wx + halfSize) * invCell)))
+        (gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz) * res +
+        (gx < 0 ? 0 : gx > maxIdx ? maxIdx : gx)
       ] ?? centerSample
 
-      pos.push(vx, vy, vz)
-      archData.push(ao, localVol, iceVal)
+      pos[pOff] = vx; pos[pOff + 1] = vy; pos[pOff + 2] = vz
+      archData[pOff] = ao; archData[pOff + 1] = localVol; archData[pOff + 2] = iceVal
+      pOff += 3
     }
   }
 
+  let idxOff = 0
   for (let iu = 0; iu < SEG_U; iu++) {
+    const row0 = iu * SIDES, row1 = row0 + SIDES
     for (let it = 0; it < SIDES; it++) {
-      const next = (it + 1) % SIDES
-      const aIdx = iu * SIDES + it
-      const bIdx = (iu + 1) * SIDES + it
-      const cIdx = iu * SIDES + next
-      const dIdx = (iu + 1) * SIDES + next
-      indices.push(aIdx, bIdx, cIdx)
-      indices.push(cIdx, bIdx, dIdx)
+      const next = it + 1 < SIDES ? it + 1 : 0
+      const aIdx = row0 + it
+      const bIdx = row1 + it
+      const cIdx = row0 + next
+      const dIdx = row1 + next
+      indices[idxOff++] = aIdx; indices[idxOff++] = bIdx; indices[idxOff++] = cIdx
+      indices[idxOff++] = cIdx; indices[idxOff++] = bIdx; indices[idxOff++] = dIdx
     }
   }
 
   // Indexed, so every vertex takes the mean of the faces round it: a smooth eroded skin.
   // Pack ao, volcanic, and iceLook into one vec3 attribute to save 2 vertex inputs and 2 varyings.
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('archData', new THREE.Float32BufferAttribute(archData, 3))
-  g.setIndex(indices)
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('archData', new THREE.BufferAttribute(archData, 3))
+  g.setIndex(new THREE.BufferAttribute(indices, 1))
   g.name = 'natural-arch-mesh'
   g.computeVertexNormals()
   g.computeBoundingBox()
