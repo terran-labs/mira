@@ -27,9 +27,11 @@ export function runningVersion(): string | null {
 
 /** The address as the page was entered: the lobby cleans ?v= from the bar while it shows. */
 const entrySearch = typeof location === 'undefined' ? '' : location.search
+const entryPinned = entrySearch ? bareVersion(new URLSearchParams(entrySearch).get('v')) : null
 /** The version named by ?v= when this page is a pinned frozen release, else null. */
 export function pinnedVersion(search = entrySearch): string | null {
-  return bareVersion(new URLSearchParams(search).get('v'))
+  if (search === entrySearch) return entryPinned
+  return search ? bareVersion(new URLSearchParams(search).get('v')) : null
 }
 
 const rootFetch = (url: string) => fetch(url, { cache: 'no-cache', referrerPolicy: 'no-referrer', credentials: 'omit' })
@@ -88,13 +90,18 @@ const CHECK_EVERY = 10 * 60 * 1000
 export function watchForUpdates(found: (version: string) => void, signal: AbortSignal, first = 4000): void {
   const running = runningVersion()
   if (!running || pinnedVersion()) return
-  let reported = running, timer = 0
+  let reported = running, timer = 0, inFlight = false
   const check = async () => {
+    if (inFlight || signal.aborted) return
     clearTimeout(timer)
-    if (signal.aborted) return
     if (!document.hidden) {
-      const live = await liveVersion()
-      if (!signal.aborted && live && isNewer(live, reported)) { reported = live; found(live) }
+      inFlight = true
+      try {
+        const live = await liveVersion()
+        if (!signal.aborted && live && isNewer(live, reported)) { reported = live; found(live) }
+      } finally {
+        inFlight = false
+      }
     }
     if (!signal.aborted) timer = window.setTimeout(check, CHECK_EVERY)
   }
