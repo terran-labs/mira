@@ -25,12 +25,22 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, normalView, positionViewDirection, smoothstep, texture, uniform, vec2, vec3,
+  Fn, If, diffuseColor, float, normalView, positionViewDirection, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
+  const scaled = e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)
+  const t = scaled.clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> => {
+  const t = float(e1).sub(x).mul(invSpan).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 /**
  * How quickly a plant's own colour comes in above the root, with `terrain.vegRootBlend` at 1:
@@ -147,7 +157,7 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
   const out = float(1).toVar()
   // Shade sits only above the root (height > 0) and below CLUMP_SHADE_TOP (0.3 m) in dense growth.
   If(height.greaterThan(0.0001).and(height.lessThan(CLUMP_SHADE_TOP)).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
-    const bump = smoothstep(0, CLUMP_SHADE_AT, height).mul(float(1).sub(smoothstep(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height)))
+    const bump = hermite(height, 0, 1 / CLUMP_SHADE_AT).mul(invHermite(height, CLUMP_SHADE_TOP, 1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)))
     out.assign(float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump)))
   })
   return out
@@ -291,7 +301,7 @@ const puddleShadeFn = Fn(([px, pz]: [N, N]) => {
       // Skip sqrt() + smoothstep() on open ground texels (v === 0) and inside the inner 9.5 m disc.
       If(v.greaterThan(0.001), () => {
         If(d2.greaterThan(PUDDLE_FADE_SQ), () => {
-          out.assign(v.mul(float(1).sub(smoothstep(PUDDLE_FADE, PUDDLE_REACH, d2.sqrt()))).mul(puddleU.x))
+          out.assign(v.mul(invHermite(d2.sqrt(), PUDDLE_REACH, 1 / (PUDDLE_REACH - PUDDLE_FADE))).mul(puddleU.x))
         }).Else(() => {
           out.assign(v.mul(puddleU.x))
         })
@@ -383,9 +393,9 @@ export function bedShare(height: number, band: number): number { return 1 - ease
 /** `bedShare` in a shader; 0 while the preview is off. */
 export const bedShareNode = (height: N, band: number): N => Fn(() => {
   const out = float(0).toVar()
-  // Uniform guard plus height band guard skips smoothstep() when vegBlend is off or above the root band.
+  // Uniform guard plus height band guard skips Hermite ramp when vegBlend is off or above the root band.
   If(blendU.x.greaterThan(0.5).and(height.lessThan(band)), () => {
-    out.assign(float(1).sub(smoothstep(0, band, height)).mul(blendU.x))
+    out.assign(invHermite(height, band, 1 / Math.max(1e-6, band)).mul(blendU.x))
   })
   return out
 })()
