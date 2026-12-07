@@ -8,15 +8,23 @@ import { PLANETS, planetById, type PlanetRecipe } from './planets'
 import { paletteFor } from './terrain/palettes'
 import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
 
-function settingsOf(values: PlanetRecipe['values']): TerrainSettings {
-  const s = defaultTerrainSettings()
-  for (const [id, value] of Object.entries(values)) {
-    const key = id.slice('terrain.'.length) as keyof TerrainSettings
-    if (id.startsWith('terrain.') && key in s && typeof value === 'number') s[key] = value
+function applyTerrainSettings(s: TerrainSettings, values: PlanetRecipe['values']): void {
+  for (const id in values) {
+    if (!id.startsWith('terrain.')) continue
+    const value = values[id]
+    if (typeof value !== 'number') continue
+    const key = id.slice(8) as keyof TerrainSettings
+    if (key in s) s[key] = value
   }
-  return s
 }
 
+function mixHex(a: number, b: number, t: number): number {
+  const omt = 1 - t
+  const r = Math.round(((a >> 16) & 255) * omt + ((b >> 16) & 255) * t)
+  const g = Math.round(((a >> 8) & 255) * omt + ((b >> 8) & 255) * t)
+  const bl = Math.round((a & 255) * omt + (b & 255) * t)
+  return (r << 16) | (g << 8) | bl
+}
 
 /**
  * What the lobby needs to draw a world as it is, read from the same recipe values the world
@@ -39,24 +47,35 @@ export interface LobbyLook {
   night: number
 }
 
-export function lobbyLook(recipeId: string, overrides: PlanetRecipe['values'] = {}): LobbyLook {
+export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']): LobbyLook {
   const base = planetById(recipeId) ?? PLANETS[0]
-  const values = { ...base.values, ...overrides }
-  const num = (id: string) => { const v = values[id] ?? params.get(id)?.def.default; return typeof v === 'number' ? v : Number(v ?? 0) }
-  const settings = settingsOf(values)
+  const baseValues = base.values
+  const num = (id: string) => {
+    const v = overrides && id in overrides ? overrides[id] : id in baseValues ? baseValues[id] : params.get(id)?.def.default
+    return typeof v === 'number' ? v : Number(v ?? 0)
+  }
+  const settings = defaultTerrainSettings()
+  applyTerrainSettings(settings, baseValues)
+  if (overrides) applyTerrainSettings(settings, overrides)
   const pal = paletteFor(settings.look)
   const lava = num('world.seaKind') === 0
   const dry = settings.dry > 0
   const air = num('world.atmosphere') * Math.min(1.6, num('sky.rayleigh'))
   // Rayleigh scattering is strongest in the colours with the largest coefficients: the sky's
   // own colour, normalised. Haze (turbidity and the weather's tint) greys and warms it.
-  const beta = [num('sky.rayleighR'), num('sky.rayleighG'), num('sky.rayleighB')], top = Math.max(...beta, 1e-6)
-  const haze = [num('weather.hazeTintR') || 1, num('weather.hazeTintG') || 1, num('weather.hazeTintB') || 1]
+  const bR = num('sky.rayleighR'), bG = num('sky.rayleighG'), bB = num('sky.rayleighB')
+  const invTop = 1 / Math.max(bR, bG, bB, 1e-6)
+  const hR = num('weather.hazeTintR') || 1, hG = num('weather.hazeTintG') || 1, hB = num('weather.hazeTintB') || 1
   const murk = Math.min(0.6, num('sky.turbidity') / 12 + num('weather.hazeTintAmount') * 0.4)
+  const omMurk = 1 - murk
   // Seen edge on from space the air is paler than its sky: a third of the way to grey.
-  const tint = beta.map((b, i) => ((0.25 + 0.75 * b / top) * (1 - murk) + haze[i] * murk) * 0.67 + 0.22) as [number, number, number]
-  const mixHex = (a: number, b: number, t: number) => [16, 8, 0].reduce((c, k) => c | Math.round(((a >> k) & 255) * (1 - t) + ((b >> k) & 255) * t) << k, 0)
+  const tint: [number, number, number] = [
+    ((0.25 + 0.75 * bR * invTop) * omMurk + hR * murk) * 0.67 + 0.22,
+    ((0.25 + 0.75 * bG * invTop) * omMurk + hG * murk) * 0.67 + 0.22,
+    ((0.25 + 0.75 * bB * invTop) * omMurk + hB * murk) * 0.67 + 0.22,
+  ]
   const ground = mixHex(pal.groundDark, pal.groundLight, 0.5)
+  const m6 = murk * 0.6, omM6 = 1 - m6, dim = 1 - murk * 0.55
   return {
     land: settings.snowLine < 0.2 ? mixHex(ground, pal.snow, 0.7) : ground,
     sea: dry ? mixHex(pal.groundDark, pal.darkRockA, 0.5) : lava ? 0x5a1406 : mixHex(pal.seaDeep, pal.seaShallow, 0.3),
@@ -64,7 +83,11 @@ export function lobbyLook(recipeId: string, overrides: PlanetRecipe['values'] = 
     air: tint, airDepth: air,
     cloud: air > 0 ? Math.min(1, num('weather.cloudCoverage')) : 0,
     // Cloud is white where the air is clean, and takes the haze's colour, and dims, where it is murky.
-    cloudTint: [0.94, 0.95, 0.97].map((white, i) => (white * (1 - murk * 0.6) + haze[i] * murk * 0.6) * (1 - murk * 0.55)) as [number, number, number],
+    cloudTint: [
+      (0.94 * omM6 + hR * m6) * dim,
+      (0.95 * omM6 + hG * m6) * dim,
+      (0.97 * omM6 + hB * m6) * dim,
+    ],
     gloss: Math.min(1, pal.gloss * 3.5),
     night: lava || settings.kind === KIND_VOLCANIC && !dry ? 1 : settings.look === 8 ? 2 : 0,
   }
