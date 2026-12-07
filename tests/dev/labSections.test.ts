@@ -44,11 +44,11 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   const window = new EventTarget()
   vi.stubGlobal('window', window)
   vi.stubGlobal('parent', window)
-  vi.stubGlobal('document', {
+  vi.stubGlobal('document', Object.assign(new EventTarget(), {
     querySelector: get,
     getElementById: (id: string) => get('#' + id),
     createElement: () => new Element(),
-  })
+  }))
   await import('../../src/dev/theLab/shell')
   await vi.waitFor(() => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
