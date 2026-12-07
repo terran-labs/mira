@@ -18,14 +18,16 @@ import { DEFAULT_ROOM, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 
 /** "p-" and 22 base-36 characters: about 113 random bits, within the server's 32-character names. */
 const NAME_CHARS = 22
+const BASE36 = '0123456789abcdefghijklmnopqrstuvwxyz'
+const IS_PARALLEL_RE = /^p-[a-z0-9]{22}$/
 export function parallelRoomName(fill: (bytes: Uint8Array<ArrayBuffer>) => void = bytes => { crypto.getRandomValues(bytes) }): string {
   const bytes = new Uint8Array(NAME_CHARS)
   fill(bytes)
   let name = 'p-'
-  for (const b of bytes) name += (b % 36).toString(36)
+  for (let i = 0; i < NAME_CHARS; i++) name += BASE36[bytes[i] % 36]
   return name
 }
-export const isParallelRoom = (room: string): boolean => /^p-[a-z0-9]{22}$/.test(canonicalRoom(room))
+export const isParallelRoom = (room: string): boolean => IS_PARALLEL_RE.test(canonicalRoom(room))
 
 /** Why this page was opened in the room it is in, carried across the navigation. */
 export interface RoomMove {
@@ -47,9 +49,10 @@ const session = (): Store | null => { try { return typeof sessionStorage === 'un
 export function takeMove(store: Store | null = session(), now = Date.now()): RoomMove | null {
   if (!store) return null
   let raw: string | null = null
-  try { raw = store.getItem(MOVE_KEY); store.removeItem(MOVE_KEY) } catch { return null }
+  try { raw = store.getItem(MOVE_KEY); if (raw !== null) store.removeItem(MOVE_KEY) } catch { return null }
+  if (raw === null) return null
   try {
-    const m = JSON.parse(raw ?? 'null') as RoomMove | null
+    const m = JSON.parse(raw) as RoomMove | null
     // A stale note (a tab left for long between the two pages) says nothing about this page.
     return m && typeof m.asked === 'string' && typeof m.hops === 'number' && now - m.at < 120_000 ? m : null
   } catch { return null }
