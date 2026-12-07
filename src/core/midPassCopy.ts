@@ -89,11 +89,10 @@ const sharedColorRenderId = new WeakMap<object, number>()
 const sharedDepthTextures = new WeakMap<object, THREE.Texture>()
 const sharedDepthRenderId = new WeakMap<object, number>()
 
-function renderReference(renderer: THREE.Renderer): { reference: THREE.RenderTarget | null; key: object } {
+function currentRenderReference(renderer: THREE.Renderer): THREE.RenderTarget | null {
   const target = renderer.getRenderTarget()
-  const canvasTarget = (renderer as unknown as { getCanvasTarget?(): THREE.RenderTarget | null }).getCanvasTarget?.() ?? null
-  const reference = target ?? canvasTarget
-  return { reference, key: (reference ?? renderer) as object }
+  if (target !== null) return target
+  return (renderer as unknown as { getCanvasTarget?(): THREE.RenderTarget | null }).getCanvasTarget?.() ?? null
 }
 
 /** The frame's colour, copied at most once per (render target, renderId) when `gate` says so. */
@@ -113,7 +112,8 @@ export class GatedViewportTexture extends THREE.ViewportTextureNode {
   override updateBefore(frame: THREE.NodeFrame): boolean | undefined {
     const renderer = frame.renderer!
     if (!this.gate(renderer)) return undefined
-    const { reference, key } = renderReference(renderer)
+    const reference = currentRenderReference(renderer)
+    const key: object = reference ?? renderer
     if (typeof frame.renderId === 'number') {
       if (sharedColorRenderId.get(key) === frame.renderId) {
         this.value = this.getTextureForReference(reference)
@@ -144,7 +144,8 @@ export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
   override updateBefore(frame: THREE.NodeFrame): boolean | undefined {
     const renderer = frame.renderer!
     if (!this.gate(renderer)) return undefined
-    const { reference, key } = renderReference(renderer)
+    const reference = currentRenderReference(renderer)
+    const key: object = reference ?? renderer
     if (typeof frame.renderId === 'number') {
       if (sharedDepthRenderId.get(key) === frame.renderId) {
         this.value = this.getTextureForReference(reference)
