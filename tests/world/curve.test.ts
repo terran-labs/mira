@@ -58,9 +58,8 @@ describe('rigid bodies on the round planet', () => {
       expect(wheel.clone().applyMatrix4(matrix).distanceTo(ground.add(wheel))).toBeLessThan(0.01)
     }
   })
-  it('previews rigid drawing in beta', () => {
-    expect(rigidCurve.def.default).toBe(0)
-    expect(rigidCurve.def.betaDefault).toBe(1)
+  it('enables rigid drawing by default', () => {
+    expect(rigidCurve.def.default).toBe(1)
   })
 })
 

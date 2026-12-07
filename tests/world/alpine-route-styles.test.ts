@@ -9,7 +9,7 @@ import type { Road } from '../../src/world/terrain/roads'
 const alpine = settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
 
 it('loads the classic Alpine network when a saved world omits the preview setting', () => {
-  expect([alpineRoadLook.def.default, planetRouteStyles.def.default]).toEqual([0, 0])
+  expect([alpineRoadLook.def.default, planetRouteStyles.def.default]).toEqual([1, 1])
   const old = { ...alpine }
   Reflect.deleteProperty(old, 'planetRouteStyles')
   const before = generateTerrain(4, old)

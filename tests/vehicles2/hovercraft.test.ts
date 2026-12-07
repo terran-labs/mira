@@ -86,6 +86,8 @@ describe('hovercraft repulsor pads', () => {
   })
 
   it.each(['ground','water','air'])('tracks the configured turn rates and brakes straight over %s', surface => {
+    // Cliff stunts use roll control in free fall. This scenario exercises ordinary yaw.
+    if (surface === 'air') params.set('hover.stunts', 0)
     const h=harness()
     if(surface==='water')h.terrain.liquidHeightAt=()=>4
     const height=surface==='air'?1000:surface==='water'?6:2

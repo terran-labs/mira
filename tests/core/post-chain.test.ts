@@ -99,6 +99,7 @@ describe('covered post graphs', () => {
       for (const [param, value] of patched) (param as Param<ParamValue>).value = value
       draw()
       const highGraph = rendered[0]
+      setPostActive.mockClear() // Only covered warm-up must leave the live state alone.
       expect(chain.coveredVariantKey(medium)).not.toBe(chain.coveredVariantKey(ultra))
       await chain.warmCovered(warm, medium)
       const mediumGraph = rendered[1]

@@ -8,8 +8,8 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { AURORA_STYLE_STRENGTH, AURORA_LOOKS, AURORA_MIN_LEVEL, auroraPoleHeading, turnToward, auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraStyle } from '../../src/world/sky/aurora'
 
 describe('aurora treatments', () => {
-  it('leaves the sky as it was by default, on every world and at every level', () => {
-    expect(skyAuroraStyle.def.default).toBe(0)
+  it('preserves the original sky with style zero, on every world and at every level', () => {
+    expect(skyAuroraStyle.def.default).toBe(4)
     for (let look = 0; look <= 8; look++) for (let level = 0; level <= 5; level++) {
       expect(auroraStyleFor(look, 0, level, 42, 1)).toEqual({ style: 0, drawn: true })
     }
@@ -39,8 +39,8 @@ describe('aurora treatments', () => {
     }
   })
 
-  it('alternates both forms across beta nights and keeps the same form for everyone on a given night', () => {
-    const mode = skyAuroraStyle.def.betaDefault!
+  it('alternates both forms across nights and keeps the same form for everyone on a given night', () => {
+    const mode = skyAuroraStyle.def.default
     const firstStyles = new Set<number>()
     for (const seed of [3, 4, 17, 28]) for (const look of AURORA_LOOKS) {
       const resolve = (days: number, level: number) => auroraStyleFor(look, mode, level, seed, nightNumber(days)).style

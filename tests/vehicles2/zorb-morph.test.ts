@@ -13,7 +13,7 @@ import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, init
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
-import { ZorbShield, ZORB_FLOAT_DEPTH, ZORB_RELEASE_RADIUS } from '../../src/vehicles/zorb'
+import { ZorbShield, ZORB_FLOAT_DEPTH, ZORB_SHRINK_RAMP, ZORB_SHRINK_SPEED, ZORB_RELEASE_RADIUS } from '../../src/vehicles/zorb'
 import { params } from '../../shared/params'
 import { harness } from './harness'
 
@@ -27,6 +27,8 @@ const finite = (v: Vehicle) => [v.body.translation(), v.body.linvel(), v.body.an
 const upright = (v: Vehicle) => UP.clone().applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y
 /** Fixed steps a full morph takes at the current `zorb.morphTime`, with one to spare. */
 const morphSteps = () => Math.ceil(Number(params.get('zorb.morphTime')!.value) / FIXED_DT) + 1
+/** Allow the scan, supported descent, and deceleration to wheel contact. */
+const supportedCloseSteps = (radius: number) => morphSteps() + Math.ceil(((radius - ZORB_RELEASE_RADIUS) / ZORB_SHRINK_SPEED + ZORB_SHRINK_SPEED / ZORB_SHRINK_RAMP) / FIXED_DT)
 /** A car resting on its ball may still be settling by this much (m/s): far below a throw or a drop. */
 const SETTLE = 3
 
@@ -40,7 +42,7 @@ function spawn(kind: VehicleKind, y = 2) {
 describe('fast zorb morph', () => {
   it('moves the wings and lattice together on the first step in both directions', () => {
     params.set('zorb.morph', 2)
-    params.set('zorb.morphTime', params.get('zorb.morphTime')!.def.betaDefault!)
+    params.set('zorb.morphTime', params.get('zorb.morphTime')!.def.default)
     const { h, v, done } = spawn('buggy')
     const shield = new ZorbShield(h.game.scene)
     const draw = () => {
@@ -117,11 +119,12 @@ describe('fast zorb morph', () => {
           v.zorbView = new THREE.Quaternion(); v.input.y = 1; h.step(v, 100)
           expect(Math.hypot(v.body.linvel().x, v.body.linvel().z), `${kind} rolls`).toBeGreaterThan(5)
           v.input.y = 0; h.step(v, 600)
-          // Closing: gone within the morph's time, the car set down at a settling speed.
+          // The scan finishes first. The physical shell stays until the wheels can take the load.
+          const closeSteps = supportedCloseSteps(v.zorb.radius)
           v.input.zorb = false
           let steps = 0
           while (v.zorb.active && steps < 500) { h.step(v); steps++ }
-          expect(steps, `${kind} close time`).toBeLessThanOrEqual(morphSteps())
+          expect(steps, `${kind} close time`).toBeLessThanOrEqual(closeSteps)
           // The step after the ball goes takes back what the morph's last step lent (zorb.ts `settle`).
           h.step(v)
           if (kind !== 'jet') {
@@ -175,7 +178,8 @@ describe('fast zorb morph', () => {
       v.body.setLinvel({ x: 0, y: initialVy, z: 0 }, true)
       v.input.zorb = false
       h.step(v)
-      expect(v.body.linvel().y).toBeLessThan(initialVy - SETTLE)
+      expect(v.body.linvel().y).toBeLessThan(Math.max(initialVy - SETTLE, -ZORB_SHRINK_SPEED + 0.01))
+      expect(v.body.linvel().y).toBeGreaterThan(-5)
       h.world.removeCollider(platform, true)
       h.step(v)
       const departed = v.body.linvel().y
@@ -223,7 +227,8 @@ describe('fast zorb morph', () => {
       expect(v.zorb.radius).toBeLessThan(v.zorb.target)
 
       v.input.zorb = false
-      for (let i = 0; i < morphSteps(); i++) {
+      const closeSteps = supportedCloseSteps(v.zorb.radius)
+      for (let i = 0; i < closeSteps; i++) {
         h.step(v)
         expect(v.body.linvel().y).toBeLessThan(SETTLE)
       }
@@ -284,7 +289,7 @@ describe('fast zorb morph', () => {
         const afloat = depth + v.zorb.target - ZORB_FLOAT_DEPTH
         expect(v.zorb.centre(new THREE.Vector3()).y).toBeCloseTo(afloat, 0)
         expect(top, 'thrown').toBeLessThan(afloat + 1.5)
-        v.input.zorb = false; h.step(v, morphSteps())
+        v.input.zorb = false; h.step(v, supportedCloseSteps(v.zorb.radius))
         expect(v.zorb.active).toBe(false)
         h.step(v)
         expect(Math.abs(v.body.linvel().y), 'dropped').toBeLessThan(SETTLE)

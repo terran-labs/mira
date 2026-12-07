@@ -508,6 +508,7 @@ export class MiraBuggySkin implements BuggySkin {
       o.add(under)
       const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
       this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
+      this.coveredWingMeshes.push(o, oBeyond, under, underBeyond)
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
       ;(o.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
       ;(o.geometry.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
@@ -832,10 +833,10 @@ export class MiraBuggySkin implements BuggySkin {
 
   /** Current visible wing tip, in skin-local coordinates, at the active detail level. */
   getWingTip(side: -1 | 1, out: THREE.Vector3): boolean {
-    if (this.wingInput[0] <= 0 || !this.object.visible) return false
+    if (this.wingInput[0] <= 0 || this.scanOpen.value < .999 || !this.object.visible) return false
     let found = false
     for (const tips of this.wingTips) {
-      if (this.scanOpen.value >= .999 && tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
+      if (tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
         out.copy(this.tipPoint)
         found = true
       }
@@ -848,6 +849,8 @@ export class MiraBuggySkin implements BuggySkin {
     }
     return found
   }
+
+  readonly coveredWingMeshes: THREE.Mesh[] = []
 
   drawCoveredWings(draw: () => void): void {
     const hidden: THREE.Object3D[] = []

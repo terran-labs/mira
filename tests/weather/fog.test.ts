@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { applyChannelDefaults, params } from '../../shared/params'
+import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -21,23 +21,16 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
-  it('keeps shipping haze steady and gives beta volcanic night mist visible warm light', () => {
+  it('gives volcanic nights denser mist and warm light', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {
-      applyChannelDefaults('production')
       updateFogLighting(0)
-      const shipped = hazeNow().density
+      const day = hazeNow().density
       updateFogLighting(1)
-      expect(hazeNow().density).toBe(shipped)
-      applyChannelDefaults('beta')
-      updateFogLighting(0)
-      expect(hazeNow().density).toBeLessThan(shipped)
-      updateFogLighting(1)
-      expect(hazeNow().density).toBeGreaterThan(shipped)
+      expect(hazeNow().density).toBeGreaterThan(day)
       expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
       expect(fogLighting.scatter.z).toBeGreaterThan(0)
     } finally {
-      applyChannelDefaults('production')
       updateFogLighting(0)
     }
   })

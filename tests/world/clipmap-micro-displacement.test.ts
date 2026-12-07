@@ -10,8 +10,7 @@ import { MICRO_HEIGHT } from '../../src/world/terrain/clipmapMicro'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
 it('previews relief only on the two finest graphics presets', () => {
-  expect(microDisplacement.def.default).toBe(0)
-  expect(microDisplacement.def.betaDefault).toBe(1)
+  expect(microDisplacement.def.default).toBe(1)
   for (let level = 0; level < 6; level++) {
     const gain = presetCell(microDisplacementScale.def.id, level as QualityLevel)
     if (level < 4) expect(gain).toBe(0)

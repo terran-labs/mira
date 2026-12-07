@@ -16,22 +16,22 @@ export const postTemporal = defineParam({ id: 'post.temporal', label: 'Temporal 
 export const postTaauPreset = defineParam({
   id: 'post.taauPreset',
   label: 'Use Zero-MRT TAAU by default on Medium and High',
-  group: g, scope: c, default: false, betaDefault: true, deferred: true,
+  group: g, scope: c, default: true, deferred: true,
 })
 export const postAAMode = defineParam({
   id: 'post.aaMode',
-  label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA or beta TAAU), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',
+  label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA or TAAU), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',
   group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true,
 })
 export const postTaauScale = defineParam({
   id: 'post.taauScale',
   label: 'TAAU internal render scale (1 = native, 0.75 = 56% pixels)',
-  group: g, scope: c, default: 1, betaDefault: 0.75, min: 0.5, max: 1, step: 0.05, deferred: true,
+  group: g, scope: c, default: 0.75, min: 0.5, max: 1, step: 0.05, deferred: true,
 })
 export const postSharpen = defineParam({
   id: 'post.sharpen',
   label: 'Contrast-adaptive sharpening (0 off)',
-  group: g, scope: c, default: 0, betaDefault: 0.45, min: 0, max: 1, step: 0.05, deferred: true,
+  group: g, scope: c, default: 0.45, min: 0, max: 1, step: 0.05, deferred: true,
 })
 
 export const postBloom = defineParam<number>({ id: 'post.bloom', label: 'Glow strength', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
@@ -101,12 +101,12 @@ export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', g
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
 export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect light reach (m)', group: g, scope: c, default: 6, min: 1, max: 20, step: 0.5 })
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
-export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.5, betaDefault: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
-export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 24, betaDefault: 16, min: 8, max: 32, step: 4, deferred: true })
+export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
+export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })
 export const postCloudDepth = defineParam({ id: 'post.cloudDepth', label: 'Cloud layer thickness (m)', group: g, scope: c, default: 160, min: 20, max: 500, step: 10 })
 /**
- * The cloud strata preview (post.cloudLook, issue 327; src/fx/post/cloudStrata.ts). All of these
+ * Cloud strata (post.cloudLook, issue 327; src/fx/post/cloudStrata.ts). All of these
  * are read only with it on, and all but the shadow samples are uniforms: free to drag.
  */
 export { postCloudLook } from '../../../shared/previewParams'
@@ -136,10 +136,10 @@ export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over
  * along its sight line (ending at the surface for a sight line that leaves the water), sharp
  * within post.underwaterFocusNear and fully soft past post.underwaterFocusFar. Drawn only
  * while the camera is in water: above it the pass is not redrawn and its composite is skipped.
- * 0 removes it from the pipeline. Ships off in production (default 0); on in beta (betaDefault 0.65)
- * at High, Cinematic and Ultra via PRESET_TABLE for owner review (issue 332).
+ * 0 removes it from the pipeline. Enabled by default
+ * at High, Cinematic and Ultra via PRESET_TABLE (issue 332).
  */
-export const postUnderwaterFocus = defineParam<number>({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, betaDefault: 0.65, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postUnderwaterFocus = defineParam<number>({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0.65, min: 0, max: 1.5, step: 0.05, deferred: true })
 export const postUnderwaterFocusScale = defineParam({ id: 'post.underwaterFocusScale', label: 'Underwater focus resolution scale', group: g, scope: c, default: 0.5, min: 0.25, max: 0.5, step: 0.25, deferred: true })
 export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 14, min: 1, max: 40, step: 0.5 })
 export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 60, min: 10, max: 150, step: 1 })
@@ -148,11 +148,11 @@ export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar
  * Volumetric fog (issue 328; src/fx/post/volumetricFog.ts): the air along each sight line, lit
  * where the sun reaches it and dark in the shadow of ridges, arches and monoliths. It shades the
  * haze and fog banks the scene already draws and adds a thin sunlit mist of its own. A
- * sub-resolution march, filtered and brought to full resolution depth-aware. Ships off in production (default 0), on in beta (betaDefault 1), and
+ * sub-resolution march, filtered and brought to full resolution depth-aware. Enabled by default and
  * only where a level gives it steps: Cinematic and Ultra (PRESET_TABLE). 0 removes it from the
  * pipeline. Steps and scale are part of the graph; the rest are uniforms, free to drag.
  */
-export const postVolumetricFog = defineParam({ id: 'post.volumetricFog', label: 'Volumetric fog and sun shafts (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05, deferred: true })
+export const postVolumetricFog = defineParam({ id: 'post.volumetricFog', label: 'Volumetric fog and sun shafts', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 /** Steps each sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })

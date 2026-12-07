@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
+import { wingScan } from '../../shared/previewParams'
 import { RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
@@ -34,21 +35,24 @@ it.each(['local', 'remote', 'bot'] as const)('%s buggy effects stay on drawn tip
   if (role === 'remote') buggy.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true)
   Object.assign(bed.game, { camera: new T.PerspectiveCamera() })
   const out = new T.Vector3()
+  const originalScan = wingScan.value
   try {
     expect(buggy.getWingTip(-1, out)).toBe(false)
     await skin.ready
     // A non-identity skin transform catches accidentally returning mesh-local or world space.
     skin.object.position.set(.2, .1, -.15)
     skin.object.scale.set(1.15, .9, 1.05)
-    for (const distance of [0, 60, 150, 60, 0]) {
+    for (const scan of [0, 1]) for (const distance of [0, 60, 150, 60, 0]) {
+      wingScan.value = scan
       bed.game.camera.position.set(13 + distance, 30, -17)
       for (const open of [0, .01, .25, .5, .99, 1, .5, 0]) for (const steer of [-1, 0, 1]) for (const pitch of [-1, 0, 1]) {
         buggy.wingState = open; buggy.inputSmoothed.x = steer; buggy.motorInputSmoothed = pitch
         buggy.update(.02, 1)
         const points = renderedWingVertices(skin, buggy)
         for (const side of [-1, 1] as const) {
-          expect(buggy.getWingTip(side, out)).toBe(open > 0)
-          if (!open) continue
+          const available = open > 0 && (!scan || open >= .999)
+          expect(buggy.getWingTip(side, out)).toBe(available)
+          if (!available) continue
           expect(points.length).toBeGreaterThan(0)
           const extreme = Math.max(...points.map(p => side * p.x))
           const tipVertices = points.filter(p => Math.abs(side * p.x - extreme) < 1e-5)
@@ -56,7 +60,7 @@ it.each(['local', 'remote', 'bot'] as const)('%s buggy effects stay on drawn tip
         }
       }
     }
-  } finally { buggy.dispose(); bed.game.world.free() }
+  } finally { wingScan.value = originalScan; buggy.dispose(); bed.game.world.free() }
 })
 
 it('tip anchors follow resized geometry and transformed surfaces, without stale points when hidden', () => {

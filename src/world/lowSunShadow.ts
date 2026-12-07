@@ -2,7 +2,7 @@ import { defineParam } from '../../shared/params'
 import { MathUtils } from 'three/webgpu'
 
 const clientLight = { group: 'Light', scope: 'client' } as const
-export const lowSunShadow = defineParam({ ...clientLight, id: 'light.lowSunShadow', label: 'Stabilize low sun shadows', default: false, betaDefault: true })
+export const lowSunShadow = defineParam({ ...clientLight, id: 'light.lowSunShadow', label: 'Stabilize low sun shadows', default: true })
 export const shadowFloor = defineParam({ ...clientLight, id: 'light.shadowFloor', label: 'Minimum shadow pitch (degrees)', default: 10, min: 1, max: 45, step: 0.5 })
 export const fadeStart = defineParam({ ...clientLight, id: 'light.shadowFadeStart', label: 'Shadow fade start (degrees)', default: 1, min: 0, max: 5, step: 0.1 })
 export const fadeEnd = defineParam({ ...clientLight, id: 'light.shadowFadeEnd', label: 'Shadow fade end (degrees)', default: 8, min: 6, max: 25, step: 0.1 })

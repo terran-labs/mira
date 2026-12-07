@@ -9,6 +9,7 @@ import { clipmapIndices } from '../../src/world/water/clipmap'
 import { cellTriangle, cellTriangleWeights } from '../../src/world/water/drawnSurface'
 import { waterDetail } from '../../src/world/water/params'
 import { VISUAL_DETAIL_MAX, cpuDetailHeight, mxPerlin3D } from '../../src/world/water/seaDetail'
+import { surfacingDrops } from '../../shared/previewParams'
 import { Waterline, waterLensDripSeconds, waterLensDrops } from '../../src/world/water/waterline'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
 
@@ -69,9 +70,11 @@ describe('drawn surface', () => {
     const wl = new Waterline(scene)
     const cam = new THREE.PerspectiveCamera(60, 0.46, 0.25, 2000)
     const tint = new THREE.Color(0x2fc4bd)
+    const previousSurfacing = surfacingDrops.value
     const prevDrops = waterLensDrops.value
     const prevDrip = waterLensDripSeconds.value
     try {
+      surfacingDrops.value = 0
       // With default water.lensDrops (0), surfacing shows no run-off sheet away from the crossing.
       cam.position.set(0, -0.5, 0)
       cam.updateMatrixWorld()
@@ -96,6 +99,7 @@ describe('drawn surface', () => {
       for (let i = 0; i < 16; i++) wl.update(cam, 0, 'water', tint, 0.1, 0, 0, 0)
       expect(wl.mesh.visible).toBe(false)
     } finally {
+      surfacingDrops.value = previousSurfacing
       waterLensDrops.value = prevDrops
       waterLensDripSeconds.value = prevDrip
       wl.dispose()

@@ -168,7 +168,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
-  // On beta, Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
+  // Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
   'post.taauScale': [D, D, D, D, 1, 1],
   'post.ao': off4,
@@ -183,13 +183,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.motionBlur': highOn,
   'post.gi': [0, 0, 0, 0, 0, D],
   // Underwater murk focus (src/fx/post/PostChain.ts): a half-resolution pass while the camera is
-  // in water. Cinematic and Ultra only: High is over its GPU budget on the reference phone
-  // (docs/PERFORMANCE-STANDARDS.md, section 1). Shipped default is 0; betaDefault is 1 (issue 204).
+  // in water. Enabled from High upward.
   'post.underwaterFocus': [0, 0, 0, D, D, D],
   'post.underwaterFocusScale': [0.25, 0.25, 0.25, 0.25, 0.5, 0.5],
   // Volumetric fog (src/fx/post/volumetricFog.ts, issue 328): a sub-resolution march through the
   // sun's shadow maps. Cinematic and Ultra only: High is over its GPU budget on the reference
-  // phone (docs/PERFORMANCE-STANDARDS.md). Shipped default is 0; betaDefault is 1.
+  // phone (docs/PERFORMANCE-STANDARDS.md).
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],

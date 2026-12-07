@@ -470,8 +470,11 @@ export class MiraBuggy extends Vehicle {
   }
 
   // First throttle can follow a switch to the reduced post target.
-  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
-  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  *precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    yield* this.precompileMeshes()
+    if (this.skin?.coveredWingMeshes) yield* this.skin.coveredWingMeshes
+  }
+  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileQualityMeshes() }
 
   drawCoveredMotorSparks(draw: () => void): void {
     if (this.skin?.drawCoveredMotorSparks) this.skin.drawCoveredMotorSparks(draw)
@@ -673,6 +676,11 @@ export class MiraBuggy extends Vehicle {
       if (fast && !this.zorb.on && this.zorb.raw.special) this.wingState = this.wingState > 0.95 ? 1 : lerp(this.wingState, 1, Math.min(1, dt * fold))
       else this.wingState = this.wingState < 0.05 ? 0 : this.wingState * Math.max(0, 1 - fold * dt)
       this.areWingsOpen = this.wingsOpen = false
+      // Keep the bare hull's vertical air resistance during an unsupported morph.
+      if (fast && this.zorb.morphDir && !this.zorb.carried && !kinematic) {
+        const vy = lv.y - (lv.y + this.ub.world.gravity.y * dt) * PREFAB_DRAG * dt
+        b.setLinvel(this.v2.set(lv.x, vy, lv.z), true)
+      }
       return
     }
     this.wingTime = this.shouldWingsBeOpen ? this.wingTime + dt : 0
@@ -969,6 +977,17 @@ export class MiraBuggy extends Vehicle {
     this.lavaInput.wingsOpen = this.areWingsOpen
     this.inLiquid = applyLava(ub, FLOAT_POINTS, this.liquidAtBound, this.lavaInput)
 
+    // With both wheels on one side unloaded, the remaining suspension resists
+    // roll relative to its contact plane. A banked road is the local reference.
+    if (nextGen && grounded === 2 && !inverted && !this.areWingsOpen &&
+        this.wheelEffects[0].grounded === this.wheelEffects[2].grounded &&
+        this.wheelEffects[0].grounded !== this.wheelEffects[1].grounded) {
+      const side = this.wheelEffects[0].grounded ? 0 : 1
+      const normal = this.v2.copy(this.wheelEffects[side].normal).add(this.wheelEffects[side + 2].normal).normalize()
+      const lean = normal.x * ub.r00 + normal.y * ub.r10 + normal.z * ub.r20
+      const rollRate = ub.angvel.x * ub.r02 + ub.angvel.y * ub.r12 + ub.angvel.z * ub.r22
+      ub.addRelativeTorqueAcceleration(0, 0, -80 * lean - 12 * rollRate, dt)
+    }
     ub.flush(dt)
   }
 
