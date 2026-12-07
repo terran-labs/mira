@@ -41,11 +41,13 @@ export interface Grade { gain: RGB; lift: RGB; contrast: number; saturation: num
 export function gradeFor(look: Look, amount: number, sliders: { contrast: number; saturation: number; warmth: number }, out?: Grade): Grade {
   const g = out ?? { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   const w = sliders.warmth
-  const warm: RGB = [1 + 0.06 * w, 1 + 0.01 * w, 1 - 0.08 * w]
-  for (let i = 0; i < 3; i++) {
-    g.gain[i] = (1 + (look.gain[i] - 1) * amount) * warm[i]
-    g.lift[i] = look.lift[i] * amount
-  }
+  const lg = look.gain, ll = look.lift, gg = g.gain, gl = g.lift
+  gg[0] = (1 + (lg[0] - 1) * amount) * (1 + 0.06 * w)
+  gg[1] = (1 + (lg[1] - 1) * amount) * (1 + 0.01 * w)
+  gg[2] = (1 + (lg[2] - 1) * amount) * (1 - 0.08 * w)
+  gl[0] = ll[0] * amount
+  gl[1] = ll[1] * amount
+  gl[2] = ll[2] * amount
   g.contrast = look.contrast * amount + sliders.contrast
   g.saturation = (1 + (look.saturation - 1) * amount) * sliders.saturation
   return g
