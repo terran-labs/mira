@@ -53,6 +53,8 @@ export const hovercraftPilotTuning = {
 }
 
 const clamp = THREE.MathUtils.clamp
+const DEG2RAD = Math.PI / 180
+const HALF_PI = Math.PI * 0.5
 /** Positive means turn right. Forward is -Z; positive rotation about +Y turns left. */
 const headingError = (fx: number, fz: number, dx: number, dz: number) => Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 
@@ -90,7 +92,9 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const fLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
     const invFLen = 1 / fLen
     const fx = fwdX * invFLen, fz = fwdZ * invFLen
-    const vx = v.x, vz = v.z, speedNow = Math.sqrt(vx * vx + vz * vz)
+    const vx = v.x, vz = v.z
+    const speedSq = vx * vx + vz * vz
+    const speedNow = speedSq > 0 ? Math.sqrt(speedSq) : 0
     let subLatch = vehicle.input.special
     input.special = false; input.fire = false; input.z = 0; input.w = 0
     input.x = 0; input.y = 0; input.brakes = false
@@ -98,7 +102,9 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     status.flipped = upY < .3
     status.airborne = vehicle.wheelsGrounded === 0
 
-    const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.sqrt(dx * dx + dz * dz)
+    const dx = goal.x - p.x, dz = goal.z - p.z
+    const distSq = dx * dx + dz * dz
+    const dist = distSq > 0 ? Math.sqrt(distSq) : 0
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = invDist > 0 ? dx * invDist : fx, uz = invDist > 0 ? dz * invDist : fz
 
@@ -115,6 +121,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     // Closing on the goal at walking pace or better is progress even between whole metres.
     // So is swinging round to face it: there is no reverse, so a big turn comes first.
     const facingErr = headingError(fx, fz, ux, uz)
+    const absFacingErr = Math.abs(facingErr)
     let surfacing = false
     // Daydream shares this pilot, but the player's Space latch belongs to the player.
     if (vehicle.botDriven && !vehicle.isLocal && hoverSubMode.value) {
@@ -138,7 +145,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
           subCooldown = tune.subCooldown
         }
       } else if (subCooldown === 0 && throughWater && dist >= tune.subEntryDistance &&
-        Math.abs(facingErr) < tune.fullSteerAngle &&
+        absFacingErr < tune.fullSteerAngle &&
         'canEnterSub' in vehicle && vehicle.canEnterSub) {
         const surface = waterSurface(p.x, p.z)
         const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
@@ -151,7 +158,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       }
       input.special = subLatch
     }
-    const closing = vx * ux + vz * uz > .5 || (Math.abs(facingErr) > .6 && -Math.sign(facingErr) * body.angvel().y > .3)
+    const closingSpeed = vx * ux + vz * uz
+    const closing = closingSpeed > .5 || (absFacingErr > .6 && -Math.sign(facingErr) * body.angvel().y > .3)
     if (holding || closing || dist < best - 1 || dist < 4) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
     if (holding || closing || dist < tryBest - 1 || dist < 4) { tryBest = Math.min(tryBest, dist); tryTime = 0 }
@@ -166,7 +174,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const scale = gravityScale(vehicle.worldGravityY)
     const invMass = 1 / vehicle.mass
     const accel = hoverThrust.value * scale * invMass
-    const turnRate = hoverTurnRate.value * (Math.PI / 180)
+    const turnRate = hoverTurnRate.value * DEG2RAD
 
     if (goal.noReverse) backOff = 0
     if (backOff <= 0 && !goal.noReverse && tryTime > tune.stuckBackOff) {
@@ -181,13 +189,14 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       backOff = tune.backOffTime
     }
 
-    let wantX: number, wantZ: number
+    let wantX: number, wantZ: number, wantSpeed: number
     if (backOff > 0) {
       backOff -= dt
       // The next attempt is judged from wherever it starts.
       // It cannot reverse, so it needs time to turn back toward the goal: start the clock negative.
       if (backOff <= 0) { tryBest = dist; tryTime = -tune.retryGrace }
       wantX = backOffX * 8; wantZ = backOffZ * 8
+      wantSpeed = Math.sqrt(wantX * wantX + wantZ * wantZ)
     } else {
       // Speed: the goal's, capped for the stop and for the turn still to make.
       let speed = Math.max(0, surfacing ? Math.min(3, goal.speed) : goal.speed)
@@ -196,18 +205,17 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
         const brakeDecel = Math.max(1, hoverBrakeForce.value * scale * invMass * .7)
         speed = Math.min(speed, Math.max(1.5, Math.min(stopDist * tune.stopGain, Math.sqrt(2 * brakeDecel * stopDist))))
       }
-      const ref = speedNow > 2 ? headingError(vx, vz, ux, uz) : facingErr
-      const turn = Math.abs(ref)
+      const turn = speedNow > 2 ? Math.abs(headingError(vx, vz, ux, uz)) : absFacingErr
       // Turning through `turn` at rate w covers an arc of radius speed / w; keep it inside dist.
-      const corner = turnRate * tune.cornerTurnShare * dist / Math.max(.3, 2 * Math.sin(Math.min(turn, Math.PI * 0.5)))
+      const corner = turnRate * tune.cornerTurnShare * dist / Math.max(.3, 2 * Math.sin(Math.min(turn, HALF_PI)))
       speed = Math.min(speed, Math.max(tune.minCornerSpeed, corner))
       wantX = ux * speed; wantZ = uz * speed
+      wantSpeed = speed
     }
 
     // Aim at 2 * wanted - current: leans against drift, so thrust cancels it.
     // Slow (a stop, or the start of a turn) it simply faces the point, or the lean against
     // drift would swing the nose round while it brakes.
-    const wantSpeed = Math.sqrt(wantX * wantX + wantZ * wantZ)
     const slow = wantSpeed < 3
     const aimX = slow ? ux : 2 * wantX - vx, aimZ = slow ? uz : 2 * wantZ - vz
     const err = aimX * aimX + aimZ * aimZ > .04 ? headingError(fx, fz, aimX, aimZ) : 0
@@ -220,7 +228,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const coast = hoverCoastDecel(wantSpeed, scale)
     input.y = clamp(((along * tune.speedGain + drag + coast) / Math.max(1e-3, accel + coast)) * align * align, 0, 1)
     // Much too fast for what is wanted (a sharp corner or the stop): brake.
-    const fastBy = (vx * ux + vz * uz) - wantSpeed
+    const fastBy = closingSpeed - wantSpeed
     input.brakes = backOff <= 0 && (fastBy > tune.brakeMargin || (speedNow > wantSpeed + tune.brakeMargin && Math.abs(err) > 1.2))
     if (input.brakes) input.y = 0
     return status
