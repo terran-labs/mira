@@ -49,9 +49,9 @@ export class TagMarker implements System {
       if (this.marker.visible) this.marker.visible = false
       return
     }
-    this.marker.visible = true
-    this.marker.position.copy(v!.object.position)
-    this.marker.position.y += 3.2 + Math.sin(this.t * 3) * 0.25
+    if (!this.marker.visible) this.marker.visible = true
+    const vp = v!.object.position
+    this.marker.position.set(vp.x, vp.y + 3.2 + Math.sin(this.t * 3) * 0.25, vp.z)
     this.marker.rotation.y = this.t * 2
   }
 
@@ -68,15 +68,18 @@ export class BoundsGuard implements System {
   /** Spawn slot to return to. */
   slot = 0
   onReset: () => void = () => {}
+  private readonly maxCoord: number
 
-  constructor(private readonly player: Vehicle, private readonly terrain: Terrain) {}
+  constructor(private readonly player: Vehicle, private readonly terrain: Terrain) {
+    // A wrapping world has no edge to leave by: only falling through it counts.
+    this.maxCoord = terrain.wrapSize ? Infinity : (terrain.size * 0.5 + 200) * 4
+  }
 
   postPhysics(): void {
     const b = this.player.body
     const p = b.translation()
-    const half = this.terrain.size * 0.5 + 200
-    // A wrapping world has no edge to leave by: only falling through it counts.
-    const outside = !this.terrain.wrapSize && (Math.abs(p.x) > half * 4 || Math.abs(p.z) > half * 4)
+    const maxCoord = this.maxCoord
+    const outside = maxCoord !== Infinity && (p.x > maxCoord || p.x < -maxCoord || p.z > maxCoord || p.z < -maxCoord)
     if (p.y < -300 || outside || !Number.isFinite(p.y)) {
       const s = this.terrain.spawnPoint(this.slot)
       this.player.teleport(s.position, s.heading)
