@@ -859,7 +859,7 @@ class VehicleEffects {
             if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
               const c=surfaceTone(look,kind,DUSTS[kind],1)
               groundDust.setRGB(c[0]*SILT.shade,c[1]*SILT.shade,c[2]*SILT.shade)
-              velocity.set(raw.x*.03+(w.noise()-.5)*.5,SILT.rise+w.noise()*SILT.rise,raw.z*.03+(w.noise()-.5)*.5)
+              velocity.set(raw.x*.02+(w.noise()-.5)*2*SILT.kick,SILT.rise+w.noise()*SILT.rise,raw.z*.02+(w.noise()-.5)*2*SILT.kick)
               // The weather's wind does not blow under water.
               const wind=w.dust.windShare;w.dust.windShare=0
               w.dust.emit(wp,velocity,SILT.life*(.7+w.noise()*.6),SILT.size,SILT.grow,groundDust)

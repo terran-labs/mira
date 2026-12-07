@@ -5,7 +5,18 @@ import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'thre
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
-export interface Bubble { vent?:boolean; glow?:number; x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
+/** A bubble's one colour, linear: pale water-blue air. Its rim takes this, its highlight is white. */
+export const BUBBLE_TINT:readonly [number,number,number]=[.55,.78,.9]
+/**
+ * How much a bubble catches the light from above, 0 to 1: bright near the surface, a dim rim
+ * below 14 m. A vent's bubbles carry their own. Never negative: a negative value once meant a
+ * glowing orb in place of the bubble (issue 390), and nothing draws one now.
+ */
+export function bubbleGlint(depth:number,vent=false):number {
+  if(vent)return .78
+  return depth>14?0:Math.exp(-Math.max(0,depth)*(1/1.5))
+}
+export interface Bubble { vent?:boolean; x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
 type Water = Pick<Terrain, 'heightAt'|'liquidHeightAt'|'liquidKindAt'>
 // A trail of bubbles off a moving vehicle needs a few dozen live at once to read as a stream.
 const capacities=[24,80,160]
@@ -31,7 +42,6 @@ export class BubbleField {
     if(b){
       b.x=x;b.y=y;b.z=z;b.radius=radius;b.age=0;b.life=life;b.speed=speed;b.phase=phase;b.drift=drift;b.top=top
       b.vent=false
-      b.glow=0
       b.vx=b.vy=b.vz=b.ax=b.ay=b.az=b.jetTime=undefined
       return b
     }
@@ -42,14 +52,13 @@ export class BubbleField {
     this.particles.length=0;this.carry=0;this.last.x=this.last.y=this.last.z=Infinity
   }
   /** Spawn up to `count` bubbles round a point (a submerged, moving vehicle), within capacity. */
-  emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number,glow=0,vent=false){
+  emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number,vent=false){
     for(let i=0;i<count&&this.particles.length<capacity;i++){
       const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
       if(water.liquidKindAt?.(px,pz)!=='water')continue
       const top=water.liquidHeightAt?.(px,pz)??-Infinity
       if(py-radius<=water.heightAt(px,pz)||py+radius>=top)continue
       const bubble=this.alloc(px,py,pz,radius,2+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top)
-      if (glow > 0 && this.random() < 0.65*glow) bubble.glow=glow*(0.35+this.random()*0.65)
       if (vent) {
         bubble.vent=true
         bubble.speed=1.05+0.65*this.random()
@@ -182,11 +191,7 @@ export class UnderwaterBubbles {
       const p=uv().mul(2).sub(1).toVar()
       const d2=p.dot(p).toVar()
       If(d2.lessThan(1),()=>{
-        If(look.z.lessThan(0),()=>{
-          const hue=look.z.negate().toVar()
-          const core=float(1).sub(d2).toVar()
-          out.assign(vec4(vec3(hue.mul(0.65),float(1).sub(hue.mul(0.7)),1.4),core.mul(core).mul(look.y)))
-        }).Else(()=>{
+        {
           const ring=float(0).toVar()
           If(d2.greaterThan(0.36),()=>{
             const r=d2.sqrt().toVar()
@@ -199,11 +204,11 @@ export class UnderwaterBubbles {
             highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
           })
           If(ring.add(highlight).greaterThan(0),()=>{
-            const rgb=vec3(.55,.78,.9).mul(vGain.x).add(highlight.mul(vGain.y))
+            const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
             const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
             out.assign(vec4(rgb,alpha))
           })
-        })
+        }
       })
       return out
     })().toVar()
@@ -219,12 +224,12 @@ export class UnderwaterBubbles {
   }
   clear(){this.field.clear();this.mesh.geometry.instanceCount=0;if(this.warmed)this.mesh.visible=false}
   /** Trail from a submerged vehicle: denser the faster it moves. */
-  trail(x:number,y:number,z:number,speed:number,dt:number,glow=0){
+  trail(x:number,y:number,z:number,speed:number,dt:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
     const rate=Math.min(1,speed*.125)*capacity*.9
     this.trailCarry+=rate*Math.max(0,Math.min(.1,dt))
     const n=Math.floor(this.trailCarry);this.trailCarry-=n
-    if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity,glow)
+    if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity)
   }
   private ventPulse=0
   private ventCarry=0
@@ -252,7 +257,7 @@ export class UnderwaterBubbles {
         px=x+Math.cos(angle)*offset;pz=z+Math.sin(angle)*offset
         y=this.terrain.heightAt(px,pz)+site.height*0.38
       }
-      this.field.emit(px,y,pz,count,0.45,this.terrain,capacity,0,true)
+      this.field.emit(px,y,pz,count,0.45,this.terrain,capacity,true)
     }
   }
   private trailCarry=0
@@ -290,7 +295,7 @@ export class UnderwaterBubbles {
       const p=particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=surface>p.y?surface-p.y:0
       const o=i*3
       posArr[o]=p.x;posArr[o+1]=p.y;posArr[o+2]=p.z
-      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age*4,(p.life-p.age)*2.5);lookArr[o+2]=p.glow ? -p.glow : p.vent ? 0.78 : depth>14?0:Math.exp(-depth*(1/1.5))
+      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age*4,(p.life-p.age)*2.5);lookArr[o+2]=bubbleGlint(depth,p.vent===true)
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
     look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true

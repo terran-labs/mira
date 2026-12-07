@@ -39,7 +39,7 @@ import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
-import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
 const SQRT3 = Math.sqrt(3)
 const INV_SQRT3 = 1 / SQRT3
@@ -193,9 +193,11 @@ export class Underwater {
           const dpx = p.dFdx()
           const dpy = p.dFdy()
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
-          If(below.greaterThan(0.05).and(distSq.lessThan(25600)), () => {
+          // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
+          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
             const distance = distSq.sqrt()
-            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
+            // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
+            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, below))).mul(float(1).sub(smoothstep(40, 160, distance)))
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
@@ -204,11 +206,17 @@ export class Underwater {
               If(upFace.greaterThan(0.001), () => {
                 const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
                 If(cellular.greaterThan(.5), () => {
-                  const wave = vec2(sin(proj.y.mul(.69).add(time.mul(.49))), sin(proj.x.mul(.83).sub(time.mul(.36)))).toVar()
-                  const q = proj.mul(.67).add(wave.mul(.44)).toVar()
+                  // The lattice under the network is regular and its cells exact hexagons. A broad,
+                  // uneven push of about a cell (waterEffectsMath.ts causticWarp) pulls each cell out
+                  // of shape by a different amount than its neighbours: dapple, not honeycomb.
+                  const wave = vec2(
+                    sin(proj.y.mul(.31).add(time.mul(.21)).add(sin(proj.x.mul(.17)).mul(1.3))).mul(.95).add(sin(proj.y.mul(1.07).sub(time.mul(.43)).add(proj.x.mul(.61))).mul(.33)),
+                    sin(proj.x.mul(.27).sub(time.mul(.18)).add(sin(proj.y.mul(.19)).mul(1.1))).mul(.95).add(sin(proj.x.mul(.93).add(time.mul(.37)).sub(proj.y.mul(.71))).mul(.33)),
+                  ).toVar()
+                  const q = proj.mul(.67).add(wave).toVar()
                   const fine = vec2(q.x.mul(.8).sub(q.y.mul(.6)), q.x.mul(.6).add(q.y.mul(.8)))
                   // The crossed wave slopes bend red and blue to opposite sides of a focus.
-                  const shift = wave.yx.mul(.009).toVar()
+                  const shift = wave.yx.mul(.007).toVar()
                   const fineShift = vec2(shift.x.mul(.8).sub(shift.y.mul(.6)), shift.x.mul(.6).add(shift.y.mul(.8))).toVar()
                   const web = sunWeb(q.add(time.mul(.07)), shift).mul(.83)
                     .add(sunWeb(fine.mul(1.54).sub(time.mul(.095)), fineShift).mul(.32))

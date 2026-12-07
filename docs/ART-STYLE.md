@@ -77,6 +77,12 @@ Recess the jet’s headlights inside the streamlined airframe. Keep the glass fl
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.
 
+**Under water, things behave as they do in water (playtest of v26.12.644, 6 December 2026, `#390`, `#391`, `#392`).**
+
+- A vehicle's trail is air: clear bubbles with a pale rim and a white highlight, at any depth and hour. Bubbles are never swapped for glowing coloured orbs.
+- Caustics are water's own dapple. No honeycomb, tile or other regular grid shows in them, and they are focused sunlight: they thin from 12 m down and are exactly gone by 30 m, so a deep dark floor carries no net of light.
+- Silt a wheel stirs from the bed is heavy and the water holds it: a cloud blooms slowly, barely lifts and hangs for several seconds. It never balloons or shoots upward like dust in air.
+
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).

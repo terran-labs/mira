@@ -62,12 +62,12 @@ it('places the same submerged chimneys clear of reserved sites and each other', 
   for (const [dx,y,depth] of [[4,4,5],[0,-1,8],[0,20,2],[0,2,-1]]) expect(ventLift(dx,0,y,depth)).toBe(0)
 })
 
-it('keeps luminous trails and silver bubbles bounded and below the surface', () => {
+it('keeps trail and vent bubbles bounded and below the surface', () => {
   const field = new BubbleField()
   const water = {heightAt:()=>-20, liquidHeightAt:()=>0, liquidKindAt:()=> 'water' as const}
   for(let step=0;step<300;step++) {
-    field.emit(0,-8,0,2,1,water,12,1)
-    field.emit(0,-10,0,2,1,water,12,0,true)
+    field.emit(0,-8,0,2,1,water,12)
+    field.emit(0,-10,0,2,1,water,12,true)
     field.step(0.05,{x:0,y:-8,z:0},water,12)
     expect(field.particles.length).toBeLessThanOrEqual(12)
     for (const p of field.particles) {
