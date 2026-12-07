@@ -377,7 +377,14 @@ async function main(): Promise<void> {
   const backdropStyle = document.createElement('style')
   backdropStyle.textContent = 'html[data-flash-backdrop],html[data-flash-backdrop] body{background:#ff00ff!important}'
   document.head.append(backdropStyle)
-  const backdrop = setInterval(() => document.documentElement.toggleAttribute('data-flash-backdrop', flashSwitches.canvasBackdrop && shell.playing && !shell.transitioning), 250)
+  let lastBackdrop = false
+  const backdrop = setInterval(() => {
+    const want = flashSwitches.canvasBackdrop && shell.playing && !shell.transitioning
+    if (want !== lastBackdrop) {
+      lastBackdrop = want
+      document.documentElement.toggleAttribute('data-flash-backdrop', want)
+    }
+  }, 250)
   game.add({ dispose: () => { clearInterval(backdrop); document.documentElement.removeAttribute('data-flash-backdrop') } }, 'Canvas backdrop')
   game.add({ dispose: () => { stopCounter?.(); stopCounter = null } }, 'Blank frame counter')
   // The same switches, live from Performance, Diagnostics, Field switches (core/fieldSwitches.ts).
@@ -439,7 +446,7 @@ async function main(): Promise<void> {
   if (lifecycle.hidden) pause.pause('hidden')
   // The shell owns the Escape trigger, the overlay and the audio fade, all from this control.
   ;(shell as unknown as { setPauseControl?: (control: PauseControl) => void }).setPauseControl?.(pause)
-  let netStatus: string[] = []
+  let netStatusLine = ''
   let joined = false
   /** The room this page joined (core/publicWorlds.ts joinRoom), once it has. */
   let joinedRoom: string | undefined
@@ -583,7 +590,7 @@ async function main(): Promise<void> {
       },
       voiceOverlay: shell.bottomStack,
       voicePanelsOpen: () => shell.panelsOpen,
-      setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
+      setStatus: (lines) => { netStatusLine = lines.length === 0 ? '' : lines.length === 1 ? lines[0] : lines.join('\n'); shell.setStatus(lines) },
       setMapEntities: (e) => shell.setMapEntities(e),
       setMatchState: (m) => shell.setMatchState(m),
       names: (seed, kind) => generateName(seed, kind),
@@ -716,9 +723,9 @@ async function main(): Promise<void> {
   game.add({
     renderUpdate() {
       const v = slot.current.body.linvel()
-      const mph = Math.round(Math.hypot(v.x, v.y, v.z) * 2.23)
+      const mph = Math.round(Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * 2.23)
       const fps = Math.round(game.fps)
-      const netLine = netStatus.length ? netStatus.join('\n') : ''
+      const netLine = netStatusLine
       if (mph === lastHudMph && fps === lastHudFps && game.backend === lastHudBackend && netLine === lastHudNet) return
       lastHudMph = mph; lastHudFps = fps; lastHudBackend = game.backend; lastHudNet = netLine
       setLiveText(hud, netLine ? `${mph} MPH   ${game.backend}   ${fps} fps\n${netLine}` : `${mph} MPH   ${game.backend}   ${fps} fps`)
