@@ -26,17 +26,19 @@ export class ThrottleLatch {
     const up = input.held?.('KeyE') ?? false
     const down = input.held?.('KeyQ') ?? false
     if (up || down) command.w = 0
-    const axis = Math.max(-1, Math.min(1, command.z + Number(up) - Number(down)))
+    const rawAxis = command.z + (up ? 1 : 0) - (down ? 1 : 0)
+    const axis = rawAxis > 1 ? 1 : rawAxis < -1 ? -1 : rawAxis
     if (jet) command.z = axis
     // On a ground vehicle two full strokes of the drive stick or trigger are two taps.
     const manual = !jet && (input.held?.('KeyW') || input.held?.('KeyS') || input.held?.('ArrowUp') || input.held?.('ArrowDown'))
     const gesture = !jet && !manual && command.y ? command.y : axis
-    const direction = Math.abs(gesture) >= .75 ? Math.sign(gesture) : 0
+    const direction = gesture >= .75 ? 1 : gesture <= -.75 ? -1 : 0
     const presses = input.takeThrottlePresses?.()
-    const digitalHeld = input.takeThrottlePresses !== undefined && (up || down || input.held('KeyR') || input.held('KeyF') || input.external.z)
-    if (presses) {
-      for (const press of presses) {
-        const double = press.direction === this.eventDirection && press.at - this.eventAt <= jetDoubleTap.value
+    if (presses && presses.length > 0) {
+      const windowS = jetDoubleTap.value
+      for (let i = 0; i < presses.length; i++) {
+        const press = presses[i]
+        const double = press.direction === this.eventDirection && press.at - this.eventAt <= windowS
         this.value = double ? (press.direction > 0 ? 1 : 0) : null
         this.eventAt = double ? -Infinity : press.at
         this.eventDirection = press.direction
@@ -46,11 +48,14 @@ export class ThrottleLatch {
     this.remaining -= dt
     if (command.brakes || (!jet && manual) || (up && down)) {
       this.reset()
-    } else if (!digitalHeld && direction && direction !== this.held) {
-      const double = direction === this.previous && this.remaining >= 0
-      this.value = double ? (direction > 0 ? 1 : 0) : null
-      this.previous = double ? 0 : direction
-      this.remaining = jetDoubleTap.value
+    } else if (direction && direction !== this.held) {
+      const digitalHeld = input.takeThrottlePresses !== undefined && (up || down || input.held('KeyR') || input.held('KeyF') || input.external.z)
+      if (!digitalHeld) {
+        const double = direction === this.previous && this.remaining >= 0
+        this.value = double ? (direction > 0 ? 1 : 0) : null
+        this.previous = double ? 0 : direction
+        this.remaining = jetDoubleTap.value
+      }
     } else if (!this.held && gesture && !direction) {
       this.value = null
     }
