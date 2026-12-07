@@ -23,19 +23,19 @@ export interface HoldTuning {
 
 /** Acceleration for a carried vehicle at `p` moving at `v`, toward `target` moving at `tv`. */
 export function holdAccel(p: V3, v: V3, target: V3, tv: V3, t: HoldTuning): V3 {
-  const w2 = t.omega * t.omega
-  const c = 2 * t.zeta * t.omega
-  const a: V3 = [
-    w2 * (target[0] - p[0]) + c * (tv[0] - v[0]),
-    w2 * (target[1] - p[1]) + c * (tv[1] - v[1]) + t.gravity,
-    w2 * (target[2] - p[2]) + c * (tv[2] - v[2]),
-  ]
-  const mSq = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]
-  if (mSq > t.maxAccel * t.maxAccel) {
-    const k = t.maxAccel / Math.sqrt(mSq)
-    a[0] *= k; a[1] *= k; a[2] *= k
+  const omega = t.omega
+  const w2 = omega * omega
+  const c = 2 * t.zeta * omega
+  let ax = w2 * (target[0] - p[0]) + c * (tv[0] - v[0])
+  let ay = w2 * (target[1] - p[1]) + c * (tv[1] - v[1]) + t.gravity
+  let az = w2 * (target[2] - p[2]) + c * (tv[2] - v[2])
+  const maxAccel = t.maxAccel
+  const mSq = ax * ax + ay * ay + az * az
+  if (mSq > maxAccel * maxAccel) {
+    const k = maxAccel / Math.sqrt(mSq)
+    ax *= k; ay *= k; az *= k
   }
-  return a
+  return [ax, ay, az]
 }
 
 /**
