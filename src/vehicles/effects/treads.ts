@@ -135,10 +135,17 @@ export interface WheelMark {
   wet:boolean
 }
 
+const INV_SEABED_DEPTH = 1 / SEABED.depth
+const SEABED_KEEP_DELTA = SEABED.keep - 1
+const SEABED_WIDTH_DELTA = SEABED.width - 1
+const SEABED_LIFE_DELTA = SEABED.life - 1
+const SEABED_TREAD_DELTA = SEABED.tread - 1
+
 /** 0 at and above the waterline, 1 under SEABED.depth of water or more, eased. */
 export function seabedShare(water:number):number {
   if(!(water>0))return 0
-  const t=Math.min(1,water/SEABED.depth)
+  if(water>=SEABED.depth)return 1
+  const t=water*INV_SEABED_DEPTH
   return t*t*(3-2*t)
 }
 
@@ -168,10 +175,10 @@ export function wheelMark(style:TreadStyle,kind:SurfaceKind,water:number,slide:n
   out.alpha=baseAlpha*(wetAlpha+(SEABED.alpha-wetAlpha)*bed)
   // A sliding or braking wheel churns the ground darker still; frost stays pale.
   out.dim=dryDim+(bedDim-dryDim)*bed
-  out.keep=1+(SEABED.keep-1)*bed
-  out.width=style.width*(1+(SEABED.width-1)*bed)
-  out.life=style.life*(1+(SEABED.life-1)*bed)
-  out.tread=style.tread*(1+(SEABED.tread-1)*bed)
+  out.keep=1+SEABED_KEEP_DELTA*bed
+  out.width=style.width*(1+SEABED_WIDTH_DELTA*bed)
+  out.life=style.life*(1+SEABED_LIFE_DELTA*bed)
+  out.tread=style.tread*(1+SEABED_TREAD_DELTA*bed)
   return out
 }
 
@@ -207,5 +214,8 @@ export const SILT={
 /** Chance that a submerged wheel raises a silt cloud this tick; 0 on hard beds and at the waterline. */
 export function siltChance(kind:SurfaceKind,water:number,slide:number,speed:number):number {
   if(kind!=='mud'&&kind!=='dust'&&kind!=='sand')return 0
-  return seabedShare(water)*Math.min(SILT.most,SILT.roll+.2*slide+speed*.008)
+  const bed=seabedShare(water)
+  if(bed===0)return 0
+  const rate=SILT.roll+.2*slide+speed*.008
+  return bed*(rate<SILT.most?rate:SILT.most)
 }
