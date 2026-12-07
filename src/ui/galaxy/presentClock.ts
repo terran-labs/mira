@@ -11,11 +11,13 @@
  * quarter faster than real time, so the orbits keep their long-run rate and nothing jumps to catch
  * up. Steady frames at any rate, 120 a second or 20, advance it exactly with the wall clock.
  */
+const MIN_CAP = 1000 / 30
+
 export class PresentClock {
   /** Milliseconds of presentation time: compare against this, never against performance.now(). */
   now: number
   /** The typical gap between drawn frames (ms), eased, from gaps that were not stalls. */
-  private typical = 1000 / 30
+  private typical = MIN_CAP
   private owed = 0
   private wall: number
 
@@ -23,18 +25,24 @@ export class PresentClock {
 
   /** Advance to the frame at wall time `wall` (ms); returns the step taken in ms. */
   advance(wall: number): number {
-    const raw = Math.max(0, wall - this.wall)
+    const delta = wall - this.wall
+    const raw = delta > 0 ? delta : 0
     this.wall = wall
-    const cap = Math.max(1000 / 30, Math.min(PresentClock.MAX_STEP, this.typical * 1.5))
+    const scaled = this.typical * 1.5
+    const cap = scaled <= MIN_CAP ? MIN_CAP : scaled >= PresentClock.MAX_STEP ? PresentClock.MAX_STEP : scaled
     // Learn the frame rate from every frame, a stall counted as at most MAX_STEP: one slow frame
     // widens the cap a little, and a device that is slow throughout is soon followed at its own rate.
-    this.typical += (Math.min(raw, PresentClock.MAX_STEP) - this.typical) * 0.1
-    const step = Math.min(raw, cap)
+    const clampedRaw = raw < PresentClock.MAX_STEP ? raw : PresentClock.MAX_STEP
+    this.typical += (clampedRaw - this.typical) * 0.1
+    const step = raw < cap ? raw : cap
     // Pay back what earlier stalls held, then hold this one's excess for the frames after it.
-    const repay = Math.min(this.owed, step * 0.25)
-    this.owed = Math.min(PresentClock.MAX_OWED, this.owed - repay + raw - step)
-    this.now += step + repay
-    return step + repay
+    const quarterStep = step * 0.25
+    const repay = this.owed < quarterStep ? this.owed : quarterStep
+    const nextOwed = this.owed - repay + raw - step
+    this.owed = nextOwed < PresentClock.MAX_OWED ? nextOwed : PresentClock.MAX_OWED
+    const total = step + repay
+    this.now += total
+    return total
   }
 
   /** Start counting from `wall` without carrying the gap since the last frame (the lobby was hidden). */
