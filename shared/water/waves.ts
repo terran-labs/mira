@@ -90,6 +90,7 @@ export interface WaveSet {
 }
 
 const TAU = Math.PI * 2
+const INV_U32_TAU = TAU / 0x100000000
 
 /** A small integer hash to a phase in [0, 2 pi). */
 function phaseFromSeed(seed: number, i: number): number {
@@ -97,7 +98,7 @@ function phaseFromSeed(seed: number, i: number): number {
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
   h = (h ^ (h >>> 16)) >>> 0
-  return (h / 0x100000000) * TAU
+  return h * INV_U32_TAU
 }
 
 /**
@@ -155,14 +156,20 @@ export function buildWaves(s: WaveSettings): WaveSet {
  * Waves travel along +k: sin(k . x - omega t + phase0).
  */
 export function wavePhases(set: WaveSet, t: number, out: number[] = []): number[] {
-  for (let i = 0; i < set.components.length; i++) {
-    const c = set.components[i]
+  const comps = set.components
+  const n = comps.length
+  for (let i = 0; i < n; i++) {
+    const c = comps[i]
     const p = (c.phase0 - c.omega * t) % TAU
     out[i] = p < 0 ? p + TAU : p
   }
-  out.length = set.components.length
+  out.length = n
   return out
 }
+
+let lastShoalDomLen = -1
+let lastShoalFull = 0.5
+let lastShoalInvFull = 2
 
 /**
  * How much of the wave survives at a given water depth: none on the shore, all of it once
@@ -170,9 +177,14 @@ export function wavePhases(set: WaveSet, t: number, out: number[] = []): number[
  */
 export function shoalFactor(depth: number, dominantLength: number): number {
   if (!(depth > 0)) return 0
-  const full = Math.max(0.5, dominantLength * 0.1)
-  if (depth >= full) return 1
-  const x = depth / full
+  if (dominantLength !== lastShoalDomLen) {
+    lastShoalDomLen = dominantLength
+    const scaled = dominantLength * 0.1
+    lastShoalFull = scaled > 0.5 ? scaled : 0.5
+    lastShoalInvFull = 1 / lastShoalFull
+  }
+  if (depth >= lastShoalFull) return 1
+  const x = depth * lastShoalInvFull
   return x * x * (3 - 2 * x)
 }
 
@@ -181,6 +193,7 @@ export function shoalFactor(depth: number, dominantLength: number): number {
  * Geometric components only: this is the drawn surface.
  */
 export function waveOffset(set: WaveSet, phases: readonly number[], x: number, z: number): number {
+  if (set.amplitude === 0) return 0
   let h = 0
   const comps = set.components
   for (let i = 0, n = comps.length; i < n; i++) {
@@ -210,6 +223,7 @@ export function waveSlope(set: WaveSet, phases: readonly number[], x: number, z:
 
 /** Vertical velocity of the surface at (x, z): what a floating thing is pushed with. */
 export function waveVerticalSpeed(set: WaveSet, phases: readonly number[], x: number, z: number): number {
+  if (set.amplitude === 0) return 0
   let v = 0
   const comps = set.components
   for (let i = 0, n = comps.length; i < n; i++) {
