@@ -415,6 +415,8 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
    line of help and the quiet links. Other panels open over it as glass. */
 .galaxy-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .galaxy-canvas:active { cursor: grabbing; }
+.pointing-sun .galaxy-canvas { cursor: pointer; }
+.galaxy-world-focus-ring.sun { border: 1px solid #ffefd399; box-shadow: 0 0 12px #f7c88255; }
 .galaxy-open .lobby-stage { pointer-events: none; }
 .galaxy-open .lobby-panels, .galaxy-open .lobby-footer { visibility: hidden; }
 .galaxy-ui { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 16px max(18px, env(safe-area-inset-bottom)); }

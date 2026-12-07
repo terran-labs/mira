@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pickLobbyTarget, pickWorld } from '../../src/ui/galaxy/Galaxy'
+import { defaultForChannel, sunPortal } from '../../shared/params'
 
 const world = (id: string, x: number, y: number, radius: number, depth: number) => ({ id, x, y, radius, visible: true, depth })
 
@@ -34,5 +35,15 @@ describe('caption tap', () => {
     expect(pickLobbyTarget([front, back], sun, 110, 100, 22, 'back')).toBe('front')
     expect(pickLobbyTarget([front, back], sun, 117, 100, 22, 'back')).toBeUndefined()
     expect(pickLobbyTarget([front, back], sun, 117, 100, 22)).toBeUndefined()
+  })
+
+  it('opens the Sun only on an exposed part of its disc with the portal enabled', () => {
+    const beta = defaultForChannel(sunPortal.def, 'beta'), production = defaultForChannel(sunPortal.def, 'production')
+    expect(sunPortal.def.scope).toBe('client')
+    expect(pickLobbyTarget([front, back], sun, 117, 100, 22, undefined, beta)).toBe('sun')
+    expect(pickLobbyTarget([front, back], sun, 117, 100, 22, undefined, production)).toBeUndefined()
+    expect(pickLobbyTarget([front, back], sun, 110, 100, 22, undefined, beta)).toBe('front')
+    expect(pickLobbyTarget([front, back], sun, 110, 100, 22, 'back', beta)).toBe('front')
+    expect(pickLobbyTarget([front, back], sun, 128, 100, 22, undefined, beta)).toBe('back')
   })
 })
