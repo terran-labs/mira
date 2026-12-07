@@ -200,11 +200,14 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
       if (finest === data.cell && distance < (field.morphBand.value.x - 1) * finest) return sampler.heightAt(x, z)
+      const halfR = radius * 0.5
       for (let level = 0; level < ringCount; level++) {
         const ring = rings[level]
         const s = ring.scale.x, invS = 1 / s
         const ix = Math.floor((x - ring.position.x) * invS), iz = Math.floor((z - ring.position.z) * invS)
-        const hx = ringHole(eyeX, s), hz = ringHole(eyeZ, s)
+        const hx = level ? ringHole(eyeX, s) : 0, hz = level ? ringHole(eyeZ, s) : 0
+        const holeMinX = hx - halfR, holeMaxX = hx + halfR
+        const holeMinZ = hz - halfR, holeMaxZ = hz + halfR
         // Away from the morph strip the first cell contains the point. A moving
         // vertex can shift its triangle by at most one cell along either axis.
         for (let jo = 0; jo < 3; jo++) {
@@ -213,7 +216,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
           for (let io = 0; io < 3; io++) {
             const i = ix + CELL_OFFSETS[io]
             if (i < -radius || i >= radius) continue
-            if (level && i >= hx - radius / 2 && i < hx + radius / 2 && j >= hz - radius / 2 && j < hz + radius / 2) continue
+            if (level && i >= holeMinX && i < holeMaxX && j >= holeMinZ && j < holeMaxZ) continue
             const h = cellHeight(s, ring.position.x, ring.position.z, i, j, x, z)
             if (!Number.isNaN(h)) return h
           }
