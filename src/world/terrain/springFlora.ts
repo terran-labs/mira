@@ -12,14 +12,14 @@ interface Plant {
   visible(): boolean
 }
 interface Active {
-  plant: Plant; hinge: RAPIER.RigidBody; lean: Lean
-  x: number; z: number; touching: boolean
+  plant: Plant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
+  x: number; z: number; yawSin: number; yawCos: number; touching: boolean
 }
-const up = new THREE.Vector3(0, 1, 0)
-const axis = new THREE.Vector3(), tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion()
+const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
 const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
+const chassisScratch: RAPIER.Collider[] = []
 
 /** Root-pivoted compound shapes. Only the nearest tile image has a physics body. */
 export class SpringFlora {
@@ -39,25 +39,31 @@ export class SpringFlora {
   step(body: RAPIER.RigidBody, dt: number) {
     if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos), v = body.linvel(velocity)
+    const px = p.x, py = p.y, pz = p.z
     const size = this.size, half = this.halfSize
-    const cands = this.index.candidates(p.x, p.z)
+    const cands = this.index.candidates(px, pz)
     for (let c = 0; c < cands.length; c++) {
       const plant = cands[c]
-      if (Math.abs(p.y - plant.y) > 65) continue
-      const rx = plant.x - p.x, rz = plant.z - p.z
-      const x = rx >= -half && rx <= half ? plant.x : nearestImage(plant.x, p.x, size)
-      const z = rz >= -half && rz <= half ? plant.z : nearestImage(plant.z, p.z, size)
-      const dx = p.x - x, dz = p.z - z
+      if (Math.abs(py - plant.y) > 65) continue
+      const rx = plant.x - px, rz = plant.z - pz
+      const x = rx >= -half && rx <= half ? plant.x : nearestImage(plant.x, px, size)
+      const z = rz >= -half && rz <= half ? plant.z : nearestImage(plant.z, pz, size)
+      const dx = px - x, dz = pz - z
       if (dx * dx + dz * dz > 4225 || !plant.visible()) continue
       const existing = this.active.get(plant)
       if (existing && existing.x === x && existing.z === z) continue
       if (existing) this.remove(existing)
+      const halfYaw = plant.yaw * 0.5
+      const yawSin = Math.sin(halfYaw), yawCos = Math.cos(halfYaw)
       const hinge = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
-        .setTranslation(x, plant.y, z).setRotation(rotation.setFromAxisAngle(up, plant.yaw)))
+        .setTranslation(x, plant.y, z).setRotation(rotation.set(0, yawSin, 0, yawCos)))
       const shapes = plant.shapes()
-      for (let s = 0; s < shapes.length; s++) this.world.createCollider(shapes[s].setFriction(0.45)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
-      const entry: Active = { plant, hinge, x, z, lean: newLean(), touching: false }
+      const colliders: RAPIER.Collider[] = new Array(shapes.length)
+      for (let s = 0; s < shapes.length; s++) {
+        colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+      }
+      const entry: Active = { plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(), touching: false }
       this.active.set(plant, entry)
       this.activeList.push(entry)
     }
@@ -65,26 +71,34 @@ export class SpringFlora {
     if (list.length === 0) return
     let liftBudget = Math.max(0, 10 - v.y)
     let speed = -1
-    let bodyNumColliders = -1
+    let chassisReady = false
     let bodyMass = -1
     const stemK = 17 * sceneryStemStrength.value + 1
     const maxBend = floraBend.value
     for (let k = list.length - 1; k >= 0; k--) {
       const entry = list[k]
       const { plant, hinge, x, z, lean } = entry
-      const dx = p.x - x, dz = p.z - z
+      const dx = px - x, dz = pz - z
       const d2 = dx * dx + dz * dz
-      if (d2 > 4225 || Math.abs(p.y - plant.y) > 65 || !plant.visible()) { this.removeAt(k); continue }
+      if (d2 > 4225 || Math.abs(py - plant.y) > 65 || !plant.visible()) { this.removeAt(k); continue }
       let touching = false
       const reach = plant.radius + 8
       if (d2 < reach * reach) {
-        if (bodyNumColliders < 0) bodyNumColliders = body.numColliders()
-        const hingeColliders = hinge.numColliders()
-        for (let i = 0; i < bodyNumColliders && !touching; i++) {
-          const chassis = body.collider(i)
-          if (chassis.isSensor()) continue
-          for (let j = 0; j < hingeColliders; j++) {
-            if (chassis.contactCollider(hinge.collider(j), 0.12, hit)) { touching = true; break }
+        if (!chassisReady) {
+          chassisReady = true
+          chassisScratch.length = 0
+          const n = body.numColliders()
+          for (let i = 0; i < n; i++) {
+            const c = body.collider(i)
+            if (!c.isSensor()) chassisScratch.push(c)
+          }
+        }
+        const plantColliders = entry.colliders
+        const pcLen = plantColliders.length
+        for (let i = 0; i < chassisScratch.length && !touching; i++) {
+          const chassis = chassisScratch[i]
+          for (let j = 0; j < pcLen; j++) {
+            if (chassis.contactCollider(plantColliders[j], 0.12, hit)) { touching = true; break }
           }
         }
       }
@@ -109,14 +123,21 @@ export class SpringFlora {
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
       recover(lean, dt, stemK, 4, maxBend)
       const angleSq = lean.x * lean.x + lean.z * lean.z
-      tilt.identity()
+      let tx = 0, tz = 0, tw = 1
       if (angleSq > 0) {
-        const angle = Math.sqrt(angleSq), invAngle = 1 / angle
-        tilt.setFromAxisAngle(axis.set(lean.z * invAngle, 0, -lean.x * invAngle), angle)
+        const angle = Math.sqrt(angleSq)
+        const s = Math.sin(angle * 0.5) / angle
+        tx = lean.z * s
+        tz = -lean.x * s
+        tw = Math.cos(angle * 0.5)
       }
-      hinge.setNextKinematicRotation(rotation.setFromAxisAngle(up, plant.yaw).premultiply(tilt))
+      tilt.set(tx, 0, tz, tw)
+      const yc = entry.yawCos, ys = entry.yawSin
+      rotation.set(tx * yc - tz * ys, tw * ys, tz * yc + tx * ys, tw * yc)
+      hinge.setNextKinematicRotation(rotation)
       plant.draw(tilt)
     }
+    if (chassisReady) chassisScratch.length = 0
   }
   private removeAt(idx: number) {
     const list = this.activeList
