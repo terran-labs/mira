@@ -43,7 +43,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin,
   time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -79,7 +79,12 @@ const QUALITY_SHARE = [0, 0.35, 0.6, 0.8, 1, 1] as const
 const GILLS = 72
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
-const fall = (lo: number, hi: number, x: N): N => float(1).sub(smoothstep(lo, hi, x))
+const hermite = (x: N, lo: number, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const fall = (lo: number, hi: number, x: N): N => float(1).sub(hermite(x, lo, 1 / (hi - lo)))
 
 /** Metres a grotto's middle keeps from each thing that has its own ground. */
 export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
@@ -313,8 +318,8 @@ export class Grottos implements System {
     this.group.name = 'grottos'
     const bio = attribute('bio', 'vec4'), zone = bio.x
     // Where on the mushroom, from the zone: stalk, the underside with its gills, the rolled rim, the dome.
-    const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone).toVar()
-    const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone)).toVar()
+    const onStalk = fall(0.7, 0.95, zone), onDome = hermite(zone, 3.3, 1 / 0.6).toVar()
+    const onRim = hermite(zone, 2.4, 1 / 0.6).mul(fall(3.0, 3.7, zone)).toVar()
     // The stand's species, read from the mesh being drawn: one material and one pipeline for
     // every species, as a jet's plume reads its thruster (`JetPlume.ts`). Cache last object lookup across all 8 callbacks.
     let lastGrottoObj: THREE.Object3D | undefined
@@ -344,19 +349,19 @@ export class Grottos implements System {
       If(d.greaterThan(0.001), () => {
         const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
         const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
-        const m0 = smoothstep(0.16, 0.3, grain).mul(marking.x)
+        const m0 = hermite(grain, 0.16, 1 / 0.14).mul(marking.x)
         const m1 = float(0).toVar()
         const m2 = float(0).toVar()
         const m3 = float(0).toVar()
         If(marking.y.greaterThan(0.001), () => {
           const across = vec2(bio.y, bio.w).length()
-          m1.assign(smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7))
+          m1.assign(hermite(sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x)), 0.15, 1 / 0.65).mul(marking.y).mul(0.7))
         })
         If(marking.z.greaterThan(0.001), () => {
-          m2.assign(smoothstep(-0.1, 0.9, sin(angle.mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
+          m2.assign(hermite(sin(angle.mul(pattern.z).add(grain.mul(0.7))), -0.1, 1).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
         })
         If(marking.w.greaterThan(0.001), () => {
-          m3.assign(smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55))
+          m3.assign(hermite(mx_noise_float(positionGeometry.mul(11)), 0.42, 1 / 0.28).mul(marking.w).mul(0.55))
         })
         const m = max(max(m0, m1), max(m2, m3))
         out.x.assign(m.mul(d))
@@ -416,8 +421,8 @@ export class Grottos implements System {
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
         const out = zone.sub(1).clamp(0, 1).toVar()
-        const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
-        const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
+        const under = fall(-0.3, 0.25, normalWorld.y)
+        const underside = hermite(zone, 0.75, 1 / 0.3).mul(fall(2.0, 2.35, zone)).mul(under)
         const gillLight = float(0).toVar()
         const u = underside.toVar()
         If(u.greaterThan(0.001), () => {
@@ -426,7 +431,7 @@ export class Grottos implements System {
           const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
           const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
           const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-          const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
+          const gills = hermite(mix(fine, max(fine, forked.mul(0.85)), hermite(out, 0.45, 1 / 0.3)), 0.3, 1 / 0.65)
           const pool = float(0).toVar()
           If(out.lessThan(0.999), () => { pool.assign(float(1).sub(out).pow(1.7)) })
           gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoEmber.w))
