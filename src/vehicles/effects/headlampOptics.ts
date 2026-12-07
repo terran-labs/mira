@@ -126,6 +126,8 @@ export interface HeadlampMount {
   readonly local: T.Matrix4
   /** The unit's rotation in the vehicle's frame. */
   readonly quat: T.Quaternion
+  /** Conjugate of `quat`, precomputed so per-frame aim transforms allocate nothing. */
+  readonly quatConj: T.Quaternion
   /** The centre of the lens in the vehicle's frame, metres. */
   readonly at: T.Vector3
   readonly pod: boolean
@@ -144,18 +146,21 @@ export function headlampMounts(kind: string, pose: LampPose, size = 1): Headlamp
     // The unit faces -Z: its +Z is the way into the body.
     const z = face.clone().negate(), x = new T.Vector3().crossVectors(UP, z).normalize(), y = new T.Vector3().crossVectors(z, x)
     const quat = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z))
+    const quatConj = quat.clone().conjugate()
     const at = new T.Vector3(pose.x * side, pose.y, pose.z).multiplyScalar(size).addScaledVector(face, fit.proud * size)
     const local = new T.Matrix4().compose(at, quat, new T.Vector3(fit.rx * size, fit.ry * size, fit.depth * size))
-    return { local, quat, at, pod: fit.pod }
+    return { local, quat, quatConj, at, pod: fit.pod }
   })
 }
 
 /** A surface of revolution about Z from a profile of [radius, height toward the viewer], facing -Z; `tip` closes it at that height. */
 function revolve(profile: readonly (readonly [number, number])[], part: number, tip: number | null, outward: boolean): { position: number[]; normal: number[]; part: number[]; index: number[] } {
   const position: number[] = [], index: number[] = []
+  const cosS = new Float64Array(SEGMENTS), sinS = new Float64Array(SEGMENTS)
+  const stepA = (Math.PI * 2) / SEGMENTS
+  for (let s = 0; s < SEGMENTS; s++) { const a = s * stepA; cosS[s] = Math.cos(a); sinS[s] = Math.sin(a) }
   for (const [r, h] of profile) for (let s = 0; s < SEGMENTS; s++) {
-    const a = s / SEGMENTS * Math.PI * 2
-    position.push(Math.cos(a) * r, Math.sin(a) * r, -h)
+    position.push(cosS[s] * r, sinS[s] * r, -h)
   }
   const quad = (a: number, b: number, c: number, d: number) => outward ? index.push(a, b, c, b, d, c) : index.push(a, c, b, b, c, d)
   for (let k = 0; k + 1 < profile.length; k++) for (let s = 0; s < SEGMENTS; s++) {
@@ -218,7 +223,7 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   // lampAim is per-instance constant: hoist aim and its orthonormal basis (u, v) to vertex varyings
   // so both lensRay and lensShade skip normalize(cross(up, aim)) and cross(aim, u) per fragment.
   const aimRaw = normalize(attribute('lampAim', 'vec3')).toVar() as N
-  const uRaw = normalize(cross(vec3(0, 1, 0), aimRaw)).toVar() as N
+  const uRaw = normalize(vec3(aimRaw.z, 0, aimRaw.x.negate())).toVar() as N
   const vRaw = cross(aimRaw, uRaw) as N
   const aim = aimRaw.toVarying('vLampAim') as N
   const uBasis = uRaw.toVarying('vLampU') as N
@@ -230,20 +235,27 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   // output for an instant switch, and feed the physical projector during a fade.
   const vHotLight = vec4(light.xyz.mul(hotExposureNode()).mul(fading), light.w).toVarying('vHeadlampLight')
   const P = positionGeometry as N
+  // Compute lens-local view vector once inside lens > 0.5 so lensRay and lit bowl specular
+  // share one normalize + quaternion rotation instead of evaluating both twice.
+  const lensView = Fn(() => {
+    const v = vec3(0, 0, 1).toVar() as N
+    If(lens.greaterThan(0.5), () => {
+      // turn(unitVec, unitQuat) preserves unit length: skip redundant outer normalize().
+      v.assign(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)))
+    })
+    return v
+  })().toVar() as N
   // Guard all interior lens optics (refract, atan, 3x sin, exp, normalize) behind lens > 0.5
   // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
   const lensRay = Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar() as N
+    const out = vec3(0, 0, 0).toVar() as N
     If(lens.greaterThan(0.5), () => {
-      // turn(unitVec, unitQuat) preserves unit length: skip redundant outer normalize().
-      const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)).toVar() as N
       const glass = normalize(normalGeometry) as N
-      const inward = refract(view.negate(), glass, float(1 / 1.45)).toVar() as N
+      const inward = refract(lensView.negate(), glass, float(1 / 1.45)).toVar() as N
       const back = aim.negate().toVar() as N
       const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))).toVar() as N
       const qx = dot(hit, uBasis).toVar() as N, qy = dot(hit, vBasis).toVar() as N
-      const r = length(vec2(qx, qy)) as N
-      out.assign(vec4(qx, qy, r, max(dot(view, aim), float(0))))
+      out.assign(vec3(qx, qy, length(vec2(qx, qy))))
     })
     return out
   })().toVar() as N
@@ -270,10 +282,9 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
           .add(tangent.mul(flute.mul(.55).mul(sparkle)))
           .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))).toVar() as N
         innerSum.addAssign(bowlNormal.mul(inB))
-        // Skip duplicate view quaternion transform and s^8 spark when headlamps are off.
+        // Reuse lensView when lit instead of recomputing normalize + quaternion rotation.
         If(isLit, () => {
-          const view = turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w)) as N
-          const s1 = abs(dot(bowlNormal, view)).toVar() as N
+          const s1 = abs(dot(bowlNormal, lensView)).toVar() as N
           const s2 = s1.mul(s1).toVar() as N
           const s4 = s2.mul(s2).toVar() as N
           const spark = s4.mul(s4) as N
@@ -289,9 +300,10 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       // turn(inner, q) is unit-length and cameraViewMatrix is orthonormal: skip redundant normalize().
       const innerView = cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz as N
       const lit = float(0).toVar() as N
-      // Skip core exp() when headlamps are off or outside r <= 0.9 (exp(-(0.9/0.24)^2) < 1e-6).
+      // Skip onAxis dot and core exp() when headlamps are off or outside r <= 0.9 (exp(-(0.9/0.24)^2) < 1e-6).
       If(isLit, () => {
-        const onAxis = lensRay.w.mul(lensRay.w) as N
+        const axisCos = max(dot(lensView, aim), float(0)).toVar() as N
+        const onAxis = axisCos.mul(axisCos) as N
         const core = float(0).toVar() as N
         If(r.lessThan(0.9), () => {
           const rCore = r.mul(1 / .24).toVar() as N
@@ -339,15 +351,21 @@ export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBa
   m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
   const depthTex = new GatedViewportDepthTexture()
   // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
-  // hotExposure once per vertex, pack into one vec4 varying, and collapse inactive-half quads to zero area.
+  // hotExposure once per vertex, skip hotExposure on the inactive water half, and collapse inactive quads.
   const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVar() as N
-  const light = attribute('glareLight', 'vec4')
-  const vGlare = vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), sideVert)
-    .toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
+  const light = attribute('glareLight', 'vec4') as N
+  const glareVisible = sideVert.greaterThan(0.001).toVar()
+  const vGlare = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar() as N
+    If(glareVisible, () => {
+      out.assign(vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), sideVert))
+    })
+    return out
+  })().toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
   // Three applies the lamp's instance matrix before positionNode. Retain that transform
   // on the active water half. The zero-duration profile keeps the shipped vertex path.
   const placed = fading.greaterThan(0).select(positionLocal, positionGeometry)
-  m.positionNode = sideVert.greaterThan(.001).select(placed, vec3(0))
+  m.positionNode = glareVisible.select(placed, vec3(0))
   m.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
@@ -395,7 +413,7 @@ export function glareFacing(facing: number): number {
 }
 
 const hidden = new T.Matrix4().makeScale(0, 0, 0)
-const world = new T.Matrix4(), worldQuat = new T.Quaternion(), lampQuat = new T.Quaternion(), inverse = new T.Quaternion()
+const world = new T.Matrix4(), worldQuat = new T.Quaternion(), lampQuat = new T.Quaternion()
 const at = new T.Vector3(), toEye = new T.Vector3(), aimLocal = new T.Vector3(), aimWorld = new T.Vector3(), scale = new T.Vector3(), glareAt = new T.Vector3()
 
 function uploadBatch(mesh: T.InstancedMesh, attrs: readonly T.InstancedBufferAttribute[], n: number): void {
@@ -535,7 +553,7 @@ export class HeadlampBatch {
         this.housing.setMatrixAt(i, world)
         writeCurvePivot(this.housing.geometry, i, vehicle)
         lampQuat.multiplyQuaternions(worldQuat, mount.quat)
-        aimLocal.copy(axis).applyQuaternion(inverse.copy(mount.quat).conjugate())
+        aimLocal.copy(axis).applyQuaternion(mount.quatConj)
         this.housingQuat.setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
         this.housingAim.setXYZ(i, aimLocal.x, aimLocal.y, aimLocal.z)
         const e = HEADLAMP_EMISSION * glow
