@@ -3,6 +3,14 @@
  * This module never fetches resources or retries a missing resource on latest.
  */
 const VERSION = /^v?(\d+\.\d+\.\d+)$/ // Same grammar as server/worker.ts.
+const FROZEN_FAMILY_RE = /^\/(?:models|brand\/licenses|welcome)\//
+
+function stripQueryHash(resource: string): string {
+  const q = resource.indexOf('?')
+  const h = resource.indexOf('#')
+  const cut = q < 0 ? h : h < 0 ? q : q < h ? q : h
+  return cut < 0 ? resource : resource.slice(0, cut)
+}
 
 function version(value: string): string {
   const matched = VERSION.exec(value.trim())
@@ -28,16 +36,17 @@ export function createFrozenResourceResolver(entryHref: string) {
       // Only these production static-resource families belong to this policy.
       // External, data/blob, protocol-relative and network endpoint URLs pass through.
       if (!resource.startsWith('/') || resource.startsWith('//')) return resource
-      const existing = pathVersion(resource.split(/[?#]/)[0]!)
+      const bare = stripQueryHash(resource)
+      const existing = pathVersion(bare)
       if (existing !== null) {
         if (selected !== null && existing !== selected) throw new Error('Conflicting frozen resource version')
         return resource
       }
       // The Welcome pictures too, so a pinned build shows its own release's pictures.
-      if (!/^\/(?:models|brand\/licenses|welcome)\//.test(resource)) return resource
+      if (!FROZEN_FAMILY_RE.test(resource)) return resource
       if (selected === null) return resource
       const parsed = new URL(resource, entry.origin)
-      if (parsed.pathname !== resource.split(/[?#]/)[0]) throw new Error('Invalid frozen resource path')
+      if (parsed.pathname !== bare) throw new Error('Invalid frozen resource path')
       return `/v/${selected}${resource}`
     },
   })
