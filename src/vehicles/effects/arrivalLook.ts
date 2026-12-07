@@ -25,7 +25,7 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,smoothstep,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
@@ -33,6 +33,13 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/ac
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const hermite = (x: N, e0: number | N, invSpan: number): T.Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number | N, invSpan: number): T.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
 
 /** Seconds the release (shock ring, flung shell, silhouette fade) takes. */
 export const RELEASE_SECONDS = .9
@@ -130,7 +137,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
       If(needCloud, () => {
         // Soft all the way to the rim, so it reads as a cloud and not a ball.
         // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
-        const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
+        const density = mix(float(.45), float(1), hermite(inflow.mul(.75).add(churn.mul(.35)), -.5, 1)).mul(hermite(facing, .05, 1.25))
         out.x.assign(density.mul(vVolA.x))
       })
     })
@@ -156,7 +163,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
     return out
   })().toVar()
   // Mostly the accent; the body colour only shades the deeper folds.
-  const tint = mix(u.accent, u.body, smoothstep(.1, .7, churn).mul(.45))
+  const tint = mix(u.accent, u.body, hermite(churn, .1, 1 / .6).mul(.45))
   const d = vVolA.w
   m.colorNode = tint.mul(cloud.mul(float(1.1).sub(d.mul(.3))).add(float(.35).sub(d.mul(.05)))).add(vec3(1, 1, 1).mul(core.mul(float(1.8).sub(d.mul(.6))))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain)
   m.opacityNode = clamp(cloud.mul(d.mul(1.1).add(1.5)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
@@ -195,7 +202,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
       })
       const d = vGndA.w
       out.xyz.assign(u.accent.mul(pool.mul(float(1.6).sub(d.mul(.7)))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
-      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1)))
+      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(invHermite(r, .95, 20)).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
@@ -229,10 +236,10 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     const lit = f2.mul(fadeLevel).toVar()
     If(day.greaterThan(0.001), () => {
       lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
-      const rim = smoothstep(.15, .45, facing).mul(float(1).sub(smoothstep(.45, .8, facing)))
-      const daytime = u.accent.mul(.22).mul(smoothstep(.5, .9, facing)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
+      const rim = hermite(facing, .15, 1 / .3).mul(invHermite(facing, .45, 1 / .35))
+      const daytime = u.accent.mul(.22).mul(hermite(facing, .5, 2.5)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
       col.addAssign(daytime.mul(fadeLevel).mul(day))
-      op.assign(mix(lit.mul(.8), fadeLevel.mul(smoothstep(.1, .35, facing)).mul(1.6), day))
+      op.assign(mix(lit.mul(.8), fadeLevel.mul(hermite(facing, .1, 4)).mul(1.6), day))
     }).Else(() => {
       op.assign(lit.mul(.8))
     })
@@ -268,7 +275,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     const rel = vGhost.y.toVar()
     If(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001)), () => {
       const still = float(1).sub(u.progress)
-      const sweep = vGhost.x.greaterThan(0.001).select(smoothstep(u.front.sub(.06), u.front.add(.06), y), float(0))
+      const sweep = vGhost.x.greaterThan(0.001).select(hermite(y, u.front.sub(.06), 1 / .12), float(0))
       const unresolved = mix(still, sweep, vGhost.x).mul(rel).toVar()
       // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
       const line = float(0).toVar()
@@ -346,7 +353,7 @@ export class ArrivalLook {
       const r2 = flashP.lengthSq().toVar()
       // Skip sqrt and smoothstep on the 21.5% transparent outer corners (r >= 1).
       If(r2.lessThan(1.0), () => {
-        const f = float(1).sub(smoothstep(0, 1, r2.sqrt())).toVar()
+        const f = invHermite(r2.sqrt(), 0, 1).toVar()
         out.assign(f.mul(f).mul(this.flashStrength))
       })
       return out
