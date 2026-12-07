@@ -1251,9 +1251,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   const snowSkyShadow = vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(snowShadowAmt)
+  // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
+  // Skip daylightAt + mix on >99.99% of terrain pixels without Alpine kerb markers.
+  const kerbMarkerEmissive = Fn(() => {
+    const out = vec3(0).toVar()
+    const m = lookAux.z.toVar()
+    If(m.greaterThan(0.001), () => {
+      out.assign(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(m).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
+    })
+    return out
+  })()
   const baseEmissive: GroundNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
-    // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
-    .add(mix(vec3(1.0, 0.56, 0.16), vec3(0.4, 0.78, 1.0), zone).mul(lookAux.z).mul(float(1).sub(daylightAt(positionWorld, sunDaylight))).mul(0.22))
+    .add(kerbMarkerEmissive)
 
   const spark = Fn(() => {
     const s = float(0).toVar()
