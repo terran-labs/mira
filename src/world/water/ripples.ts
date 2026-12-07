@@ -1,6 +1,12 @@
 import { waterWakeLook } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, float, max, renderGroup, texture, uniform, uniformArray, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, float, max, renderGroup, texture, uniform, uniformArray, uv, vec2, vec3, vec4 } from 'three/tsl'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const vec2Hermite0 = (x: any, invSpan: number): any => {
+  const u = x.mul(invSpan).clamp(0, 1).toVar()
+  return u.mul(u).mul(vec2(3).sub(u.mul(2)))
+}
 import { defineParam } from '../../../shared/params'
 import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
 
@@ -114,7 +120,7 @@ export class Ripples {
   }
   private sampleCoord(p:any,lighting=false):any {
     // Since 0.06 < 0.5, smoothstep(0, 0.06, p) * smoothstep(0, 0.06, 1 - p) === smoothstep(0, 0.06, min(p, 1 - p)).
-    const e2=smoothstep(vec2(0),vec2(.06),p.min(float(1).sub(p))).toVar()
+    const e2=vec2Hermite0(p.min(float(1).sub(p)), 1 / 0.06).toVar()
     return this.sampleHeight(p,lighting).mul(e2.x.mul(e2.y)).mul(this.active)
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -144,7 +150,7 @@ export class Ripples {
         const absLocal: any=local.abs().toVar()
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const p=local.mul(this.invExtent).add(.5).toVar()
-          const e2=smoothstep(vec2(0),vec2(.06),vec2(.5).sub(absLocal.mul(this.invExtent))).toVar()
+          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
           out.assign(this.sampleHeight(p,false).mul(e2.x.mul(e2.y)).mul(this.active).mul(this.lift))
         })
       })
@@ -166,7 +172,7 @@ export class Ripples {
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const coord=local.mul(this.invExtent).add(.5).toVar()
           const inv=this.invCells
-          const e2=smoothstep(vec2(0),vec2(.06),vec2(.5).sub(absLocal.mul(this.invExtent))).toVar()
+          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
           const scale=this.slopeScale.mul(e2.x.mul(e2.y))
           // Difference total (r) and calm (b) channels together, then apply wakeSheen once to the vec2 gradient.
           const sR=this.source.sample(coord.add(vec2(inv,0))).level(float(0)).rb
@@ -239,7 +245,7 @@ export class Ripples {
         })
         impulse.assign(sum)
       })
-      const e2=smoothstep(vec2(0),vec2(.03),uvCur.min(float(1).sub(uvCur))).toVar()
+      const e2=vec2Hermite0(uvCur.min(float(1).sub(uvCur)), 1 / 0.03).toVar()
       const edge=e2.x.mul(e2.y).toVar()
       const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
       const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
