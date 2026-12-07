@@ -374,10 +374,10 @@ export function volumetricFog(
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-8).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
-      const viewLen = viewLenSq.mul(invViewLen)
+      const viewLen = viewLenSq.mul(invViewLen).toVar()
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const origin = camera.camPos
-      const end = min(viewLen, reach)
+      const end = min(viewLen, reach).toVar()
       const cosine = dot(direction, towardLight).toVar()
       const g2 = g.mul(g).toVar()
       const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
@@ -390,15 +390,20 @@ export function volumetricFog(
       const skyTerm = skylight.mul(fill).toVar()
       const originYPlusR = origin.y.add(radius).toVar()
       // Hoist ray-horizontal invariants out of the march loop so curved-world inverse projection
-      // skips radial.xz.length() (sqrt) and 2 divisions on every step.
-      const dirHorizSq = dot(direction.xz, direction.xz).toVar()
-      const invDirHoriz = inverseSqrt(dirHorizSq.max(1e-10)).toVar()
-      const dirHorizLen = dirHorizSq.mul(invDirHoriz).toVar()
-      const dirHorizUnit = direction.xz.mul(invDirHoriz).toVar()
+      // skips radial.xz.length() (sqrt) and 2 divisions on every step, and skip them on flat worlds.
+      const dirHorizLen = float(0).toVar()
+      const dirHorizUnit = vec2(0, 0).toVar()
+      If(invR.greaterThan(0), () => {
+        const dirHorizSq = dot(direction.xz, direction.xz).toVar()
+        const invDirHoriz = inverseSqrt(dirHorizSq.max(1e-10)).toVar()
+        dirHorizLen.assign(dirHorizSq.mul(invDirHoriz))
+        dirHorizUnit.assign(direction.xz.mul(invDirHoriz))
+      })
       const hasVolume = density.greaterThan(1e-7).toVar()
       const hasHaze = hazeDensity.greaterThan(1e-7).toVar()
       const negInvFalloff = invFalloff.negate().toVar()
       const negHazeInvHeight = hazeInvHeight.negate().toVar()
+      const invRayLitFirst = float(1).div(reach.mul(FOG_RAY_LIT_FIRST)).toVar()
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
       const negInvBankHeight = banks ? float(-1).div(banks.height.max(1)).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
@@ -499,13 +504,17 @@ export function volumetricFog(
         glowAll.addAssign(glowing)
         // Only what is in shadow counts toward the dark ray and the trough.
         If(lit.lessThan(0.999), () => {
-          const outside = smoothstep(float(0), reach.mul(FOG_RAY_LIT_FIRST), litSoFar).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE)
-          farShaded.addAssign(glowing.mul(lit.oneMinus()).mul(outside))
-          shaded.addAssign(lit.oneMinus().mul(drawn.add(sigma)).mul(step))
+          const outT = litSoFar.mul(invRayLitFirst).clamp(0, 1).toVar()
+          const outside = outT.mul(outT).mul(float(3).sub(outT.mul(2))).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE)
+          const litInv = lit.oneMinus().toVar()
+          farShaded.addAssign(glowing.mul(litInv).mul(outside))
+          shaded.addAssign(litInv.mul(drawn.add(sigma)).mul(step))
         })
         litSoFar.addAssign(lit.mul(step))
-        radiance.addAssign(skyTerm.mul(alpha).mul(transmission))
-        transmission.mulAssign(float(1).sub(alpha))
+        If(hasVolume, () => {
+          radiance.addAssign(skyTerm.mul(alpha).mul(transmission))
+          transmission.mulAssign(float(1).sub(alpha))
+        })
         from.assign(to)
       })
       // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
