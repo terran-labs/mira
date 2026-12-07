@@ -211,24 +211,39 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
     : float(0)
 
-  const shade: N = float(1).add(tone.sub(0.5).mul(0.42).mul(bedSeen)).add(laminae.mul(0.04)).add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
+  const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
+  const shade: N = float(1)
+    .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
+    .add(hasBedding ? laminae.mul(0.04) : float(0))
+    .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
     // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
-    .mul(float(1).sub(parting.mul(0.6))).mul(float(1).sub(pit.mul(0.17)))
-    .mul(mix(float(1), smoothstep(0.0, 0.3, edge).mul(0.24).add(0.76), bedSeen))
+    .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
+    .mul(hasBedding ? mix(float(1), smoothstep(0.0, 0.3, edge).mul(0.24).add(0.76), bedSeen) : float(1))
     .mul(smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76))
   // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
-  const hue: N = mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
-    .mul(vec3(float(1).add(cast.mul(0.07).mul(bedSeen)), 1, float(1).sub(cast.mul(0.09).mul(bedSeen))))
+  const hue: N = hasBedding
+    ? mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
+      .mul(vec3(float(1).add(castSeen.mul(0.07)), 1, float(1).sub(castSeen.mul(0.09))))
+    : mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
   const body: N = hue.mul(shade).toVar()
   const pale = vec3(1.5, 1.46, 1.3)
+  const paleGain = vec3(1.5 * 0.9, 1.46 * 0.9, 1.3 * 0.9)
   const paint = (base: N): N => {
     if (!(siltShare > 0)) return base.mul(body)
-    const bCol = base.toVar()
-    const lum = bCol.dot(vec3(0.3, 0.55, 0.15)).toVar()
-    // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
-    return mix(bCol.mul(body), mix(bCol, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), silt)
+    return Fn(() => {
+      const bCol = base.toVar()
+      const out = bCol.mul(body).toVar()
+      const s = silt.toVar()
+      // Skip silt luminance dot + double mix on vertical rock walls and undersides (~65% of rock pixels).
+      If(s.greaterThan(0.001), () => {
+        const lum = bCol.dot(vec3(0.3, 0.55, 0.15))
+        // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
+        out.assign(mix(out, mix(bCol, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), s))
+      })
+      return out
+    })()
   }
-  const gain: N = mix(body, pale.mul(0.9), silt)
+  const gain: N = siltShare > 0 ? mix(body, paleGain, silt) : body
   const roughness: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
 
   // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
