@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, time, uv, vec2, vec3 } from 'three/tsl'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -281,11 +281,14 @@ export function riverPieces(
     const before = draped[i - 1], lip = draped[i], below = draped[i + 1]
     const drop = lip.y - below.y
     if (drop <= DROP_FALL || before.y - lip.y > RIVER_DRAPE_DEPTH) continue
-    const run = Math.hypot(lip.x - before.x, lip.z - before.z)
-    const along = Math.hypot(below.x - lip.x, below.z - lip.z) || 1
+    const rdx = lip.x - before.x, rdz = lip.z - before.z
+    const run = Math.sqrt(rdx * rdx + rdz * rdz)
+    const adx = below.x - lip.x, adz = below.z - lip.z
+    const along = Math.sqrt(adx * adx + adz * adz) || 1
     const speed = riverSpeed(run > 0 ? Math.max(0, before.y - lip.y) / run : 0, maxSpeed)
     const throw_ = Math.max(.5, speed * Math.sqrt(2 * drop / gravity))
-    const fx = lip.x + (below.x - lip.x) / along * throw_, fz = lip.z + (below.z - lip.z) / along * throw_
+    const invAlong = throw_ / along
+    const fx = lip.x + adx * invAlong, fz = lip.z + adz * invAlong
     // It lands on the receiving water where there is some, else at the level below the edge.
     const foot = { x: fx, y: Math.min(lip.y, Math.max(below.y, waterAt(fx, fz))), z: fz }
     const sheet = buildFallSheet(ground, lip, foot, width, gravity, maxSpeed)
@@ -367,12 +370,18 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
   const p = uv()
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
+    const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+    return t.mul(t).mul(float(3).sub(t.mul(2)))
+  }
+  const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
+    float(1).sub(hermite(x, e1, invSpan))
   const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
-  const vFall = vec2(p.y.sub(time.mul(1.2)), float(1).sub(smoothstep(80, 150, positionView.length()))).toVarying('vFall')
+  const vFall = vec2(p.y.sub(time.mul(1.2)), invHermite(positionView.length(), 80, 1 / 70)).toVarying('vFall')
   const travel = vFall.x
   // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
-  const edge = smoothstep(0, .2, p.x.min(float(1).sub(p.x))).toVar()
+  const edge = hermite(p.x.min(float(1).sub(p.x)), 0, 5).toVar()
   const ropes = Fn(() => {
     const coarse = float(0).toVar()
     // Skip both 3D Perlin noise octaves on zero-opacity sheet borders.
@@ -387,7 +396,7 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     })
     return coarse
   })()
-  const foam = smoothstep(.3, .75, ropes).toVar()
+  const foam = hermite(ropes, 0.3, 1 / 0.45).toVar()
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
