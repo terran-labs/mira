@@ -42,38 +42,66 @@ export function buildWings(detail: 0 | 1 | 2): { part: 'wings'; role: string; ge
   void detail // 29 triangles a side already: every level uses the same wing.
   const w = WINGS, rim = outline(w), n = rim.length
   // Inset ring: each point moved inward along the outline's averaged normal; root points stay on the centre line.
-  const inset = rim.map(([x, z], k) => {
-    const [px, pz] = rim[Math.max(0, k - 1)], [nx, nz] = rim[Math.min(n - 1, k + 1)]
+  const insetX = new Float64Array(n), insetZ = new Float64Array(n)
+  for (let k = 0; k < n; k++) {
+    const [x, z] = rim[k]
+    const [px, pz] = rim[k > 0 ? k - 1 : 0]
+    const [nx, nz] = rim[k + 1 < n ? k + 1 : n - 1]
     let dx = nz - pz, dz = -(nx - px)
-    const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l
+    const l = Math.sqrt(dx * dx + dz * dz) || 1
+    dx /= l; dz /= l
     // The outline runs clockwise seen from above, so (dz, -dx) rotated points inward; check by the centre.
-    if (dx * (3 - x) + dz * (0 - z) < 0) { dx = -dx; dz = -dz }
-    return x === 0 ? [0, z + Math.sign(-z) * w.bevel] : [x + dx * w.bevel, z + dz * w.bevel]
-  })
+    if (dx * (3 - x) - dz * z < 0) { dx = -dx; dz = -dz }
+    if (x === 0) {
+      insetX[k] = 0
+      insetZ[k] = z + (z < 0 ? w.bevel : z > 0 ? -w.bevel : 0)
+    } else {
+      insetX[k] = x + dx * w.bevel
+      insetZ[k] = z + dz * w.bevel
+    }
+  }
   const ridge: V3[] = [[0, w.ridge * .96, w.ridgeRootZ], [w.ridgeMidX, w.ridge, w.ridgeMidZ], [w.ridgeTipX, w.ridge * .98, w.ridgeTipZ]]
   const spine: V3 = [0, w.spine, w.spineZ]
   const m = new Mesh()
-  for (const side of [1, -1]) {
-    const v = (p: V3) => m.vert(side * p[0], p[1], p[2])
-    const r0 = rim.map(([x, z]) => v([x, 0, z])), r1 = inset.map(([x, z]) => v([x, w.rise, z]))
+  const mp = m.p
+  const r0 = new Array<number>(n), r1 = new Array<number>(n)
+  for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+    const side = sideIdx === 0 ? 1 : -1
+    for (let k = 0; k < n; k++) {
+      r0[k] = m.vert(side * rim[k][0], 0, rim[k][1])
+      r1[k] = m.vert(side * insetX[k], w.rise, insetZ[k])
+    }
     for (let k = 0; k + 1 < n; k++) m.quad(r0[k], r0[k + 1], r1[k + 1], r1[k])
     // Roof: zip the inset ring against the ridge as the ring sees it going round (root, out to
     // the tip, back to the root, then forward along the spine), always taking the shorter diagonal.
-    const rp = ridge.map(v), sp = v(spine)
-    const seq = [rp[0], rp[1], rp[2], rp[1], rp[0], sp]
-    const P = (i: number) => m.p.slice(i * 3, i * 3 + 3)
-    const d2 = (a: number, b: number) => { const A = P(a), B = P(b); return (A[0] - B[0]) ** 2 + (A[2] - B[2]) ** 2 }
+    const rp0 = m.vert(side * ridge[0][0], ridge[0][1], ridge[0][2])
+    const rp1 = m.vert(side * ridge[1][0], ridge[1][1], ridge[1][2])
+    const rp2 = m.vert(side * ridge[2][0], ridge[2][1], ridge[2][2])
+    const sp = m.vert(side * spine[0], spine[1], spine[2])
+    const seq = [rp0, rp1, rp2, rp1, rp0, sp]
     let i = 0, j = 0
     while (i < n - 1 || j < seq.length - 1) {
-      const ringNext = i < n - 1 && (j === seq.length - 1 || d2(r1[i + 1], seq[j]) < d2(r1[i], seq[j + 1]))
+      let ringNext = false
+      if (i < n - 1) {
+        if (j === seq.length - 1) {
+          ringNext = true
+        } else {
+          const a1 = r1[i + 1] * 3, b1 = seq[j] * 3
+          const d1x = mp[a1] - mp[b1], d1z = mp[a1 + 2] - mp[b1 + 2]
+          const a2 = r1[i] * 3, b2 = seq[j + 1] * 3
+          const d2x = mp[a2] - mp[b2], d2z = mp[a2 + 2] - mp[b2 + 2]
+          ringNext = d1x * d1x + d1z * d1z < d2x * d2x + d2z * d2z
+        }
+      }
       if (ringNext) { m.tri(r1[i], r1[i + 1], seq[j]); i++ } else { m.tri(r1[i], seq[j + 1], seq[j]); j++ }
     }
     // Faces must point up; each half was wound by its walk, so fix them by their normal.
     const from = m.i.length - (n - 1) * 6 - (n - 1 + seq.length - 1) * 3
     let up = 0
-    for (let t = from; t < m.i.length; t += 3) {
-      const a = P(m.i[t]), b = P(m.i[t + 1]), c = P(m.i[t + 2])
-      up += (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+    const mi = m.i
+    for (let t = from; t < mi.length; t += 3) {
+      const a = mi[t] * 3, b = mi[t + 1] * 3, c = mi[t + 2] * 3
+      up += (mp[b + 2] - mp[a + 2]) * (mp[c] - mp[a]) - (mp[b] - mp[a]) * (mp[c + 2] - mp[a + 2])
     }
     if (up < 0) m.flip(from)
   }
