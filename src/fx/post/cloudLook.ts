@@ -129,25 +129,39 @@ export const SUN_LIFT = { low: 0.05, mid: 0.09, cirrus: 0.14 } as const
 
 /** Henyey-Greenstein phase, normalised so an even scatter is 1 (times 4 pi). */
 export function hg(cos: number, g: number): number {
-  const d = Math.max(1e-4, 1 + g * g - 2 * g * cos)
-  return (1 - g * g) / (d * Math.sqrt(d))
+  const g2 = g * g
+  const d = Math.max(1e-4, 1 + g2 - 2 * g * cos)
+  return (1 - g2) / (d * Math.sqrt(d))
 }
 
 /** The two lobes: a forward one, a soft backward one and its share. */
 export const PHASE_FORWARD = 0.78, PHASE_BACK = -0.28, PHASE_BACK_SHARE = 0.3
 /** The tight lobe that makes the silver lining, and the caps that keep both bounded. */
 export const PHASE_SILVER = 0.94, PHASE_CAP = 9, SILVER_CAP = 60
+const PF_1PG2 = 1 + PHASE_FORWARD * PHASE_FORWARD
+const PF_1MG2 = 1 - PHASE_FORWARD * PHASE_FORWARD
+const PF_2G = 2 * PHASE_FORWARD
+const PB_1PG2 = 1 + PHASE_BACK * PHASE_BACK
+const PB_1MG2 = 1 - PHASE_BACK * PHASE_BACK
+const PB_2G = 2 * PHASE_BACK
+const PS_1PG2 = 1 + PHASE_SILVER * PHASE_SILVER
+const PS_1MG2 = 1 - PHASE_SILVER * PHASE_SILVER
+const PS_2G = 2 * PHASE_SILVER
+const PHASE_FWD_SHARE = 1 - PHASE_BACK_SHARE
 
 /**
  * A cloud's phase toward the eye, for the cosine of the angle between the view and the light
  * (1 looking at the sun). Dual-lobe Henyey-Greenstein, even scatter = 1.
  */
 export function cloudPhase(cos: number): number {
-  return Math.min(PHASE_CAP, hg(cos, PHASE_FORWARD) * (1 - PHASE_BACK_SHARE) + hg(cos, PHASE_BACK) * PHASE_BACK_SHARE)
+  const df = Math.max(1e-4, PF_1PG2 - PF_2G * cos)
+  const db = Math.max(1e-4, PB_1PG2 - PB_2G * cos)
+  return Math.min(PHASE_CAP, (PF_1MG2 / (df * Math.sqrt(df))) * PHASE_FWD_SHARE + (PB_1MG2 / (db * Math.sqrt(db))) * PHASE_BACK_SHARE)
 }
 /** The silver lining's own narrow lobe, within about fifteen degrees of the sun. */
 export function silverPhase(cos: number): number {
-  return Math.min(SILVER_CAP, hg(cos, PHASE_SILVER))
+  const ds = Math.max(1e-4, PS_1PG2 - PS_2G * cos)
+  return Math.min(SILVER_CAP, PS_1MG2 / (ds * Math.sqrt(ds)))
 }
 
 /** Share of light that reaches depth `tau` after many scatterings carry it further than Beer's law. */
@@ -298,11 +312,20 @@ export function twilightGrade(sunSine: number, strength: number, planet: RGB | n
   }
   const k = Math.max(0, Math.min(2, strength))
   // How far from white the ramp is here: none by day, so a planet's tint cannot colour noon.
-  const off = 1 - Math.min(c[0], c[1], c[2]) / Math.max(c[0], c[1], c[2])
-  for (let i = 0; i < 3; i++) {
-    const tinted = planet ? c[i] + (Math.max(0, Math.min(1, planet[i])) - c[i]) * 0.33 * off : c[i]
-    // Above 1 the colour is pushed further from white, never below black.
-    out[i] = Math.max(0, 1 + (tinted - 1) * k)
+  const c0 = c[0], c1 = c[1], c2 = c[2]
+  if (planet) {
+    const off = 1 - Math.min(c0, c1, c2) / Math.max(c0, c1, c2)
+    const mix = 0.33 * off
+    const p0 = planet[0] < 0 ? 0 : planet[0] > 1 ? 1 : planet[0]
+    const p1 = planet[1] < 0 ? 0 : planet[1] > 1 ? 1 : planet[1]
+    const p2 = planet[2] < 0 ? 0 : planet[2] > 1 ? 1 : planet[2]
+    out[0] = Math.max(0, 1 + (c0 + (p0 - c0) * mix - 1) * k)
+    out[1] = Math.max(0, 1 + (c1 + (p1 - c1) * mix - 1) * k)
+    out[2] = Math.max(0, 1 + (c2 + (p2 - c2) * mix - 1) * k)
+  } else {
+    out[0] = Math.max(0, 1 + (c0 - 1) * k)
+    out[1] = Math.max(0, 1 + (c1 - 1) * k)
+    out[2] = Math.max(0, 1 + (c2 - 1) * k)
   }
   return out
 }
@@ -314,6 +337,7 @@ const smooth = (e0: number, e1: number, x: number): number => {
 
 /** The sun's light dies, for a cloud, as its lifted height passes through this. */
 export const SUN_GONE = -0.045
+const INV_HANDOVER = 1 / 0.03
 
 /**
  * Which light a layer takes: the sun while the layer still sees it, then the moon. The two
@@ -322,8 +346,14 @@ export const SUN_GONE = -0.045
  */
 export function layerLightShares(sunY: number, lift: number, out = { sun: 0, moon: 0 }): { sun: number; moon: number } {
   const e = sunY + lift
-  out.sun = smooth(SUN_GONE, SUN_GONE + 0.03, e)
-  out.moon = e < SUN_GONE ? smooth(SUN_GONE, SUN_GONE - 0.03, e) * Math.min(1, moonAmount(sunY) * 4) : 0
+  const ts = Math.max(0, Math.min(1, (e - SUN_GONE) * INV_HANDOVER))
+  out.sun = ts * ts * (3 - 2 * ts)
+  if (e < SUN_GONE) {
+    const tm = Math.max(0, Math.min(1, (SUN_GONE - e) * INV_HANDOVER))
+    out.moon = tm * tm * (3 - 2 * tm) * Math.min(1, moonAmount(sunY) * 4)
+  } else {
+    out.moon = 0
+  }
   return out
 }
 
@@ -350,17 +380,33 @@ export function layerSunlight(sun: Vec3, lift: number, p: SkyParams, strength: n
     return out
   }
   const flat = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2]), keep = Math.sqrt(Math.max(0, 1 - y * y))
-  _lifted[0] = flat > 1e-6 ? sun[0] / flat * keep : keep
+  if (flat > 1e-6) {
+    const s = keep / flat
+    _lifted[0] = sun[0] * s
+    _lifted[2] = sun[2] * s
+  } else {
+    _lifted[0] = keep
+    _lifted[2] = 0
+  }
   _lifted[1] = y
-  _lifted[2] = flat > 1e-6 ? sun[2] / flat * keep : 0
   sunlightColor(_lifted, p, out)
   twilightGrade(y, strength, planet, _grade)
   // Brightest channel 1: the model's colour, without its fade. The ramp carries most of the
   // colour; the model's own reddening is taken in part, or a low sun would be reddened twice.
-  const peak = Math.max(out[0], out[1], out[2])
-  for (let i = 0; i < 3; i++) {
-    const hue = peak > 1e-6 && Number.isFinite(out[i]) ? Math.max(0, out[i]) / peak : 1
-    out[i] = (1 + (hue - 1) * MODEL_HUE) * _grade[i] * level
+  const o0 = out[0], o1 = out[1], o2 = out[2]
+  const peak = Math.max(o0, o1, o2)
+  if (peak > 1e-6) {
+    const invPeak = 1 / peak
+    const h0 = Number.isFinite(o0) ? Math.max(0, o0) * invPeak : 1
+    const h1 = Number.isFinite(o1) ? Math.max(0, o1) * invPeak : 1
+    const h2 = Number.isFinite(o2) ? Math.max(0, o2) * invPeak : 1
+    out[0] = (1 + (h0 - 1) * MODEL_HUE) * _grade[0] * level
+    out[1] = (1 + (h1 - 1) * MODEL_HUE) * _grade[1] * level
+    out[2] = (1 + (h2 - 1) * MODEL_HUE) * _grade[2] * level
+  } else {
+    out[0] = _grade[0] * level
+    out[1] = _grade[1] * level
+    out[2] = _grade[2] * level
   }
   return out
 }
