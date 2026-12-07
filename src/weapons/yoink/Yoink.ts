@@ -201,8 +201,10 @@ export class Yoink implements System {
     const me = this.hooks.vehicleOf(this.hooks.self())
     const aim = me ? aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control) : null
     if (aim && this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
-    const d = aim?.d ?? new THREE.Vector3(0, 0.3, -1).normalize()
-    const v: V3 = d.clone().normalize().multiplyScalar(yoinkFling.value).toArray()
+    const d = aim?.d ?? this.defaultFlingDir.set(0, 0.3, -1).normalize()
+    const invD = 1 / (d.length() || 1)
+    const speed = yoinkFling.value * invD
+    const v: V3 = [d.x * speed, d.y * speed, d.z * speed]
     this.endCarry(to)
     this.applyFling(to, v, true)
     this.hooks.send?.({ s: 'fling', to, v })
@@ -237,7 +239,7 @@ export class Yoink implements System {
    */
   reset(): void {
     const mine = this.holding
-    for (const to of [...this.carries.keys()]) this.endCarry(to)
+    this.clearCarries()
     if (mine !== null) this.hooks.send?.({ s: 'drop', to: mine })
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
@@ -284,6 +286,9 @@ export class Yoink implements System {
   private wasDrawing = true
   private readonly carryKeys: number[] = []
   private readonly offsetScratch = new THREE.Vector3()
+  private readonly defaultFlingDir = new THREE.Vector3()
+  private readonly lookScratch = new THREE.Vector3()
+  private readonly gustDir: V3 = [0, 0, 0]
   private readonly carryPos: V3 = [0, 0, 0]
   private readonly carryVel: V3 = [0, 0, 0]
   private readonly loadPos: V3 = [0, 0, 0]
@@ -292,9 +297,18 @@ export class Yoink implements System {
   private readonly impulseScratch = { x: 0, y: 0, z: 0 }
   private readonly angvelScratch = { x: 0, y: 0, z: 0 }
 
+  private clearCarries(): void {
+    if (!this.carries.size) return
+    const keys = this.carryKeys
+    keys.length = 0
+    for (const to of this.carries.keys()) keys.push(to)
+    for (let i = 0; i < keys.length; i++) this.endCarry(keys[i])
+    keys.length = 0
+  }
+
   fixedUpdate(dt: number): void {
     if (!yoinkAllowed.value) {
-      if (this.carries.size) for (const to of [...this.carries.keys()]) this.endCarry(to)
+      this.clearCarries()
       this.fireWas = false
       return
     }
@@ -321,20 +335,23 @@ export class Yoink implements System {
       return
     }
     this.wasDrawing = true
-    const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     if (this.carries.size) {
       this.look.field.update(this.game.time)
       for (const [to, c] of this.carries) this.drawField(to, c)
     }
     if (this.waves.length) {
+      const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
+      const br = BEAM_RGB[0] * dim, bg = BEAM_RGB[1] * dim, bb = BEAM_RGB[2] * dim
+      const puntScale = yoinkPuntRange.value * 0.35
+      const invLife = 1 / GUST_LIFE
       const day = 1 - vehicleNightAmount(this.game.scene)
       for (let i = this.waves.length - 1; i >= 0; i--) {
         const w = this.waves[i]
         w.age += dt
-        const k = w.age / GUST_LIFE
-        w.mesh.scale.setScalar(1 + k * yoinkPuntRange.value * 0.35)
+        const k = w.age * invLife
+        w.mesh.scale.setScalar(1 + k * puntScale)
         w.mat.opacity = 0.8 * Math.max(0, 1 - k)
-        w.mat.color.setRGB(BEAM_RGB[0] * dim, BEAM_RGB[1] * dim, BEAM_RGB[2] * dim)
+        w.mat.color.setRGB(br, bg, bb)
         // Its dark edge by day, just outside the band (the ring is 0.6 to 1 of its radius; the edge
         // quad is drawn a tenth larger, so the band at 1.035 is 0.94 of it).
         if (k < 1 && day > 0.001) {
@@ -357,7 +374,7 @@ export class Yoink implements System {
   }
 
   dispose(): void {
-    for (const to of [...this.carries.keys()]) this.endCarry(to)
+    this.clearCarries()
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
@@ -398,28 +415,32 @@ export class Yoink implements System {
   private pick(o: THREE.Vector3, d: THREE.Vector3, range: number, coneDeg: number): number | null {
     const self = this.hooks.self()
     const cos = Math.cos((coneDeg * Math.PI) / 180)
+    const rangeSq = range * range, invRange = 1 / range
+    const size = this.hooks.wrapSize()
+    const ids = this.hooks.vehicleIds()
     let best: number | null = null
     let bestScore = Infinity
-    for (const id of this.hooks.vehicleIds()) {
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
       if (id === self || this.hooks.heldElsewhere?.(id)) continue
-      const to = this.offset(o, id)
+      const to = this.offset(o, id, size)
       if (!to) continue
-      const dist = to.length()
-      if (dist < 0.5 || dist > range) continue
+      const distSq = to.lengthSq()
+      if (distSq < 0.25 || distSq > rangeSq) continue
+      const dist = Math.sqrt(distSq)
       const c = to.dot(d) / dist
       if (c < cos) continue
-      const score = (1 - c) * 50 + dist / range
+      const score = (1 - c) * 50 + dist * invRange
       if (score < bestScore) { bestScore = score; best = id }
     }
     return best
   }
 
   /** Vector from `from` to vehicle `id`, the short way round the wrap. */
-  private offset(from: THREE.Vector3, id: number): THREE.Vector3 | null {
+  private offset(from: THREE.Vector3, id: number, size = this.hooks.wrapSize()): THREE.Vector3 | null {
     const v = this.hooks.vehicleOf(id)
     if (!v) return null
     const p = v.body.translation()
-    const size = this.hooks.wrapSize()
     return size > 0
       ? this.offsetScratch.set(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
       : this.offsetScratch.set(p.x - from.x, p.y - from.y, p.z - from.z)
@@ -432,14 +453,21 @@ export class Yoink implements System {
     this.addWave(o, d)
     const self = this.hooks.self()
     const cos = Math.cos((Math.min(80, yoinkCone.value * GUST_CONE_SCALE) * Math.PI) / 180)
-    for (const id of this.hooks.vehicleIds()) {
+    const puntRange = yoinkPuntRange.value, puntRangeSq = puntRange * puntRange
+    const puntStrength = yoinkPunt.value
+    const size = this.hooks.wrapSize()
+    const ids = this.hooks.vehicleIds()
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
       if (id === self) continue
-      const to = this.offset(o, id)
+      const to = this.offset(o, id, size)
       if (!to) continue
-      const dist = to.length()
-      if (dist < 0.1 || to.dot(d) / dist < cos) continue
-      const dir = to.clone().normalize()
-      const push = gustPush([dir.x, dir.y, dir.z], dist, yoinkPuntRange.value, yoinkPunt.value)
+      const distSq = to.lengthSq()
+      if (distSq < 0.01 || distSq >= puntRangeSq) continue
+      const dist = Math.sqrt(distSq), invDist = 1 / dist
+      if (to.dot(d) * invDist < cos) continue
+      this.gustDir[0] = to.x * invDist; this.gustDir[1] = to.y * invDist; this.gustDir[2] = to.z * invDist
+      const push = gustPush(this.gustDir, dist, puntRange, puntStrength)
       if (!push) continue
       this.stats.gusted++
       this.applyFling(id, push)
@@ -461,11 +489,13 @@ export class Yoink implements System {
     if (!Number.isFinite(nSq)) return
     const k = nSq > most * most ? most / Math.sqrt(nSq) : 1
     if (carried) {
-      body.setLinvel({ x: v[0] * k, y: v[1] * k, z: v[2] * k }, true)
+      this.impulseScratch.x = v[0] * k; this.impulseScratch.y = v[1] * k; this.impulseScratch.z = v[2] * k
+      body.setLinvel(this.impulseScratch, true)
       return
     }
     const m = body.mass() * k
-    body.applyImpulse({ x: v[0] * m, y: v[1] * m, z: v[2] * m }, true)
+    this.impulseScratch.x = v[0] * m; this.impulseScratch.y = v[1] * m; this.impulseScratch.z = v[2] * m
+    body.applyImpulse(this.impulseScratch, true)
   }
 
   private grab(holder: number, to: number): void {
@@ -556,7 +586,8 @@ export class Yoink implements System {
     const w = this.look.takeWave()
     if (!w) return
     w.mesh.position.copy(o).addScaledVector(d, 2)
-    w.mesh.lookAt(w.mesh.position.clone().add(d))
+    this.lookScratch.copy(w.mesh.position).add(d)
+    w.mesh.lookAt(this.lookScratch)
     w.mesh.scale.setScalar(1)
     w.mat.opacity = 0.8
     registerAcrossWater(w.mesh, 'auto')
