@@ -116,6 +116,7 @@ const LOBBY_INTENSITY = 0.06
 const PRESENCE_TAU = 8
 /** Seconds between surges the game may trigger. A release that comes too often stops meaning anything. */
 const SURGE_COOLDOWN = 40
+const DOPPLER_SCALE = 3 / 340
 /** Move `value` toward `target` with a time constant in seconds. */
 const follow = (value: number, target: number, tau: number, dt: number) => {
   if (dt <= 0 || value === target) return value
@@ -178,6 +179,8 @@ export class Score {
   private readonly synthConvoy: { level: number; pan: number }[] = []
   private readonly reliefScratch: number[] = []
   private convoyDirty = true
+  private reliefDirty = true
+  private lastContourOn = false
 
   constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number) {
     this.seed = seed
@@ -222,7 +225,7 @@ export class Score {
     if (active && !this.opened) { this.opened = true; this.composer.cue('still') }
   }
   /** A new seed means new themes and usually a new key. Takes effect on the next sixteenth. */
-  setSeed(seed: number): void { if (seed !== this.seed) { this.seed = seed; this.composer = this.compose(seed) } }
+  setSeed(seed: number): void { if (seed !== this.seed) { this.seed = seed; this.composer = this.compose(seed); this.reliefDirty = true } }
   /** Report a shot or a hit. `amount` is roughly 0.1 for a distant shot and 0.5 for being hit. */
   combat(amount: number): void {
     this.mood.heat = unit(this.mood.heat + Math.max(0, amount))
@@ -230,7 +233,17 @@ export class Score {
     // Being tagged is answered at once, outside the bar grid.
     if (amount >= 0.45 && this.active) this.synth.braam()
   }
-  setMatch(match: MatchMood | null): void { this.match = match ?? { holding: false, contested: false, progress: 0 } }
+  setMatch(match: MatchMood | null): void {
+    if (match) {
+      this.match.holding = match.holding
+      this.match.contested = match.contested
+      this.match.progress = match.progress
+    } else {
+      this.match.holding = false
+      this.match.contested = false
+      this.match.progress = 0
+    }
+  }
   /**
    * A big moment in play. A win (strength 1) brings the release now. A capture brings a surge,
    * a release two bars away, unless one was cued in the last while; then only the drop lands.
@@ -264,7 +277,7 @@ export class Score {
     const on = scoreWeather.value && this.active && input.playing
     // Something closing at 30 m/s raises the telemetry beep about a semitone and a half: a real Doppler shift, exaggerated threefold.
     const closing = on ? this.convoy[0]?.closing ?? 0 : 0
-    this.synth.doppler = 1 + Math.max(-0.3, Math.min(0.3, 3 * closing / 340))
+    this.synth.doppler = 1 + Math.max(-0.3, Math.min(0.3, closing * DOPPLER_SCALE))
     if (!on || now < this.nextWeather) return
     const lift = this.mood.lift, place = this.chance() * 1.6 - 0.8
     if (lift > 0.45 && this.chance() < 0.4) this.synth.chorus(now + 0.05, 3 + Math.floor(this.chance() * 4), place)
@@ -278,11 +291,13 @@ export class Score {
   update(input: ScoreInput, knownNow?: number): void {
     const now = knownNow ?? this.context.currentTime
     this.pollUnderruns(now)
-    if (scoreLite.value !== this.synth.lite || (scoreLite.value || scoreNetworkHall.value) !== this.synth.network) {
+    const lite = scoreLite.value
+    const network = lite || scoreNetworkHall.value
+    if (lite !== this.synth.lite || network !== this.synth.network) {
       // Swap the instruments: fade the old set out and let the new one take the next sixteenth.
       const old = this.synth
       old.setLevel(0, 0.4); setTimeout(() => old.dispose(), 1500)
-      this.synth = new ScoreSynth(this.context, this.output, scoreLite.value, scoreLite.value || scoreNetworkHall.value)
+      this.synth = new ScoreSynth(this.context, this.output, lite, network)
       this.synth.setLevel(this.active ? 1 : 0, 0.6)
     }
     const dt = Math.min(0.25, Math.max(0, now - this.last))
@@ -344,11 +359,19 @@ export class Score {
     } else if (this.convoy.length && now - this.convoyAt > 0.5) { this.convoy.length = 0; this.convoyDirty = true }
     if (input.relief) {
       const n = Math.min(16, input.relief.length)
+      let changed = this.relief === null || this.reliefScratch.length !== n
       this.reliefScratch.length = n
-      for (let i = 0; i < n; i++) this.reliefScratch[i] = input.relief[i]
+      for (let i = 0; i < n; i++) {
+        const h = input.relief[i]
+        if (this.reliefScratch[i] !== h) { this.reliefScratch[i] = h; changed = true }
+      }
       this.relief = this.reliefScratch
+      if (changed) this.reliefDirty = true
       this.reliefAt = now
-    } else if (this.relief && now - this.reliefAt > 0.5) this.relief = null
+    } else if (this.relief && now - this.reliefAt > 0.5) {
+      this.relief = null
+      this.reliefDirty = true
+    }
     if (scoreConvoy.value && input.playing) {
       if (this.convoyDirty || this.synth.convoy !== this.synthConvoy) {
         this.convoyDirty = false
@@ -365,7 +388,12 @@ export class Score {
         this.synth.convoy = this.synthConvoy
       }
     } else if (this.synth.convoy !== null) this.synth.convoy = null
-    this.composer.setContour(scoreTerrain.value && input.playing ? this.relief : null)
+    const contourOn = scoreTerrain.value && input.playing
+    if (this.reliefDirty || contourOn !== this.lastContourOn) {
+      this.reliefDirty = false
+      this.lastContourOn = contourOn
+      this.composer.setContour(contourOn ? this.relief : null)
+    }
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
     this.weather(input, now)
 
