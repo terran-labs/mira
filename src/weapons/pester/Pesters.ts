@@ -102,6 +102,7 @@ export class Pesters implements System {
   private readonly edgeMatrix = new THREE.Matrix4()
   private readonly edgeAt = new THREE.Vector3()
   private readonly edgeScale = new THREE.Vector3()
+  private readonly offsetScratch = new THREE.Vector3()
 
   /** Pesters the local player has out. */
   get mine(): number {
@@ -121,18 +122,21 @@ export class Pesters implements System {
     const orbs = this.orbs
     if (orbs.length === 0) return null
     const me = this.hooks.self()
-    let hasHunter = false
-    for (let i = 0; i < orbs.length; i++) {
-      if (orbs[i].to === me && orbs[i].popped < 0) { hasHunter = true; break }
-    }
-    if (!hasHunter) return null
-    const at = this.hooks.bodyOf(me)?.translation()
-    if (!at) return null
+    let at: { x: number; y: number; z: number } | undefined
+    let size = 0
     let bestSq = Infinity
     for (let i = 0; i < orbs.length; i++) {
       const o = orbs[i]
       if (o.to !== me || o.popped >= 0) continue
-      const dSq = this.offset(o.pos, at).lengthSq()
+      if (!at) {
+        at = this.hooks.bodyOf(me)?.translation()
+        if (!at) return null
+        size = this.hooks.wrapSize()
+      }
+      const dx = size > 0 ? wrapDelta(o.pos.x, at.x, size) : at.x - o.pos.x
+      const dy = at.y - o.pos.y
+      const dz = size > 0 ? wrapDelta(o.pos.z, at.z, size) : at.z - o.pos.z
+      const dSq = dx * dx + dy * dy + dz * dz
       if (dSq < bestSq) bestSq = dSq
     }
     return bestSq < Infinity ? Math.sqrt(bestSq) : null
@@ -237,9 +241,15 @@ export class Pesters implements System {
       this.trigger.step(this.game.input.state.fire, this.hooks.inHand())
       if (this.trigger.held && (this.hooks.canLaunch?.() ?? true)) this.hooks.launch(this.pick())
     }
-    for (const o of this.orbs) {
+    if (this.orbs.length === 0) return
+    const size = this.hooks.wrapSize()
+    const me = this.hooks.bodyOf(this.hooks.self())?.translation()
+    const speed = pesterSpeed.value, turn = pesterTurn.value
+    const r = pesterRadius.value, radiusSq = r * r
+    for (let i = 0; i < this.orbs.length; i++) {
+      const o = this.orbs[i]
       o.prev.copy(o.pos)
-      if (o.popped < 0) this.step(o, dt)
+      if (o.popped < 0) this.step(o, dt, size, me, speed, turn, radiusSq)
     }
   }
 
@@ -268,6 +278,7 @@ export class Pesters implements System {
       for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
     }
     this.hadOutlines = showOutlines
+    const baseRadius = showOutlines ? pesterSize.value * (2.6 * 0.5 * 0.78) : 0
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const o = this.orbs[i]
       const x = o.prev.x + (o.pos.x - o.prev.x) * alpha, y = o.prev.y + (o.pos.y - o.prev.y) * alpha, z = o.prev.z + (o.pos.z - o.prev.z) * alpha
@@ -281,7 +292,7 @@ export class Pesters implements System {
           continue
         }
         this.cloud.set(o.slot, x, y, z, 0, 0, 0, 1, k)
-        if (showOutlines) this.outline(o.slot, x, y, z, k, day)
+        if (showOutlines) this.outline(o.slot, x, y, z, k, day, baseRadius)
         continue
       }
       // Brighter and tighter the closer it is to catching its target.
@@ -294,18 +305,18 @@ export class Pesters implements System {
         energy = Math.max(0.3, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) * (1 / FAR))
       }
       this.cloud.set(o.slot, x, y, z, o.vel[0], o.vel[1], o.vel[2], energy, 0)
-      if (showOutlines) this.outline(o.slot, x, y, z, 0, day)
+      if (showOutlines) this.outline(o.slot, x, y, z, 0, day, baseRadius)
     }
     this.cloud.update(this.game.time)
     if (needEdgeCommit) this.edges.look.commit()
   }
 
   /** Chaser `slot`'s outline this frame, at its centre, as it scatters (`k`) and by daylight. */
-  private outline(slot: number, x: number, y: number, z: number, k: number, day: number): void {
+  private outline(slot: number, x: number, y: number, z: number, k: number, day: number, baseRadius: number): void {
     if (slot < 0 || slot >= OUTLINES) return
     const cam = this.game.camera
     // Just outside the core's visible glow: about three quarters of its sprite's half width.
-    const radius = pesterSize.value * 2.6 * 0.5 * 0.78 * (1 + k * 1.5)
+    const radius = baseRadius * (1 + k * 1.5)
     const at = this.edgeAt.set(x, y, z), mPerPx = metresPerPixel(this.game, at)
     const half = mPerPx > 0 ? Math.min(EDGE_MAX_PX, Math.max(EDGE_MIN_PX, 0.035 * radius / mPerPx)) * mPerPx / radius : 0.035
     this.edgeMatrix.compose(at, cam.quaternion, this.edgeScale.setScalar(radius))
@@ -323,11 +334,16 @@ export class Pesters implements System {
 
   private readonly steerScratch: V3 = [0, 0, 0]
 
-  private step(o: Orb, dt: number): void {
+  private step(
+    o: Orb, dt: number,
+    size = this.hooks.wrapSize(),
+    me = this.hooks.bodyOf(this.hooks.self())?.translation(),
+    speed = pesterSpeed.value,
+    turn = pesterTurn.value,
+    radiusSq = pesterRadius.value * pesterRadius.value,
+  ): void {
     o.age += dt
     if (o.age > o.life) { this.pop(o); return }
-    const size = this.hooks.wrapSize()
-    const me = this.hooks.bodyOf(this.hooks.self())?.translation()
     if (size > 0 && me) {
       const x = nearestImage(o.pos.x, me.x, size), z = nearestImage(o.pos.z, me.z, size)
       o.prev.x += x - o.pos.x; o.prev.z += z - o.pos.z
@@ -343,7 +359,7 @@ export class Pesters implements System {
       // Aim a little above the centre, at the cabin, and arrive by the side if it can.
       const to = this.steerScratch
       to[0] = dx; to[1] = ty - o.pos.y + 0.4; to[2] = dz
-      steer(o.vel, to, pesterSpeed.value, pesterTurn.value, dt)
+      steer(o.vel, to, speed, turn, dt)
     }
     o.pos.x += o.vel[0] * dt
     o.pos.y += o.vel[1] * dt
@@ -354,8 +370,7 @@ export class Pesters implements System {
       const dx = size > 0 ? wrapDelta(o.pos.x, tx, size) : tx - o.pos.x
       const dy = ty - o.pos.y
       const dz = size > 0 ? wrapDelta(o.pos.z, tz, size) : tz - o.pos.z
-      const r = pesterRadius.value
-      if (dx * dx + dy * dy + dz * dz <= r * r) {
+      if (dx * dx + dy * dy + dz * dz <= radiusSq) {
         const dir = new THREE.Vector3(...o.vel).normalize()
         this.stats.caught++
         this.hooks.onCatch(o.shooter, o.id, o.to, o.pos.clone(), dir)
@@ -369,8 +384,8 @@ export class Pesters implements System {
   private offset(from: { x: number; y: number; z: number }, p: { x: number; y: number; z: number }): THREE.Vector3 {
     const size = this.hooks.wrapSize()
     return size > 0
-      ? new THREE.Vector3(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
-      : new THREE.Vector3(p.x - from.x, p.y - from.y, p.z - from.z)
+      ? this.offsetScratch.set(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
+      : this.offsetScratch.set(p.x - from.x, p.y - from.y, p.z - from.z)
   }
 
   /**
