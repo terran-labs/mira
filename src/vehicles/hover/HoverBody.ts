@@ -71,6 +71,8 @@ export class HoverBody {
   private readonly paint: T.MeshStandardMaterial
   private readonly accent: T.MeshStandardMaterial
   private readonly moving = new Map<string, T.Group>()
+  private readonly wingGroups: { group: T.Group; sign: number }[] = []
+  private readonly liftGroups: T.Group[] = []
   private readonly torpedo?: Torpedo
   private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
   private fold = 0
@@ -174,6 +176,10 @@ export class HoverBody {
       this.object.add(this.fan.object)
     }
     if (morph) {
+      for (const [name, group] of this.moving) {
+        if (name.startsWith('wing-')) this.wingGroups.push({ group, sign: name === 'wing-R' ? -1 : 1 })
+        else this.liftGroups.push(group)
+      }
       const luminous = () => setRole(new T.MeshStandardMaterial({ color: TORPEDO_AQUA, roughness: .4 }), 'accent')
       const edge = luminous(), drive = luminous()
       this.sources.push(edge, drive)
@@ -267,6 +273,15 @@ export class HoverBody {
   private colorSub(): void {
     const colors = this.subColors
     if (!colors) return
+    if (this.fold <= 0) {
+      colors.canopy.color.copy(this.accent.color)
+      colors.canopy.opacity = .18
+      colors.chine.color.copy(this.accent.color)
+      colors.wingTip.color.copy(this.accent.color)
+      colors.chine.emissive.setRGB(0, 0, 0)
+      colors.wingTip.emissive.setRGB(0, 0, 0)
+      return
+    }
     const sub = stage(this.fold, .55, 1)
     colors.canopy.color.copy(this.accent.color).lerp(this.blueGlass, sub)
     colors.canopy.opacity = .18 + .12 * sub
@@ -283,12 +298,12 @@ export class HoverBody {
     this.fold = fold
     this.trim = trim
     if (foldChanged) {
-      const sweep = stage(fold, .3, .75) * 26 * Math.PI / 180
+      const sweep = stage(fold, .3, .75) * (26 * Math.PI / 180)
       const retract = stage(fold, .05, .35) * .14
-      for (const [name, group] of this.moving) {
-        if (name.startsWith('wing-')) group.rotation.y = name === 'wing-R' ? -sweep : sweep
-        else group.position.y = retract
-      }
+      const wings = this.wingGroups
+      for (let i = 0; i < wings.length; i++) wings[i].group.rotation.y = wings[i].sign * sweep
+      const lifts = this.liftGroups
+      for (let i = 0; i < lifts.length; i++) lifts[i].position.y = retract
       this.colorSub()
     }
     this.torpedo.pose(fold, trim)
@@ -321,8 +336,12 @@ export class HoverBody {
     if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && fade === this.lastLightFade && this.fold === this.lastLightFold) return
     this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFade = fade; this.lastLightFold = this.fold
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
-    const sub = stage(this.fold, .55, 1)
-    this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(on ? 3 * night : 0, 2.4 * sub) : on ? 3 * fade : 0)
+    if (this.fold <= 0) {
+      this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 * (fade === undefined ? night : fade) : 0)
+    } else {
+      const sub = stage(this.fold, .55, 1)
+      this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(on ? 3 * night : 0, 2.4 * sub) : on ? 3 * fade : 0)
+    }
     this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
   }
   triangles(): number {
