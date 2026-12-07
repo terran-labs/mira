@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, smoothstep, uniform, uv, vec2, vec3,
+  positionView, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -120,9 +120,15 @@ export class MaterializationPad implements System {
       polygonOffsetUnits: -1,
     })
     const pos = positionLocal
+    const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
+      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
+    const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
+      float(1).sub(hermite(x, e1, invSpan))
     const r = length(vec2(pos.x, pos.z)).toVar()
     // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex.
-    const grainFade = float(1).sub(smoothstep(40, 80, length(positionView))).toVarying('vPadGrainFade')
+    const grainFade = invHermite(length(positionView), 40, 0.025).toVarying('vPadGrainFade')
     const grain = Fn(() => {
       const out = float(0).toVar()
       const fade = grainFade.toVar()
@@ -133,13 +139,13 @@ export class MaterializationPad implements System {
     })().toVar()
 
     // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip atan outside ring band).
-    const outerRing = float(1).sub(smoothstep(0.06, 0.16, r.sub(5.15).abs())).toVar()
+    const outerRing = invHermite(r.sub(5.15).abs(), 0.06, 10).toVar()
     const outerInlay = Fn(() => {
       const out = float(0).toVar()
       If(outerRing.greaterThan(0.001), () => {
         const angle = atan(pos.x, pos.z)
         const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
-        out.assign(outerRing.mul(smoothstep(0.04, 0.08, sectorPhase)))
+        out.assign(outerRing.mul(hermite(sectorPhase, 0.04, 25)))
       })
       return out
     })()
@@ -147,7 +153,7 @@ export class MaterializationPad implements System {
     const innerRing = Fn(() => {
       const out = float(0).toVar()
       If(r.lessThan(2.05), () => {
-        out.assign(float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs())))
+        out.assign(invHermite(r.sub(1.85).abs(), 0.04, 12.5))
       })
       return out
     })()
@@ -156,13 +162,13 @@ export class MaterializationPad implements System {
       const absPosX = abs(pos.x).toVar()
       If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
         const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
-        out.assign(float(1).sub(smoothstep(0.06, 0.16, fwdDist)))
+        out.assign(invHermite(fwdDist, 0.06, 10))
       })
       return out
     })()
 
     const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
-    const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r))).toVar()
+    const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))).toVar()
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
@@ -211,13 +217,13 @@ export class MaterializationPad implements System {
       const mu = moteUv.toVar()
       const r2 = mu.dot(mu).toVar()
       If(r2.lessThan(0.25), () => {
-        const d = float(1).sub(smoothstep(0.05, 0.5, r2.sqrt())).toVar()
+        const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
         out.assign(d.mul(d))
       })
       return out
     })()
     // Only the per-mote age fade varies across instances; keep uniform tint out of varyings.
-    const vPadMoteAlpha = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive).toVarying('vPadMoteAlpha')
+    const vPadMoteAlpha = hermite(age, 0, 1 / 0.18).mul(invHermite(age, 0.55, 1 / 0.45)).mul(0.42).mul(this.fxActive).toVarying('vPadMoteAlpha')
     fxMat.opacityNode = disc2.mul(vPadMoteAlpha)
     const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
     fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
