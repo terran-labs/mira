@@ -96,7 +96,12 @@ try {
     assert.equal(roomBefore, room)
     await page.mouse.click(moonBox.x + moonBox.width / 2, moonBox.y + moonBox.height / 2)
     await page.waitForFunction(() => window.mira.shell.dropping)
-    await page.waitForFunction(() => !window.mira.shell.dropping && window.mira.shell.started && window.miraNet?.connected, null, { timeout: 30000 })
+    // The room can welcome the host while terrain and graphics still prepare behind the descent.
+    await waitForState(page, 'the host playing the restored world after covered entry', () =>
+      window.mira.shell.playing && !window.mira.shell.dropping && !window.mira.shell.savedEntering && window.miraNet?.connected,
+    undefined, 120)
+    const preparation = await page.evaluate(() => performance.getEntriesByName('mira:descent preparation').at(-1)?.duration)
+    if (preparation !== undefined) console.log('Saved world descent preparation:', Math.round(preparation), 'ms')
     assert.equal(await page.evaluate(() => window.mira.params.get('world.seed').value), 777)
     assert.equal(await page.evaluate(() => window.mira.params.get('terrain.treeCover').value), 0)
     assert.equal(await page.evaluate(() => window.mira.shell.roomInput.value), roomBefore, 'a saved world opens in the room the player was in')
@@ -167,14 +172,13 @@ try {
       await guest.emulateMedia({ reducedMotion: 'reduce' })
       const [beforeJoin] = await visibleToast(guest)
       await guest.locator('.saved-world-moon').dispatchEvent('click')
-      await guest.waitForFunction(() => window.miraNet?.connected)
+      await waitForState(guest, 'the guest connected and playing with saved-world feedback', previous => {
+        const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
+        return window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering && text && text !== previous
+      }, beforeJoin?.trim(), 120)
       assert.deepEqual(await guest.evaluate(() => ({
         room: window.miraNet.ctx.room, host: window.miraNet.isHost, seed: window.mira.params.get('world.seed').value,
       })), { room, host: false, seed: 777 }, 'the guest joined the existing room and received its seed')
-      await waitForState(guest, 'the saved-world entry to finish and show feedback', previous => {
-        const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
-        return !window.mira.shell.savedEntering && text && text !== previous
-      }, beforeJoin?.trim(), 30)
       await page.evaluate(() => window.miraNet.setLocked(true))
       await guest.waitForFunction(() => !window.miraNet.canEditWorld)
       const guestSave = await worldSaveControl(guest)
