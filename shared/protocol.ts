@@ -149,15 +149,16 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setUint8(O_KIND, s.bot ? BIN_BOT_STATE : BIN_STATE)
   dv.setUint16(O_ID, s.id, true)
   dv.setFloat64(O_T, s.t, true)
-  for (let i = 0; i < 3; i++) dv.setFloat32(O_P + i * 4, s.p[i], true)
-  for (let i = 0; i < 4; i++) dv.setFloat32(O_Q + i * 4, s.q[i], true)
-  for (let i = 0; i < 3; i++) dv.setFloat32(O_V + i * 4, s.v[i], true)
-  for (let i = 0; i < 3; i++) dv.setFloat32(O_W + i * 4, s.w[i], true)
-  dv.setInt8(O_IN, clampAxis(s.input.x))
-  dv.setInt8(O_IN + 1, clampAxis(s.input.y))
-  dv.setInt8(O_IN + 2, clampAxis(s.input.z))
-  dv.setInt8(O_IN + 3, clampAxis(s.input.w))
-  dv.setUint8(O_FLAGS, (s.input.brakes ? FLAG_BRAKES : 0) | (s.input.special ? FLAG_SPECIAL : 0) | (s.input.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (s.input.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0))
+  const p = s.p, q = s.q, v = s.v, w = s.w, inp = s.input
+  dv.setFloat32(O_P, p[0], true); dv.setFloat32(O_P + 4, p[1], true); dv.setFloat32(O_P + 8, p[2], true)
+  dv.setFloat32(O_Q, q[0], true); dv.setFloat32(O_Q + 4, q[1], true); dv.setFloat32(O_Q + 8, q[2], true); dv.setFloat32(O_Q + 12, q[3], true)
+  dv.setFloat32(O_V, v[0], true); dv.setFloat32(O_V + 4, v[1], true); dv.setFloat32(O_V + 8, v[2], true)
+  dv.setFloat32(O_W, w[0], true); dv.setFloat32(O_W + 4, w[1], true); dv.setFloat32(O_W + 8, w[2], true)
+  dv.setInt8(O_IN, clampAxis(inp.x))
+  dv.setInt8(O_IN + 1, clampAxis(inp.y))
+  dv.setInt8(O_IN + 2, clampAxis(inp.z))
+  dv.setInt8(O_IN + 3, clampAxis(inp.w))
+  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0))
   return buf
 }
 
@@ -168,17 +169,27 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, STATE_BYTES)
   const kind = dv.getUint8(O_KIND)
   if (kind !== BIN_STATE && kind !== BIN_BOT_STATE) return null
-  const f = (o: number) => dv.getFloat32(o, true)
-  const p: [number, number, number] = [f(O_P), f(O_P + 4), f(O_P + 8)]
-  const q: [number, number, number, number] = [f(O_Q), f(O_Q + 4), f(O_Q + 8), f(O_Q + 12)]
-  const v: [number, number, number] = [f(O_V), f(O_V + 4), f(O_V + 8)]
-  const w: [number, number, number] = [f(O_W), f(O_W + 4), f(O_W + 8)]
   const t = dv.getFloat64(O_T, true)
-  for (const n of [t, ...p, ...q, ...v, ...w]) if (!Number.isFinite(n)) return null
+  const px = dv.getFloat32(O_P, true), py = dv.getFloat32(O_P + 4, true), pz = dv.getFloat32(O_P + 8, true)
+  const qx = dv.getFloat32(O_Q, true), qy = dv.getFloat32(O_Q + 4, true), qz = dv.getFloat32(O_Q + 8, true), qw = dv.getFloat32(O_Q + 12, true)
+  const vx = dv.getFloat32(O_V, true), vy = dv.getFloat32(O_V + 4, true), vz = dv.getFloat32(O_V + 8, true)
+  const wx = dv.getFloat32(O_W, true), wy = dv.getFloat32(O_W + 4, true), wz = dv.getFloat32(O_W + 8, true)
+  if (
+    !Number.isFinite(t) ||
+    !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+    !Number.isFinite(qx) || !Number.isFinite(qy) || !Number.isFinite(qz) || !Number.isFinite(qw) ||
+    !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz) ||
+    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)
+  ) return null
   const flags = dv.getUint8(O_FLAGS)
-  return {
+  const paused = (flags & FLAG_PAUSED) !== 0
+  const state: WireState = {
     id: dv.getUint16(O_ID, true),
-    t, p, q, v, w,
+    t,
+    p: [px, py, pz],
+    q: [qx, qy, qz, qw],
+    v: [vx, vy, vz],
+    w: [wx, wy, wz],
     input: {
       x: dv.getInt8(O_IN) / AXIS_SCALE,
       y: dv.getInt8(O_IN + 1) / AXIS_SCALE,
@@ -189,16 +200,18 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
       fire: (flags & FLAG_FIRE) !== 0,
       zorb: (flags & FLAG_ZORB) !== 0,
     },
-    paused: (flags & FLAG_PAUSED) !== 0,
-    ...((flags & FLAG_PAUSED) !== 0 && (flags & FLAG_USER_PAUSE) !== 0 ? { userPaused: true } : {}),
+    paused,
     bot: kind === BIN_BOT_STATE,
-    ...((flags & FLAG_HOVER_SUB) !== 0 ? { hoverSub: true } : {}),
   }
+  if (paused && (flags & FLAG_USER_PAUSE) !== 0) state.userPaused = true
+  if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
+  return state
 }
 
 /** Overwrite the player id of an encoded state in place. Used by the server when relaying. */
 export function stampStateId(bytes: Uint8Array, id: number): void {
-  new DataView(bytes.buffer, bytes.byteOffset, STATE_BYTES).setUint16(O_ID, id, true)
+  bytes[O_ID] = id & 0xff
+  bytes[O_ID + 1] = (id >>> 8) & 0xff
 }
 
 // ---------------------------------------------------------------------------------------
