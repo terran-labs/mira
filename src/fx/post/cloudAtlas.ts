@@ -63,7 +63,7 @@ export function worleyVolume(n: number, freq: number, seed: number, out = new Fl
       const y3 = y * 3
       for (let x = 0; x < n; x++) {
         const x3 = x * 3
-        let best = 4
+        let best = 1
         for (let k = 0; k < 3; k++) {
           const gz2 = gap2[z3 + k]
           if (gz2 >= best) break
@@ -81,8 +81,7 @@ export function worleyVolume(n: number, freq: number, seed: number, out = new Fl
             }
           }
         }
-        const d = Math.sqrt(best)
-        out[o++] = d >= 1 ? 0 : 1 - d
+        out[o++] = best < 1 ? 1 - Math.sqrt(best) : 0
       }
     }
   }
@@ -106,12 +105,12 @@ export function perlinVolume(n: number, freq: number, seed: number, out = new Fl
   }
   let o = 0
   for (let z = 0; z < n; z++) {
-    const z0 = c0[z] * f2, z1 = c1[z] * f2, tz = t[z], sz = s[z]
+    const z0 = c0[z] * f2, z1 = c1[z] * f2, tz = t[z], uz = tz - 1, sz = s[z]
     for (let y = 0; y < n; y++) {
-      const y0 = c0[y] * f, y1 = c1[y] * f, ty = t[y], sy = s[y]
+      const y0 = c0[y] * f, y1 = c1[y] * f, ty = t[y], uy = ty - 1, sy = s[y]
       const a00 = z0 + y0, a10 = z0 + y1, a01 = z1 + y0, a11 = z1 + y1
       for (let x = 0; x < n; x++) {
-        const x0 = c0[x], x1 = c1[x], tx = t[x], sx = s[x], ux = tx - 1, uy = ty - 1, uz = tz - 1
+        const x0 = c0[x], x1 = c1[x], tx = t[x], sx = s[x], ux = tx - 1
         let i = a00 + x0; const n000 = gx[i] * tx + gy[i] * ty + gz[i] * tz
         i = a00 + x1; const n100 = gx[i] * ux + gy[i] * ty + gz[i] * tz
         i = a10 + x0; const n010 = gx[i] * tx + gy[i] * uy + gz[i] * tz
@@ -120,8 +119,10 @@ export function perlinVolume(n: number, freq: number, seed: number, out = new Fl
         i = a01 + x1; const n101 = gx[i] * ux + gy[i] * ty + gz[i] * uz
         i = a11 + x0; const n011 = gx[i] * tx + gy[i] * uy + gz[i] * uz
         i = a11 + x1; const n111 = gx[i] * ux + gy[i] * uy + gz[i] * uz
-        const lo = n000 + (n100 - n000) * sx + ((n010 + (n110 - n010) * sx) - (n000 + (n100 - n000) * sx)) * sy
-        const hi = n001 + (n101 - n001) * sx + ((n011 + (n111 - n011) * sx) - (n001 + (n101 - n001) * sx)) * sy
+        const x00 = n000 + (n100 - n000) * sx
+        const x01 = n001 + (n101 - n001) * sx
+        const lo = x00 + (n010 + (n110 - n010) * sx - x00) * sy
+        const hi = x01 + (n011 + (n111 - n011) * sx - x01) * sy
         out[o++] = (lo + (hi - lo) * sz) * 1.5
       }
     }
@@ -144,10 +145,9 @@ function twice(src: Float32Array, h: number): Float32Array {
  * The largest noise sizes change slowly enough to be baked at half the side and drawn up: an
  * eighth of the voxels to work out for the same picture.
  */
-function doubled(src: Float32Array, h: number): Float32Array {
+function doubled(src: Float32Array, h: number, a = new Float32Array(h * 2 * h * h), b = new Float32Array(h * 2 * h * 2 * h)): Float32Array {
   const n = h * 2
   // Along x: h -> n.
-  const a = new Float32Array(n * h * h)
   for (let row = 0, o = 0; row < h * h; row++) {
     const r = row * h
     for (let x = 0; x < h; x++) {
@@ -156,7 +156,6 @@ function doubled(src: Float32Array, h: number): Float32Array {
     }
   }
   // Along y: h -> n.
-  const b = new Float32Array(n * n * h)
   for (let z = 0; z < h; z++) for (let y = 0; y < h; y++) {
     const c = (z * h + y) * n, l = (z * h + (y === 0 ? h - 1 : y - 1)) * n, g = (z * h + (y === h - 1 ? 0 : y + 1)) * n
     const o0 = (z * n + y * 2) * n, o1 = o0 + n
@@ -180,15 +179,21 @@ const byte = (v: number): number => v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 2
  */
 export function bakeCloudShape(n = SHAPE_SIZE, seed = ATLAS_SEED): Uint8Array {
   const len = n * n * n, half = n >> 1
+  const halfScratch = new Float32Array(half * half * half)
+  const dA = new Float32Array(n * half * half), dB = new Float32Array(n * n * half)
   // The two largest sizes change slowly: baked at half the side and drawn up.
-  const w4 = doubled(worleyVolume(half, 4, seed ^ 0x11), half), w8 = doubled(worleyVolume(half, 8, seed ^ 0x22), half)
+  const w4 = doubled(worleyVolume(half, 4, seed ^ 0x11, halfScratch), half, dA, dB)
+  const w8 = doubled(worleyVolume(half, 8, seed ^ 0x22, halfScratch), half, dA, dB)
   // The two finest sizes are baked at half the side and laid twice along each axis: the same
   // voxels to a cell as a full bake, in an eighth of the time. They repeat at half the tile,
   // which cells this small do not show.
-  const w16 = twice(worleyVolume(half, 8, seed ^ 0x33), half), w32 = twice(worleyVolume(half, 16, seed ^ 0x44), half)
-  const p4 = doubled(perlinVolume(half, 4, seed ^ 0x55), half), p8 = doubled(perlinVolume(half, 8, seed ^ 0x66), half), p16 = twice(perlinVolume(half, 8, seed ^ 0x77), half)
+  const w16 = twice(worleyVolume(half, 8, seed ^ 0x33, halfScratch), half)
+  const w32 = twice(worleyVolume(half, 16, seed ^ 0x44, halfScratch), half)
+  const p4 = doubled(perlinVolume(half, 4, seed ^ 0x55, halfScratch), half, dA, dB)
+  const p8 = doubled(perlinVolume(half, 8, seed ^ 0x66, halfScratch), half, dA, dB)
+  const p16 = twice(perlinVolume(half, 8, seed ^ 0x77, halfScratch), half)
   const data = new Uint8Array(len * 4)
-  const base = new Float32Array(len)
+  const BINS = 4096, count = new Uint32Array(BINS), bins = new Uint16Array(len)
   for (let i = 0, o = 0; i < len; i++, o += 4) {
     const g = w4[i] * 0.625 + w8[i] * 0.25 + w16[i] * 0.125
     const b = w8[i] * 0.625 + w16[i] * 0.25 + w32[i] * 0.125
@@ -197,17 +202,18 @@ export function bakeCloudShape(n = SHAPE_SIZE, seed = ATLAS_SEED): Uint8Array {
     // stands the field cannot fall, so heads stay round and creases stay between them.
     const perlin = Math.min(1, Math.max(0, 0.5 + 0.5 * (p4[i] * 0.57 + p8[i] * 0.29 + p16[i] * 0.14) * 1.25))
     const floor = g * 0.85
-    base[i] = floor + perlin * (1 - floor)
+    const base = Math.fround(floor + perlin * (1 - floor))
+    const bin = Math.min(BINS - 1, Math.max(0, Math.floor(base * BINS)))
+    bins[i] = bin
+    count[bin]++
     data[o + 1] = byte(g); data[o + 2] = byte(b); data[o + 3] = byte(a)
   }
   // Spread R evenly over 0..1 (each value's rank among all voxels). The shapes are untouched,
   // and the share of the volume above a threshold t is exactly 1 - t: the shader turns cover
   // into a threshold with no table of its own.
-  const BINS = 4096, count = new Uint32Array(BINS)
-  for (let i = 0; i < len; i++) count[Math.min(BINS - 1, Math.max(0, Math.floor(base[i] * BINS)))]++
-  const rank = new Float32Array(BINS)
-  for (let k = 0, below = 0; k < BINS; k++) { rank[k] = (below + count[k] * 0.5) / len; below += count[k] }
-  for (let i = 0, o = 0; i < len; i++, o += 4) data[o] = byte(rank[Math.min(BINS - 1, Math.max(0, Math.floor(base[i] * BINS)))])
+  const rankByte = new Uint8Array(BINS)
+  for (let k = 0, below = 0; k < BINS; k++) { rankByte[k] = byte((below + count[k] * 0.5) / len); below += count[k] }
+  for (let i = 0, o = 0; i < len; i++, o += 4) data[o] = rankByte[bins[i]]
   return data
 }
 
