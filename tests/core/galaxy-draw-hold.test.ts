@@ -1,0 +1,96 @@
+import { Mesh, Scene } from 'three/webgpu'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
+import { CoveredPipelines } from '../../src/core/coveredPipelines'
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+// Exercise a real Game's scheduling and draw methods without opening a GPU device.
+function flightGame() {
+  return Object.assign(Object.create(Game.prototype), {
+    canvas: { style: { visibility: '' } }, drawsHeld: false, drawHoldGeneration: 0,
+    view: () => 'lobby', isPreEntry: () => true, last: performance.now(),
+    startupFrames: 0, startupWarmPasses: 0, quality: { isLoading: true, takePixelRatio() {} },
+    scene: new Scene(), renderer: { render: vi.fn() }, systems: [], renderUpdateSystems: [],
+    paused: true, started: true, abortCoveredClimb: vi.fn(),
+  })
+}
+
+it('keeps a cold world hidden and paced behind the planet pan, including paused repaint requests', async () => {
+  const game = flightGame()
+  game.holdDraws = true
+  expect(game.canvas.style.visibility).toBe('hidden')
+  expect(game.abortCoveredClimb).toHaveBeenCalledOnce()
+  expect(game.worldDrawDue()).toBe(false)
+  expect(game.coveredIdle).toBe(true)
+  expect(game.coveredTickSkipped()).toBe(true)
+  game.last -= 250
+  expect(game.coveredTickSkipped()).toBe(false)
+  expect(game.requestStartupPipelines(16, 0)).toBeNull()
+  game.redrawPaused()
+  expect(game.snapshot()).toBeNull()
+  expect(await game.ultrashot()).toBeNull()
+  expect(game.renderer.render).not.toHaveBeenCalled()
+
+  game.holdDraws = false
+  expect(game.canvas.style.visibility).toBe('')
+  expect(game.worldDrawDue()).toBe(true)
+  expect(game.coveredTickSkipped()).toBe(false)
+})
+
+it('a tap between startup pipeline slices discards the stale meshes even if the flight is cancelled', async () => {
+  const game = flightGame()
+  game.scene.add(new Mesh(), new Mesh(), new Mesh())
+  const batch = { run: (_discover: boolean, draw: () => void) => draw(), ready: async () => true }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(batch as unknown as CoveredPipelines)
+  const pending = game.requestStartupPipelines(16, 0)
+  expect(game.renderer.render).toHaveBeenCalledTimes(1)
+  game.holdDraws = true
+  game.holdDraws = false
+  await pending
+  expect(game.renderer.render).toHaveBeenCalledTimes(1)
+  expect(game.startupWarmPasses).toBe(0)
+  await game.requestStartupPipelines(16, 0)
+  expect(game.renderer.render).toHaveBeenCalledTimes(4)
+})
+
+it('applies a deferred viewport change before the explicit cloud-covered warmup', async () => {
+  const game = flightGame(), phases: string[] = []
+  game.quality.governor = { level: 2 }
+  game.quality.takePixelRatio = () => phases.push('scale')
+  game.viewFit = { fit: () => phases.push('size') }
+  game.warmEntry = async () => {
+    expect(game.canvas.style.visibility).toBe('hidden')
+    phases.push('warm')
+  }
+  game.holdDraws = true
+  await game.precompile()
+  expect(phases).toEqual(['scale', 'size', 'warm'])
+  expect(game.worldDrawDue()).toBe(false)
+  game.holdDraws = false
+  expect(game.worldDrawDue()).toBe(true)
+})
+
+it('stops a quality climb in flight and restores its preset under the cloud before warming', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const game = flightGame(), phases: string[] = []
+  game.abortCoveredClimb = Game.prototype.abortCoveredClimb
+  game.climbStats = { abandoned: 0 }
+  game.quality.governor = { level: 1, pendingLevel: 2 }
+  game.quality.pendingClimbReady = () => true
+  game.quality.takePendingClimb = () => ++game.quality.governor.level
+  game.quality.abandonClimb = (from: number) => { phases.push('restore'); game.quality.governor.level = from }
+  game.warmEntry = async () => { phases.push('warm') }
+  game.climbJob = game.takeCoveredClimb()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(game.quality.governor.level).toBe(2)
+  game.holdDraws = true
+  await vi.advanceTimersByTimeAsync(100)
+  expect(phases).toEqual([])
+  expect(game.renderer.render).not.toHaveBeenCalled()
+  await game.precompile()
+  expect(phases).toEqual(['restore', 'warm'])
+  expect(game.quality.governor.level).toBe(1)
+})

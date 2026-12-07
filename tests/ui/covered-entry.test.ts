@@ -4,6 +4,7 @@ import { guardDevice } from '../../src/core/deviceLoss'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
 import { Shell } from '../../src/ui/Shell'
+import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
 function entry(systems: System[], gpuDone: () => Promise<void>) {
   vi.useFakeTimers()
@@ -12,7 +13,7 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
   vi.stubGlobal('document', { createElement: () => progress })
   const render = vi.fn()
   const game = Object.assign(Object.create(Game.prototype), {
-    systems, scene: new Scene(), renderer: { render, backend: { device: { queue: { onSubmittedWorkDone: gpuDone } } } },
+    systems, scene: new Scene(), canvas: { style: {} }, renderer: { render, backend: { device: { queue: { onSubmittedWorkDone: gpuDone } } } },
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
     game, element: { append: vi.fn() }, overlay: {}, waitForEntryWorld: async () => {},
@@ -23,6 +24,99 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+function flight() {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  const page = { hidden: false, getElementById: () => null }
+  vi.stubGlobal('document', page)
+  const input = new EventTarget()
+  vi.stubGlobal('addEventListener', input.addEventListener.bind(input))
+  const galaxy = Object.assign(Object.create(Galaxy.prototype), {
+    active: true, gl: { isContextLost: () => false }, options: { worlds: [{ id: 'desert' }] },
+    setSurfaceWorld: vi.fn(), choose: vi.fn(), lookOf: vi.fn(), present: { now: 600 }, target: [0, 0, 0],
+    startReturn: vi.fn(),
+  })
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    game: { holdDraws: false }, ground: { staged: false }, overlay: { inert: false, style: { removeProperty: vi.fn() } },
+    element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
+    descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
+    warmEntryGraphics: vi.fn(async () => {}), releaseCursor: vi.fn(), closeMenu: vi.fn(), showHelp: vi.fn(),
+  })
+  return { shell, galaxy, page, input }
+}
+
+it('keeps the galaxy pan free of world building and holds the cloud through the last warm draw, even on skip', async () => {
+  const { shell, galaxy, input, page } = flight()
+  let warmed!: () => void
+  shell.warmEntryGraphics.mockImplementation(() => new Promise<void>(resolve => { warmed = resolve }))
+  const build = vi.fn(() => { shell.started = true; expect(shell.ground.staged).toBe(true) })
+  const arriving = shell.descent('desert', build)
+  await shell.descent('desert', build)
+  expect(shell.game.holdDraws).toBe(true)
+  // A slow or hidden tab can exceed the old four-second deadline without drawing the cloud.
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(build).not.toHaveBeenCalled()
+  expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
+  expect(shell.descentPose).not.toHaveBeenCalled()
+  input.dispatchEvent(new Event('pointerdown'))
+  expect(galaxy.flight.start + galaxy.flight.duration).toBe(galaxy.present.now)
+  galaxy.flightDone = true
+  galaxy.afterDiveDraw()
+  page.hidden = true
+  await vi.advanceTimersByTimeAsync(16)
+  expect(build).not.toHaveBeenCalled()
+  page.hidden = false
+  galaxy.afterDiveDraw()
+  expect(build).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(build).toHaveBeenCalledOnce()
+  expect(galaxy.setSurfaceWorld).toHaveBeenCalledWith('desert')
+  expect(shell.waitForEntryWorld).toHaveBeenCalledOnce()
+  expect(shell.warmEntryGraphics).toHaveBeenCalledOnce()
+  expect(shell.game.holdDraws).toBe(true)
+  expect(shell.overlay.style.opacity).toBeUndefined()
+  warmed()
+  await vi.runAllTimersAsync()
+  await arriving
+  expect(shell.game.holdDraws).toBe(false)
+  expect(shell.closeMenu).toHaveBeenCalledOnce()
+})
+
+it('returns a cancelled world switch to a usable lobby without preparing or revealing the destination', async () => {
+  const { shell, galaxy } = flight()
+  shell.started = true
+  const build = vi.fn()
+  const arriving = shell.descent('desert', build)
+  galaxy.flightDone = true
+  galaxy.afterDiveDraw()
+  galaxy.home()
+  await arriving
+  await vi.runAllTimersAsync()
+  expect(build).not.toHaveBeenCalled()
+  expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
+  expect(shell.warmEntryGraphics).not.toHaveBeenCalled()
+  expect(shell.closeMenu).not.toHaveBeenCalled()
+  expect(shell.game.holdDraws || shell.overlay.inert || shell.dropping).toBe(false)
+})
+
+it('takes gesture-only input immediately and joins from the lobby form once the flight is covered', () => {
+  const { shell } = flight()
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  Object.assign(shell, { menuVisible: true, stopAttract: vi.fn(), requestEntryCursor: vi.fn(), unlockAudio: vi.fn(),
+    begin: vi.fn(), onPlay: vi.fn(), descent: vi.fn() })
+  shell.play(true, false, 13, 'desert')
+  expect(shell.requestEntryCursor).toHaveBeenCalledOnce()
+  expect(shell.unlockAudio).toHaveBeenCalledOnce()
+  expect(shell.begin).not.toHaveBeenCalled()
+  expect(shell.onPlay).not.toHaveBeenCalled()
+  const [destination, covered] = shell.descent.mock.calls[0]
+  expect(destination).toBe('desert')
+  covered()
+  expect(shell.begin).toHaveBeenCalledOnce()
+  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13 })
+})
 
 it('holds input and stages a changed world until its destination draws are ready', async () => {
   let ready!: () => void, warmed!: () => void
