@@ -105,21 +105,36 @@ interface Limits {
   road: number
 }
 
+const MIN_SPACING_SQ = MIN_SPACING * MIN_SPACING
+const INV_CELL = 1 / CELL
+const INV_FINE = 1 / FINE
+const DIAG_EXTRA = Math.SQRT2 - 1
+
+const limitsCache: Limits = {
+  mode: LIQUID_BLOCKED, climb: 0, descent: 0, slope: 0, slopeSq: 0, invClimb: 0, invDescent: 0, invSlope: 0, road: 0,
+}
+let cachedMaxGrade = NaN, cachedLiquid = '', cachedRoadCost = NaN
+
 function limitsFor(profile: NavProfile): Limits {
+  if (profile.maxGrade === cachedMaxGrade && profile.liquid === cachedLiquid && profile.roadCost === cachedRoadCost) {
+    return limitsCache
+  }
+  cachedMaxGrade = profile.maxGrade
+  cachedLiquid = profile.liquid
+  cachedRoadCost = profile.roadCost
   const climb = Math.max(0.01, profile.maxGrade)
   const descent = climb * 1.5
   const slope = climb * 1.5
-  return {
-    mode: profile.liquid === 'blocked' ? LIQUID_BLOCKED : profile.liquid === 'surface' ? LIQUID_SURFACE : LIQUID_IGNORED,
-    climb,
-    descent,
-    slope,
-    slopeSq: slope * slope,
-    invClimb: 1 / climb,
-    invDescent: 1 / descent,
-    invSlope: 1 / slope,
-    road: Math.min(1, Math.max(0.05, profile.roadCost)),
-  }
+  limitsCache.mode = profile.liquid === 'blocked' ? LIQUID_BLOCKED : profile.liquid === 'surface' ? LIQUID_SURFACE : LIQUID_IGNORED
+  limitsCache.climb = climb
+  limitsCache.descent = descent
+  limitsCache.slope = slope
+  limitsCache.slopeSq = slope * slope
+  limitsCache.invClimb = 1 / climb
+  limitsCache.invDescent = 1 / descent
+  limitsCache.invSlope = 1 / slope
+  limitsCache.road = Math.min(1, Math.max(0.05, profile.roadCost))
+  return limitsCache
 }
 
 const SQRT2 = Math.SQRT2
@@ -187,7 +202,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   /** Load fine node k (row major) into the cache. */
   function load(k: number): void {
-    if (!Number.isNaN(ground[k])) return
+    if (ground[k] === ground[k]) return
     const x = -half + (k % nf) * FINE
     const z = -half + Math.floor(k / nf) * FINE
     ground[k] = terrain.heightAt(x, z)
@@ -288,28 +303,36 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     roadsReady = true
     const roads = terrain.roadPaths?.() ?? []
     for (const r of roads) {
-      const reach = r.width / 2 + ROAD_REACH
+      const reach = r.width * 0.5 + ROAD_REACH
+      const reachSq = reach * reach
       const pts = r.points
       for (let p = 0; p < pts.length; p++) {
         const a = pts[p]
         // Points are about 4 m apart; add the midpoint to the next so no cell is skipped.
         const b = pts[p + 1] ?? (r.closed ? pts[0] : a)
         for (let s = 0; s < 2; s++) {
-          const x = s === 0 ? a.x : (a.x + b.x) / 2
-          const z = s === 0 ? a.z : (a.z + b.z) / 2
-          const y = s === 0 ? a.y : (a.y + b.y) / 2
-          const i0 = Math.max(0, Math.floor((x - reach + half) / CELL))
-          const i1 = Math.min(nc - 1, Math.floor((x + reach + half) / CELL))
-          const j0 = Math.max(0, Math.floor((z - reach + half) / CELL))
-          const j1 = Math.min(nc - 1, Math.floor((z + reach + half) / CELL))
+          const x = s === 0 ? a.x : (a.x + b.x) * 0.5
+          const z = s === 0 ? a.z : (a.z + b.z) * 0.5
+          const y = s === 0 ? a.y : (a.y + b.y) * 0.5
+          const i0 = Math.max(0, Math.floor((x - reach + half) * INV_CELL))
+          const i1 = Math.min(nc - 1, Math.floor((x + reach + half) * INV_CELL))
+          const j0 = Math.max(0, Math.floor((z - reach + half) * INV_CELL))
+          const j1 = Math.min(nc - 1, Math.floor((z + reach + half) * INV_CELL))
           for (let j = j0; j <= j1; j++) {
+            const dz = -half + (j + 0.5) * CELL - z
+            const dzSq = dz * dz
+            if (dzSq > reachSq) continue
+            const remSq = reachSq - dzSq
+            const row = j * nc
+            const fkRow = (2 * j + 1) * nf
             for (let i = i0; i <= i1; i++) {
-              const cx = -half + (i + 0.5) * CELL
-              const cz = -half + (j + 0.5) * CELL
-              if ((cx - x) ** 2 + (cz - z) ** 2 > reach * reach) continue
-              const k = (2 * j + 1) * nf + 2 * i + 1
+              const ci = row + i
+              if (road[ci] !== 0) continue
+              const dx = -half + (i + 0.5) * CELL - x
+              if (dx * dx > remSq) continue
+              const k = fkRow + 2 * i + 1
               load(k)
-              if (road[j * nc + i] === 0 && Math.abs(ground[k] - y) <= ROAD_HEIGHT_TOLERANCE) { road[j * nc + i] = 1; roadCells++ }
+              if (Math.abs(ground[k] - y) <= ROAD_HEIGHT_TOLERANCE) { road[ci] = 1; roadCells++ }
             }
           }
         }
@@ -332,9 +355,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return l > h ? l : h
   }
 
-  const fineIndex = (v: number) => clampF(Math.round((v + half) / FINE))
+  const fineIndex = (v: number) => clampF(Math.round((v + half) * INV_FINE))
   const cellOf = (v: number) => {
-    const i = Math.floor((v + half) / CELL)
+    const i = Math.floor((v + half) * INV_CELL)
     return i < 0 ? 0 : i >= nc ? nc - 1 : i
   }
 
@@ -344,19 +367,23 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
    * fine node; grade uses the exact heights.
    */
   function segmentCost(ax: number, az: number, bx: number, bz: number, L: Limits): number {
-    const len = Math.hypot(bx - ax, bz - az)
-    if (len < 1e-6) return 0
-    const n = Math.ceil(len / FINE)
-    const run = len / n
-    const ux = (bx - ax) / len
-    const uz = (bz - az) / len
+    const dx = bx - ax, dz = bz - az
+    const lenSq = dx * dx + dz * dz
+    if (lenSq < 1e-12) return 0
+    const len = Math.sqrt(lenSq)
+    const n = Math.ceil(len * INV_FINE)
+    const invN = 1 / n
+    const run = len * invN, invRun = 1 / run
+    const invLen = 1 / len
+    const ux = dx * invLen
+    const uz = dz * invLen
     let prev = exactSurface(ax, az, L.mode)
     let prevCell = cellOf(az) * nc + cellOf(ax)
     let cost = 0
     for (let s = 1; s <= n; s++) {
-      const t = s / n
-      const x = ax + (bx - ax) * t
-      const z = az + (bz - az) * t
+      const t = s * invN
+      const x = ax + dx * t
+      const z = az + dz * t
       if (!inside(x, z)) return Infinity
       if (!stand(fineIndex(x), fineIndex(z), L)) return Infinity
       let y: number
@@ -367,7 +394,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       } else {
         y = exactSurface(x, z, L.mode)
       }
-      const f = factor((y - prev) / run, ux, uz, L)
+      const f = factor((y - prev) * invRun, ux, uz, L)
       if (f === Infinity) return Infinity
       const cell = cellOf(z) * nc + cellOf(x)
       cost += run * f * roadMultiplier(prevCell, cell, L)
@@ -421,18 +448,19 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const gi = goal % nc
     const gj = Math.floor(goal / nc)
     // The cheapest possible step is a road step, so octile distance times that stays admissible.
-    const cheapest = roadCells > 0 ? L.road : 1
-    const h = (cell: number) => {
-      const di = Math.abs((cell % nc) - gi)
-      const dj = Math.abs(Math.floor(cell / nc) - gj)
-      return (di > dj ? di + (SQRT2 - 1) * dj : dj + (SQRT2 - 1) * di) * CELL * cheapest
+    const hScale = CELL * (roadCells > 0 ? L.road : 1)
+    const hAt = (ci: number, cj: number) => {
+      const di = ci > gi ? ci - gi : gi - ci
+      const dj = cj > gj ? cj - gj : gj - cj
+      return (di > dj ? di + DIAG_EXTRA * dj : dj + DIAG_EXTRA * di) * hScale
     }
+    const startH = hAt(start % nc, Math.floor(start / nc))
     g[start] = 0
     parent[start] = -1
     seen[start] = stamp
-    heap.push(start, h(start))
+    heap.push(start, startH)
     let best = start
-    let bestH = h(start)
+    let bestH = startH
     let expansions = 0
     let capped = false
     while (heap.size > 0) {
@@ -440,27 +468,28 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (closed[cell] === stamp) continue
       closed[cell] = stamp
       if (cell === goal) { lastQuery.expansions = expansions; lastQuery.capped = false; return { end: goal, reached: true } }
-      const ch = h(cell)
+      const i = cell % nc
+      const j = (cell - i) / nc
+      const ch = hAt(i, j)
       if (ch < bestH || (ch === bestH && g[cell] < g[best])) { bestH = ch; best = cell }
       if (++expansions > maxExpansions) { capped = true; break }
-      const i = cell % nc
-      const j = Math.floor(cell / nc)
       const fx = 2 * i + 1
       const fz = 2 * j + 1
       const base = g[cell]
+      const edgeBase = cell << 3
       for (let d = 0; d < 8; d++) {
         const ni = i + DX[d]
         const nj = j + DZ[d]
         if (ni < 0 || nj < 0 || ni >= nc || nj >= nc) continue
         const next = nj * nc + ni
         if (closed[next] === stamp) continue
-        let step = edges[cell * 8 + d]
+        let step = edges[edgeBase + d]
         if (step !== step) {
           const a = halfStep(fx, fz, fx + DX[d], fz + DZ[d], L)
           const b = a === Infinity ? Infinity : halfStep(fx + DX[d], fz + DZ[d], fx + 2 * DX[d], fz + 2 * DZ[d], L)
           // Rounded as the cache stores it, so a cold query and a warm one agree exactly.
           step = Math.fround((a + b) * roadMultiplier(cell, next, L))
-          edges[cell * 8 + d] = step
+          edges[edgeBase + d] = step
         }
         if (step === Infinity) continue
         const value = base + step
@@ -468,7 +497,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
           seen[next] = stamp
           g[next] = value
           parent[next] = cell
-          heap.push(next, value + h(next))
+          heap.push(next, value + hAt(ni, nj))
         }
       }
     }
@@ -505,7 +534,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       const last = kept[kept.length - 1]
       const p = path[i]
       const nextP = path[i + 1]
-      if (Math.hypot(p.x - last.x, p.z - last.z) < MIN_SPACING &&
+      const dpx = p.x - last.x, dpz = p.z - last.z
+      if (dpx * dpx + dpz * dpz < MIN_SPACING_SQ &&
         segmentCost(last.x, last.z, nextP.x, nextP.z, L) <= (nextP.g - last.g) * PULL_SLACK + 0.5) continue
       kept.push(p)
     }
@@ -619,9 +649,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const L = limitsFor(profile)
     if (L.mode === LIQUID_BLOCKED && terrain.heightAt(x, z) < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const e = FINE
-    const gx = (exactSurface(x + e, z, L.mode) - exactSurface(x - e, z, L.mode)) / (2 * e)
-    const gz = (exactSurface(x, z + e, L.mode) - exactSurface(x, z - e, L.mode)) / (2 * e)
-    return gx * gx + gz * gz <= L.slope * L.slope
+    const inv2e = 0.5 * INV_FINE
+    const gx = (exactSurface(x + e, z, L.mode) - exactSurface(x - e, z, L.mode)) * inv2e
+    const gz = (exactSurface(x, z + e, L.mode) - exactSurface(x, z - e, L.mode)) * inv2e
+    return gx * gx + gz * gz <= L.slopeSq
   }
 
   const unsubscribe = terrain.onRegenerate?.(() => allocate())
