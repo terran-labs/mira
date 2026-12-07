@@ -9,13 +9,18 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 /** How far through one stage a morph is: 0 before `a`, 1 after `b`, eased at both ends like a driven mechanism. */
 export const stage = (f: number, a: number, b: number) => { const t = clamp01((f - a) / (b - a)); return t * t * t * (t * (t * 6 - 15) + 10) }
 
+const TWO_PI = Math.PI * 2
 /** One superellipse section in the plane of constant z: half sizes `w` and `h` about (x, y). */
 function ovalRing(z: number, w: number, h: number, e: number, around: number, x = 0, y = 0): THREE.Vector3[] {
   const p = 2 / Math.max(e, 1.2)
-  return Array.from({ length: around }, (_, i) => {
-    const a = i / around * Math.PI * 2, c = Math.cos(a), s = Math.sin(a)
-    return new V(x + Math.max(w, .002) * Math.sign(c) * Math.abs(c) ** p, y + Math.max(h, .002) * Math.sign(s) * Math.abs(s) ** p, z)
-  })
+  const rw = Math.max(w, .002), rh = Math.max(h, .002)
+  const step = TWO_PI / around
+  const out = new Array<THREE.Vector3>(around)
+  for (let i = 0; i < around; i++) {
+    const a = i * step, c = Math.cos(a), s = Math.sin(a)
+    out[i] = new V(x + rw * Math.sign(c) * Math.abs(c) ** p, y + rh * Math.sign(s) * Math.abs(s) ** p, z)
+  }
+  return out
 }
 /** A smooth closed body: rows of [z, halfWidth, top, bottom, centreY, exponent]. */
 const pod = (rows: number[][], seg = 8, around = 24) => loft(bodyRings(rows, 0, seg, around))
@@ -54,6 +59,8 @@ function rotor(radius: number, hub: number, blades: number, pitch: number): THRE
 }
 
 export const TORPEDO_AQUA = 0x35dcff
+const TORPEDO_COLOR = new THREE.Color(TORPEDO_AQUA)
+const TORPEDO_R = TORPEDO_COLOR.r, TORPEDO_G = TORPEDO_COLOR.g, TORPEDO_B = TORPEDO_COLOR.b
 const RAD = Math.PI / 180
 type Surface = 'paint' | 'edge' | 'drive' | 'chrome'
 type Piece = [THREE.BufferGeometry, Surface]
@@ -169,18 +176,19 @@ export class Torpedo {
       plane.rotation.y = planeY
       plane.rotation.x = planeX
     }
-    this.materials.edge.emissive.setHex(TORPEDO_AQUA).multiplyScalar(1.6 * stage(fold, .75, 1))
-    this.materials.drive.emissive.setHex(TORPEDO_AQUA).multiplyScalar(1.7 * this.wet)
+    const edgeGain = 1.6 * stage(fold, .75, 1)
+    const driveGain = 1.7 * this.wet
+    this.materials.edge.emissive.setRGB(TORPEDO_R * edgeGain, TORPEDO_G * edgeGain, TORPEDO_B * edgeGain)
+    this.materials.drive.emissive.setRGB(TORPEDO_R * driveGain, TORPEDO_G * driveGain, TORPEDO_B * driveGain)
   }
 
   spin(dt: number, throttle: number): void {
     if (this.wet <= 0 || dt <= 0) return
-    const turn = Math.PI * 2
-    const step = dt * turn * (.25 + .75 * clamp01(throttle)) * this.wet
+    const step = dt * TWO_PI * (.25 + .75 * clamp01(throttle)) * this.wet
     const spinners = this.spinners
     for (let i = 0; i < spinners.length; i++) {
       const sp = spinners[i]
-      sp.mesh.rotation.z = (sp.mesh.rotation.z + step * sp.rate) % turn
+      sp.mesh.rotation.z = (sp.mesh.rotation.z + step * sp.rate) % TWO_PI
     }
   }
 }
