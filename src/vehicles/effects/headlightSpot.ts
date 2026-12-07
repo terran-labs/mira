@@ -25,16 +25,23 @@ class HeadlightSpotNode extends T.SpotLightNode {
       const gain = float(1).toVar()
       If(range.x.greaterThan(1), () => {
         const d = (this.getLightVector(builder) as T.Node<'vec3'>).length().toVar()
-        const far = smoothstep(3, 12, d)
+        const farT = d.sub(3).mul(1 / 9).clamp(0, 1).toVar()
+        const far = farT.mul(farT).mul(float(3).sub(farT.mul(2))).toVar()
         // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
         // for the extended beam so the ground immediately in front keeps its exposure.
-        const throwGain = grazingGain(d, range.x).mul(mix(range.z.reciprocal(), float(1), far))
+        const throwGain = mix(float(1), range.x, far).pow2().mul(mix(range.z.reciprocal(), float(1), far))
         // The scene still absorbs everything normally. Compensate only the light from this
         // emitter, for the extra sight path in water. Bound amplification in the far haze.
-        const extraPath = d.mul(float(1).sub(range.x.reciprocal())).mul(far)
-        const transmission = exp(extraPath.mul(extinction).mul(cameraInWaterNode).min(3))
-        const below = smoothstep(0, .5, range.y.sub(positionWorld.y))
-        gain.assign(throwGain.mul(transmission).mul(mix(float(1), below, smoothstep(1, 1.25, range.x))))
+        const transmission = float(1).toVar()
+        If(far.greaterThan(0).and(cameraInWaterNode.greaterThan(0.001)), () => {
+          const extraPath = d.mul(float(1).sub(range.x.reciprocal())).mul(far)
+          transmission.assign(exp(extraPath.mul(extinction).mul(cameraInWaterNode).min(3)))
+        })
+        const belowT = range.y.sub(positionWorld.y).mul(2).clamp(0, 1).toVar()
+        const below = belowT.mul(belowT).mul(float(3).sub(belowT.mul(2)))
+        const depthMixT = range.x.sub(1).mul(4).clamp(0, 1).toVar()
+        const depthMix = depthMixT.mul(depthMixT).mul(float(3).sub(depthMixT.mul(2)))
+        gain.assign(throwGain.mul(transmission).mul(mix(float(1), below, depthMix)))
       })
       return gain
     })()
