@@ -184,7 +184,7 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
   // The spring is capped before damping, so a pad pressed to its limit still damps a rebound.
   const spring = Math.min(max, hoverPadStrength.value * (g ** -n - cachedRangePow))
   // Damping fades out over the last 30% of the range, so the push is continuous at its edge.
-  const damping = hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) * cachedInvDampSpan, 0, 1)
+  const damping = rate === 0 ? 0 : hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) * cachedInvDampSpan, 0, 1)
   return THREE.MathUtils.clamp(spring - damping, 0, max) * scale
 }
 
@@ -278,7 +278,6 @@ export class Hovercraft extends Vehicle {
   }
 
   // Scratch: the pads run for every hovercraft on every physics step, so they allocate nothing.
-  private readonly q=new THREE.Quaternion()
   private readonly up=new THREE.Vector3()
   private readonly down=new THREE.Vector3()
   private readonly forward=new THREE.Vector3()
@@ -304,27 +303,26 @@ export class Hovercraft extends Vehicle {
   private hitZ = 0
 
   private readonly surfaceRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:-1,z:0})
-  private readonly approachDir = new THREE.Vector3()
 
   /** A pad's field also meets rising decks ahead of it. Brake the velocity into the
    * face over the remaining distance, at the pad, before the chassis reaches it. */
-  private approachForce(at:THREE.Vector3,vx:number,vy:number,vz:number,dt:number,mass:number,surfaceForce:number):number {
+  private approachForce(at:THREE.Vector3,vx:number,vy:number,vz:number,dt:number,mass:number,surfaceForce:number,rampLead:number):number {
     const world=this.game.world
-    if(hoverRampLead.value<=0 || vx*vx+vz*vz<100 || typeof world?.castRayAndGetNormal!=='function')return 0
-    const dir=this.approachDir.set(vx,vy,vz)
-    const speed=dir.length()
-    dir.multiplyScalar(1/speed)
+    if(rampLead<=0 || vx*vx+vz*vz<100 || typeof world?.castRayAndGetNormal!=='function')return 0
+    const speed=Math.sqrt(vx*vx+vy*vy+vz*vz)
+    const invSpeed=1/speed
+    const dx=vx*invSpeed, dy=vy*invSpeed, dz=vz*invSpeed
     const ray=this.surfaceRay
     ray.origin.x=at.x; ray.origin.y=at.y-.35; ray.origin.z=at.z
-    ray.dir.x=dir.x; ray.dir.y=dir.y; ray.dir.z=dir.z
-    const hit=world.castRayAndGetNormal(ray,speed*hoverRampLead.value,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
+    ray.dir.x=dx; ray.dir.y=dy; ray.dir.z=dz
+    const hit=world.castRayAndGetNormal(ray,speed*rampLead,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
     if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
     const distance=hit.timeOfImpact
-    const terrainY=this.terrain.heightAt(ray.origin.x+dir.x*distance,ray.origin.z+dir.z*distance)
-    if(ray.origin.y+dir.y*distance<=terrainY+SURFACE_TOLERANCE)return 0
-    const closing=-dir.dot(hit.normal)*speed
+    const terrainY=this.terrain.heightAt(ray.origin.x+dx*distance,ray.origin.z+dz*distance)
+    if(ray.origin.y+dy*distance<=terrainY+SURFACE_TOLERANCE)return 0
+    const closing=-(vx*hit.normal.x+vy*hit.normal.y+vz*hit.normal.z)
     if(closing<=0 || vx*hit.normal.x+vz*hit.normal.z>=-1)return 0
-    const t=Math.max(dt,hit.timeOfImpact/speed)
+    const t=Math.max(dt,distance*invSpeed)
     const force=mass*.25*closing/t
     if(force>surfaceForce)this.hitNormal.copy(hit.normal)
     return force
@@ -392,8 +390,10 @@ export class Hovercraft extends Vehicle {
     const f0=this.groundGap(p,d,0)
     let gap:number
     let gapResidual=f0
+    const horizSq=d.x*d.x+d.z*d.z
     if(f0<=0)gap=0
     else if(d.y<-.5&&f0>3*range)gap=Infinity
+    else if(horizSq<1e-10){gap=f0*invNegDy;gapResidual=0}
     else{
       let s0=0,g0=f0,s1=f0*invNegDy,f1=this.groundGap(p,d,s1)
       for(let i=0;i<3&&Math.abs(f1)>1e-3&&f1!==g0;i++){
@@ -409,7 +409,9 @@ export class Hovercraft extends Vehicle {
       const x=p.x+d.x*gap,z=p.z+d.z*gap,h=p.y+d.y*gap-gapResidual,e=.25
       n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
     }
-    const hit=this.structureHit(p.x,p.y,p.z,d,range)
+    // Above ground, a structure hit only overrides terrain when closer than `gap`; tighten the BVH ray length.
+    const rayLimit=f0>=-PAD_RAY_BIAS&&gap<range?gap:range
+    const hit=this.structureHit(p.x,p.y,p.z,d,rayLimit)
     if(hit && (hit.timeOfImpact-PAD_RAY_BIAS<gap-SURFACE_TOLERANCE || f0 < -PAD_RAY_BIAS)){
       gap=Math.max(0,hit.timeOfImpact-PAD_RAY_BIAS)
       n.copy(hit.normal)
@@ -420,18 +422,20 @@ export class Hovercraft extends Vehicle {
     if(l0!==undefined&&Number.isFinite(l0)){
       const over0=p.y<=l0?0:(p.y-l0)*invNegDy
       // Skip the second angled liquid wave sample whenever the pad is well above liquid relative to
-      // both ground gap and pad range (normal overland driving).
+      // both ground gap and pad range (normal overland driving), or when the ray hits at (p.x, p.z).
       if(over0<gap+4&&over0<range*2+4){
-        const lx=p.x+d.x*over0,lz=p.z+d.z*over0
-        const k1 = t.liquidKindAt ? t.liquidKindAt(lx, lz) : null
-        const l1 = t.liquidKindAt && !k1 ? undefined : t.liquidHeightAt?.(lx, lz)
-        const validRay=l1!==undefined&&Number.isFinite(l1)
-        const liquid=validRay?l1:l0,lvx=validRay?lx:p.x,lvz=validRay?lz:p.z
+        let liquid=l0,lvx=p.x,lvz=p.z,lk=k0
+        if(over0>1e-4&&horizSq>1e-10){
+          const lx=p.x+d.x*over0,lz=p.z+d.z*over0
+          const k1 = t.liquidKindAt ? t.liquidKindAt(lx, lz) : null
+          const l1 = t.liquidKindAt && !k1 ? undefined : t.liquidHeightAt?.(lx, lz)
+          if(l1!==undefined&&Number.isFinite(l1)){liquid=l1;lvx=lx;lvz=lz;lk=k1}
+        }
         const over=p.y<=liquid?0:(p.y-liquid)*invNegDy
         if(over<gap){
           gap=over;n.set(0,1,0);this.hitLiquid=true;this.hitStructure=false
           this.hitSubmergedDepth=Math.max(0,liquid-p.y)
-          this.hitLiquidKind=validRay?k1:k0
+          this.hitLiquidKind=lk
           this.hitX=lvx;this.hitZ=lvz
         }
       }
@@ -466,15 +470,17 @@ export class Hovercraft extends Vehicle {
       this.specialSynced = true
       this.wasZorbed = false
     }
-    const b=this.body,q=this.q.copy(this.stepPreReady ? this.stepRot : b.rotation()),pos=this.stepPreReady ? this.stepPos : b.translation(),mass=this.cachedMass
-    const qx=q.x,qy=q.y,qz=q.z,qw=q.w
-    const up=this.up.set(2*(qx*qy-qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz+qw*qx))
+    const b=this.body,rawRot=this.stepPreReady ? this.stepRot : b.rotation(),pos=this.stepPreReady ? this.stepPos : b.translation(),mass=this.cachedMass
+    const qx=rawRot.x,qy=rawRot.y,qz=rawRot.z,qw=rawRot.w
+    const x2=qx+qx,y2=qy+qy,z2=qz+qz
+    const xx=qx*x2,xy=qx*y2,xz=qx*z2,yy=qy*y2,yz=qy*z2,zz=qz*z2,wx=qw*x2,wy=qw*y2,wz=qw*z2
+    const up=this.up.set(xy-wz,1-(xx+zz),yz+wx)
     const down=this.down.set(-up.x,-up.y,-up.z)
-    const forward=this.forward.set(-2*(qx*qz+qw*qy),-2*(qy*qz-qw*qx),-(1-2*(qx*qx+qy*qy)))
-    const right=this.right.set(1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy))
+    const forward=this.forward.set(-(xz+wy),-(yz-wx),-(1-(xx+yy)))
+    const right=this.right.set(1-(yy+zz),xy+wz,xz-wy)
     const v=this.v.copy(this.stepPreReady ? this.liquidState.preV : b.linvel())
     const w=this.w.copy(this.stepPreReady ? this.liquidState.preW : b.angvel())
-    const g=Math.max(.01,-this.game.world.gravity.y),scale=gravityScale(this.game.world.gravity.y),rootScale=Math.sqrt(scale)
+    const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81),rootScale=Math.sqrt(scale)
     let pressedSpecial = this.input.special !== this.lastSpecial
     this.lastSpecial = this.input.special
     if (hoverSubMode.value) {
@@ -527,7 +533,8 @@ export class Hovercraft extends Vehicle {
     const hasRevTilt=revEngage>0&&revTilt>0
     const maxPadForce=hoverPadMaxForce.value*scale
     const padCount=this.pads.length<4?this.pads.length:4
-    const canApproach=tiltScale>0&&hoverRampLead.value>0
+    const rampLead=hoverRampLead.value
+    const canApproach=tiltScale>0&&rampLead>0
     for(let i=0;i<padCount;i++){
       const pad=this.pads[i]
       const at=this.padPoints[i].set(
@@ -556,7 +563,7 @@ export class Hovercraft extends Vehicle {
         else rawForce*=Math.max(.15,1-revTilt*revEngage)
       }
       const surfaceForce=this.hitLiquid?Math.min(rawForce,this.padLiquidCap(gap,padWeight,scale)):rawForce
-      const approach=canApproach?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce):0
+      const approach=canApproach?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce,rampLead):0
       const force=Math.max(surfaceForce,approach)*tiltScale
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
@@ -712,9 +719,8 @@ export class Hovercraft extends Vehicle {
     const effectiveDamper=hoverStabiliser.value*(stunt ? 1-.92*freeAir : grounded===0 && alt>11 && levelEngage<.15 ? .4 : 1)
     const damper=effectiveDamper*Math.max(0,1-Math.min(1,levelEngage))
     const pitchRate=w.dot(right),rollRate=w.dot(forward)
-    const torque=this.f.copy(up).multiplyScalar(yaw)
-      .addScaledVector(right,-pitchRate*damper*I.x)
-      .addScaledVector(forward,-rollRate*damper*I.z)
+    let pitchT=-pitchRate*damper*I.x
+    let rollT=-rollRate*damper*I.z
     // The lean into a turn (issue 409). Off (both settings 0) this adds nothing at all.
     if((hoverTurnBank.value>0||hoverBrakeTurnBank.value>0)&&total>0){
       // Only on its cushion, near level and not while the landing assist has the hull.
@@ -731,20 +737,21 @@ export class Hovercraft extends Vehicle {
         // the hull keeps its own rocking over rough ground and levels on its pads as it always has.
         const turning=this.input.brakes?1:Math.min(1,Math.abs(this.input.x)/.15)
         const asked=Math.min(1,Math.abs(want)/BANK_ASKED)*turning
-        torque.addScaledVector(forward,accel*hold*asked*I.z)
+        rollT+=accel*hold*asked*I.z
       }
     }
     if (freeAir > 0) {
       const pitch = -this.input.y * hoverAirPitch.value * THREE.MathUtils.DEG2RAD
       const roll = this.input.x * hoverAirRoll.value * THREE.MathUtils.DEG2RAD
-      torque.addScaledVector(right, (pitch-pitchRate) * Math.abs(this.input.y) * 8 * freeAir * I.x)
-      torque.addScaledVector(forward, (roll-rollRate) * Math.abs(this.input.x) * 8 * freeAir * I.z)
+      pitchT += (pitch-pitchRate) * Math.abs(this.input.y) * 8 * freeAir * I.x
+      rollT += (roll-rollRate) * Math.abs(this.input.x) * 8 * freeAir * I.z
     }
     if(grounded===0&&hoverAirPitchGuard.value>0&&up.y>.2){
       const lowAir=(1-freeAir)*(1-THREE.MathUtils.smoothstep(alt,9,15))
       if(lowAir>0){
-        if(pitchRate<0)torque.addScaledVector(right,-pitchRate*3.8*hoverAirPitchGuard.value*lowAir*I.x)
-        if(forward.y<-.17)torque.addScaledVector(right,(-.17-forward.y)*7*hoverAirPitchGuard.value*lowAir*I.x)
+        const guardScale=hoverAirPitchGuard.value*lowAir*I.x
+        if(pitchRate<0)pitchT+=-pitchRate*3.8*guardScale
+        if(forward.y<-.17)pitchT+=(-.17-forward.y)*7*guardScale
       }
     }
     if(levelEngage>0){
@@ -753,13 +760,17 @@ export class Hovercraft extends Vehicle {
       const stiffness=stunt ? 320 : 56, damping=stunt ? 34 : 13.5, limit=stunt ? 180 : 35
       const alphaPitch=THREE.MathUtils.clamp(stiffness*errPitch-damping*pitchRate,-limit,limit)*levelEngage
       const alphaRoll=THREE.MathUtils.clamp(stiffness*errRoll-damping*rollRate,-limit,limit)*levelEngage
-      torque.addScaledVector(right,alphaPitch*I.x).addScaledVector(forward,alphaRoll*I.z)
+      pitchT+=alphaPitch*I.x
+      rollT+=alphaRoll*I.z
       this.landingFlare=THREE.MathUtils.clamp(levelEngage*Math.min(1.5,alignAngle*1.2+Math.sqrt(pitchRate*pitchRate+rollRate*rollRate)*.2),0,1.5)
     }else{
       this.landingFlare=Math.max(0,this.landingFlare-dt*4)
     }
-    torque.x+=sumTx;torque.y+=sumTy;torque.z+=sumTz
-    b.addTorque(torque,true)
+    b.addTorque(this.f.set(
+      up.x*yaw+right.x*pitchT+forward.x*rollT+sumTx,
+      up.y*yaw+right.y*pitchT+forward.y*rollT+sumTy,
+      up.z*yaw+right.z*pitchT+forward.z*rollT+sumTz,
+    ),true)
   }
 
   override update(dt:number,alpha:number):void {
