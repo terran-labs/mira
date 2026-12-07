@@ -36,8 +36,8 @@ export interface Aim {
 const _rayOrigin = { x: 0, y: 0, z: 0 }
 const _rayDir = { x: 0, y: 0, z: 1 }
 const ray = new RAPIER.Ray(_rayOrigin, _rayDir)
+const AIM_GROUPS = groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID)
 const _q = new THREE.Quaternion()
-const _fwd = new THREE.Vector3()
 const _upv = new THREE.Vector3()
 const _from = new THREE.Vector3()
 const _look = new THREE.Vector3()
@@ -64,16 +64,18 @@ export function castAim(game: Game, from: THREE.Vector3, dir: THREE.Vector3, ran
   ray.origin = _rayOrigin
   ray.dir = _rayDir
   const hit = game.world.castRayAndGetNormal(
-    ray, range, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
+    ray, range, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, AIM_GROUPS,
     undefined, skip,
   )
   if (!hit) return null
   const parent = hit.collider.parent()
+  const toi = hit.timeOfImpact
+  const hn = hit.normal
   return {
-    point: from.clone().addScaledVector(dir, hit.timeOfImpact),
-    normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
+    point: from.clone().addScaledVector(dir, toi),
+    normal: new THREE.Vector3(hn.x, hn.y, hn.z),
     handle: parent && !parent.isFixed() ? parent.handle : null,
-    toi: hit.timeOfImpact,
+    toi,
   }
 }
 
@@ -92,19 +94,19 @@ export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 
     const reach = range + _from.distanceTo(o)
     const hit = castAim(game, _from, _look, reach, body)
     // A point behind the muzzle (the camera's ray grazing the vehicle) would aim backwards.
-    const hitDist = hit ? hit.point.distanceTo(o) : Infinity
-    const target = hit && hitDist > 1.5 ? hit.point : _target.copy(_from).addScaledVector(_look, reach)
+    const hitDistSq = hit ? hit.point.distanceToSquared(o) : Infinity
+    const target = hit && hitDistSq > 2.25 ? hit.point : _target.copy(_from).addScaledVector(_look, reach)
     const d = new THREE.Vector3().subVectors(target, o).normalize()
-    const inRange = hit !== null && hitDist <= range
+    const inRange = hit !== null && hitDistSq <= range * range
     return { o, d, point: inRange ? hit.point : null, normal: hit?.normal ?? new THREE.Vector3(0, 1, 0), handle: inRange ? hit.handle : null }
   }
   const r = body.rotation()
-  _q.set(r.x, r.y, r.z, r.w)
-  _fwd.set(0, 0, -1).applyQuaternion(_q)
-  const d = _fwd.clone()
+  const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+  const d = new THREE.Vector3(-2 * (qx * qz + qw * qy), 2 * (qw * qx - qy * qz), -(1 - 2 * (qx * qx + qy * qy)))
   if (lift) {
+    _q.set(qx, qy, qz, qw)
     _upv.set(0, 1, 0).applyQuaternion(_q)
-    d.applyAxisAngle(_axis.crossVectors(_fwd, _upv).normalize(), lift).normalize()
+    d.applyAxisAngle(_axis.crossVectors(d, _upv).normalize(), lift).normalize()
   }
   const hit = castAim(game, o, d, range, body)
   return { o, d, point: hit?.point ?? null, normal: hit?.normal ?? new THREE.Vector3(0, 1, 0), handle: hit?.handle ?? null }
