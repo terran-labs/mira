@@ -74,21 +74,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    const paint = (s: Shape, sx: number, sy: number) => {
-    if (!canMark(s.el)) return
-    const x = Math.floor((s.x - s.w - 14) * sx), y = Math.floor(height - (s.y + s.h + 14) * sy)
-    const right = x + Math.ceil((s.w * 2 + 28) * sx) + 1, top = y + Math.ceil((s.h * 2 + 28) * sy) + 1
-    if (s.clip) {
-      const left = Math.max(x, Math.floor(s.clip.left * sx)), bottom = Math.max(y, Math.floor(height - s.clip.bottom * sy))
-      gl.scissor(left, bottom, Math.max(0, Math.min(right, Math.ceil(s.clip.right * sx)) - left),
-        Math.max(0, Math.min(top, Math.ceil(height - s.clip.top * sy)) - bottom))
-    } else gl.scissor(x, y, right - x, top - y)
-    gl.uniform4f(u.box, s.x, s.y, s.w, s.h); gl.uniform1f(u.radius, s.radius)
-    gl.uniform1f(u.panel, Number(s.panel)); gl.uniform1f(u.opacity, s.alpha); gl.uniform1f(u.pressed, Number(s.pressed))
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
-    mark(s.el, 'shader')
-  }
-  return { tex, fb }
+    return { tex, fb }
   }
   let blur: WebGLProgram, face: WebGLProgram
   try { blur = program(blurSource); face = program(faceSource) }
@@ -108,7 +94,14 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   let width = 0, height = 0, pw = 1, ph = 1, tw = 1, th = 1, active = false, hasPanel = false
   const dirty = () => { changed = true }
   const scrollFaces = new ScrollFaces()
+  let scrollFacesActive = false
+  let lastLobbyPresent: boolean | null = null
+  const clearScrollFaces = () => { if (scrollFacesActive) { scrollFacesActive = false; scrollFaces.clear() } }
+  const setLobbyPresent = (on: boolean) => { if (lastLobbyPresent !== on) { lastLobbyPresent = on; presentLiquid('lobby', on) } }
   const scrollHosts = new Map<HTMLElement, HTMLElement>()
+  const stylesScratch = new Map<Element, CSSStyleDeclaration>()
+  const currentSet = new Set<HTMLElement>()
+  const ancestorsSet = new Set<Element>()
   const sceneRead = gl.createFramebuffer()
   dispose.push(() => gl.deleteFramebuffer(sceneRead))
   gl.bindFramebuffer(gl.FRAMEBUFFER, sceneRead)
@@ -154,25 +147,38 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     owned.delete(el)
   }
   const clearMarkers = () => {
-    scrollFaces.clear()
+    clearScrollFaces()
     for (const el of owned.keys()) clear(el)
   }
   const layout = (now: number) => {
     const modal = scope.querySelector('dialog[open]')
-    const candidates = [...(modal ?? scope).querySelectorAll<HTMLElement>(surfaces)].filter(el => !el.matches(plain) && canMark(el))
-    const current = new Set(candidates)
-    for (const el of owned.keys()) if (!current.has(el)) clear(el)
+    const raw = (modal ?? scope).querySelectorAll<HTMLElement>(surfaces)
+    const candidates: HTMLElement[] = []
+    currentSet.clear()
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i]
+      if (!el.matches(plain) && canMark(el)) { candidates.push(el); currentSet.add(el) }
+    }
+    for (const el of owned.keys()) if (!currentSet.has(el)) clear(el)
+    currentSet.clear()
     registered = candidates
     scrollHosts.clear()
-    if (!observing || candidates.length !== observed.length || candidates.some((el,i) => el !== observed[i])) {
+    let sameObserved = observing && candidates.length === observed.length
+    if (sameObserved) {
+      for (let i = 0; i < candidates.length; i++) if (candidates[i] !== observed[i]) { sameObserved = false; break }
+    }
+    if (!sameObserved) {
       size.disconnect(); size.observe(canvas); attributes.disconnect()
-      const ancestors = new Set<Element>([document.documentElement])
-      for (const el of candidates) {
+      ancestorsSet.clear()
+      ancestorsSet.add(document.documentElement)
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i]
         size.observe(el)
-        for (let p: Element | null = el; p; p = p.parentElement) ancestors.add(p)
+        for (let p: Element | null = el; p; p = p.parentElement) ancestorsSet.add(p)
       }
-      for (const el of ancestors) attributes.observe(el, { attributes:true, attributeOldValue:true,
+      for (const el of ancestorsSet) attributes.observe(el, { attributes:true, attributeOldValue:true,
         attributeFilter:['class','style','hidden','aria-expanded','data-gfx','data-ui-frost','data-opening','data-boot'] })
+      ancestorsSet.clear()
       for (const dialog of scope.querySelectorAll('dialog.lobby-sheet')) {
         membership.observe(dialog, { childList: true, subtree: true })
         attributes.observe(dialog, { attributes: true, attributeOldValue: true, attributeFilter: ['open'] })
@@ -183,13 +189,20 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     const rect = canvas.getBoundingClientRect()
     pw = Math.max(1,rect.width); ph = Math.max(1,rect.height)
     shapes = []
-    for (const el of registered) {
+    stylesScratch.clear()
+    const styleFor = (el: Element) => {
+      let s = stylesScratch.get(el)
+      if (!s) { s = getComputedStyle(el); stylesScratch.set(el, s) }
+      return s
+    }
+    for (let i = 0; i < registered.length; i++) {
+      const el = registered[i]
       if (!el.checkVisibility({visibilityProperty:true})) { clear(el); continue }
       let alpha = 1
       for (let p: Element | null=el; p; p=p.parentElement) {
-        clock.follow(p,now); alpha *= Number(getComputedStyle(p).opacity)
+        clock.follow(p,now); alpha *= Number(styleFor(p).opacity)
       }
-      const box = el.getBoundingClientRect(), style = getComputedStyle(el)
+      const box = el.getBoundingClientRect(), style = styleFor(el)
       if (!box.width || !box.height || box.right <= rect.left || box.left >= rect.right || box.bottom <= rect.top || box.top >= rect.bottom) { clear(el); continue }
       const host = el.closest<HTMLElement>(".about-updates, .lobby-sheet-body")
       const clip = host?.getBoundingClientRect()
@@ -198,12 +211,13 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         continue
       }
       if (host && host.scrollHeight > host.clientHeight) scrollHosts.set(el, host)
-      const half = Math.min(box.width,box.height)/2
+      const half = Math.min(box.width,box.height) * 0.5
       const r = style.borderTopLeftRadius
-      shapes.push({el,x:box.x-rect.x+box.width/2,y:box.y-rect.y+box.height/2,w:box.width/2,h:box.height/2,
-        radius:Math.min(half,r.endsWith('%') ? half*parseFloat(r)/50 : parseFloat(r)*box.width/(el.offsetWidth || box.width)),
+      shapes.push({el,x:box.x-rect.x+box.width*0.5,y:box.y-rect.y+box.height*0.5,w:box.width*0.5,h:box.height*0.5,
+        radius:Math.min(half,r.endsWith('%') ? half*parseFloat(r)*0.02 : parseFloat(r)*box.width/(el.offsetWidth || box.width)),
         panel:el.id==='lobby-settings',clip:clip && new DOMRect(clip.x-rect.x,clip.y-rect.y,clip.width,clip.height),alpha,pressed:el.matches('button:is(:active, .held, .is-current)')})
     }
+    stylesScratch.clear()
     // Captions and dock labels are DOM siblings of the galaxy. Cut the panel's
     // rounded outline out of that layer so it cannot write across the glass.
     let card: Shape | undefined
@@ -256,7 +270,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     get dirty() { return changed || clock.active || (active && shapes.length > 0 && revision !== tuning.revision()) },
     draw(enabled) {
       if (!enabled) {
-        presentLiquid('lobby', false)
+        setLobbyPresent(false)
         if (active) { captions?.style.removeProperty('clip-path'); scope.removeAttribute('data-lobby-glass'); clock.release(); clearMarkers() }
         lastBlur = 0
         active = false; changed = false
@@ -265,10 +279,11 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       if (canvas.width !== width || canvas.height !== height) resize()
       if (!active) scope.setAttribute('data-lobby-glass','')
       const now = performance.now()
-      if (clock.advance(now) || changed || !active || growth !== tuning.growth()) layout(now)
-      growth = tuning.growth()
+      const nextGrowth = tuning.growth()
+      if (clock.advance(now) || changed || !active || growth !== nextGrowth) layout(now)
+      growth = nextGrowth
       active = true
-      if (!shapes.length) { scrollFaces.clear(); presentLiquid('lobby', true); return }
+      if (!shapes.length) { clearScrollFaces(); setLobbyPresent(true); return }
       const sx = width/pw, sy = height/ph
       if (hasPanel && phone.matches) {
         gl.useProgram(face); gl.uniform1f(u.veil,.78)
@@ -277,7 +292,8 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         gl.disable(gl.BLEND); gl.uniform1f(u.veil,0)
       }
       // Copy only the visible shapes plus their three-sigma sampling support.
-      const pad = Math.max(64, 4 + 48 * tuning.width())
+      const blurWidth = tuning.width()
+      const pad = Math.max(64, 4 + 48 * blurWidth)
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
       for (let i = 0; i < shapes.length; i++) {
         const s = shapes[i]
@@ -300,17 +316,18 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D,vertical.tex)
       gl.activeTexture(gl.TEXTURE6); gl.uniform1i(b.horizontalPass,1)
       gl.viewport(0,0,tw,th); gl.bindFramebuffer(gl.FRAMEBUFFER,horizontal.fb)
-      gl.uniform2f(b.axis,tuning.width()/pw,0); gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.uniform2f(b.axis,blurWidth/pw,0); gl.drawArrays(gl.TRIANGLES,0,3)
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D,horizontal.tex)
       gl.activeTexture(gl.TEXTURE6); gl.uniform1i(b.horizontalPass,0)
       gl.bindTexture(gl.TEXTURE_2D,horizontal.tex); gl.bindFramebuffer(gl.FRAMEBUFFER,vertical.fb)
-      gl.uniform2f(b.axis,0,tuning.width()/ph); gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.uniform2f(b.axis,0,blurWidth/ph); gl.drawArrays(gl.TRIANGLES,0,3)
       gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,width,height)
       gl.useProgram(face); gl.bindTexture(gl.TEXTURE_2D,scene)
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D,vertical.tex)
       gl.uniform2f(u.pixels,width,height); gl.uniform2f(u.points,pw,ph); gl.uniform1f(u.dark,1)
-      if (revision !== tuning.revision()) {
-        revision = tuning.revision()
+      const nextRev = tuning.revision()
+      if (revision !== nextRev) {
+        revision = nextRev
         const { face, panel, edges } = tuning
         gl.uniform4f(u.faceTransfer,face.x,face.y,face.z,face.w)
         gl.uniform2f(u.panelTransfer,panel.x,panel.y)
@@ -320,19 +337,20 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       gl.enable(gl.SCISSOR_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
       if (scrollHosts.size) {
         for (let i = 0; i < shapes.length; i++) if (scrollHosts.has(shapes[i].el)) paint(shapes[i], sx, sy)
+        scrollFacesActive = true
         scrollFaces.draw(canvas, scrollHosts)
         gl.disable(gl.SCISSOR_TEST)
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneRead)
         gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST)
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         gl.enable(gl.SCISSOR_TEST)
-      } else scrollFaces.clear()
+      } else clearScrollFaces()
       for (let i = 0; i < shapes.length; i++) if (!scrollHosts.has(shapes[i].el)) paint(shapes[i], sx, sy)
       gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND)
-      presentLiquid('lobby', true)
+      setLobbyPresent(true)
     },
     dispose() {
-      presentLiquid('lobby', false)
+      setLobbyPresent(false)
       captions?.style.removeProperty('clip-path')
       scope.removeAttribute('data-lobby-glass')
       clock.release(); size.disconnect(); membership.disconnect(); attributes.disconnect(); events.abort()
