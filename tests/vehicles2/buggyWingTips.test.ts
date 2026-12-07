@@ -84,7 +84,7 @@ it('writes ribbon endpoints at the real tips and resets history across unavailab
   params.set(graphicsLevel.def.id, 2)
   const bed = await makeBed(), skin = new MiraBuggySkin()
   const buggy = bed.add(new MiraBuggy(bed.game, bed.terrain, new T.Vector3(0, 30, 0), .7, 'buggy', () => skin))
-  type EffectSystem = { update(dt: number): void; dispose(): void }
+  type EffectSystem = { update?(dt: number): void; dispose(): void }
   const systems = new Set<EffectSystem>()
   Object.assign(bed.game, {
     camera: new T.PerspectiveCamera(),
@@ -97,7 +97,7 @@ it('writes ribbon endpoints at the real tips and resets history across unavailab
   const count = () => trail.geometry.drawRange.count
   const tick = () => {
     buggy.update(.1, 1)
-    for (const system of systems) system.update(.1)
+    for (const system of systems) system.update?.(.1)
   }
   const move = (z: number) => {
     buggy.teleport(new T.Vector3(0, 30, z), .7)
