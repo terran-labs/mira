@@ -32,7 +32,6 @@ const colorOf = (key: keyof Paint) => uniform(fallback.clone()).onObjectUpdate((
   paintOf(material)?.[key] || fallback)
 const paint = { body: colorOf('body'), accent: colorOf('accent') }
 const distanceGraphs = new Map<string, DistanceGraph>()
-const rgb = (color: THREE.Color) => [color.r, color.g, color.b] as const
 
 const nearSources = new WeakMap<THREE.Material, readonly Standard[]>()
 let lastNearMat: THREE.Material | undefined
@@ -50,13 +49,19 @@ const nearGraphs = new Map<string, DistanceGraph>()
 function nearGraph(material: StandardNode, sources: readonly Standard[]): DistanceGraph {
   nearSources.set(material, sources)
   if (material === lastNearMat) lastNearVal = sources
-  const key = JSON.stringify(sources.map(s => [s.roughness, s.metalness, s.emissiveIntensity]))
+  let key = ''
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i]
+    if (i > 0) key += '|'
+    key += `${s.roughness},${s.metalness},${s.emissiveIntensity}`
+  }
   const cached = nearGraphs.get(key)
   if (cached) return cached
   const index = attribute('surfaceId', 'float').round().toVar()
   let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), hasEmission = false
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
-  for (const [i, surface] of sources.entries()) {
+  for (let i = 0; i < sources.length; i++) {
+    const surface = sources[i]
     const read = (field: 'color' | 'emissive') => uniform(new THREE.Color()).onObjectUpdate(
       ({material}) => nearOf(material)?.[i]?.[field] || fallback)
     const mask = index.equal(i).select(1, 0).toVar()
@@ -75,31 +80,33 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
 }
 
 function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGraph {
-  const layout = sources.map(source => ({
-    color: source.color === colors.body ? 'body' as const
-      : source.color === colors.accent ? 'accent' as const : rgb(source.color),
-    emissive: rgb(source.emissive),
-    intensity: source.emissiveIntensity,
-    roughness: source.roughness,
-    metalness: source.metalness,
-  }))
-  const key = JSON.stringify(layout)
+  let key = ''
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i]
+    if (i > 0) key += '|'
+    const cTag = s.color === colors.body ? 'B' : s.color === colors.accent ? 'A' : `${s.color.r},${s.color.g},${s.color.b}`
+    key += `${cTag};${s.emissive.r},${s.emissive.g},${s.emissive.b};${s.emissiveIntensity};${s.roughness};${s.metalness}`
+  }
   const previous = distanceGraphs.get(key)
   if (previous) return previous
 
   const index = attribute('surfaceId', 'float').round().toVar()
   let color: Node<'vec3'> = vec3(0), emission: Node<'vec3'> = vec3(0), hasEmission = false
   let roughness: Node<'float'> = float(0), metalness: Node<'float'> = float(0)
-  for (const [i, surface] of layout.entries()) {
+  for (let i = 0; i < sources.length; i++) {
+    const source = sources[i]
     const mask = index.equal(i).select(1, 0).toVar()
-    const tint = typeof surface.color === 'string' ? paint[surface.color] : vec3(...surface.color)
+    const tint = source.color === colors.body ? paint.body
+      : source.color === colors.accent ? paint.accent
+        : vec3(source.color.r, source.color.g, source.color.b)
     color = color.add(tint.mul(mask))
-    if (surface.intensity !== 0 && (surface.emissive[0] !== 0 || surface.emissive[1] !== 0 || surface.emissive[2] !== 0)) {
+    const em = source.emissive
+    if (source.emissiveIntensity !== 0 && (em.r !== 0 || em.g !== 0 || em.b !== 0)) {
       hasEmission = true
-      emission = emission.add(vec3(...surface.emissive).mul(surface.intensity).mul(mask))
+      emission = emission.add(vec3(em.r, em.g, em.b).mul(source.emissiveIntensity).mul(mask))
     }
-    if (surface.roughness !== 0) roughness = roughness.add(mask.mul(surface.roughness))
-    if (surface.metalness !== 0) metalness = metalness.add(mask.mul(surface.metalness))
+    if (source.roughness !== 0) roughness = roughness.add(mask.mul(source.roughness))
+    if (source.metalness !== 0) metalness = metalness.add(mask.mul(source.metalness))
   }
   const vRM = vec2(roughness, metalness).toVarying('vDistRM')
   const graph = { color: color.toVarying('vDistColor'), emission: hasEmission ? emission.toVarying('vDistEmit') : emission, roughness: vRM.x, metalness: vRM.y }
