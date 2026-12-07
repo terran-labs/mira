@@ -12,6 +12,11 @@ export const ORBIT_DEFAULT = -1
 export const DAY_INNERMOST = 165, DAY_OUTERMOST = 540
 /** Safety clamp for nonsense input only: no world in the system comes near it. */
 export const ORBIT_DAY_MIN = 60, ORBIT_DAY_MAX = 3600
+const DAY_RATIO_LN = Math.log(DAY_OUTERMOST / DAY_INNERMOST)
+const INV_24 = 1 / 24
+const INV_REF_DENSITY = 1 / 2.7
+const MOON_ROTATION_HOURS = 27.322 * 24
+const SPREAD_SCALE = 300 / 90
 
 let lanes: ReturnType<typeof orbitalPaths> | undefined
 /**
@@ -22,6 +27,8 @@ function layout() {
   return lanes ??= orbitalPaths(PLANETS.map(planet => ({ ...(planet.body ?? { size: 1, heat: 0.5 }), id: planet.id })), true)
 }
 const planetIndexByRef = new Map(PLANETS.map((planet, index) => [planet, index]))
+const planetIndexById = new Map(PLANETS.map((planet, index) => [planet.id, index]))
+const planetById = new Map(PLANETS.map(planet => [planet.id, planet]))
 /** Last camera coordinates, used when the lobby camera lifts off the surface. */
 export const surfaceObserver = { longitude: 0, latitude: 0 }
 export function currentDeclination(now = dayNow()): number {
@@ -54,7 +61,7 @@ export function systemOrbits(): { inner: number; outer: number } {
 export function dayLengthForOrbit(orbit: number, range = systemOrbits()): number {
   const span = range.outer - range.inner
   const t = span > 0 ? (orbit - range.inner) / span : 0.5
-  const day = DAY_INNERMOST * Math.pow(DAY_OUTERMOST / DAY_INNERMOST, t)
+  const day = DAY_INNERMOST * Math.exp(DAY_RATIO_LN * t)
   return Math.round(Math.min(ORBIT_DAY_MAX, Math.max(ORBIT_DAY_MIN, Number.isFinite(day) ? day : DAY_INNERMOST)))
 }
 
@@ -62,8 +69,15 @@ export function dayLengthForOrbit(orbit: number, range = systemOrbits()): number
 export function planetOrbit(id: string): number {
   const cached = planetOrbitCache.get(id)
   if (cached !== undefined) return cached
-  const index = PLANETS.findIndex(planet => planet.id === id), places = layout()
-  const value = index < 0 || !places[index] ? (() => { const { inner, outer } = systemOrbits(); return (inner + outer) / 2 })() : places[index].orbit
+  const index = planetIndexById.get(id)
+  const place = index !== undefined ? layout()[index] : undefined
+  let value: number
+  if (place) {
+    value = place.orbit
+  } else {
+    const { inner, outer } = systemOrbits()
+    value = (inner + outer) * 0.5
+  }
   planetOrbitCache.set(id, value)
   return value
 }
@@ -73,19 +87,31 @@ export function planetOrbit(id: string): number {
 export function rotationHours(id: string): number {
   const cached = modelHours.get(id)
   if (cached !== undefined) return cached
-  const body = PLANETS.find(p => p.id === id)?.body
+  const body = planetById.get(id)?.body
   if (!body) return 24
-  const hours = body.parent ? 27.322 * 24 : 24 * body.size / Math.sqrt((body.density ?? 2.7) / 2.7)
+  const hours = body.parent ? MOON_ROTATION_HOURS : 24 * body.size / Math.sqrt((body.density ?? 2.7) * INV_REF_DENSITY)
   modelHours.set(id, hours)
   return hours
 }
 
 const modelHours = new Map<string, number>()
-let planetRange: { shortest: number; longest: number } | undefined
+let planetRange: { shortest: number; invShortest: number; invLogSpan: number } | undefined
 function primaryRotationRange() {
   if (!planetRange) {
-    const hours = PLANETS.filter(p => !p.body?.parent).map(p => rotationHours(p.id))
-    planetRange = { shortest: Math.min(...hours), longest: Math.max(...hours) }
+    let shortest = Infinity, longest = -Infinity
+    for (let i = 0; i < PLANETS.length; i++) {
+      const p = PLANETS[i]
+      if (!p.body?.parent) {
+        const h = rotationHours(p.id)
+        if (h < shortest) shortest = h
+        if (h > longest) longest = h
+      }
+    }
+    planetRange = {
+      shortest,
+      invShortest: shortest > 0 ? 1 / shortest : 0,
+      invLogSpan: longest > shortest ? SPREAD_SCALE / Math.log(longest / shortest) : 0,
+    }
   }
   return planetRange
 }
@@ -94,10 +120,10 @@ function primaryRotationRange() {
  * primary, spread their log periods across five minutes at the default settings. */
 export function planetDayLength(id: string): number {
   const hours = rotationHours(id)
-  let weight = Math.log2(1 + hours / 24)
-  if (spreadDays.value && !PLANETS.find(p => p.id === id)?.body?.parent) {
-    const { shortest, longest } = primaryRotationRange()
-    if (longest > shortest) weight = (300 / 90) * Math.max(0, Math.log(hours / shortest)) / Math.log(longest / shortest)
+  let weight = Math.log2(1 + hours * INV_24)
+  if (spreadDays.value && !planetById.get(id)?.body?.parent) {
+    const range = primaryRotationRange()
+    if (range.invLogSpan > 0) weight = Math.max(0, Math.log(hours * range.invShortest)) * range.invLogSpan
   }
   return Math.round(dayFloor.value + dayCompression.value * weight)
 }
