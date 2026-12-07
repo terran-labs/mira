@@ -234,7 +234,15 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // address the assets answer with a 200. A frozen version's copy comes from R2 under its .html
   // key, as archived.
   const assetPath = DIRECT.exec(url.pathname)?.[2] ?? url.pathname
-  if (isStandalonePage(assetPath)) return serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
+  if (isStandalonePage(assetPath)) {
+    const asset = await serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
+    if (asset.ok && CREATION_PAGE.test(assetPath)) {
+      const page = new Response(asset.body, asset)
+      page.headers.set('x-frame-options', 'SAMEORIGIN')
+      return page
+    }
+    return asset
+  }
   const result = await serveVersioned(req, url, env)
   if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
       result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
@@ -380,9 +388,8 @@ async function clientPost(req: Request, url: URL, env: Env): Promise<Response> {
   return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
 }
 
-function isStandalonePage(path: string): boolean {
-  return path === '/webgpu-present-test.html' || /^\/assets\/creation-[a-f0-9]{40}\/(?:lab|vehicle-lab)\.html$/.test(path)
-}
+const CREATION_PAGE = /^\/assets\/creation-[a-f0-9]{40}\/(?:lab|vehicle-lab)\.html$/
+const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || CREATION_PAGE.test(path)
 /** Read the extensionless static asset while preserving the document's public URL. */
 function htmlAsset(assets: Fetcher): Fetcher {
   // Only fetch: it is all serveVersioned and the functions it calls use of ASSETS.

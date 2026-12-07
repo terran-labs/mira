@@ -38,6 +38,7 @@ it.each(['lab', 'vehicle-lab'])('serves the %s document at the requested current
     const response = await get(prefix + path + '.html')
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
     expect(await response.text()).toBe(path)
   }
 })
@@ -46,6 +47,7 @@ describe('the WebGPU present test page', () => {
     const r = await get('/webgpu-present-test.html')
     expect(r.status).toBe(200)
     expect(r.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(r.headers.get('x-frame-options')).toBe('DENY')
     expect(r.headers.get('etag')).toBe('"page"'); expect(r.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
     expect(await r.text()).toBe(PAGE)
     expect((await get('/webgpu-present-test.html', { 'If-None-Match': '"page"' })).status).toBe(304)
