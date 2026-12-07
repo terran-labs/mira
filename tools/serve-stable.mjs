@@ -14,7 +14,7 @@ import { pipeline } from 'node:stream/promises';
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.map':'application/json', '.wasm':'application/wasm', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon', '.mp3':'audio/mpeg', '.ogg':'audio/ogg', '.wav':'audio/wav', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf', '.glb':'model/gltf-binary', '.txt':'text/plain; charset=utf-8', '.webmanifest':'application/manifest+json' };
 const inside = (root, file) => { const p = relative(root, file); return p !== '..' && !p.startsWith('../') && !isAbsolute(p); };
 
-export async function serveStable({ dir, port }) {
+export async function serveStable({ dir, port, channel = 'production' }) {
   const snapshot = await realpath(resolve(dir));
   const root = await realpath(join(snapshot, 'dist'));
   const snapshotRequire = createRequire(join(snapshot, 'package.json'));
@@ -73,7 +73,7 @@ export async function serveStable({ dir, port }) {
     sockets.handleUpgrade(req, socket, head, ws => {
       const name = roomName(url.searchParams.get('room'));
       let room = rooms.get(name);
-      if (!room) { room = new Room(name); rooms.set(name, room); }
+      if (!room) { room = new Room(name, { channel }); rooms.set(name, room); }
       const peer = { send: data => { if (ws.readyState === WebSocket.OPEN) ws.send(data); }, close: (code, reason) => ws.close(code, reason) };
       room.connect(peer);
       ws.on('message', (data, binary) => {

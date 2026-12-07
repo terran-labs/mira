@@ -1,4 +1,5 @@
 // Run against a built checkout with the matching room sources. See --help.
+import { createHash } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { cpus, freemem, loadavg, platform, release, totalmem } from 'node:os'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -10,15 +11,15 @@ import { wrapDistance } from '../shared/wrap.ts'
 import { serveStable } from './serve-stable.mjs'
 
 const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [--backend webgpu|webgl|both]
-  [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json]
-Default: both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
+  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json]
+Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
 1440x900, real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Compare identical arguments on two built checkouts, adding --compare before.json to print after minus before.`
 
 export function options(args) {
-  const strings = ['dir', 'backend', 'seconds', 'gfx', 'seed', 'out', 'compare']
+  const strings = ['dir', 'backend', 'channel', 'seconds', 'gfx', 'seed', 'out', 'compare']
   const { values } = parseArgs({ args, options: {
     ...Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
     auto: { type: 'boolean' }, help: { type: 'boolean' },
@@ -28,11 +29,25 @@ export function options(args) {
     if (values[key]?.trim() === '' || !Number.isInteger(value) || value < min || value > max) throw Error(`--${key} requires an integer from ${min} to ${max}`)
     return value
   }
+  const channel = values.channel ?? 'production'
+  if (!['production', 'beta'].includes(channel)) throw Error('Expected --channel production or beta')
   const backend = values.backend ?? 'both'
   if (!['webgpu', 'webgl', 'both'].includes(backend)) throw Error('Expected --backend webgpu, webgl or both')
-  return { dir: resolve(values.dir ?? '.'), backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
+  return { dir: resolve(values.dir ?? '.'), channel, backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
     seconds: number('seconds', 75, 60, 90), gfx: number('gfx', 4, 0, 5), seed: number('seed', 4, 1, 999999),
     auto: values.auto ?? false, out: values.out, compare: values.compare, help: values.help }
+}
+
+export async function identifyBuild(dir) {
+  const dist = join(dir, 'dist')
+  const index = await readFile(join(dist, 'index.html'))
+  const indexSha256 = createHash('sha256').update(index).digest('hex')
+  try {
+    return { indexSha256, release: JSON.parse(await readFile(join(dist, 'build.json'), 'utf8')) }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return { indexSha256, release: null }
+  }
 }
 
 function rankFrameEvidence(rows) {
@@ -165,27 +180,36 @@ async function run(browser, port, backend, config) {
     const query = new URLSearchParams({ planet: 'alpine', seed: String(config.seed), autoplay: '1', gfx: String(config.gfx),
       vehicle: 'buggy', daydream: '0', hitchTrace: '1', room: 'hitch-bench' })
     if (backend === 'webgl') query.set('webgl', '1')
-    await page.goto(`http://127.0.0.1:${port}/?${query}`, { waitUntil: 'domcontentloaded', timeout: 90000 })
+    const hostname = config.channel === 'beta' ? 'beta.localhost' : '127.0.0.1'
+    if (config.channel === 'beta') query.set('beta', '1')
+    await page.goto(`http://${hostname}:${port}/?${query}`, { waitUntil: 'domcontentloaded', timeout: 90000 })
     await page.bringToFront()
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost,
       null, { timeout: 180000 })
-    report.entry = await page.evaluate(() => ({ firstFrameMs: window.mira.game.performance.firstFrameMs, elapsedToPlayMs: performance.now() }))
-    await page.evaluate(({ gfx, backend }) => {
+    report.entry = await page.evaluate(() => ({ firstFrameMs: window.mira.game.performance.firstFrameMs, elapsedToPlayMs: performance.now(), level: window.mira.game.quality.governor.level }))
+    await page.evaluate(backend => {
       const { game } = window.mira
-      if (game.backend !== backend || game.quality.governor.level !== gfx) throw Error(`Entry reached ${game.backend} level ${game.quality.governor.level}`)
+      if (game.backend !== backend) throw Error(`Requested ${backend}, entry reached ${game.backend}`)
       if (!game.readHitchIntervals) throw Error('This build lacks the all-frame hitch recorder')
       game.quality.setAuto(false)
-    }, { gfx: config.gfx, backend })
-    await page.waitForFunction(() => {
+    }, backend)
+    await page.waitForFunction(() => !window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality &&
+      !document.querySelector('.quality-change-veil'), null, { timeout: 90000 })
+    await page.evaluate(level => {
+      const { quality } = window.mira.game
+      if (quality.governor.level !== level) quality.setLevel(level)
+    }, config.gfx)
+    await page.waitForFunction(level => {
       const { game, bots, materialize } = window.mira
-      return !game.quality.governor.auto && !game.applyingQuality && bots.brainList.length > 0 &&
+      return !game.quality.governor.auto && game.quality.governor.level === level && !game.applyingQuality &&
+        !document.querySelector('.quality-change-veil') && bots.brainList.length > 0 &&
         bots.vehicles.some(v => !materialize.isMaterializing(v))
-    }, null, { timeout: 60000 })
+    }, config.gfx, { timeout: 120000 })
     // Anchor the ordinary moving planet clock at the same hour after variable entry time.
     await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 16))
     if (config.auto) {
       await page.evaluate(() => window.mira.game.quality.setAuto(true))
-      await page.waitForFunction(() => window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality, null, { timeout: 60000 })
+      await page.waitForFunction(() => window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality && !document.querySelector('.quality-change-veil'), null, { timeout: 60000 })
     }
     await page.keyboard.down('KeyW')
     let batch = await page.evaluate(poll, { intervalCursor: 0, longCursor: 0, init: true })
@@ -215,7 +239,10 @@ async function run(browser, port, backend, config) {
     if (lost.intervals || lost.long) issues.push('Frame recorder overran a cursor')
     if (states.some(s => s.backend !== backend || s.seed !== config.seed || s.auto !== config.auto || !s.playing || !s.foreground)) issues.push('Backend, seed, governor, play or focus changed')
     if (!config.auto && (states.some(s => s.level !== config.gfx) || transitions.some(t => t.level !== config.gfx))) issues.push('Fixed graphics level changed during measurement')
-    if (!(report.driveMeters > 1 && report.sunDegrees > 0.001 && report.botMeters > 1) || states.some(s => !s.sun || !s.brains)) issues.push('Active drive, sun travel or live bots unverified')
+    // The stock sky map refreshes at six degrees. Measure two opportunities even
+    // when a candidate changes how many captures that motion actually requires.
+    if (!(report.sunDegrees >= 12)) issues.push('Sun travelled less than two stock six-degree refresh steps')
+    if (!(report.driveMeters > 1 && report.botMeters > 1) || states.some(s => !s.sun || !s.brains)) issues.push('Active drive, sun direction or live bots unverified')
   } catch (error) {
     issues.push(error.message)
   } finally {
@@ -253,7 +280,7 @@ function printSummary(r) {
 const difference = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a - b : null
 
 export function compare(before, after) {
-  for (const key of ['gfx', 'auto', 'seconds', 'seed']) {
+  for (const key of ['gfx', 'auto', 'seconds', 'seed', 'channel']) {
     if (before.config[key] !== after.config[key]) throw Error('Cannot compare different --' + key)
   }
   if (before.chrome !== after.chrome || JSON.stringify(before.viewport) !== JSON.stringify(after.viewport)) throw Error('Chrome or viewport differs between reports')
@@ -271,13 +298,13 @@ export function compare(before, after) {
 async function main() {
   const config = options(process.argv.slice(2))
   if (config.help) { console.log(help); return }
-  const build = JSON.parse(await readFile(join(config.dir, 'dist/build.json'), 'utf8'))
+  const build = await identifyBuild(config.dir)
   const before = config.compare && JSON.parse(await readFile(config.compare, 'utf8'))
   if (config.out && config.compare && resolve(config.out) === resolve(config.compare)) throw Error('Use a separate --out file to preserve the baseline')
   const machine = cpus()
   const report = { config, build, viewport, startedAt: new Date().toISOString(), host: { platform: platform(), release: release(),
     cpu: machine[0]?.model, logicalCpus: machine.length, totalMemoryBytes: totalmem() }, runs: [] }
-  const server = await serveStable({ dir: config.dir, port: 0 })
+  const server = await serveStable({ dir: config.dir, port: 0, channel: config.channel })
   try {
     const args = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
     if (platform() === 'darwin') args.push('--use-angle=metal')

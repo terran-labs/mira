@@ -1,15 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compare, options, summarize } from './hitch-bench.mjs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { compare, identifyBuild, options, summarize } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
   assert.deepEqual(defaults.backends, ['webgpu', 'webgl'])
   assert.deepEqual([defaults.seconds, defaults.gfx, defaults.seed, defaults.auto], [75, 4, 4, false])
-  const explicit = options(['--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
+  assert.equal(defaults.channel, 'production')
+  const explicit = options(['--channel', 'beta', '--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
+  assert.equal(explicit.channel, 'beta')
   assert.deepEqual(explicit.backends, ['webgl'])
   assert.deepEqual([explicit.seconds, explicit.gfx, explicit.seed, explicit.auto], [90, 0, 123, true])
-  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--out'], ['--unknown']]) {
+  for (const args of [['--seconds', '59'], ['--seconds', '91'], ['--seed', '0'], ['--gfx', '5.5'], ['--backend', 'fallback'], ['--channel', 'public'], ['--out'], ['--unknown']]) {
     assert.throws(() => options(args))
   }
 })
@@ -50,4 +55,23 @@ test('comparison uses matched fixtures and complete renderer runs', () => {
   after.config.auto = false
   after.runs[0].complete = false
   assert.throws(() => compare(base, after), /complete/)
+})
+
+test('identifies ordinary dist by its index and preserves optional release metadata', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mira-bench-dist-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, 'dist'))
+  const index = join(dir, 'dist/index.html')
+  await writeFile(index, '<script src="/assets/main-a.js"></script>')
+  const first = await identifyBuild(dir)
+  assert.match(first.indexSha256, /^[a-f0-9]{64}$/)
+  assert.equal(first.release, null)
+  await writeFile(index, '<script src="/assets/main-b.js"></script>')
+  const second = await identifyBuild(dir)
+  assert.notEqual(first.indexSha256, second.indexSha256)
+  const metadata = join(dir, 'dist/build.json')
+  await writeFile(metadata, '{"id":"release"}')
+  assert.deepEqual(await identifyBuild(dir), { ...second, release: { id: 'release' } })
+  await writeFile(metadata, 'invalid')
+  await assert.rejects(identifyBuild(dir), SyntaxError)
 })
