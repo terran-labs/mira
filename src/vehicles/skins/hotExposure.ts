@@ -12,19 +12,23 @@ let lastValue = 1
 
 function hasSceneSky(scene: T.Scene | null | undefined): boolean {
   if (!scene) return false
+  const children = scene.children
   const cached = skyCache.get(scene)
   if (cached) {
     if (cached.sky && cached.sky.parent === scene) return true
-    if (!cached.sky && scene.children.length === cached.childCount) return false
+    if (!cached.sky && children.length === cached.childCount) return false
   }
-  const sky = (scene.children.find(object => 'sunDirection' in object) as SkyLike | undefined) ?? null
-  skyCache.set(scene, { sky, childCount: scene.children.length })
+  let sky: SkyLike | null = null
+  for (let i = 0; i < children.length; i++) {
+    if ('sunDirection' in children[i]) { sky = children[i] as SkyLike; break }
+  }
+  skyCache.set(scene, { sky, childCount: children.length })
   return sky !== null
 }
 
 /** Match the lava sea: retain a little night boost without bleaching hot colours. */
 export function hotExposureDim(exposure: number, daytime = skyExposure.value): number {
-  const over = exposure / Math.max(1e-3, daytime)
+  const over = exposure / (daytime > 1e-3 ? daytime : 1e-3)
   return over > 1 ? 1 / (over * 0.8 + 0.2) : 1
 }
 
