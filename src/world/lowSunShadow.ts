@@ -8,12 +8,34 @@ export const fadeStart = defineParam({ ...clientLight, id: 'light.shadowFadeStar
 export const fadeEnd = defineParam({ ...clientLight, id: 'light.shadowFadeEnd', label: 'Shadow fade end (degrees)', default: 8, min: 6, max: 25, step: 0.1 })
 export const grazingBias = defineParam({ ...clientLight, id: 'light.shadowGrazingBias', label: 'Extra normal bias at grazing angles', default: 1, min: 0, max: 3, step: 0.1 })
 
+let cachedFloorDeg = NaN
+let cachedTanFloor = 0
+let cachedStartDeg = NaN
+let cachedSinStart = 0
+let cachedEndDeg = NaN
+let cachedSinEnd = 0
+
 export function casterHeight(height: number, horizontal: number, floor: number) {
-  return Math.max(height, horizontal * Math.tan(MathUtils.degToRad(floor)))
+  if (floor !== cachedFloorDeg) {
+    cachedFloorDeg = floor
+    cachedTanFloor = Math.tan(MathUtils.degToRad(floor))
+  }
+  const minHeight = horizontal * cachedTanFloor
+  return height > minHeight ? height : minHeight
 }
 
 export function sunShadowFade(sunY: number) {
-  return MathUtils.smoothstep(sunY, Math.sin(MathUtils.degToRad(fadeStart.value)), Math.sin(MathUtils.degToRad(fadeEnd.value)))
+  const sDeg = fadeStart.value
+  if (sDeg !== cachedStartDeg) {
+    cachedStartDeg = sDeg
+    cachedSinStart = Math.sin(MathUtils.degToRad(sDeg))
+  }
+  const eDeg = fadeEnd.value
+  if (eDeg !== cachedEndDeg) {
+    cachedEndDeg = eDeg
+    cachedSinEnd = Math.sin(MathUtils.degToRad(eDeg))
+  }
+  return MathUtils.smoothstep(sunY, cachedSinStart, cachedSinEnd)
 }
 
 // CSM places the near side of the view frustum one lightMargin ahead of the
