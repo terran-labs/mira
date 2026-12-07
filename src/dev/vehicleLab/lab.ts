@@ -105,7 +105,9 @@ interface Session { exhibit: LabExhibit; group?: string; designs: LabDesignInfo[
 async function main(): Promise<void> {
   const signal = labLifetime()
   const status = $('status')
-  const creation = new URLSearchParams(location.search).get('studio') === 'creation'
+  const visit = new URLSearchParams(location.search)
+  const creation = visit.get('studio') === 'creation'
+  const includeReferences = import.meta.env.DEV && visit.get('portal') !== '1'
   document.body.classList.toggle('creation-studio', creation)
   if (creation) {
     const brand = $('brand')
@@ -170,11 +172,11 @@ async function main(): Promise<void> {
   if (!creation) void showSources()
   // The old buggy comparison needs the artist's source GLBs. Its generated skins,
   // the in-game vehicle and all other procedural design studies travel with Mira.
-  const available = creation ? exhibits.filter(exhibit => exhibit.id !== 'buggy') : exhibits
+  const available = includeReferences ? exhibits : exhibits.filter(exhibit => exhibit.id !== 'buggy')
   const listed: ListedExhibit[] = await Promise.all(available.map(async exhibit => {
     try {
       let designs = await exhibit.designs()
-      if (creation && exhibit.id === 'buggy-fit') designs = designs.filter(design => design.group === 'Skins')
+      if (!includeReferences && exhibit.id === 'buggy-fit') designs = designs.filter(design => design.group === 'Skins')
       return { exhibit, designs }
     } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
   }))

@@ -44,7 +44,14 @@ export async function createScene(
   signal: AbortSignal,
 ) {
   const renderer = new T.WebGPURenderer({ canvas, antialias: true, forceWebGL: webgl })
-  const disposeRenderer = () => { void renderer.dispose() }
+  const disposeRenderer = async () => {
+    await renderer.dispose()
+    // Three releases contexts for canvases it creates. The terrain workbench
+    // supplies its own canvas, so release that WebGL context explicitly too.
+    const context = renderer.getContext()
+    if (context instanceof WebGL2RenderingContext && !context.isContextLost())
+      context.getExtension('WEBGL_lose_context')?.loseContext()
+  }
   signal.addEventListener('abort', disposeRenderer, { once: true })
   await renderer.init()
   if (signal.aborted) return
