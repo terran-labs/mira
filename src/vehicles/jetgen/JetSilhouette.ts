@@ -4,6 +4,9 @@ import { Builder, bodyRings, loft, surfRings, type Mat } from './shapes'
 import { SHIPPED_JET } from './shipped'
 import { setRole } from '../skins/showroom'
 
+const SINGLE = [false] as const
+const MIRRORED = [false, true] as const
+
 /** Far-distance geometry uses the design's outline, without intakes, joints or moving parts. */
 class SilhouetteBuilder extends Builder {
   readonly ringPanels: THREE.BufferGeometry[] = []
@@ -12,10 +15,13 @@ class SilhouetteBuilder extends Builder {
   override body(mat: Mat, keys: number[][], o: Parameters<Builder['body']>[2] = {}): void {
     if (mat !== 'paint') return
     // Preserve the nose, widest station and nozzle exit instead of sampling a dense loft.
-    const middle = keys.slice(1, -1).reduce((a, b) => b[1] > a[1] ? b : a, keys[1])
+    let middle = keys[1]
+    for (let i = 2; i < keys.length - 1; i++) if (keys[i][1] > middle[1]) middle = keys[i]
     const stations = [keys[0], middle, keys[keys.length - 1]]
-    for (const mirror of o.mirror ? [false, true] : [false]) {
-      this.add('paint', loft(bodyRings(stations, o.x ?? 0, 1, 4, mirror, true)))
+    const sides = o.mirror ? MIRRORED : SINGLE
+    const ox = o.x ?? 0
+    for (let s = 0; s < sides.length; s++) {
+      this.add('paint', loft(bodyRings(stations, ox, 1, 4, sides[s], true)))
     }
   }
 
@@ -27,13 +33,20 @@ class SilhouetteBuilder extends Builder {
   override leg(): void {}
 
   override surf(keys: number[][], o: Parameters<Builder['surf']>[1] = {}): void {
-    for (const mirror of o.mirror === false ? [false] : [false, true]) {
+    const sides = o.mirror === false ? SINGLE : MIRRORED
+    const end = keys[keys.length - 1], before = keys[keys.length - 2]
+    const baseDx = end[0] - before[0], dy = end[1] - before[1]
+    const trimTip = o.mirror !== false && end[0] === 0 && Math.abs(baseDx) > 1e-6
+    for (let s = 0; s < sides.length; s++) {
+      const mirror = sides[s]
       // One four-point aerofoil on each authored station, including the drooped wingtip.
-      const rings = surfRings(keys, 1, 4, mirror, false, true).rings.filter((_, i) => i % 2 === 0)
-      const end = keys[keys.length - 1], before = keys[keys.length - 2]
-      const dx = (end[0] - before[0]) * (mirror ? -1 : 1), dy = end[1] - before[1]
-      if (o.mirror !== false && end[0] === 0 && Math.abs(dx) > 1e-6) {
-        for (const p of rings[rings.length - 1]) { p.y -= dy / dx * p.x; p.x = 0 }
+      const allRings = surfRings(keys, 1, 4, mirror, false, true).rings
+      const rings: typeof allRings = []
+      for (let i = 0; i < allRings.length; i += 2) rings.push(allRings[i])
+      if (trimTip) {
+        const slope = dy / (baseDx * (mirror ? -1 : 1))
+        const tipRing = rings[rings.length - 1]
+        for (let i = 0; i < tipRing.length; i++) { tipRing[i].y -= slope * tipRing[i].x; tipRing[i].x = 0 }
       }
       const geometry = loft(rings)
       if (o.flap) this.ringPanels.push(geometry)
@@ -44,11 +57,17 @@ class SilhouetteBuilder extends Builder {
 
 function createSilhouetteGeometry(): THREE.BufferGeometry {
   const builder = new SilhouetteBuilder(); SHIPPED_JET.build(builder)
-  const parts = builder.pieces.map(p => p.geometry)
+  const parts: THREE.BufferGeometry[] = []
+  let stowedCount = 0
+  for (let i = 0; i < builder.pieces.length; i++) {
+    const g = builder.pieces[i].geometry
+    parts.push(g)
+    stowedCount += g.index?.count ?? g.getAttribute('position').count
+  }
   // Put the six ring panels last so both poses draw from the same vertex and index buffers.
-  const stowedCount = parts.reduce((n, g) => n + (g.index?.count ?? g.getAttribute('position').count), 0)
-  parts.push(...builder.ringPanels)
-  const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
+  for (let i = 0; i < builder.ringPanels.length; i++) parts.push(builder.ringPanels[i])
+  const geometry = mergeGeometries(parts)
+  for (let i = 0; i < parts.length; i++) parts[i].dispose()
   geometry.userData.stowedCount = stowedCount
   return geometry
 }
