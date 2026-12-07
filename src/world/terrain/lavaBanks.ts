@@ -124,30 +124,45 @@ const NO_HIT = 1e9
  */
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
-  const size = sources.worldSize, wrap = size > 0
+  const size = sources.worldSize, invSize = size > 0 ? 1 / size : 0
   let best = reach
-  for (const disc of sources.discs) {
+  const discs = sources.discs
+  for (let di = 0; di < discs.length; di++) {
+    const disc = discs[di]
     let dx = disc.x - x, dz = disc.z - z
-    if (wrap) { dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size) }
-    const centre = Math.hypot(dx, dz), d = Math.max(0, centre - disc.radius)
+    if (invSize > 0) { dx -= size * Math.round(dx * invSize); dz -= size * Math.round(dz * invSize) }
+    const span = best + disc.radius
+    if (dx >= span || dx <= -span || dz >= span || dz <= -span) continue
+    const c2 = dx * dx + dz * dz
+    if (c2 >= span * span) continue
+    const centre = Math.sqrt(c2), d = centre > disc.radius ? centre - disc.radius : 0
     if (d >= best) continue
     best = d
     const inv = centre > 1e-6 ? 1 / centre : 0
     out.distance = d; out.dirX = dx * inv; out.dirZ = dz * inv; out.surface = disc.surface
   }
-  for (const strip of sources.strips) {
-    const pts = strip.points
+  const strips = sources.strips
+  for (let si = 0; si < strips.length; si++) {
+    const strip = strips[si], pts = strip.points, halfW = strip.half
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
-      let ax = a.x - x, az = a.z - z
-      if (wrap) { const sx = size * Math.round((ax + (c.x - a.x) * 0.5) / size), sz = size * Math.round((az + (c.z - a.z) * 0.5) / size); ax -= sx; az -= sz }
       const sx = c.x - a.x, sz = c.z - a.z, len2 = sx * sx + sz * sz
       if (len2 < 1e-12) continue
-      const span = best + strip.half
-      if (Math.min(ax, ax + sx) > span || Math.max(ax, ax + sx) < -span || Math.min(az, az + sz) > span || Math.max(az, az + sz) < -span) continue
-      const t = Math.min(1, Math.max(0, -(ax * sx + az * sz) / len2))
+      let ax = a.x - x, az = a.z - z
+      if (invSize > 0) {
+        ax -= size * Math.round((ax + sx * 0.5) * invSize)
+        az -= size * Math.round((az + sz * 0.5) * invSize)
+      }
+      const span = best + halfW
+      const bx = ax + sx, bz = az + sz
+      if ((ax < bx ? ax : bx) > span || (ax > bx ? ax : bx) < -span || (az < bz ? az : bz) > span || (az > bz ? az : bz) < -span) continue
+      let t = -(ax * sx + az * sz) / len2
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
       const px = ax + sx * t, pz = az + sz * t
-      const centre = Math.hypot(px, pz), d = Math.max(0, centre - strip.half)
+      const c2 = px * px + pz * pz
+      if (c2 >= span * span) continue
+      const centre = Math.sqrt(c2), d = centre > halfW ? centre - halfW : 0
       if (d >= best) continue
       best = d
       const inv = centre > 1e-6 ? 1 / centre : 0
@@ -305,8 +320,16 @@ export function bankLightNow(): Readonly<THREE.Vector3> { return published.light
 export const bankOn: N = live(0, () => published.on)
 /** (sinter m, 1 / scorch reach, scorch darkness, ash share). */
 const groundLookA: N = live(groundA, () => groundA.set(published.look.sinter, 1 / Math.max(0.1, published.look.scorchReach), published.look.scorchDark, published.look.ash))
-/** (bounce strength as a share of the lava's own radiance now, 1 / bounce reach, fissure glow, unused). */
-const groundLookB: N = live(groundB, () => groundB.set(published.look.bounce * published.dim * Math.max(0, Number(glowIntensity.value) || 0), 1 / Math.max(0.1, published.look.bounceReach), published.look.fissureGlow * published.dim * Math.max(0, Number(glowIntensity.value) || 0), 0))
+/** (bounce strength as a share of the lava's own radiance now, 1 / bounce reach, fissure glow, 1 / sinter). */
+const groundLookB: N = live(groundB, () => {
+  const glow = Math.max(0, Number(glowIntensity.value) || 0) * published.dim
+  return groundB.set(
+    published.look.bounce * glow,
+    1 / Math.max(0.1, published.look.bounceReach),
+    published.look.fissureGlow * glow,
+    1 / Math.max(0.05, published.look.sinter),
+  )
+})
 const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_N * BANK_FAR_CELL)
 
 /**
@@ -372,7 +395,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
           const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
           const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
           const char: N = float(1).sub(smoothstep(0.34, 1, scorchT.add(ragged))).mul(groundLookA.z).mul(fade)
-          const sinterT: N = away.div(groundLookA.x.max(0.05)).add(ragged.mul(0.9))
+          const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9))
           const sinter: N = float(1).sub(smoothstep(0.45, 1.05, sinterT)).mul(fade)
           const ash: N = smoothstep(0.5, 0.95, scorchT.add(ragged)).mul(groundLookA.w)
           out.assign(vec4(char, sinter, ash, n2.mul(0.5).add(0.5)))
@@ -394,10 +417,10 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         const away = vec2(s.x, above.mul(0.6)).length().toVar()
         const fade = float(1).sub(smoothstep(BANK_FAR_RANGE * 0.7, BANK_FAR_RANGE, cameraDistance)).toVar()
         // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
-        const toward = vec3(s.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), s.z).normalize()
-        const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
         const t = away.mul(groundLookB.y).toVar()
         If(t.lessThan(2), () => {
+          const toward = vec3(s.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), s.z).normalize()
+          const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
           const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(float(1).sub(smoothstep(1.2, 2, t)))
           // Even black crust returns some of so strong a light, so the contact glows too.
           out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
@@ -405,12 +428,14 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.
         If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
           // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
-          // stretches still parting, so most of the contact is dark.
-          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
-          const parting = smoothstep(0.1, 0.5, mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)))
-          const fissure = float(1).sub(smoothstep(0.012, 0.05, seam)).mul(parting).mul(shares.y).mul(shares.y)
-          const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
-          out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(float(1).sub(smoothstep(24, 38, cameraDistance))).mul(0.55)))
+          // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
+          const parting = smoothstep(0.1, 0.5, mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9))).toVar()
+          If(parting.greaterThan(0.001), () => {
+            const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
+            const fissure = float(1).sub(smoothstep(0.012, 0.05, seam)).mul(parting).mul(shares.y).mul(shares.y)
+            const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
+            out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(float(1).sub(smoothstep(24, 38, cameraDistance))).mul(0.55)))
+          })
         })
       })
     })
@@ -432,7 +457,6 @@ export class LavaBankField {
   readonly near = new BankWindow(BANK_NEAR_CELL, BANK_NEAR_REACH, this.texture, NEAR_LAYER)
   readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, this.texture, FAR_LAYER)
   private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
-  private readonly look: BankLook = { ...OFF }
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
   get current(): BankSources { return this.sources }
   setSources(sources: BankSources): void {
@@ -448,7 +472,7 @@ export class LavaBankField {
       return 0
     }
     published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
-    Object.assign(published.look, bankLookNow(this.look))
+    bankLookNow(published.look)
     bankMap.value = this.texture
     return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
   }
