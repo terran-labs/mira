@@ -72,9 +72,13 @@ export function reseatPosition(at: { x: number; z: number }, terrain: Pick<Terra
 
 /** The heading a vehicle faces, from its forward axis on the ground (its up axis when nose-down). */
 export function headingOf(r: { x: number; y: number; z: number; w: number }): number {
-  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w))
-  if (f.x * f.x + f.z * f.z < 0.01) f.set(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w)).negate()
-  return Math.atan2(-f.x, -f.z)
+  let fx = -2 * (r.w * r.y + r.x * r.z)
+  let fz = -(1 - 2 * (r.x * r.x + r.y * r.y))
+  if (fx * fx + fz * fz < 0.01) {
+    fx = 2 * (r.w * r.z - r.x * r.y)
+    fz = -2 * (r.y * r.z + r.w * r.x)
+  }
+  return Math.atan2(-fx, -fz)
 }
 
 /**
