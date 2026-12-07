@@ -19,11 +19,18 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, floor, fract, max, min, mix, mx_noise_float, renderGroup, sin, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, floor, fract, max, min, mix, mx_noise_float, renderGroup, sin, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
 
 type N = any // TSL node; the published types do not compose across calls
+
+const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
+  const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
 
 /** The cooled crust both sides of the contact settle to (the issue's #160c0a, linear): the lava's edge and the sintered ground. */
 export const BANK_CRUST_RGB: readonly [number, number, number] = [0.0080, 0.0037, 0.0030]
@@ -364,7 +371,7 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
       out.assign(bankMap.sample(worldXZ.mul(INV_NEAR_SPAN)).depth(NEAR_LAYER).level(float(0)))
       // The near window ends in a square; hand over to the far one before its edge.
       If(cameraDistance.greaterThan(BANK_NEAR_RANGE - 10), () => {
-        out.assign(mix(out, bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)), smoothstep(BANK_NEAR_RANGE - 10, BANK_NEAR_RANGE, cameraDistance)))
+        out.assign(mix(out, bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)), hermite(cameraDistance, BANK_NEAR_RANGE - 10, 0.1)))
       })
     }).Else(() => {
       out.assign(bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)))
@@ -390,14 +397,15 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         const away = vec2(s.x, above.mul(0.6)).length().toVar()
         const scorchT = away.mul(groundLookA.y).toVar()
         If(scorchT.lessThan(1.3), () => {
-          const fade = float(1).sub(smoothstep(BANK_FAR_RANGE * 0.7, BANK_FAR_RANGE, cameraDistance))
+          const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3))
           const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
           const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
           const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
-          const char: N = float(1).sub(smoothstep(0.34, 1, scorchT.add(ragged))).mul(groundLookA.z).mul(fade)
+          const scorchAt = scorchT.add(ragged).toVar()
+          const char: N = invHermite(scorchAt, 0.34, 1 / 0.66).mul(groundLookA.z).mul(fade)
           const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9))
-          const sinter: N = float(1).sub(smoothstep(0.45, 1.05, sinterT)).mul(fade)
-          const ash: N = smoothstep(0.5, 0.95, scorchT.add(ragged)).mul(groundLookA.w)
+          const sinter: N = invHermite(sinterT, 0.45, 1 / 0.6).mul(fade)
+          const ash: N = hermite(scorchAt, 0.5, 1 / 0.45).mul(groundLookA.w)
           out.assign(vec4(char, sinter, ash, n2.mul(0.5).add(0.5)))
         })
       })
@@ -415,13 +423,13 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       If(s.x.lessThan(BANK_FAR_REACH - 0.5), () => {
         const above = max(p.y.sub(s.w), 0).toVar()
         const away = vec2(s.x, above.mul(0.6)).length().toVar()
-        const fade = float(1).sub(smoothstep(BANK_FAR_RANGE * 0.7, BANK_FAR_RANGE, cameraDistance)).toVar()
+        const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)).toVar()
         // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
         const t = away.mul(groundLookB.y).toVar()
         If(t.lessThan(2), () => {
           const toward = vec3(s.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), s.z).normalize()
           const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
-          const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(float(1).sub(smoothstep(1.2, 2, t)))
+          const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(invHermite(t, 1.2, 1.25))
           // Even black crust returns some of so strong a light, so the contact glows too.
           out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
         })
@@ -429,12 +437,12 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
           // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
           // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
-          const parting = smoothstep(0.1, 0.5, mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9))).toVar()
+          const parting = hermite(mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)), 0.1, 2.5).toVar()
           If(parting.greaterThan(0.001), () => {
             const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
-            const fissure = float(1).sub(smoothstep(0.012, 0.05, seam)).mul(parting).mul(shares.y).mul(shares.y)
+            const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)
             const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
-            out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(float(1).sub(smoothstep(24, 38, cameraDistance))).mul(0.55)))
+            out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(invHermite(cameraDistance, 24, 1 / 14)).mul(0.55)))
           })
         })
       })
