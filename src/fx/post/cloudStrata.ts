@@ -35,7 +35,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import {
   DEEP_REACH, DEEP_SHARE, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT,
-  deckThickness, layerLightShares, layerSunlight, strataAltitudes, strataFor,
+  cloudZenith, deckThickness, layerLightShares, layerSunlight, strataAltitudes, strataFor,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudMid,
@@ -221,7 +221,7 @@ export function cloudVolumeStrata(
     s.horizon.set(horizon?.r ?? 0, horizon?.g ?? 0, horizon?.b ?? 0)
     if (sky) {
       // Tops take the zenith, and a trace of an aurora when one is out.
-      s.zenith.set(sky.zenith[0] + sky.aurora[0] * 0.6, sky.zenith[1] + sky.aurora[1] * 0.6, sky.zenith[2] + sky.aurora[2] * 0.6)
+      s.zenith.fromArray(cloudZenith(sky, rgb))
       // Bases take the horizon's glow, half of it from under the sun, and the sunlit ground.
       const ground = Math.max(0, sunDirection.y) * 0.035, low = s.sun[0]
       s.under.set(

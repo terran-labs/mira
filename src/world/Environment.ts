@@ -741,7 +741,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const fill = low * LOW_SUN_FILL * amb
     // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
-    const glow = auroraLit * AURORA_SKYLIGHT * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth), ga = sky.auroraColorA.value
+    const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
+    const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
     hemi.color.setRGB(
       z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
       THREE.LinearSRGBColorSpace,
@@ -763,7 +764,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     cloudSky.intensity = P.sunIntensity.value
     const towardSan = sanitizeRGB(hc.toward, 50)
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
-    cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
+    cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not

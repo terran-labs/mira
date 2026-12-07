@@ -37,8 +37,14 @@ export interface CloudSky {
   toward: RGB
   /** The planet's twilight tint, brightest channel 1. */
   twilight: RGB
-  /** An aurora's colour times how much of it is out, 0 when none. */
+  /** Diffuse sky radiance from the aurora, in the same linear units as zenith. */
   aurora: RGB
+}
+
+/** Overhead light incident on a cloud top, including the diffuse auroral tint. */
+export function cloudZenith(sky: CloudSky, out: RGB): RGB {
+  for (let i = 0; i < 3; i++) out[i] = sky.zenith[i] + 0.6 * sky.aurora[i]
+  return out
 }
 
 export const NO_CLOUDS: Readonly<CloudStrata> = Object.freeze({ cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0, ash: 0, tint: [1, 1, 1] as RGB })

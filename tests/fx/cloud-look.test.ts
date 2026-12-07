@@ -6,14 +6,20 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RECIPE_IDS } from '../../shared/recipes'
-import type { Param } from '../../shared/params'
+import { params, type Param } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
 import {
-  CLOUD_STRATA, NO_CLOUDS, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, deckThickness, layerLightShares,
+  CLOUD_STRATA, NO_CLOUDS, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, cloudZenith, deckThickness, layerLightShares,
   layerSunlight, silverPhase, strataAltitudes, strataFor, twilightGrade,
 } from '../../src/fx/post/cloudLook'
 import { PostChain } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
-import { PLANETS } from '../../src/world/planets'
+import { createEnvironment } from '../../src/world/Environment'
+import type { Terrain } from '../../src/world/Terrain'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import * as aurora from '../../src/world/sky/auroraConfluence'
+import * as orbit from '../../src/world/sky/ephemeris'
 import { EARTH_RAYLEIGH, type SkyParams } from '../../src/world/sky/skyMath'
 
 const EARTH: SkyParams = { rayleighColor: [...EARTH_RAYLEIGH], rayleigh: 1, turbidity: 2, mieCoefficient: 0.005, mieDirectionalG: 0.8, nightBrightness: 1, atmosphere: 1 }
@@ -67,6 +73,49 @@ describe('cloud strata by planet', () => {
 })
 
 describe('cloud light', () => {
+  it('tints an Alpine night cloud with diffuse skylight under a full aurora', () => {
+    const saved = params.snapshot('all')
+    applyPlanet('alpine', 373048, { timeOfDay: 15.56 })
+    params.set('sky.lobbyCelestial', 1)
+    params.set('sky.auroraConfluence', 1)
+    params.set('sky.auroraStyle', 0)
+    params.set('sky.aurora', 1)
+    const ephemeris = vi.spyOn(orbit, 'surfaceSky').mockImplementation((_id, _time, _hour, _lat, _az, sun) => {
+      sun.splice(0, 3, ...sunAt(-0.756))
+      return []
+    })
+    const storm = vi.spyOn(aurora, 'auroraConfluence').mockReturnValue(0)
+    const scene = new THREE.Scene()
+    const game = { scene, camera: new THREE.PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
+    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    try {
+      const dome = scene.children.find(o => o instanceof AlienSkyMesh)!
+      const hemi = scene.children.find(o => o instanceof THREE.HemisphereLight)!
+      env.update!(1, 0)
+      const sky = env.clouds.sky!
+      const dark = cloudZenith(sky, [0, 0, 0])
+      const ambient = hemi.color.clone()
+      expect(dark).toEqual(sky.zenith)
+      storm.mockReturnValue(1)
+      env.update!(1, 0)
+      expect(env.sunDirection.y).toBe(-0.756)
+      expect(dome.aurora.gate.value * dome.auroraStrength.value).toBe(1)
+      const top = cloudZenith(sky, [0, 0, 0])
+      const tint = hemi.color.clone().sub(ambient).toArray()
+      // The aurora only tints the diffusely lit cloud top. The ground's overhead
+      // light samples the whole auroral contribution and provides its upper bound.
+      expect(top.some((radiance, i) => radiance > dark[i])).toBe(true)
+      for (let i = 0; i < 3; i++) {
+        expect(top[i]).toBeGreaterThanOrEqual(dark[i])
+        expect(top[i]).toBeLessThanOrEqual(dark[i] + tint[i])
+      }
+    } finally {
+      ephemeris.mockRestore(); storm.mockRestore()
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+
   it('scatters most toward the sun, more back than sideways, and stays finite', () => {
     expect(cloudPhase(1)).toBeGreaterThan(cloudPhase(-1))
     expect(cloudPhase(-1)).toBeGreaterThan(cloudPhase(0))
