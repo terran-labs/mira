@@ -27,15 +27,27 @@ export function installPresentLate(canvas: HTMLCanvasElement): boolean {
     own?.destroy(); own = null
     configure({ ...config, usage: (config.usage ?? T.RENDER_ATTACHMENT) | T.COPY_DST })
   }
+  const encoderDesc = { label: 'presentLate copy' }
+  const srcDesc: { texture: GPUTexture } = { texture: null as unknown as GPUTexture }
+  const dstDesc: { texture: GPUTexture } = { texture: null as unknown as GPUTexture }
+  const copySize: [number, number] = [0, 0]
+  const submitList: [GPUCommandBuffer] = [null as unknown as GPUCommandBuffer]
   // The frame is drawn in one task (three's render is synchronous): the copy follows its last submit.
   const present = () => {
     pending = false
     if (!device || !own) return
     const target = canvasTexture()
     if (target.width !== own.width || target.height !== own.height) return
-    const encoder = device.createCommandEncoder({ label: 'presentLate copy' })
-    encoder.copyTextureToTexture({ texture: own }, { texture: target }, [own.width, own.height])
-    device.queue.submit([encoder.finish()])
+    const encoder = device.createCommandEncoder(encoderDesc)
+    srcDesc.texture = own
+    dstDesc.texture = target
+    copySize[0] = own.width
+    copySize[1] = own.height
+    encoder.copyTextureToTexture(srcDesc, dstDesc, copySize)
+    submitList[0] = encoder.finish()
+    device.queue.submit(submitList)
+    dstDesc.texture = null as unknown as GPUTexture
+    submitList[0] = null as unknown as GPUCommandBuffer
   }
   context.getCurrentTexture = () => {
     if (!device) return canvasTexture()
