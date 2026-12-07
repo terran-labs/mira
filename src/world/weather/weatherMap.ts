@@ -58,7 +58,10 @@ export interface WeatherMap {
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
 /** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. */
-function tileNoise(cells: number, lx: number, lz: number, seed: number): Float32Array {
+function tileNoise(
+  cells: number, lx: number, lz: number, seed: number,
+  x0: Int32Array, x1: Int32Array, wx: Float32Array,
+): Float32Array {
   let s = (Math.imul(Math.abs(Math.floor(seed)) + 1, 0x9e3779b1) ^ Math.imul(lx * 131 + lz, 0x85ebca6b)) >>> 0 || 1
   const g = new Float32Array(lx * lz)
   for (let i = 0; i < g.length; i++) {
@@ -66,14 +69,14 @@ function tileNoise(cells: number, lx: number, lz: number, seed: number): Float32
     g[i] = s * (1 / 4294967296)
   }
   const out = new Float32Array(cells * cells)
+  const invCells = 1 / cells, sx = lx * invCells, sz = lz * invCells
   // Per column: the two lattice columns and the eased weight between them.
-  const x0 = new Int32Array(cells), x1 = new Int32Array(cells), wx = new Float32Array(cells)
   for (let x = 0; x < cells; x++) {
-    const f = (x + 0.5) * lx / cells, i = Math.floor(f), t = f - i
+    const f = (x + 0.5) * sx, i = Math.floor(f), t = f - i
     x0[x] = i % lx; x1[x] = (i + 1) % lx; wx[x] = t * t * (3 - 2 * t)
   }
   for (let z = 0, o = 0; z < cells; z++) {
-    const f = (z + 0.5) * lz / cells, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
+    const f = (z + 0.5) * sz, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
     const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
     for (let x = 0; x < cells; x++, o++) {
       const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
@@ -128,29 +131,40 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
   for (let i = 0; i < lift.length; i++) lift[i] = smooth(0.35, 0.9, lift[i] * invRelief)
   blurWrap(lift, gn, 1)
 
-  const front = tileNoise(n, 2, 2, seed), patch = tileNoise(n, 5, 5, seed + 11), broken = tileNoise(n, 11, 11, seed + 23)
+  const x0 = new Int32Array(n), x1 = new Int32Array(n), wx = new Float32Array(n)
+  const front = tileNoise(n, 2, 2, seed, x0, x1, wx)
+  const patch = tileNoise(n, 5, 5, seed + 11, x0, x1, wx)
+  const broken = tileNoise(n, 11, 11, seed + 23, x0, x1, wx)
   // Streets: rows drawn out along x, the wind's usual set.
-  const streets = tileNoise(n, 3, 14, seed + 37)
-  const kindField = tileNoise(n, 3, 3, seed + 53), kindFine = tileNoise(n, 8, 8, seed + 71)
-  const moist = tileNoise(n, 4, 4, seed + 97)
+  const streets = tileNoise(n, 3, 14, seed + 37, x0, x1, wx)
+  const kindField = tileNoise(n, 3, 3, seed + 53, x0, x1, wx)
+  const kindFine = tileNoise(n, 8, 8, seed + 71, x0, x1, wx)
+  const moist = tileNoise(n, 4, 4, seed + 97, x0, x1, wx)
 
   // The planet's usual kind: a sheet where it does not heap, towers where its tops spread.
   const usual = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
+  const upScale = 0.3 * Math.min(1, strata.billow + strata.anvil)
   const gscale = gn / n
+  for (let x = 0; x < n; x++) {
+    const fx = (x + 0.5) * gscale - 0.5, ix = Math.floor(fx)
+    x0[x] = (ix + gn) % gn; x1[x] = (ix + 1 + gn) % gn; wx[x] = fx - ix
+  }
+  const invHeapedSpan = 1 / (0.6 - 0.2), invCoverSpan = 1 / (0.72 - 0.22)
   for (let z = 0, i = 0, o = 0; z < n; z++) {
     const fz = (z + 0.5) * gscale - 0.5, iz = Math.floor(fz), tz = fz - iz
     const r0 = ((iz + gn) % gn) * gn, r1 = ((iz + 1 + gn) % gn) * gn
     for (let x = 0; x < n; x++, i++, o += 4) {
-      const fx = (x + 0.5) * gscale - 0.5, ix = Math.floor(fx), tx = fx - ix
-      const c0 = (ix + gn) % gn, c1 = (ix + 1 + gn) % gn
+      const c0 = x0[x], c1 = x1[x], tx = wx[x]
       const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
       const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
 
-      const kind = Math.min(1, Math.max(0, usual + (kindField[i] * 0.7 + kindFine[i] * 0.3 - 0.5) * 0.7 + up * 0.3 * Math.min(1, strata.billow + strata.anvil)))
+      const kind = Math.min(1, Math.max(0, usual + (kindField[i] * 0.7 + kindFine[i] * 0.3 - 0.5) * 0.7 + up * upScale))
       // Fronts and clearings; heaped cloud breaks into streets, a sheet stays whole.
       const field = front[i] * 0.5 + patch[i] * 0.32 + broken[i] * 0.18
-      const heaped = smooth(0.2, 0.6, kind)
-      const cover = smooth(0.22, 0.72, field + (streets[i] - 0.5) * 0.3 * heaped)
+      const ht = Math.min(1, Math.max(0, (kind - 0.2) * invHeapedSpan))
+      const heaped = ht * ht * (3 - 2 * ht)
+      const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
+      const cover = ct * ct * (3 - 2 * ct)
       data[o] = Math.round(255 * Math.min(1, cover * (1 - 0.35 * up) + up * 0.6))
       data[o + 1] = Math.round(255 * kind)
       data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.7 + up * 0.45))
