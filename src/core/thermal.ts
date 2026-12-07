@@ -33,18 +33,22 @@ export function thermalHeadroom(forecastSeconds = 10): number {
 }
 /** Android's names for the scale, by status. */
 export const THERMAL_NAMES = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'] as const
+const THERMAL_MAX_INDEX = THERMAL_NAMES.length - 1
+const NOOP = (): void => {}
 /**
  * One line for the Performance panel and the diagnostics report: the status by name and
  * number, the forecast headroom where the host gives one. "Not reported" in a plain browser.
  */
 export function thermalText(status = thermalStatus(), headroom = status === null ? NaN : thermalHeadroom()): string {
   if (status === null) return 'Not reported by this browser'
-  const name = THERMAL_NAMES[Math.min(THERMAL_NAMES.length - 1, Math.max(0, Math.round(status)))]
-  return `${name} (${status})${Number.isFinite(headroom) ? `, headroom ${headroom.toFixed(2)}` : ''}`
+  const rounded = Math.round(status)
+  const index = rounded <= 0 ? 0 : rounded >= THERMAL_MAX_INDEX ? THERMAL_MAX_INDEX : rounded
+  const name = THERMAL_NAMES[index]
+  return Number.isFinite(headroom) ? `${name} (${status}), headroom ${headroom.toFixed(2)}` : `${name} (${status})`
 }
 /** Listen for status changes. Fires once with the current status if one is known. Returns the unsubscribe. */
 export function onThermal(listener: (status: number) => void): () => void {
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined') return NOOP
   const handler = (event: Event) => {
     const status = Number((event as CustomEvent<{ status?: number }>).detail?.status)
     if (Number.isFinite(status)) listener(status)
