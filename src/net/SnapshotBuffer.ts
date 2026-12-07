@@ -179,10 +179,13 @@ export class SnapshotBuffer {
     }
     // Past the newest state: carry on along its velocity, which we have from the sender.
     const over = t - head.t
-    copy(out, head)
     out.overrun = over
+    out.q[0] = head.q[0]; out.q[1] = head.q[1]; out.q[2] = head.q[2]; out.q[3] = head.q[3]
+    copyWireInput(out.input, head.input)
+    out.hoverSub = Boolean(head.hoverSub)
     if (head.paused) {
       // A parked vehicle stays exactly where it was until the tab comes back.
+      out.p[0] = head.p[0]; out.p[1] = head.p[1]; out.p[2] = head.p[2]
       out.v[0] = 0; out.v[1] = 0; out.v[2] = 0
       out.w[0] = 0; out.w[1] = 0; out.w[2] = 0
       out.mode = over <= PAUSE_TOLERANCE ? 'extrapolate' : 'stale'
@@ -192,6 +195,8 @@ export class SnapshotBuffer {
     out.p[0] = head.p[0] + head.v[0] * dt
     out.p[1] = head.p[1] + head.v[1] * dt
     out.p[2] = head.p[2] + head.v[2] * dt
+    out.v[0] = head.v[0]; out.v[1] = head.v[1]; out.v[2] = head.v[2]
+    out.w[0] = head.w[0]; out.w[1] = head.w[1]; out.w[2] = head.w[2]
     out.mode = over <= maxExtrapolate ? 'extrapolate' : 'stale'
     return out
   }
@@ -240,7 +245,7 @@ export function slerp(out: number[], a: readonly number[], b: readonly number[],
     kb = t
   } else {
     const theta = Math.acos(cos)
-    const invSin = 1 / Math.sin(theta)
+    const invSin = 1 / Math.sqrt(1 - cos * cos)
     ka = Math.sin((1 - t) * theta) * invSin
     kb = Math.sin(t * theta) * invSin
   }
