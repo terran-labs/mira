@@ -3,10 +3,15 @@
  * Keeps the offset from the lowest round trip seen recently: that sample has the least
  * queueing delay, so half its round trip is the best guess at one way latency.
  */
+const SAMPLE_CAP = 8
+
 export class ServerClock {
   /** Server ms minus local ms. */
   private offset = 0
-  private samples: { rtt: number; offset: number }[] = []
+  private readonly sampleRtt = new Float64Array(SAMPLE_CAP)
+  private readonly sampleOffset = new Float64Array(SAMPLE_CAP)
+  private sampleCount = 0
+  private sampleCursor = 0
   synced = false
   /** Smoothed round trip time in seconds, for the HUD. */
   rtt = 0
@@ -15,7 +20,7 @@ export class ServerClock {
 
   /** Server seconds now. */
   now(): number {
-    return (this.localNow() + this.offset) / 1000
+    return (this.localNow() + this.offset) * 0.001
   }
 
   /** A first, rough sync from a message that carries the server time but no round trip. */
@@ -29,17 +34,31 @@ export class ServerClock {
     const now = this.localNow()
     const rtt = now - sentAt
     if (rtt < 0 || rtt > 10000) return
-    this.samples.push({ rtt, offset: serverTime * 1000 + rtt / 2 - now })
-    if (this.samples.length > 8) this.samples.shift()
-    let best = this.samples[0]
-    for (const s of this.samples) if (s.rtt < best.rtt) best = s
-    this.offset = best.offset
-    this.rtt = this.synced ? this.rtt + (rtt / 1000 - this.rtt) * 0.3 : rtt / 1000
+    const idx = this.sampleCursor
+    this.sampleRtt[idx] = rtt
+    this.sampleOffset[idx] = serverTime * 1000 + rtt * 0.5 - now
+    this.sampleCursor = (idx + 1) & (SAMPLE_CAP - 1)
+    if (this.sampleCount < SAMPLE_CAP) this.sampleCount++
+    const start = this.sampleCount < SAMPLE_CAP ? 0 : this.sampleCursor
+    let bestRtt = this.sampleRtt[start]
+    let bestOffset = this.sampleOffset[start]
+    for (let i = 1; i < this.sampleCount; i++) {
+      const slot = (start + i) & (SAMPLE_CAP - 1)
+      const sRtt = this.sampleRtt[slot]
+      if (sRtt < bestRtt) {
+        bestRtt = sRtt
+        bestOffset = this.sampleOffset[slot]
+      }
+    }
+    this.offset = bestOffset
+    const rttSec = rtt * 0.001
+    this.rtt = this.synced ? this.rtt + (rttSec - this.rtt) * 0.3 : rttSec
     this.synced = true
   }
 
   reset(): void {
-    this.samples = []
+    this.sampleCount = 0
+    this.sampleCursor = 0
     this.synced = false
   }
 }
