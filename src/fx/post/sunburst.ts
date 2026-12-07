@@ -19,7 +19,7 @@
  * `sunburstPatternCpu` is the same maths in plain numbers, for the mean and for tests.
  */
 import { Vector3 } from 'three/webgpu'
-import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -84,34 +84,27 @@ const noise = (x: N): N => {
   const i = floor(x).toVar() as N
   const f0 = fract(x).toVar() as N
   const f = f0.mul(f0).mul(float(3.0).sub(f0.mul(2.0))).toVar() as N
-  // Share the two per-axis corner hash coordinates across all 8 corners (2 fract3 vs 8 fract3).
-  const q0 = fract(i.mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
-  const q1 = fract(i.add(1.0).mul(0.3183099).add(0.1)).mul(17.0).toVar() as N
-  const p00 = q0.x.mul(q0.y).toVar(), s00 = q0.x.add(q0.y).toVar()
-  const p10 = q1.x.mul(q0.y).toVar(), s10 = q1.x.add(q0.y).toVar()
-  const p01 = q0.x.mul(q1.y).toVar(), s01 = q0.x.add(q1.y).toVar()
-  const p11 = q1.x.mul(q1.y).toVar(), s11 = q1.x.add(q1.y).toVar()
+  // Share scaled integer lattice coordinates and vectorize the 8 corner hashes across two vec4 lanes.
+  const iScaled = i.mul(0.3183099).add(0.1).toVar() as N
+  const q0 = fract(iScaled).mul(17.0).toVar() as N
+  const q1 = fract(iScaled.add(0.3183099)).mul(17.0).toVar() as N
+  const qx = vec4(q0.x, q1.x, q0.x, q1.x)
+  const qy = vec4(q0.y, q0.y, q1.y, q1.y)
+  const pXY = qx.mul(qy).toVar() as N
+  const sXY = qx.add(qy).toVar() as N
   const z0 = q0.z, z1 = q1.z
-  const h000 = fract(p00.mul(z0).mul(s00.add(z0)))
-  const h100 = fract(p10.mul(z0).mul(s10.add(z0)))
-  const h010 = fract(p01.mul(z0).mul(s01.add(z0)))
-  const h110 = fract(p11.mul(z0).mul(s11.add(z0)))
-  const h001 = fract(p00.mul(z1).mul(s00.add(z1)))
-  const h101 = fract(p10.mul(z1).mul(s10.add(z1)))
-  const h011 = fract(p01.mul(z1).mul(s01.add(z1)))
-  const h111 = fract(p11.mul(z1).mul(s11.add(z1)))
-  return mix(
-    mix(mix(h000, h100, f.x), mix(h010, h110, f.x), f.y),
-    mix(mix(h001, h101, f.x), mix(h011, h111, f.x), f.y),
-    f.z,
-  )
+  const h0 = fract(pXY.mul(z0).mul(sXY.add(z0))).toVar() as N
+  const h1 = fract(pXY.mul(z1).mul(sXY.add(z1))).toVar() as N
+  const hZ = mix(h0, h1, f.z).toVar() as N
+  const hY = mix(hZ.xy, hZ.zw, f.y).toVar() as N
+  return mix(hY.x, hY.y, f.x)
 }
 /**
  * The burst toward `around` (unit 2D, round the sun), mean 1. `octaves` 3 is the full burst,
  * 2 drops the fine streaks for cheaper tiers.
  */
 export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3, silk?: N): N {
-  const phase17 = phase.mul(1.7)
+  const phase17 = phase.mul(1.7).toVar()
   let sum: N = float(0)
   for (let o = 0; o < octaves; o++) {
     const k = OCTAVES[o]
@@ -123,7 +116,7 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3, si
   }
   const s = sum.toVar()
   const cubed = s.mul(s).mul(s).toVar()
-  const shaped = cubed.div(cubed.mul(1 / SUNBURST_CEILING).add(1)).mul(1 / SUNBURST_MEAN[octaves])
+  const shaped = cubed.mul(1 / SUNBURST_MEAN[octaves]).div(cubed.mul(1 / SUNBURST_CEILING).add(1))
   if (!silk) return shaped
   // The silk pattern replaces the cubed one whole, on a uniform: with it at 0 the value is the cubed pattern's own.
   const pattern = shaped.toVar()
