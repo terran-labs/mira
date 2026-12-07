@@ -108,6 +108,7 @@ export function onGesture(listener: () => void): () => void {
 
 function heard(event: Event): void {
   if (!event.isTrusted) return
+  if (gestured && claimed && listeners.size === 0) return
   // Escape is not a user activation; nothing to gain from trying.
   if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Escape') return
   gestured = true
@@ -115,7 +116,7 @@ function heard(event: Event): void {
     const context = audioContext()
     if (context && context.state !== 'running') void context.resume().catch(() => {})
   }
-  for (const listener of listeners) listener()
+  if (listeners.size > 0) for (const listener of listeners) listener()
 }
 
 if (typeof window !== 'undefined') for (const type of GESTURES) window.addEventListener(type, heard, { capture: true, passive: true })
