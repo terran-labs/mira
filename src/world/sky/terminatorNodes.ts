@@ -70,10 +70,10 @@ const near = (h: N): N => float(1).sub(smoothstep(0, NEAR_BAND, abs(h.sub(termin
  * sin t, cos t). Call inside a shader function, under `If(terminatorOn)`.
  */
 export function flatFrame(world: N): N {
-  const delta = world.xz.sub(terminatorU.frame.xy)
-  const d2 = dot(delta, delta)
-  const invD = inverseSqrt(max(d2, 1e-8))
-  const t = min(d2.mul(invD).mul(terminatorU.frame.z), Math.PI)
+  const delta = world.xz.sub(terminatorU.frame.xy).toVar()
+  const d2 = dot(delta, delta).toVar()
+  const invD = inverseSqrt(max(d2, 1e-8)).toVar()
+  const t = min(d2.mul(invD).mul(terminatorU.frame.z), Math.PI).toVar()
   return (vec4 as N)(delta.mul(invD), sin(t), cos(t))
 }
 
@@ -82,8 +82,8 @@ export const heightIn = (frame: N, v: N): N => clamp((dot(v.xz, frame.xy) as N).
 
 /** A camera-frame sky direction in the frame of the place `frame` turns to (terminator.localSkyDirection). */
 export function directionIn(frame: N, v: N): N {
-  const radial = dot(v.xz, frame.xy) as N
-  const shift = radial.mul(frame.w).sub(v.y.mul(frame.z)).sub(radial)
+  const radial = (dot(v.xz, frame.xy) as N).toVar()
+  const shift = radial.mul(frame.w).sub(v.y.mul(frame.z)).sub(radial).toVar()
   return (vec3 as N)(v.x.add(frame.x.mul(shift)), radial.mul(frame.z).add(v.y.mul(frame.w)), v.z.add(frame.y.mul(shift)))
 }
 
@@ -93,9 +93,10 @@ export function lightAt(h: N): N {
     const hs = softened(height).toVar()
     const out = vec3(0).toVar()
     If(hs.greaterThan(SUN_SET_HEIGHT), () => {
-      const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1)
+      const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
       const i = min(floor(p), LIGHT_KEYS - 2).toVar()
-      out.assign(mix(sunKeys.element(int(i)), sunKeys.element(int(i).add(1)), p.sub(i)))
+      const idx = int(i).toVar()
+      out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
       out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, -0.04, hs))))
     })
@@ -106,7 +107,7 @@ export function lightAt(h: N): N {
 /** terminator.ambientScaleAt as nodes: what the camera's sky light is multiplied by where the sun's height is `h`. */
 export function ambientScaleAt(h: N): N {
   return Fn(([height]: [N]) => {
-    const hs = softened(height)
+    const hs = softened(height).toVar()
     const k = terminatorU.ambient
     const lum = select(hs.lessThan(AMBIENT_HEIGHTS[1]),
       mix(k.x, k.y, smoothstep(-0.2, AMBIENT_HEIGHTS[1], hs)),
@@ -137,21 +138,26 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
   const light = Fn(() => {
     const out = vec3(sunlight).toVar()
     If(terminatorOn, () => {
+      const hv = h.toVar()
       // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      let remote = lightAt(h)
+      let remote = lightAt(hv)
       // The lookup describes light on the ground. A distant cloud scatters only a
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
-        remote = remote.mul(select(sunLitNode(h), float(1), mix(float(1), fullNightMoon, nightAtNode(h))))
+        const hs = softened(hv).toVar()
+        remote = remote.mul(select(hs.greaterThan(SUN_SET_HEIGHT), float(1), mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs)))))
       }
-      out.assign(mix(remote, sunlight, near(h)))
+      out.assign(mix(remote, sunlight, near(hv)))
     })
     return out
   })()
   const dir = Fn(() => {
     const out = vec3(toward).toVar()
-    If(terminatorOn.and(near(h).lessThan(0.5)), () => {
-      out.assign(select(sunLitNode(h), terminatorU.sun, terminatorU.night))
+    If(terminatorOn, () => {
+      const hv = h.toVar()
+      If(near(hv).lessThan(0.5), () => {
+        out.assign(select(sunLitNode(hv), terminatorU.sun, terminatorU.night))
+      })
     })
     return out
   })()
@@ -172,7 +178,7 @@ export function daylightAt(world: N, cameraValue: N): N {
   return Fn(() => {
     const out = float(cameraValue).toVar()
     If(terminatorOn, () => {
-      const h = heightIn(flatFrame(world), terminatorU.sun)
+      const h = heightIn(flatFrame(world), terminatorU.sun).toVar()
       out.assign(mix(clamp(softened(h).mul(5), 0, 1), cameraValue, near(h)))
     })
     return out
@@ -197,8 +203,9 @@ export function shadowTrust(world: N): N {
   return Fn(() => {
     const out = float(1).toVar()
     If(terminatorOn, () => {
-      const delta = world.xz.sub(terminatorU.frame.xy)
-      out.assign(float(1).sub(smoothstep(0.04, 0.2, dot(delta, delta).mul(terminatorU.frame.z).mul(terminatorU.frame.z))))
+      const delta = world.xz.sub(terminatorU.frame.xy).toVar()
+      const invR = terminatorU.frame.z
+      out.assign(float(1).sub(smoothstep(0.04, 0.2, dot(delta, delta).mul(invR.mul(invR)))))
     })
     return out
   })()
