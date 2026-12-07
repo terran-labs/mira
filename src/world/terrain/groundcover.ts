@@ -1043,23 +1043,44 @@ class Layer {
     let best = reach
     const lake = this.sampler.data.lava.lake
     if (lake) {
-      const d = Math.hypot(lake.x - x, lake.z - z) - lake.radius
-      if (d < best) best = d
+      const lim = best + lake.radius
+      const dx = lake.x - x
+      if (dx > -lim && dx < lim) {
+        const dz = lake.z - z
+        if (dz > -lim && dz < lim) {
+          const d2 = dx * dx + dz * dz
+          if (d2 < lim * lim) {
+            best = Math.sqrt(d2) - lake.radius
+            if (best <= 0) return 0
+          }
+        }
+      }
     }
     const pools = this.nearPools
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
-      const d = Math.hypot(p.x - x, p.z - z) - p.radius
-      if (d < best) best = d
+      const lim = best + p.radius
+      const dx = p.x - x
+      if (dx <= -lim || dx >= lim) continue
+      const dz = p.z - z
+      if (dz <= -lim || dz >= lim) continue
+      const d2 = dx * dx + dz * dz
+      if (d2 < lim * lim) {
+        best = Math.sqrt(d2) - p.radius
+        if (best <= 0) return 0
+      }
     }
     const rivers = this.nearRivers
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i], b = r.bounds, span = best + r.width * 0.5
       if (x < b.minX - span || x > b.maxX + span || z < b.minZ - span || z > b.maxZ + span) continue
       const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
-      if (d < best) best = d
+      if (d < best) {
+        best = d
+        if (best <= 0) return 0
+      }
     }
-    return Math.max(0, best)
+    return best > 0 ? best : 0
   }
 
   private flowAtNear(x: number, z: number, aboveSea: number): number {
