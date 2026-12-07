@@ -608,7 +608,7 @@ export class AlienSkyMesh extends Mesh {
         const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
           const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
-          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
+          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta)
           air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
           open.assign(float(1.0).sub(ray.ground))
           // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
@@ -649,35 +649,58 @@ export class AlienSkyMesh extends Mesh {
         If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(0.0)).and(open.greaterThan(0.5)), () => {
           // The lobby measures across the screen's short side; here the same numbers are angles.
           const d = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).mul(look.w).mul(1 / 0.34).toVar() as N
-          const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)) as N
-          const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
-          const behind = max((terminatorU.shape.z as N).negate(), 0.0)
-          const hideCore = float(1.0).sub(smoothstep(0.0, 0.1, behind)), hideRays = float(1.0).sub(smoothstep(0.02, 0.32, behind))
-          const WARM = vec3(1.0, 0.77, 0.5), ACCENT = vec3(0.56, 0.48, 1.0)
-          const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
-          const core = vec3(1.0, 0.98, 0.94).mul(exp(d.mul(-42.0)).mul(2.4)).add(mix(WARM, vec3(1.0, 0.8, 0.55), 0.5).mul(exp(d.mul(-11.0)).mul(0.8)))
-          const glow = core.toVar() as N, rays = vec3(0.0).toVar() as N
-          If(look.x.lessThan(1.5), () => {
-            // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
-            glow.addAssign(mix(WARM, ACCENT, 0.35).mul(exp(d.mul(-2.8)).mul(0.14)))
-            const s1 = wave(2.4, 0.0, 0.09), s2 = wave(6.5, 3.0, 0.15), s3 = wave(17.0, 9.0, 0.24), s32 = s3.mul(s3)
-            const shafts = s1.mul(s1).mul(0.9).add(s2.mul(s2).mul(s2).mul(0.8)).add(s32.mul(s32).mul(0.6))
-            rays.assign(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3).mul(shafts.mul(exp(d.mul(-1.7))).mul(smoothstep(0.015, 0.14, d)).mul(0.7)))
-          }).ElseIf(look.x.lessThan(2.5), () => {
-            // 2, an eclipse corona: slow pearly streamers and fine filaments close in.
-            const petal = wave(1.6, 5.0, 0.03), fine = wave(14.0, 2.0, 0.07)
-            glow.addAssign(vec3(0.9, 0.94, 1.0).mul(exp(d.mul(-5.5)).mul(petal.mul(petal).mul(1.3).add(0.3)).mul(0.5)))
-            rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(smoothstep(0.01, 0.05, d)).mul(1.6)))
-          }).Else(() => {
-            // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
-            const c3 = round.x.mul(round.x).mul(4.0).sub(3.0).mul(round.x), s3 = float(3.0).sub(round.y.mul(round.y).mul(4.0)).mul(round.y)
-            const sharp = (v: N): N => { const v2 = v.mul(v), v8 = v2.mul(v2).mul(v2).mul(v2); return v8.mul(v8).mul(v8).mul(v8) }
-            const spikes = sharp(c3).add(sharp(s3).mul(0.35))
-            const soft = wave(6.5, 3.0, 0.12)
-            glow.addAssign(mix(WARM, vec3(1.0), 0.5).mul(exp(d.mul(-4.0)).mul(0.14)))
-            rays.assign(vec3(1.0, 0.95, 0.86).mul(spikes.mul(exp(d.mul(-3.2))).mul(1.5).add(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25)).mul(smoothstep(0.01, 0.08, d))))
+          const behind = max((terminatorU.shape.z as N).negate(), 0.0).toVar() as N
+          const hcT = clamp(behind.mul(1 / 0.1), 0.0, 1.0).toVar() as N
+          const hrT = clamp(behind.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
+          const coreGain = look.y.mul(float(1.0).sub(hcT.mul(hcT).mul(float(3.0).sub(hcT.mul(2.0))))).toVar() as N
+          const rayGain = look.z.mul(float(1.0).sub(hrT.mul(hrT).mul(float(3.0).sub(hrT.mul(2.0))))).toVar() as N
+          // Past d = 5.5 every glow/ray exponential is < 1e-4; skip inverseSqrt, 3 noises, and 4 exp() across >65% of the solar hemisphere.
+          If(d.lessThan(5.5).and(coreGain.add(rayGain).greaterThan(0.0005)), () => {
+            const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
+            const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
+            const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
+            const glow = vec3(0.0).toVar() as N, rays = vec3(0.0).toVar() as N
+            If(coreGain.greaterThan(0.0005), () => {
+              glow.assign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(-42.0)).mul(2.4)).add(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(-11.0)).mul(0.8))))
+            })
+            If(look.x.lessThan(1.5), () => {
+              // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
+              If(coreGain.greaterThan(0.0005), () => {
+                glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(0.14)))
+              })
+              If(rayGain.greaterThan(0.0005), () => {
+                const s1 = wave(2.4, 0.0, 0.09).toVar(), s2 = wave(6.5, 3.0, 0.15).toVar(), s3 = wave(17.0, 9.0, 0.24).toVar(), s32 = s3.mul(s3).toVar()
+                const shafts = s1.mul(s1).mul(0.9).add(s2.mul(s2).mul(s2).mul(0.8)).add(s32.mul(s32).mul(0.6))
+                const rT = clamp(d.sub(0.015).mul(1 / 0.125), 0.0, 1.0).toVar() as N
+                rays.assign(vec3(1.0, 0.833, 0.612).mul(shafts.mul(exp(d.mul(-1.7))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(0.7)))
+              })
+            }).ElseIf(look.x.lessThan(2.5), () => {
+              // 2, an eclipse corona: slow pearly streamers and fine filaments close in.
+              If(coreGain.greaterThan(0.0005), () => {
+                const petal = wave(1.6, 5.0, 0.03).toVar()
+                glow.addAssign(vec3(0.9, 0.94, 1.0).mul(exp(d.mul(-5.5)).mul(petal.mul(petal).mul(1.3).add(0.3)).mul(0.5)))
+              })
+              If(rayGain.greaterThan(0.0005), () => {
+                const fine = wave(14.0, 2.0, 0.07).toVar()
+                const rT = clamp(d.sub(0.01).mul(1 / 0.04), 0.0, 1.0).toVar() as N
+                rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(1.6)))
+              })
+            }).Else(() => {
+              // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
+              If(coreGain.greaterThan(0.0005), () => {
+                glow.addAssign(vec3(1.0, 0.885, 0.75).mul(exp(d.mul(-4.0)).mul(0.14)))
+              })
+              If(rayGain.greaterThan(0.0005), () => {
+                const c3 = round.x.mul(round.x).mul(4.0).sub(3.0).mul(round.x).toVar(), s3 = float(3.0).sub(round.y.mul(round.y).mul(4.0)).mul(round.y).toVar()
+                const sharp = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(); return v16.mul(v16) }
+                const spikes = sharp(c3).add(sharp(s3).mul(0.35))
+                const soft = wave(6.5, 3.0, 0.12).toVar()
+                const rT = clamp(d.sub(0.01).mul(1 / 0.07), 0.0, 1.0).toVar() as N
+                rays.assign(vec3(1.0, 0.95, 0.86).mul(spikes.mul(exp(d.mul(-3.2))).mul(1.5).add(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25)).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0))))))
+              })
+            })
+            sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex))
           })
-          sundiscColor.addAssign(glow.mul(look.y).mul(hideCore).add(rays.mul(look.z).mul(hideRays)).mul(Fex))
         })
 
         // Moonlit night + twilight: skip completely during bright daylight when both uniforms are zero.
@@ -955,9 +978,12 @@ export class AlienSkyMesh extends Mesh {
                 const t = select((atmoU.shape.z as N).lessThan(atmoU.extra.x), root.sub(b), b.negate().sub(root))
                 const sunHere = drawnSunHeight(vec3(direction.x.mul(t), rc.add(direction.y.mul(t)), direction.z.mul(t)).div(shellR)).toVar() as N
                 sunEHere.assign(max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(sunHere)).mul(-1 / STEEPNESS)))).mul(SUN_E_MAX))
-                gradeHere.assign(float(1.0).sub(smoothstep(0.02, 0.45, sunHere)))
-                dayFactor.assign(smoothstep(-0.08, 0.3, sunHere))
-                nightGlow.assign(float(1.0).sub(smoothstep(-0.2, 0.0, sunHere)).mul(this.cloudNightGlow))
+                const ghT = clamp(sunHere.sub(0.02).mul(1 / 0.43), 0.0, 1.0).toVar() as N
+                gradeHere.assign(float(1.0).sub(ghT.mul(ghT).mul(float(3.0).sub(ghT.mul(2.0)))))
+                const dfT = clamp(sunHere.add(0.08).mul(1 / 0.38), 0.0, 1.0).toVar() as N
+                dayFactor.assign(dfT.mul(dfT).mul(float(3.0).sub(dfT.mul(2.0))))
+                const ngT = clamp(sunHere.add(0.2).mul(5.0), 0.0, 1.0).toVar() as N
+                nightGlow.assign(float(1.0).sub(ngT.mul(ngT).mul(float(3.0).sub(ngT.mul(2.0)))).mul(this.cloudNightGlow))
               })
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
