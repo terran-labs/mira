@@ -93,8 +93,11 @@ const END = ['Ha! You are free.', 'And released. Thanks for playing!', 'Okay, ok
 const AGAIN = ['Yay! Game on, {name}.', 'Deal, {name}. We will play nicely.', 'Oh good. Back in the game, {name}!']
 const ACK = ['Got it, {name}. No more grabbing. Sorry!', 'Okay! Hands off, {name}.', 'Understood, {name}. We will leave you be.']
 
+const INV_720 = 1 / 720
+
 export class PlayDirector {
   private readonly persons = new Map<number, Person>()
+  private readonly readyScratch: PlayPerson[] = []
   private play: Play | null = null
   private readonly random: () => number
   private lastCheck = -Infinity
@@ -112,7 +115,8 @@ export class PlayDirector {
   update(): void {
     const now = this.hooks.now()
     const people = this.hooks.people()
-    for (const p of people) {
+    for (let i = 0; i < people.length; i++) {
+      const p = people[i]
       let s = this.persons.get(p.id)
       if (!s) this.persons.set(p.id, s = { firstSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
       if (p.busy) s.clearSince = now
@@ -124,10 +128,18 @@ export class PlayDirector {
     if (!botsPlay.value || !this.hooks.explore() || now - this.lastCheck < 5) return
     this.lastCheck = now
     // A chance per check that comes to bots.playRate an hour for each person.
-    const chance = Math.max(0, botsPlayRate.value) / 720
-    const ready = people.filter(p => this.eligible(p, now))
-    if (!ready.length || this.random() >= chance * ready.length) return
-    this.begin(ready[Math.floor(this.random() * ready.length)], now)
+    const chance = Math.max(0, botsPlayRate.value) * INV_720
+    const ready = this.readyScratch
+    ready.length = 0
+    for (let i = 0; i < people.length; i++) {
+      const p = people[i]
+      if (this.eligible(p, now)) ready.push(p)
+    }
+    const readyLen = ready.length
+    if (!readyLen || this.random() >= chance * readyLen) { ready.length = 0; return }
+    const target = ready[Math.floor(this.random() * readyLen)]
+    ready.length = 0
+    this.begin(target, now)
   }
 
   /**
@@ -172,7 +184,12 @@ export class PlayDirector {
     const s = this.persons.get(p.id)!
     if (s.stopped || !p.allows || p.busy) return false
     if (now - s.firstSeen < NEW_FOR_S || now - s.clearSince < CLEAR_FOR_S || now - s.lastPlay < COOLDOWN_S) return false
-    return this.hooks.bots().some(b => b.free && this.hooks.distance(b.vehicle, p.vehicle) < 90)
+    const bots = this.hooks.bots()
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i]
+      if (b.free && this.hooks.distance(b.vehicle, p.vehicle) < 90) return true
+    }
+    return false
   }
 
   private begin(p: PlayPerson, now: number): void {
@@ -199,7 +216,8 @@ export class PlayDirector {
 
   private tend(now: number, people: readonly PlayPerson[]): void {
     const play = this.play!
-    const person = people.find(p => p.id === play.person)
+    let person: PlayPerson | undefined
+    for (let i = 0; i < people.length; i++) if (people[i].id === play.person) { person = people[i]; break }
     // Gone, or the game changed, or the room turned play off: let go at once, without a word.
     if (!person || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
     if (play.attachedAt === -Infinity) {
