@@ -15,7 +15,7 @@ import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { positionWorld } from 'three/tsl'
-import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, smoothstep, time, uniform, vec2 } from 'three/tsl'
+import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
 import {mergeStatic,registerVehicleDetail,detailLevel} from './mergeStatic'
 import type { BuggySkin } from './BuggySkin'
 import { MotorSparks } from './motorSparks'
@@ -393,6 +393,12 @@ export class MiraBuggySkin implements BuggySkin {
       const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
       outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
     }
+    const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
+      const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+      return t.mul(t).mul(float(3).sub(t.mul(2)))
+    }
+    const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
+      float(1).sub(hermite(x, e1, invSpan))
     const outlineRim = () => {
       // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
       const pv = p.toVar()
@@ -409,9 +415,9 @@ export class MiraBuggySkin implements BuggySkin {
       const out = vec2(0, 0).toVar() // (edge, rim)
       If(d2.lessThan(0.2025), () => {
         const dist = d2.sqrt()
-        const edge = float(1).sub(smoothstep(0, .45, dist))
+        const edge = invHermite(dist, 0, 1 / .45)
         const rim = float(0).toVar()
-        If(d2.lessThan(0.0064), () => { rim.assign(float(1).sub(smoothstep(0, .08, dist))) })
+        If(d2.lessThan(0.0064), () => { rim.assign(invHermite(dist, 0, 12.5)) })
         out.assign(vec2(edge, rim))
       })
       return out
@@ -450,11 +456,11 @@ export class MiraBuggySkin implements BuggySkin {
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
           const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble).toVar()
-          cover.assign(smoothstep(-.018, .018, behind))
-          const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
-          const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen)).toVar()
-          const fresh = float(1).sub(smoothstep(0, .09, behind))
-          const trail = float(1).sub(smoothstep(0, .24, behind))
+          cover.assign(hermite(behind, -.018, 1 / .036))
+          const hot = invHermite(behind.abs(), 0, 1 / .035)
+          const fade = invHermite(this.scanOpen, .88, 1 / .119).toVar()
+          const fresh = invHermite(behind, 0, 1 / .09)
+          const trail = invHermite(behind, 0, 1 / .24)
           hotOut.assign(hot.mul(fade))
           afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
         })
@@ -482,7 +488,7 @@ export class MiraBuggySkin implements BuggySkin {
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
           const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
-          cover.assign(smoothstep(-.018, .018, behind))
+          cover.assign(hermite(behind, -.018, 1 / .036))
         })
         out.assign(ta.mul(cover).mul(w))
       })
