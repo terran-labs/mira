@@ -60,8 +60,8 @@ export function motorDrive(s: MotorDriveInput, out: MotorDrive = {effort: 0, reg
 
 /** Quick to light, slower to fade, so the glow reads as heat rather than flicker. */
 export function smoothEffort(previous: number, target: number, dt: number): number {
-  const rate = target > previous ? 14 : 4
-  return previous + (target - previous) * Math.min(1, dt * rate)
+  const f = dt * (target > previous ? 14 : 4)
+  return previous + (target - previous) * (f < 1 ? f : 1)
 }
 
 /**
@@ -118,13 +118,18 @@ export function motorLoad(s: MotorLoadInput): number {
  * flicker sparks on and off.
  */
 export function sparkLevel(load: number, threshold: number): number {
-  const top = Math.min(1, threshold + Math.max(.05, (1 - threshold) * .6))
-  const t = Math.min(1, Math.max(0, (load - threshold) / Math.max(1e-3, top - threshold)))
+  if (load <= threshold) return 0
+  const span = (1 - threshold) * .6
+  const topRaw = threshold + (span > .05 ? span : .05)
+  const top = topRaw < 1 ? topRaw : 1
+  const denom = top - threshold
+  const raw = (load - threshold) / (denom > 1e-3 ? denom : 1e-3)
+  const t = raw >= 1 ? 1 : raw
   return t * t * (3 - 2 * t)
 }
 
 /** Sparks build within a tenth of a second and die over about a third. */
 export function smoothSparks(previous: number, target: number, dt: number): number {
-  const rate = target > previous ? 14 : 3
-  return previous + (target - previous) * Math.min(1, dt * rate)
+  const f = dt * (target > previous ? 14 : 3)
+  return previous + (target - previous) * (f < 1 ? f : 1)
 }
