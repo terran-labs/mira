@@ -13,13 +13,17 @@ import * as THREE from 'three/webgpu'
 export const COCKPIT_BELOW_EYE = 0
 
 const cockpits = new Map<number, (out: THREE.Vector3) => THREE.Vector3>()
+let lastHandle = NaN
+let lastLocal: ((out: THREE.Vector3) => THREE.Vector3) | undefined
 
 /** Register a body's cockpit: `local` writes the point in the body's frame (forward is -Z). */
 export function setCockpit(handle: number, local: (out: THREE.Vector3) => THREE.Vector3): void {
   cockpits.set(handle, local)
+  if (handle === lastHandle) lastLocal = local
 }
 export function clearCockpit(handle: number): void {
   cockpits.delete(handle)
+  if (handle === lastHandle) { lastHandle = NaN; lastLocal = undefined }
 }
 
 /**
@@ -27,7 +31,15 @@ export function clearCockpit(handle: number): void {
  * `ahead` metres in front of its centre.
  */
 export function muzzleLocal(handle: number, out: THREE.Vector3, up = 0.4, ahead = 2.4): THREE.Vector3 {
-  const local = cockpits.get(handle)
+  if (cockpits.size === 0) return out.set(0, up, -ahead)
+  let local: ((out: THREE.Vector3) => THREE.Vector3) | undefined
+  if (handle === lastHandle) {
+    local = lastLocal
+  } else {
+    local = cockpits.get(handle)
+    lastHandle = handle
+    lastLocal = local
+  }
   return local ? local(out) : out.set(0, up, -ahead)
 }
 
