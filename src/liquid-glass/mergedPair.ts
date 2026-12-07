@@ -1,5 +1,5 @@
 import type { Node } from 'three/webgpu'
-import { Fn, If, abs, clamp, dot, float, length, max, min, mix, step, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, clamp, dot, float, length, max, min, mix, select, step, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { textFaceLimit, whiteInkFace, regularGlass, type RegularUniforms } from './regular'
 
 type N = any
@@ -31,21 +31,34 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const power = 1.61
       const delta = da.sub(db).toVar()
       const overlap = max(float(1).sub(abs(delta).div(depression.mul(2 * power))), 0).toVar()
-      // Skip pow(0, 0.61) on ~80%+ of circle/pill pixels outside the saddle blend zone.
-      const blendWeight = float(0).toVar()
+      // Outside the saddle blend zone (~80%+ of pixels), overlap == 0 so skip pow(), second
+      // gradient divide, length() sqrt, and 1/slope division (unit normal has slope == 1).
+      const fraction = float(0).toVar()
+      const distance = float(0).toVar()
+      const gradient = vec2(0).toVar()
+      const slope = float(1).toVar()
+      const invSlope = float(1).toVar()
       If(overlap.greaterThan(0), () => {
-        blendWeight.assign(overlap.pow(power - 1))
+        const blendWeight = overlap.pow(power - 1).toVar()
+        const weight = blendWeight.mul(.5)
+        const frac = mix(float(1).sub(weight), weight, step(0, delta)).toVar()
+        fraction.assign(frac)
+        distance.assign(min(da, db).sub(depression.mul(overlap).mul(blendWeight)))
+        const grad = mix(b.div(max(lenB, .001)), a.div(max(lenA, .001)), frac).toVar()
+        gradient.assign(grad)
+        // At the saddle the derivative goes continuously to zero. Normalizing
+        // it there would turn an arbitrarily small tilt into a full lens fold.
+        // The smooth minimum is an implicit field. Convert its value to
+        // contour-normal points before antialiasing or drawing a hairline.
+        const s = max(length(grad), .012).toVar()
+        slope.assign(s)
+        invSlope.assign(float(1).div(s))
+      }).Else(() => {
+        const useA = delta.lessThan(0)
+        fraction.assign(select(useA, float(1), float(0)))
+        distance.assign(select(useA, da, db))
+        gradient.assign(select(useA, a, b).div(max(select(useA, lenA, lenB), .001)))
       })
-      const weight = blendWeight.mul(.5).toVar()
-      const fraction = mix(float(1).sub(weight), weight, step(0, delta)).toVar()
-      const distance = min(da, db).sub(depression.mul(overlap).mul(blendWeight)).toVar()
-      const gradient = mix(b.div(max(lenB, .001)), a.div(max(lenA, .001)), fraction).toVar()
-      // At the saddle the derivative goes continuously to zero. Normalizing
-      // it there would turn an arbitrarily small tilt into a full lens fold.
-      // The smooth minimum is an implicit field. Convert its value to
-      // contour-normal points before antialiasing or drawing a hairline.
-      const slope = max(length(gradient), .012).toVar()
-      const invSlope = float(1).div(slope).toVar()
       const contourDistance = distance.mul(invSlope).toVar()
       const coverage = clamp(float(.5).sub(contourDistance.mul(ratio)), 0, 1).toVar()
       const bg = result.rgb.toVar()
