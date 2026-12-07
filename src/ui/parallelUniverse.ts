@@ -35,28 +35,34 @@ export function holdVeil(text: string | null, onScreen: () => boolean, doc: Docu
   const veil = doc.querySelector<HTMLElement>('.boot-veil')
   const status = doc.querySelector<HTMLElement>('.boot-status')
   // Once the veil has said it is taking a while (index.html's own watch), that warning stays.
-  if (status && text !== null && !doc.getElementById('move-reload')) status.textContent = text
+  let warned = !!doc.getElementById('move-reload')
+  if (status && text !== null && !warned) status.textContent = text
   root.dataset.bootLate = ''
   root.dataset.roomMove = ''
   // The veil's 60-second failsafe animation has long finished for anyone who waited in the lobby.
   if (veil) veil.style.animation = 'none'
   const started = Date.now()
+  let fatal = doc.getElementById('fatal')
   const timer = setInterval(() => {
-    const fatal = doc.getElementById('fatal')
+    if (!fatal) fatal = doc.getElementById('fatal')
     const failed = !!fatal && fatal.style.display !== '' && fatal.style.display !== 'none'
     if (onScreen() || failed) { clearInterval(timer); delete root.dataset.roomMove; return }
-    if (Date.now() - started > 45_000 && status && !doc.getElementById('move-reload')) {
-      status.textContent = 'This is taking a while.'
-      const reload = Object.assign(doc.createElement('button'), { id: 'move-reload', type: 'button', className: 'boot-retry', textContent: 'Reload' })
-      reload.addEventListener('click', () => location.reload())
-      status.parentElement?.append(reload)
+    if (!warned && status && Date.now() - started > 45_000) {
+      warned = true
+      if (!doc.getElementById('move-reload')) {
+        status.textContent = 'This is taking a while.'
+        const reload = Object.assign(doc.createElement('button'), { id: 'move-reload', type: 'button', className: 'boot-retry', textContent: 'Reload' })
+        reload.addEventListener('click', () => location.reload())
+        status.parentElement?.append(reload)
+      }
     }
   }, 200)
 }
 /** The game is on screen: in play, past the descent, and not waiting behind the tap that lets sound start. */
 export const gameOnScreen = (doc: Document = document): boolean => {
+  if (doc.documentElement.dataset.boot === 'ready') return false
   const shell = doc.querySelector('.mira-shell')
-  return !!shell && shell.classList.contains('is-playing') && !shell.classList.contains('is-descending') && doc.documentElement.dataset.boot !== 'ready'
+  return !!shell && shell.classList.contains('is-playing') && !shell.classList.contains('is-descending')
 }
 export type UniverseState = { kind: 'public'; enter(): void } | { kind: 'parallel'; copy(): void; back(): void } | null
 export interface UniverseDeps {
