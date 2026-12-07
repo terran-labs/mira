@@ -55,8 +55,8 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
     shell.append(dialog)
     let frame = 0, loading = 0, deadline = 0, ready = false, arrived = false
     let corona: ReturnType<typeof solarCorona>
-    let disposeLab: (() => void) | undefined, stopSound: (() => void) | undefined
-    const finish = (url?: URL, error?: unknown) => {
+    let disposeLab: (() => void | Promise<void>) | undefined, stopSound: (() => void) | undefined
+    const finish = async (url?: URL, error?: unknown) => {
       if (lifetime.signal.aborted) return
       lifetime.abort()
       cancelAnimationFrame(frame)
@@ -64,11 +64,17 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
       clearTimeout(deadline)
       corona?.dispose()
       stopSound?.()
-      disposeLab?.()
-      dialog.close()
-      dialog.remove()
-      if (error) reject(error)
-      else resolve(url)
+      try {
+        // Keep the document attached until its renderer has released the device.
+        await disposeLab?.()
+        if (error) reject(error)
+        else resolve(url)
+      } catch (cleanupError) {
+        reject(cleanupError)
+      } finally {
+        dialog.close()
+        dialog.remove()
+      }
     }
     const listen = { signal: lifetime.signal }
     signal.addEventListener('abort', () => finish(), listen)
