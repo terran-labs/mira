@@ -190,8 +190,13 @@ export const SILT={
   kinds:['mud','dust','sand'] as readonly SurfaceKind[],
   /** Chance per tick when rolling, and the most when sliding or fast. */
   roll:.4,most:.8,
-  /** Seconds a cloud hangs, its size at birth (m) and growth (m/s), and its rise (m/s). */
-  life:2.6,size:.6,grow:1.3,rise:.3,
+  /**
+   * Seconds a cloud hangs, its size at birth (m) and growth (m/s), its rise (m/s) and the
+   * sideways push it is born with (m/s either way). Silt is heavy and the water holds it: a
+   * cloud blooms to about 2.5 m over six seconds and barely lifts (issue 392: at 1.3 m/s of
+   * growth and up to 0.6 m/s of rise it ballooned to 4 m and shot upward like dust in air).
+   */
+  life:6.5,size:.45,grow:.3,rise:.04,kick:.06,
   /**
    * Brightness against dry dust of the same ground. An unlit sprite under dimmed light, and a
    * cloud the bed's own tone cannot be seen against the bed: at .85 it was there and invisible.

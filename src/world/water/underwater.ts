@@ -28,7 +28,7 @@ import {
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
-import { voronoiCaustics, waterDepthZones } from '../../../shared/previewParams'
+import { waterDepthZones } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
@@ -39,26 +39,7 @@ import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
-import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
-
-const SQRT3 = Math.sqrt(3)
-const INV_SQRT3 = 1 / SQRT3
-const HALF_SQRT3 = SQRT3 * 0.5
-// A triangular lattice has hexagonal Voronoi cells. Two offset rectangular grids
-// supply the nearest site without a neighbourhood search in every fog fragment.
-function sunWeb(p: T.Node<'vec2'>, shift: T.Node<'vec2'>) {
-  const period = vec2(1, SQRT3)
-  const scaled = p.mul(vec2(1, INV_SQRT3)).toVar()
-  const a = scaled.fract().sub(.5).mul(period).toVar()
-  const b = scaled.add(.5).fract().sub(.5).mul(period).toVar()
-  const cell = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
-  const edge = (v: typeof p) => {
-    const q = v.abs().toVar()
-    const support = q.x.max(q.x.mul(.5).add(q.y.mul(HALF_SQRT3)))
-    return smoothstep(.445, .494, support)
-  }
-  return vec3(edge(cell.add(shift)), edge(cell), edge(cell.sub(shift)))
-}
+import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
@@ -165,7 +146,6 @@ export class Underwater {
     const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
     const depths = new T.Vector2()
     let lastCausticDepthVal = NaN
-    const cellular = uniform(0).setGroup(renderGroup).onRenderUpdate(() => voronoiCaustics.value)
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
       const v = waterCausticDepth.value
       if (v !== lastCausticDepthVal) {
@@ -193,9 +173,11 @@ export class Underwater {
           const dpx = p.dFdx()
           const dpy = p.dFdy()
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
-          If(below.greaterThan(0.05).and(distSq.lessThan(25600)), () => {
+          // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
+          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
             const distance = distSq.sqrt()
-            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
+            // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
+            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, below))).mul(float(1).sub(smoothstep(40, 160, distance)))
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
@@ -203,38 +185,29 @@ export class Underwater {
               // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
               If(upFace.greaterThan(0.001), () => {
                 const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
-                If(cellular.greaterThan(.5), () => {
-                  const wave = vec2(sin(proj.y.mul(.69).add(time.mul(.49))), sin(proj.x.mul(.83).sub(time.mul(.36)))).toVar()
-                  const q = proj.mul(.67).add(wave.mul(.44)).toVar()
-                  const fine = vec2(q.x.mul(.8).sub(q.y.mul(.6)), q.x.mul(.6).add(q.y.mul(.8)))
-                  // The crossed wave slopes bend red and blue to opposite sides of a focus.
-                  const shift = wave.yx.mul(.009).toVar()
-                  const fineShift = vec2(shift.x.mul(.8).sub(shift.y.mul(.6)), shift.x.mul(.6).add(shift.y.mul(.8))).toVar()
-                  const web = sunWeb(q.add(time.mul(.07)), shift).mul(.83)
-                    .add(sunWeb(fine.mul(1.54).sub(time.mul(.095)), fineShift).mul(.32))
-                  caustic.assign(web.mul(nearGain).mul(upFace).mul(1.9))
-                }).Else(() => {
-                  const q = proj.mul(0.55).toVar()
-                  const t = time.mul(0.9).toVar()
-                  const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
-                  const r = q.add(warp).toVar()
-                  const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
-                  const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
-                  const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
-                  // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
-                  If(s.abs().lessThan(0.92), () => {
-                    const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
-                    // A slow second pattern dims and brightens the network so it never reads as a grid.
-                    const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                    const mainSq = lines.mul(lines).toVar()
-                    const shift = r.add(causticSunDisp).toVar()
-                    const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
-                    const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-                    const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
-                    const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
-                    const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
-                    caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
-                  })
+                // One pattern, everywhere: three crossed wave trains bent by a slow warp, the focused
+                // lines of water's own dapple. A lattice-drawn network (water.voronoiCaustics, a regular
+                // tiling of hexagons) was removed for issue 391 and must not come back in any form.
+                const q = proj.mul(0.55).toVar()
+                const t = time.mul(0.9).toVar()
+                const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
+                const r = q.add(warp).toVar()
+                const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
+                const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
+                const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
+                // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
+                If(s.abs().lessThan(0.92), () => {
+                  const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs())).toVar()
+                  // A slow second pattern dims and brightens the network so it never reads as a grid.
+                  const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+                  const mainSq = lines.mul(lines).toVar()
+                  const shift = r.add(causticSunDisp).toVar()
+                  const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
+                  const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
+                  const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs())).toVar()
+                  const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
+                  const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
+                  caustic.assign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)))
                 })
               })
             })

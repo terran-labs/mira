@@ -634,10 +634,9 @@ export class WaterEffects implements System {
     if(!(pSurf>p.y+.4))return
     const v=knownVel??body.linvel()
     const speed=Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)
-    const glow=reactiveFauna.value * Math.min(1, Math.max(0, (pSurf-p.y-8)/14, 1-liquidDaylight.value))
-    const radius=this.player.zorbed ? this.player.zorb.radius : this.player.kind==='jet' ? 2.9 : 2.2
-    const back=glow>0 ? (radius+0.25)/Math.max(1,speed) : 0.08
-    this.bubbles.trail(p.x-v.x*back,p.y-v.y*(glow>0?back:0),p.z-v.z*back,speed,dt,glow)
+    // A vehicle's trail is air: clear bubbles with a rim and a highlight, at any depth and hour
+    // (issue 390: deep or by night two thirds of them had been swapped for glowing neon orbs).
+    this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,speed,dt)
   }
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{

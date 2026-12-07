@@ -455,11 +455,6 @@ export const planktonWake = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
-export const voronoiCaustics = defineParam<number>({
-  id: 'water.voronoiCaustics', label: 'Cellular sun caustics', group: 'Water', scope: 'client',
-  default: 1, min: 0, max: 1, step: 1,
-})
-
 export const underwaterOptics = defineParam<number>({
   id: 'post.underwaterOptics', label: 'Underwater lens dispersion and vignette', group: 'Post', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,

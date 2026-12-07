@@ -136,6 +136,19 @@ export function underwaterLighting(
   return out
 }
 
+/**
+ * Caustics are focused sunlight, and the focus is lost with depth: the network begins to thin
+ * CAUSTIC_FADE_FROM metres under the surface and is gone, exactly, by CAUSTIC_FADE_TO (issue 391:
+ * the old falloff alone left 3 per cent of it on a floor 60 m down, a faint net on dark ground).
+ */
+export const CAUSTIC_FADE_FROM = 12, CAUSTIC_FADE_TO = 30
+/** Share of the caustic network's light left at a depth below the surface, 0 to 1. */
+export function causticDepthFade(below: number): number {
+  if (!(below > 0) || below >= CAUSTIC_FADE_TO) return 0
+  const t = Math.min(1, Math.max(0, (below - CAUSTIC_FADE_FROM) / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM)))
+  return Math.exp(below * -0.07) * (1 - t * t * (3 - 2 * t))
+}
+
 /** Depth at which the caustic network reaches full strength from each side of the surface. */
 export function causticDepthRange(beachDepth: number) {
   return { above: Math.max(0.6, beachDepth), submerged: 0.6 }
