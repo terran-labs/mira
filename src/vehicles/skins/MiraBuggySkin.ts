@@ -508,6 +508,7 @@ export class MiraBuggySkin implements BuggySkin {
       o.add(under)
       const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
       this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
+      this.coveredWingMeshes.push(o, oBeyond, under, underBeyond)
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
       ;(o.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
       ;(o.geometry.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
@@ -848,6 +849,8 @@ export class MiraBuggySkin implements BuggySkin {
     }
     return found
   }
+
+  readonly coveredWingMeshes: THREE.Mesh[] = []
 
   drawCoveredWings(draw: () => void): void {
     const hidden: THREE.Object3D[] = []

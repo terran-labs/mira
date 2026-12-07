@@ -309,6 +309,13 @@ export class Materialize implements System {
     for(const look of this.looks)look.addInstancedSilhouetteWarmup(geometry,stators)
   }
 
+  // A bot can start arriving while the live scene uses the reduced post target.
+  *precompileQualityMeshes(): Iterable<T.Mesh> {
+    this.build()
+    for (const look of this.looks) yield look.volume
+  }
+  precompileFirstMeshes(): Iterable<T.Mesh> { return this.precompileQualityMeshes() }
+
   precompileVehicleMeshes(): Iterable<T.Mesh> { return this.precompileMeshes() }
 
   *precompileMeshes(): Iterable<T.Mesh> {
