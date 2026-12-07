@@ -37,7 +37,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { float, max, positionWorld, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
+import { Fn, clamp, float, max, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -108,7 +108,9 @@ const landMap = texture(blank) as N
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
 const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
+const landInvSoft = uniform(0.25).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.soft)) as N
 const landInvSize = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => published.invSize) as N
+const LAND_EDGE_INV_SPAN = 1 / (LAND_EDGE_TO - LAND_EDGE_FROM)
 
 /** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
 export const landShadowNow: N = landAmount
@@ -120,10 +122,12 @@ export function landSunlight(world: N): N {
   return float(1).sub(landAmount.mul(landShadeOf(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0)), world.y)))
 }
 /** 0 in sunlight to 1 in shade, from the texture's cell and a height (landSunlightAt, in the shader). */
-function landShadeOf(cell: N, height: N): N {
-  const under = smoothstep(float(0), landSoft, cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)))
-  return smoothstep(float(LAND_EDGE_FROM), float(LAND_EDGE_TO), cell.a).mul(under)
-}
+const landShadeOf = Fn(([cell, height]: [N, N]) => {
+  const u = clamp(cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)).mul(landInvSoft), 0, 1).toVar()
+  const under = u.mul(u).mul(float(3).sub(u.mul(2)))
+  const e = clamp(cell.a.sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
+  return e.mul(e).mul(float(3).sub(e.mul(2))).mul(under)
+})
 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
 // both read it, and a shader that uses both reads the texture once.
@@ -277,13 +281,28 @@ export function blurShade(shade: Float32Array, ground: Float32Array, cells: numb
     const clear = Math.max(0, shade[i] - ground[i])
     out[i] = share ? (clear > LAND_SHADED_OVER ? 1 : 0) : clear
   }
+  const last = cells - 1
   for (let pass = 0; pass < 2; pass++) {
-    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+    for (let j = 0; j < cells; j++) {
       const row = j * cells
-      scratch[row + i] = (out[row + (i + cells - 1) % cells] + 2 * out[row + i] + out[row + (i + 1) % cells]) * 0.25
+      if (last === 0) {
+        scratch[row] = out[row]
+      } else {
+        scratch[row] = (out[row + last] + 2 * out[row] + out[row + 1]) * 0.25
+        for (let i = 1; i < last; i++) {
+          const idx = row + i
+          scratch[idx] = (out[idx - 1] + 2 * out[idx] + out[idx + 1]) * 0.25
+        }
+        scratch[row + last] = (out[row + last - 1] + 2 * out[row + last] + out[row]) * 0.25
+      }
     }
-    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-      out[j * cells + i] = (scratch[((j + cells - 1) % cells) * cells + i] + 2 * scratch[j * cells + i] + scratch[((j + 1) % cells) * cells + i]) * 0.25
+    for (let j = 0; j < cells; j++) {
+      const rowUp = (j === 0 ? last : j - 1) * cells
+      const rowMid = j * cells
+      const rowDn = (j === last ? 0 : j + 1) * cells
+      for (let i = 0; i < cells; i++) {
+        out[rowMid + i] = (scratch[rowUp + i] + 2 * scratch[rowMid + i] + scratch[rowDn + i]) * 0.25
+      }
     }
   }
   return out
@@ -341,17 +360,26 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const now = performance.now()
       // A new world or a changed planet is swept at once; the day's slow turn is rate limited.
       if (!groundStale && curve === sweptCurve && now - sweptAt < RESWEEP_MS) return
+      const rebuiltGround = groundStale
       if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
       sweepTerrainShade(ground, cells, terrain.size, dir, curve, shade, travel)
       const data = tex.image.data as Uint16Array
       const toHalfFloat = THREE.DataUtils.toHalfFloat
       blurShade(shade, ground, cells, false, clear, scratch)
       blurShade(shade, ground, cells, true, covered, scratch)
-      for (let i = 0; i < shade.length; i++) {
-        data[i * 4] = toHalfFloat(shade[i])
-        data[i * 4 + 1] = toHalfFloat(ground[i])
-        data[i * 4 + 2] = toHalfFloat(clear[i])
-        data[i * 4 + 3] = toHalfFloat(covered[i])
+      if (rebuiltGround) {
+        for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
+          data[o] = toHalfFloat(shade[i])
+          data[o + 1] = toHalfFloat(ground[i])
+          data[o + 2] = toHalfFloat(clear[i])
+          data[o + 3] = toHalfFloat(covered[i])
+        }
+      } else {
+        for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
+          data[o] = toHalfFloat(shade[i])
+          data[o + 2] = toHalfFloat(clear[i])
+          data[o + 3] = toHalfFloat(covered[i])
+        }
       }
       tex.needsUpdate = true
       swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
