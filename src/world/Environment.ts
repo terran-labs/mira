@@ -517,6 +517,27 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     weatherMap,
   }
 
+  // A paused capture can switch the cloud graph between simulation updates.
+  const syncCloudShadow = () => {
+    const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
+    f.setting = weatherCloudShadows.value
+    f.lightY = lightDirection.y
+    f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
+    f.cover = Math.min(1, clouds.coverage * strata.cumulus)
+    f.planetCover = clouds.coverage
+    f.atmosphere = clouds.atmosphere
+    f.matchesClouds = volumetricClouds && postCloudLook.value >= 2 && cloudShadowNoiseReady()
+    f.base = postCloudBase.value * (0.5 + clouds.elevation)
+    f.thickness = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
+    f.worldSize = clouds.worldSize
+    f.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+    f.driftX = clouds.offset.x * 1000; f.driftZ = clouds.offset.y * 1000
+    f.speed = clouds.speed
+    f.weatherAmount = postCloudWeather.value
+    f.weatherTexture = weatherMap.texture
+    updateCloudShadow(f)
+  }
+
   const unlisten = params.onChange((id, value) => {
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
@@ -918,26 +939,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value
-    // The deck's shadows on the ground, cut from the same cover and drift the deck is drawn with.
-    {
-      const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
-      f.setting = weatherCloudShadows.value
-      f.lightY = lightDirection.y
-      f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
-      f.cover = Math.min(1, clouds.coverage * strata.cumulus)
-      f.planetCover = clouds.coverage
-      f.atmosphere = clouds.atmosphere
-      f.matchesClouds = volumetricClouds && postCloudLook.value >= 2 && cloudShadowNoiseReady()
-      f.base = postCloudBase.value * (0.5 + clouds.elevation)
-      f.thickness = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
-      f.worldSize = clouds.worldSize
-      f.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
-      f.driftX = clouds.offset.x * 1000; f.driftZ = clouds.offset.y * 1000
-      f.speed = clouds.speed
-      f.weatherAmount = postCloudWeather.value
-      f.weatherTexture = weatherMap.texture
-      updateCloudShadow(f)
-    }
+    syncCloudShadow()
     const towardSan = sanitizeRGB(hc.toward, 50)
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
@@ -1168,7 +1170,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sunColor,
     lightDirection,
     clouds,
-    setVolumetricCloudsActive(active) { sky.cloudLayerVisible = !active; volumetricClouds = active },
+    setVolumetricCloudsActive(active) {
+      sky.cloudLayerVisible = !active
+      if (active === volumetricClouds) return
+      volumetricClouds = active
+      syncCloudShadow()
+    },
     horizonColor,
     get hour() { return hour },
     update,
