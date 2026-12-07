@@ -14,14 +14,21 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Vector3, Vector4, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
   Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, positionWorld, renderGroup, select, sin,
-  smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
+  sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 
 type N = any // TSL node
+
+const hermite = (x: N, e0: number, invSpan: number): Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
 
 const live = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 const frameValue = new Vector4(), sunValue = new Vector3(0, 1, 0), nightValue = new Vector3(0, -1, 0)
@@ -61,9 +68,9 @@ const sunKeys: N = (uniformArray(keyValues, 'vec3') as N).setGroup(renderGroup).
 export const terminatorOn: N = terminatorU.frame.w.greaterThan(0.5)
 
 /** terminator.softenedHeight. */
-const softened = (h: N): N => h.mul(mix(terminatorU.shape.x as N, float(1) as N, smoothstep(0.2, 0.5, abs(h)) as N))
+const softened = (h: N): N => h.mul(mix(terminatorU.shape.x as N, float(1) as N, hermite(abs(h), 0.2, 1 / 0.3) as N))
 /** terminator.nearWeight against the camera's own sun height. */
-const near = (h: N): N => float(1).sub(smoothstep(0, NEAR_BAND, abs(h.sub(terminatorU.shape.y))))
+const near = (h: N): N => invHermite(abs(h.sub(terminatorU.shape.y)), 0, 1 / NEAR_BAND)
 
 /**
  * The turn from the camera's ground point to a flat world position: (bearing x, bearing z,
@@ -98,7 +105,7 @@ export function lightAt(h: N): N {
       const idx = int(i).toVar()
       out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
-      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, -0.04, hs))))
+      out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / 0.16)))
     })
     return mix(out, terminatorU.camLight, near(height))
   })(h)
@@ -110,14 +117,14 @@ export function ambientScaleAt(h: N): N {
     const hs = softened(height).toVar()
     const k = terminatorU.ambient
     const lum = select(hs.lessThan(AMBIENT_HEIGHTS[1]),
-      mix(k.x, k.y, smoothstep(-0.2, AMBIENT_HEIGHTS[1], hs)),
-      mix(k.y, k.z, smoothstep(AMBIENT_HEIGHTS[1], 0.45, hs)))
+      mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2))),
+      mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1]))))
     return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), near(height))
   })(h)
 }
 
 /** terminator.nightAt as nodes. */
-export const nightAtNode = (h: N): N => float(1).sub(smoothstep(-0.2, 0, softened(h)))
+export const nightAtNode = (h: N): N => invHermite(softened(h), -0.2, 5)
 
 /** True where a place's direct light is the sun's (terminator.sunLit). */
 export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
@@ -145,7 +152,7 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
         const hs = softened(hv).toVar()
-        remote = remote.mul(select(hs.greaterThan(SUN_SET_HEIGHT), float(1), mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs)))))
+        remote = remote.mul(select(hs.greaterThan(SUN_SET_HEIGHT), float(1), mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5))))
       }
       out.assign(mix(remote, sunlight, near(hv)))
     })
@@ -205,7 +212,7 @@ export function shadowTrust(world: N): N {
     If(terminatorOn, () => {
       const delta = world.xz.sub(terminatorU.frame.xy).toVar()
       const invR = terminatorU.frame.z
-      out.assign(float(1).sub(smoothstep(0.04, 0.2, dot(delta, delta).mul(invR.mul(invR)))))
+      out.assign(invHermite(dot(delta, delta).mul(invR.mul(invR)), 0.04, 1 / 0.16))
     })
     return out
   })()
