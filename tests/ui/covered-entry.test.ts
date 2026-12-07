@@ -25,6 +25,41 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+it('keeps the prior mode when covered Auto preparation times out', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const setLevel = vi.fn()
+  const game = Object.assign(Object.create(Game.prototype), {
+    quality: { governor: { level: 4 }, takePixelRatio() {}, settleCoveredPostBudget() {}, setLevel },
+    manualQualityFallbacks: 0,
+    warmVisibleQuality: () => new Promise<void>(() => {}),
+  })
+  const result = game.prepareManualQuality(() => {}, new AbortController().signal, () => {}, false, () => true)
+  await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
+  expect(await result).toBe(false)
+  expect(game.manualQualityFallbacks).toBe(1)
+  expect(setLevel).not.toHaveBeenCalled()
+})
+
+it('draws reserved vehicles on both reduced targets before enabling Auto', async () => {
+  const targets: string[] = []
+  const scene = new Scene()
+  const draw = vi.fn()
+  const fleet = vi.fn((_all: boolean, submit: () => void) => submit())
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, systems: [{ drawReliefFleet: fleet }],
+    quality: { governor: { level: 4 }, renderPreset: (level: number, _auto: boolean, shed: boolean) => ({ level, shed, value: () => 1 }) },
+    postChain: { warmCovered: async (warm: CoveredWarm, target: { level: number; shed: boolean }) => {
+      targets.push(`${target.level}/${target.shed}`); warm.draw()
+    } },
+  })
+  await game.warmAutoRelief({ draw, yieldFrame: async () => {} }, true)
+  expect(targets).toEqual(['4/true', '4/false', '3/true', '3/false'])
+  expect(fleet).toHaveBeenCalledTimes(4)
+  expect(draw).toHaveBeenCalled()
+})
+
 it('holds input and stages a changed world until its destination draws are ready', async () => {
   let ready!: () => void, warmed!: () => void
   const ground = { staged: false }

@@ -1174,10 +1174,13 @@ export class QualityController implements QualitySource {
   needsPostWarm: (shedOverride?: number) => boolean = () => false
   /** Covers cold post/auto changes behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void) => void = (_label, apply) => apply()
+  prepareAutoEnable?: (current: () => boolean, enable: () => void) => void
+  private autoRequest = 0
 
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
     if (this.disposed) return
+    this.autoRequest++
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return
@@ -1193,14 +1196,24 @@ export class QualityController implements QualitySource {
   stepDown(): boolean { if (this.governor.level <= 0) return false; this.setLevel(this.governor.level - 1); return true }
   setAuto(on: boolean) {
     if (this.disposed) return
-    this.write(autoQuality.def.id, on)
     this.applyAutoChange(on)
   }
   private applyAutoChange(on: boolean) {
+    const request = ++this.autoRequest
+    const level = this.governor.level
+    const current = () => !this.disposed && request === this.autoRequest && level === this.governor.level
     const commit = () => {
-      if (this.disposed) return
+      if (!current()) return
+      this.write(autoQuality.def.id, on)
       this.lastReason = this.governor.setAuto(on).reason
       this.apply()
+    }
+    if (on && (!this.governor.auto || this.governor.levelPinned) && this.prepareAutoEnable) {
+      // A registry edit can arrive before preparation. Persist and publish Auto only on success.
+      this.write(autoQuality.def.id, this.governor.auto)
+      this.publishQuality()
+      this.prepareAutoEnable(current, commit)
+      return
     }
     // Eased means below the level's start; a boosted rung has the same shaders as the start and needs no warm.
     const warm = (!on && this.governor.easing && this.governor.settings.post === 0) || this.needsPostWarm(this.governor.easing ? 0 : undefined)

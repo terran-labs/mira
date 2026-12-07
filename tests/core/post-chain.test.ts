@@ -134,10 +134,15 @@ describe('covered post graphs', () => {
       expect(chain.builds).toBe(4)
       expect(chain.reuseStats.dormantGraphs).toBe(0)
 
+      const reduced = { ...medium, shed: true }
+      await chain.warmCovered(warm, reduced)
+      expect(chain.hasRenderPreset(reduced)).toBe(true)
+      expect(chain.hasRenderPreset(medium)).toBe(false)
+
       const pending = chain.warmCovered(warm, medium)
       chain.dispose()
       await pending
-      expect(warm.draw).toHaveBeenCalledTimes(3)
+      expect(warm.draw).toHaveBeenCalledTimes(4)
       expect(chain.reuseStats.dormantTargets).toBe(0)
     } finally {
       chain.dispose()
