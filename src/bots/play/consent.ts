@@ -48,6 +48,8 @@ const UNHAPPY = /\b(no+|nope|nah|ugh+|ow+|ouch|hey+|argh+|why+|wtf|annoying|stah
 
 /** Negated or friendly uses that are not a request to stop. */
 const NOT_A_STOP = /\b(don'?t|do not|never|can'?t|cannot|won'?t|wouldn'?t|didn'?t|no need to|not gonna)\s+(stop|quit|let go)\b|\bno (way|problem|worries|prob|biggie)\b|\b(stop ?watch|bus stop|full stop|pit stop|non[- ]?stop)\b|\bdon'?t worry\b/
+const NOT_A_STOP_GLOBAL = new RegExp(NOT_A_STOP.source, 'g')
+const PLAY_AGAIN_BLOCK = /\b(don'?t|do not|never|stop)\b/
 
 function normalize(text: string): string {
   return text.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim()
@@ -64,12 +66,13 @@ const ANYWHERE = phrases(STOP_ANYWHERE), IN_WINDOW = phrases(STOP_IN_WINDOW)
 export function isStopRequest(text: string, inPlayWindow = false): boolean {
   const t = normalize(text)
   if (!t) return false
-  const bare = t.replace(/[^a-z' ]/g, '').trim()
-  if (inPlayWindow && BARE_REFUSAL.test(bare)) return true
+  if (inPlayWindow) {
+    const bare = t.replace(/[^a-z' ]/g, '').trim()
+    if (BARE_REFUSAL.test(bare)) return true
+  }
   // A negation that makes the whole line friendly ("don't stop!", "no problem") is not a stop;
   // a line that also asks plainly ("no problem, but stop") still is.
-  const friendly = NOT_A_STOP.test(t)
-  const cleaned = friendly ? t.replace(new RegExp(NOT_A_STOP.source, 'g'), ' ') : t
+  const cleaned = NOT_A_STOP.test(t) ? t.replace(NOT_A_STOP_GLOBAL, ' ') : t
   if (ANYWHERE.test(cleaned)) return true
   if (inPlayWindow && (IN_WINDOW.test(cleaned) || UNHAPPY.test(cleaned))) return true
   return false
@@ -81,5 +84,5 @@ const PLAY_AGAIN = /\b(you can (play|grab me|grab|hook me)( with me)?( again)?|o
 /** True when `text` invites the bots back after a stop. */
 export function isPlayAgain(text: string): boolean {
   const t = normalize(text)
-  return PLAY_AGAIN.test(t) && !/\b(don'?t|do not|never|stop)\b/.test(t)
+  return PLAY_AGAIN.test(t) && !PLAY_AGAIN_BLOCK.test(t)
 }
