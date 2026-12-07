@@ -48,26 +48,27 @@ const wake: Surface = (u, v) => {
   return [x, 1.7 * Math.cos(.1 * x + .13 * z) + 15 * Math.cos(ridge * .38) * Math.exp(-ridge * ridge / 155), z]
 }
 
+/** `print` names a plate: volcano, hull, manta, grove, orb or wake (the default). */
 export function specimenPrint(id: string) {
   let lines = ''
   switch (id) {
-    case 'sculptural-volcanoes':
+    case 'volcano':
       lines = relief(volcano, 28)
       break
-    case 'hovercraft':
+    case 'hull':
       lines = relief(hull, 42) + relief((u,v) => { const [x,y,z] = hull(u,v); return [x*.66,y*.57-11,z*.32-29] }, 22)
       break
-    case 'sea-creatures':
+    case 'manta':
       lines = relief(manta, 23) + '<path d="M219 103 Q233 124 269 130 T306 127"/>'
       break
-    case 'elder-groves':
+    case 'grove':
       for (const [x,y,s] of [[-58,15,.68], [55,20,.73], [0,5,1]]) {
         lines += '<g transform="translate(' + (200 + x) + ' ' + y + ') scale(' + s + ') translate(-200)">'
           + relief((u,v) => [5 * Math.cos(tau*u)*(1+.8*v), 40 - v*57, 5*Math.sin(tau*u)*(1+.8*v)], 12)
           + relief(grove, 18) + '</g>'
       }
       break
-    case 'orbital-sky':
+    case 'orb':
       lines = relief(orb, 20) + '<g transform="rotate(-16 200 85)"><ellipse cx="200" cy="85" rx="76" ry="14"/><ellipse cx="200" cy="85" rx="84" ry="16"/></g>'
       break
     default: lines = relief(wake, 37)

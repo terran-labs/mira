@@ -144,7 +144,7 @@ total for all copies. Counts cover visible meshes only:
 | `still=1` | Hide the interface, stop motion and the turntable, render the mirror at full resolution. |
 | `webgl=1` | Force three's WebGL 2 backend, as the game's flag does. |
 | `wheels=<id>` | Buggy only: start with a wheel option from `labs/buggy-wheels/index.json`. |
-| `scheme=<id or n>&morph=<0..100>&env=surface\|underwater&auto=1` | Hover to submarine study only: the variation (`argonaut`, `sepia`, `ammonite`, `spirula`, `abalone`, or 0 to 4), how far it has morphed, the lighting, and whether it morphs there and back by itself. |
+| `scheme=<id or n>&morph=<0..100>&env=surface\|underwater&auto=1` | Hover to submarine study only: the variation (`mantle`, `dive`, `veil`, `lantern`, or 0 to 3), how far it has morphed, the lighting, and whether it morphs there and back by itself. |
 
 ## Capture API
 
@@ -348,6 +348,35 @@ without modelled doors or seals, as the game's own Torpedo fittings do; the hull
 caustic light is on the added parts only; the dust is drawn as soft sprites with no heat shimmer;
 and the handling notes are intent, not a physics model. A variation chosen for the game would need
 its level of detail, its collision shape and its swimming model built.
+
+## Buggy headlights study
+
+`?vehicle=buggy-headlights` (issue #407) shows the game's own buggy, built by the game's own
+`createVehicle`, with three headlight housings to choose between. The study edits its own copy
+of the buggy's meshes; `src/vehicles/` and the game's `headlampOptics.ts` are not touched.
+
+- The lamp pair beside the front shocks is cut from the copy (`stripLamps`), and so are the
+  game's nose lamps, which the housings replace. The panel's note counts the faces cut and left.
+- Each housing is one sheet draped on the body's surface by ray casts (`buildHousing`): zero
+  height and zero slope at its edge, a smooth membrane across the nose duct, and a well for each
+  lamp. The sheet's points are added to the body's own mesh (`graftSheets`), so the body's
+  material paints it in the body's own draw.
+- The optics are a faceted silver reflector, a clear lens and a small emitter. They keep a floor
+  of their own light, so a lamp that is off reads as silver and glass in any lighting.
+
+The three: `nacelle` (recessed sculpted nacelles), `slit` (flush wraparound aero slits) and
+`twin` (hood-integrated twin projector pods). Controls: housing, lamps off or on, beam cool or
+warm, environment (day, dusk, deep water at 51 m) and camera (nose three quarter, front close-up,
+side profile). In the URL: `variant=nacelle|slit|twin&lights=0|1&env=day|dusk|deep&view=nose|front|side&beam=cool|warm`.
+Scripted: `control('lamps.variant', 0..2)`, `control('lamps.lights', true)`,
+`control('lamps.env', 0..2)`, `control('lamps.view', 0..2)`, `control('lamps.beam', 0..1)`.
+
+`tests/dev/buggyHeadlights.test.ts` holds what the owner asked for: no lamp face is left beside
+the shocks, every housing meets the body with no step, and the optics are never black.
+
+What the study does not do: the housings are not in the game's buggy generator, have no lower
+levels of detail, and their beam cone is a preview, not the game's headlamp light. A housing the
+owner picks would be built into `src/vehicles/buggygen/` as its own change.
 
 ## The live lab
 

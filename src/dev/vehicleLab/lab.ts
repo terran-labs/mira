@@ -189,7 +189,12 @@ async function main(): Promise<void> {
   }))
   if (signal.aborted) return
   const tree: TreeSection[] = buildTree(listed)
-  const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on) }
+  const ctx = {
+    status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on),
+    // (`api` is made further down; an exhibit calls these only once it is on show.)
+    setNight: (on: boolean) => api.setNight(on), orbit: (az: number, el: number, dist?: number) => api.orbit(az, el, dist),
+    look: (position: number[], target: number[]) => api.look(position, target),
+  }
 
   // Lab state. `state` is what models see each frame.
   const state: LabState = { time: 0, night: false, headlights: false, braking: params.brake, throttle: 0, steer: 0, pitch: 0, yaw: 0, animate: params.motion ?? false }
