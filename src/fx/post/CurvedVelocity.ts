@@ -1,5 +1,5 @@
 import { Vector3, VelocityNode, type NodeFrame, type NodeBuilder } from 'three/webgpu'
-import { cameraViewMatrix, float, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
+import { cameraViewMatrix, dot, float, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
 import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
@@ -25,12 +25,13 @@ export class CurvedVelocity extends VelocityNode {
   }
 
   override setup(builder: NodeBuilder): any {
-    const material = builder.material as unknown as { curved?: boolean; curveBatch?: 'vehicle' | 'instance'; positionNode?: unknown; isSpriteNodeMaterial?: boolean }
+    const material = builder.material as unknown as { curved?: boolean; curveBatch?: 'vehicle' | 'instance'; positionNode?: unknown; stationaryPositionHistory?: any; isSpriteNodeMaterial?: boolean }
     // positionPrevious contains original geometry, not a previous evaluation of arbitrary
     // positionNode expressions. Grass placement and particle billboards therefore have
     // no usable vertex history. Reject those pixels instead of inventing motion from the
     // original unit mesh. TRAA's depth dilation also rejects their immediate boundaries.
-    if (material.positionNode || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
+    const stationaryHistory = material.stationaryPositionHistory
+    if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
     const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
     const previous: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1)).toVar()
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
@@ -38,7 +39,15 @@ export class CurvedVelocity extends VelocityNode {
     // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
     // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
     const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix).mul(now).toVarying('vVelCur')
-    const previousClip: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix).mul(then).toVarying('vVelPrev')
+    let prior: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix).mul(then)
+    if (stationaryHistory) {
+      // This material carries its current deformation to positionPrevious. That is exact
+      // at rest. During motion encode the normal rejection in the same clip varying.
+      const change = positionPrevious.sub(positionLocal).toVar()
+      const reject = stationaryHistory.and(dot(change, change).greaterThan(1e-10))
+      prior = reject.select(vec4(currentClip.xy.sub(currentClip.w.mul(REJECT_HISTORY_VELOCITY)), currentClip.zw), prior)
+    }
+    const previousClip: any = prior.toVarying('vVelPrev')
     return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
   }
 }

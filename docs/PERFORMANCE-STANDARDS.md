@@ -180,6 +180,12 @@ the game switches between them per object by proximity and graphics level. Do no
 mesh and thin it by graphics level. The implementation that exists today is the other
 vehicles' detail distance (section 3).
 
+Grotto mushrooms bend in the existing instanced material at every level of detail. The
+instance matrix supplies the tip direction and the existing vertex buffer carries the neck
+height. A hit adds no vertex buffers, draw calls or material variants. Within the existing
+65 m contact radius, a flexing mushroom uses two stem capsules and a rounded cap. A small
+mushroom also has a solid foot. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+
 ## 5. Transparency
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):

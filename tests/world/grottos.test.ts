@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { positionPrevious } from 'three/tsl'
+import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
@@ -139,6 +141,14 @@ describe('mushroom grottos on land (#37)', () => {
     params.set(worldGrottos.def.id, 1)
     grottos.update()
     expect(group.children.length).toBeGreaterThan(0)
+    // A resting grotto still reprojects its history. A blanket rejection for its custom
+    // position shader makes its static caps and stems shimmer when the camera pans.
+    const material = (group.children[0] as THREE.Mesh).material as THREE.NodeMaterial
+    expect(material.positionNode).toBeTruthy()
+    const history = new CurvedVelocity().setup({ material } as unknown as THREE.NodeBuilder)
+    let seesPrevious = false
+    history.traverse((node: THREE.Node) => { if (node === positionPrevious) seesPrevious = true })
+    expect(seesPrevious).toBe(true)
     // The big stems can be driven into; every one stands where its mushroom is.
     expect(world.colliders.len()).toBeGreaterThan(0)
     expect(grottos.layout().length).toBeGreaterThan(0)

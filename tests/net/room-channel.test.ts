@@ -45,6 +45,9 @@ it.each([
   expect(room.channel).toBe(hostChannel)
   expect(host.welcome.params[preview.def.id]).toBe(enabled)
   expect(guest.welcome.params[preview.def.id]).toBe(enabled)
+  const mushroomSpring = 'world.mushroomSpringUpgrade'
+  expect(world[mushroomSpring]).toBe(enabled)
+  expect(guest.welcome.params[mushroomSpring]).toBe(enabled)
   expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(enabled)
 
   const independent = new Room('other-room', { channel: guestChannel })
