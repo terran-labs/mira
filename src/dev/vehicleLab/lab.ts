@@ -666,7 +666,7 @@ async function main(): Promise<void> {
     const r = sidebar.getBoundingClientRect()
     coverLeft = params.still || SHEET.matches ? 0 : Math.min(r.right, innerWidth * .5)
     coverBottom = params.still || !SHEET.matches ? 0 : Math.min(Math.max(0, innerHeight - r.top), innerHeight * .6)
-    coverTop = creation && SHEET.matches && hud.childElementCount && !params.still
+    coverTop = creation && hud.childElementCount && !params.still
       ? Math.min(hud.getBoundingClientRect().bottom, innerHeight - coverBottom) : 0
     const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom + coverTop
     camera.aspect = fullW / fullH
