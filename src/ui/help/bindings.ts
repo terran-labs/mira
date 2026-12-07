@@ -23,13 +23,18 @@ export const KEYS = {
 } as const satisfies Record<string, readonly string[]>
 export type KeyAction = keyof typeof KEYS
 
+const KEY_LETTER_RE = /^Key[A-Z]$/
+const DIGIT_RE = /^Digit\d$/
+const SIDE_SUFFIX_RE = /(Left|Right)$/
+const ARROW_LABELS: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+
 /** A key code as printed on the key: KeyE is E, ShiftLeft is Shift, ArrowUp is ↑. */
 export function keyLabel(code: string): string {
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3)
-  if (/^Digit\d$/.test(code)) return code.slice(5)
-  const arrows: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
-  if (arrows[code]) return arrows[code]
-  return code.replace(/(Left|Right)$/, '') || code
+  if (KEY_LETTER_RE.test(code)) return code.slice(3)
+  if (DIGIT_RE.test(code)) return code.slice(5)
+  const arrow = ARROW_LABELS[code]
+  if (arrow !== undefined) return arrow
+  return code.replace(SIDE_SUFFIX_RE, '') || code
 }
 /** The key the help shows for an action: its first binding. */
 export const keyFor = (action: KeyAction): string => keyLabel(KEYS[action][0])
