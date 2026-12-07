@@ -648,20 +648,28 @@ async function main(): Promise<void> {
   /**
    * The sidebar (or sheet) covers part of the screen, so the projection centre moves to the
    * middle of the free area: render a window of a virtual image that is wider by the sidebar and
-   * taller by the sheet. Stills have no interface.
+   * taller by the controls above and below the model. Stills have no interface.
    */
-  let coverLeft = 0, coverBottom = 0
+  const hud = $('hud')
+  let coverLeft = 0, coverTop = 0, coverBottom = 0
   function viewport() {
+    const previousTop = coverTop
     const r = sidebar.getBoundingClientRect()
     coverLeft = params.still || SHEET.matches ? 0 : Math.min(r.right, innerWidth * .5)
     coverBottom = params.still || !SHEET.matches ? 0 : Math.min(Math.max(0, innerHeight - r.top), innerHeight * .6)
-    const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom
+    coverTop = creation && SHEET.matches && hud.childElementCount && !params.still
+      ? Math.min(hud.getBoundingClientRect().bottom, innerHeight - coverBottom) : 0
+    const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom + coverTop
     camera.aspect = fullW / fullH
-    if (coverLeft || coverBottom) camera.setViewOffset(fullW, fullH, 0, coverBottom, innerWidth, innerHeight)
+    if (coverLeft || coverBottom || coverTop) camera.setViewOffset(fullW, fullH, 0, coverBottom, innerWidth, innerHeight)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()
+    return coverTop !== previousTop
   }
-  new ResizeObserver(() => viewport()).observe(sidebar)
+  const observer = new ResizeObserver(() => { if (viewport()) refit() })
+  observer.observe(sidebar)
+  if (creation) observer.observe(hud)
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true })
   SHEET.addEventListener('change', () => viewport(), { signal })
   // Phones start with the sheet closed so the vehicle shows first.
   setCollapsed(SHEET.matches)
@@ -673,8 +681,8 @@ async function main(): Promise<void> {
   const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), q: new THREE.Quaternion(), box: new THREE.Box3() }
   /** Distance at which a sphere of this radius fills the narrower side of the free area. */
   const fitDistance = (radius: number) => {
-    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / (innerHeight + coverBottom)
-    const half = Math.min(innerHeight - coverBottom, innerWidth - coverLeft) / 2 * perPixel
+    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / (innerHeight + coverBottom + coverTop)
+    const half = Math.max(1, Math.min(innerHeight - coverBottom - coverTop, innerWidth - coverLeft)) / 2 * perPixel
     return radius / Math.sin(Math.atan(half)) * .95
   }
   /** Centre and radius of what is on stage, in world space. */

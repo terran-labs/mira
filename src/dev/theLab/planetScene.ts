@@ -38,27 +38,21 @@ export const diagnostics = {
 }
 
 export async function createScene(
-  canvas: HTMLCanvasElement,
+  landscape: HTMLElement,
   webgl: boolean,
   onOrbit: (pose: string) => void,
   signal: AbortSignal,
 ) {
-  const renderer = new T.WebGPURenderer({ canvas, antialias: true, forceWebGL: webgl })
-  let gl: WebGL2RenderingContext | undefined
-  const disposeRenderer = () => {
-    void renderer.dispose()
-    // Three releases only contexts on its own canvas. The frame can disappear
-    // before an awaited disposer resumes, so release our canvas now.
-    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
-  }
+  // Three releases its own WebGL context after disposing its vertex arrays and textures.
+  const renderer = new T.WebGPURenderer({ antialias: true, forceWebGL: webgl })
+  const canvas = renderer.domElement
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', 'Interactive 3D planet terrain. Drag to orbit, scroll to zoom, or use W A S D to fly.')
+  landscape.prepend(canvas)
+  const disposeRenderer = () => { void renderer.dispose() }
   signal.addEventListener('abort', disposeRenderer, { once: true })
   await renderer.init()
-  const context = renderer.getContext()
-  if (context instanceof WebGL2RenderingContext) gl = context
-  if (signal.aborted) {
-    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
-    return
-  }
+  if (signal.aborted) return
   signal.removeEventListener('abort', disposeRenderer)
   canvas.dataset.backend = renderer.backend.constructor.name
   renderer.toneMapping = T.ACESFilmicToneMapping

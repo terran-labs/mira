@@ -20,7 +20,7 @@ function numberFrom(q: URLSearchParams, key: string, initial: number, min: numbe
 }
 export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal: AbortSignal) {
   panel.innerHTML = `
-    <article class="landscape"><canvas tabindex="0" aria-label="Interactive 3D planet terrain. Drag to orbit, scroll to zoom, or use W A S D to fly."></canvas>
+    <article class="landscape">
       <div class="scene-title"><small id="world-name"></small><h2 id="study-name"></h2></div>
       <div class="view-bar"><label>Camera<select id="camera"></select></label><label>Display<select id="display"></select></label></div>
       <span class="flight-help">Drag to orbit · WASD to fly · Q/E for altitude</span>
@@ -75,7 +75,7 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
   hour.value = String(numberFrom(q, 'hour', 14, 0, 23.75))
   roads.checked = q.has('roads') ? q.get('roads') === '1' : volcano.value === 'stock'
   flows.checked = q.get('flows') !== '0'
-  const canvas = panel.querySelector('canvas')!
+  const landscape = panel.querySelector<HTMLElement>('.landscape')!
   const status = document.querySelector<HTMLElement>('#state')!
   status.textContent = 'Preparing terrain…'
   function save(key: string, value: string) {
@@ -83,7 +83,7 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     q.set(key, value)
     history.replaceState(null, '', '?' + q)
   }
-  const prepared = await createScene(canvas, q.has('webgl'), (pose) => save('pose', pose), signal)
+  const prepared = await createScene(landscape, q.has('webgl'), (pose) => save('pose', pose), signal)
   if (!prepared || signal.aborted) return
   const scene = prepared
   const worker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
