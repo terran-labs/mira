@@ -31,6 +31,8 @@ type N = any // TSL node
 /** Metres of ground a block of stones covers, and how far its fine and coarse meshes draw. */
 export const ROCK_BLOCK = 48
 export const ROCK_NEAR = 40, ROCK_FAR = 230
+const ROCK_NEAR_SQ = ROCK_NEAR * ROCK_NEAR, ROCK_FAR_SQ = ROCK_FAR * ROCK_FAR
+const INV_ROCK_BLOCK = 1 / ROCK_BLOCK
 /** Metres between candidate places along a bank. */
 const STEP = 1.5
 /** Never on or beside a road: a ford stays clear. */
@@ -131,9 +133,10 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       const a = pts[i], c = pts[i + 1]
       const dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
       if (len < 1e-6) continue
-      const ux = dx / len, uz = dz / len
+      const invLen = 1 / len
+      const ux = dx * invLen, uz = dz * invLen
       for (let s = carry; s < len; s += STEP) {
-        const t = s / len, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
+        const t = s * invLen, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
         // Both banks, each its own lane of hashes so they do not mirror one another.
         place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, lane, strip.half)
         place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, lane + 1, strip.half)
@@ -145,9 +148,11 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
   }
   for (const disc of sources.discs) {
     const steps = Math.max(8, Math.floor(disc.radius * 2 * Math.PI / STEP))
+    const stepA = (Math.PI * 2) / steps
+    const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5
     for (let i = 0; i < steps; i++) {
-      const a = i / steps * Math.PI * 2, nx = Math.cos(a), nz = Math.sin(a)
-      place(disc.x, disc.z, nx, nz, disc.surface, Math.max(0, disc.radius - 4), disc.radius + 3.5, i * STEP, lane, disc.radius)
+      const a = i * stepA, nx = Math.cos(a), nz = Math.sin(a)
+      place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, lane, disc.radius)
     }
     lane += 1
   }
@@ -192,6 +197,7 @@ export class LavaBankRocks {
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: Block[] = []
   private size = 0
+  private anyVisible = false
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -227,16 +233,17 @@ export class LavaBankRocks {
     const stones = plantBankStones(sources, ground, seed)
     this.planted = stones.length
     if (!stones.length) return
-    const byBlock = new Map<string, BankStone[]>()
-    for (const s of stones) {
-      const key = `${Math.floor(s.x / ROCK_BLOCK)},${Math.floor(s.z / ROCK_BLOCK)}`
-      let list = byBlock.get(key)
-      if (!list) byBlock.set(key, list = [])
-      list.push(s)
+    const byBlock = new Map<number, { bx: number; bz: number; list: BankStone[] }>()
+    for (let i = 0; i < stones.length; i++) {
+      const s = stones[i]
+      const bx = Math.floor(s.x * INV_ROCK_BLOCK), bz = Math.floor(s.z * INV_ROCK_BLOCK)
+      const key = (bx + 32768) * 65536 + (bz + 32768)
+      let bucket = byBlock.get(key)
+      if (!bucket) { bucket = { bx, bz, list: [] }; byBlock.set(key, bucket) }
+      bucket.list.push(s)
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
-    for (const [key, list] of byBlock) {
-      const [bx, bz] = key.split(',').map(Number)
+    for (const { bx, bz, list } of byBlock.values()) {
       const cx = (bx + 0.5) * ROCK_BLOCK, cz = (bz + 0.5) * ROCK_BLOCK
       const ranks = new Float32Array(list.length)
       const fine = new THREE.InstancedMesh(this.fineGeometry.clone(), this.material, list.length)
@@ -282,16 +289,30 @@ export class LavaBankRocks {
   /** Choose each block's level of detail for the camera. Returns the blocks drawn. */
   update(cameraX: number, cameraZ: number): number {
     const on = rockShareNow() > 0
+    if (!on) {
+      if (!this.anyVisible) return 0
+      for (let i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        b.fine.visible = false
+        b.coarse.visible = false
+      }
+      this.anyVisible = false
+      return 0
+    }
     let drawn = 0
-    for (const b of this.blocks) {
-      const x = nearestImage(b.x, cameraX, this.size), z = nearestImage(b.z, cameraZ, this.size)
-      const d = on ? Math.hypot(x - cameraX, z - cameraZ) : Infinity
-      const fine = d < ROCK_NEAR, coarse = !fine && d < ROCK_FAR
+    const size = this.size
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i]
+      const x = nearestImage(b.x, cameraX, size), z = nearestImage(b.z, cameraZ, size)
+      const dx = x - cameraX, dz = z - cameraZ
+      const d2 = dx * dx + dz * dz
+      const fine = d2 < ROCK_NEAR_SQ, coarse = !fine && d2 < ROCK_FAR_SQ
       if (b.fine.visible !== fine) b.fine.visible = fine
       if (b.coarse.visible !== coarse) b.coarse.visible = coarse
       if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
       if (fine || coarse) drawn++
     }
+    this.anyVisible = drawn > 0
     return drawn
   }
 
@@ -302,6 +323,7 @@ export class LavaBankRocks {
       b.fine.dispose(); b.coarse.dispose()
     }
     this.blocks = []
+    this.anyVisible = false
     this.planted = 0
   }
 
