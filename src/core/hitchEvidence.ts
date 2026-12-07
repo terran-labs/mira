@@ -11,9 +11,14 @@ type AnimationEntry = PerformanceEntry & {
   scripts?: readonly { sourceFunctionName?: string; invoker?: string; duration: number }[]
 }
 
+const BROWSER_CAP = 256
+const BROWSER_MASK = BROWSER_CAP - 1
+const EMPTY_BROWSER: BrowserEvidence[] = []
+const EMPTY_SCRIPTS: { name: string; durationMs: number }[] = []
+
 export class HitchEvidence {
   private readonly observers: PerformanceObserver[] = []
-  private readonly browser = new Array<BrowserEvidence | undefined>(256)
+  private readonly browser = new Array<BrowserEvidence | undefined>(BROWSER_CAP)
   private browserCount = 0
   private nextProbe = 0
   private pending = false
@@ -37,14 +42,24 @@ export class HitchEvidence {
   begin(frame: number) { this.frame = frame }
 
   private collect(entries: PerformanceEntry[]) {
-    for (const entry of entries as AnimationEntry[]) {
-      this.browser[this.browserCount++ % this.browser.length] = {
+    if (!entries.length) return
+    const deliveredMs = performance.now()
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i] as AnimationEntry
+      const rawScripts = entry.scripts
+      let scripts = EMPTY_SCRIPTS
+      if (rawScripts && rawScripts.length) {
+        scripts = new Array(rawScripts.length)
+        for (let j = 0; j < rawScripts.length; j++) {
+          const script = rawScripts[j]
+          scripts[j] = { name: script.sourceFunctionName || script.invoker || 'anonymous script', durationMs: script.duration }
+        }
+      }
+      this.browser[this.browserCount++ & BROWSER_MASK] = {
         type: entry.entryType, startMs: entry.startTime, durationMs: entry.duration,
-        deliveredMs: performance.now(), deliveredFrame: this.frame,
+        deliveredMs, deliveredFrame: this.frame,
         blockingMs: entry.blockingDuration ?? null,
-        scripts: (entry.scripts ?? []).map(script => ({
-          name: script.sourceFunctionName || script.invoker || 'anonymous script', durationMs: script.duration,
-        })),
+        scripts,
       }
     }
   }
@@ -52,12 +67,18 @@ export class HitchEvidence {
   flush() { for (const observer of this.observers) this.collect(observer.takeRecords()) }
 
   overlapping(start: number, end: number) {
-    const result: BrowserEvidence[] = []
-    for (let i = Math.max(0, this.browserCount - this.browser.length); i < this.browserCount; i++) {
-      const entry = this.browser[i % this.browser.length]!
-      if (entry.startMs < end && entry.startMs + entry.durationMs > start) result.push(entry)
+    const count = this.browserCount
+    if (count === 0) return EMPTY_BROWSER
+    let result: BrowserEvidence[] | null = null
+    const first = count > BROWSER_CAP ? count - BROWSER_CAP : 0
+    for (let i = first; i < count; i++) {
+      const entry = this.browser[i & BROWSER_MASK]!
+      if (entry.startMs < end && entry.startMs + entry.durationMs > start) {
+        if (!result) result = []
+        result.push(entry)
+      }
     }
-    return result
+    return result ?? EMPTY_BROWSER
   }
 
   probe(queue: Pick<GPUQueue, 'onSubmittedWorkDone'> | undefined, frame: number, startMs: number): QueueProbe | null {
