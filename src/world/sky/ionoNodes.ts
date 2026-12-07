@@ -254,11 +254,17 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         If(straight.y.lessThan(1.0).and(families.y.greaterThan(0.001)), () => { second.assign(curvedMoments(start.y, lean.y, bend.y, widths.y, invWidths.y)) })
         m0.assign(vec2(first.x, second.x)); m1.assign(vec2(first.y, second.y)); m2.assign(vec2(first.z, second.z))
       })
-      const flat = vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)).toVar() as N
-      const dSafe = mix(d, vec2(1.0), flat).toVar() as N
-      const inv = vec2(1.0).div(dSafe).toVar() as N
+      const flat = vec2(0.0).toVar() as N
+      const inv = vec2(1.0).toVar() as N
+      const needStraight = max(straight.x, straight.y).greaterThan(0.0).toVar() as N
+      const needRays = rays.greaterThan(0.001).toVar() as N
+      // Skip 2-lane vector division on purely curved rayless pieces.
+      If(needStraight.or(needRays), () => {
+        flat.assign(vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)))
+        inv.assign(vec2(1.0).div(mix(d, vec2(1.0), flat)))
+      })
       // Straight, for a piece long enough to cross several (ionosphere.sheetMoments).
-      If(max(straight.x, straight.y).greaterThan(0.0), () => {
+      If(needStraight, () => {
         /** The pulse's three antiderivatives at fold values `f` (ionosphere.sheetPulseIntegral, 2 and 3). */
         const antiderivatives = (f: N): { g: N; g2: N; g3: N } => {
           const uw = f.sub(floor(f.add(0.5))).toVar() as N
@@ -295,7 +301,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       // The fine rays over the part of the piece inside its nearest sheet: skip 4 sin() + 2 blur divs
       // when rays == 0 or when the piece is far enough out that keep fades to 0.
       const rayed = vec2(float(1.0).sub(rays.mul(0.5))).toVar() as N
-      If(rays.greaterThan(0.001), () => {
+      If(needRays, () => {
         const keep = vec2(1.0).sub(smoothstep(vec2(IONO_RAY_FADE_FROM), vec2(IONO_RAY_FADE_TO), dAbs)).toVar() as N
         If(max(keep.x, keep.y).greaterThan(0.001), () => {
           const cross = nearest.sub(f0).mul(inv).toVar() as N
@@ -326,13 +332,16 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
     const sumNear = vec2(0.0).toVar() as N, sumFar = vec2(0.0).toVar() as N
 
     // ionosphere.ionoBoundaries in one loop: the camera, the levels going down, the lowest point, the levels coming up.
-    const count = layers.mul(2.0).add(4.0).toVar() as N
-    Loop(IONO_LAYER_LIMIT * 2 + 4, ({ i }: N) => {
-      const index = float(i).toVar() as N
+    // Skip dead downward iterations on upward rays and dead upward iterations on planet-hitting downward rays.
+    const upStart = layers.add(3.0).toVar() as N
+    const count = select(ground, upStart, layers.mul(2.0).add(4.0)).toVar() as N
+    const inShell = h0.greaterThan(base).and(h0.lessThan(top)).toVar() as N
+    const index = select(down.or(inShell), float(0.0), upStart).toVar() as N
+    Loop(IONO_LAYER_LIMIT * 2 + 4, () => {
       If(index.greaterThanEqual(count), () => { Break() })
       const valid = float(0.0).toVar() as N, t = float(0.0).toVar() as N, x = float(0.0).toVar() as N, ends = float(0.0).toVar() as N
       If(index.lessThan(0.5), () => {
-        If(h0.greaterThan(base).and(h0.lessThan(top)), () => { valid.assign(1.0); x.assign(h0.sub(base).mul(invThick)) })
+        If(inShell, () => { valid.assign(1.0); x.assign(h0.sub(base).mul(invThick)) })
       }).ElseIf(index.lessThan(layers.add(1.5)), () => {
         If(down, () => {
           const k = layers.add(1.0).sub(index)
@@ -429,6 +438,11 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         open.assign(1.0)
         // The ray has left through the shell's lower edge: what it gathers next is beyond the hollow.
         If(ends.greaterThan(0.5), () => { open.assign(0.0); behind.assign(1.0) })
+      })
+      If(down.not().and(index.lessThan(0.5)), () => {
+        index.assign(upStart)
+      }).Else(() => {
+        index.addAssign(1.0)
       })
     })
     // ionosphere.ionoTone: the whole of a faint ray's light, never more than the shoulder of a bright one's.
