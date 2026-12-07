@@ -145,8 +145,8 @@ export const rootMixNode = (own: N): N => rootMixFn(own)
 
 const clumpShadeFn = Fn(([height, density]: [N, N]) => {
   const out = float(1).toVar()
-  // Shade sits only below CLUMP_SHADE_TOP (0.3 m) and only in dense growth when contact shade is on.
-  If(height.lessThan(CLUMP_SHADE_TOP).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
+  // Shade sits only above the root (height > 0) and below CLUMP_SHADE_TOP (0.3 m) in dense growth.
+  If(height.greaterThan(0.0001).and(height.lessThan(CLUMP_SHADE_TOP)).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
     const bump = smoothstep(0, CLUMP_SHADE_AT, height).mul(float(1).sub(smoothstep(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height)))
     out.assign(float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump)))
   })
@@ -230,7 +230,7 @@ export class PuddleField {
     if (dx * dx + dz * dz > PUDDLE_REACH_SQ) return
     const radius = puddleRadius(scale), data = this.data
     const radiusSq = radius * radius
-    const invRadiusSq = 1 / radiusSq
+    const lutScale = PUDDLE_LUT_STEPS / radiusSq
     const scale255 = 255 * weight
     const i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
     const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
@@ -245,8 +245,7 @@ export class PuddleField {
       for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
         const tx2 = tx * tx
         if (tx2 >= remSq) continue
-        const t2 = (tx2 + tz2) * invRadiusSq
-        const v = (scale255 * PUDDLE_FALLOFF_LUT[(t2 * PUDDLE_LUT_STEPS + 0.5) | 0] + 0.5) | 0
+        const v = (scale255 * PUDDLE_FALLOFF_LUT[((tx2 + tz2) * lutScale + 0.5) | 0] + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
@@ -267,11 +266,9 @@ export class PuddleField {
 
   /** The map's value at a world point, 0..1, nearest texel. For tests and the lab. */
   valueAt(x: number, z: number): number {
-    const invCell = 1 / PUDDLE_CELL
-    const mask = PUDDLE_N - 1
-    const i = Math.floor(x * invCell) & mask
-    const j = Math.floor(z * invCell) & mask
-    return this.data[j * PUDDLE_N + i] / 255
+    const i = Math.floor(x * INV_PUDDLE_CELL) & PUDDLE_MASK
+    const j = Math.floor(z * INV_PUDDLE_CELL) & PUDDLE_MASK
+    return this.data[j * PUDDLE_N + i] * (1 / 255)
   }
 
   dispose(): void { this.texture.dispose() }
@@ -386,8 +383,8 @@ export function bedShare(height: number, band: number): number { return 1 - ease
 /** `bedShare` in a shader; 0 while the preview is off. */
 export const bedShareNode = (height: N, band: number): N => Fn(() => {
   const out = float(0).toVar()
-  // Uniform guard skips smoothstep() on every seagrass, kelp, seaweed, and plume fragment when vegBlend is off.
-  If(blendU.x.greaterThan(0.5), () => {
+  // Uniform guard plus height band guard skips smoothstep() when vegBlend is off or above the root band.
+  If(blendU.x.greaterThan(0.5).and(height.lessThan(band)), () => {
     out.assign(float(1).sub(smoothstep(0, band, height)).mul(blendU.x))
   })
   return out
