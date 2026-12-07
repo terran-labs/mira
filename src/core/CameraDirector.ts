@@ -41,11 +41,12 @@ export class CameraDirector {
     this.shot = SEQUENCE[this.index][0]; this.shotTime = 0; this.blockedTime = 0; this.placed = false
     this.side = -this.side
   }
-  private next(): void { this.index = (this.index + 1) % SEQUENCE.length; this.begin() }
+  private next(): void { if (++this.index === SEQUENCE.length) this.index = 0; this.begin() }
 
   private surface(terrain: DirectorTerrain, x: number, z: number): number {
+    const ground = terrain.heightAt(x, z)
     const liquid = terrain.liquidHeightAt?.(x, z)
-    return Math.max(terrain.heightAt(x, z), liquid != null && Number.isFinite(liquid) ? liquid : -Infinity)
+    return liquid != null && Number.isFinite(liquid) && liquid > ground ? liquid : ground
   }
 
   /**
@@ -64,13 +65,7 @@ export class CameraDirector {
     // A fly-by needs something flying by.
     if (this.shot === 'flyby' && !this.placed && speedSq < 25) this.next()
     if (this.shot === 'chase') return false
-    // Lead the subject a little: the camera eases toward its pose, so it trails a moving car.
-    target.set(vehicle.x + velocity.x * 0.45, vehicle.y + 1, vehicle.z + velocity.z * 0.45)
-    if (this.shot === 'orbit') {
-      if (!this.placed) { this.angle = Math.atan2(-h.z, -h.x); this.placed = true }
-      this.angle += dt * 0.28 * this.side
-      position.set(vehicle.x + Math.cos(this.angle) * 13, vehicle.y + 4.5, vehicle.z + Math.sin(this.angle) * 13)
-    } else if (this.shot === 'flyby') {
+    if (this.shot === 'flyby') {
       if (!this.placed) {
         // Stand beside the path ahead and let the vehicle come through the frame.
         const lead = Math.max(25, Math.min(55, speed * 3.5))
@@ -82,11 +77,19 @@ export class CameraDirector {
       target.set(vehicle.x, vehicle.y + 1, vehicle.z)
       // It has gone by and is leaving: cut.
       if ((vehicle.x - this.anchor.x) * h.x + (vehicle.z - this.anchor.z) * h.z > 30) this.next()
-    } else if (this.shot === 'crane') {
-      position.set(vehicle.x - h.x * 16, vehicle.y + 13, vehicle.z - h.z * 16)
     } else {
-      position.set(vehicle.x + px * 7 + h.x * 3, 0, vehicle.z + pz * 7 + h.z * 3)
-      position.y = Math.max(this.surface(terrain, position.x, position.z) + 1.1, vehicle.y - 0.5)
+      // Lead the subject a little: the camera eases toward its pose, so it trails a moving car.
+      target.set(vehicle.x + velocity.x * 0.45, vehicle.y + 1, vehicle.z + velocity.z * 0.45)
+      if (this.shot === 'orbit') {
+        if (!this.placed) { this.angle = Math.atan2(-h.z, -h.x); this.placed = true }
+        this.angle += dt * 0.28 * this.side
+        position.set(vehicle.x + Math.cos(this.angle) * 13, vehicle.y + 4.5, vehicle.z + Math.sin(this.angle) * 13)
+      } else if (this.shot === 'crane') {
+        position.set(vehicle.x - h.x * 16, vehicle.y + 13, vehicle.z - h.z * 16)
+      } else {
+        position.set(vehicle.x + px * 7 + h.x * 3, 0, vehicle.z + pz * 7 + h.z * 3)
+        position.y = Math.max(this.surface(terrain, position.x, position.z) + 1.1, vehicle.y - 0.5)
+      }
     }
     // A hill between camera and car is a shot of a hill. Give it a moment, then cut.
     let blocked = false
@@ -94,9 +97,14 @@ export class CameraDirector {
     const sy = (target.y - position.y) * 0.125
     const sz = (target.z - position.z) * 0.125
     let pxRay = position.x, pyRay = position.y, pzRay = position.z
+    const hasLiquid = terrain.liquidHeightAt !== undefined
     for (let i = 1; i < 8; i++) {
       pxRay += sx; pyRay += sy; pzRay += sz
-      if (pyRay < this.surface(terrain, pxRay, pzRay)) { blocked = true; break }
+      if (pyRay < terrain.heightAt(pxRay, pzRay)) { blocked = true; break }
+      if (hasLiquid) {
+        const liq = terrain.liquidHeightAt!(pxRay, pzRay)
+        if (liq != null && Number.isFinite(liq) && pyRay < liq) { blocked = true; break }
+      }
     }
     this.blockedTime = blocked ? this.blockedTime + dt : 0
     if (this.blockedTime > 0.7) { this.next(); return false }
