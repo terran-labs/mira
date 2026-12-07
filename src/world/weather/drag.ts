@@ -61,7 +61,10 @@ export interface Exposed {
 
 /** CdA of a vehicle as it is right now, m^2. */
 export function exposureOf(v: Exposed): number {
-  if (v.zorbed && v.zorb.radius > 0) return SPHERE_CDA_K * v.zorb.radius * v.zorb.radius * (v.zorb.windExposure ?? 1)
+  if (v.zorbed) {
+    const r = v.zorb.radius
+    if (r > 0) return SPHERE_CDA_K * r * r * (v.zorb.windExposure ?? 1)
+  }
   const e = EXPOSURE[v.kind] ?? FALLBACK
   return v.wingsOpen ? e.open : e.closed
 }
@@ -73,14 +76,17 @@ export function exposureOf(v: Exposed): number {
 export function windAcceleration<T extends Vec3Like>(
   w: Vec3Like, v: Vec3Like, cda: number, mass: number, air: number, out: T,
 ): T {
-  out.x = 0; out.y = 0; out.z = 0
-  if (mass <= 0 || cda <= 0 || air <= 0 || (w.x === 0 && w.y === 0 && w.z === 0)) return out
-  const ws = Math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)
+  const wx = w.x, wy = w.y, wz = w.z
+  if (mass <= 0 || cda <= 0 || air <= 0 || (wx === 0 && wy === 0 && wz === 0)) {
+    out.x = 0; out.y = 0; out.z = 0
+    return out
+  }
+  const ws = Math.sqrt(wx * wx + wy * wy + wz * wz)
   const k = HALF_AIR_DENSITY * air * cda * ws / mass
-  out.x = k * (w.x - v.x)
+  out.x = k * (wx - v.x)
   // Horizontal only: the field has no vertical air, and damping falls and climbs would
   // change jumps and flight in any wind.
   out.y = 0
-  out.z = k * (w.z - v.z)
+  out.z = k * (wz - v.z)
   return out
 }
