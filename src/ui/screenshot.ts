@@ -27,16 +27,25 @@ export function pausedKeyAction(code: string, state: { paused: boolean; repeat: 
   return DRIVE_KEYS.has(code) ? 'resume' : null
 }
 
+const COMBINING_RE = /[̀-ͯ]/g
+const NON_ALNUM_RE = /[^a-z0-9]+/g
+const EDGE_HYPHEN_RE = /^-+|-+$/g
+const twoDigits = (n: number): string => (n < 10 ? '0' + n : String(n))
+
 /** Lower case, letters and digits joined by single hyphens: "Zansaeth" and "Badlands" become "zansaeth-badlands". */
 function slug(text: string): string {
-  return text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return text.normalize('NFKD').replace(COMBINING_RE, '').toLowerCase().replace(NON_ALNUM_RE, '-').replace(EDGE_HYPHEN_RE, '')
 }
 
 /** mira-zansaeth-badlands-20261119-2010.png: the world, its planet, and the local time to the minute. */
 export function shotFileName(world: string, planet: string, at: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0')
-  const stamp = `${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`
-  return `${['mira', slug(world), slug(planet)].filter(Boolean).join('-')}-${stamp}.png`
+  const stamp = `${at.getFullYear()}${twoDigits(at.getMonth() + 1)}${twoDigits(at.getDate())}-${twoDigits(at.getHours())}${twoDigits(at.getMinutes())}`
+  const w = slug(world)
+  const p = slug(planet)
+  let prefix = 'mira'
+  if (w) prefix += '-' + w
+  if (p) prefix += '-' + p
+  return `${prefix}-${stamp}.png`
 }
 
 /**
