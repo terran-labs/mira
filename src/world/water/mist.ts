@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, mx_fractal_noise_float, normalize, renderGroup,
+  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, mx_fractal_noise_float, renderGroup,
   select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -173,11 +173,19 @@ export class WaterfallMist {
     })) return
     this.clear()
     this.falls = falls.map(fall => ({ ...fall }))
-    const origins: number[] = []
-    const offsets: number[] = []
-    const settings: number[] = []
-    const seeds: number[] = []
-    falls.forEach((f, index) => {
+    let totalCount = 0
+    for (let index = 0; index < falls.length; index++) {
+      const energy = Math.sqrt(Math.max(1, falls[index].height))
+      totalCount += Math.min(56, Math.round(14 + energy * 7))
+    }
+    if (!totalCount) return
+    const origins = new Float32Array(totalCount * 3)
+    const offsets = new Float32Array(totalCount * 3)
+    const settings = new Float32Array(totalCount * 3)
+    const seeds = new Float32Array(totalCount * 3)
+    let cursor = 0
+    for (let index = 0; index < falls.length; index++) {
+      const f = falls[index]
       const energy = Math.sqrt(Math.max(1, f.height))
       const count = Math.min(56, Math.round(14 + energy * 7))
       const fallWidth = Math.max(2, f.width ?? (2.5 + energy * 0.6))
@@ -191,29 +199,30 @@ export class WaterfallMist {
       const plumeRadius = 1.4 + energy * 0.75 + Math.min(2.2, fallWidth * 0.12)
       const riseHeight = 2.6 + energy * 1.35
       const puffOpacity = Math.min(0.45, 0.22 + energy * 0.055)
+      const baseSeed = index * 131
       for (let i = 0; i < count; i++) {
-        origins.push(f.x, f.y, f.z)
-        const r0 = hash(index * 131 + i)
-        const r1 = hash(index * 131 + i + 17011)
-        const r2 = hash(index * 131 + i + 39019)
-        const r3 = hash(index * 131 + i + 61001)
+        const o = cursor
+        cursor += 3
+        origins[o] = f.x; origins[o + 1] = f.y; origins[o + 2] = f.z
+        const r0 = hash(baseSeed + i)
+        const r1 = hash(baseSeed + i + 17011)
+        const r2 = hash(baseSeed + i + 39019)
+        const r3 = hash(baseSeed + i + 61001)
         const lat = (r0 - 0.5) * latSpan
         const fwd = (0.1 + 0.65 * r1) * fwdSpan
-        offsets.push(sx * lat + dx * fwd, r2 * 0.45, sz * lat + dz * fwd)
-        settings.push(plumeRadius, riseHeight, puffOpacity)
-        seeds.push(r0, r1 * Math.PI * 2, r3)
+        offsets[o] = sx * lat + dx * fwd; offsets[o + 1] = r2 * 0.45; offsets[o + 2] = sz * lat + dz * fwd
+        settings[o] = plumeRadius; settings[o + 1] = riseHeight; settings[o + 2] = puffOpacity
+        seeds[o] = r0; seeds[o + 1] = r1 * Math.PI * 2; seeds[o + 2] = r3
       }
-    })
-    const count = seeds.length / 3
-    if (!count) return
+    }
     const plane = new THREE.PlaneGeometry(1, 1)
     const geometry = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     plane.dispose()
-    geometry.instanceCount = count
-    geometry.setAttribute('mistOrigin', new THREE.InstancedBufferAttribute(new Float32Array(origins), 3))
-    geometry.setAttribute('mistOffset', new THREE.InstancedBufferAttribute(new Float32Array(offsets), 3))
-    geometry.setAttribute('mistSettings', new THREE.InstancedBufferAttribute(new Float32Array(settings), 3))
-    geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(new Float32Array(seeds), 3))
+    geometry.instanceCount = totalCount
+    geometry.setAttribute('mistOrigin', new THREE.InstancedBufferAttribute(origins, 3))
+    geometry.setAttribute('mistOffset', new THREE.InstancedBufferAttribute(offsets, 3))
+    geometry.setAttribute('mistSettings', new THREE.InstancedBufferAttribute(settings, 3))
+    geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     const origin = attribute('mistOrigin', 'vec3')
     const offset = attribute('mistOffset', 'vec3')
@@ -251,8 +260,14 @@ export class WaterfallMist {
     const right = Fn(() => {
       const out = vec3(1, 0, 0).toVar()
       If(active, () => {
-        const rawRight = cross(vec3(0, 1, 0), view).toVar()
-        out.assign(normalize(select(rawRight.dot(rawRight).greaterThan(1e-8), rawRight, cross(vec3(0, 0, 1), view))))
+        // cross((0,1,0), view) === (view.z, 0, -view.x); cross((0,0,1), view) === (-view.y, view.x, 0).
+        const horizSq = view.x.mul(view.x).add(view.z.mul(view.z)).toVar()
+        If(horizSq.greaterThan(1e-8), () => {
+          out.assign(vec3(view.z, 0, view.x.negate()).mul(inverseSqrt(horizSq)))
+        }).Else(() => {
+          const alt = vec3(view.y.negate(), view.x, 0).toVar()
+          out.assign(alt.mul(inverseSqrt(max(alt.dot(alt), 1e-8))))
+        })
       })
       return out
     })().toVar()
@@ -305,7 +320,8 @@ export class WaterfallMist {
     const vMistSunDots = vec3(right.dot(light.sunDir), up.dot(light.sunDir), view.dot(light.sunDir)).toVarying('vMistSunDots')
     const vMistYBasis = vec3(right.y, up.y, view.y).toVarying('vMistYBasis')
     const vMistFadeFwd = fadeFwd.toVarying('vMistFadeFwd')
-    const vMistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim).toVarying('vMistTint')
+    // Tint and exposureDim are uniform per draw: evaluate directly instead of burning a vec3 varying slot.
+    const mistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim)
     const vRq = vMistRQ.xy
     const vAge = vMistRQ.z
     const vDist = vMistRQ.w
@@ -344,14 +360,15 @@ export class WaterfallMist {
           }).Else(() => {
             invNorm.assign(inverseSqrt(r2.add(0.08)))
           })
-          const ndotl = vMistSunDots.x.mul(q.x).add(vMistSunDots.y.mul(q.y)).add(vMistSunDots.z.mul(zBulge)).mul(invNorm).clamp(-1, 1)
+          const nLocal = vec3(q.x, q.y, zBulge).mul(invNorm).toVar()
+          const ndotl = nLocal.dot(vMistSunDots).clamp(-1, 1)
           const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
-          const normalY = vMistYBasis.x.mul(q.x).add(vMistYBasis.y.mul(q.y)).add(vMistYBasis.z.mul(zBulge)).mul(invNorm)
+          const normalY = nLocal.dot(vMistYBasis)
           const hemiFactor = normalY.mul(0.5).add(0.5)
           const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
           const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
           const densityShade = mix(0.82, 1.08, coarse)
-          out.xyz.assign(vMistTint.mul(ambient.add(direct)).mul(densityShade))
+          out.xyz.assign(mistTint.mul(ambient.add(direct)).mul(densityShade))
           out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x))
         })
       })
