@@ -67,12 +67,16 @@ export class LoadingScreen {
   private label = ''
   private done = false
   private limit: ReturnType<typeof setTimeout>
+  private settleFrame = 0
+  private readonly phaseEl: HTMLParagraphElement
   private readonly abort = new AbortController()
   constructor() {
     this.element.className = 'mira-loading'
     this.element.setAttribute('role', 'status')
     this.element.setAttribute('aria-live', 'polite')
-    this.element.innerHTML = '<p class="loading-phase"></p>'
+    this.phaseEl = document.createElement('p')
+    this.phaseEl.className = 'loading-phase'
+    this.element.append(this.phaseEl)
     document.body.append(this.element)
     this.announce('Loading Mira')
     window.addEventListener('mira:loading', event => this.update((event as CustomEvent<LoadingDetail>).detail), { signal: this.abort.signal })
@@ -98,7 +102,11 @@ export class LoadingScreen {
   }
   /** Replaces the line with one of a host's own. It is shown as text, never as markup. */
   setMessages(messages: readonly string[]): void {
-    const usable = messages.filter(value => typeof value === 'string' && value.trim()).slice(0, 100)
+    const usable: string[] = []
+    for (let i = 0; i < messages.length && usable.length < 100; i++) {
+      const value = messages[i]
+      if (typeof value === 'string' && value.trim()) usable.push(value)
+    }
     this.custom = usable.length > 0
     this.messages = this.custom ? usable : loadingMessages
     const status = this.status()
@@ -119,7 +127,7 @@ export class LoadingScreen {
   private announce(text: string): void {
     if (text === this.label) return
     this.label = text
-    this.element.querySelector('.loading-phase')!.textContent = text
+    this.phaseEl.textContent = text
   }
   /**
    * Everything is here. Let the light finish its lap, then lift. `hold`, if given, may keep
@@ -131,11 +139,12 @@ export class LoadingScreen {
     meter()?.set(1)
     const started = performance.now()
     const settle = () => {
+      this.settleFrame = 0
       // Read on every frame: the lines may appear while this waits (a busy phone can take seconds
       // to draw the frames it needs), and they must then have their time too.
       const current = meter(), now = performance.now(), notBefore = earliestLift((window as unknown as { __bootLateAt?: number }).__bootLateAt)
       if ((!current || current.value() > 0.985 || now - started > 700) && now >= notBefore) this.lift(hold)
-      else requestAnimationFrame(settle)
+      else this.settleFrame = requestAnimationFrame(settle)
     }
     settle()
   }
@@ -145,7 +154,9 @@ export class LoadingScreen {
    */
   private lift(hold?: VeilHold): void {
     this.done = true
-    clearTimeout(this.limit); meter()?.stop()
+    clearTimeout(this.limit)
+    if (this.settleFrame) { cancelAnimationFrame(this.settleFrame); this.settleFrame = 0 }
+    meter()?.stop()
     const root = document.documentElement
     // A busy phone draws few frames while it loads, so the eased light may not have got
     // round in time. Complete the lap as the mark opens out: it never lifts unfinished.
