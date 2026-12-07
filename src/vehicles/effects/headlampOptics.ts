@@ -31,7 +31,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
   normalGeometry, normalView, normalViewGeometry, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView, positionWorld,
-  refract, sin, smoothstep, uniform, vec2, vec3, vec4,
+  refract, sin, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -45,6 +45,13 @@ export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
+
+const hermite = (x: N, e0: number, invSpan: number): T.Node<'float'> => {
+  const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number, invSpan: number): T.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
 
 /** Most lamps drawn (two per vehicle), as the beams in mist (cones.ts MAX_CONES). */
 export const MAX_HEADLAMPS = 128
@@ -269,8 +276,8 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       const qx = lensRay.x as N, qy = lensRay.y as N
       const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))).toVar() as N
       // Compute lens-only core/bowl masks inside lens > 0.5 so chrome bezels & jet pods skip 3 smoothsteps.
-      const inB = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))).toVar() as N
-      const inC = float(1).sub(smoothstep(CORE - .03, CORE + .03, r)).toVar() as N
+      const inB = hermite(r, SHROUD - .02, 25).mul(invHermite(r, BOWL - .03, 1 / .06)).toVar() as N
+      const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N
       const rest = max(float(1).sub(inB).sub(inC), float(0)) as N
       const innerSum = aim.mul(rest).toVar() as N
       const bowlLit = float(0).toVar() as N
@@ -314,7 +321,7 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       out.assign(vec4(innerView, lit))
     }).Else(() => {
       If(isLit, () => {
-        out.w.assign(float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12))
+        out.w.assign(invHermite(length(P.xy), 1, 1 / .14).mul(.12))
       })
     })
     return out
@@ -328,10 +335,11 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   const surfaceCR = Fn(() => {
     const out = vec4(.84, .86, .89, .16).toVar() as N
     If(lens.greaterThan(0.5), () => {
-      const inB = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))).toVar() as N
-      const inC = float(1).sub(smoothstep(CORE - .03, CORE + .03, r)).toVar() as N
-      const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), smoothstep(SHROUD, BOWL, r))).mul(inB)
-        .add(vec3(.16, .2, .26).mul(inC)).add(vec3(.2, .21, .22).mul(smoothstep(BOWL - .03, BOWL + .03, r))).add(vec3(.015)) as N
+      const bowlOuter = hermite(r, BOWL - .03, 1 / .06).toVar() as N
+      const inB = hermite(r, SHROUD - .02, 25).mul(float(1).sub(bowlOuter)).toVar() as N
+      const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N
+      const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), hermite(r, SHROUD, 1 / (BOWL - SHROUD)))).mul(inB)
+        .add(vec3(.16, .2, .26).mul(inC)).add(vec3(.2, .21, .22).mul(bowlOuter)).add(vec3(.015)) as N
       const rough = mix(float(.35), float(.07), inB.add(inC).min(1)) as N
       out.assign(vec4(interior, rough))
     })
@@ -379,7 +387,7 @@ export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBa
       If(r2.lessThan(0.25), () => {
         core.assign(exp(r2.mul(-60)))
       }).Else(() => {
-        edge.assign(float(1).sub(smoothstep(.5, 1, r2.sqrt())))
+        edge.assign(invHermite(r2.sqrt(), .5, 2))
       })
       const halo = exp(r2.mul(-7)).mul(.16) as N
       // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
@@ -396,7 +404,7 @@ export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBa
       const soft = float(1).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
         const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-        soft.assign(smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+        soft.assign(hermite(positionView.z.sub(sceneZ), 0, 1 / GLARE_SOFT_DEPTH))
       })
       out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
     })
