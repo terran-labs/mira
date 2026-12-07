@@ -140,13 +140,16 @@ export function wingVertexMira(x: number, y: number, z: number, open: number, st
   return [-nx, y * cosT - nx * sinT, z]
 }
 
-/** Allocation-free writer for per-frame wing flex updates. */
-function wingVertexMiraInto(x: number, y: number, z: number, open: number, steer: number, pitch: number, out: THREE.TypedArray, offset: number): void {
+/** Allocation-free writer for per-frame wing flex updates with hoisted steer/pitch terms. */
+function wingVertexMiraInto(
+  x: number, y: number, z: number, open: number, steerTerm: number, pitchTerm: number, pitchBend: number,
+  out: THREE.TypedArray, offset: number,
+): void {
   if (open < 1) { out[offset] = x * open; out[offset + 1] = y * open; out[offset + 2] = z; return }
   const ux = -x, uz = -z
-  let t = uz * ((steer * .05) + (pitch * .05 * (ux > 0 ? -1 : 1)))
-  t *= Math.abs(ux) / 10
-  t += ux * (pitch * .01)
+  let t = uz * (steerTerm + (ux > 0 ? -pitchTerm : pitchTerm))
+  t *= Math.abs(ux) * 0.1
+  t += ux * pitchBend
   const sinT = Math.sin(t), cosT = Math.cos(t)
   const nx = y * sinT + ux * cosT
   out[offset] = -nx
@@ -218,6 +221,12 @@ export class MiraBuggySkin implements BuggySkin {
   private readonly spinRate = [0, 0, 0, 0]
   private readonly sparkDebt = [0, 0, 0, 0]
   private readonly lastWheelPose = new Float64Array(4 * 5).fill(NaN)
+  private cachedSpinAngle = NaN
+  private cachedSpinCos = 1
+  private cachedSpinSin = 0
+  private cachedSteerAngle = NaN
+  private cachedSteerCos = 1
+  private cachedSteerSin = 0
   private readonly lastHaloOn = [true, true, true, true]
   private lastDriveTime = -1
   private readonly start = performance.now()
@@ -375,13 +384,14 @@ export class MiraBuggySkin implements BuggySkin {
       o.geometry.setAttribute('wingPlan', new THREE.BufferAttribute(plan, 2))
     }
     const p = attribute<'vec2'>('wingPlan', 'vec2')
-    const outlineSegs: { ax: number; ay: number; dx: number; dy: number; invLenSq: number }[] = []
+    const outlineSegs: { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[] = []
     for (let i = 0; i < outline.length; i++) {
       const a = outline[i], b = outline[(i + 1) % outline.length]
       // The two halves join on the centre line: no rim there.
       if (a.x < .05 && b.x < .05) continue
       const dx = b.x - a.x, dy = b.y - a.y
-      outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, invLenSq: 1 / Math.max(1e-6, dx * dx + dy * dy) })
+      const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
+      outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
     }
     const outlineRim = () => {
       // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
@@ -390,9 +400,9 @@ export class MiraBuggySkin implements BuggySkin {
       let distSq: any = float(1e8)
       for (let i = 0; i < outlineSegs.length; i++) {
         const s = outlineSegs[i]
-        const ab = vec2(s.dx, s.dy), ap = pv.sub(vec2(s.ax, s.ay))
-        const t = clamp(dot(ap, ab).mul(s.invLenSq), 0, 1)
-        const d = ap.sub(ab.mul(t))
+        const ap = pv.sub(vec2(s.ax, s.ay))
+        const t = clamp(dot(ap, vec2(s.nx, s.ny)), 0, 1)
+        const d = ap.sub(vec2(s.dx, s.dy).mul(t))
         distSq = min(distSq, dot(d, d))
       }
       const d2 = distSq.toVar()
@@ -415,6 +425,7 @@ export class MiraBuggySkin implements BuggySkin {
     // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
     // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
     const invSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
+    const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
     // Keep field.lattice (fwidth) and field.contact (depth texture) as explicit Fn args outside the
     // waterHalfWeight branch for WGSL uniformity, while guarding the outline loop, flow, fresnel,
     // scan, and absorb ALU on the inactive water-half pass (w == 0).
@@ -427,7 +438,7 @@ export class MiraBuggySkin implements BuggySkin {
         const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
-        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5).toVar()
+        const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
         const fb2 = fb.mul(fb).toVar()
         const flow = fb2.mul(fb2).mul(fb2).toVar()
         const absb = field.absorb
@@ -463,7 +474,7 @@ export class MiraBuggySkin implements BuggySkin {
         const rim = er.y
         const fg = field.grazing
         const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
-        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5).toVar()
+        const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
         const fb2 = fb.mul(fb).toVar()
         const flow = fb2.mul(fb2).mul(fb2)
         const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
@@ -477,15 +488,16 @@ export class MiraBuggySkin implements BuggySkin {
       })
       return out
     })
-    const vWingExp = hotExposureNode().toVarying('vWingExp')
-    const vWingEnergyCol = this.energyColor.mul(hotExposureNode()).toVarying('vWingEnergyCol')
-    const vWingTintCol = this.energyColor.mul(.55).mul(hotExposureNode()).toVarying('vWingTintCol')
+    // Uniform-only exposure/color terms stay as uniform expressions rather than burning 7 varying floats.
+    const wingExp = hotExposureNode()
+    const wingEnergyCol = this.energyColor.mul(wingExp)
+    const wingTintCol = this.energyColor.mul(.55).mul(wingExp)
     const wingEnergy = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
       const res = wingEnergyEval(waterHalfWeight(positionWorld, half), field.lattice, field.contact).toVar()
-      m.colorNode = vWingEnergyCol.mul(res.x).add(vWingExp.mul(res.y))
+      m.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
       m.opacityNode = res.z
       return m
     }
@@ -493,7 +505,7 @@ export class MiraBuggySkin implements BuggySkin {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      m.colorNode = vWingTintCol
+      m.colorNode = wingTintCol
       m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, half), field.contact)
       return m
     }
@@ -606,11 +618,31 @@ export class MiraBuggySkin implements BuggySkin {
     const wantShock = Boolean(this.shocks?.visible)
     const wantStator = (posChanged || steerChanged || scaleChanged) && wantStrut && this.stators.length > 0 && this.stators[0].visible
     if (wantTyre || wantMidTyre || wantStator) {
-      if (posChanged || steerChanged || scaleChanged) wheel.updateMatrix()
+      if (posChanged || steerChanged || scaleChanged) {
+        // Direct pure-Y rotation + scale + translation into wheel.matrix (avoids Matrix4.compose per wheel).
+        if (steerAngle !== this.cachedSteerAngle) {
+          this.cachedSteerAngle = steerAngle
+          this.cachedSteerCos = steerAngle === 0 ? 1 : Math.cos(steerAngle)
+          this.cachedSteerSin = steerAngle === 0 ? 0 : Math.sin(steerAngle)
+        }
+        const cy = this.cachedSteerCos, sy = this.cachedSteerSin
+        const sx = this.tyreScale.x, syS = this.tyreScale.y, sz = this.tyreScale.z
+        const we = wheel.matrix.elements
+        we[0] = cy * sx; we[1] = 0; we[2] = -sy * sx; we[3] = 0
+        we[4] = 0; we[5] = syS; we[6] = 0; we[7] = 0
+        we[8] = sy * sz; we[9] = 0; we[10] = cy * sz; we[11] = 0
+        we[12] = localPosition.x; we[13] = localPosition.y; we[14] = localPosition.z; we[15] = 1
+        wheel.matrixWorldNeedsUpdate = true
+      }
       if (wantTyre || wantMidTyre) {
-        // Right-multiply wheel.matrix by RotX(spinAngle) directly (skips Euler->Quat->Matrix4.compose per wheel).
+        // Right-multiply wheel.matrix by RotX(spinAngle) directly (cache cos/sin shared across all 4 wheels).
+        if (spinAngle !== this.cachedSpinAngle) {
+          this.cachedSpinAngle = spinAngle
+          this.cachedSpinCos = Math.cos(spinAngle)
+          this.cachedSpinSin = Math.sin(spinAngle)
+        }
         const we = wheel.matrix.elements, me = scratch.matrix.elements
-        const c = Math.cos(spinAngle), s = Math.sin(spinAngle)
+        const c = this.cachedSpinCos, s = this.cachedSpinSin
         me[0] = we[0]; me[1] = we[1]; me[2] = we[2]; me[3] = 0
         me[4] = we[4] * c + we[8] * s; me[5] = we[5] * c + we[9] * s; me[6] = we[6] * c + we[10] * s; me[7] = 0
         me[8] = we[8] * c - we[4] * s; me[9] = we[9] * c - we[5] * s; me[10] = we[10] * c - we[6] * s; me[11] = 0
@@ -917,9 +949,10 @@ export class MiraBuggySkin implements BuggySkin {
       if (clampedShape >= 1 && steer === 0 && pitch === 0) {
         (arr as Float32Array).set(base)
       } else {
+        const steerTerm = steer * .05, pitchTerm = pitch * .05, pitchBend = pitch * .01
         for (let i = 0; i < position.count; i++) {
           const o = i * 3
-          wingVertexMiraInto(base[o], base[o + 1], base[o + 2], clampedShape, steer, pitch, arr, o)
+          wingVertexMiraInto(base[o], base[o + 1], base[o + 2], clampedShape, steerTerm, pitchTerm, pitchBend, arr, o)
         }
       }
       position.needsUpdate = true
