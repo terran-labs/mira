@@ -80,7 +80,7 @@ export class Stage {
     this.disposed = true
     ++this.version
     this.clear()
-    void this.renderer.dispose()
+    return this.renderer.dispose()
   }
 
   async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]) {

@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { waitForLabRelease } from './lifetime'
 import { manifestSpecimen } from './manifestation'
 import { attribute, normalWorld, positionWorld, mix, color } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -49,7 +50,7 @@ export async function createScene(
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', 'Interactive 3D planet terrain. Drag to orbit, scroll to zoom, or use W A S D to fly.')
   landscape.prepend(canvas)
-  const disposeRenderer = () => { void renderer.dispose() }
+  const disposeRenderer = () => waitForLabRelease(signal, renderer.dispose())
   signal.addEventListener('abort', disposeRenderer, { once: true })
   await renderer.init()
   if (signal.aborted) return

@@ -1,4 +1,4 @@
-import { disposeLabFrame, labLifetime } from './lifetime'
+import { disposeLabDocument, disposeLabFrame, labLifetime, waitForLabRelease } from './lifetime'
 import { CARD_CLOSE, trackFocusModality } from '../../ui/cardClose'
 import { mountScrollBoundaryFades } from '../../ui/scrollBoundaryFade'
 import { sections, sectionFromQuery, sectionLink } from './routes'
@@ -9,9 +9,16 @@ async function mount() {
   const signal = labLifetime()
   const main = document.querySelector('main')!
   const close = document.querySelector<HTMLButtonElement>('.card-close')!
+  function navigate(href: string) {
+    document.body.inert = true
+    const pending = disposeLabDocument(document)
+    const go = () => portal ? location.replace(href) : location.assign(href)
+    if (pending) void pending.then(go)
+    else go()
+  }
   const finish = () => {
     if (portal) parent.postMessage({ type: 'mira-lab-close' }, location.origin)
-    else location.assign('/')
+    else navigate('/')
   }
   trackFocusModality(signal)
   mountScrollBoundaryFades(document.body, signal)
@@ -36,15 +43,12 @@ async function mount() {
     if (section === name) link.setAttribute('aria-current', 'page')
     nav.append(link)
   }
-  if (portal) {
-    // Specimen navigation stays inside one portal entry in the browser's Back history.
-    document.addEventListener('click', event => {
-      const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], nav a')
-      if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      event.preventDefault()
-      location.replace(link.href)
-    }, { signal })
-  }
+  document.addEventListener('click', event => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], nav a')
+    if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(link.href)
+  }, { signal })
   if (section === 'In This Build') {
     document.getElementById('showcase')!.hidden = false
     const { mountShowcase } = await import('./showcaseView')
@@ -76,7 +80,7 @@ async function mount() {
       if (portal) state.set('portal', '1')
       history.replaceState(null, '', '?' + state)
     }, { signal })
-    signal.addEventListener('abort', () => disposeLabFrame(frame), { once: true })
+    signal.addEventListener('abort', () => waitForLabRelease(signal, disposeLabFrame(frame)), { once: true })
     panel.append(frame)
   } else {
     document.getElementById('collection')!.hidden = false

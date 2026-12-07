@@ -41,6 +41,24 @@ it('removes the isolated document and detaches its messages when the portal clos
   expect(callbacks.onClose).not.toHaveBeenCalled()
 })
 
+it('keeps the document attached until asynchronous GPU disposal completes', async () => {
+  const { callbacks, frame, message, dispose, origin } = open()
+  let finish!: () => void
+  const cleanup = new Promise<void>(resolve => { finish = resolve })
+  frame.contentDocument.addEventListener('mira-lab-dispose', (event) => {
+    ;(event as CustomEvent<Promise<void>[]>).detail.push(cleanup)
+  })
+  message({ type: 'mira-lab-playtest', href: origin + '/?planet=swamp' })
+  const done = dispose()
+  expect(dispose()).toBe(done)
+  expect(frame.remove).not.toHaveBeenCalled()
+  expect(callbacks.onPlaytest).not.toHaveBeenCalled()
+  finish()
+  await done
+  expect(frame.remove).toHaveBeenCalledOnce()
+  expect(callbacks.onPlaytest).toHaveBeenCalledOnce()
+})
+
 it('tears down the workbench before the one allowed playtest navigation', () => {
   const { frame, callbacks, message, origin } = open()
   callbacks.onPlaytest.mockImplementation(() => expect(frame.remove).toHaveBeenCalledOnce())

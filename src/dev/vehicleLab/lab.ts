@@ -25,7 +25,7 @@ import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
 import type { LabControl, LabDesignInfo, LabExhibit, LabModel, LabState, LabStats } from './types'
 import { manifestSpecimen } from '../theLab/manifestation'
-import { labLifetime } from '../theLab/lifetime'
+import { disposeLabDocument, labLifetime, waitForLabRelease } from '../theLab/lifetime'
 import * as ui from './ui'
 import { lampAngle, lampControls, saveLampOption, type Angle } from './headlights/controls'
 import { pass } from 'three/tsl'
@@ -109,8 +109,15 @@ async function main(): Promise<void> {
   const creation = visit.get('studio') === 'creation'
   const includeReferences = import.meta.env.DEV && visit.get('portal') !== '1'
   document.body.classList.toggle('creation-studio', creation)
+  const brand = $<HTMLAnchorElement>('brand')
+  if (!creation) brand.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    const pending = disposeLabDocument(document)
+    if (pending) void pending.then(() => location.assign(brand.href))
+    else location.assign(brand.href)
+  }, { signal })
   if (creation) {
-    const brand = $('brand')
     brand.removeAttribute('href')
     brand.textContent = 'Vehicle showroom'
     addEventListener('keydown', event => {
@@ -133,7 +140,7 @@ async function main(): Promise<void> {
   signal.addEventListener('abort', () => {
     releaseSession?.()
     releaseStudio?.()
-    void renderer.dispose()
+    waitForLabRelease(signal, renderer.dispose())
   }, { once: true })
   await renderer.init()
   if (signal.aborted) return
@@ -251,7 +258,9 @@ async function main(): Promise<void> {
       e.root.add(model.object)
       // Lift the vehicle so its ground contact sits on the floor (y = 0).
       model.object.position.y -= model.groundY
-      const box = visibleBounds(model.object)
+      // Frame the hull first. Headlamp cones and exhaust can extend past its whole length.
+      const box = visibleBounds(model.object, creation)
+      if (box.isEmpty()) box.copy(visibleBounds(model.object))
       box.getSize(e.size); box.getCenter(e.centre)
       if (paint) model.setColors?.(paint[0], paint[1])
       if (model.lods?.length) { e.level = lodChoice >= 0 ? Math.min(lodChoice, model.lods.length - 1) : 0; model.setLod?.(e.level) }

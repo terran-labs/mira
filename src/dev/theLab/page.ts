@@ -2,6 +2,7 @@ import { params } from '../../../shared/params'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
 import { Stage } from './stage'
+import { waitForLabRelease } from './lifetime'
 import type { Category } from './types'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
@@ -87,7 +88,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     }
   }
 
-  signal.addEventListener('abort', () => { ++request; stage.dispose() }, { once: true })
+  signal.addEventListener('abort', () => { ++request; waitForLabRelease(signal, stage.dispose()) }, { once: true })
   for (const exhibit of exhibits.filter((e) => e.category === category))
     item.add(new Option(exhibit.label, exhibit.id))
   const selected = query.get('item')
