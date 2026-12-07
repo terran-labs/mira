@@ -35,6 +35,10 @@ export interface MotionUniforms {
 
 /** Taps along the motion. Jittered per pixel, so 10 read as a smooth smear. */
 export const MOTION_TAPS = 10
+const INV_MOTION_TAPS = 1 / MOTION_TAPS
+const HALF_MOTION_TAPS = MOTION_TAPS * 0.5
+const INV_MOTION_SAMPLES = 1 / (MOTION_TAPS + 1)
+const MIN_MOTION_LEN2 = 0.0008 * 0.0008
 
 /** Returns the colour at `uvN`, blurred along scene motion. `colorTex` is the scene colour. */
 export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniforms): N {
@@ -77,21 +81,21 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
         motion.mulAssign(u.amount)
         const len2 = dot(motion, motion).toVar()
         // Skip sqrt, clamp divide, IGN, and all 10 texture taps on stationary/slow pixels.
-        If(len2.greaterThan(0.0008 * 0.0008), () => {
+        If(len2.greaterThan(MIN_MOTION_LEN2), () => {
           // Only normalize and clamp when motion exceeds maxBlur (~95% of moving pixels skip sqrt/div).
           If(len2.greaterThan(u.maxBlur.mul(u.maxBlur)), () => {
             motion.mulAssign(u.maxBlur.mul(inverseSqrt(len2)))
           })
           const j = interleavedGradientNoise(screenCoordinate)
-          const step = motion.mul(1 / MOTION_TAPS).toVar()
-          const sampleUv = uvN.sub(motion.mul(j.mul(1 / MOTION_TAPS).sub(0.5))).toVar()
+          const step = motion.mul(INV_MOTION_TAPS).toVar()
+          const sampleUv = uvN.sub(step.mul(j.sub(HALF_MOTION_TAPS))).toVar()
           const acc = vec3(c).toVar()
           for (let i = 0; i < MOTION_TAPS; i++) {
             // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
             acc.addAssign(colorTex.sample(sampleUv).level(float(0)).rgb)
             if (i < MOTION_TAPS - 1) sampleUv.subAssign(step)
           }
-          c.assign(acc.mul(1 / (MOTION_TAPS + 1)))
+          c.assign(acc.mul(INV_MOTION_SAMPLES))
         })
       })
     })
