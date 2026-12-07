@@ -185,6 +185,9 @@ export class BotBrain implements System {
   private readonly wrapTo = { x: 0, y: 0, z: 0 }
   private readonly passNormal = new Vector3()
   private readonly aimScratch = { x: 0, z: 0 }
+  private readonly shoreScratch = { x: 0, z: 0 }
+  private readonly waypointScratch: RoadPoint = { x: 0, z: 0 } as RoadPoint
+  private readonly spreadSeed: number
   private peerCache = new Float64Array(0)
   private hoverSubModeParam = params.get('hover.subMode')
   private readonly isStandable = (x: number, z: number) => this.standable(x, z)
@@ -203,8 +206,10 @@ export class BotBrain implements System {
     vehicle.isLocal = false
     vehicle.botDriven = true
     this.lastPosition.copy(vehicle.body.translation())
+    const golden = (index * 0.61803398875) % 1
+    this.spreadSeed = golden - 0.5
     // Original VhiclBot.cs:25 staggered checks randomly. Index gives repeatable staggering.
-    this.strategyTime = (index * 0.61803398875 % 1) * p.strategyInterval.value
+    this.strategyTime = golden * p.strategyInterval.value
     this.random = seededRandom(hashString(`mood:${vehicle.id}:${index}`))
     this.duck = new DuckFollower(vehicle, index)
   }
@@ -281,9 +286,9 @@ export class BotBrain implements System {
   }
   private targetAshore = true
   private clearLine(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.sqrt(dx * dx + dz * dz)
-    if (d < 1) return true
-    const invD = 1 / d, ux = dx * invD, uz = dz * invD
+    const dx = b.x - a.x, dz = b.z - a.z, dSq = dx * dx + dz * dz
+    if (dSq < 1) return true
+    const d = Math.sqrt(dSq), invD = 1 / d, ux = dx * invD, uz = dz * invD
     const nx = -uz * 2, nz = ux * 2
     const limit = Math.min(d, 90)
     for (let t = 2; t <= limit; t += 2) {
@@ -381,7 +386,10 @@ export class BotBrain implements System {
         const d = Math.sqrt(tdx * tdx + tdz * tdz) * (steep ? 2 : 1) + (steep ? radius : 0)
         if (d < best) { best = d; bestX = x; bestZ = z; found = true }
       }
-      if (found) return { x: bestX, z: bestZ }
+      if (found) {
+        this.shoreScratch.x = bestX; this.shoreScratch.z = bestZ
+        return this.shoreScratch
+      }
     }
     return null
   }
@@ -442,6 +450,12 @@ export class BotBrain implements System {
     if (this.vehicle.zorbView) this.vehicle.zorbView = null
     this.flippedTime = 0
   }
+  private isWaterAt(px: number, pz: number): boolean {
+    if (this.terrain.liquidKindAt && this.terrain.liquidKindAt(px, pz) !== 'water') return false
+    const lh = this.terrain.liquidHeightAt?.(px, pz)
+    if (lh == null || !Number.isFinite(lh)) return false
+    return this.terrain.heightAt(px, pz) <= lh + 0.3
+  }
   /** Playful ground bots intermittently activate Zorb mode on slopes or water approaches (#134). */
   private stepPlayfulZorb(input: InputState): boolean {
     const eligible =
@@ -467,28 +481,26 @@ export class BotBrain implements System {
       if (this.clock < this.zorbCooldownUntil || this.clock < this.zorbCheckAt) return false
     }
     const here = this.vehicle.body.translation()
+    let haveNormal = false
     if (this.clock >= this.zorbUntil) {
       this.zorbCheckAt = this.clock + 2
-      const r = this.vehicle.body.rotation()
-      const fwdX = -2 * (r.x * r.z + r.w * r.y), fwdZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
       this.terrain.normalAt(here.x, here.z, this.zorbNormal)
-      const slopeTrigger = this.zorbNormal.y < 0.94
-      const isWaterAt = (px: number, pz: number) => {
-        if (this.terrain.liquidKindAt && this.terrain.liquidKindAt(px, pz) !== 'water') return false
-        const lh = this.terrain.liquidHeightAt?.(px, pz)
-        if (lh == null || !Number.isFinite(lh)) return false
-        return this.terrain.heightAt(px, pz) <= lh + 0.3
+      haveNormal = true
+      let triggered = this.zorbNormal.y < 0.94
+      if (!triggered) {
+        const r = this.vehicle.body.rotation()
+        const fwdX = -2 * (r.x * r.z + r.w * r.y), fwdZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
+        const invFl = 1 / (Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1)
+        const fx = fwdX * invFl, fz = fwdZ * invFl
+        triggered = this.isWaterAt(here.x, here.z) || this.isWaterAt(here.x + fx * 10, here.z + fz * 10) || this.isWaterAt(here.x + fx * 18, here.z + fz * 18)
       }
-      const invFl = 1 / (Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1)
-      const fx = fwdX * invFl, fz = fwdZ * invFl
-      const waterTrigger = isWaterAt(here.x, here.z) || isWaterAt(here.x + fx * 10, here.z + fz * 10) || isWaterAt(here.x + fx * 18, here.z + fz * 18)
-      if (!slopeTrigger && !waterTrigger) return false
+      if (!triggered) return false
       const chance = p.playfulness.value * (0.4 + mischief * 0.5)
       if (this.random() >= chance) return false
       this.zorbUntil = this.clock + 5 + this.random() * 4
       this.zorbCooldownUntil = this.zorbUntil + 25 + this.random() * 25
     }
-    this.terrain.normalAt(here.x, here.z, this.zorbNormal)
+    if (!haveNormal) this.terrain.normalAt(here.x, here.z, this.zorbNormal)
     let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
     if (this.zorbNormal.y >= 0.96 || dirX * dirX + dirZ * dirZ < 0.0025) {
       const v = this.vehicle.body.linvel()
@@ -529,16 +541,25 @@ export class BotBrain implements System {
   }
   /** Nearest other vehicle within `radius` metres, for a bot that is "it" to run from. */
   private nearestWithin(here: { x: number; z: number }, radius: number): Vehicle | null {
-    const v = this.nearestOther(here)
-    if (!v) return null
-    const q = v.body.translation(), wrap = this.terrain.wrapSize
-    return flatDistSq(here.x, here.z, q.x, q.z, wrap) <= radius * radius ? v : null
+    let best: Vehicle | null = null, bestMetric = radius * radius
+    const wrap = this.terrain.wrapSize
+    for (let pass = 0; pass < 2; pass++) {
+      const list = pass === 0 ? this.targets : this.peers
+      for (let i = 0; i < list.length; i++) {
+        const candidate = list[i]
+        if (candidate === this.vehicle || !candidate.body.isValid()) continue
+        const q = candidate.body.translation()
+        const m = flatDistSq(here.x, here.z, q.x, q.z, wrap)
+        if (m <= bestMetric) { bestMetric = m; best = candidate }
+      }
+    }
+    return best
   }
+  private isGone(v: Vehicle): boolean { return !v.body.isValid() || v === this.vehicle }
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
     const d = this.directive!, mind = this.mind!
-    const gone = (v: Vehicle) => !v.body.isValid() || v === this.vehicle
-    if (('until' in d && this.clock >= d.until) || ((d.kind === 'follow' || d.kind === 'chase') && gone(d.leader)) || (d.kind === 'avoid' && gone(d.threat))) {
+    if (('until' in d && this.clock >= d.until) || ((d.kind === 'follow' || d.kind === 'chase') && this.isGone(d.leader)) || (d.kind === 'avoid' && this.isGone(d.threat))) {
       this.directive = this.applied = null; mind.reset(); this.moodTime = 0
       return false
     }
@@ -762,8 +783,12 @@ export class BotBrain implements System {
       const reach = Math.max(speed, p.cornerSpeed.value)
       const meet = interceptPoint(here, reach, there, targetVelocity, skill(interceptSkill.value, 'unit'))
       const side = pincerOffset(this.gameSlot, this.gameOf, distance)
-      const tx = meet.x - here.x, tz = meet.z - here.z, invTl = side / (Math.sqrt(tx * tx + tz * tz) || 1)
-      aimX = meet.x + tz * invTl; aimZ = meet.z - tx * invTl
+      if (side !== 0) {
+        const tx = meet.x - here.x, tz = meet.z - here.z, invTl = side / (Math.sqrt(tx * tx + tz * tz) || 1)
+        aimX = meet.x + tz * invTl; aimZ = meet.z - tx * invTl
+      } else {
+        aimX = meet.x; aimZ = meet.z
+      }
     }
     const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
     let groundY: number | undefined
@@ -791,14 +816,21 @@ export class BotBrain implements System {
         from = this.wrapFrom; to = this.wrapTo
       }
       const found = !afloat && distance > 4 ? roadWaypoint(this.terrain, from, to, Math.max(8, Math.min(16, speed * 0.6))) : null
-      this.waypoint = found && w ? { ...found, x: nearestImage(found.x, here.x, w), z: nearestImage(found.z, here.z, w) } : found
+      if (found && w) {
+        Object.assign(this.waypointScratch, found)
+        this.waypointScratch.x = nearestImage(found.x, here.x, w)
+        this.waypointScratch.z = nearestImage(found.z, here.z, w)
+        this.waypoint = this.waypointScratch
+      } else {
+        this.waypoint = found
+      }
       this.routeTime = 0.4
     }
     // A duckling keeps to the target's own track, which is already the way the target drove.
     const waypoint = !duck && !afloat && distance > 4 ? this.waypoint : null
     if (waypoint) { aimX = waypoint.x; aimZ = waypoint.z }
     // Stable per-bot lateral offsets fade out near contact so every bot can still ram.
-    const spread = this.hunting ? 0 : ((this.index * 0.61803398875 % 1) - 0.5) * p.approachSpread.value * Math.min(1, Math.max(0, distance - 8) * 0.05)
+    const spread = this.hunting ? 0 : this.spreadSeed * p.approachSpread.value * Math.min(1, Math.max(0, distance - 8) * 0.05)
     if (!duck && !afloat && distance > 0.1) {
       const ax = aimX - here.x, az = aimZ - here.z, invLen = 1 / (Math.sqrt(ax * ax + az * az) || 1)
       const offset = (waypoint ? Math.max(-1, Math.min(1, spread)) : spread) * invLen
@@ -810,6 +842,7 @@ export class BotBrain implements System {
     const cachePeers = waypoint !== null && peers.length > 0
     if (cachePeers && this.peerCache.length < peers.length * 4) this.peerCache = new Float64Array(peers.length * 4)
     const pc = this.peerCache
+    const repelScale = waypoint ? 0.25 : 2
     for (let i = 0; i < peers.length; i++) {
       const peer = peers[i]
       if (peer === this.vehicle) { if (cachePeers) pc[i * 4] = 0; continue }
@@ -823,7 +856,7 @@ export class BotBrain implements System {
       const px = here.x - pos.x, pz = here.z - pos.z
       const sepSq = px * px + pz * pz
       if (sepSq > 0.01 && sepSq < 49) {
-        const separation = Math.sqrt(sepSq), push = (7 - separation) * (waypoint ? 0.25 : 2) / separation
+        const separation = Math.sqrt(sepSq), push = (7 - separation) * repelScale / separation
         aimX += px * push; aimZ += pz * push
       }
     }
@@ -927,9 +960,11 @@ export class BotBrain implements System {
       if (!this.reversing && Math.abs(error) > 0.6 && speed > p.cornerSpeed.value) {
         input.y *= 0.25; input.brakes = speed > p.cornerSpeed.value * 1.5
       }
-      const roadLimit = Math.max(p.roadCornerSpeed.value, p.roadSpeed.value * (1 - Math.min(1, Math.abs(error))))
-      if (waypoint && !this.reversing && speed > roadLimit) {
-        input.y = Math.min(input.y, 0.15); input.brakes ||= speed > roadLimit * 1.2
+      if (waypoint && !this.reversing) {
+        const roadLimit = Math.max(p.roadCornerSpeed.value, p.roadSpeed.value * (1 - Math.min(1, Math.abs(error))))
+        if (speed > roadLimit) {
+          input.y = Math.min(input.y, 0.15); input.brakes ||= speed > roadLimit * 1.2
+        }
       }
       if (trafficLimit < Infinity && !this.reversing && speed > trafficLimit) {
         input.y = 0; input.brakes ||= speed > trafficLimit + 0.5
@@ -972,8 +1007,9 @@ export class BotBrain implements System {
     // VehicleBot.js:124-126 fires once per second if terrain does not block the target.
     // Weapons consume input.fire; this controller never spawns projectiles itself.
     if (p.canFire.value && this.fireTime >= p.fireInterval.value) {
-      const delta = this.rayDelta.set(dx, there.y - here.y, dz), length = delta.length()
-      if (length > 0.01) {
+      const delta = this.rayDelta.set(dx, there.y - here.y, dz), lengthSq = delta.lengthSq()
+      if (lengthSq > 1e-4) {
+        const length = Math.sqrt(lengthSq)
         delta.multiplyScalar(1 / length)
         this.losRay.origin = here; this.losRay.dir = delta
         const hit = this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
