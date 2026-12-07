@@ -13,6 +13,16 @@ const inspector = '.mira-shell > .world-inspector:not(.lobby-settings)'
 const card = inspector + ' > .wi-cards > .wi-card, ' + inspector + ' > .wi-ghosts > .wi-ghost.wi-glass, .drive-notices > .performance-recommendation, .mira-shell > .fps-meter'
 const buttons = [panel, round, '.pause-actions > button', '.rail-command > button', '.rail-command > input.wi-search',
   '.gear-actions > button', '.rail-foot > button'].join(',')
+const ALL_SELECTORS = [buttons, card].join(',')
+const CARD_RGBA: readonly [number, number, number, number] = [1, 1, 1, .06]
+const DEFAULT_FILTER: readonly [string, string, string] = ['', '3', '1.2']
+const HEX_RE = /^#([a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i
+const RGB_RE = /^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\s*\)$/
+const GLASS_FROST_RE = /^blur\(([\d.]+)px\)\s+saturate\(([\d.]+)\)\s+brightness\(([\d.]+)\)$/
+const TRANSITION_PROP_RE = /^(transform|translate|scale|rotate|opacity|top|right|bottom|left|inset|width|height|margin|padding|border-radius|clip-path)/
+function parseRadius(s: string, half: number, sx: number): number {
+  return Math.min(half, s.endsWith('%') ? parseFloat(s) * half * 0.02 : parseFloat(s) * sx)
+}
 /** Buttons that swell when pressed (GlassPress): every thumb button, the gear's thumb buttons and
  * the touch Panels control (the owner, 22 November 2026: "we should make this a consistent
  * behavior everywhere"). Panel interiors, the rail and cards keep their CSS press. */
@@ -26,13 +36,13 @@ const vectors = (count: number) => Array.from({ length: count }, () => new Vecto
 
 /** The authored RGB token and its production CSS equivalent use display RGB. */
 export function readGlassTint(value: string): [number, number, number, number] | null {
-  const hex = /^#([a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i.exec(value)
+  const hex = HEX_RE.exec(value)
   if (hex) {
     const digits = hex[1].length <= 4 ? [...hex[1]].map(c => c + c).join('') : hex[1]
     const channel = (at: number) => parseInt(digits.slice(at, at + 2), 16) / 255
     return [channel(0), channel(2), channel(4), digits.length === 8 ? channel(6) : 1]
   }
-  const rgb = /^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\s*\)$/.exec(value)
+  const rgb = RGB_RE.exec(value)
   return rgb ? [+rgb[1] / 255, +rgb[2] / 255, +rgb[3] / 255, +rgb[4]] : null
 }
 
@@ -97,6 +107,8 @@ export class GlassButton {
   private readonly reduced = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)')
   private controls: HTMLElement[] = []
   private readonly rectScratch: (DOMRect | null)[] = []
+  private readonly visitedScratch = new Set<Element>()
+  private readonly stylesScratch = new Map<Element, CSSStyleDeclaration>()
   private presentDirty = true
   private cardStack: HTMLElement | null = null
   private registryDirty = true
@@ -123,7 +135,7 @@ export class GlassButton {
         const e = event as TransitionEvent | AnimationEvent
         if (e.pseudoElement) return
         const transition = 'propertyName' in e
-        if (transition && !/^(transform|translate|scale|rotate|opacity|top|right|bottom|left|inset|width|height|margin|padding|border-radius|clip-path)/.test(e.propertyName)) return
+        if (transition && !TRANSITION_PROP_RE.test(e.propertyName)) return
         const name = transition ? e.propertyName : e.animationName
         if (transition && target === this.pairZorb && name === 'transform') {
           this.zorbScaling = type === 'transitionrun'
@@ -188,7 +200,7 @@ export class GlassButton {
     if (this.registryDirty || !this.controls.length || !this.controls[0].isConnected) {
       this.registryDirty = false
       // Cards keep the shader as their stack scrolls. Its native layer moves with the labels.
-      const candidates = Array.from(document.querySelectorAll<HTMLElement>(this.capacity === 1 ? panel : [buttons, card].join(',')))
+      const candidates = Array.from(document.querySelectorAll<HTMLElement>(this.capacity === 1 ? panel : ALL_SELECTORS))
       this.cardStack = document.querySelector<HTMLElement>(inspector + ' > .wi-cards')
       const next: HTMLElement[] = []
       for (const b of candidates) {
@@ -260,14 +272,19 @@ export class GlassButton {
     let zorbGroup: Element | null = null, brakeGroup: Element | null = null
     this.pairBrake = this.pairZorb = undefined
     if (this.pairSlots) this.pairSlots.value.set(-1, -1, 0, 0)
-    const visited = new Set<Element>()
-    const styles = new Map<Element, CSSStyleDeclaration>()
+    const visited = this.visitedScratch
+    const styles = this.stylesScratch
+    visited.clear()
+    styles.clear()
     const styleFor = (el: Element) => {
       let style = styles.get(el)
       if (!style) { style = getComputedStyle(el); styles.set(el, style) }
       return style
     }
     const driveGlassOff = document.documentElement.dataset.driveGlass !== 'on'
+    const hoverMatches = this.hover.matches
+    const forceDefaultFilter = !respectReducedTransparency && this.reduced.matches
+    const reducedMotionMatches = this.reducedMotion.matches
     for (let index = 0; index < controlCount; index++) {
       const b = this.controls[index]
       if (this.drawn.size === this.capacity || !available) break
@@ -281,18 +298,23 @@ export class GlassButton {
         alpha *= Number(styleFor(el).opacity)
       }
       const isCard = b.matches(card)
-      const sx = isCard && parseFloat(style.width) ? rect.width / parseFloat(style.width) : 1
-      const sy = isCard && parseFloat(style.height) ? rect.height / parseFloat(style.height) : sx
+      let sx = 1, sy = 1
+      if (isCard) {
+        const cssW = parseFloat(style.width)
+        if (cssW) sx = rect.width / cssW
+        const cssH = parseFloat(style.height)
+        sy = cssH ? rect.height / cssH : sx
+      }
       rect = paintedInset(rect, style.clipPath, sx, sy)
       const drum = b.parentElement?.classList.contains('gs-drum')
       const scrollport = (isCard ? b.closest('.wi-cards') : drum ? b.parentElement : null)?.getBoundingClientRect()
       const clip = scrollport ?? c
       if (!rect.width || !rect.height || rect.bottom <= clip.top || rect.top >= clip.bottom ||
         rect.right <= clip.left || rect.left >= clip.right) continue
-      const token = b.matches('[aria-pressed="true"], .is-current, :active, .held') ? '--glass-body-on' : b.matches(':hover') ? '--glass-body-hover' : '--glass-body'
-      const rgba = isCard ? [1, 1, 1, .06] : readGlassTint(style.getPropertyValue(token).trim())
-      const useDefaults = isCard || (!respectReducedTransparency && this.reduced.matches)
-      const filter = useDefaults ? ['', '3', '1.2'] : /^blur\(([\d.]+)px\)\s+saturate\(([\d.]+)\)\s+brightness\(([\d.]+)\)$/.exec(style.getPropertyValue('--glass-frost').trim())
+      const hovered = b.matches(':hover')
+      const token = b.matches('[aria-pressed="true"], .is-current, :active, .held') ? '--glass-body-on' : hovered ? '--glass-body-hover' : '--glass-body'
+      const rgba = isCard ? CARD_RGBA : readGlassTint(style.getPropertyValue(token).trim())
+      const filter = isCard || forceDefaultFilter ? DEFAULT_FILTER : GLASS_FROST_RE.exec(style.getPropertyValue('--glass-frost').trim())
       if (!rgba || !filter) continue
       const pressed = this.isPressed(b) || b.matches(':active, .held')
       const i = this.drawn.size
@@ -301,12 +323,11 @@ export class GlassButton {
       const press = this.pressEnabled && b.matches(pressable) ? this.pressFor(b) : undefined
       ;(this.presentation.array[i] as Vector4).set(alpha, panelWeight, textFaceLimit, press ? 0 : Number(!isCard && pressed))
       ;(this.clips.array[i] as Vector4).set(clip.left - c.left, clip.top - c.top, clip.right - c.left, clip.bottom - c.top)
-      const half = Math.min(rect.width, rect.height) / 2
-      const radius = (s: string) => Math.min(half, s.endsWith('%') ? parseFloat(s) * half / 50 : parseFloat(s) * sx)
-      boxes[i].set(rect.left - c.left + rect.width / 2, rect.top - c.top + rect.height / 2, rect.width / 2, rect.height / 2)
-      ;(this.radii.array[i] as Vector4).set(radius(style.borderTopLeftRadius), radius(style.borderTopRightRadius), radius(style.borderBottomLeftRadius), radius(style.borderBottomRightRadius))
+      const half = Math.min(rect.width, rect.height) * 0.5
+      boxes[i].set(rect.left - c.left + rect.width * 0.5, rect.top - c.top + rect.height * 0.5, rect.width * 0.5, rect.height * 0.5)
+      ;(this.radii.array[i] as Vector4).set(parseRadius(style.borderTopLeftRadius, half, sx), parseRadius(style.borderTopRightRadius, half, sx), parseRadius(style.borderBottomLeftRadius, half, sx), parseRadius(style.borderBottomRightRadius, half, sx))
       ;(this.bodies.array[i] as Vector4).set(rgba[0], rgba[1], rgba[2], Math.min(rgba[3], 0.065))
-      ;(this.filters.array[i] as Vector4).set(+filter[1], +filter[2], Number(this.hover.matches && b.matches(':hover')), Number(pressed))
+      ;(this.filters.array[i] as Vector4).set(+filter[1], +filter[2], Number(hoverMatches && hovered), Number(pressed))
       if (press) {
         press.bind(boxes[i], this.radii.array[i] as Vector4, this.presentation.array[i] as Vector4)
         press.on = b.getAttribute('aria-pressed') === 'true'
@@ -323,7 +344,7 @@ export class GlassButton {
         this.pairZorb = b
         const scale = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).a
         this.zorbDiameter = rect.width / scale
-        this.zorbStrength = this.reducedMotion.matches ? Number(b.matches(':active, .held')) : Math.max(0, Math.min(1, (1 - scale) / .03))
+        this.zorbStrength = reducedMotionMatches ? Number(b.matches(':active, .held')) : Math.max(0, Math.min(1, (1 - scale) / .03))
         zorbSlot = i
         zorbGroup = b.closest('[data-glass-container]')
       }
@@ -335,6 +356,8 @@ export class GlassButton {
         }
       }
     }
+    visited.clear()
+    styles.clear()
     if (this.pairSlots && zorbGroup && zorbGroup === brakeGroup && Math.abs(boxes[zorbSlot].y - boxes[brakeSlot].y) < .5) {
       this.pairSlots.value.set(zorbSlot, brakeSlot, 0, 0)
     }
@@ -369,6 +392,7 @@ export class GlassButton {
   private syncPress(press: GlassPress) {
     const b = press.button
     press.sync(b.classList.contains('held') || this.isPressed(b))
+    this.pressesSettled = false
   }
 
   private readonly wants: number[] = []
@@ -376,15 +400,11 @@ export class GlassButton {
   private readonly pressList: GlassPress[] = []
   private readonly pressCentres: RestBox[] = []
   /** Step every press, then let neighbours share the space between them (pressAllowances). */
-  private pressesSettled = false
+  private pressesSettled = true
   private advancePresses(rebound = false) {
-    if (!this.presses.size) return
+    if (!this.presses.size) { this.pressesSettled = true; return }
     // At rest nothing moves: skip the per-frame work until a press starts (or layout rebinds).
-    if (rebound) this.pressesSettled = false
-    let moving = false
-    for (const press of this.presses.values()) if (press.active) { moving = true; break }
-    if (!moving && this.pressesSettled) return
-    this.pressesSettled = !moving
+    if (!rebound && this.pressesSettled) return
     const now = performance.now()
     const list = this.pressList
     const centres = this.pressCentres
@@ -397,11 +417,17 @@ export class GlassButton {
     this.wants.length = list.length
     for (let i = 0; i < list.length; i++) this.wants[i] = list[i].advance(now)
     pressAllowances(centres, this.wants, PRESS_AIR, this.allowed)
-    for (let i = 0; i < list.length; i++) list[i].apply(this.allowed[i])
+    let stillMoving = false
+    for (let i = 0; i < list.length; i++) {
+      list[i].apply(this.allowed[i])
+      if (list[i].active) stillMoving = true
+    }
+    this.pressesSettled = !stillMoving
   }
 
   get animating(): boolean {
     if (this.clock.active) return true
+    if (this.pressesSettled) return false
     for (const p of this.presses.values()) if (p.active) return true
     return false
   }
@@ -447,6 +473,7 @@ export class GlassButton {
     this.zorbScaling = false
     for (const press of this.presses.values()) press.clear()
     this.presses.clear()
+    this.pressesSettled = true
     this.drawn.clear()
     this.nativeCards.clear()
     this.surfaceCount.value = 0
