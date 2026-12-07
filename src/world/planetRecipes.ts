@@ -197,8 +197,14 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
 ]
 
-export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
-  return PLANETS.find((p) => p.id === id)
+const PLANETS_BY_ID = new Map<string, PlanetRecipe>()
+export const recipeKeys = new Set<string>()
+for (let i = 0; i < PLANETS.length; i++) {
+  const planet = PLANETS[i]
+  PLANETS_BY_ID.set(planet.id, planet)
+  for (const key in planet.values) recipeKeys.add(key)
 }
 
-export const recipeKeys = new Set(PLANETS.flatMap(planet => Object.keys(planet.values)))
+export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
+  return id ? PLANETS_BY_ID.get(id) : undefined
+}
