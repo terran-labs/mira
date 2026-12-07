@@ -272,7 +272,7 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   density and seed before comparing runs. Each interval over 100 ms includes the preceding
   five frames when available. The GPU queue probe measures time until JavaScript observes
   completion. It includes scheduling delays. Players can add `?hitchTrace=1` and export
-  the same frame evidence from Performance under Diagnostics.
+  the same frame evidence from Settings > Diagnostics.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,
