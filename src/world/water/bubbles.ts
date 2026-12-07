@@ -102,7 +102,9 @@ export class BubbleField {
     for(let i=0;i<particles.length;i++){
       const p=particles[i]
       // Rise with a helical wobble: real bubbles of this size zigzag as they climb.
-      p.age+=dt;p.y+=p.speed*dt
+      p.age+=dt
+      if(p.age>=p.life){this.pool.push(p);continue}
+      p.y+=p.speed*dt
       if(p.vx!==undefined&&p.vy!==undefined&&p.vz!==undefined){
         if(p.jetTime&&p.jetTime>0){
           const accelStep=Math.min(dt,p.jetTime)
@@ -124,7 +126,7 @@ export class BubbleField {
       const wobble=dt*3*p.drift
       p.x+=Math.cos(w)*wobble;p.z+=Math.sin(w)*wobble
       const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
-      if(p.age>=p.life||ex*ex+ey*ey+ez*ez>(p.vent ? 3600 : 144)){this.pool.push(p);continue}
+      if(ex*ex+ey*ey+ez*ez>(p.vent ? 3600 : 144)){this.pool.push(p);continue}
       // Refresh wave surface every step within 3.5 m of the surface (or when dt === 0),
       // and stagger deep-bubble refreshes 1-in-16 frames to cut CPU wave/Perlin lookups by ~94%.
       const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-3.5||((stepIdx+i)&15)===0
@@ -280,7 +282,11 @@ export class UnderwaterBubbles {
   private jetSeed=977
   update(dt:number,enabled=true,split=false,knownSurface?:number){
     const g=this.mesh.geometry
-    if(!enabled&&this.field.particles.length===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
+    const idleEmpty=this.field.particles.length===0&&g.instanceCount===0
+    if(idleEmpty&&(!enabled||(!split&&knownSurface!==undefined&&!(this.camera.position.y<knownSurface)))){
+      if(this.warmed)this.mesh.visible=false
+      return
+    }
     const capacity=bubbleCapacity(graphicsLevel.value)
     this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split,knownSurface)
     const pos=this.posAttr,look=this.lookAttr
