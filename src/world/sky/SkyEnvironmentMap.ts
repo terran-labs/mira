@@ -35,7 +35,12 @@ function kernel(lod: number): THREE.Vector4[] {
   })
 }
 
-function skyFilter(source: THREE.CubeTexture, taps: ReturnType<typeof uniformArray<'vec4'>>, sharp: ReturnType<typeof uniform<'float'>>) {
+function skyFilter(
+  source: THREE.CubeTexture,
+  taps: ReturnType<typeof uniformArray<'vec4'>>,
+  sharp: ReturnType<typeof uniform<'float'>>,
+  invWeight: ReturnType<typeof uniform<'float'>>,
+) {
   const radiance = cubeTexture(source)
   const material = new THREE.NodeMaterial()
   material.name = 'Sky reflection GGX filter'
@@ -51,14 +56,12 @@ function skyFilter(source: THREE.CubeTexture, taps: ReturnType<typeof uniformArr
       const up = n.z.abs().lessThan(0.999).select(vec3(0, 0, 1), vec3(1, 0, 0))
       const t = up.cross(n).normalize().toVar()
       const b = n.cross(t).toVar()
-      const weight = float(0).toVar()
       Loop(SAMPLES, ({ i }) => {
         const s = taps.element(i)
         const direction = t.mul(s.x).add(b.mul(s.y)).add(n.mul(s.z))
         color.addAssign(radiance.sample(direction).level(s.w).rgb.mul(s.z))
-        weight.addAssign(s.z)
       })
-      color.divAssign(weight)
+      color.mulAssign(invWeight)
     })
     return vec4(color, 1)
   })()
@@ -73,9 +76,15 @@ export class SkyEnvironmentMap {
   private readonly skyCamera = new THREE.CubeCamera(0.1, 20000, this.source)
   private readonly filterCamera = new THREE.CubeCamera(0.1, 10, this.target)
   private readonly kernels = Array.from({ length: LAST_LOD + 1 }, (_, i) => kernel(i))
+  private readonly kernelInvWeights = this.kernels.map(taps => {
+    let sum = 0
+    for (let i = 0; i < taps.length; i++) sum += taps[i].z
+    return sum > 0 ? 1 / sum : 1
+  })
   private readonly taps = uniformArray<'vec4'>(this.kernels[0], 'vec4')
   private readonly sharp = uniform(1)
-  private readonly filter = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), skyFilter(this.source.texture, this.taps, this.sharp))
+  private readonly invWeight = uniform(this.kernelInvWeights[0])
+  private readonly filter = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight))
   private readonly capturedSun = new THREE.Vector3()
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
@@ -146,6 +155,7 @@ export class SkyEnvironmentMap {
         const lod = this.nextLod
         this.taps.array = this.kernels[lod]
         this.sharp.value = Number(lod === 0)
+        this.invWeight.value = this.kernelInvWeights[lod]
         this.filterCamera.activeMipmapLevel = lod
         this.filterCamera.update(renderer, this.filter)
         this.nextLod++
