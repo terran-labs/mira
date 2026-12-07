@@ -52,7 +52,9 @@ interface GridNode {
   x: number
   y: number
   z: number
-  c: THREE.Color
+  cr: number
+  cg: number
+  cb: number
   ao: number
   g: number
   vol: number
@@ -70,12 +72,14 @@ function makeNode(
   x: number,
   y: number,
   z: number,
-  c: THREE.Color,
+  cr: number,
+  cg: number,
+  cb: number,
   ao: number,
   g: number,
   vol: number,
 ): GridNode {
-  return { x, y, z, c, ao, g, vol, nx: 0, ny: 0, nz: 0 }
+  return { x, y, z, cr, cg, cb, ao, g, vol, nx: 0, ny: 0, nz: 0 }
 }
 
 function accumulateTriNormal(a: GridNode, b: GridNode, c: GridNode): void {
@@ -94,6 +98,12 @@ function accumulateQuadNormals(p0: GridNode, p1: GridNode, p2: GridNode, p3: Gri
   accumulateTriNormal(p0, p2, p3)
 }
 
+function pushNorm(nor: number[], v: GridNode): void {
+  const l = Math.sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz)
+  if (l > 1e-8) { const inv = 1 / l; nor.push(v.nx * inv, v.ny * inv, v.nz * inv) }
+  else nor.push(0, 1, 0)
+}
+
 function emitSmoothTri(
   pos: number[],
   nor: number[],
@@ -105,14 +115,9 @@ function emitSmoothTri(
   b: GridNode,
   c: GridNode,
 ): void {
-  const pushN = (v: GridNode) => {
-    const l = Math.hypot(v.nx, v.ny, v.nz)
-    if (l > 1e-8) nor.push(v.nx / l, v.ny / l, v.nz / l)
-    else nor.push(0, 1, 0)
-  }
   pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
-  pushN(a); pushN(b); pushN(c)
-  col.push(a.c.r, a.c.g, a.c.b, b.c.r, b.c.g, b.c.b, c.c.r, c.c.g, c.c.b)
+  pushNorm(nor, a); pushNorm(nor, b); pushNorm(nor, c)
+  col.push(a.cr, a.cg, a.cb, b.cr, b.cg, b.cb, c.cr, c.cg, c.cb)
   aoArr.push(a.ao, b.ao, c.ao)
   glow.push(a.g, b.g, c.g)
   volArr.push(a.vol, b.vol, c.vol)
@@ -150,12 +155,13 @@ function emitFlatTri(
   let nx = uy * vz - uz * vy
   let ny = uz * vx - ux * vz
   let nz = ux * vy - uy * vx
-  const l = Math.hypot(nx, ny, nz)
+  const l = Math.sqrt(nx * nx + ny * ny + nz * nz)
   if (l < 1e-8) return
-  nx /= l; ny /= l; nz /= l
+  const inv = 1 / l
+  nx *= inv; ny *= inv; nz *= inv
   pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
   nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
-  col.push(a.c.r, a.c.g, a.c.b, b.c.r, b.c.g, b.c.b, c.c.r, c.c.g, c.c.b)
+  col.push(a.cr, a.cg, a.cb, b.cr, b.cg, b.cb, c.cr, c.cg, c.cb)
   aoArr.push(a.ao, b.ao, c.ao)
   glow.push(a.g, b.g, c.g)
   volArr.push(a.vol, b.vol, c.vol)
@@ -174,13 +180,13 @@ export function buildCaveHoodGeometry(
   const rockLit = new THREE.Color(pal.rockLight)
   const snowCol = new THREE.Color(pal.snow)
 
+  const terrainOut = { groundY: 0, vol: 0 }
   const sampleLocalTerrain = (lx: number, lz: number): { groundY: number; vol: number } => {
     const wx = cave.x + lx * cave.dirZ + lz * cave.dirX
     const wz = cave.z - lx * cave.dirX + lz * cave.dirZ
-    return {
-      groundY: sampler.heightAt(wx, wz) - cave.y,
-      vol: sampleGrid(sampler.data, sampler.data.volcanic, wx, wz),
-    }
+    terrainOut.groundY = sampler.heightAt(wx, wz) - cave.y
+    terrainOut.vol = sampleGrid(sampler.data, sampler.data.volcanic, wx, wz)
+    return terrainOut
   }
 
   const streamDrop = Math.min(0, cave.frontSurfaceY - cave.surfaceY)
@@ -219,9 +225,11 @@ export function buildCaveHoodGeometry(
       }
 
       const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
-      const cIn = deepDark.clone().lerp(rockDark, depthAO)
+      const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
+      const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
+      const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
       const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
-      innerRow.push(makeNode(ix, iy, iz, cIn, depthAO, glowVal, innerTerrain.vol))
+      innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
       const backButtress = 1 - smoothstep(0.35, 0.95, rt)
@@ -247,11 +255,17 @@ export function buildCaveHoodGeometry(
         oy = Math.max(oy, iy + 0.65)
       }
 
-      const cOut = rockDark.clone().lerp(rockLit, 0.25 + 0.55 * sinA)
+      const litT = 0.25 + 0.55 * sinA
+      let outR = rockDark.r + (rockLit.r - rockDark.r) * litT
+      let outG = rockDark.g + (rockLit.g - rockDark.g) * litT
+      let outB = rockDark.b + (rockLit.b - rockDark.b) * litT
       if (sinA > 0.55 && cave.y + oy > snowHeight) {
-        cOut.lerp(snowCol, Math.min(0.85, smoothstep(snowHeight, snowHeight + 35, cave.y + oy) * (sinA - 0.45)))
+        const st = Math.min(0.85, smoothstep(snowHeight, snowHeight + 35, cave.y + oy) * (sinA - 0.45))
+        outR += (snowCol.r - outR) * st
+        outG += (snowCol.g - outG) * st
+        outB += (snowCol.b - outB) * st
       }
-      outerRow.push(makeNode(ox, oy, oz, cOut, 1.0, 0, outerTerrain.vol))
+      outerRow.push(makeNode(ox, oy, oz, outR, outG, outB, 1.0, 0, outerTerrain.vol))
     }
 
     inner.push(innerRow)
@@ -269,9 +283,12 @@ export function buildCaveHoodGeometry(
     const ry = a === 0 || a === A_SEGS ? Math.min(pIn.y, pOut.y) : (pIn.y + pOut.y) * 0.5 + 0.2 * sinA
     const jut = (0.35 + 0.2 * crag) * smoothstep(0.05, 0.45, sinA) + 0.12
     const rz = Math.max(pIn.z, pOut.z) + jut
-    const cRim = rockDark.clone().lerp(rockLit, 0.4 * sinA)
+    const rimT = 0.4 * sinA
+    const rimR = rockDark.r + (rockLit.r - rockDark.r) * rimT
+    const rimG = rockDark.g + (rockLit.g - rockDark.g) * rimT
+    const rimB = rockDark.b + (rockLit.b - rockDark.b) * rimT
     const rVol = (pIn.vol + pOut.vol) * 0.5
-    rim.push(makeNode(rx, ry, rz, cRim, 0.86, cave.hot ? pIn.g * 0.35 : 0, rVol))
+    rim.push(makeNode(rx, ry, rz, rimR, rimG, rimB, 0.86, cave.hot ? pIn.g * 0.35 : 0, rVol))
   }
 
   // Accumulate smooth vertex normals over continuous patches.
@@ -317,7 +334,7 @@ export function buildCaveHoodGeometry(
     0,
     Math.min(1.8, cave.archHeight * 0.32),
     -cave.depthBack * 0.45,
-    deepDark.clone(),
+    deepDark.r, deepDark.g, deepDark.b,
     0.14,
     cave.hot ? 0.95 : 0,
     rearVol,
@@ -326,8 +343,8 @@ export function buildCaveHoodGeometry(
     emitFlatTri(pos, nor, col, aoArr, glow, volArr, rearHub, inner[0][a + 1], inner[0][a])
   }
   const footY = Math.min(minBackFloor, inner[0][0].y - 0.5, inner[0][A_SEGS].y - 0.5)
-  const footL = makeNode(inner[0][0].x, footY, inner[0][0].z, rearHub.c, 0.14, rearHub.g, inner[0][0].vol)
-  const footR = makeNode(inner[0][A_SEGS].x, footY, inner[0][A_SEGS].z, rearHub.c, 0.14, rearHub.g, inner[0][A_SEGS].vol)
+  const footL = makeNode(inner[0][0].x, footY, inner[0][0].z, rearHub.cr, rearHub.cg, rearHub.cb, 0.14, rearHub.g, inner[0][0].vol)
+  const footR = makeNode(inner[0][A_SEGS].x, footY, inner[0][A_SEGS].z, rearHub.cr, rearHub.cg, rearHub.cb, 0.14, rearHub.g, inner[0][A_SEGS].vol)
   emitFlatTri(pos, nor, col, aoArr, glow, volArr, footL, footR, rearHub)
   emitFlatTri(pos, nor, col, aoArr, glow, volArr, inner[0][0], footL, rearHub)
   emitFlatTri(pos, nor, col, aoArr, glow, volArr, footR, inner[0][A_SEGS], rearHub)
