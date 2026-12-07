@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, identifyBuild, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, identifyBuild, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -132,4 +132,18 @@ test('apparent sun travel normalizes each direction and stays separate from room
   assert.equal(travel(states).roomElapsedSeconds, 10)
   states[1].anchorSeconds++
   assert.equal(travel(states).clockRotationDegrees, null)
+})
+
+test('readiness separates the selected preset, veil, host and materialized driven bot', () => {
+  const playing = { level: 4, ceiling: 2, auto: false, applying: false, veil: null, transitioning: false,
+    playing: true, host: true, readyBots: 0, brains: 4, vehicles: 4 }
+  const fixed = { gfx: 4, auto: false, playing: true }
+  assert.deepEqual(missingReadiness(playing, fixed), [])
+  assert.deepEqual(missingReadiness(playing, { ...fixed, bots: true }), ['materialized bot with its own brain'])
+  assert.deepEqual(missingReadiness({ ...playing, readyBots: 1 }, { ...fixed, bots: true }), [])
+  assert.deepEqual(missingReadiness({ ...playing, readyBots: 1, remoteBots: true }, { ...fixed, bots: true }), ['materialized bot with its own brain'])
+  assert.deepEqual(missingReadiness({ ...playing, level: 2, auto: true, applying: true, host: false }, fixed),
+    ['requested level', 'governor setting', 'graphics preparation', 'room host'])
+  assert.deepEqual(missingReadiness({ ...playing, veil: '' }, fixed), ['graphics preparation'])
+  assert.deepEqual(missingReadiness({ ...playing, playing: false, host: false }, { ...fixed, playing: false }), [])
 })

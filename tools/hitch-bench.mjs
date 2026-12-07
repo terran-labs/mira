@@ -14,7 +14,8 @@ const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [
   [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--dpr FACTOR] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
 Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
 1440x900 CSS pixels at DPR 1 (use --dpr 2 for Retina), real Chrome, held W, moving sun and live host bots. Use --auto to release
-the governor after entry. With --out the terminal prints a summary and the file holds
+the governor after entry. WebGL starts at level 2 or below. For higher levels the rig
+selects the requested preset in the lobby, then enters through normal covered preparation. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Consecutive game frames over 200 ms form one stall episode. A repeat is a pair of
 successive episode starts 10 to 30 seconds apart, inclusive. The finding describes timing.
@@ -231,23 +232,95 @@ export function travel(states) {
   return { driveMeters, sunDegrees, botMeters, roomElapsedSeconds, clockRotationDegrees }
 }
 
+// Snapshot the stock controls without changing the governor, materialization or bot pacer.
+function readReadiness() {
+  const { game, shell, bots, materialize } = window.mira ?? {}
+  const quality = game?.quality, g = quality?.governor
+  const veil = document.querySelector('.quality-change-veil')
+  const readyBots = bots?.brainList.filter(brain => !brain.remote && bots.vehicles.includes(brain.vehicle) &&
+    materialize && !materialize.isMaterializing(brain.vehicle)).length
+  return { atMs: performance.now(), frame: game?.frames, backend: game?.backend, playing: shell?.playing,
+    startupFrames: game?.startupFrames, startupWarm: Boolean(game?.startupWarm), loading: quality?.isLoading,
+    transitioning: shell?.transitioning, host: window.miraNet?.isHost, level: g?.level, auto: g?.auto,
+    ceiling: g?.ceiling, pinned: g?.levelPinned, applying: game?.applyingQuality, veil: veil?.textContent ?? null,
+    entryProgress: document.querySelector('.entry-warm-progress')?.textContent,
+    holdingDraws: game?.holdDraws, entryLevel: game?.entryQualityLevel, incompleteEntryLevel: game?.incompleteEntryLevel,
+    manualFallbacks: game?.manualQualityFallbacks, levelChanges: quality?.levelChanges?.slice(-4),
+    readyBots, brains: bots?.brainList.length, vehicles: bots?.vehicles.length, requestedBots: bots?.requested,
+    pacerFrameSamples: bots && bots.pacer.recentMs.length - bots.pacer.recentHead,
+    lastFrameMs: game?.lastFrameMs, lastPacerInput: bots && { ...bots.pacerState },
+    recentBotDecisions: bots?.pacer.log.slice(-4), remoteBots: bots?.remote }
+}
+
+export function missingReadiness(state, { gfx, auto, playing, bots = false }) {
+  const missing = []
+  if (state.level !== gfx) missing.push('requested level')
+  if (state.auto !== auto) missing.push('governor setting')
+  if (state.applying || state.veil !== null) missing.push('graphics preparation')
+  if (state.transitioning || state.playing !== playing) missing.push(playing ? 'in play' : 'in lobby')
+  if (playing && !state.host) missing.push('room host')
+  if (bots && !(state.readyBots > 0 && !state.remoteBots)) missing.push('materialized bot with its own brain')
+  return missing
+}
+
 async function run(browser, port, backend, config) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: config.dpr })
   const issues = [], errors = [], states = [], transitions = [], intervals = [], longFrames = []
-  const report = { backend, issues, errors, states, transitions, hostBefore: host() }
+  const lobbySelection = backend === 'webgl' && config.gfx > 2
+  const report = { backend, issues, errors, states, transitions, hostBefore: host(), preparation: [],
+    entryRoute: lobbySelection ? 'select level in lobby' : 'autoplay' }
+  let phase = 'navigation'
+  async function waitReady(name, requirements, timeoutMs) {
+    phase = name
+    const step = { phase, timeoutMs }
+    report.preparation.push(step)
+    const start = performance.now()
+    do {
+      const state = await page.evaluate(readReadiness)
+      step.first ??= state
+      step.last = state
+      step.missing = missingReadiness(state, requirements)
+      step.elapsedMs = Math.round(performance.now() - start)
+      if (state.manualFallbacks > report.entry?.manualFallbacks) throw Error('Stock manual graphics preparation fell back')
+      if (!step.missing.length) return
+      await sleep(500)
+    } while (performance.now() - start < timeoutMs)
+    throw Error('Still waiting for ' + step.missing.join(', '))
+  }
   const lost = { intervals: 0, long: 0 }
   page.on('pageerror', e => errors.push(e.message))
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  report.preparationWarnings = []
+  page.on('console', m => {
+    if (m.type() === 'error') errors.push(m.text())
+    if (m.type() === 'warning' && /prepar|warm-up|bot arrival/i.test(m.text())) report.preparationWarnings.push(m.text())
+  })
   // Closing the page also interrupts a stalled evaluate or input dispatch, which otherwise has no deadline.
-  const deadline = setTimeout(() => { issues.push('Page deadline expired'); void page.close().catch(() => {}) }, (240 + config.seconds + 90) * 1000)
+  // Give each phase its full window even when an earlier one used most of its allowance.
+  const setupSeconds = 90 + (lobbySelection ? 120 + 30 : 0) + 180 + 90 + 120 + 120 + (config.auto ? 60 : 0)
+  const deadline = setTimeout(() => { issues.push('Page deadline expired'); void page.close().catch(() => {}) }, (setupSeconds + config.seconds + 30) * 1000)
   try {
     const query = new URLSearchParams({ planet: 'alpine', seed: String(config.seed), autoplay: '1', gfx: String(config.gfx),
       vehicle: 'buggy', daydream: '0', hitchTrace: '1', room: 'hitch-bench' })
+    if (lobbySelection) query.delete('autoplay')
     if (backend === 'webgl') query.set('webgl', '1')
     const hostname = config.channel === 'beta' ? 'beta.localhost' : '127.0.0.1'
     if (config.channel === 'beta') query.set('beta', '1')
     await page.goto(`http://${hostname}:${port}/?${query}`, { waitUntil: 'domcontentloaded', timeout: 90000 })
     await page.bringToFront()
+    if (lobbySelection) {
+      phase = 'WebGL lobby startup'
+      await page.waitForFunction(() => window.mira?.materialize && window.mira.game.startupFrames >= 3 &&
+        !window.mira.game.startupWarm && !window.mira.game.quality.isLoading, null, { timeout: 120000 })
+      await page.evaluate(gfx => {
+        const { game } = window.mira
+        if (game.backend !== 'webgl') throw Error('WebGL renderer unavailable')
+        game.quality.setAuto(false)
+        game.quality.setLevel(gfx)
+      }, config.gfx)
+      await waitReady('lobby quality selection', { gfx: config.gfx, auto: false, playing: false }, 30000)
+      await page.evaluate(() => window.mira.shell.play(false, true))
+    }
+    phase = 'covered entry and host connection'
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost,
       null, { timeout: 180000 })
     report.entry = await page.evaluate(() => ({ firstFrameMs: window.mira.game.performance.firstFrameMs, elapsedToPlayMs: performance.now(), level: window.mira.game.quality.governor.level }))
@@ -255,26 +328,29 @@ async function run(browser, port, backend, config) {
       const { game } = window.mira
       if (game.backend !== backend) throw Error(`Requested ${backend}, entry reached ${game.backend}`)
       if (!game.readHitchIntervals) throw Error('This build lacks the all-frame hitch recorder')
-      game.quality.setAuto(false)
+      if (game.quality.governor.auto) game.quality.setAuto(false)
     }, backend)
-    await page.waitForFunction(() => !window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality &&
-      !document.querySelector('.quality-change-veil'), null, { timeout: 90000 })
+    const entered = await page.evaluate(readReadiness)
+    report.entry.preparedLevel = entered.entryLevel
+    report.entry.manualFallbacks = entered.manualFallbacks
+    if (lobbySelection && (entered.entryLevel !== config.gfx || entered.incompleteEntryLevel === config.gfx)) {
+      throw Error('Covered entry did not finish preparing the requested WebGL level')
+    }
+    const fixed = { gfx: config.gfx, auto: false, playing: true }
+    await waitReady('disable automatic quality', { ...fixed, gfx: entered.level }, 90000)
     await page.evaluate(level => {
       const { quality } = window.mira.game
       if (quality.governor.level !== level) quality.setLevel(level)
     }, config.gfx)
-    await page.waitForFunction(level => {
-      const { game, bots, materialize } = window.mira
-      return !game.quality.governor.auto && game.quality.governor.level === level && !game.applyingQuality &&
-        !document.querySelector('.quality-change-veil') && bots.brainList.length > 0 &&
-        bots.vehicles.some(v => !materialize.isMaterializing(v))
-    }, config.gfx, { timeout: 120000 })
+    await waitReady('settle requested graphics level', fixed, 120000)
+    await waitReady('wait for a materialized host bot', { ...fixed, bots: true }, 120000)
     // Anchor the ordinary moving planet clock at the same hour after variable entry time.
     await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 16))
     if (config.auto) {
       await page.evaluate(() => window.mira.game.quality.setAuto(true))
-      await page.waitForFunction(() => window.mira.game.quality.governor.auto && !window.mira.game.applyingQuality && !document.querySelector('.quality-change-veil'), null, { timeout: 60000 })
+      await waitReady('enable automatic quality', { ...fixed, auto: true, bots: true }, 60000)
     }
+    phase = 'measured drive'
     await page.keyboard.down('KeyW')
     let batch = await page.evaluate(poll, { intervalCursor: 0, longCursor: 0, init: true })
     states.push(batch.state)
@@ -312,7 +388,10 @@ async function run(browser, port, backend, config) {
     if (!(report.sunDegrees >= 12)) issues.push('Sun travelled less than two stock six-degree refresh steps')
     if (!(report.driveMeters > 1 && report.botMeters > 1) || states.some(s => !s.sun || !s.brains)) issues.push('Active drive, sun direction or live bots unverified')
   } catch (error) {
-    issues.push(error.message)
+    issues.push(phase + ': ' + error.message)
+    report.failedPhase = phase
+    // The outer page deadline also bounds this read if the renderer stopped responding.
+    report.failureState = await page.evaluate(readReadiness).catch(() => null)
   } finally {
     clearTimeout(deadline)
     await page.close()
@@ -345,6 +424,7 @@ function printSummary(r) {
     }
     console.error('  Events and observations', [...h.evidence.events, ...h.evidence.observations].map(e => e.name + ' @' + e.frame).join(', ') || 'none')
   }
+  if (r.failedPhase) console.error('Failed phase', r.failedPhase, 'state', r.failureState ?? r.preparation.at(-1)?.last, 'warnings', r.preparationWarnings)
   for (const issue of [...r.issues, ...r.errors]) console.error(issue)
 }
 
@@ -358,6 +438,7 @@ export function compare(before, after) {
   return after.runs.map(run => {
     const base = before.runs.find(r => r.backend === run.backend)
     if (!base?.complete || !run.complete) throw Error('Comparison requires two complete ' + run.backend + ' drives')
+    if ((base.entryRoute ?? 'autoplay') !== (run.entryRoute ?? 'autoplay')) throw Error('Entry route differs between reports')
     if (!validDisplay(base.display, before.config.dpr) || !validDisplay(run.display, after.config.dpr) ||
       base.display.width !== run.display.width || base.display.height !== run.display.height ||
       base.display.rendererRatio !== run.display.rendererRatio) throw Error('Verified initial backing dimensions and render scale must match')
