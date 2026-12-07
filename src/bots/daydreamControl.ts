@@ -16,21 +16,26 @@ export const DAYDREAM_MIN_SECONDS = 10
 export const DAYDREAM_MAX_SECONDS = 300
 /** Slider positions 0..OFF_POSITION. The last one is off. */
 export const DAYDREAM_OFF_POSITION = 100
+const DAYDREAM_RATIO = DAYDREAM_MAX_SECONDS / DAYDREAM_MIN_SECONDS
+const DAYDREAM_INV_SPAN = 1 / (DAYDREAM_OFF_POSITION - 1)
+const DAYDREAM_INV_LOG_RATIO = (DAYDREAM_OFF_POSITION - 1) / Math.log(DAYDREAM_RATIO)
+const DAYDREAM_INV_MIN = 1 / DAYDREAM_MIN_SECONDS
 
 /** Seconds for a slider position. 0 means off. */
 export function daydreamSecondsAt(position: number): number {
-  const p = Math.max(0, Math.min(DAYDREAM_OFF_POSITION, Math.round(position)))
+  const rounded = Math.round(position)
+  const p = rounded <= 0 ? 0 : rounded >= DAYDREAM_OFF_POSITION ? DAYDREAM_OFF_POSITION : rounded
   if (p >= DAYDREAM_OFF_POSITION) return 0
-  const seconds = DAYDREAM_MIN_SECONDS * (DAYDREAM_MAX_SECONDS / DAYDREAM_MIN_SECONDS) ** (p / (DAYDREAM_OFF_POSITION - 1))
+  const seconds = DAYDREAM_MIN_SECONDS * DAYDREAM_RATIO ** (p * DAYDREAM_INV_SPAN)
   // Whole seconds under a minute, then steps of five, so the label reads as a round time.
-  return seconds < 60 ? Math.round(seconds) : Math.min(DAYDREAM_MAX_SECONDS, Math.round(seconds / 5) * 5)
+  return seconds < 60 ? Math.round(seconds) : Math.min(DAYDREAM_MAX_SECONDS, Math.round(seconds * 0.2) * 5)
 }
 
 /** The slider position that shows a number of seconds. 0 or less is the off position. */
 export function daydreamPositionFor(seconds: number): number {
   if (!(seconds > 0)) return DAYDREAM_OFF_POSITION
-  const s = Math.max(DAYDREAM_MIN_SECONDS, Math.min(DAYDREAM_MAX_SECONDS, seconds))
-  return Math.round(Math.log(s / DAYDREAM_MIN_SECONDS) / Math.log(DAYDREAM_MAX_SECONDS / DAYDREAM_MIN_SECONDS) * (DAYDREAM_OFF_POSITION - 1))
+  const s = seconds <= DAYDREAM_MIN_SECONDS ? DAYDREAM_MIN_SECONDS : seconds >= DAYDREAM_MAX_SECONDS ? DAYDREAM_MAX_SECONDS : seconds
+  return Math.round(Math.log(s * DAYDREAM_INV_MIN) * DAYDREAM_INV_LOG_RATIO)
 }
 
 /** "after 30 seconds", "after 2 minutes", "after 1 min 35 s", "off". */
@@ -53,7 +58,9 @@ export function createDaydreamControl(): HTMLLabelElement & { dispose(): void } 
   const show = () => {
     const seconds = daydreamSeconds.value
     if (document.activeElement !== slider) slider.value = String(daydreamPositionFor(seconds))
-    output.textContent = daydreamLabel(seconds); slider.setAttribute('aria-valuetext', output.textContent)
+    const text = daydreamLabel(seconds)
+    output.textContent = text
+    slider.setAttribute('aria-valuetext', text)
   }
   slider.addEventListener('input', () => { params.set(daydreamSeconds.def.id, daydreamSecondsAt(Number(slider.value))); show() })
   const unsubscribe = params.onChange(id => { if (id === daydreamSeconds.def.id) show() })
