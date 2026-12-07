@@ -78,33 +78,36 @@ type Ground = { size: number; heightAt(x: number, z: number): number }
 export function apronGeometry(ground: Ground, hole = ground.size / 2): THREE.BufferGeometry {
   const half = hole
   const far = half + SEA_REACH
-  const positions: number[] = []
-  const depth: number[] = []
-  const index: number[] = []
-  const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+  const positions = new Float32Array(16 * 3)
+  const uvs = new Float32Array(16 * 2)
+  const depth = new Float32Array(16).fill(-100)
+  const index = new Uint16Array(24)
+  const corners: readonly (readonly [number, number])[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+  let pOff = 0, uOff = 0, iOff = 0
   for (let k = 0; k < 4; k++) {
     const [ax, az] = corners[k]
-    const [bx, bz] = corners[(k + 1) % 4]
-    const base = positions.length / 3
-    positions.push(ax * half, 0, az * half, bx * half, 0, bz * half, bx * far, 0, bz * far, ax * far, 0, az * far)
-    depth.push(-100, -100, -100, -100)
-    const [a, b, c, d] = [base, base + 1, base + 2, base + 3]
+    const [bx, bz] = corners[(k + 1) & 3]
+    const base = k * 4
+    const x0 = ax * half, z0 = az * half, x1 = bx * half, z1 = bz * half
+    const x2 = bx * far, z2 = bz * far, x3 = ax * far, z3 = az * far
+    positions[pOff++] = x0; positions[pOff++] = 0; positions[pOff++] = z0
+    positions[pOff++] = x1; positions[pOff++] = 0; positions[pOff++] = z1
+    positions[pOff++] = x2; positions[pOff++] = 0; positions[pOff++] = z2
+    positions[pOff++] = x3; positions[pOff++] = 0; positions[pOff++] = z3
+    uvs[uOff++] = x0; uvs[uOff++] = z0
+    uvs[uOff++] = x1; uvs[uOff++] = z1
+    uvs[uOff++] = x2; uvs[uOff++] = z2
+    uvs[uOff++] = x3; uvs[uOff++] = z3
     // Match the upward-facing sea tiles. Reversed winding gives the underwater apron
     // top-side sky reflection and culls the horizon on front-sided lava materials.
-    index.push(a, b, d, b, c, d)
+    index[iOff++] = base; index[iOff++] = base + 1; index[iOff++] = base + 3
+    index[iOff++] = base + 1; index[iOff++] = base + 2; index[iOff++] = base + 3
   }
-  return finishSea(positions, depth, index)
-}
-
-function finishSea(positions: number[], depth: number[], index: number[]): THREE.BufferGeometry {
-  const uvs: number[] = []
-  // The lava pattern is in world metres, so it does not swim when the sea level moves.
-  for (let i = 0; i < positions.length; i += 3) uvs.push(positions[i], positions[i + 2])
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(depth, 1))
-  geometry.setIndex(index)
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('groundHeight', new THREE.BufferAttribute(depth, 1))
+  geometry.setIndex(new THREE.BufferAttribute(index, 1))
   geometry.computeBoundingSphere()
   return geometry
 }
@@ -365,13 +368,12 @@ export class Volcanics implements System {
     const z0 = Math.floor((cz - halfExtent + half) * scale)
     const z1 = Math.floor((cz + halfExtent + half) * scale)
     if (x1 - x0 >= n - 1 || z1 - z0 >= n - 1) return -Infinity
+    const mask = n - 1
     let minH = Infinity
     for (let gz = z0; gz <= z1; gz++) {
-      const wz = ((gz % n) + n) % n
-      const row = wz * n
+      const row = (gz & mask) * n
       for (let gx = x0; gx <= x1; gx++) {
-        const wx = ((gx % n) + n) % n
-        const h = grid[row + wx]
+        const h = grid[row + (gx & mask)]
         if (h < minH) minH = h
       }
     }
@@ -458,14 +460,15 @@ export class Volcanics implements System {
     grid.fill(Infinity)
     const res = data.resolution
     const spans = Math.max(1, res - 1)
+    const spanScale = spans / nCells
     const heights = data.heights
     for (let gz = 0; gz < nCells; gz++) {
-      const iz0 = Math.floor((gz / nCells) * spans)
-      const iz1 = Math.min(res - 1, Math.ceil(((gz + 1) / nCells) * spans))
+      const iz0 = Math.floor(gz * spanScale)
+      const iz1 = Math.min(res - 1, Math.ceil((gz + 1) * spanScale))
       const row = gz * nCells
       for (let gx = 0; gx < nCells; gx++) {
-        const ix0 = Math.floor((gx / nCells) * spans)
-        const ix1 = Math.min(res - 1, Math.ceil(((gx + 1) / nCells) * spans))
+        const ix0 = Math.floor(gx * spanScale)
+        const ix1 = Math.min(res - 1, Math.ceil((gx + 1) * spanScale))
         let minH = Infinity
         for (let iz = iz0; iz <= iz1; iz++) {
           const base = iz * res
@@ -637,7 +640,10 @@ export class Volcanics implements System {
     if (sameCam) return
     for (let i = 0; i < this.meshes.length; i++) {
       const m = this.meshes[i]
-      shiftTo(m.mesh, nearestImage(m.x, camX, size) - m.x, nearestImage(m.z, camZ, size) - m.z, m.worldUv)
+      const dmx = m.x - camX, dmz = m.z - camZ
+      const ox = dmx <= half && dmx >= -half ? 0 : nearestImage(m.x, camX, size) - m.x
+      const oz = dmz <= half && dmz >= -half ? 0 : nearestImage(m.z, camZ, size) - m.z
+      shiftTo(m.mesh, ox, oz, m.worldUv)
     }
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth
     // of a tile past its nearest image: the restart then happens rarely and the vent that
