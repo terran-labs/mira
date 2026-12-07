@@ -93,6 +93,8 @@ let lastUpdSize = Number.NaN
 let lastUpdCurve = Number.NaN
 let lastUpdEye = Number.NaN
 let cachedR = Infinity
+let cachedInvR = 0
+let cachedFinite = false
 
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
@@ -102,11 +104,13 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
     lastUpdSize = size
     lastUpdCurve = cv
     cachedR = curveRadius(size, cv)
+    cachedFinite = Number.isFinite(cachedR)
+    cachedInvR = cachedFinite ? 1 / cachedR : 0
     lastUpdEye = Number.NaN
   }
   const R = cachedR
-  const finite = Number.isFinite(R)
-  state.set(cameraPosition.x, cameraPosition.z, finite ? 1 / R : 0)
+  const finite = cachedFinite
+  state.set(cameraPosition.x, cameraPosition.z, cachedInvR)
   curveR = finite ? R : 0
   if (eye !== lastUpdEye) {
     lastUpdEye = eye
@@ -232,14 +236,14 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
   const out = float(0).toVar()
   If(invR.greaterThan(0), () => {
     const R = curveRadiusU
-    const d = vec2(worldPoint.x, worldPoint.z).sub(curveState.xy).length()
+    const d = worldPoint.xz.sub(curveState.xy).length()
     const t = d.mul(invR).min(Math.PI).toVar()
     const r = R.add(worldPoint.y).toVar()
     const st = sin(t).toVar(), ct = cos(t).toVar()
     // In the plane through the camera, the point and the planet's centre: the point's drawn place,
     // the line from it to the camera, and the surface's normal there.
-    const vx = r.mul(st).negate().toVar(), vy = camera.y.sub(worldPoint.y).sub(r.mul(ct.sub(1))).toVar()
-    out.assign(vx.mul(st).add(vy.mul(ct)).mul(inverseSqrt(max(vx.mul(vx).add(vy.mul(vy)), 1e-12))))
+    const vxy = vec2(r.mul(st).negate(), camera.y.sub(worldPoint.y).sub(r.mul(ct.sub(1)))).toVar()
+    out.assign(vxy.dot(vec2(st, ct)).mul(inverseSqrt(max(vxy.dot(vxy), 1e-12))))
   }).Else(() => {
     const toCam = camera.sub(worldPoint).toVar()
     out.assign(toCam.y.mul(inverseSqrt(max(toCam.dot(toCam), 1e-12))))
@@ -257,21 +261,29 @@ export const curveInverseRadius = curveState.z
 
 /** Bend the pivot onto its spherical shell and rotate its local up into the radial normal. */
 export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
-  if (!bend.z) return out.identity()
+  const invR = bend.z
+  if (!invR) return out.identity()
   const dx = pivot.x - bend.x, dz = pivot.z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
   if (!d) return out.identity()
-  const angle = Math.min(Math.PI, d * bend.z)
-  const s = Math.sin(angle), c = Math.cos(angle), u = dx / d, v = dz / d
-  const k = c - 1
+  const angle = Math.min(Math.PI, d * invR)
+  const s = Math.sin(angle), c = Math.cos(angle), invD = 1 / d, u = dx * invD, v = dz * invD
+  const k = c - 1, ku = k * u, kv = k * v, kuv = ku * v
   out.set(
-    1 + k * u * u, s * u, k * u * v, 0,
+    1 + ku * u, s * u, kuv, 0,
     -s * u, c, -s * v, 0,
-    k * u * v, s * v, 1 + k * v * v, 0,
+    kuv, s * v, 1 + kv * v, 0,
     0, 0, 0, 1,
   )
   rotatedPivot.copy(pivot).applyMatrix4(out)
-  curveOffsetAt(bend, pivot.x, pivot.y, pivot.z, offsetPivot)
+  // Reuse d, s, c, k instead of calling curveOffsetAt (which recomputed sqrt, sin, cos).
+  if (d >= 1e-6) {
+    const r = 1 / invR + pivot.y
+    const ok = r * s * invD - 1
+    offsetPivot.set(dx * ok, r * k, dz * ok)
+  } else {
+    offsetPivot.set(0, 0, 0)
+  }
   return out.setPosition(offsetPivot.add(pivot).sub(rotatedPivot))
 }
 
