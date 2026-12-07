@@ -23,22 +23,34 @@ export interface PlayerWhereabouts {
 
 /** Countries people habitually name by their short form; everything else by its English name. */
 const SHORT_COUNTRIES: Record<string, string> = { US: 'USA', GB: 'UK', AE: 'UAE' }
+const ISO2_RE = /^[A-Z]{2}$/
+const CTRL_RE = /[\u0000-\u001f\u007f]/g
+const WS_RE = /\s+/g
+const countryCache = new Map<string, string>()
 let regionNames: Intl.DisplayNames | null | undefined
 
 /** "USA", "UK", "Germany"; null for anything that is not a two-letter code. */
 export function countryName(code: string | undefined): string | null {
-  const upper = code?.trim().toUpperCase()
-  if (!upper || !/^[A-Z]{2}$/.test(upper)) return null
-  if (SHORT_COUNTRIES[upper]) return SHORT_COUNTRIES[upper]
+  if (!code) return null
+  const upper = code.trim().toUpperCase()
+  if (!ISO2_RE.test(upper)) return null
+  const short = SHORT_COUNTRIES[upper]
+  if (short) return short
+  const cached = countryCache.get(upper)
+  if (cached !== undefined) return cached
   if (regionNames === undefined) {
     try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }) } catch { regionNames = null }
   }
-  try { return regionNames?.of(upper) ?? upper } catch { return upper }
+  let resolved = upper
+  try { resolved = regionNames?.of(upper) ?? upper } catch { resolved = upper }
+  countryCache.set(upper, resolved)
+  return resolved
 }
 
 /** A short single-line piece of text from the wire: trimmed, no control characters, capped. */
 function clean(text: string | undefined, max = 32): string {
-  return (text ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+  if (!text) return ''
+  return text.replace(CTRL_RE, '').replace(WS_RE, ' ').trim().slice(0, max)
 }
 
 /** The device word shown: the model when the browser offered one, otherwise the label. */
@@ -62,8 +74,14 @@ export const LABEL_SEPARATOR = ' • '
  */
 export function rowLabels(who: PlayerWhereabouts): string[] {
   const device = deviceName(who)
-  const levels = [placeName(who, true), placeName(who, false)].map(place => [device, place].filter(Boolean).join(LABEL_SEPARATOR))
-  return levels.filter((text, index) => text && levels.indexOf(text) === index)
+  const country = countryName(who.country)
+  const region = country ? clean(who.region, 40) : ''
+  const fullPlace = country ? (region && region !== country ? `${region}, ${country}` : country) : ''
+  const shortPlace = country ?? ''
+  const first = device && fullPlace ? `${device}${LABEL_SEPARATOR}${fullPlace}` : device || fullPlace
+  const second = device && shortPlace ? `${device}${LABEL_SEPARATOR}${shortPlace}` : device || shortPlace
+  if (!first) return second ? [second] : []
+  return second && second !== first ? [first, second] : [first]
 }
 
 /**
@@ -73,5 +91,6 @@ export function rowLabels(who: PlayerWhereabouts): string[] {
  */
 export function labelLevel(available: number, nameWidth: number, fixedWidth: number, labelWidths: readonly number[], gap = 8): number {
   const room = available - nameWidth - fixedWidth - gap
-  return labelWidths.findIndex(width => width <= room)
+  for (let i = 0; i < labelWidths.length; i++) if (labelWidths[i] <= room) return i
+  return -1
 }
