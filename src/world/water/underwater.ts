@@ -28,7 +28,11 @@ import {
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
-import { waterDepthZones } from '../../../shared/previewParams'
+import { waterDepthZones, waterMireNightGlow } from '../../../shared/previewParams'
+import {
+  ALGAL_BANDS, ALGAL_FROM, ALGAL_TO, BAND_LEVEL, BIOFILM_LEVEL, BOUNCE_LEVEL, MIRE_AMBER, MIRE_JADE, MIRE_OLIVE, MIST_FALLOFF, MIST_HEIGHT,
+  MIST_LEVEL, MURK_LEVEL, UNDERSIDE_LEVEL, VENT_HEIGHT, VENT_LEVEL, VENT_RADIUS, VENT_SPREAD, mireGlowStrength, mireGlowUniforms, mireSkyGlow, setMireVents,
+} from './mireGlow'
 import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
@@ -40,6 +44,8 @@ import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+
+type N = any // TSL node
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
@@ -131,6 +137,7 @@ export class Underwater {
   private readonly lightingOut = { ambient: 1, direct: 1 }
   private readonly lookOut = { transmission: 1, extinction: 0.06, red: 0, green: 0, blue: 0 }
   private active = false
+  private readonly skyGlow: [number, number, number] = [0, 0, 0]
   private readonly settings: UnderwaterSettings = { ...UNDERWATER_DEFAULTS, shallow: [...UNDERWATER_DEFAULTS.shallow], deep: [...UNDERWATER_DEFAULTS.deep] }
   private look = -1
 
@@ -144,6 +151,9 @@ export class Underwater {
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
     const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
+    // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
+    const mire: N = mireGlowUniforms.strength
+    const jade = vec3(...MIRE_JADE), olive = vec3(...MIRE_OLIVE), amber = vec3(...MIRE_AMBER)
     const depths = new T.Vector2()
     let lastCausticDepthVal = NaN
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
@@ -224,6 +234,36 @@ export class Underwater {
       If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
         lit.mulAssign(mix(float(1), pixelTransmission, here))
       })
+      // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
+      // light reaches the undersides of what hangs over them. Added as light of the surface's own,
+      // so the water between it and the lens dims and tints it like anything else.
+      if (!waterSurfaceMaterials.has(builder.material)) {
+        If(mire.greaterThan(0.001), () => {
+          // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
+          const dpx = p.dFdx()
+          const dpy = p.dFdy()
+          If(below.greaterThan(1).and(here.greaterThan(0.001)).and(distSq.lessThan(14400)), () => {
+            const flat = dpx.cross(dpy).toVar()
+            // Which way the surface faces: the derivative normal, turned toward the lens.
+            const toward = flat.dot(cameraPosition.sub(p))
+            const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
+            const deep = smoothstep(1, 6, below)
+            const glow = vec3(0).toVar()
+            If(up.greaterThan(0.15), () => {
+              // Broad mats with bare mud between them (mireGlow.ts biofilmMats), breathing slowly.
+              const a = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).mul(sin(p.z.mul(0.23).sub(sin(p.x.mul(0.11)).mul(1.3))))
+              const fine = sin(p.x.mul(0.71).add(p.z.mul(0.37))).mul(sin(p.z.mul(0.83).sub(p.x.mul(0.29))))
+              const mats = smoothstep(0.08, 0.62, a.mul(0.72).add(fine.mul(0.28)).add(0.22))
+              const breath = sin(time.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
+              const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
+              glow.assign(mix(jade, amber, warm).mul(mats.mul(breath).mul(smoothstep(0.15, 0.6, up)).mul(BIOFILM_LEVEL)))
+            }).ElseIf(up.lessThan(-0.15), () => {
+              glow.assign(mix(jade, amber, float(0.5)).mul(smoothstep(0.15, 0.6, up.negate()).mul(smoothstep(4, 22, below)).mul(BOUNCE_LEVEL)))
+            })
+            lit.addAssign(glow.mul(mire.mul(deep).mul(here)))
+          })
+        })
+      }
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
@@ -295,6 +335,67 @@ export class Underwater {
           // The last tenth of a submerged ridge dissolves over a visibility length.
           const residual = kept.mul(smoothstep(0, 0.1, kept))
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+          // The Mire by night: the water's own light along the sight line.
+          If(mire.greaterThan(0.001), () => {
+            const medium = float(1).sub(kept)
+            // Murk: a faint glow all through the water, in slow drifting patches.
+            const reach = waterDist.min(34).toVar()
+            const mid = cameraPosition.add(view.mul(reach.mul(0.5))).toVar()
+            const patch = sin(mid.x.mul(0.07).add(time.mul(0.05))).mul(sin(mid.z.mul(0.09).sub(time.mul(0.04)))).mul(sin(mid.y.mul(0.11).add(time.mul(0.03)))).mul(0.3).add(0.7)
+            // Bands: suspended algae in level strata, read a third and four fifths of the way along.
+            const band = (depth: N): N => {
+              let sum: N = null
+              for (const [at, half] of ALGAL_BANDS) {
+                const d = depth.sub(at).mul(1 / half)
+                const g = exp(d.mul(d).negate())
+                sum = sum ? sum.add(g) : g
+              }
+              return sum.min(1).mul(smoothstep(ALGAL_FROM, ALGAL_FROM + 4, depth)).mul(float(1).sub(smoothstep(ALGAL_TO - 6, ALGAL_TO, depth)))
+            }
+            const camDepth = causticLevel.sub(cameraPosition.y).toVar()
+            const bands = band(camDepth.sub(view.y.mul(reach.mul(0.3)))).add(band(camDepth.sub(view.y.mul(reach.mul(0.8))))).mul(0.5)
+            const glow = olive.mul(patch.mul(MURK_LEVEL)).add(jade.mul(bands.mul(BAND_LEVEL))).mul(medium).toVar()
+            // Mist: a sight line that ends on something under the water runs its last stretch
+            // through the light that lies over the bed.
+            If(emerges.not(), () => {
+              const inMist = waterDist.min(float(MIST_HEIGHT).div(view.y.abs().max(0.12))).toVar()
+              const amount = float(1).sub(exp(inMist.mul(-1 / (MIST_FALLOFF * 3))))
+              const far = exp(waterDist.sub(inMist.mul(0.5)).mul(extinction).negate())
+              glow.addAssign(mix(jade, amber, float(0.25)).mul(amount.mul(far).mul(smoothstep(8, 20, camDepth.sub(view.y.mul(waterDist)))).mul(MIST_LEVEL)))
+            })
+            // The underside of the surface: a warm green sheen where a line looking up reaches it.
+            If(view.y.greaterThan(0.02), () => {
+              const toSurface = camDepth.max(0).div(view.y).toVar()
+              // The surface's own pixels always carry it: a wave's trough hangs below the level
+              // the line is measured to, and would otherwise show as a dark blot in the sheen.
+              const reaches = waterSurfaceMaterials.has(builder.material) ? float(1).greaterThan(0) : waterDist.greaterThanEqual(toSurface.mul(0.97))
+              If(reaches, () => {
+                const at = cameraPosition.xz.add(view.xz.mul(toSurface)).toVar()
+                const mottle = sin(at.x.mul(0.21).add(time.mul(0.08))).mul(sin(at.y.mul(0.17).sub(time.mul(0.06)))).mul(0.4)
+                  .add(sin(at.x.mul(0.57).sub(at.y.mul(0.43)).add(time.mul(0.05))).mul(0.15)).add(0.55)
+                glow.addAssign(mix(jade, amber, float(0.35)).mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(smoothstep(0.02, 0.3, view.y)).mul(UNDERSIDE_LEVEL)))
+              })
+            })
+            // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
+            const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
+            const thick = inverseSqrt(flatSq).min(2.5)
+            for (const vent of mireGlowUniforms.vents) {
+              If(vent.w.greaterThan(0.5), () => {
+                const along = vent.xz.sub(cameraPosition.xz).dot(flat).div(flatSq).clamp(0, waterDist).toVar()
+                const at = cameraPosition.add(view.mul(along)).toVar()
+                const height = at.y.sub(vent.y).toVar()
+                If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
+                  // The wisp wanders as it rises.
+                  const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(height.mul(0.04).add(0.25))
+                  const off = at.xz.sub(vent.xz).sub(sway).toVar()
+                  const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS)
+                  const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(smoothstep(0, 1.5, height)).mul(float(1).sub(smoothstep(VENT_HEIGHT * 0.45, VENT_HEIGHT, height)))
+                  glow.addAssign(mix(jade, amber, float(0.55)).mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+                })
+              })
+            }
+            water.addAssign(glow.mul(mire))
+          })
         })
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
@@ -442,6 +543,11 @@ export class Underwater {
       this.syncTintHue()
       this.extinction.value = look.extinction + wash * 0.3
     }
+    // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
+    const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
+    const glow = mireGlowStrength({ setting: waterMireNightGlow.value, look: this.look, sunY, kind: inWater ? 'water' : null })
+    mireGlowUniforms.strength.value = glow
+    if (glow > 0) setMireVents(this.terrain.thermalVentSites?.(), p.x, p.z, surface, (this.terrain as { wrapSize?: number }).wrapSize ?? 0)
     // Caustics under the camera's water, or on the bed of a water sea seen from above it.
     // A frozen sea is ice, not water: no caustics on what lies under it.
     if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
@@ -475,7 +581,11 @@ export class Underwater {
     // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
     waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
-    if (sky) { sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
+    if (sky) {
+      sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value
+      const c = this.tint.value, lift = glow > 0 ? mireSkyGlow(glow, mDepth, this.extinction.value, this.skyGlow) : NO_GLOW
+      sky.underwaterTint.value.set(c.r + lift[0], c.g + lift[1], c.b + lift[2])
+    }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
     const perPixel = nearSea
     this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1
@@ -563,6 +673,7 @@ export class Underwater {
 }
 
 const SLOPE_SCRATCH = { sx: 0, sz: 0 }
+const NO_GLOW: readonly [number, number, number] = [0, 0, 0]
 
 /** Sample local liquid slope without crossing shoreline edges onto lower bodies or terrain. */
 export function liquidSurfaceSlope(

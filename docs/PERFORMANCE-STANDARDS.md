@@ -108,6 +108,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
 | `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
+| `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
@@ -156,6 +157,8 @@ Lava banks (beta preview `lava.bankStyle`, issue #401, 6 December 2026; `src/wor
 - Ground cover asks one more distance question of a cell beside lava when it is planted.
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
+
+The Mire's night glow (`water.mireNightGlow`, beta preview, issue #402, 6 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 

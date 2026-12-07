@@ -7,6 +7,12 @@
  * space that tiles round the camera (its position is wrapped into the box centred on the lens),
  * so motes stay put in the world as you move and never run out. Shown only while the camera is
  * in a liquid; the count is a share of the quality level's particle budget.
+ *
+ * In the Mire's water by night (mireGlow.ts, issue #402) the same motes are plankton: larger,
+ * jade with a share of amber, gathered into drifting clusters with dark water between, each
+ * pulsing on its own slow rhythm, and parting round a hull as the wake's plankton does. One
+ * uniform turns them; the batch, its material and its place in the water's draw order are the
+ * same.
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
@@ -15,12 +21,15 @@ import { qualityBudget } from '../../core/quality'
 import { planktonWake } from '../../../shared/previewParams'
 import { samplePlanktonSources, type PlanktonSource } from '../../vehicles/effects'
 import type { Game } from '../../core/Game'
+import { MIRE_AMBER, MIRE_JADE, mireGlowUniforms } from './mireGlow'
 
 /** Edge of the box of motes round the camera, metres. */
 const BOX = 14
 const WHITE = new T.Color(1, 1, 1)
 /** Largest batch: the Ultra share. */
 export const MOTE_CAPACITY = 480
+/** How many times the level's motes the Mire's plankton veils draw (never past the batch). */
+export const VEIL_MOTES = 3
 /** Motes for a level's particle budget: a tenth of it, at most the batch. */
 export const motesFor = (particles: number) => Math.max(0, Math.min(MOTE_CAPACITY, Math.floor(particles * 0.1)))
 
@@ -34,6 +43,8 @@ export class Motes {
   /** The liquid's surface at the lens while the view is split by it (else far above): motes stay under it. */
   private readonly surface = uniform(1e9)
   private readonly plankton = uniform(0)
+  /** Motes part round hulls: the wake's plankton is on, or the Mire's veils are out. */
+  private readonly parting = uniform(0)
   private readonly sources: PlanktonSource[] = Array.from({ length: 2 }, () => ({
     hull: new T.Vector3(), velocity: new T.Vector4(0,0,0,0), axis: new T.Vector4(0,0,-1,.8),
     lamps: [new T.Vector4(0,0,0,0), new T.Vector4(0,0,0,0)],
@@ -55,6 +66,8 @@ export class Motes {
     g.instanceCount = 0
     for (const u of [this.amount, this.lava, this.tint, this.surface]) (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     const seed = attribute('moteSeed', 'vec4')
+    /** 0 to 1: the Mire's night glow, which turns the silt into plankton veils. */
+    const veil = mireGlowUniforms.strength
     // Water silt drifts slowly sideways and sinks a little; lava grit rises fast and curls.
     const drift = mix(vec3(0.12, -0.03, 0.07), vec3(0.15, 0.9, -0.1), this.lava).mul(time)
     const home = seed.xyz.mul(BOX).add(drift)
@@ -75,7 +88,7 @@ export class Motes {
         const curl = vec3(sin(time.mul(0.7).add(seed.w.mul(30))), 0, sin(time.mul(0.6).add(seed.x.mul(30)))).mul(mix(float(0.15), float(0.6), this.lava))
         const atPos = out.add(curl).toVar()
         out.assign(atPos)
-        If(this.plankton.greaterThan(0), () => {
+        If(this.parting.greaterThan(0), () => {
           for (const source of sources) {
             If(source.velocity.w.greaterThan(0.001), () => {
               const flow = source.velocity.xyz
@@ -107,13 +120,27 @@ export class Motes {
         If(inLiquid.greaterThan(0.001), () => {
           const localLen = localLenSq.sqrt().toVar()
           const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
-          const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
-          out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)))
+          const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65).toVar()
+          const level = mix(float(0.35), float(0.9), this.lava).toVar()
+          If(veil.greaterThan(0.001), () => {
+            // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
+            // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
+            const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
+            const pulse = swell.mul(swell).mul(swell).mul(swell).mul(0.78).add(0.22)
+            // Clusters: plankton gathers where three slow waves through the water agree, and the
+            // water between is left dark. The waves drift, so the veils do.
+            const at = displaced
+            const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6))
+            const cluster = smoothstep(-0.05, 0.75, gather)
+            twinkle.assign(mix(twinkle, pulse.mul(cluster).mul(1.5), veil))
+            level.assign(mix(level, float(0.8), veil))
+          })
+          out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level))
         })
       })
       return out
     })().toVar()
-    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava), float(0)).toVar()
+    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava).mul(mix(float(1), float(2.4), veil)), float(0)).toVar()
     material.scaleNode = vec2(size, size)
     const disc = Fn(() => {
       const out = float(0).toVar()
@@ -160,6 +187,11 @@ export class Motes {
             col.assign(vec3(.25,.71,.69))
           })
         })
+        // The Mire's plankton: jade, with about a quarter of the motes amber. No other hue.
+        If(veil.greaterThan(0.001), () => {
+          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), smoothstep(0.7, 0.78, seed.z))
+          col.assign(mix(col, hue.mul(1.5), veil))
+        })
       })
       return col
     })()
@@ -180,7 +212,9 @@ export class Motes {
    * at a liquid's surface, is its height there: motes then hang only below it.
    */
   update(kind: 'water' | 'lava' | null, amount: number, tint: T.Color, surface = Infinity): void {
-    const count = kind && amount > 0.01 ? motesFor(qualityBudget().particles) : 0
+    // The Mire's plankton veils are clusters with dark water between: three times the motes, within the batch.
+    const veils = kind === 'water' && mireGlowUniforms.strength.value > 0 ? VEIL_MOTES : 1
+    const count = kind && amount > 0.01 ? Math.min(MOTE_CAPACITY, motesFor(qualityBudget().particles) * veils) : 0
     if (count === 0 && this.warmed && !this.mesh.visible && this.amount.value === 0) return
     this.surface.value = Number.isFinite(surface) ? surface : 1e9
     this.mesh.geometry.instanceCount = count
@@ -199,7 +233,8 @@ export class Motes {
 
   updatePlankton(game: Game, wet: boolean) {
     this.plankton.value = wet && this.count > 0 ? planktonWake.value : 0
-    if (this.plankton.value) samplePlanktonSources(game, this.sources)
+    this.parting.value = this.plankton.value > 0 || (wet && this.count > 0 && mireGlowUniforms.strength.value > 0) ? 1 : 0
+    if (this.parting.value) samplePlanktonSources(game, this.sources)
   }
 
   get count(): number { return this.mesh.geometry.instanceCount }

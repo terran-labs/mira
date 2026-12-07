@@ -85,6 +85,16 @@ The underwater depth preview moves from sunlit turquoise through sapphire to dar
 - Caustics are water's own dapple: three crossed wave trains bent by a slow warp. Never a honeycomb, tile or other regular grid (the owner, 6 December 2026, on a net of hexagons on the bed 11 m down: "This is hideous. Caustics looked great yesterday."). The lattice-drawn network and its setting, `water.voronoiCaustics`, are removed. Caustics are focused sunlight: they thin from 12 m down and are exactly gone by 30 m, so a deep dark floor carries no net of light.
 - Silt a wheel stirs from the bed is heavy and the water holds it: a cloud blooms slowly, barely lifts and hangs for several seconds. It never balloons or shoots upward like dust in air.
 
+**The Mire's water glows by night (owner approved all five techniques, 6 December 2026, `#402`; beta preview `water.mireNightGlow`).** A dive in the Mire after dark was a black screen at 56 m. With the preview on (`src/world/water/mireGlow.ts`, drawn in `src/world/water/underwater.ts` and `src/world/water/motes.ts`):
+
+- The water is never black. Its own faint olive-jade light fills the murk in slow drifting patches, so the bed, slopes and reefs read as silhouettes at any depth.
+- Light gathers by depth: level bands of suspended algae between 15 and 60 m down, and a mist of light over the bed that thins upward and is gone 14 m above it.
+- The bed wears mottled mats of biofilm with bare mud between them, breathing slowly. Their light reaches the undersides of hulls and rock that hang over them.
+- The motes round the lens are plankton: jade, about a quarter of them amber, gathered into drifting clusters with dark water between, each pulsing on its own period of 11 to 29 seconds. They part round a hull.
+- Fissures in the bed breathe wisps of glowing gas that wander as they rise, landmarks from tens of metres away. Looking up, the underside of the surface carries a warm green sheen.
+- The palette is olive, jade and amber only. No blue, violet or neon, and nothing sparkles. Headlights stay the brightest thing in the water.
+- It is the Mire's alone and the night's alone: it rises as daylight goes, and by day, on every other world and in lava the water is exactly as it was.
+
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
