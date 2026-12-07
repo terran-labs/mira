@@ -30,6 +30,7 @@ export async function serveStable({ dir, port }) {
   const { Room, CLOCK_MS = 1000 } = await tsImport(pathToFileURL(join(snapshot, 'server/room.ts')).href, options);
   const { maxClientFrameBytes } = await tsImport(pathToFileURL(join(snapshot, 'shared/protocol.ts')).href, options);
   const { roomName } = await tsImport(pathToFileURL(join(snapshot, 'server/util.ts')).href, options);
+  const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, options);
   const { WebSocketServer, WebSocket } = loadDep('ws');
   const rooms = new Map();
   // The room's own clock, as server/dev.ts and the Worker run it. A snapshot frozen before
@@ -72,10 +73,12 @@ export async function serveStable({ dir, port }) {
     if (url.pathname !== '/ws') { socket.destroy(); return; }
     sockets.handleUpgrade(req, socket, head, ws => {
       const name = roomName(url.searchParams.get('room'));
+      // Match the Worker's request channel so a beta playtest keeps its advertised sky on welcome.
+      const channel = channelOf((req.headers.host ?? '').replace(/:\d+$/, ''));
       let room = rooms.get(name);
-      if (!room) { room = new Room(name); rooms.set(name, room); }
+      if (!room) { room = new Room(name, { channel }); rooms.set(name, room); }
       const peer = { send: data => { if (ws.readyState === WebSocket.OPEN) ws.send(data); }, close: (code, reason) => ws.close(code, reason) };
-      room.connect(peer);
+      room.connect(peer, channel);
       ws.on('message', (data, binary) => {
         const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
         room.receive(peer, binary ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.toString());
