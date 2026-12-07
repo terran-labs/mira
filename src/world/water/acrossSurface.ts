@@ -82,7 +82,6 @@ export class AcrossSurface {
   private originY = 0
   private originSurface = -Infinity
   private fixedFar = false
-  private readonly centre = { x: 0, y: 0, z: 0 }
 
   /** Start a frame: where the camera is, and the liquid height (water only; -Infinity for none). */
   begin(cameraBelow: boolean, surface: Surface, cameraSurface = -Infinity): void {
@@ -121,8 +120,10 @@ export class AcrossSurface {
   /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
   treeFixed(root: THREE.Object3D, y: number, surface: number): void {
     const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
-    if (!Number.isFinite(refSurface) || Math.abs(y - refSurface) > SIDE_HYSTERESIS) {
-      this.fixedFar = Number.isFinite(refSurface) && (this.cameraBelow ? y - refSurface > SIDE_HYSTERESIS : y - refSurface < -SIDE_HYSTERESIS)
+    const hasSurface = Number.isFinite(refSurface)
+    const delta = hasSurface ? y - refSurface : 0
+    if (!hasSurface || delta > SIDE_HYSTERESIS || delta < -SIDE_HYSTERESIS) {
+      this.fixedFar = hasSurface && (this.cameraBelow ? delta > SIDE_HYSTERESIS : delta < -SIDE_HYSTERESIS)
       if (root.children.length === 0) { if (root.visible) this.placeFixed(root) }
       else root.traverseVisible(this.placeFixed)
       return
@@ -147,16 +148,17 @@ export class AcrossSurface {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
     const geometry = mesh.geometry
-    if (!geometry.boundingSphere) geometry.computeBoundingSphere()
-    const c = geometry.boundingSphere!.center, e = mesh.matrixWorld.elements
+    let bs = geometry.boundingSphere
+    if (!bs) { geometry.computeBoundingSphere(); bs = geometry.boundingSphere! }
+    const c = bs.center, e = mesh.matrixWorld.elements
     if (c.x === 0 && c.y === 0 && c.z === 0) {
       this.place(mesh, e[13], this.surface(e[12], e[14]))
       return
     }
-    this.centre.x = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12]
-    this.centre.y = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13]
-    this.centre.z = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14]
-    this.place(mesh, this.centre.y, this.surface(this.centre.x, this.centre.z))
+    const cx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12]
+    const cy = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13]
+    const cz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14]
+    this.place(mesh, cy, this.surface(cx, cz))
   }
 
   /** One object whose height is known, against the surface given (falling back to camera water level when submerged over dry land). */
@@ -173,8 +175,11 @@ export class AcrossSurface {
     if (!part) { part = { base: object.renderOrder, applied: object.renderOrder, far: false }; parts.set(object, part) }
     // Someone else set the order since (a tier change, a skin rebuild): that is the new base.
     else if (object.renderOrder !== part.applied) part.base = object.renderOrder
-    const nextFar = farSide(y, refSurface, this.cameraBelow, part.far)
-    const nextOrder = orderFor(part.base, nextFar)
+    const above = y - refSurface
+    const nextFar = this.cameraBelow
+      ? (above > SIDE_HYSTERESIS ? true : above < -SIDE_HYSTERESIS ? false : part.far)
+      : (above < -SIDE_HYSTERESIS ? true : above > SIDE_HYSTERESIS ? false : part.far)
+    const nextOrder = nextFar ? part.base - BELOW_WATER_SHIFT : part.base
     if (nextFar === part.far && object.renderOrder === nextOrder && part.applied === nextOrder) return
     part.far = nextFar
     object.renderOrder = part.applied = nextOrder
