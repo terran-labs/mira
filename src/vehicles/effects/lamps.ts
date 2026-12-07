@@ -79,7 +79,7 @@ const cachedBuggyPose = { ...LAMP_POSES.buggy }
 
 /** The pose for a vehicle kind (the buggy's landing from the registry; the jet's pods with the headlamp preview on). */
 export function lampPoseFor(kind: string): LampPose {
-  if (kind.startsWith('buggy')) {
+  if (kind === 'buggy' || kind.startsWith('buggy')) {
     cachedBuggyPose.landing = Number(buggyBeamLanding.value)
     return cachedBuggyPose
   }
@@ -107,16 +107,18 @@ export function lampAxis(pose: LampPose, out: T.Vector3, scale = 1): T.Vector3 {
  * `reach`, or null if it stays above it. Marches then bisects to about 2 mm: 34 height samples at most.
  */
 export function groundHit(origin: T.Vector3, dir: T.Vector3, reach: number, heightAt: (x: number, z: number) => number): number | null {
-  const steps = 24, step = reach / steps
+  const ox = origin.x, oy = origin.y, oz = origin.z
+  const dx = dir.x, dy = dir.y, dz = dir.z
+  if (oy - heightAt(ox, oz) <= 0) return 0
+  const steps = 24, step = reach * (1 / 24)
   let prev = 0
-  if (origin.y - heightAt(origin.x, origin.z) <= 0) return 0
   for (let i = 1; i <= steps; i++) {
-    const t = i * step, y = origin.y + dir.y * t
-    if (y - heightAt(origin.x + dir.x * t, origin.z + dir.z * t) <= 0) {
+    const t = i * step
+    if (oy + dy * t - heightAt(ox + dx * t, oz + dz * t) <= 0) {
       let lo = prev, hi = t
       for (let k = 0; k < 10; k++) {
-        const m = (lo + hi) / 2
-        if (origin.y + dir.y * m - heightAt(origin.x + dir.x * m, origin.z + dir.z * m) <= 0) hi = m; else lo = m
+        const m = (lo + hi) * 0.5
+        if (oy + dy * m - heightAt(ox + dx * m, oz + dz * m) <= 0) hi = m; else lo = m
       }
       return hi
     }
@@ -132,10 +134,11 @@ export function groundHit(origin: T.Vector3, dir: T.Vector3, reach: number, heig
  * one to the other, so a lamp dipping through a swell does not snap its beam's length.
  */
 export const WATERLINE_BAND = 0.5
+const INV_WATERLINE_BAND = 1 / WATERLINE_BAND
 /** 0 for a lamp in the air, easing to 1 once it is WATERLINE_BAND metres under water. */
 export function lampWetness(depth: number): number {
   if (!(depth > 0)) return 0
-  const t = Math.min(1, depth / WATERLINE_BAND)
+  const t = Math.min(1, depth * INV_WATERLINE_BAND)
   return t * t * (3 - 2 * t)
 }
 
@@ -167,7 +170,7 @@ export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1,
   spot.distance = pose.reach * boost.reach
   spot.color.copy(BEAM_COLOUR).multiplyScalar(boost.gain)
   const a = lampAxis(pose, spotAxis, lampRangeScale(depth))
-  spot.target.position.set(x + a.x * 20, pose.y * size + a.y * 20, pose.z * size + a.z * 20)
+  spot.target.position.set(x + a.x * 20, py + a.y * 20, pz + a.z * 20)
   return boost.gain
 }
 
