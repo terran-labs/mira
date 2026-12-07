@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Scene, error as rendererError } from 'three/webgpu'
+import { Mesh, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
+import { WaterfallMist } from '../../src/world/water/mist'
 import { Shell } from '../../src/ui/Shell'
 
 function entry(systems: System[], gpuDone: () => Promise<void>) {
@@ -86,6 +87,34 @@ it('opens play after preparation stalls and prevents a late system from drawing'
   await vi.advanceTimersByTimeAsync(5)
   expect(render).toHaveBeenCalledTimes(calls)
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
+})
+
+it('draws distant waterfall mist through the main camera chain before a pinned entry can time out', async () => {
+  let mist: WaterfallMist
+  const { shell, entering } = entry([{
+    drawEntryMist: draw => mist.drawCovered(draw),
+    warmCovered: () => new Promise<void>(() => {}),
+  }], async () => {})
+  const game = shell.game
+  game.camera = new PerspectiveCamera()
+  game.quality = { governor: { auto: false, level: 4 } }
+  mist = new WaterfallMist(game.scene)
+  mist.set([{ x: 500, y: 0, z: 500, height: 12 }], 2048)
+  mist.update(0, 0, 0)
+  const plume = mist.coveredMesh!
+  const other = new Mesh()
+  game.scene.add(other)
+  const draws: boolean[] = []
+  game.postChain = { render: (_renderer: unknown, scene: Scene, camera: PerspectiveCamera) => {
+    draws.push(game.holdDraws && scene === game.scene && camera === game.camera && plume.visible && other.layers.mask === 0)
+  } }
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(draws[0]).toBe(true)
+  expect(plume.visible).toBe(false)
+  expect(other.layers.mask).toBe(1)
+  expect(game.holdDraws).toBe(false)
+  mist.clear()
 })
 
 it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {

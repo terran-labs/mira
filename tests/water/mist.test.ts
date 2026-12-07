@@ -1,4 +1,4 @@
-import { Group, Mesh } from 'three/webgpu'
+import { BackSide, DoubleSide, Group, Mesh } from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WaterfallMist, fallsFromRivers, waterfallMist } from '../../src/world/water/mist'
 
@@ -44,6 +44,28 @@ describe('WaterfallMist', () => {
     }
     expect(maxZ - minZ).toBeGreaterThan(4)
     expect((plume.material as { curved?: boolean }).curved).toBe(true)
+  })
+
+  it('submits the live two-sided plume even when distant and restores it after a failed covered draw', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    mist.set([{ x: 0, y: 0, z: 0, height: 16 }], 2048)
+    mist.update(0, 500, 500)
+    const plume = mist.coveredMesh!
+    expect(plume.visible).toBe(false)
+    expect(() => mist.drawCovered(mesh => {
+      expect(mesh).toBe(group.children[0])
+      expect(mesh.visible).toBe(true)
+      expect(plume.material).toMatchObject({ transparent: true, side: DoubleSide, forceSinglePass: false })
+      plume.material.side = BackSide
+      throw Error('failed back face')
+    })).toThrow('failed back face')
+    expect(plume.visible).toBe(false)
+    expect(plume.material.side).toBe(DoubleSide)
+    waterfallMist.value = 0
+    mist.drawCovered(() => { throw Error('disabled mist') })
+    mist.clear()
+    waterfallMist.value = 1
+    mist.drawCovered(() => { throw Error('absent mist') })
   })
 
   it('propagates river width and normalized flow direction in fallsFromRivers', () => {

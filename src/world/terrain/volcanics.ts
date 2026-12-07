@@ -368,7 +368,11 @@ export class Volcanics implements System {
     this.rebuild()
   }
 
+  drawEntryMist(draw: (root: THREE.Mesh) => void): void { this.mist.drawCovered(draw) }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    const mist = this.mist.coveredMesh
+    if (mist) yield mist
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
     const { settings, lava } = this.sampler.data
     if (this.flowsAreLava && !settings.dry && lava.lake) {
