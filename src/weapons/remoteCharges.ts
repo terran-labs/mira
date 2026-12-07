@@ -35,6 +35,8 @@ export class RemoteCharges {
   private readonly live = new Map<number, Charge>()
   private readonly field: { look: ChargeField; release(): void }
   private readonly at = new THREE.Vector3()
+  private lastAimDt = -1
+  private lastAimAlpha = 0
 
   constructor(private readonly game: Game, private readonly hooks: RemoteChargeHooks) {
     this.field = chargeFieldOf(game)
@@ -45,14 +47,15 @@ export class RemoteCharges {
     if (packed === CHARGE_OFF) { this.end(from); return }
     const said = unpackChargeAim(packed)
     if (!said) return
+    const d = said.d
     let c = this.live.get(from)
     if (!c) {
-      c = { slot: null, charge: said.charge, heard: new THREE.Vector3(), shown: new THREE.Vector3(...said.d), heardAt: 0 }
+      c = { slot: null, charge: said.charge, heard: new THREE.Vector3(), shown: new THREE.Vector3(d[0], d[1], d[2]), heardAt: 0 }
       this.live.set(from, c)
     }
     // Its own count is ahead of ours by the trip here; never step a running charge backwards.
-    c.charge = Math.max(c.charge, said.charge)
-    c.heard.set(...said.d)
+    if (said.charge > c.charge) c.charge = said.charge
+    c.heard.set(d[0], d[1], d[2])
     c.heardAt = this.game.time
   }
 
@@ -73,16 +76,26 @@ export class RemoteCharges {
     if (this.live.size === 0) return
     const time = this.game.time, plasma = thunderPlasmaLook.value
     const posDt = dt > 0 ? dt : 0
-    const chargeStep = posDt / Math.max(0.05, bigRedCharge.value)
-    const aimAlpha = 1 - Math.exp(-posDt * 14)
+    const chargeSec = bigRedCharge.value
+    const chargeStep = posDt / (chargeSec > 0.05 ? chargeSec : 0.05)
+    if (posDt !== this.lastAimDt) {
+      this.lastAimDt = posDt
+      this.lastAimAlpha = 1 - Math.exp(-posDt * 14)
+    }
+    const aimAlpha = this.lastAimAlpha
     for (const [id, c] of this.live) {
       const vehicle = this.hooks.vehicleOf(id)
       if (!vehicle || time - c.heardAt > CHARGE_SILENCE) { this.end(id); continue }
-      c.charge = Math.min(1, c.charge + chargeStep)
+      const nextCharge = c.charge + chargeStep
+      c.charge = nextCharge < 1 ? nextCharge : 1
       // Toward the aim last heard, most of the way in a tenth of a second.
       c.shown.lerp(c.heard, aimAlpha)
-      if (c.shown.lengthSq() < 1e-6) c.shown.copy(c.heard)
-      c.shown.normalize()
+      const lenSq = c.shown.lengthSq()
+      if (lenSq < 1e-6) {
+        c.shown.copy(c.heard).normalize()
+      } else if (Math.abs(lenSq - 1) > 1e-5) {
+        c.shown.multiplyScalar(1 / Math.sqrt(lenSq))
+      }
       if (!plasma) { c.slot?.release(); c.slot = null; continue }
       c.slot ??= this.field.look.claim()
       const o = vehicle.object
@@ -93,7 +106,8 @@ export class RemoteCharges {
 
   /** Drop every charge: a new world, or leaving this one. */
   reset(): void {
-    for (const id of [...this.live.keys()]) this.end(id)
+    for (const c of this.live.values()) c.slot?.release()
+    this.live.clear()
   }
 
   dispose(): void {
