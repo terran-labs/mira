@@ -5,21 +5,29 @@ import { wrapDelta } from '../../shared/wrap'
 export interface RaceRole { id: number; host: boolean; connected: boolean }
 export interface RacePosition { x: number; z: number; heading: number }
 
+const RAD_TO_DEG = 180 / Math.PI
+
 /** Room timestamps use seconds; wire durations use milliseconds. Never infer a new phase. */
 export function raceSeconds(race: Readonly<RaceState>, roomNow: number): number {
-  return Math.ceil(Math.max(0, race.remainingMs - Math.max(0, roomNow - race.updatedAt) * 1000) / 1000)
+  const elapsed = roomNow - race.updatedAt
+  const rem = race.remainingMs - (elapsed > 0 ? elapsed * 1000 : 0)
+  return rem > 0 ? Math.ceil(rem * 0.001) : 0
 }
 export function raceView(race: Readonly<RaceState>, role: Readonly<RaceRole>, roomNow: number) {
   const active = race.phase === 'countdown' || race.phase === 'running'
-  const participant = race.participants.find(p => p.id === role.id)
+  const participants = race.participants
+  let participantStatus: string | undefined
+  for (let i = 0; i < participants.length; i++) {
+    if (participants[i].id === role.id) { participantStatus = participants[i].status; break }
+  }
   const seconds = raceSeconds(race, roomNow)
   const status = race.phase === 'countdown' ? (seconds ? `Starts in ${formatInt(seconds)}` : 'Waiting for start')
     : race.phase === 'running' ? (seconds ? `${formatInt(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')} left` : 'Waiting for result')
     : race.phase === 'finished' ? (race.winnerName ? `${race.winnerName} wins` : 'Race finished')
     : `Race cancelled${race.reason ? `: ${race.reason}` : ''}`
-  return { status, active, leave: role.connected && active && participant?.status === 'racing',
+  return { status, active, leave: role.connected && active && participantStatus === 'racing',
     cancel: role.connected && active && role.host,
-    role: raceRole(participant?.status, active, race.winnerId === role.id) }
+    role: raceRole(participantStatus, active, race.winnerId === role.id) }
 }
 /**
  * The player's own line under the race. Once it is over, nobody is still "Racing": an entrant
@@ -35,5 +43,5 @@ function raceRole(status: string | undefined, active: boolean, won: boolean): st
 /** Nearest wrapped destination, relative to the same heading used by the minimap. */
 export function raceDirection(race: Readonly<RaceState>, self: RacePosition, size: number) {
   const dx = wrapDelta(self.x, race.destination.x, size), dz = wrapDelta(self.z, race.destination.z, size)
-  return { metres: Math.round(Math.hypot(dx, dz)), degrees: Math.atan2(dx, -dz) * 180 / Math.PI + self.heading * 180 / Math.PI }
+  return { metres: Math.round(Math.sqrt(dx * dx + dz * dz)), degrees: (Math.atan2(dx, -dz) + self.heading) * RAD_TO_DEG }
 }
