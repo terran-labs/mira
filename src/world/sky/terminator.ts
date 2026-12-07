@@ -76,8 +76,10 @@ export const terminatorLive = {
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
 export function sphereUp(dx: number, dz: number, invR: number, out: Vec3 = [0, 1, 0]): Vec3 {
-  const d = Math.sqrt(dx * dx + dz * dz)
-  if (!(invR > 0) || d < 1e-9) { out[0] = 0; out[1] = 1; out[2] = 0; return out }
+  if (!(invR > 0)) { out[0] = 0; out[1] = 1; out[2] = 0; return out }
+  const d2 = dx * dx + dz * dz
+  if (d2 < 1e-18) { out[0] = 0; out[1] = 1; out[2] = 0; return out }
+  const d = Math.sqrt(d2)
   const t = Math.min(d * invR, Math.PI), s = Math.sin(t) / d
   out[0] = dx * s; out[1] = Math.cos(t); out[2] = dz * s
   return out
@@ -95,18 +97,21 @@ const _up: Vec3 = [0, 1, 0]
  * direction's height over that point, and at the camera it is the direction unchanged.
  */
 export function localSkyDirection(dx: number, dz: number, invR: number, v: Vec3, out: Vec3 = [0, 0, 0]): Vec3 {
-  const d = Math.sqrt(dx * dx + dz * dz)
-  if (!(invR > 0) || d < 1e-9) { out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; return out }
+  if (!(invR > 0)) { out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; return out }
+  const d2 = dx * dx + dz * dz
+  if (d2 < 1e-18) { out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; return out }
+  const d = Math.sqrt(d2), invD = 1 / d
   const t = Math.min(d * invR, Math.PI), st = Math.sin(t), ct = Math.cos(t)
-  const u = dx / d, w = dz / d
+  const u = dx * invD, w = dz * invD
   const radial = v[0] * u + v[2] * w
-  const radialThere = radial * ct - v[1] * st
-  const upThere = radial * st + v[1] * ct
-  out[0] = v[0] + u * (radialThere - radial)
-  out[1] = upThere
-  out[2] = v[2] + w * (radialThere - radial)
+  const shift = radial * ct - v[1] * st - radial
+  out[0] = v[0] + u * shift
+  out[1] = radial * st + v[1] * ct
+  out[2] = v[2] + w * shift
   return out
 }
+
+const INV_SUN_SPAN = 1 / (1 - SUN_SET_HEIGHT)
 
 /** The sun height the light is sampled at for key `i`: SUN_SET_HEIGHT at 0, straight overhead at the last. */
 export function keyHeight(i: number): number {
@@ -116,7 +121,7 @@ export function keyHeight(i: number): number {
 
 /** Where a sun height falls among the keys, 0 to LIGHT_KEYS - 1. The shader's own mapping. */
 export function keyPosition(height: number): number {
-  return Math.sqrt(clamp((height - SUN_SET_HEIGHT) / (1 - SUN_SET_HEIGHT), 0, 1)) * (LIGHT_KEYS - 1)
+  return Math.sqrt(clamp((height - SUN_SET_HEIGHT) * INV_SUN_SPAN, 0, 1)) * (LIGHT_KEYS - 1)
 }
 
 /**
@@ -147,16 +152,24 @@ export interface TerminatorLight {
  */
 export function directLightAt(height: number, cameraHeight: number, live: TerminatorLight = terminatorLive, out: RGB = [0, 0, 0]): RGB {
   const h = softenedHeight(height, live.softness)
+  let r: number, g: number, b: number
   if (h > SUN_SET_HEIGHT) {
-    const p = keyPosition(h), i = Math.min(LIGHT_KEYS - 2, Math.floor(p)), f = p - i
-    for (let c = 0; c < 3; c++) out[c] = live.sunKeys[i * 3 + c] + (live.sunKeys[i * 3 + 3 + c] - live.sunKeys[i * 3 + c]) * f
+    const p = keyPosition(h), i = Math.min(LIGHT_KEYS - 2, Math.floor(p)), f = p - i, o = i * 3
+    const sk = live.sunKeys
+    r = sk[o] + (sk[o + 3] - sk[o]) * f
+    g = sk[o + 1] + (sk[o + 4] - sk[o + 1]) * f
+    b = sk[o + 2] + (sk[o + 5] - sk[o + 2]) * f
   } else {
     const m = moonShare(h)
-    for (let c = 0; c < 3; c++) out[c] = live.nightLight[c] * m
+    r = live.nightLight[0] * m
+    g = live.nightLight[1] * m
+    b = live.nightLight[2] * m
   }
-  const w = nearWeight(height, cameraHeight)
+  const w = nearWeight(height, cameraHeight), w1 = 1 - w
   // The shader's mix: at w 1 it is the camera's light to the last bit.
-  for (let c = 0; c < 3; c++) out[c] = out[c] * (1 - w) + live.camLight[c] * w
+  out[0] = r * w1 + live.camLight[0] * w
+  out[1] = g * w1 + live.camLight[1] * w
+  out[2] = b * w1 + live.camLight[2] * w
   return out
 }
 
@@ -231,7 +244,9 @@ export function starFrame(direction: (hour: number, declination: number, out: Ve
   direction(hour, 0, _a)
   direction(hour + 6, 0, _b)
   direction(hour, Math.PI / 2, _c)
-  for (let i = 0; i < 3; i++) { out[i] = _a[i]; out[3 + i] = _b[i]; out[6 + i] = _c[i] }
+  out[0] = _a[0]; out[1] = _a[1]; out[2] = _a[2]
+  out[3] = _b[0]; out[4] = _b[1]; out[5] = _b[2]
+  out[6] = _c[0]; out[7] = _c[1]; out[8] = _c[2]
   return out
 }
 const _a: Vec3 = [0, 0, 0], _b: Vec3 = [0, 0, 0], _c: Vec3 = [0, 0, 0]
