@@ -15,7 +15,7 @@ import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendin
 import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
-import { betaPreviewSummary } from '../core/diagnosticSystem'
+import { betaPreviewSummary, systemReportLines } from '../core/diagnosticSystem'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? formatDecimal(value, digits) : 'Unavailable'
 /** Set hidden only when it differs (see showRecommendation). */
@@ -272,10 +272,16 @@ export class PerformancePanel {
     }
     this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', () =>
       void copy(this.source?.diagnosticReport?.(), 'Diagnostics copied.'), { signal })
+    const hitchContext = () => [
+      ...systemReportLines(this.source?.getPerformanceSnapshot() ?? null).filter(line =>
+        /^(Version|Freeze build ID|Source commit|Renderer|Graphics quality|Screen):/.test(line)),
+      `Viewport: ${window.innerWidth} × ${window.innerHeight} CSS px`,
+      `Hitch trace: ${longFrames.tracing ? 'on' : 'off'}`,
+    ]
     this.element.querySelector('[data-performance=copy-hitch]')!.addEventListener('click', () =>
-      void copy(longFrames.playReportLines().join('\n'), 'Hitch log copied.'), { signal })
+      void copy([...hitchContext(), ...longFrames.playReportLines()].join('\n'), 'Hitch log copied.'), { signal })
     this.element.querySelector('[data-performance=download-hitch]')!.addEventListener('click', () => {
-      const json = JSON.stringify(longFrames.hitchReport(), null, 2)
+      const json = JSON.stringify({ ...longFrames.hitchReport(), context: hitchContext() }, null, 2)
       downloadShot(new Blob([json], { type: 'application/json' }), 'mira-hitches.json')
       this.copyTextEl.hidden = true
       this.copyStatusEl.textContent = 'Hitch log download started.'
