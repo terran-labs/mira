@@ -42,29 +42,42 @@ export const ERROR_WORDS: ReadonlySet<string> = new Set((
   'lost_device placeholder _player_ _room_'
 ).split(' ').filter(Boolean))
 
+const ERROR_NAME_RE = /^[A-Z][A-Za-z]{2,30}$/
+const QUOTED_OR_BRACKETED_RE = /'[^']*'|"[^"]*"|`[^`]*`|\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|<[^<>]*>/g
+const WHITESPACE_RE = /\s+/
+const BAD_WORD_RE = /[@?#/\\]|:\/\//
+const LONG_DIGITS_RE = /\d{5,}/g
+const STRIP_CHAR_RE = /[^A-Za-z0-9.,:_'-]/g
+const TRAILING_PUNCT_RE = /[.,:]+$/
+const SHORT_DIGITS_RE = /^\d{1,4}$/
+
 /** A short error class name, else "Error". */
 export function errorName(v: unknown): string {
-  return typeof v === 'string' && /^[A-Z][A-Za-z]{2,30}$/.test(v) ? v : 'Error'
+  return typeof v === 'string' && ERROR_NAME_RE.test(v) ? v : 'Error'
 }
 
 /** See the file comment. `known` replaces the client's own name and room with placeholders. */
 export function reduceMessage(text: unknown, known: { name?: string; room?: string } = {}): string {
   if (typeof text !== 'string') return ''
-  let s = text.slice(0, 2000)
-  for (const [value, mark] of [[known.name, ' _player_ '], [known.room, ' _room_ ']] as const) {
-    if (value && value.length >= 2) s = s.split(value).join(mark)
-  }
+  let s = text.length > 2000 ? text.slice(0, 2000) : text
+  if (known.name && known.name.length >= 2) s = s.split(known.name).join(' _player_ ')
+  if (known.room && known.room.length >= 2) s = s.split(known.room).join(' _room_ ')
   // Quoted and bracketed text, a few levels deep.
-  for (let i = 0; i < 3; i++) s = s.replace(/'[^']*'|"[^"]*"|`[^`]*`|\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|<[^<>]*>/g, ' ')
-  const words = s.split(/\s+/).filter((w) => w && !/[@?#/\\]|:\/\//.test(w))
+  for (let i = 0; i < 3; i++) s = s.replace(QUOTED_OR_BRACKETED_RE, ' ')
+  const words = s.split(WHITESPACE_RE)
   const kept: string[] = []
-  for (const raw of words) {
-    const w = raw.replace(/\d{5,}/g, 'N').replace(/[^A-Za-z0-9.,:_'-]/g, '')
-    const bare = w.replace(/[.,:]+$/, '')
-    const ok = /^\d{1,4}$/.test(bare) || ERROR_WORDS.has(bare.toLowerCase())
+  let lastCollapsed = false
+  for (let i = 0; i < words.length; i++) {
+    const raw = words[i]
+    if (!raw || BAD_WORD_RE.test(raw)) continue
+    const w = raw.replace(LONG_DIGITS_RE, 'N').replace(STRIP_CHAR_RE, '')
+    const bare = w.replace(TRAILING_PUNCT_RE, '')
+    const ok = SHORT_DIGITS_RE.test(bare) || ERROR_WORDS.has(bare.toLowerCase())
     const token = ok ? w : '_' + (w.length > bare.length ? w.slice(bare.length) : '')
-    if (token.startsWith('_') && !ok && kept.at(-1)?.startsWith('_') && !kept.at(-1)!.startsWith('_player_') && !kept.at(-1)!.startsWith('_room_')) continue
+    const isCollapsedPlaceholder = !ok && token.startsWith('_')
+    if (isCollapsedPlaceholder && lastCollapsed) continue
     kept.push(token)
+    lastCollapsed = token.startsWith('_') && !token.startsWith('_player_') && !token.startsWith('_room_')
   }
   return kept.join(' ').slice(0, MESSAGE_MAX).trim()
 }
@@ -74,5 +87,13 @@ const FRAME = /^\/(?:assets\/[A-Za-z0-9._-]{1,80}\.js|src\/[A-Za-z0-9/._-]{1,160
 /** Frames joined by " < ": only those of our own bundle's shape; at most three. */
 export function cleanFrames(v: unknown): string {
   if (typeof v !== 'string') return ''
-  return v.split(' < ').filter((f) => FRAME.test(f)).slice(0, 3).join(' < ')
+  const parts = v.split(' < ')
+  const out: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    if (FRAME.test(parts[i])) {
+      out.push(parts[i])
+      if (out.length === 3) break
+    }
+  }
+  return out.join(' < ')
 }
