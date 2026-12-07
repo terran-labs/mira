@@ -61,17 +61,37 @@ const WORD_VOICE = new Map<string, VoiceId>()
 export const ROLE_WORDS: ReadonlySet<string> = new Set(Object.values(ROLE_VOICES).flat().map((w) => w.toLowerCase()))
 for (const v of Object.keys(ROLE_VOICES) as VoiceId[]) for (const w of ROLE_VOICES[v]) if (!WORD_VOICE.has(w.toLowerCase())) WORD_VOICE.set(w.toLowerCase(), v)
 
+const VOICE_SPLIT = /\s+/
+const voiceCache = new Map<string, VoiceId>()
+
 /** The voice for a bot's display name: its job word, then the rest of its role, then a hash. */
 export function voiceFor(name: string): VoiceId {
-  for (const v of VOICE_IDS) if (name.endsWith(VOICES[v].job)) return v
-  const words = name.split(/\s+/).slice(1).map((w) => w.toLowerCase())
-  for (let i = words.length - 1; i >= 0; i--) { const v = WORD_VOICE.get(words[i]); if (v) return v }
-  let h = 0
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
-  return VOICE_IDS[h % VOICE_IDS.length]
+  const cached = voiceCache.get(name)
+  if (cached !== undefined) return cached
+  let resolved: VoiceId | undefined
+  for (let i = 0; i < VOICE_IDS.length; i++) {
+    const v = VOICE_IDS[i]
+    if (name.endsWith(VOICES[v].job)) { resolved = v; break }
+  }
+  if (resolved === undefined) {
+    const words = name.split(VOICE_SPLIT)
+    for (let i = words.length - 1; i >= 1; i--) {
+      const v = WORD_VOICE.get(words[i].toLowerCase())
+      if (v) { resolved = v; break }
+    }
+  }
+  if (resolved === undefined) {
+    let h = 0
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
+    resolved = VOICE_IDS[h % VOICE_IDS.length]
+  }
+  if (voiceCache.size >= 128) voiceCache.clear()
+  voiceCache.set(name, resolved)
+  return resolved
 }
 
 /** The short name a bot is called by: its first word, "Temolin". */
 export function shortName(name: string): string {
-  return name.split(' ')[0] || name
+  const space = name.indexOf(' ')
+  return space > 0 ? name.slice(0, space) : name
 }
