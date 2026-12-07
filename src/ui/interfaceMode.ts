@@ -27,6 +27,7 @@ export function setInterfaceMode(value: number): void {
  */
 export class InterfaceVeil {
   private readonly hint = document.createElement('div')
+  private readonly hideHint = () => { this.hint.hidden = true }
   private timer: ReturnType<typeof setTimeout> | undefined
   private bare = false
 
@@ -39,13 +40,13 @@ export class InterfaceVeil {
   }
 
   update(playing: boolean): void {
-    const bare = playing && Math.round(interfaceMode.value) === 2
+    const bare = playing ? Math.round(interfaceMode.value) === 2 : false
     if (bare === this.bare) return
     this.bare = bare
     document.body.classList.toggle('is-bare-interface', bare)
     clearTimeout(this.timer)
     this.hint.hidden = !bare
-    if (bare) this.timer = setTimeout(() => { this.hint.hidden = true }, HIDDEN_HINT_MS)
+    if (bare) this.timer = setTimeout(this.hideHint, HIDDEN_HINT_MS)
   }
 
   dispose(): void { clearTimeout(this.timer); document.body.classList.remove('is-bare-interface'); this.hint.remove() }
