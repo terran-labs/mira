@@ -77,6 +77,7 @@ export class ImpactFx {
   private readonly up = new T.Vector3()
   private readonly color = new T.Color()
   private readonly spec: SparkSpec = { life: 0.6, width: 0.05, drag: 2.5, gravity: 1, streak: 0.03, normal: { x: 0, y: 1, z: 0 }, bounce: 0 }
+  private readonly lightSpec = { radius: 0, seconds: 0, color: this.color }
   readonly stats = { impacts: 0, sparks: 0, debris: 0, scorches: 0, last: '' as ImpactSurface | '' }
 
   constructor(private readonly game: Game, private readonly terrain: () => ImpactTerrain | undefined) {
@@ -144,17 +145,18 @@ export class ImpactFx {
     // Flash: one or two hot cores, briefly very bright; smaller and dimmer right by the camera
     // (a hit on your own car), where at full size it filled the view.
     const near = nearLens(distance, NEAR_HIT)
-    if (impactFlash.value > 0) {
+    const flashVal = impactFlash.value
+    if (flashVal > 0) {
       this.color.copy(color).multiplyScalar(2).addScalar(2.5).multiplyScalar(near)
       // Lifted off the surface by a third of its size: through the ground, a camera-facing flash
       // was cut in half by it; lifted further, it floated free of the hit.
-      const lifted = this.b.copy(at).addScaledVector(n, impactFlash.value * scale * 0.3)
-      const core = Math.max(impactFlash.value * scale, view * 0.12) * near
+      const lifted = this.b.copy(at).addScaledVector(n, flashVal * scale * 0.3)
+      const core = Math.max(flashVal * scale, view * 0.12) * near
       this.flash.emit(lifted, this.v.set(0, 0, 0), thunder ? 0.12 : 0.09, core, core * 3, this.color)
-      if (thunder) this.flash.emit(lifted, this.v.set(0, 0, 0), 0.2, impactFlash.value * 2 * near, impactFlash.value * 4 * near, this.color.copy(color).multiplyScalar(0.9 * near))
+      if (thunder) this.flash.emit(lifted, this.v.set(0, 0, 0), 0.2, flashVal * 2 * near, flashVal * 4 * near, this.color.copy(color).multiplyScalar(0.9 * near))
       // After the flash, a faint glow of plasma in the gear's colour that fades over about 0.3 s:
       // something for the eye to follow once the core has gone.
-      this.flash.emit(lifted, this.v.set(0, 0.4, 0), thunder ? 0.4 : 0.32, impactFlash.value * scale * 1.1 * near, impactFlash.value * scale * 1.2 * near, this.color.copy(color).multiplyScalar(0.35 * near))
+      this.flash.emit(lifted, this.v.set(0, 0.4, 0), thunder ? 0.4 : 0.32, flashVal * scale * 1.1 * near, flashVal * scale * 1.2 * near, this.color.copy(color).multiplyScalar(0.35 * near))
       this.glint(lifted, scale * near, thunder, this.c4.copy(color).multiplyScalar(near), view * near)
     }
 
@@ -162,23 +164,28 @@ export class ImpactFx {
     const tangent = this.a.copy(Math.abs(n.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.b.set(1, 0, 0)).cross(n).normalize()
     const bitangent = this.b.crossVectors(n, tangent)
     const s = this.spec
-    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce
+    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.03 : 0.02
     const speed = impactSparkSpeed.value * recipe.speed * (thunder ? 1.35 : 1)
+    const twoPi = Math.PI * 2
+    this.color.copy(color)
     for (let i = 0; i < counts.sparks; i++) {
-      const second = i % 4 === 3, a = this.noise() * Math.PI * 2, spread = second ? 0.6 + this.noise() * 0.9 : 0.3 + this.noise() * 0.8
+      const second = (i & 3) === 3, a = this.noise() * twoPi, spread = second ? 0.6 + this.noise() * 0.9 : 0.3 + this.noise() * 0.8
       const v = this.v.copy(n).multiplyScalar(0.6 + this.noise() * 0.8)
         .addScaledVector(tangent, Math.cos(a) * spread).addScaledVector(bitangent, Math.sin(a) * spread)
         .normalize().multiplyScalar(speed * (second ? 0.3 + this.noise() * 0.25 : 0.6 + this.noise() * 0.8))
-      s.life = second ? 1.35 + this.noise() * 0.75 : 0.3 + this.noise() * 0.3; s.width = thunder ? 0.03 : 0.02
+      s.life = second ? 1.35 + this.noise() * 0.75 : 0.3 + this.noise() * 0.3
       s.drag = second ? 1.2 : 4.5; s.gravity = second ? 1.2 : 0.6; s.streak = second ? 0.035 : 0.06
-      this.sparks.emit(at, v, s, this.color.copy(color))
+      this.sparks.emit(at, v, s, this.color)
     }
     this.stats.sparks += counts.sparks
 
     // Light on the ground around it.
-    if (impactLight.value > 0) {
-      this.color.copy(color).multiplyScalar(0.5 * impactLight.value)
-      this.light.emit(at, n, { radius: impactLightRadius.value * (thunder ? 2.5 : 1) * Math.sqrt(far), seconds: thunder ? 0.45 : 0.25, color: this.color })
+    const lightVal = impactLight.value
+    if (lightVal > 0) {
+      this.color.copy(color).multiplyScalar(0.5 * lightVal)
+      this.lightSpec.radius = impactLightRadius.value * (thunder ? 2.5 : 1) * Math.sqrt(far)
+      this.lightSpec.seconds = thunder ? 0.45 : 0.25
+      this.light.emit(at, n, this.lightSpec)
     }
 
     // On water or lava, the same splash a vehicle's entry makes (WaterEffects' spray), as a hit
@@ -221,12 +228,14 @@ export class ImpactFx {
     const baseSpeed = (thunder ? 34 : 26) * sizeFactor
     const baseWidth = (thunder ? 0.05 : 0.035) * sizeFactor
     const twoPi = Math.PI * 2
+    s.width = baseWidth
+    this.color.copy(color)
     for (let i = 0; i < count; i++) {
       const a = this.noise() * twoPi, spread = 0.12 + this.noise() * 0.22
       const v = this.v.copy(dir).addScaledVector(side, Math.cos(a) * spread).addScaledVector(up, Math.sin(a) * spread).normalize()
         .multiplyScalar(baseSpeed * (0.6 + this.noise() * 0.6))
-      s.life = 0.1 + this.noise() * 0.08; s.width = baseWidth
-      this.sparks.emit(lifted, v, s, this.color.copy(color))
+      s.life = 0.1 + this.noise() * 0.08
+      this.sparks.emit(lifted, v, s, this.color)
     }
   }
 
@@ -247,37 +256,48 @@ export class ImpactFx {
     // A slight tilt off the screen's axes, different each time, so it never looks stamped.
     // A ray travels about speed / drag before it stops.
     const tilt = 0.35 + this.noise() * 0.3, speed = Math.max((thunder ? 20 : 15) * scale, view * 0.1 * 12)
+    let ca = Math.cos(tilt), sa = Math.sin(tilt)
+    this.color.copy(color).multiplyScalar(vehicle ? 1.6 : 1)
     for (let k = 0; k < 4; k++) {
-      const a = tilt + k * Math.PI / 2, long = k % 2 === 0 ? 1 : 0.7
-      const v = this.v.copy(right).multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a)).multiplyScalar(speed * long)
-      this.sparks.emit(at, v, s, this.color.copy(color).multiplyScalar(vehicle ? 1.6 : 1))
+      const mag = speed * ((k & 1) === 0 ? 1 : 0.7)
+      const v = this.v.copy(right).multiplyScalar(ca * mag).addScaledVector(up, sa * mag)
+      this.sparks.emit(at, v, s, this.color)
+      // Rotate by +90 deg per ray: (cos, sin) -> (-sin, cos).
+      const nextC = -sa; sa = ca; ca = nextC
     }
   }
 
   private throwDebris(kind: NonNullable<(typeof RECIPES)[ImpactSurface]['debris']>, count: number, at: T.Vector3, n: T.Vector3, tangent: T.Vector3, bitangent: T.Vector3, surface: ImpactSurface, terrain: ImpactTerrain | undefined, scale: number): void {
+    const twoPi = Math.PI * 2
     if (kind === 'embers') {
       // Embers: slow, glowing, rising a little before they fall, no streak.
       const s = this.spec
       s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = -1
+      s.width = 0.09; s.drag = 0.8; s.gravity = 0.25; s.streak = 0.02
       for (let i = 0; i < count; i++) {
-        const a = this.noise() * Math.PI * 2, r = 0.5 + this.noise() * 1.5
+        const a = this.noise() * twoPi, r = 0.5 + this.noise() * 1.5
         const v = this.v.copy(n).multiplyScalar(2 + this.noise() * 3).addScaledVector(tangent, Math.cos(a) * r).addScaledVector(bitangent, Math.sin(a) * r)
-        s.life = 1.2 + this.noise() * 1.2; s.width = 0.09; s.drag = 0.8; s.gravity = 0.25; s.streak = 0.02
+        s.life = 1.2 + this.noise() * 1.2
         this.sparks.emit(at, v, s, EMBER)
       }
       return
     }
-    if (kind === 'steam') this.color.copy(STEAM)
+    const isSteam = kind === 'steam'
+    if (isSteam) this.color.copy(STEAM)
     else {
       const c = surfaceTone(terrain?.lookIndex?.() ?? 0, (surface as SurfaceKind), TONES[kind], 1)
       this.color.setRGB(c[0], c[1], c[2])
     }
+    const rScale = isSteam ? 0.6 : 1.6
+    const nBase = isSteam ? 1.2 : 1.5, nSpan = isSteam ? 1.5 : 2.5
+    const baseSize = (kind === 'clods' ? 0.25 : 0.45) * scale
+    const endSize = isSteam ? 1.6 : 0.9
     for (let i = 0; i < count; i++) {
-      const a = this.noise() * Math.PI * 2, r = (kind === 'steam' ? 0.6 : 1.6) * (0.4 + this.noise())
-      const v = this.v.copy(n).multiplyScalar(kind === 'steam' ? 1.2 + this.noise() * 1.5 : 1.5 + this.noise() * 2.5)
+      const a = this.noise() * twoPi, r = rScale * (0.4 + this.noise())
+      const v = this.v.copy(n).multiplyScalar(nBase + this.noise() * nSpan)
         .addScaledVector(tangent, Math.cos(a) * r).addScaledVector(bitangent, Math.sin(a) * r)
-      const size = (kind === 'clods' ? 0.25 : 0.45) * scale * (0.7 + this.noise() * 0.6)
-      this.debris.emit(at, v, kind === 'steam' ? 1.6 : 0.9 + this.noise() * 0.5, size, kind === 'steam' ? 1.6 : 0.9, this.color)
+      const size = baseSize * (0.7 + this.noise() * 0.6)
+      this.debris.emit(at, v, isSteam ? 1.6 : 0.9 + this.noise() * 0.5, size, endSize, this.color)
     }
   }
 
