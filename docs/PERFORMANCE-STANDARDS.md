@@ -203,6 +203,10 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
+  screen through its flight to the selected planet. Keep the game canvas hidden and its
+  loop throttled during that flight. Apply the destination world, join its room and warm its
+  graphics once the cloud covers the view. Keep that cover through preparation.
 - **No binary assets in ordinary play.** Owner's decision, 14 November 2026 (`AGENTS.md`,
   generate it, do not ship it): geometry, shaders and audio are generated.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's

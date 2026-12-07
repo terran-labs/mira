@@ -1308,8 +1308,8 @@ export class Shell implements System {
    * Enter the world. From the lobby's own button (`descend`), with the galaxy up, the entry is
    * a descent: the view falls toward the chosen world until its air fills the screen, then
    * the game's camera comes down out of that brightness from high above the spawn point to
-   * its place behind the vehicle, and the blur clears. The room is joined at the start, so
-   * the wait is spent falling. Called from code (tests, autoplay, Return to Game) it is
+   * its place behind the vehicle, and the blur clears. The room is joined under the cloud
+   * after the flight. Called from code (tests, autoplay, Return to Game) it is
    * shown without a flight, as it is for reduced motion. Entry still waits for graphics.
    */
   /**
@@ -1326,16 +1326,18 @@ export class Shell implements System {
   deferEntry?: (enter: () => void) => boolean
 
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
+    if (this.dropping) return
     this.stopAttract()
     if (this.started) { this.closeMenu(); return }
     if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
-    this.unlockAudio(); this.begin()
-    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.({ timeOfDay }); void this.descent(currentPlanet().id); return }
+    this.unlockAudio()
+    const join = () => { this.begin(); this.onPlay?.({ timeOfDay }) }
+    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     this.galaxy?.setSurfaceWorld(galaxyId)
-    this.onPlay?.({ timeOfDay }); void this.enterWithoutFlight()
+    join(); void this.enterWithoutFlight()
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
   private unlockAudio(): void {
@@ -1490,48 +1492,38 @@ export class Shell implements System {
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
   private async descent(galaxyId: string, underLight?: () => void): Promise<void> {
+    if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const game = document.getElementById('game'), root = this.element, camera = this.cinematic
+    const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
+    this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     const skipping = new AbortController()
-    let landed = false
+    let covered = false, landed = false
     let stopFollowingWorld: (() => void) | undefined
     try {
       let seen = 0
       try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
-      requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true }, { signal: skipping.signal, capture: true }) })
-      // While the lobby still covers it, hold the game's camera high over the player, every
-      // frame of the wait. The world can be rebuilt at any moment of it (the tapped planet,
-      // or the room's own world arriving), which moves the spawn point by up to a kilometre,
-      // and the galaxy's light has faded before the wait ends: a camera left over the old
-      // spawn point shows the new world from wherever that happens to be, then jumps.
+      requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent() }, { signal: skipping.signal, capture: true }) })
+      covered = await galaxy.descend(galaxyId, seen > 0)
+      if (!covered) return
+      galaxy.setSurfaceWorld(galaxyId)
+      // Only now can a recipe or a room welcome start rebuilding the world. Keep the
+      // game camera over the latest spawn while both the terrain and its draws settle.
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
+      let pose: (progress: number) => void
       const lift = () => { pose = this.descentPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
-      const until = async (done: () => boolean, ms: number, holding = false) => { const end = performance.now() + ms; while (!done() && !skip && performance.now() < end) { if (holding) lift(); await frame() } }
-      let pose = this.descentPose(); lift()
+      lift()
       // The main world listener has already moved the vehicle. Update in that same
       // turn, before the renderer can expose a frame over the previous spawn.
       stopFollowingWorld = this.ground?.onRegenerate?.(lift)
-      // The world is prepared behind the dive, not under its light: from the tap it is rebuilt
-      // in slices (heights from a worker) and the room is joined. The expensive draws wait
-      // for the opaque hold; one cold driver pipeline can take hundreds of milliseconds.
       const ground = this.ground
       if (ground) ground.staged = true
-      this.game.holdDraws = true
-      let dived = false
-      void this.galaxy!.descend(galaxyId, seen > 0).then(() => { dived = true })
       underLight?.(); lift()
       const prepareStart = performance.now()
       await this.waitForEntryWorld()
-      // Keep the overlay opaque through the last draw, even on cold phone drivers.
-      // A tap can skip the flight itself, but never interrupts a covered shader build.
-      const graphics = this.warmEntryGraphics()
-      const diveBy = performance.now() + 4000
-      await Promise.all([graphics, (async () => {
-        while (!dived && performance.now() < diveBy) { lift(); await frame() }
-      })()])
+      await this.warmEntryGraphics()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
@@ -1550,7 +1542,8 @@ export class Shell implements System {
       // The camera eases along the path a little behind it: let it settle into the follow
       // camera's place, then hand over with a blend (an instant cut where that is not offered).
       const end = this.descentEnd
-      if (view && end && !skip) await until(() => view.position.distanceTo(end) < 0.15, 1200)
+      const settleBy = performance.now() + 1200
+      while (view && end && !skip && view.position.distanceTo(end) >= 0.15 && performance.now() < settleBy) await frame()
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
       this.onWorldArrival?.()
       landed = true
@@ -1561,15 +1554,14 @@ export class Shell implements System {
       // Whatever happened on the way (a world that failed to build, say), never leave the
       // lobby inert, blurred or half faded: put everything back and let the player in.
       stopFollowingWorld?.(); skipping.abort()
-      if (this.ground) this.ground.staged = false
+      if (covered && this.ground) this.ground.staged = false
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
-      this.game.holdDraws = false
       this.dropping = false; this.enteringByGesture = false
-      if (this.started) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
-      else { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; this.galaxy?.home() }
+      if (this.started && covered) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
+      else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
     }
   }
   /**
