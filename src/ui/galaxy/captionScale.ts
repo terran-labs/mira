@@ -25,12 +25,18 @@ export const captionCeiling = defineParam({
 export const CAPTION_SMALL = 0.013, CAPTION_LARGE = 0.045
 /** The step --caption-scale moves in, so a caption's style is written only now and then. */
 export const CAPTION_STEP = 0.02
+const INV_SPAN = 1 / (CAPTION_LARGE - CAPTION_SMALL)
+const INV_STEP = 1 / CAPTION_STEP
 
 /** The caption scale for a planet of `radius` CSS pixels on a screen whose short side is `short` pixels. */
 export function captionScale(radius: number, short: number, ceiling: number = captionCeiling.value): number {
-  const share = radius / Math.max(1, short)
-  const t = Math.min(1, Math.max(0, (share - CAPTION_SMALL) / (CAPTION_LARGE - CAPTION_SMALL)))
+  const denom = short > 1 ? short : 1
+  const share = radius / denom
+  if (!(share > CAPTION_SMALL)) return 1
+  const top = Number.isFinite(ceiling) && ceiling > 1 ? ceiling : 1
+  if (top === 1) return 1
+  if (share >= CAPTION_LARGE) return Math.round(top * INV_STEP) * CAPTION_STEP
+  const t = (share - CAPTION_SMALL) * INV_SPAN
   const eased = t * t * (3 - 2 * t)
-  const top = Math.max(1, Number.isFinite(ceiling) ? ceiling : 1)
-  return Math.round((1 + (top - 1) * eased) / CAPTION_STEP) * CAPTION_STEP
+  return Math.round((1 + (top - 1) * eased) * INV_STEP) * CAPTION_STEP
 }
