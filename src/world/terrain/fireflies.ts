@@ -91,6 +91,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const ember = param.z
   // Four unrelated numbers in 0..1 from the one random turn.
   const f = fireflies
+  const drawnReachShared = reachScale.mul(reach).toVar()
   // Keep fireflies in the draw list by day (zero-size quads, precompiled pipeline) while
   // skipping wander trig, the 6-vehicle scare loop, and blink math on daytime vertices,
   // empty treadmill cells, un-emerged dusk flies, storm-grounded flies, and out-of-reach cells.
@@ -104,8 +105,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
       const h1 = fract(turn.mul(1.37)).toVar()
       const oRel = origin.sub(cameraPosition).toVar()
-      const drawnReach = reachScale.mul(reach)
-      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReach)
+      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared)
       const maxReach: Node = goneAt.add(f.wander).add(8).toVar()
       If(emerge.greaterThan(0.001).and(flying.greaterThan(0.001)).and(oRel.dot(oRel).lessThan(maxReach.mul(maxReach))), () => {
         const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar()
@@ -168,17 +168,17 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     const out = vec2(0, 0).toVar()
     // Fast-exit on any fly already culled by flyState (daytime, empty, un-emerged, grounded, or out of reach).
     If(flyState.w.greaterThanEqual(0), () => {
-      const h1 = fract(turn.mul(1.37)).toVar(), h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar(), h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
-      const t = time
-      const emerge = smoothstep(h4Half, h4Half.add(0.5), f.night)
+      const h1 = fract(turn.mul(1.37)).toVar()
       const relCam = centre.sub(cameraPosition).toVar()
       const distSq: Node = relCam.dot(relCam).toVar()
-      const drawnReach = reachScale.mul(reach).toVar()
-      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReach).toVar()
-      // Skip sqrt, smoothstep, and firefly blink trig for fireflies beyond their fade radius.
+      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared).toVar()
+      // Skip fract hashes, emergence smoothsteps, sqrt, and firefly blink trig for fireflies beyond their fade radius.
       If(distSq.lessThan(goneAt.mul(goneAt)), () => {
+        const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar(), h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
+        const t = time
+        const emerge = smoothstep(h4Half, h4Half.add(0.5), f.night)
         const dist = distSq.sqrt().toVar()
-        const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
+        const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReachShared.mul(0.2)), goneAt, dist))
         const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
         const shown = emerge.mul(inReach).mul(flying).toVar()
         If(shown.greaterThan(0.001), () => {
@@ -223,7 +223,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     const out = vec4(0, 0, 0, 0).toVar()
     const pUv = uv().mul(2).sub(1).toVar()
     const r2 = pUv.dot(pUv).toVar()
-    If(r2.lessThan(1.0), () => {
+    If(lit.w.greaterThan(0.0001).and(r2.lessThan(1.0)), () => {
       const r = r2.sqrt().toVar()
       const h = float(1).sub(r).toVar()
       const halo = h.mul(h).mul(h).mul(0.22)
@@ -304,7 +304,11 @@ export class FireflyScare {
       activeNow = true
       const x = s.o.position.x, z = s.o.position.z
       let m = this.seen.get(s.o)
-      const moved = m ? Math.sqrt((x - m.x) * (x - m.x) + (z - m.z) * (z - m.z)) : 0
+      let moved = 0
+      if (m) {
+        const mdx = x - m.x, mdz = z - m.z
+        if (mdx !== 0 || mdz !== 0) moved = Math.sqrt(mdx * mdx + mdz * mdz)
+      }
       // New, back after a gap, or moved further than any drive: start where it is now.
       const jumped = !m || m.seen !== this.frame - 1 || moved > 4 + 90 * dt
       if (!m) { m = { x, z, gx: x, gz: z, r: 0, seen: 0 }; this.seen.set(s.o, m) }
