@@ -583,6 +583,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     zenith: [0, 0, 0] as RGB,
     mean: [0, 0, 0] as RGB,
   }
+  const hcZenithSan: RGB = [0, 0, 0], hcMeanSan: RGB = [0, 0, 0], hcTowardSan: RGB = [0, 0, 0]
+  const hcFogToward: RGB = [0, 0, 0], hcFogAway: RGB = [0, 0, 0], hcFogSide: RGB = [0, 0, 0]
+  let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
   let lastAuroraLook = -1, lastAuroraStorm = false
@@ -882,16 +885,29 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The sun's light, the sky's light and the exposure keep the flat-world sky's numbers with
     // the planetary atmosphere on: it changes what the sky and the far air look like, not how
     // the ground is lit.
-    if (!sunSpSame) horizonColors(sun, sp, hcCached)
-    hc.toward[0] = hcCached.toward[0]; hc.toward[1] = hcCached.toward[1]; hc.toward[2] = hcCached.toward[2]
-    hc.away[0] = hcCached.away[0]; hc.away[1] = hcCached.away[1]; hc.away[2] = hcCached.away[2]
-    hc.side[0] = hcCached.side[0]; hc.side[1] = hcCached.side[1]; hc.side[2] = hcCached.side[2]
-    hc.zenith[0] = hcCached.zenith[0]; hc.zenith[1] = hcCached.zenith[1]; hc.zenith[2] = hcCached.zenith[2]
-    hc.mean[0] = hcCached.mean[0]; hc.mean[1] = hcCached.mean[1]; hc.mean[2] = hcCached.mean[2]
+    if (!sunSpSame) {
+      horizonColors(sun, sp, hcCached)
+      for (let i = 0; i < 3; i++) {
+        hcZenithSan[i] = hcCached.zenith[i]
+        hcMeanSan[i] = hcCached.mean[i]
+        hcTowardSan[i] = hcCached.toward[i]
+        hcFogToward[i] = hcCached.toward[i]
+        hcFogAway[i] = hcCached.away[i]
+        hcFogSide[i] = hcCached.side[i]
+      }
+      sanitizeRGB(hcZenithSan, 50)
+      sanitizeRGB(hcMeanSan, 50)
+      sanitizeRGB(hcTowardSan, 50)
+      capRGB(sanitizeRGB(hcFogToward, 1e3), FOG_MAX)
+      capRGB(sanitizeRGB(hcFogAway, 1e3), FOG_MAX)
+      capRGB(sanitizeRGB(hcFogSide, 1e3), FOG_MAX)
+      const hl = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
+      if (hl > 1e-6) { const invHl = 1 / hl; cachedSunXzX = sun[0] * invHl; cachedSunXzZ = sun[2] * invHl }
+    }
     const amb = Math.PI * P.sunAmbient.value
     const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
-    const z = sanitizeRGB(hc.zenith, 50)
-    const m = sanitizeRGB(hc.mean, 50)
+    const z = hcZenithSan
+    const m = hcMeanSan
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const low = lowSunGrade(sun[1])
     const fill = low * LOW_SUN_FILL * amb
@@ -940,7 +956,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value
     syncCloudShadow()
-    const towardSan = sanitizeRGB(hc.toward, 50)
+    const towardSan = hcTowardSan
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
 
@@ -949,7 +965,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // darken the whole scene.
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
-    const sideRaw = hc.side, glowShare = low * SUNWARD_ADAPT
+    const sideRaw = hcCached.side, glowShare = low * SUNWARD_ADAPT
     for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     if (terminator) {
       // Above the air the eye meters the brightest ground in view: over a night side with the day
@@ -994,6 +1010,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // the haze it always has; as the camera climbs out of the air they become the planetary
     // sky's own, so the planet's edge melts into the rim of air drawn round it.
     const leftAir = planetary ? 1 - atmoLive.air : 0
+    let t: RGB, a: RGB, s: RGB
     if (leftAir > 0) {
       const atmoSame = sunSpSame &&
         atmo.shape.radius === atmoCR && atmo.shape.height === atmoCH && atmo.steps === atmoCS &&
@@ -1009,22 +1026,25 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         hcAtmoValid = true
       }
       for (let i = 0; i < 3; i++) {
-        hc.toward[i] += (hcAtmo.toward[i] - hc.toward[i]) * leftAir
-        hc.away[i] += (hcAtmo.away[i] - hc.away[i]) * leftAir
-        hc.side[i] += (hcAtmo.side[i] - hc.side[i]) * leftAir
+        hc.toward[i] = hcCached.toward[i] + (hcAtmo.toward[i] - hcCached.toward[i]) * leftAir
+        hc.away[i] = hcCached.away[i] + (hcAtmo.away[i] - hcCached.away[i]) * leftAir
+        hc.side[i] = hcCached.side[i] + (hcAtmo.side[i] - hcCached.side[i]) * leftAir
       }
+      t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
+      a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
+      s = capRGB(sanitizeRGB(hc.side, 1e3), FOG_MAX)
+    } else {
+      t = hcFogToward
+      a = hcFogAway
+      s = hcFogSide
     }
-    const t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
     fogState.lobe = FOG_LOBE_DAY + (FOG_LOBE_LOW_SUN - FOG_LOBE_DAY) * low
-    const a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
-    const s = capRGB(sanitizeRGB(hc.side, 1e3), FOG_MAX)
     fogState.toward.set(t[0], t[1], t[2]).add(fogLighting.scatter)
     fogState.away.set(a[0], a[1], a[2]).add(fogLighting.scatter)
     fogState.side.set(s[0], s[1], s[2]).add(fogLighting.scatter)
     fogState.towardDelta.set(t[0] - s[0], t[1] - s[1], t[2] - s[2])
     fogState.awayDelta.set(a[0] - s[0], a[1] - s[1], a[2] - s[2])
-    const hl = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
-    if (hl > 1e-6) { const invHl = 1 / hl; fogState.sunXZ.set(sun[0] * invHl, sun[2] * invHl) }
+    fogState.sunXZ.set(cachedSunXzX, cachedSunXzZ)
 
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
