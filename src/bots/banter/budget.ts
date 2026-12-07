@@ -30,9 +30,12 @@ const CAPACITY = EXCHANGE_MAX
 // and repeats of the same keys are colour that counts.
 export const BUDGET_EXEMPT: ReadonlySet<string> = new Set<string>()
 
+const RATE_PER_SECOND = BASE_PER_MINUTE / 60
+const EXEMPT_PREFIX_RE = /^(?:req|look|tag|bored)\./
+
 /** A bot answering a person: requests, looks, tag, a request wearing off, choosing between two people. */
 export function isExemptPrefix(key: string): boolean {
-  return /^(req|look|tag|bored)\./.test(key) || key === 'follow.split'
+  return EXEMPT_PREFIX_RE.test(key) || key === 'follow.split'
 }
 
 export function exempt(key: string): boolean {
@@ -50,8 +53,11 @@ export class ChatterBudget {
    * Seconds on any clock.
    */
   take(now: number, newExchange: boolean, amount: number, level: number): boolean {
-    const rate = (BASE_PER_MINUTE * amount * (LEVEL_SCALE[level] ?? 1)) / 60
-    this.tokens = Math.min(CAPACITY, this.tokens + Math.max(0, now - this.at) * rate)
+    const dt = now - this.at
+    if (dt > 0 && amount > 0) {
+      const next = this.tokens + dt * RATE_PER_SECOND * amount * (LEVEL_SCALE[level] ?? 1)
+      this.tokens = next < CAPACITY ? next : CAPACITY
+    }
     this.at = now
     if (amount <= 0) return false
     if (newExchange) {
