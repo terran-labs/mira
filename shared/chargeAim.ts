@@ -29,25 +29,31 @@ export function aimBits(packed: number): number {
   return packed < 0 ? -1 : packed & 0x1ffff
 }
 
+const INV_TAU = 1 / (Math.PI * 2)
+const INV_PI = 1 / Math.PI
+const TAU_OVER_YAW = (Math.PI * 2) / YAW_STEPS
+const INV_PITCH_STEPS = 1 / PITCH_STEPS
+const INV_CHARGE_STEPS = 1 / CHARGE_STEPS
+
 /** Pack a charge (0 to 1) and a direction (any length; straight ahead if it has none). */
 export function packChargeAim(charge: number, d: AimVector): number {
   const c = Math.round(Math.max(0, Math.min(1, Number.isFinite(charge) ? charge : 0)) * CHARGE_STEPS)
-  let [x, y, z] = d
-  const length = Math.hypot(x, y, z)
-  if (!(length > 1e-6) || !Number.isFinite(length)) { x = 0; y = 0; z = -1 } else { x /= length; y /= length; z /= length }
-  const turn = Math.atan2(x, -z) / (Math.PI * 2)
+  let x = d[0], y = d[1], z = d[2]
+  const length = Math.sqrt(x * x + y * y + z * z)
+  if (!(length > 1e-6) || !Number.isFinite(length)) { x = 0; y = 0; z = -1 } else { const inv = 1 / length; x *= inv; y *= inv; z *= inv }
+  const turn = Math.atan2(x, -z) * INV_TAU
   const yaw = Math.round((turn - Math.floor(turn)) * YAW_STEPS) % YAW_STEPS
-  const pitch = Math.round((Math.asin(Math.max(-1, Math.min(1, y))) / Math.PI + 0.5) * PITCH_STEPS)
+  const pitch = Math.round((Math.asin(Math.max(-1, Math.min(1, y))) * INV_PI + 0.5) * PITCH_STEPS)
   return (c << 17) | (yaw << 8) | pitch
 }
 
 /** Unpack to a charge (0 to 1) and a unit direction; null for no charge or a value out of range. */
 export function unpackChargeAim(packed: number): { charge: number; d: [number, number, number] } | null {
   if (!Number.isInteger(packed) || packed < 0 || packed > CHARGE_AIM_MAX) return null
-  const yaw = ((packed >> 8) & 0x1ff) / YAW_STEPS * Math.PI * 2
-  const pitch = ((packed & 0xff) / PITCH_STEPS - 0.5) * Math.PI
+  const yaw = ((packed >> 8) & 0x1ff) * TAU_OVER_YAW
+  const pitch = ((packed & 0xff) * INV_PITCH_STEPS - 0.5) * Math.PI
   const flat = Math.cos(pitch)
-  return { charge: (packed >> 17) / CHARGE_STEPS, d: [Math.sin(yaw) * flat, Math.sin(pitch), -Math.cos(yaw) * flat] }
+  return { charge: (packed >> 17) * INV_CHARGE_STEPS, d: [Math.sin(yaw) * flat, Math.sin(pitch), -Math.cos(yaw) * flat] }
 }
 
 /** A well formed value off the wire (CHARGE_OFF or a packed aim), or null. */
@@ -75,9 +81,10 @@ export class ChargeAimReporter {
       this.sentAt = now
       return CHARGE_OFF
     }
-    const packed = packChargeAim(charge, d)
     const since = now - this.sentAt
     const started = this.sent === CHARGE_OFF
+    if (!started && since < this.interval && since < this.keepAlive) return null
+    const packed = packChargeAim(charge, d)
     const turned = aimBits(packed) !== aimBits(this.sent) && since >= this.interval
     if (!started && !turned && since < this.keepAlive) return null
     this.sent = packed
