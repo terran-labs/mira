@@ -66,17 +66,38 @@ export function shortestGeometricWave(l: ClipmapLayout, d: number): number {
  * the finer level covers. `hole` false keeps every cell (the innermost level).
  */
 export function clipmapIndices(cells: number, ox: number, oz: number, hole: boolean): number[] {
-  const index: number[] = []
-  const h = cells / 2
-  const q = cells / 4
+  const h = cells * 0.5
+  const q = cells * 0.25
   const row = cells + 1
+  const holeMinX = ox - q
+  const holeMaxX = ox + q - 1
+  const holeMinZ = oz - q
+  const holeMaxZ = oz + q - 1
+  const skipMinX = Math.max(-h, holeMinX)
+  const skipMaxX = Math.min(h - 1, holeMaxX)
+  const skipMinZ = Math.max(-h, holeMinZ)
+  const skipMaxZ = Math.min(h - 1, holeMaxZ)
+  const skipped = hole && skipMaxX >= skipMinX && skipMaxZ >= skipMinZ
+    ? (skipMaxX - skipMinX + 1) * (skipMaxZ - skipMinZ + 1)
+    : 0
+  const index = new Array<number>((cells * cells - skipped) * 6)
+  let w = 0
   for (let iz = -h; iz < h; iz++) {
+    const inHoleZ = hole && iz >= holeMinZ && iz <= holeMaxZ
+    const rowBase = (iz + h) * row
     for (let ix = -h; ix < h; ix++) {
-      if (hole && ix >= ox - q && ix + 1 <= ox + q && iz >= oz - q && iz + 1 <= oz + q) continue
-      const a = (iz + h) * row + (ix + h)
+      if (inHoleZ && ix >= holeMinX && ix <= holeMaxX) continue
+      const a = rowBase + (ix + h)
+      const b = a + row
       // Alternate the diagonal so long rows do not all lean one way.
-      if ((ix + iz) & 1) index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1)
-      else index.push(a, a + row, a + row + 1, a, a + row + 1, a + 1)
+      if ((ix + iz) & 1) {
+        index[w] = a; index[w + 1] = b; index[w + 2] = a + 1
+        index[w + 3] = a + 1; index[w + 4] = b; index[w + 5] = b + 1
+      } else {
+        index[w] = a; index[w + 1] = b; index[w + 2] = b + 1
+        index[w + 3] = a; index[w + 4] = b + 1; index[w + 5] = a + 1
+      }
+      w += 6
     }
   }
   return index
@@ -84,9 +105,17 @@ export function clipmapIndices(cells: number, ox: number, oz: number, hole: bool
 
 /** The shared vertex buffer: integer cell indices in x and z, y zero. */
 function gridPositions(cells: number): THREE.Float32BufferAttribute {
-  const h = cells / 2
-  const out: number[] = []
-  for (let iz = -h; iz <= h; iz++) for (let ix = -h; ix <= h; ix++) out.push(ix, 0, iz)
+  const h = cells * 0.5
+  const side = cells + 1
+  const out = new Float32Array(side * side * 3)
+  let w = 0
+  for (let iz = -h; iz <= h; iz++) {
+    for (let ix = -h; ix <= h; ix++) {
+      out[w] = ix
+      out[w + 2] = iz
+      w += 3
+    }
+  }
   return new THREE.Float32BufferAttribute(out, 3)
 }
 
@@ -115,7 +144,7 @@ export function clipmapNodes() {
   const edge = g.x.abs().max(g.y.abs()).mul(invHalf)
   const morph = smoothstep(0.75, 0.97, edge).toVar()
   // Odd indices slide toward the even neighbour below (fract(g/2) is 0.5 for odd, 0 for even).
-  const grid = g.sub(fract(g.mul(0.5)).mul(2).mul(morph))
+  const grid = g.sub(fract(g.mul(0.5)).mul(morph.mul(2)))
   const local = grid.mul(cell).toVar()
   const world = vec2(clip.z, clip.w).add(local).toVar()
   const fadeCell = cell.mul(float(1).add(morph)).toVar()
@@ -152,24 +181,32 @@ export class Clipmap {
     this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
     const positions = gridPositions(layout.cells)
     const reach = clipmapReach(layout)
+    const halfCells = layout.cells * 0.5
+    const invHalf = 2 / layout.cells
+    const cullLimit = reach * 0.125
+    let cell = layout.base
     for (let l = 0; l < layout.levels; l++) {
       const variants: THREE.BufferGeometry[] = []
-      for (let v = 0; v < (l === 0 ? 1 : 9); v++) {
+      const halfExtent = halfCells * cell
+      const radius = halfExtent * 1.5 + 10
+      const variantCount = l === 0 ? 1 : 9
+      for (let v = 0; v < variantCount; v++) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', positions)
-        geometry.setIndex(clipmapIndices(layout.cells, Math.floor(v / 3) - 1, (v % 3) - 1, l > 0))
+        geometry.setIndex(clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
         // Displacement is in the vertex shader: give culling a sphere round the whole level.
-        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), (layout.cells / 2) * layout.base * 2 ** l * 1.5 + 10)
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius)
         variants.push(geometry)
       }
       this.geometries.push(variants)
       const mesh = new THREE.Mesh(variants[0], material)
-      mesh.userData.clipmap = { cell: layout.base * 2 ** l, half: layout.cells / 2, invHalf: 2 / layout.cells } satisfies LevelData
+      mesh.userData.clipmap = { cell, half: halfCells, invHalf } satisfies LevelData
       // Outer levels are as big as the world: never culled.
-      mesh.frustumCulled = (layout.cells / 2) * layout.base * 2 ** l < reach / 8
+      mesh.frustumCulled = halfExtent < cullLimit
       mesh.name = `liquid-clipmap-${l}`
       this.meshes.push(mesh)
       this.group.add(mesh)
+      cell *= 2
     }
   }
 
@@ -238,8 +275,11 @@ export class Clipmap {
         if (mesh.geometry !== geometry) mesh.geometry = geometry
       }
       if (minGround && l < levels - 1) {
-        if (moved || groundChanged) mesh.visible = minGround(cx, cz, halfCells * cell) <= y + 8
-      } else {
+        if (moved || groundChanged) {
+          const want = minGround(cx, cz, halfCells * cell) <= y + 8
+          if (mesh.visible !== want) mesh.visible = want
+        }
+      } else if (!mesh.visible) {
         mesh.visible = true
       }
       fx = cx
@@ -257,7 +297,10 @@ export class Clipmap {
   get vertexCount(): number { return clipmapVertices(this.layout) }
 
   dispose(): void {
-    for (const variants of this.geometries) for (const g of variants) g.dispose()
+    for (let l = 0; l < this.geometries.length; l++) {
+      const variants = this.geometries[l]
+      for (let v = 0; v < variants.length; v++) variants[v].dispose()
+    }
     this.group.removeFromParent()
     retire(this.group)
   }
