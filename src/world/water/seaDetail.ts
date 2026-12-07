@@ -6,7 +6,7 @@
  * sea and the waterline on the lens meets the water where it is drawn.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, uniform, vec3 } from 'three/tsl'
 import { worldSeed } from '../../../shared/params'
 import { prevailingWindBaseHeading, prevailingWindGustiness, prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { gustiness, storminess, windSpeed } from '../weather/params'
@@ -351,11 +351,17 @@ export const seaFoamPhase = uniform(foamPhaseVec).setGroup(renderGroup).onRender
 
 const vec4Lane = (v: THREE.Node<'vec4'>, i: number): THREE.Node<'float'> => ([v.x, v.y, v.z, v.w] as const)[i]
 
+const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>): THREE.Node<'float'> => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+
 /** Travelling gust bands modulated by wind heading and shared clock, in [0, 1]. */
 export function gustBandsAtWind(along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
   const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
   const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
-  return smoothstep(-0.6, 0.6, gA.mul(0.65).add(gB.mul(0.35)))
+  return hermite(gA.mul(0.65).add(gB.mul(0.35)), -0.6, 1 / 1.2)
 }
 
 export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
@@ -378,7 +384,7 @@ export function patchAtWind(along: THREE.Node<'float'>, across: THREE.Node<'floa
       const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
       const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
       const raw = n.mul(0.65).add(gA.mul(0.22)).add(gB.mul(0.13))
-      out.assign(mix(float(1), smoothstep(-0.45, 0.35, raw), patchiness))
+      out.assign(mix(float(1), hermite(raw, -0.45, INV_PATCH_SPAN), patchiness))
     })
     return out
   })()
@@ -395,13 +401,13 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
   const wx = mx_noise_float(q).toVar()
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
   const d = float(0).toVar()
-  const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
+  const c3 = cell.mul(3).toVar(), invCell2 = float(0.5).div(cell.max(1e-5)).toVar()
   const addChop = (i: number) => {
     const length = CHOP[i][0]
     const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
     const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
     const arg = along.mul(CHOP_KX[i]).add(across.mul(CHOP_KZ[i])).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
-    d.addAssign(sin(arg).mul(CHOP_SCALED_A[i]).mul(weight).mul(smoothstep(c3, c5, float(length))))
+    d.addAssign(sin(arg).mul(CHOP_SCALED_A[i]).mul(weight).mul(hermite(float(length), c3, invCell2)))
   }
   // CHOP_DETAIL_INDICES is sorted descending by wavelength, and detailHeight already guarantees
   // cell < CHOP[0][0] / 3 (c3 < length[0]). Nest monotonic guards so coarse rings skip shorter waves.
@@ -544,7 +550,7 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
       const near = float(1).toVar()
       // Skip sqrt + smoothstep on all inner Ring 0/1 sea vertices within 20 m of the camera.
       If(d2.greaterThan(400), () => {
-        near.assign(float(1).sub(smoothstep(20, 80, d2.sqrt())))
+        near.assign(float(1).sub(hermite(d2.sqrt(), 20, INV_NEAR_SPAN)))
       })
       const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y)).toVar()
       const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y)).toVar()
