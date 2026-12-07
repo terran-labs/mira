@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -90,9 +90,11 @@ export class RibbonBatch {
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
-        // Evaluate quad view distance in the vertex stage to skip per-fragment sqrt.
-        const viewDist=positionView.length().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
-        const far=float(1).sub(smoothstep(70,160,viewDist))
+        // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
+        const viewDistV=positionView.length().toVar()
+        const vRibbonDistFar=vec2(viewDistV,float(1).sub(smoothstep(70,160,viewDistV))).toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
+        const viewDist=vRibbonDistFar.x
+        const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under
         // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
         // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
@@ -107,33 +109,26 @@ export class RibbonBatch {
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
             // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
             If(body.greaterThan(0.001),()=>{
+              const u=uv().toVar()
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
               // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
               If(viewDist.lessThan(70),()=>{
                 const fade70=smoothstep(20,70,viewDist).toVar()
-                filtered.assign(fade70.mix(mark(uv().x,uv().y,tint.w,viewDist),float(.7)))
-                rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+                filtered.assign(fade70.mix(mark(u.x,u.y,tint.w,viewDist),float(.7)))
+                rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
               })
-              const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
-              out.assign(vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5))
+              const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
+              const invTint=vec3(1).sub(tint.xyz).toVar()
+              out.assign(vec3(1).sub(invTint.mul(amount)).add(invTint.max(0).mul(rim)).mul(.5))
             })
           })
           return out
         })(seen)
         m.opacityNode=float(1)
       }else{
-        const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
         const trailAge=age.toVar()
         const trailAlive=trailAge.lessThan(1).and(d.z.greaterThan(0.001)).toVar()
-        const vertOpacity=Fn(()=>{
-          const a=float(0).toVar()
-          If(trailAlive,()=>{
-            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,trailAge)))
-            a.assign(this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base)
-          })
-          return a
-        })()
         if(this.side){
           const s=attribute('fxSide','vec4')
           // Collapse expired/invisible facing-trail quads to their centerline and skip cross + inverseSqrt.
@@ -146,8 +141,17 @@ export class RibbonBatch {
             return pos
           })()
         }
-        // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.
-        const vTrail=vec4(vertColor,vertOpacity).toVarying(half==='far'?'vTrailFar':'vTrailNear')
+        // Pack per-vertex colour and life fade in one guarded varying so expired ring slots skip
+        // exposure/unlit lighting ALU and trail fragments only evaluate across^2 * waterHalf.
+        const vTrail=Fn(()=>{
+          const out=vec4(0,0,0,0).toVar()
+          If(trailAlive,()=>{
+            const base=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,trailAge)))
+            const a=this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base
+            out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
+          })
+          return out
+        })().toVarying(half==='far'?'vTrailFar':'vTrailNear')
         m.colorNode=vTrail.xyz
         const across0=float(1).sub(uv().x.sub(.5).abs().mul(2)).toVar()
         const across=across0.mul(across0)
