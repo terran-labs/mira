@@ -53,14 +53,28 @@ export class GlassPost {
   private driveBlock = ''
   private lastReason = 'waiting for playable glass'
   private changedAt = 0
+  private railActive = false
+  private lastDrivePresent: boolean | null = null
+
+  private clearRail() {
+    if (!this.railActive) return
+    this.railActive = false
+    this.rail.clear()
+  }
+
+  private setDrivePresent(on: boolean) {
+    if (this.lastDrivePresent === on) return
+    this.lastDrivePresent = on
+    presentLiquid('drive', on)
+  }
 
   readonly driveFrame = (playing: boolean, eligible: boolean) => {
     const root = document.documentElement
     if (!playing) {
       this.timing.monitoring = false
       if (this.driving) {
-        this.rail.clear()
-        presentLiquid('drive', false)
+        this.clearRail()
+        this.setDrivePresent(false)
         delete root.dataset.driveGlass
         this.driveBlock = ''
         this.controls?.invalidate()
@@ -78,7 +92,7 @@ export class GlassPost {
     if (!liquidSelected()) {
       this.timing.monitoring = false
       if ('driveGlass' in root.dataset) {
-        this.rail.clear()
+        this.clearRail()
         delete root.dataset.driveGlass
       }
       return
@@ -132,24 +146,28 @@ export class GlassPost {
   private readonly unsubscribe: () => void
   private revision = 0
   private updateTuning = () => {
-    const coverage = currentTint() / 100
-    this.tuning.inkResponse.value = Math.min(1, coverage * 4)
-    const opacity = Math.max(0, (coverage - .25) / .75) * .97
-    const transfer = regularTransfer(true, settings.tint.value * Math.min(1, coverage * 4), settings.brightness.value)
-    transfer.quadratic *= 1 - opacity
-    transfer.slope *= 1 - opacity
-    transfer.panelSlope *= 1 - opacity
-    transfer.lift = transfer.lift * (1 - opacity) + opacity * 22 / 255
-    transfer.panelLift = transfer.panelLift * (1 - opacity) + opacity * 22 / 255
-    this.tuning.face.value.set(transfer.quadratic, transfer.slope, transfer.lift, settings.saturation.value * (1 - opacity))
+    const coverage = currentTint() * 0.01
+    const cov4 = Math.min(1, coverage * 4)
+    this.tuning.inkResponse.value = cov4
+    const opacity = Math.max(0, (coverage - .25) * (4 / 3)) * .97
+    const invOpacity = 1 - opacity
+    const liftMix = opacity * (22 / 255)
+    const transfer = regularTransfer(true, settings.tint.value * cov4, settings.brightness.value)
+    transfer.quadratic *= invOpacity
+    transfer.slope *= invOpacity
+    transfer.panelSlope *= invOpacity
+    transfer.lift = transfer.lift * invOpacity + liftMix
+    transfer.panelLift = transfer.panelLift * invOpacity + liftMix
+    this.tuning.face.value.set(transfer.quadratic, transfer.slope, transfer.lift, settings.saturation.value * invOpacity)
     this.tuning.panel.value.set(transfer.panelSlope, transfer.panelLift)
     this.tuning.edges.value.set(settings.rim.value, settings.hair.value, .405 * settings.lift.value)
     this.material.value.set(glassThickness.value, glassBevel.value, glassIndex.value, glassDispersion.value)
     this.frost.value = settings.frost.value / settings.frost.def.default
     const root = document.documentElement
-    if (settings.growth.value) root.style.setProperty('--glass-extra-scale', String(1 + settings.growth.value))
+    const growth = settings.growth.value
+    if (growth) root.style.setProperty('--glass-extra-scale', String(1 + growth))
     else root.style.removeProperty('--glass-extra-scale')
-    this.controls?.tune(settings.growth.value)
+    this.controls?.tune(growth)
     this.revision++
     this.wake()
   }
@@ -170,8 +188,9 @@ export class GlassPost {
     let blur: ReturnType<typeof createGlassGaussian> | undefined
     let resting: THREE.RenderPipeline | undefined
     this.renderer = renderer
+    const search = new URLSearchParams(location.search)
     const first = !this.controls
-    const glass = this.controls ??= new GlassButton(renderer.domElement, new URLSearchParams(location.search).get('glassSet') === 'one' ? 1 : gameplayGlassSlots, this.wake)
+    const glass = this.controls ??= new GlassButton(renderer.domElement, search.get('glassSet') === 'one' ? 1 : gameplayGlassSlots, this.wake)
     if (first) glass.tune(settings.growth.value)
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType }) : null
     if (finished) disposables.push(finished)
@@ -184,7 +203,7 @@ export class GlassPost {
     // Under trial: generate lower levels of the source already used by the
     // composite, and sample those for frost without another full-size target.
     let filtered: ((coord: N, footprint: N) => N) | undefined
-    const blurMode = new URLSearchParams(location.search).get('glassBlur')
+    const blurMode = search.get('glassBlur')
     let blurred: ((at: N) => N) | undefined
     if (blurMode !== 'direct') {
       const source = finished ?? color
@@ -237,8 +256,8 @@ export class GlassPost {
     if (!this.graphReady && this.driving && !covered) this.setDriveSurface(!this.driveBlock)
     this.graphReady = true
     if (!covered && this.driving && this.driveBlock) {
-      this.rail.clear()
-      presentLiquid('drive', false)
+      this.clearRail()
+      this.setDrivePresent(false)
       if (!this.drawPlain) controls.hide()
       this.drawPlain = true
       this.record(false, this.driveBlock)
@@ -276,6 +295,7 @@ export class GlassPost {
       controls.present()
       if (on && controls.nativeCards.size) {
         const renderer = this.renderer!
+        this.railActive = true
         this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
         // The native layer owns these card pixels. Restore only the world and fixed controls beneath it.
         renderer.getScissor(this.savedScissor)
@@ -292,15 +312,15 @@ export class GlassPost {
           renderer.setScissor(this.savedScissor)
           renderer.setScissorTest(previousTest)
         }
-      } else this.rail.clear()
-      if (this.driving) presentLiquid('drive', on)
+      } else this.clearRail()
+      if (this.driving) this.setDrivePresent(on)
       if (controls.animating) this.wake()
     }
   }
 
   release(reason = 'post graph unavailable') {
-    this.rail.clear()
-    presentLiquid('drive', false)
+    this.clearRail()
+    this.setDrivePresent(false)
     if (this.graphReady) this.controls?.hide()
     this.graphReady = false
     if (this.driving && liquidSelected()) this.setDriveSurface(false)
@@ -309,8 +329,8 @@ export class GlassPost {
   }
 
   dispose() {
-    this.rail.clear()
-    presentLiquid('drive', false)
+    this.clearRail()
+    this.setDrivePresent(false)
     delete document.documentElement.dataset.driveGlass
     this.unsubscribe()
     document.documentElement.style.removeProperty('--glass-extra-scale')
