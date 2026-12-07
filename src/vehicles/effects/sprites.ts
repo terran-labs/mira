@@ -19,12 +19,12 @@ import {vehicleNightAmount} from '../skins/nightReadability'
 // TSL nodes are dynamically typed; showroom.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const hermite = (x: N, lo: number, invSpan: number): N => {
+const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
   const shifted = lo === 0 ? x : x.sub(lo)
   const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
   return u.mul(u).mul(float(3).sub(u.mul(2)))
 }
-const invHermite = (x: N, lo: number, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
+const invHermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => float(1).sub(hermite(x, lo, invSpan))
 
 /** What a particle sprite looks like at sprite position `p` (-1 to 1 across the quad). */
 export interface SpriteLook { rgb: N; alpha: N }
