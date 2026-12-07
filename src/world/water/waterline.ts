@@ -66,6 +66,13 @@ export const waterLensDripSeconds = defineParam<number>({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+const hermite = (x: N, lo: number, invSpan: number): N => {
+  const shifted = lo === 0 ? x : x.sub(lo)
+  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
+  return u.mul(u).mul(float(3).sub(u.mul(2)))
+}
+const invHermite = (x: N, lo: number, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
+
 const hash21 = (p: N) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453))
 const hash11 = (v: N) => fract(sin(v.mul(127.1)).mul(43758.5453))
 
@@ -108,9 +115,9 @@ function dropLayer(
     const hC = hash21(cell.add(vec2(31.1, 53.9))).toVar()
     const hD = hash21(cell.add(vec2(71.7, 13.3)))
 
-    const clearFront = float(0.62).sub(smoothstep(0.10, 0.96, frac).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
-    const topClear = float(1).sub(smoothstep(0.0, 0.36, q.y.sub(clearFront)))
-    const fade = topClear.mul(float(1).sub(smoothstep(0.55, 1.0, frac.add(hB.mul(0.22)).min(1)))).toVar()
+    const clearFront = float(0.62).sub(hermite(frac, 0.10, 1 / 0.86).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
+    const topClear = invHermite(q.y.sub(clearFront), 0, 1 / 0.36)
+    const fade = topClear.mul(invHermite(frac.add(hB.mul(0.22)).min(1), 0.55, 1 / 0.45)).toVar()
     If(fade.greaterThan(0.001), () => {
       const fx = p.x.sub(col).sub(0.5).sub(hB.sub(0.5).mul(0.38))
       const fy = sy.sub(row).sub(0.5).sub(hC.sub(0.5).mul(0.34))
@@ -119,15 +126,15 @@ function dropLayer(
       const ly = fy.toVar()
 
       const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025).toVar()
-      const taper = mix(float(1), float(1.6), smoothstep(-0.08, 0.24, ly))
+      const taper = mix(float(1), float(1.6), hermite(ly, -0.08, 1 / 0.32))
       const dx = lx.mul(taper).toVar(), dy = ly.mul(0.72).toVar()
       const distSq = dx.mul(dx).add(dy.mul(dy)).toVar()
       // Both drop body and rim are identically 0 for rn >= 1.03 (1.03^2 = 1.0609 < 1.07).
       If(distSq.lessThan(rad.mul(rad).mul(1.07)), () => {
         const invRad = float(1).div(rad).toVar()
         const rn = distSq.sqrt().mul(invRad).toVar()
-        const bVal = float(1).sub(smoothstep(0.84, 1.0, rn)).toVar()
-        const rVal = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
+        const bVal = invHermite(rn, 0.84, 1 / 0.16).toVar()
+        const rVal = hermite(rn, 0.76, 1 / 0.17).mul(invHermite(rn, 0.93, 10))
 
         const bf = bVal.mul(fade).toVar()
         body.assign(bf)
@@ -139,13 +146,13 @@ function dropLayer(
             const vTop = vec2(nx.mul(0.9), ny.sub(0.34)).toVar()
             const topSq = dot(vTop, vTop).toVar()
             If(topSq.lessThan(0.5184), () => {
-              topShade.assign(float(1).sub(smoothstep(0.0, 0.72, topSq.sqrt())).mul(smoothstep(-0.1, 0.45, ny)).mul(bf))
+              topShade.assign(invHermite(topSq.sqrt(), 0, 1 / 0.72).mul(hermite(ny, -0.1, 1 / 0.55)).mul(bf))
             })
           })
           const vCaus = vec2(nx.mul(0.82), ny.add(0.36)).toVar()
           const causSq = dot(vCaus, vCaus).toVar()
           If(causSq.lessThan(0.3364), () => {
-            caustic.assign(float(1).sub(smoothstep(0.0, 0.58, causSq.sqrt())).mul(bf))
+            caustic.assign(invHermite(causSq.sqrt(), 0, 1 / 0.58).mul(bf))
           })
           const vSpec = vec2(nx.add(0.25), ny.sub(0.32)).toVar()
           const specSq = dot(vSpec, vSpec).toVar()
@@ -158,14 +165,14 @@ function dropLayer(
       })
 
       if (trailScale > 0) {
-        // Skip both trail smoothsteps outside the narrow vertical band behind the drop (~75% of cell area).
+        // Skip both trail Hermite curves outside the narrow vertical band behind the drop (~75% of cell area).
         If(ly.greaterThan(0.02).and(ly.lessThan(0.46)), () => {
-          const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
+          const behind = hermite(ly, 0.02, 1 / 0.12).mul(invHermite(ly, 0.26, 5)).toVar()
           const tRad = rad.mul(0.22).toVar()
           const absLx = abs(lx).toVar()
           // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
           If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
-            const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5), 0.15, 1 / 0.7).mul(0.55).add(0.45)
             trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
           })
         })
@@ -235,7 +242,7 @@ export class Waterline {
     // Hoist view-constant waterline plane metrics and film colours to vertex varyings.
     const gradV = vec2(this.plane.y, this.plane.z).length().max(1e-6)
     const invGradV = float(1).div(gradV).toVar()
-    const nearV = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).mul(invGradV))).mul(this.crossing).toVar()
+    const nearV = invHermite(abs(this.plane.x).mul(invGradV), 0.9, 1 / 0.3).mul(this.crossing).toVar()
     const notSeaV = float(1).sub(lensNearSea)
     const filmNearV = mix(nearV, float(1), lensNearSea)
     const vPlaneMeta = vec4(invGradV, nearV, filmNearV, notSeaV).toVarying('vWlPlaneMeta')
@@ -257,11 +264,11 @@ export class Waterline {
           const bodyAlpha = float(0).toVar()
           // Skip fitted-plane body shading when sea per-pixel mode owns the surface or crossing is off.
           If(vPlaneMeta.w.greaterThan(0.001).and(vPlaneMeta.y.greaterThan(0.001)), () => {
-            const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
+            const below = invHermite(signed, -0.012, 1 / 0.024)
             const planeBody = below.mul(vPlaneMeta.y).mul(0.55).mul(vPlaneMeta.w).toVar()
             bodyAlpha.assign(planeBody)
             If(planeBody.greaterThan(0.001), () => {
-              under.assign(mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate())))
+              under.assign(mix(this.tint.mul(1.4), this.tint.mul(0.85), hermite(signed.negate(), 0, 1 / 0.6)))
             })
           })
 
@@ -293,11 +300,11 @@ export class Waterline {
             const film = float(0).toVar()
             If(t.lessThan(0.48), () => {
               const wave = sin(q.x.mul(8.5).add(t.mul(3.2))).mul(0.035).add(sin(q.x.mul(19).sub(1.4)).mul(0.014))
-              const filmEdge = float(0.54).sub(smoothstep(0.0, 0.48, t).mul(1.18)).add(wave)
+              const filmEdge = float(0.54).sub(hermite(t, 0, 1 / 0.48).mul(1.18)).add(wave)
               const belowFilm = filmEdge.sub(q.y).toVar()
-              const filmBand = float(1).sub(smoothstep(0.0, 0.04, abs(belowFilm))).mul(0.22)
-              const filmSheet = smoothstep(-0.02, 0.02, belowFilm).mul(0.055)
-              const filmFade = float(1).sub(smoothstep(0.22, 0.48, t))
+              const filmBand = invHermite(abs(belowFilm), 0, 25).mul(0.22)
+              const filmSheet = hermite(belowFilm, -0.02, 25).mul(0.055)
+              const filmFade = invHermite(t, 0.22, 1 / 0.26)
               film.assign(max(filmBand, filmSheet).mul(filmFade))
             })
 
@@ -321,7 +328,7 @@ export class Waterline {
               const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15)).toVar()
               const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85)).toVar()
               const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92).toVar()
-              const edge = smoothstep(0.32, 0.88, max(abs(s.x), abs(s.y))).toVar()
+              const edge = hermite(max(abs(s.x), abs(s.y)), 0.32, 1 / 0.56).toVar()
               If(waterAlpha.greaterThan(0.001), () => {
                 const veilCol = vec3(1.05, 1.15, 1.22)
                 const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
@@ -345,8 +352,8 @@ export class Waterline {
               // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
               const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95).toVar()
               If(lavaAlpha.greaterThan(0.001), () => {
-                const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
-                const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
+                const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), hermite(frac, 0.06, 1 / 0.36))
+                const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), hermite(frac, 0.35, 1 / 0.47))
                 dropColOut.assign(mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85)))
                 wetAlpha.assign(lavaAlpha.mul(this.dropGain).clamp(0, 0.95))
               })
