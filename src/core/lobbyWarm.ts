@@ -5,10 +5,11 @@ import type { Object3D } from 'three/webgpu'
 /** A caster override or a post quad cannot confirm the selected vehicle paint. */
 export function tracksLobbyLook(root?: Object3D, parts: readonly Object3D[] = []) {
   return (object: object, material?: object): boolean => {
-    if (!material || !('material' in object)) return false
-    const assigned = object.material
+    if (!material) return false
+    const mesh = object as Object3D & { material?: object | object[] }
+    const assigned = mesh.material
     if (assigned !== material && !(Array.isArray(assigned) && assigned.includes(material))) return false
-    for (let node: Object3D | null = object as Object3D; node; node = node.parent) {
+    for (let node: Object3D | null = mesh; node; node = node.parent) {
       if (node === root || parts.includes(node)) return true
     }
     return false
