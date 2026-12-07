@@ -56,7 +56,7 @@ export class PerformanceHistory {
    * touch. Returns true about once a second while they are changing, so listeners hear about
    * freezes in the menu, where no history point is produced.
    */
-  observe(metrics: FrameMetrics, visible: boolean): boolean {
+  observe(metrics: FrameMetrics & { intervalForeground?: boolean }, visible: boolean): boolean {
     const ms = metrics.frameMs
     if (typeof metrics.pipelinesLive === 'number' && typeof metrics.pipelinesFresh === 'number') {
       if (!this.pipelines || metrics.pipelinesFresh > 0 || this.pipelines.live !== metrics.pipelinesLive) {
@@ -66,7 +66,7 @@ export class PerformanceHistory {
       }
       this.pipelineWindow = (this.pipelineWindow ?? 0) + metrics.pipelinesFresh
     }
-    if (!visible || !Number.isFinite(ms) || ms <= 0) return false
+    if (!visible || metrics.intervalForeground === false || !Number.isFinite(ms) || ms <= 0) return false
     if (ms > 50) {
       this.over50++
       if (ms > 1000) this.over1000++

@@ -127,6 +127,7 @@ export class Game {
   readonly quality = new QualityController()
   entryQualityLevel?: QualityLevel
   vehicleKind = (): string => 'unknown'
+  readHitchIntervals(after = 0) { return longFrames.readHitchIntervals(after) }
   readLongFrames(after = 0) { return longFrames.read(after) }
   /** Blank and partly blank frames, with what coincided (blankFrames.ts). Set once the renderer starts. */
   blankFrames: BlankFrameRecorder | null = null
@@ -141,9 +142,10 @@ export class Game {
   presentHeldFrames = 0
   private probeSun: THREE.DirectionalLight | null = null
   private readonly pipelineCounter = new PipelineCounter()
-  readonly performance: FrameMetrics = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
+  readonly performance: FrameMetrics & { intervalForeground?: boolean } = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
 
   readonly profiler = new FrameProfiler()
+  private readonly traceLabels = new WeakMap<System, { name: string; singleton: System[] }>()
   private readonly systems: System[] = []
   private readonly fixedSystems: System[] = []
   private readonly postPhysicsSystems: System[] = []
@@ -334,6 +336,10 @@ export class Game {
   /** Insert before an existing system, or append if the anchor is absent. */
   add<T extends System>(system: T, before?: System | string): T {
     this.profiler.register(system, before)
+    if (longFrames.tracing) {
+      const label = typeof before === 'string' ? before : systemName(system) + ' (registration ' + this.systems.length + ')'
+      this.traceLabels.set(system, { name: 'System: ' + label, singleton: [system] })
+    }
     const at = before && typeof before !== 'string' ? this.systems.indexOf(before) : -1
     if (at < 0) this.systems.push(system)
     else this.systems.splice(at, 0, system)
@@ -546,6 +552,18 @@ export class Game {
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
+  private traceSystems(list: System[], hook: 'fixedUpdate' | 'postPhysics' | 'update' | 'renderUpdate' | 'prepareWorldDraw',
+    dt: number, alpha: number, profile: FrameProfiler | null) {
+    for (let i = 0; i < list.length; i++) {
+      const system = list[i], label = this.traceLabels.get(system)!
+      const start = performance.now()
+      if (profile && hook !== 'prepareWorldDraw') profile.run(label.singleton, hook, dt, alpha)
+      else system[hook]?.call(system, dt, alpha)
+      const end = performance.now()
+      if (end - start > 2) longFrames.recordSpan(label.name, start, end)
+    }
+  }
+
   private step(): void {
     const now = performance.now()
     this.frames++
@@ -564,7 +582,8 @@ export class Game {
     this.accumulator += frameDt
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-      if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
+      if (longFrames.tracing) this.traceSystems(this.fixedSystems, 'fixedUpdate', FIXED_DT, 0, profile)
+      else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
       else {
         const list = this.fixedSystems
         for (let i = 0; i < list.length; i++) list[i].fixedUpdate?.(FIXED_DT)
@@ -574,7 +593,8 @@ export class Game {
       this.world.step()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
-      if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
+      if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)
+      else if (profile) profile.run(this.postPhysicsSystems, 'postPhysics', FIXED_DT)
       else {
         const list = this.postPhysicsSystems
         for (let i = 0; i < list.length; i++) list[i].postPhysics?.(FIXED_DT)
@@ -591,7 +611,8 @@ export class Game {
     this.performance.physicsMs = afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const updateStart = afterPhysics
-    if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
+    if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', frameDt, alpha, profile)
+    else if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
     else {
       const list = this.updateSystems
       for (let i = 0; i < list.length; i++) list[i].update?.(frameDt, alpha)
@@ -639,7 +660,8 @@ export class Game {
     if (draw) {
       const drawDt = Math.min(0.1, this.renderDt)
       this.renderDt = 0
-      if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
+      if (longFrames.tracing) this.traceSystems(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha, profile)
+      else if (profile) profile.run(this.renderUpdateSystems, 'renderUpdate', drawDt, alpha)
       else {
         const list = this.renderUpdateSystems
         for (let i = 0; i < list.length; i++) list[i].renderUpdate?.(drawDt, alpha)
@@ -652,7 +674,8 @@ export class Game {
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
       const prepList = this.prepareWorldDrawSystems
-      for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
+      if (longFrames.tracing) this.traceSystems(prepList, 'prepareWorldDraw', 0, 0, null)
+      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (profile) {
@@ -704,6 +727,11 @@ export class Game {
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
     metrics.pipelinesLive = pipelines?.live ?? null
     metrics.pipelinesFresh = pipelines?.fresh ?? null
+    metrics.intervalForeground = longFrames.lastIntervalForeground
+    const heap = longFrames.tracing ? (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize : undefined
+    longFrames.resources(this.scene.userData.skyEnvironment?.captures ?? null, this.renderer.getPixelRatio(),
+      this.postChain ? this.postChain.activeGraphKey ?? null : 'off', metrics.pipelinesFresh, heap ?? null)
+    if (draw && longFrames.tracing) longFrames.probeQueue((this.renderer.backend as { device?: GPUDevice }).device?.queue)
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
     if (!this.applyingQuality && judged) {
@@ -1475,6 +1503,7 @@ export class Game {
   }
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
+    readonly activeGraphKey?: string | null
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined

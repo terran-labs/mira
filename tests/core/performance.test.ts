@@ -117,6 +117,7 @@ describe('device readback counters',()=>{
  it('counts long frames in menus and over a second, but not while hidden',()=>{
   const h=new PerformanceHistory()
   h.observe(metrics(16),true);h.observe(metrics(80),true);h.observe(metrics(1700),true);h.observe(metrics(900),false);h.observe(metrics(NaN),true)
+  h.observe({ ...metrics(1800), intervalForeground: false }, true)
   h.sample(metrics(1700),false,q());h.resetEvidence();h.ignore()
   expect(h.longFrames).toEqual({over50:2,over1000:1});expect(h.history).toHaveLength(0)
  })
