@@ -68,9 +68,16 @@ export const UNDERSIDE_REACH = 25
  * The Foreman, on the first feathered frames: a flat dark stripe below the line reads as paint.
  */
 export function undersideHaze(): N {
-  const path = positionView.length().sub(cameraNear).max(0)
-  const byPath = float(1).sub(path.mul(-1 / UNDERSIDE_REACH).exp())
-  return mix(byPath, float(1), lensBlend)
+  return Fn(() => {
+    const out = float(1).toVar()
+    // Deep underwater (lensBlend >= 0.999) skips view-distance sqrt and exp() on every underside sea pixel.
+    If(lensBlend.lessThan(0.999), () => {
+      const path = positionView.length().sub(cameraNear).max(0)
+      const byPath = float(1).sub(path.mul(-1 / UNDERSIDE_REACH).exp())
+      out.assign(mix(byPath, float(1), lensBlend))
+    })
+    return out
+  })()
 }
 /**
  * The waterline in pixels at an 800 px tall view, scaled with the view's height. The medium is
@@ -412,6 +419,10 @@ export function nearPixelHeight(px: number): N {
   return cameraNear.max(1e-4).mul(2).div((cameraProjectionMatrix as N).element(1).element(1).abs().max(1e-4)).mul(px / REFERENCE_HEIGHT)
 }
 
+const cachedSeaKx = new Float64Array(SEA_COMPONENTS).fill(NaN)
+const cachedSeaKz = new Float64Array(SEA_COMPONENTS).fill(NaN)
+const cachedSeaLen = new Float64Array(SEA_COMPONENTS)
+
 /** Per frame, after the sea material's update: the same numbers it drew with. */
 export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.level = f.level
@@ -441,11 +452,18 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
     const c = f.components[i]
     if (!c || c.amplitude === 0) { seaState.compAmp[i] = 0; continue }
     // The vertex stage keeps a component with smoothstep(3 cells, 5 cells, its length).
-    const kLen = Math.sqrt(c.kx * c.kx + c.kz * c.kz)
-    const length = (Math.PI * 2) / Math.max(1e-4, kLen)
+    const kx = c.kx, kz = c.kz
+    let length: number
+    if (kx === cachedSeaKx[i] && kz === cachedSeaKz[i]) {
+      length = cachedSeaLen[i]
+    } else {
+      const kLen = Math.sqrt(kx * kx + kz * kz)
+      length = (Math.PI * 2) / Math.max(1e-4, kLen)
+      cachedSeaKx[i] = kx; cachedSeaKz[i] = kz; cachedSeaLen[i] = length
+    }
     const u = Math.min(1, Math.max(0, (length - minLen) * invSpan))
-    seaState.compKx[i] = c.kx
-    seaState.compKz[i] = c.kz
+    seaState.compKx[i] = kx
+    seaState.compKz[i] = kz
     seaState.compPhase[i] = c.phase
     seaState.compAmp[i] = c.amplitude * u * u * (3 - 2 * u)
   }
