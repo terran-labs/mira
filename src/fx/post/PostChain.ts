@@ -90,6 +90,13 @@ import * as P from './params'
 
 type N = any // TSL node
 
+const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
+  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
+const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
+  float(1).sub(hermite(x, e1, invSpan))
+
 /**
  * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
  * and each mirrored pair, a 5 tap Gaussian whose weights sum to 1.
@@ -363,10 +370,12 @@ export class PostChain {
     /** Volumetric fog shown this frame: the post fade times how far the lens is out of any liquid. */
     fog: uniform(0),
     focusSplit: uniform(0),
-    focusNear: uniform(6),
-    focusFar: uniform(20),
+    /** (focusNear, invFocusSpan, focusSubjectCore, invFocusSubjectSpan) precomputed on CPU. */
+    focusParams: uniform(new THREE.Vector4(6, 1 / 14, 0, 1000)),
     /** Metres of water above the lens, where a rising sight line leaves the water. */
     focusDepth: uniform(0),
+    /** smooth01(0, 35, focusDepth) * 0.13 precomputed on CPU for applyLensWater. */
+    opticsDepthFade: uniform(0),
     optics: uniform(0),
     /**
      * The film at the waterline (water.meniscusBlur, water.meniscusWidth), pixels at
@@ -374,6 +383,7 @@ export class PostChain {
      * surface this frame, and then the composite's branch is one uniform compare.
      */
     meniscus: uniform(new THREE.Vector2(0, 10)),
+    invMeniscusWidth: uniform(0.1),
     /** Screen direction (uv, y down) in which height above the surface grows: across the line. */
     meniscusAcross: uniform(new THREE.Vector2(0, -1)),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
@@ -713,11 +723,15 @@ export class PostChain {
     // Volumetric fog is light through air: gone with the lens in water or lava, as the sun rays are.
     u.fog.value = spec.fogSteps > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
     u.focusSplit.value = cover === 'split' ? 1 : 0
-    u.focusNear.value = P.postUnderwaterFocusNear.value
-    u.focusFar.value = Math.max(P.postUnderwaterFocusFar.value, P.postUnderwaterFocusNear.value + 1)
-    u.focusDepth.value = Math.max(0, lens?.depth ?? 0)
+    const focusNear = P.postUnderwaterFocusNear.value
+    const focusFar = Math.max(P.postUnderwaterFocusFar.value, focusNear + 1)
+    const focusDepth = Math.max(0, lens?.depth ?? 0)
+    u.focusDepth.value = focusDepth
+    u.opticsDepthFade.value = smooth01(0, 35, focusDepth) * 0.13
     // The film at the waterline: only while the near plane is cut by a surface.
-    ;(u.meniscus.value as THREE.Vector2).set(effects && cover === 'split' ? waterMeniscusBlur.value : 0, Math.max(0.5, waterMeniscusWidth.value))
+    const meniscusWidth = Math.max(0.5, waterMeniscusWidth.value)
+    ;(u.meniscus.value as THREE.Vector2).set(effects && cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
+    u.invMeniscusWidth.value = 1 / meniscusWidth
     if (u.meniscus.value.x > 0) {
       // World up along the camera's right and up axes; uv's y runs down the screen.
       const e = camera.matrixWorld.elements, across = u.meniscusAcross.value as THREE.Vector2
@@ -731,6 +745,9 @@ export class PostChain {
       this.tmp.setFromMatrixPosition(subject.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
       guard.set(this.tmp.x, this.tmp.y, this.tmp.z, FOCUS_SUBJECT_RADIUS)
     } else guard.w = 0
+    const subjectCore = guard.w * FOCUS_SUBJECT_CORE
+    const subjectEdge = Math.max(guard.w, 1e-3)
+    ;(u.focusParams.value as THREE.Vector4).set(focusNear, 1 / (focusFar - focusNear), subjectCore, 1 / (subjectEdge - subjectCore))
     u.time.value = (this.lastAt * 0.001) % 1000
     u.xray.value = monumentPhenomena.value && sanctuaryVisit.effect === 2 ? sanctuaryVisit.strength : 0
     if (monumentPhenomena.value && sanctuaryVisit.effect === 3) {
@@ -1388,7 +1405,7 @@ export class PostChain {
             .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
             .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
             .add(raw.sample(p.add(px)).r)
-          out.assign(smoothstep(0.45, 0.85, sum.mul(0.25)))
+          out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
         })
         return out
       })
@@ -1441,10 +1458,10 @@ export class PostChain {
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        const redHot = smoothstep(0.6, 2.2, below.r).toVar()
+        const redHot = hermite(below.r, 0.6, 1 / 1.6).toVar()
         // Skip orange division, smoothstep, and three full-res sines on the ~95% of volcanic pixels not above lava.
         If(redHot.greaterThan(0.001), () => {
-          const orange = smoothstep(0.25, 0.6, below.r.sub(below.b).div(below.r.add(0.001)))
+          const orange = hermite(below.r.sub(below.b).div(below.r.add(0.001)), 0.25, 1 / 0.35)
           const hot = redHot.mul(orange).toVar()
           If(hot.greaterThan(0.001), () => {
             const t = u.time
@@ -1559,11 +1576,11 @@ export class PostChain {
         const ray = view.mul(invDist).toVar()
         const rise = u.camWorld.mul(vec4(ray, 0)).y.toVar()
         const path = select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
-        const centre = u.focusSubject.xyz, radius = u.focusSubject.w
+        const centre = u.focusSubject.xyz
         const along = dot(centre, ray).toVar()
         const off = centreLenSq.sub(along.mul(along)).max(0).sqrt()
-        const inside = float(1).sub(smoothstep(radius.mul(FOCUS_SUBJECT_CORE), radius.max(1e-3), off)).mul(step(0, along))
-        return smoothstep(u.focusNear, u.focusFar, path).mul(float(1).sub(inside))
+        const inside = invHermite(off, u.focusParams.z, u.focusParams.w).mul(step(0, along))
+        return hermite(path, u.focusParams.x, u.focusParams.y).mul(float(1).sub(inside))
       }
       // Average each reduced pixel's full source footprint before blurring.
       const options = { resolutionScale: focusScale, type: THREE.HalfFloatType }
@@ -1616,7 +1633,7 @@ export class PostChain {
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
           // the pixels below the waterline soften.
           const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
-          const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet).toVar()
+          const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
           If(share.greaterThan(0.001), () => {
             const blurred = focusTex.sample(at).toVar()
             c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
@@ -1643,12 +1660,12 @@ export class PostChain {
             const wet = u.optics.mul(screenMedium(at, u.projInv, u.camWorld, float(1))).toVar()
             // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
             If(wet.greaterThan(0.001), () => {
-              const edge = smoothstep(.5, 1.38, r2.sqrt()).toVar()
+              const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
               const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet).toVar()
               const centre = color.sample(at).level(float(0)).toVar()
               const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
               const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
-              c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(smoothstep(0, 35, u.focusDepth)).mul(.13))))
+              c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(u.opticsDepthFade))))
             })
           })
         })
@@ -1660,7 +1677,7 @@ export class PostChain {
             // One pixel of REFERENCE_HEIGHT across the line, in uv.
             const pixel = u.meniscusAcross.mul(vec2(u.invAspect, 1)).mul(1 / REFERENCE_HEIGHT).toVar()
             // The wedge magnifies: each side reads from nearer the line, most at mid band.
-            const bend = px.div(u.meniscus.y).mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND)
+            const bend = px.mul(u.invMeniscusWidth).mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND)
             const centre = at.add(pixel.mul(bend)).toVar()
             const sum = color.sample(centre).level(float(0)).rgb.mul(MENISCUS_TAPS[0][1]).toVar()
             for (const [offset, weight] of MENISCUS_TAPS.slice(1)) {
@@ -1730,13 +1747,13 @@ export class PostChain {
         // body blocks it outright.
         // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
         if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-        return float(1).sub(cloudLook ? smoothstep(STRATA_THIN, STRATA_SOLID, cloud) : smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
+        return cloudLook ? invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)) : invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
       }
       // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
       // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
       const emitterMask = Fn(() => {
         const p = uv().toVar()
-        const open = smoothstep(0.99995, 1.0, depth.sample(p).level(float(0)).r).toVar()
+        const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
         const emit = float(0).toVar()
         If(open.greaterThan(0.001), () => {
           const direction = skyDirection(p).toVar()
@@ -1747,7 +1764,7 @@ export class PostChain {
       })
       const mask = shaftRework ? emitterMask : Fn(() => {
         const p = uv().toVar()
-        const open = smoothstep(0.99995, 1.0, depth.sample(p).level(float(0)).r).toVar()
+        const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
         const glow = vec3(0).toVar()
         // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
         const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
@@ -1778,7 +1795,7 @@ export class PostChain {
         const invAspect = u.invAspect
         for (let i = 0; i < SUN_TAPS; i++) {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
-          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).level(float(0)).r))
+          sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).level(float(0)).r, 0.99995, 20000))
         }
         const seenVal = sum.mul(1 / SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv)))
         const stepU = invAspect.mul(SUN_PROBE * 0.5)
@@ -1947,7 +1964,7 @@ export class PostChain {
                     const marched = blurred.r
                     // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
                     // burst (post.gapShafts, post.gapContrast).
-                    const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
+                    const gap = mix(float(1), u.gapGain, hermite(blurred.g, 0.05, 1 / 0.45))
                     const skyOpen = here.a.mul(float(1).sub(solid))
                     const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
                     // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
@@ -2016,16 +2033,16 @@ export class PostChain {
                   flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
                 })
                 If(inA, () => {
-                  const gA = float(1).sub(smoothstep(0.035, 0.05, dA2.sqrt()))
+                  const gA = invHermite(dA2.sqrt(), 0.035, 1 / 0.015)
                   flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
                 })
                 If(inB, () => {
-                  const gB = float(1).sub(smoothstep(0.012, 0.022, dB2.sqrt()))
+                  const gB = invHermite(dB2.sqrt(), 0.012, 100)
                   flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
                 })
                 If(inC, () => {
                   const ringD = dC2.sqrt().toVar()
-                  const gC = float(1).sub(smoothstep(0.07, 0.09, ringD)).mul(smoothstep(0.045, 0.07, ringD))
+                  const gC = invHermite(ringD, 0.07, 50).mul(hermite(ringD, 0.045, 40))
                   flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
                 })
                 // A sun seen from under the line throws no flare; above it, as in air.
@@ -2063,7 +2080,7 @@ export class PostChain {
         const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1)).toVar()
         const q2 = dot(q, q).toVar()
         If(q2.greaterThan(0.32 * 0.32), () => {
-          cX.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, q2.sqrt()))))
+          cX.mulAssign(float(1).sub(u.vignette.mul(hermite(q2.sqrt(), 0.32, 1 / 0.58))))
         })
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
