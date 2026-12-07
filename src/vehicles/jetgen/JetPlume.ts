@@ -310,13 +310,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const hotExpV: N = vPlumeCore.w, dayBoostV: N = vPlumeShock.w, coverScale: N = vPlumeDeep.w, addedScale: N = vPlumeGlow.w
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
   const strength: N = mix(state.y, state.w, port).mul(nacellePower).toVar()
+  const strBright: N = strength.mul(brightness).toVar()
+  const coneActive: N = strBright.greaterThan(0.001).toVar()
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
-  // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0).
+  // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0)
+  // and on inactive cones (e.g. belly ports in flight or rear cones in hover).
   const travel: N = Fn(() => {
     const out = drift.toVar()
     const p = port.toVar()
-    If(p.greaterThan(0.001), () => {
+    If(coneActive.and(p.greaterThan(0.001)), () => {
       const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
       const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71)).toVar()
       const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
@@ -326,12 +329,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     return out
   })()
   // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area),
-  // and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
+  // on inactive cones, and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandPair: N = Fn(() => {
     const out = vec2(0, 0).toVar()
     const m = bandMask.toVar()
-    If(m.greaterThan(0.001), () => {
+    If(coneActive.and(m.greaterThan(0.001)), () => {
       const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
       const bandRaw: N = bandBase.max(1e-5).pow(sharp).toVar()
       const haloVal = float(0).toVar()
@@ -346,8 +349,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const ringHalo: N = bandPair.y
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled at its designed length; each vertex carries the vector that stretches
-  // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
-  const designed: N = stretch.length().toVar()
+  // it: (0, 0, +s*L) on rear cones and (0, -s*L, 0) on ports, so stretch.z - stretch.y === |stretch| without sqrt.
+  const designed: N = stretch.z.sub(stretch.y).toVar()
   const reach: N = designed.mul(length).toVar(), full: N = designed.div(along.max(1e-3)).mul(length).toVar()
   const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit).toVar()
   // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
@@ -356,7 +359,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // how end-on this rear cone is seen, from its axis in view space. Skip 2x mat4 mul + 2x normalize when rearGlow == 0 (all jets) or on belly ports.
   const astern: N = Fn(([rv]: [N]) => {
     const out = float(0).toVar()
-    If(rv.x.greaterThan(0.001).and(rear.greaterThan(0.001)), () => {
+    If(coneActive.and(rv.x.greaterThan(0.001)).and(rear.greaterThan(0.001)), () => {
       const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
       out.assign(smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rv.x.min(1)).mul(rear))
     })
@@ -364,11 +367,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })(rearView).toVar()
   const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
-  // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
+  // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames) or cone is inactive.
   const churn: N = Fn(() => {
     const out = float(0).toVar()
     const s = sub.toVar()
-    If(s.greaterThan(0.001), () => {
+    If(coneActive.and(s.greaterThan(0.001)), () => {
       const angle = atan(mix(radial.y, radial.z, port), radial.x)
       const wobble = sin(along.mul(19).sub(time.mul(13)).add(angle.mul(3)).add(side.mul(5))).mul(.5)
         .add(sin(along.mul(31).sub(time.mul(21)).sub(angle.mul(2)).add(portSeed.mul(40))).mul(.3))
@@ -380,17 +383,20 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const taper: N = mix(float(1), float(1).sub(along).mul(along.mul(.6).add(1)), jetPort)
   const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH))).mul(taper).toVar()
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
-  // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0).
+  // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0) or inactive cones.
   const bend: N = Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const r = rear.toVar()
-    If(r.greaterThan(0.001), () => {
+    If(coneActive.and(r.greaterThan(0.001)), () => {
       const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
       out.assign(vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(r))
     })
     return out
   })()
-  material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
+  // Collapse inactive cones (e.g. belly ports in flight, rear cones in hover) to degenerate zero-area
+  // triangles at their root so they skip 100% of fragment rasterization and waterHalfWeight wave sines.
+  const activeScale: N = coneActive.select(float(1), float(0))
+  material.positionNode = positionLocal.sub(radial).add(radial.mul(across.mul(activeScale))).add(stretch.mul(length.mul(activeScale).sub(1))).add(bend)
   const oneMinusAlong: N = float(1).sub(along).max(1e-5)
   // Guard the entire fragment shader behind waterHalfWeight > 0.001 so the inactive water-half
   // pass skips flicker sines, core/sheath pows, rear halo length, and underwater propulsor math.
@@ -403,7 +409,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const w: N = waterHalfWeight(positionWorld, half)
   const shaded: N = Fn(([hw, rv]: [N, N]) => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(hw.greaterThan(0.001).and(strength.mul(brightness).greaterThan(0.001)), () => {
+    If(hw.greaterThan(0.001).and(coneActive), () => {
       const s = sub.toVar()
       const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1).toVar()
       const airOut = vec4(0, 0, 0, 0).toVar()
@@ -416,7 +422,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
           const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(float(.35).sub(jetPort.mul(.25))).add(1)
           pushFactor.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
         })
-        const power: N = strength.mul(brightness).mul(flicker).mul(pushFactor).toVar()
+        const power: N = strBright.mul(flicker).mul(pushFactor).toVar()
         const sheathHaloMul = float(1).toVar()
         const haloShapeVar = float(0).toVar()
         const l = lit.toVar()
@@ -458,7 +464,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
       If(s.greaterThan(0.001), () => {
         const angle = atan(mix(radial.y, radial.z, port), radial.x).toVar()
         // Independent belly pads use the same relative drive as the detached bubble outlets.
-        const energy = clamp(strength.mul(brightness).mul(push.mul(subRear.w).add(1)), 0, 2).toVar()
+        const energy = clamp(strBright.mul(push.mul(subRear.w).add(1)), 0, 2).toVar()
         const r1 = float(1).sub(facing).max(0).toVar()
         const rim = r1.mul(r1.sqrt()).toVar(), wake = oneMinusAlong.pow(1.3).toVar()
         const accelAlong = along.add(.03).pow(.52).toVar()
@@ -528,10 +534,18 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
         : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, profile(s))] as [number, number] })
     // Maglev frustums are wide and seen from below: enough sides that a big ring stays round.
     const around = port && shape.ports === 'frustum' ? 24 : 10
-    const rings = stations.map(([s, f]) => Array.from({ length: around }, (_, i) => {
-      const a = i / around * Math.PI * 2, u = Math.cos(a) * r * f, v = Math.sin(a) * ry * f
-      return port ? new THREE.Vector3(x + u, y - s * L, z + v) : new THREE.Vector3(x + u, y + v, z + s * L)
-    }))
+    const cosA = new Float64Array(around), sinA = new Float64Array(around)
+    const stepA = (Math.PI * 2) / around
+    for (let i = 0; i < around; i++) { const a = i * stepA; cosA[i] = Math.cos(a) * r; sinA[i] = Math.sin(a) * ry }
+    const rings = stations.map(([s, f]) => {
+      const ring = new Array<THREE.Vector3>(around)
+      const axial = s * L
+      for (let i = 0; i < around; i++) {
+        const u = cosA[i] * f, v = sinA[i] * f
+        ring[i] = port ? new THREE.Vector3(x + u, y - axial, z + v) : new THREE.Vector3(x + u, y + v, z + axial)
+      }
+      return ring
+    })
     const g = loft(rings, false, false), count = g.attributes.position.count, width = around + 1
     g.deleteAttribute('uv')
     const seeds = new Float32Array(count).fill(seed)
@@ -852,21 +866,21 @@ export class JetPlume implements ThrusterOutletSource {
     const reachScale = this.look.y * this.under.x * scale
     const stateX = this.state.x, stateY = this.state.y, stateZ = this.state.z, stateW = this.state.w
     const widthZ = this.widths.z, mainShape = this.shapeOf.main, portShape = this.shapeOf.port
+    if (nozzles.length > 0) direction.set(0, 0, 1).transformDirection(m)
     for (let i = 0; i < nozzles.length; i++) {
       const n = nozzles[i], wet = this.wet[i].x
       const nacelle = this.nozzleSides[i] === 0 ? 1 : widthZ
       const power = stateY * nacelle
       if (wet < .05 || power <= 0) continue
       scratch.set(n.x, n.y, n.z).applyMatrix4(m)
-      direction.set(0, 0, 1).transformDirection(m)
       visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, n.r * mainShape * stateX * nacelle * reachScale, power * wet * bubbles)
     }
+    if (ports.length > 0) direction.set(0, -1, 0).transformDirection(m)
     for (let i = 0; i < ports.length; i++) {
       const p = ports[i], wet = this.wet[nozzles.length + i].x
       const power = stateW * (1 + (i < 4 ? this.push.getComponent(i) : 0))
       if (wet < .05 || power <= 0) continue
       scratch.set(p.x, p.y, p.z).applyMatrix4(m)
-      direction.set(0, -1, 0).transformDirection(m)
       visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, p.r * portShape * stateZ * reachScale, power * wet * bubbles)
     }
   }
