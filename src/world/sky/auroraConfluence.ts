@@ -10,6 +10,7 @@ const FIELDS = [
 
 /** Shared storm activity. A cycle leaves room on both sides for the whole burst. */
 export function spaceWeather(seconds: number, seed: number, frequency: number): number {
+  if (!(frequency > 0)) return 0
   const cycle = Math.floor(seconds / 600)
   const key = cycle * 4
   if (auroraNoise(seed, key) >= frequency) return 0
@@ -24,10 +25,13 @@ export function spaceWeather(seconds: number, seed: number, frequency: number): 
 
 /** Local visibility of that shared event. Latitude is relative to the world's polar limit. */
 export function auroraConfluence(look: number, activity: number, latitude: number, sunY: number, cover: number): number {
-  const [threshold, gain] = FIELDS[look] ?? FIELDS[2]
+  if (sunY >= -0.07 || cover >= 1) return 0
+  const field = FIELDS[look] ?? FIELDS[2]
+  const threshold = field[0]
+  if (activity <= threshold) return 0
   const darkness = 1 - smoothstep(-0.24, -0.07, sunY)
   const clarity = 1 - smoothstep(0.23, 1, cover)
-  const pole = Math.abs(latitude)
+  const pole = latitude < 0 ? -latitude : latitude
   const oval = (0.09 + 0.91 * smoothstep(0.1, 0.82, pole)) * (1 - 0.23 * smoothstep(0.88, 1, pole))
-  return gain * darkness * clarity * oval * smoothstep(threshold, 1, activity)
+  return field[1] * darkness * clarity * oval * smoothstep(threshold, 1, activity)
 }
