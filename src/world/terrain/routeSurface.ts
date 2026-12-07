@@ -18,18 +18,28 @@ export const PLANET_ROAD_SURFACES: Partial<Record<number, PlanetRoadSurfaces>> =
  * a junction. Taking minima makes the result independent of road order. */
 export function rasterCauseway(roads: readonly Road[], size: number, resolution: number, out: Uint8Array): void {
   out.fill(0)
-  if (!roads.some(road => road.surface === 'causeway')) return
+  let hasCauseway = false
+  for (let i = 0; i < roads.length; i++) {
+    if (roads[i].surface === 'causeway') { hasCauseway = true; break }
+  }
+  if (!hasCauseway) return
   const grid = { size, resolution, cell: size / (resolution - 1) }
   const reach = 24 + grid.cell
-  const granite = new Float32Array(out.length).fill(reach)
-  const stone = new Float32Array(out.length).fill(reach)
-  for (const road of roads) {
-    const distance = road.surface === 'causeway' ? stone : granite
-    visitNearPolyline(grid, road.points, road.closed, reach, (i, d) => {
-      distance[i] = Math.min(distance[i], d)
-    })
+  const len = out.length
+  const granite = new Float32Array(len).fill(reach)
+  const stone = new Float32Array(len).fill(reach)
+  const visitStone = (i: number, d: number) => { if (d < stone[i]) stone[i] = d }
+  const visitGranite = (i: number, d: number) => { if (d < granite[i]) granite[i] = d }
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r]
+    visitNearPolyline(grid, road.points, road.closed, reach, road.surface === 'causeway' ? visitStone : visitGranite)
   }
-  for (let i = 0; i < out.length; i++) {
-    if (stone[i] < reach) out[i] = Math.round(255 * smoothstep(-10, 10, granite[i] - stone[i]))
+  for (let i = 0; i < len; i++) {
+    const s = stone[i]
+    if (s < reach) {
+      const diff = granite[i] - s
+      if (diff >= 10) out[i] = 255
+      else if (diff > -10) out[i] = Math.round(255 * smoothstep(-10, 10, diff))
+    }
   }
 }
