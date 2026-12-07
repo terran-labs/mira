@@ -2,6 +2,7 @@
 const locales = new Map<string | undefined, Map<number, Intl.NumberFormat>>()
 let defaultIntFormatter: Intl.NumberFormat | undefined
 let defaultDec1Formatter: Intl.NumberFormat | undefined
+const defaultIntCache: (string | undefined)[] = new Array(256)
 
 export function numberFormatter(min: number, max: number, locale?: string): Intl.NumberFormat {
   if (locale === undefined) {
@@ -20,7 +21,12 @@ export function numberFormatter(min: number, max: number, locale?: string): Intl
 }
 
 export function formatNumber(value: number, min: number, max: number, locale?: string): string {
-  return Number.isFinite(value) ? numberFormatter(min, max, locale).format(value || 0) : 'Unavailable'
+  if (!Number.isFinite(value)) return 'Unavailable'
+  const v = value || 0
+  if (locale === undefined && min === 0 && max === 0 && v >= 0 && v <= 255 && (v | 0) === v) {
+    return defaultIntCache[v] ??= numberFormatter(0, 0).format(v)
+  }
+  return numberFormatter(min, max, locale).format(v)
 }
 
 export const formatInt = (value: number, locale?: string) => formatNumber(value, 0, 0, locale)
