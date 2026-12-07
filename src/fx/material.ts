@@ -274,7 +274,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
             const d = positionWorld.xz.sub(c.xz).toVar()
             const safeR = max(c.w, float(0.25)).toVar()
             const reach = safeR.mul(1.8).toVar()
-            If(d.dot(d).lessThan(reach.mul(reach)), () => {
+            If(d.dot(d).lessThan(reach.mul(reach)).and(positionWorld.y.sub(c.y).abs().lessThan(3.5)), () => {
               const dXZ = d.length().toVar()
               const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs())).toVar()
               const ragged = max(float(0), dXZ.add(broken.sub(0.5).mul(safeR).mul(0.55)))
@@ -598,6 +598,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.depthWrite = true
 
   let lastFDir = NaN, lastFCos = 1, lastFSin = 0
+  let wasEmptyField = false
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
@@ -674,9 +675,26 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const underGain = cMoltenGain * cg
     farUnderglow.value.set(gR * underGain, gG * underGain, gB * underGain)
     const field = source?.() ?? null
+    if (!field) {
+      if (!wasEmptyField) {
+        wasEmptyField = true
+        const lens = swellLen.value
+        for (let i = 0; i < SWELL; i++) {
+          swell[i].value.set(0, 0, 0, 0)
+          lastSwellKx[i] = 0; lastSwellKz[i] = 0
+        }
+        const wl = (Math.PI * 2) / 1e-4
+        lens.set(wl, wl, wl, wl)
+        shoalDepth.value = 1
+        shoalFloor.value = 0
+        shoalLip.value = 1e-3
+      }
+      return
+    }
+    wasEmptyField = false
     const lens = swellLen.value
     for (let i = 0; i < SWELL; i++) {
-      const s = field?.components[i]
+      const s = field.components[i]
       const kx = s ? s.kx : 0, kz = s ? s.kz : 0
       swell[i].value.set(kx, kz, s ? s.phase : 0, s && s.active !== false ? s.amplitude : 0)
       if (kx !== lastSwellKx[i] || kz !== lastSwellKz[i]) {
@@ -689,9 +707,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         else lens.w = wl
       }
     }
-    shoalDepth.value = Math.max(1e-3, field?.shoalDepth ?? 1)
-    shoalFloor.value = field?.shoalFloor ?? 0
-    shoalLip.value = Math.max(1e-3, field?.shoalLip ?? 1e-3)
+    shoalDepth.value = Math.max(1e-3, field.shoalDepth)
+    shoalFloor.value = field.shoalFloor ?? 0
+    shoalLip.value = Math.max(1e-3, field.shoalLip ?? 1e-3)
   }
   const setBed = (bed: { texture: Texture; size: number; reference: number } | null) => {
     bedMap.value = bed?.texture ?? NO_BED
@@ -804,11 +822,13 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
           If(env.greaterThan(0.001), () => {
             // Strands: noise three times longer than wide, climbing, bent by the same fold.
             const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
-            const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
-            const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
+            const yGrain = y.mul(L.grain).toVar()
+            const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), yGrain.mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
+            const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), yGrain.mul(1.9).sub(t.mul(2.6))))
             const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
             // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
-            const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands).toVar()
+            const y06 = y.mul(0.6).toVar()
+            const thin = smoothstep(y06.sub(0.15), y06.add(0.4), strands).toVar()
             If(thin.greaterThan(0.001), () => {
               const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
               // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
@@ -848,7 +868,7 @@ export function wispOutput(shape: WispShape, strength: N, body: N): { rgb: N; al
     const str = strength.toVar()
     If(str.greaterThan(0.001), () => {
       const d = shape.density.toVar()
-      const light = vec3(1.0, 0.24, 0.035).mul(shape.haze).mul(0.07).toVar()
+      const light = vec3(1.0 * 0.07, 0.24 * 0.07, 0.035 * 0.07).mul(shape.haze).toVar()
       If(d.greaterThan(0.001), () => {
         light.addAssign(fireRamp(shape.heat).mul(d).mul(L.light))
         res.w.assign(d.mul(L.cover).mul(body).mul(str.min(1)).clamp(0, 0.3))
