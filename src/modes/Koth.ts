@@ -32,9 +32,10 @@ type LiquidTerrain = Pick<Terrain, 'liquidHeightAt'> & {
  * water, only lava does (water never sticks); where it cannot, any liquid does.
  */
 export function inStickyLiquid(terrain: LiquidTerrain, p: { x: number; y: number; z: number }): boolean {
-  if (terrain.liquidKindAt && terrain.liquidKindAt(p.x, p.z) !== 'lava') return false
-  const surface = terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
-  return Number.isFinite(surface) && p.y < surface + LAVA_MARGIN
+  const px = p.x, pz = p.z
+  if (terrain.liquidKindAt && terrain.liquidKindAt(px, pz) !== 'lava') return false
+  const surface = terrain.liquidHeightAt ? terrain.liquidHeightAt(px, pz) : -Infinity
+  return p.y < surface + LAVA_MARGIN && Number.isFinite(surface)
 }
 
 /**
@@ -52,15 +53,16 @@ export class StuckTimer {
   }
 
   step(time: number, inLava: boolean, delay: number): 'stuck' | FreedBy | null {
-    if (!this.until) {
+    const until = this.until
+    if (!until) {
       if (!inLava) return null
-      this.until = time + Math.max(0.05, delay)
+      this.until = time + (delay > 0.05 ? delay : 0.05)
       this.clearSince = 0
       return 'stuck'
     }
     if (inLava) {
       this.clearSince = 0
-      if (time < this.until) return null
+      if (time < until) return null
       this.until = 0
       return 'returned'
     }
