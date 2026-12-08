@@ -109,6 +109,7 @@ import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
 import { PlanetTooltip } from './galaxy/PlanetTooltip'
+import { planetCardById } from '../world/planetFacts'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
@@ -3054,6 +3055,9 @@ export class Shell implements System {
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
       captionHalf: id => (chips.get(id)?.offsetWidth ?? 0) / 2,
+      // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
+      pinned: () => this.galaxy?.pinnedWorld,
+      onEnter: id => this.galaxy?.activate(id),
     })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
@@ -3085,6 +3089,12 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
+      // Under a finger a planet with a card opens it first; the Sun, a forming world and cards switched off enter at once.
+      tapOpensCard: id => {
+        if (id === 'sun' || lobbyPlanetCards.value !== true || this.creationOpen) return false
+        const world = worlds.find(w => w.id === id)
+        return !!world && !world.forming && !!planetCardById(world.recipe ?? world.id)
+      },
       onTap: chosen => {
         if (this.creationOpen) return true
         if (chosen === 'sun') { void this.enterSun(sunKey); return true }

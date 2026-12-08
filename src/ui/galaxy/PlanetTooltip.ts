@@ -16,6 +16,10 @@
  * edge at the cut, rising to show it and falling to take it away. Under reduced motion there is
  * no sweep: it is there or it is not. It is cut at once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
+ *
+ * Held open by a finger (issue 444): a first tap on a planet holds its card open beside the
+ * planet, tail and all, with an "Enter this world" button at its foot. Only that button takes
+ * the pointer; the rest of the card still lets a tap through to the lobby behind it.
  */
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
@@ -148,6 +152,10 @@ export interface PlanetTooltipOptions {
   reducedMotion?(): boolean
   /** The time now, ms: for tests. Defaults to performance.now. */
   now?(): number
+  /** The world a finger's tap is holding open (Galaxy.pinnedWorld), if any. */
+  pinned?(): string | undefined
+  /** The "Enter this world" button was pressed for this world. */
+  onEnter?(worldId: string): void
 }
 
 export class PlanetTooltip {
@@ -156,6 +164,9 @@ export class PlanetTooltip {
   private readonly name: HTMLElement
   private readonly history: HTMLElement
   private readonly facts: HTMLElement
+  private readonly enter: HTMLButtonElement
+  /** The card is held open by a finger's tap: beside its planet, with the button. */
+  private held = false
   private pointed: string | undefined
   private card: PlanetCard | undefined
   private shown = false
@@ -168,11 +179,16 @@ export class PlanetTooltip {
     el.className = 'planet-card'
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl>'
+    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
     this.eyebrow = el.querySelector('.pc-eyebrow')!
     this.name = el.querySelector('.pc-name')!
     this.history = el.querySelector('.pc-history')!
     this.facts = el.querySelector('.pc-facts')!
+    this.enter = el.querySelector('.pc-enter')!
+    this.enter.addEventListener('click', event => {
+      event.stopPropagation()
+      if (this.held && this.pointed !== undefined) this.options.onEnter?.(this.pointed)
+    })
     host.append(el)
     const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
     this.reduced = options.reducedMotion ?? (() => !!query?.matches)
@@ -197,6 +213,9 @@ export class PlanetTooltip {
   }
   /** A card is written for the world now pointed at. */
   private live = false
+  private strip = false
+  /** The card is held open with its button showing. */
+  get pinnedOpen(): boolean { return this.held && this.shown }
   /** Half the pointed world's caption width, read once when it is pointed at. */
   private caption = 0
 
@@ -208,7 +227,12 @@ export class PlanetTooltip {
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
     // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
     if (!on || !place) { this.show(false, descending); return }
-    const coarse = this.options.coarse()
+    // Held open by a tap: the full card beside its planet, with its tail and the button. Under a finger
+    // that is still down: the strip, far from the finger. The two are different sizes: measure again.
+    const held = this.options.pinned?.() === this.pointed
+    const coarse = this.options.coarse() && !held
+    if (held !== this.held) { this.held = held; this.element.classList.toggle('is-pinned', held); this.enter.tabIndex = held ? 0 : -1; this.measured = false }
+    if (coarse !== this.strip) { this.strip = coarse; this.measured = false }
     this.element.classList.toggle('is-strip', coarse)
     if (!this.measured) { this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true }
     this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption

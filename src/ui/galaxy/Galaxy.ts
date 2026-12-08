@@ -92,6 +92,8 @@ export interface GalaxyOptions {
   onArrive(id: string): void
   /** A world was tapped. Return true to take it from here (a drop); otherwise the camera flies to it. */
   onTap?(id: string): boolean
+  /** Under a finger: whether a first tap on this target opens its card and waits (issue 444). False or absent: a tap enters at once. */
+  tapOpensCard?(id: string): boolean
   /** Called every frame with where each world is on screen, for labels. depth is the distance along the view: smaller is nearer. */
   onLayout?(places: readonly { id: string; x: number; y: number; radius: number; visible: boolean; depth: number; /** False while the opening has not yet brought its label in. */ labelled?: boolean }[], chosen?: string): void
   /**
@@ -509,6 +511,22 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
   return onId ?? nearId
 }
 /** Captions beat globe padding. A nearer disc owns its pixels if it crosses the button’s padding. */
+/**
+ * A finger's tap in the lobby (issue 444). A mouse hovers to read a planet's card and clicks to
+ * enter; a finger has no hover, so its first tap on a planet opens the card and holds it open,
+ * and a tap on that same planet again enters. `pinned` is the planet whose card is held open,
+ * `found` what the tap landed on, `opensCard` whether that is a planet with a card to open (not
+ * the Sun, not a world still forming, not with the cards off: those enter at once, as before).
+ * Returns the planet to hold open after the tap, and whether to enter `found`.
+ *  - empty space: the card goes, nothing is entered;
+ *  - the held planet again: enter it;
+ *  - another planet: its card takes the first one's place, nothing is entered.
+ */
+export function touchTap(pinned: string | undefined, found: string | undefined, opensCard: boolean): { pinned: string | undefined; enter: boolean } {
+  if (found === undefined) return { pinned: undefined, enter: false }
+  if (!opensCard || found === pinned) return { pinned: undefined, enter: true }
+  return { pinned: found, enter: false }
+}
 export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string, portal = false): string | undefined {
   const label = caption === undefined ? undefined : screen.find(place => place.id === caption)
   const sunDepth = insideDisc(sun, x, y) ? sun.depth ?? Infinity : Infinity
@@ -2791,7 +2809,7 @@ export class Galaxy {
   }
   wordmarkStats() { const f = this.logo?.distanceField; return { mode: this.markMode, fieldDensity: f?.density ?? 0, fieldBakes: f?.bakes ?? 0, fieldBakeMs: f?.lastBakeMs ?? 0, rig: this.markRig.pose } }
   /** Fly to a world, as a tap on it does. */
-  choose(id: string): void { this.handled = performance.now();
+  choose(id: string): void { this.pinned = undefined; this.handled = performance.now();
     this.wake = 2; const index = this.options.worlds.findIndex(world => world.id === id)
     if (index < 0 || index >= MAX) return
     // Without a context there is no flight to wait for: arrive at once.
@@ -2927,7 +2945,13 @@ export class Galaxy {
   }
   /** Which world a pointer is over (on its disc, or just off it as a tap would pick), told to the labels when it changes. */
   private pointed: string | undefined
-  private pointAt(id: string | undefined): void { if (id !== this.pointed) { this.pointed = id; this.wake = 2; this.options.onPoint?.(id) } }
+  /** The planet a finger's first tap has opened and is holding open (issue 444), if any. */
+  private pinned: string | undefined
+  get pinnedWorld(): string | undefined { return this.pinned }
+  /** Let the held card go. */
+  unpin(): void { if (this.pinned !== undefined) { this.pinned = undefined; this.wake = 2; this.pointAt(undefined) } }
+  // With nothing under a pointer, the held planet is the one pointed at: its card stays open.
+  private pointAt(id: string | undefined): void { const to = id ?? this.pinned; if (to !== this.pointed) { this.pointed = to; this.wake = 2; this.options.onPoint?.(to) } }
   private point(event: PointerEvent, caption?: string): void {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
@@ -2947,7 +2971,7 @@ export class Galaxy {
     return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
   }
   refreshCaptions(): void { this.wake = 2 }
-  activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }
+  activate(id: string): void { this.unpin(); if (!this.options.onTap?.(id)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
     this.point(event, caption)
@@ -3001,6 +3025,8 @@ export class Galaxy {
     const udx = event.clientX - drag.x, udy = event.clientY - drag.y
     if (drag.moved || !tap || udx * udx + udy * udy > 49) {
       this.skipped = null
+      // A finger that dragged the view has put the card away: it was not a tap on anything.
+      if (event.pointerType !== 'mouse' && drag.moved) this.unpin()
       return
     }
     const twin = drag.caption ? undefined : this.twinTarget(event, 22)
@@ -3010,7 +3036,18 @@ export class Galaxy {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
+    if (event.pointerType !== 'mouse' && !(found && twin && twin.action !== 'public')) {
+      // A finger: the first tap on a planet opens its card and holds it; the same planet again enters (touchTap).
+      const next = touchTap(this.pinned, found, !!found && this.options.tapOpensCard?.(found) === true)
+      if (next.enter && found) { this.activate(found); return }
+      if (next.pinned !== this.pinned) { this.pinned = next.pinned; this.wake = 2 }
+      this.pointAt(undefined)
+      // A tap on empty space with a world chosen goes home, as a click there does.
+      if (!found && !drag.caption && this.chosen >= 0 && !this.flight) this.home()
+      return
+    }
     if (found) {
+      this.unpin()
       if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
       else this.activate(found)
     }
