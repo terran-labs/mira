@@ -27,7 +27,7 @@ import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
-import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
+import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
@@ -116,6 +116,7 @@ function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: numb
   const buf = new Float64Array(n)
   for (let i = 0; i < n; i++) y[i] = pts[i].y
   const W = 6
+  const wSumFull = (W + 1) * (W + 1)
   for (let pass = 0; pass < 3; pass++) {
     if (!closed && startY !== undefined) y[0] = startY
     if (!closed && endY !== undefined) y[n - 1] = endY
@@ -124,17 +125,25 @@ function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: numb
         buf[i] = y[i]
         continue
       }
-      let sum = 0
-      let wSum = 0
-      for (let k = -W; k <= W; k++) {
-        let j = i + k
-        if (closed) j = (j + n) % n
-        else j = j < 0 ? 0 : j >= n ? n - 1 : j
-        const w = W + 1 - (k < 0 ? -k : k)
-        sum += y[j] * w
-        wSum += w
+      if (i >= W && i < n - W) {
+        let sum = 0
+        for (let k = -W; k <= W; k++) {
+          sum += y[i + k] * (W + 1 - (k < 0 ? -k : k))
+        }
+        buf[i] = sum / wSumFull
+      } else {
+        let sum = 0
+        let wSum = 0
+        for (let k = -W; k <= W; k++) {
+          let j = i + k
+          if (closed) j = (j + n) % n
+          else j = j < 0 ? 0 : j >= n ? n - 1 : j
+          const w = W + 1 - (k < 0 ? -k : k)
+          sum += y[j] * w
+          wSum += w
+        }
+        buf[i] = sum / wSum
       }
-      buf[i] = sum / wSum
     }
     for (let i = 0; i < n; i++) y[i] = buf[i]
   }
@@ -389,22 +398,30 @@ function pointNearBoxes(boxes: readonly RoadBox[], x: number, z: number, dist: n
   for (const b of boxes) {
     if (b.road === ignoreA || b.road === ignoreB) continue
     if (x < b.minX - dist || x > b.maxX + dist || z < b.minZ - dist || z > b.maxZ + dist) continue
-    if (distanceToPolyline(b.road.points, b.road.closed, x, z) < dist) return true
+    if (withinPolyline(b.road.points, b.road.closed, x, z, dist)) return true
   }
   return false
 }
 
-function turnBy(ux: number, uz: number, c: number, s: number): [number, number] {
+function writeTurn(outX: Float64Array, outZ: Float64Array, idx: number, ux: number, uz: number, c: number, s: number): void {
   const nx = ux * c - uz * s
   const nz = ux * s + uz * c
   const inv = 1 / Math.sqrt(sq(nx) + sq(nz))
-  return [nx * inv, nz * inv]
+  outX[idx] = nx * inv
+  outZ[idx] = nz * inv
 }
 
 function rayDist2D(px: number, pz: number, dx: number, dz: number): number {
   const t = px * dx + pz * dz
   const proj = t > 0 ? t : 0
   return Math.sqrt(sq(px - dx * proj) + sq(pz - dz * proj))
+}
+
+function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: number): boolean {
+  const t = px * dx + pz * dz
+  const proj = t > 0 ? t : 0
+  const d2 = sq(px - dx * proj) + sq(pz - dz * proj)
+  return d2 <= dist * dist * (1 + 1e-12) && Math.sqrt(d2) < dist
 }
 
 /**
@@ -493,6 +510,11 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     return picks
   }
 
+  const dirX = new Float64Array(11)
+  const dirZ = new Float64Array(11)
+  const [gentleC, gentleS] = TURN_GENTLE
+  const [hairpinC, hairpinS] = TURN_HAIRPIN
+
   const traceRoute = (
     anchorA: { pt: RoadPoint; roadRef: Road },
     anchorB: { pt: RoadPoint; roadRef: Road },
@@ -524,24 +546,24 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         break
       }
 
-      const [gx, gz] = normalize2(toX, toZ)
-      const [l1x, l1z] = turnBy(gx, gz, C24, S24)
-      const [r1x, r1z] = turnBy(gx, gz, C24, -S24)
-      const [l2x, l2z] = turnBy(gx, gz, C48, S48)
-      const [r2x, r2z] = turnBy(gx, gz, C48, -S48)
-      const [l3x, l3z] = turnBy(gx, gz, C72, S72)
-      const [r3x, r3z] = turnBy(gx, gz, C72, -S72)
-      const [l4x, l4z] = turnBy(gx, gz, C96, S96)
-      const [r4x, r4z] = turnBy(gx, gz, C96, -S96)
-      const [l5x, l5z] = turnBy(gx, gz, C120, S120)
-      const [r5x, r5z] = turnBy(gx, gz, C120, -S120)
-      const dirs: readonly [number, number][] = [
-        [gx, gz], [l1x, l1z], [r1x, r1z], [l2x, l2z], [r2x, r2z],
-        [l3x, l3z], [r3x, r3z], [l4x, l4z], [r4x, r4z], [l5x, l5z], [r5x, r5z],
-      ]
+      const gx = distTarget > 1e-9 ? toX / distTarget : 1
+      const gz = distTarget > 1e-9 ? toZ / distTarget : 0
+      dirX[0] = gx; dirZ[0] = gz
+      writeTurn(dirX, dirZ, 1, gx, gz, C24, S24)
+      writeTurn(dirX, dirZ, 2, gx, gz, C24, -S24)
+      writeTurn(dirX, dirZ, 3, gx, gz, C48, S48)
+      writeTurn(dirX, dirZ, 4, gx, gz, C48, -S48)
+      writeTurn(dirX, dirZ, 5, gx, gz, C72, S72)
+      writeTurn(dirX, dirZ, 6, gx, gz, C72, -S72)
+      writeTurn(dirX, dirZ, 7, gx, gz, C96, S96)
+      writeTurn(dirX, dirZ, 8, gx, gz, C96, -S96)
+      writeTurn(dirX, dirZ, 9, gx, gz, C120, S120)
+      writeTurn(dirX, dirZ, 10, gx, gz, C120, -S120)
       const gCur = s.heightAt(px, pz)
       const valley = perlin(px / 170, pz / 170, data.seed)
-      const turnRate = (distTarget < 72 && phase === 1) ? TURN_HAIRPIN : TURN_GENTLE
+      const useHairpin = distTarget < 72 && phase === 1
+      const tc = useHairpin ? hairpinC : gentleC
+      const ts = useHairpin ? hairpinS : gentleS
 
       let bestScore = -Infinity
       let bestHx = 0
@@ -549,9 +571,21 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       let bestNx = 0
       let bestNz = 0
 
-      for (let di = 0; di < dirs.length; di++) {
-        const [cdx, cdz] = dirs[di]
-        const [nhx, nhz] = steer(hx, hz, cdx, cdz, turnRate)
+      for (let di = 0; di < 11; di++) {
+        const cdx = dirX[di]
+        const cdz = dirZ[di]
+        let nhx = cdx
+        let nhz = cdz
+        const dot = hx * cdx + hz * cdz
+        if (dot < tc) {
+          const cross = hx * cdz - hz * cdx
+          const rotS = cross >= 0 ? ts : -ts
+          const rx = hx * tc - hz * rotS
+          const rz = hx * rotS + hz * tc
+          const inv = 1 / Math.sqrt(rx * rx + rz * rz)
+          nhx = rx * inv
+          nhz = rz * inv
+        }
         const nx = px + nhx * STEP
         const nz = pz + nhz * STEP
         const lx = px + nhx * 20
@@ -562,26 +596,26 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
         if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
 
-        const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
-        const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
         const dASq = sq(nx - start.x) + sq(nz - start.z)
         const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
         const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-        if (nr < fR + (nearEnd ? -2 : 20)) continue
         if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
+        if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) continue
 
-        if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
-
-        const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
-        const skipB = nearEnd ? foot : undefined
-        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
-
-        // Avoid crossing earlier segments of this same route.
+        // Avoid crossing earlier segments of this same route before costlier noise/polyline checks.
         let selfClose = false
         for (let j = 0; j < points.length - 16; j++) {
           if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
         }
         if (selfClose) continue
+
+        const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
+        const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+        if (nr < fR + (nearEnd ? -2 : 20)) continue
+
+        const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+        const skipB = nearEnd ? foot : undefined
+        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
 
         const nh = s.heightAt(nx, nz)
         const lh = s.heightAt(lx, lz)
@@ -612,31 +646,43 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
       // If straight TURN_GENTLE got wedged against a sheer cliff/road, try TURN_HAIRPIN around the bend.
       if (bestScore === -Infinity || bestScore < -40) {
-        for (let di = 0; di < dirs.length; di++) {
-          const [cdx, cdz] = dirs[di]
-          const [nhx, nhz] = steer(hx, hz, cdx, cdz, TURN_HAIRPIN)
+        for (let di = 0; di < 11; di++) {
+          const cdx = dirX[di]
+          const cdz = dirZ[di]
+          let nhx = cdx
+          let nhz = cdz
+          const dot = hx * cdx + hz * cdz
+          if (dot < hairpinC) {
+            const cross = hx * cdz - hz * cdx
+            const rotS = cross >= 0 ? hairpinS : -hairpinS
+            const rx = hx * hairpinC - hz * rotS
+            const rz = hx * rotS + hz * hairpinC
+            const inv = 1 / Math.sqrt(rx * rx + rz * rz)
+            nhx = rx * inv
+            nhz = rz * inv
+          }
           const nx = px + nhx * STEP
           const nz = pz + nhz * STEP
           const lx = px + nhx * 20
           const lz = pz + nhz * 20
           if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
           if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
-          const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
-          const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
           const dASq = sq(nx - start.x) + sq(nz - start.z)
           const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
           const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-          if (nr < fR + (nearEnd ? -2 : 20)) continue
           if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
-          if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
-          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
-          const skipB = nearEnd ? foot : undefined
-          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
+          if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) continue
           let selfClose = false
           for (let j = 0; j < points.length - 16; j++) {
             if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
           }
           if (selfClose) continue
+          const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
+          const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+          if (nr < fR + (nearEnd ? -2 : 20)) continue
+          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+          const skipB = nearEnd ? foot : undefined
+          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
           const nh = s.heightAt(nx, nz)
           const lh = s.heightAt(lx, lz)
           if (!dry && (nh < 2.6 || lh < 2.6)) continue
@@ -925,7 +971,7 @@ function chooseSpillway(
     if (rayDistSq(mx, mz, ux, uz) >= gap25Sq && rayDistSq(sxTest, szTest, ux, uz) >= gap8Sq) {
       let clearLen = 0
       for (let r = ringR; r <= footR; r += 6) {
-        if (distanceToPolyline(main.points, false, v.x + ux * r, v.z + uz * r) < 36) break
+        if (withinPolyline(main.points, false, v.x + ux * r, v.z + uz * r, 36)) break
         clearLen = r - ringR
       }
       if (clearLen >= 40) {
