@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { positionPrevious } from 'three/tsl'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
+import { mushroomSpringUpgrade } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
@@ -14,7 +15,7 @@ import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
-  for (const p of [worldGrottos, worldGrottoSeed, worldGrottoDensity]) params.set(p.def.id, p.def.default)
+  for (const p of [worldGrottos, worldGrottoSeed, worldGrottoDensity, mushroomSpringUpgrade]) params.set(p.def.id, p.def.default)
 })
 
 /** A world with its sea at 0: liquid wherever the ground is below it. */
@@ -158,6 +159,39 @@ describe('mushroom grottos on land (#37)', () => {
     expect(world.colliders.len()).toBe(0)
     grottos.dispose()
     world.free()
+  })
+
+  it('gives every visible mushroom one moving body, including dense rings and the largest elders', async () => {
+    await initPhysics()
+    const w = land('alpine'), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    params.set('gfx.quality', 4)
+    params.set(worldGrottos.def.id, 1)
+    params.set(mushroomSpringUpgrade.def.id, 0)
+    const grottos = new Grottos(new THREE.Scene(), world, w.s, undefined, w.liquidTop, w.wet)
+    const player = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+    try {
+      const fixed = world.colliders.len()
+      expect(fixed).toBeGreaterThan(0)
+      params.set(mushroomSpringUpgrade.def.id, 1)
+      grottos.update()
+      expect(world.colliders.len()).toBe(0)
+      for (const site of grottos.layout()) {
+        player.setTranslation({ x: site.x, y: site.plants[0].y, z: site.z }, true)
+        grottos.interact(player, 1 / 60)
+        const roots: THREE.Vector3[] = []
+        world.forEachRigidBody(body => { if (body.isKinematic()) roots.push(new THREE.Vector3().copy(body.translation())) })
+        for (const plant of site.plants) {
+          expect(roots.filter(p => Math.hypot(p.x - plant.x, p.y - plant.y, p.z - plant.z) < .002)).toHaveLength(1)
+        }
+      }
+      params.set(mushroomSpringUpgrade.def.id, 0)
+      grottos.update()
+      expect(world.colliders.len()).toBe(fixed)
+    } finally {
+      grottos.dispose()
+      world.free()
+      params.set('gfx.quality', 3)
+    }
   })
 
   // Bug this catches: a broken shape drawn as nothing, or as a spike across the world.

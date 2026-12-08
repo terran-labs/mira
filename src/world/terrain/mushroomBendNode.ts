@@ -1,4 +1,5 @@
-import { Fn, If, cross, dot, mat4, normalLocal, normalize, positionGeometry, positionLocal, positionPrevious, referenceAttribute, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cross, dot, mat4, normalLocal, normalize, positionLocal, positionPrevious, referenceAttribute, vec3, vec4 } from 'three/tsl'
+import { GROTTO_SUNK } from './grottoShapes'
 import { batchCurvePivot } from '../curve'
 
 // TSL's mat4 reference binds four vertex inputs. The ordinary instance and planet curve
@@ -33,7 +34,9 @@ export function mushroomBendNode(bio: N, enabled: N): N {
         If(bio.x.greaterThan(.64), () => {
           p.subAssign(delta.mul(height.mul(.5)))
         }).Else(() => {
-          const t = positionGeometry.y.div(bio.z).clamp(0, 1).toVar()
+          // Every vertex on a ring shares its rest centre height, even on a slanted stalk.
+          const ringFraction = bio.x.div(.65).sqrt()
+          const t = ringFraction.mul(bio.z.add(GROTTO_SUNK)).sub(GROTTO_SUNK).div(bio.z).clamp(0, 1).toVar()
           const y = height.mul(t).toVar()
           const tangent = normalize(up.add(delta.mul(t))).toVar()
           const undo = cross(tip, up).toVar(), bend = cross(up, tangent).toVar()

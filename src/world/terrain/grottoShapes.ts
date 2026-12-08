@@ -80,11 +80,32 @@ export function grottoNeckHeight(style: number, variant: number, seed: number): 
   return proportions(style, variant, seed).neckHeight
 }
 
+export interface GrottoContactProfile {
+  foot: V3
+  mid: V3
+  neck: V3
+  capHull: Float32Array
+  stemRadius: number
+  capRadius: number
+}
+
+/** The coarse draw mesh and its contact samples come from one run of the generator. */
+export function buildGrottoContactShape(style: number, variant: number, seed: number) {
+  let profile!: GrottoContactProfile
+  const shape = generateShroom(style, variant, seed, 0, samples => { profile = samples })
+  return { shape, profile }
+}
+
 /**
  * The mushroom of `style` and `variant` for a world's grotto `seed`.
  * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
 export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1): SolidMesh {
+  return generateShroom(style, variant, seed, detail)
+}
+
+function generateShroom(style: number, variant: number, seed: number, detail: number,
+  saveProfile?: (profile: GrottoContactProfile) => void): SolidMesh {
   const L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
   const { s, B, V, d, capR, stemR, capHigh, neckHeight } = proportions(style, variant, seed)
   const wave = V.wave * WAVE_BY_STYLE[s]
@@ -99,10 +120,9 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   const side: V3 = [-sinTurn, 0, cosTurn], along: V3 = [cosTurn, 0, sinTurn]
   const stemN = L.stemN
   const path: V3[] = []
-  for (let i = 0; i <= stemN; i++) {
-    const t = i / stemN
-    path.push(add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06)))
-  }
+  const centreAt = (t: number): V3 =>
+    add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06))
+  for (let i = 0; i <= stemN; i++) path.push(centreAt(i / stemN))
   const shade = (v: number): RGB => [v, v, v]
   const stemRings = pathRings(path, t => ({
     // A skirt where it enters the ground, a waist, and an opening under the cap.
@@ -167,5 +187,14 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
     },
     bio: { along: i => rings[i].zone, organ: neckHeight, plane: { o: origin, u: f.u, v: f.v } },
   })
+  if (saveProfile) {
+    const capPoints: number[] = []
+    for (let ring = 0; ring < rings.length; ring++) {
+      for (const point of b.skinPoints(ring, seg)) capPoints.push(...point)
+    }
+    const span = neckHeight + GROTTO_SUNK
+    saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
+      neck, capHull: Float32Array.from(capPoints), stemRadius: stemR, capRadius: capR })
+  }
   return b.build()
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { sampleMushroomBend } from '../../src/world/terrain/mushroomBend'
-import { buildGrottoShroom, grottoNeckHeight, GROTTO_LODS } from '../../src/world/terrain/grottoShapes'
+import { buildGrottoShroom, buildGrottoContactShape, grottoNeckHeight, GROTTO_LODS } from '../../src/world/terrain/grottoShapes'
 
 describe('a bent mushroom grows from a fixed upright root', () => {
   const sample = (h: number, a: number, t: number) => {
@@ -21,6 +21,20 @@ describe('a bent mushroom grows from a fixed upright root', () => {
         expect(Math.atan2(b.offset - a.offset, b.height - a.height)).toBeCloseTo(sample(h, angle, t).angle, 8)
       }
       expect(sample(h, 0, .5)).toEqual({ height: h / 2, offset: 0, angle: 0 })
+    }
+  })
+
+  it('takes the contact crown from the drawn skin and its shaft from soil to the drawn neck', () => {
+    for (const style of [0, 1, 2]) for (const variant of [0, 1, 2]) {
+      const { shape, profile } = buildGrottoContactShape(style, variant, 17)
+      const cap = new Set<string>()
+      for (let i = shape.parts[2]; i < shape.parts[3]; i++)
+        cap.add(shape.position.subarray(i * 3, i * 3 + 3).join(','))
+      for (let i = 0; i < profile.capHull.length; i += 3)
+        expect(cap.has(profile.capHull.subarray(i, i + 3).join(','))).toBe(true)
+      expect(profile.foot[1]).toBeCloseTo(0)
+      expect(profile.mid[1]).toBeCloseTo(profile.neck[1] / 2)
+      expect(profile.neck[1]).toBeCloseTo(grottoNeckHeight(style, variant, 17))
     }
   })
 
