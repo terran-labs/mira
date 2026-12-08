@@ -85,7 +85,11 @@ const hash3 = (q: N): N => {
 
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
-export interface SkyCloudInputs { coverage: N; density: N; scale: N; elevation: N; speed: N; offset: N }
+export interface SkyCloudInputs {
+  coverage: N; density: N; scale: N; elevation: N; speed: N; offset: N
+  /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
+  invFadeTop?: N; scaleOverElev?: N
+}
 /**
  * The sky's cloud layer toward a unit world direction: its noise, the coverage threshold,
  * the soft mask and its opacity. One definition for the sky shader that draws the clouds and
@@ -95,7 +99,7 @@ export interface SkyCloudInputs { coverage: N; density: N; scale: N; elevation: 
  */
 export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; fade: N } = cloudShellNode(direction)): { noise: N; threshold: N; mask: N; fade: N; opacity: N } {
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
-  const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
+  const fade = select(atmoOn, shell.fade, c.invFadeTop ? hermite(direction.y, 0, c.invFadeTop) : smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
   const cloudNoise = float(0.0).toVar() as N
   const threshold = float(1.0).toVar() as N
   const mask = float(0.0).toVar() as N
@@ -103,9 +107,11 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   // Evaluate coarse 1-octave region first; skip 4-octave FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
   If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
-    const elevation = mix(1.0, 0.1, c.elevation)
     const toward = select(atmoOn, shell.dir, direction).toVar() as N
-    const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
+    const cloudUV = (c.scaleOverElev
+      ? toward.xz.mul(c.scaleOverElev.div(max(toward.y, 1e-4)))
+      : toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(mix(1.0, 0.1, c.elevation)))).mul(c.scale)
+    ).add(c.offset).toVar() as N
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
     const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0).toVar()
     If(cov.greaterThan(0.001), () => {
@@ -342,6 +348,8 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudCoverage = uniform(0.4)
   readonly cloudDensity = uniform(0.4)
   readonly cloudElevation = uniform(0.5)
+  private readonly cloudInvFadeTop = uniform(1 / (0.03 + 0.06 * 0.5)).setGroup(renderGroup).onRenderUpdate(() => 1 / (0.03 + 0.06 * this.cloudElevation.value))
+  private readonly cloudScaleOverElev = uniform(0.0002 / 0.55).setGroup(renderGroup).onRenderUpdate(() => this.cloudScale.value / (1.0 - 0.9 * this.cloudElevation.value))
   readonly cloudNightGlow = uniform(1)
   /** Camera fallback only. Reflection captures temporarily enable this layer. */
   cloudLayerVisible = true
@@ -967,7 +975,11 @@ export class AlienSkyMesh extends Mesh {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
-            const field = skyCloudField(direction, { coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU, speed: this.cloudSpeed, offset: this.cloudOffset }, shell)
+            const field = skyCloudField(direction, {
+              coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU,
+              speed: this.cloudSpeed, offset: this.cloudOffset,
+              invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
+            }, shell)
             const alpha = field.opacity
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
