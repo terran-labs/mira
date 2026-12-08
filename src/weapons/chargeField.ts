@@ -215,9 +215,17 @@ export class ChargeField {
     const meta: N = Fn(() => {
       const m = vec4(0, seed.w, 0, seed.z).toVar()
       If(shown, () => {
-        const envelope = hermite(run, 0, 1 / 0.13).mul(invHermite(run, 1, 5))
-        const power = isOrb.select(float(1), isTip.select(float(1).sub(eye), envelope))
-          .mul(charge.mul(0.57).add(0.43)).mul(hotExposureNode()).mul(this.glow)
+        const power = float(1).toVar()
+        If(isOrb.not(), () => {
+          If(isTip, () => {
+            power.assign(float(1).sub(eye))
+          }).Else(() => {
+            // Rise [0, 0.13] and fall [0.8, 1.0] never overlap: evaluate only the active Hermite.
+            If(run.lessThan(0.13), () => { power.assign(hermite(run, 0, 1 / 0.13)) })
+              .ElseIf(run.greaterThan(0.8), () => { power.assign(invHermite(run, 1, 5)) })
+          })
+        })
+        power.mulAssign(charge.mul(0.57).add(0.43).mul(hotExposureNode()).mul(this.glow))
         m.assign(vec4(power, seed.w, eye, seed.z))
       })
       return m
@@ -242,7 +250,8 @@ export class ChargeField {
             If(weight.greaterThan(0.001), () => {
               // Project soft gas lobes through the sphere. Their emission falls continuously
               // with radius, so even the bright body has no solid silhouette.
-              const fade = invHermite(r2, 1, 2.5)
+              const fade = float(1).toVar()
+              If(r2.greaterThan(0.6), () => { fade.assign(invHermite(r2, 1, 2.5)) })
               const halo = exp(r2.mul(-3.9)).mul(fade).toVar()
               const body = exp(r2.mul(-9)).toVar()
               const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
@@ -260,9 +269,13 @@ export class ChargeField {
                 const shell = r2.mul(10).mul(exp(r2.mul(-6.4)))
                 const gas = red.mul(halo.mul(0.48)).add(vec3(1.38, 0.14, 0.075).mul(shell))
                 const core = warm.mul(body.mul(body).mul(1.3))
-                // At the driver's eye, leave the scene visible through the centre. The curved
-                // filaments carry the light around the reticle as well as through the shell.
-                const transmission = mix(float(1), hermite(r2, 0, 1 / 0.19).mul(0.53).add(0.23), meta.z)
+                // At the driver's eye, leave the scene visible through the centre; skip Hermite in 3rd-person (meta.z == 0).
+                const transmission = float(1).toVar()
+                If(meta.z.greaterThan(0.001), () => {
+                  const centreH = float(1).toVar()
+                  If(r2.lessThan(0.19), () => { centreH.assign(hermite(r2, 0, 1 / 0.19)) })
+                  transmission.assign(mix(float(1), centreH.mul(0.53).add(0.23), meta.z))
+                })
                 out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission), weight))
               }).Else(() => {
                 const core = body.mul(body)
