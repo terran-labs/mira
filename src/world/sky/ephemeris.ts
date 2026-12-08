@@ -2,6 +2,8 @@ import { orbitalPaths, planetSolarHour, solarDeclination, type OrbitBody } from 
 import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
 import { defineParam } from '../../../shared/params'
+import { skyNeighbourWorlds } from '../../../shared/previewParams'
+import { planetDayLength } from './dayCycle'
 
 export const MAX_CELESTIAL_BODIES = 8
 export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Celestial disk scale',
@@ -9,6 +11,29 @@ export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Ce
 /** Keep the parent prominent from its moon, per the art guide. Each disk
  * still follows its own angular size as the surface observer moves. */
 const PARENT_MAGNIFICATION = 1.9
+/**
+ * Orbital Sky Phase 2 (issue 387, sky.neighbourWorlds). A world also sees the planets on the
+ * lanes next to its own, nearest lanes first, and a world with no moon in the lobby has one or
+ * two small moons of its own. The lobby's orbits are a miniature, so a neighbour's true disc
+ * would be a point: it is enlarged, and held between a least and a most, so each reads as a
+ * small lit disc with a phase and never rivals a moon.
+ */
+export const NEIGHBOUR_WORLDS_MOST = 4
+export const NEIGHBOUR_MAGNIFICATION = 2.6
+/** A neighbour planet's drawn radius, radians at sky.celestialScale's default: least and most. */
+export const NEIGHBOUR_RADIUS = [0.0045, 0.02] as const
+/** A small moon's drawn radius, radians at the default scale: the first and the second. */
+export const MOONLET_RADIUS = [0.021, 0.012] as const
+/** What a body in the sky is: a world's own moon, the planet it circles, a neighbour planet, or a small moon with no world of its own. */
+export type CelestialKind = 'moon' | 'parent' | 'neighbour' | 'moonlet'
+const hash01 = (text: string, salt: number) => {
+  let h = 2166136261 ^ salt
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
+  h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13
+  return (h >>> 0) / 4294967296
+}
+/** How many small moons a world has when it has no moon in the lobby: one or two, by its name. */
+export const moonletCount = (id: string) => 1 + Number(hash01(id, 7) > 0.55)
 type Body = OrbitBody & { color: number }
 export function celestialSystem(bodies: readonly Body[]) {
   const paths = orbitalPaths(bodies)
@@ -25,7 +50,19 @@ export function celestialSystem(bodies: readonly Body[]) {
     }
     neighbors[idx] = list
   }
-  return { bodies, paths, indexById, neighbors }
+  // With sky.neighbourWorlds: the same, then the planets on the nearest lanes. A moon looks out
+  // from its planet's lane. Never the observer itself, and never a moon of another world.
+  const proximate: number[][] = new Array(paths.length)
+  for (let idx = 0; idx < paths.length; idx++) {
+    const list = neighbors[idx].slice(), obs = paths[idx]
+    const home = obs.parent === undefined ? obs.orbit : paths[obs.parent].orbit
+    const others: number[] = []
+    for (let i = 0; i < paths.length; i++) if (i !== idx && paths[i].parent === undefined && obs.parent !== i) others.push(i)
+    others.sort((a, b) => Math.abs(paths[a].orbit - home) - Math.abs(paths[b].orbit - home) || a - b)
+    for (let k = 0; k < others.length && k < NEIGHBOUR_WORLDS_MOST && list.length < MAX_CELESTIAL_BODIES; k++) list.push(others[k])
+    proximate[idx] = list
+  }
+  return { bodies, paths, indexById, neighbors, proximate }
 }
 let system: ReturnType<typeof celestialSystem> | undefined
 let landed: string | undefined
@@ -50,8 +87,9 @@ function projectAt(
   const observer = model.paths[index]
   const spin = spinForSolarHour(position, hour)
   const scale = celestialScale.value
-  const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; light: Vec3; phase: number; color: number }[] = []
-  const related = model.neighbors?.[index]
+  const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; kind?: CelestialKind; light: Vec3; phase: number; color: number }[] = []
+  const wide = skyNeighbourWorlds.value > 0
+  const related = (wide ? model.proximate : undefined)?.[index] ?? model.neighbors?.[index]
   const count = related ? related.length : model.paths.length
   for (let k = 0; k < count && out.length < MAX_CELESTIAL_BODIES; k++) {
     const i = related ? related[k] : k
@@ -69,10 +107,38 @@ function projectAt(
     direction[0] *= invLength; direction[1] *= invLength; direction[2] *= invLength
     const orbitalRadius = Math.asin(Math.min(1, path.radius / (length * centerDistance)))
     const parent = observer.parent === i
-    const radius = orbitalRadius * scale * (parent ? PARENT_MAGNIFICATION : 1)
+    const own = parent || path.parent === index
+    const kind: CelestialKind = parent ? 'parent' : own ? 'moon' : 'neighbour'
+    const least = NEIGHBOUR_RADIUS[0] * scale / celestialScale.def.default, most = NEIGHBOUR_RADIUS[1] * scale / celestialScale.def.default
+    const radius = own ? orbitalRadius * scale * (parent ? PARENT_MAGNIFICATION : 1) : Math.min(most, Math.max(least, orbitalRadius * scale * NEIGHBOUR_MAGNIFICATION))
     const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
     const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
-    out.push({ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, light, phase, color: model.bodies[i].color })
+    out.push({ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color })
+  }
+  // Small moons for a world with none in the lobby (and that is not a moon itself): they circle
+  // it in the lobby's own space, so their place and their phase follow the same sun as everything else.
+  const id = model.bodies[index].id
+  if (wide && id !== undefined && observer.parent === undefined && !model.paths.some(p => p.parent === index)) {
+    const base = id.split('~')[0], day = planetDayLength(base)
+    for (let k = 0, n = moonletCount(base); k < n && out.length < MAX_CELESTIAL_BODIES; k++) {
+      // A month of several days, each moon its own; far enough out to clear the world, tilted off its equator.
+      const month = day * (5 + 6 * hash01(base, 11 + k) + 4 * k)
+      const turn = hash01(base, 23 + k) * Math.PI * 2 + (time % month) * 2 * Math.PI / month * (k % 2 ? -1 : 1)
+      const tilt = (0.12 + 0.3 * hash01(base, 31 + k)) * (hash01(base, 37 + k) > 0.5 ? 1 : -1)
+      const reach = observer.radius * (5.5 + 3.5 * k)
+      const at: [number, number, number] = [position[0] + Math.cos(turn) * reach, position[1] + Math.sin(turn) * Math.sin(tilt) * reach, position[2] + Math.sin(turn) * Math.cos(tilt) * reach]
+      const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
+      _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
+      const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
+      const direction = sunDirection(planetSolarHour(_offset, spin), latitude, azimuth, undefined, solarDeclination(_offset))
+      direction[1] -= observer.radius / centerDistance
+      const invLength = 1 / Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+      direction[0] *= invLength; direction[1] *= invLength; direction[2] *= invLength
+      const radius = MOONLET_RADIUS[k % MOONLET_RADIUS.length] * (0.85 + 0.3 * hash01(base, 41 + k)) * scale / celestialScale.def.default
+      const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
+      const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
+      out.push({ id: `${id}:moonlet${k + 1}`, direction, radius, orbitalRadius: radius / scale, parent: false, kind: 'moonlet', light, phase, color: 0xa9a7a2 })
+    }
   }
   return out
 }

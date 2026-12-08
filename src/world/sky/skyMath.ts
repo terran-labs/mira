@@ -513,9 +513,27 @@ export function sunlightColor(sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RG
   return out
 }
 
+/**
+ * The sun height (sine of elevation) at which moonlight begins. It is strictly below the height
+ * the sun's own light reaches zero at (cos CUTOFF_ANGLE, about -0.0403), so there is a band where
+ * neither lights the scene. The scene's one direct light turns from the sun to the moon inside
+ * that band, while it is black (#415: with the moon starting at -0.04 the light turned while the
+ * sun still had a trace of light, and everything keyed on the light's height snapped with it).
+ */
+export const MOON_RISE = -0.045
 /** Weight of moonlight, 0 by day. Starts once the sun has stopped lighting the sky. */
 export function moonAmount(sunY: number): number {
-  return smoothstep(-0.04, -0.2, sunY)
+  return smoothstep(MOON_RISE, -0.2, sunY)
+}
+/**
+ * How much of its full effect something keyed on the direct light's height may have: 1 while
+ * the light is the sun (its own height gates it at the horizon), then rising from 0 with the
+ * moon. The light's direction jumps from under the horizon to high in the sky when the moon
+ * takes over; multiplying by this starts the moon's shadows, shade and shafts from nothing.
+ */
+export function lightHandover(sunY: number): number {
+  const moon = moonAmount(sunY)
+  return moon > 0 ? Math.min(1, moon * 4) : 1
 }
 
 export interface HorizonColors {

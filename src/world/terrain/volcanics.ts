@@ -41,6 +41,7 @@ import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
+import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
 import { confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
@@ -429,7 +430,16 @@ export class Volcanics implements System {
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
   }
 
+  prepareClimb(): void {
+    if (!this.sampler.data.vents.length) return
+    // A paused world may still have the old level's geometry. Its rebuild replants
+    // the vents. Attach those batches before discovery, while renderUpdate is skipped.
+    if (Math.round(qualityLevel.value) !== this.bodyLevel) this.update()
+    this.emitters.prepareBatches()
+  }
+
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    this.prepareClimb()
     return this.precompileMeshes()
   }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
@@ -714,6 +724,8 @@ export class Volcanics implements System {
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
     const opts = this.drawnSeaOpts
+    // The full-screen passes cannot see the sea in the depth buffer (water/seaShield.ts).
+    setSeaShield(this.clip ? level : null)
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
       let nearBand = false
@@ -756,7 +768,7 @@ export class Volcanics implements System {
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
-      (level !== this.builtSea && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
+      (!Object.is(level, this.builtSea) && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
   }
 
   prepareWorldDraw(): void {
@@ -912,6 +924,7 @@ export class Volcanics implements System {
     this.placedSeaLevel = NaN
     this.clip?.dispose()
     this.clip = null
+    setSeaShield(null)
     if (this.apron) {
       this.group.remove(this.apron)
       this.apron.geometry.dispose()

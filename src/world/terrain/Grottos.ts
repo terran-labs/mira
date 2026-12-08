@@ -1,7 +1,8 @@
 import { SpringFlora, mushroomShapes } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
-import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
+import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -57,7 +58,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -282,6 +283,7 @@ export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
+  private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private springs?: SpringFlora
@@ -293,6 +295,7 @@ export class Grottos implements System {
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
   footprints?: SceneryOccupancy
+  private builtUpgrade = NaN
   private builtSpring = NaN
   private builtTreatment = NaN
   private builtGrottoSeed = NaN
@@ -334,7 +337,11 @@ export class Grottos implements System {
       })
     const stemC = of(new THREE.Color(1, 1, 1), l => l.stem), capC = of(new THREE.Color(1, 1, 1), l => l.cap), rimC = of(new THREE.Color(1, 1, 1), l => l.rim)
     const gillC = of(new THREE.Color(1, 1, 1), l => l.gill), glowC = of(new THREE.Color(1, 1, 1), l => l.glow), markC = of(new THREE.Color(1, 1, 1), l => l.mark)
-    const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
+    const marking = of(new THREE.Vector4(), l => l.marking)
+    const pattern = of(new THREE.Vector4(0, 7, 24, 0), l => {
+      l.pattern.w = mushroomSpringUpgrade.value
+      return l.pattern
+    })
     // The paint by zone: the stalk warming toward the gills as it climbs; the underside from
     // the gills out to the rim; the rim; the dome, a little of the rim again at its crown.
     // The marking of the species on its dome, each of the four as strong as the species says
@@ -445,6 +452,8 @@ export class Grottos implements System {
       return res
     })()
 
+    this.material.positionNode = mushroomBendNode(bio, pattern.w)
+    Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
     this.rebuild()
@@ -459,15 +468,19 @@ export class Grottos implements System {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
     const seaKey = treatment > 0 ? this.seaQ : -1e9
-    return scenerySpringPhysics.value !== this.builtSpring
+    return mushroomSpringUpgrade.value !== this.builtUpgrade
+      || scenerySpringPhysics.value !== this.builtSpring
       || treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
-      || seaKey !== this.builtSeaQ
+      // Object.is: until the sea has first come to rest both are NaN, and NaN !== NaN is always true.
+      // Made while the sea was still moving (entering the Moon), that rebuilt without end (issue 419).
+      || !Object.is(seaKey, this.builtSeaQ)
   }
 
   private recordBuiltSettings(): void {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
+    this.builtUpgrade = mushroomSpringUpgrade.value
     this.builtSpring = scenerySpringPhysics.value
     this.builtTreatment = Math.round(worldGrottos.value)
     this.builtGrottoSeed = Math.round(worldGrottoSeed.value)
@@ -493,8 +506,37 @@ export class Grottos implements System {
     this.lastUpdX = NaN
   }
 
+  private contactShape(style: number, plant: GrottoPlant, seed: number, girth: number, tall: number) {
+    const id = (style * GROTTO_VARIANTS + plant.variant) * GROTTO_LODS
+    let profile = this.profiles.get(id)
+    if (!profile) {
+      const contact = buildGrottoContactShape(style, plant.variant, seed)
+      profile = contact.profile
+      this.profiles.set(id, profile)
+      if (!this.geometries.has(id)) this.geometries.set(id, solidGeometry(contact.shape, true))
+    }
+    const horizontalScale = plant.scale * girth, verticalScale = plant.scale * tall
+    return {
+      height: GROTTO_HEIGHT * verticalScale, stem: profile.stemRadius * horizontalScale,
+      cap: profile.capRadius * horizontalScale, neckHeight: profile.neck[1] * verticalScale,
+      scale: plant.scale, horizontalScale, verticalScale, yaw: plant.yaw, profile,
+    }
+  }
+
+  /**
+   * True while a rebuild is under way. A rebuild ends by calling update, and update rebuilds when
+   * a setting has changed: without this, a setting that never reads the same twice (a number
+   * that is not a number, issue 419) had the two call each other until the stack ran out.
+   */
+  private rebuilding = false
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
+    if (this.rebuilding) return
+    this.rebuilding = true
+    try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  private plant(): void {
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
@@ -502,15 +544,18 @@ export class Grottos implements System {
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data, look = data.settings.look
     // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
-    if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.builtSeed = data.seed }
+    if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
     const n = new THREE.Vector3()
     this.sites = buildGrottoLayout(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
     this.footprints = new SceneryOccupancy(data.size)
-    if (scenerySpringPhysics.value > 0) this.contacts = new SceneryOccupancy(data.size)
-    if (this.contacts) this.springs = new SpringFlora(this.world, data.size)
+    const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
+    if (scenerySpringPhysics.value > 0) {
+      this.springs = new SpringFlora(this.world, data.size)
+      if (!flex) this.contacts = new SceneryOccupancy(data.size)
+    }
     this.sites.forEach((site, index) => {
       const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
       const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
@@ -523,11 +568,12 @@ export class Grottos implements System {
       for (const plant of site.plants) {
         const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
         this.footprints!.register(footprint)
-        if (this.springs && plant.scale <= 2) {
+        if (this.springs && (flex || plant.scale <= 2)) {
           const height = GROTTO_HEIGHT * plant.scale * kind.tall
           const cap = GROTTO_BUILD[style].cap * plant.scale * kind.girth
           const stem = GROTTO_BUILD[style].stem * plant.scale * kind.girth
-          this.springs.register({ ...plant, radius: height + cap, visible: () => this.slots.has(plant),
+          const mushroom = flex ? this.contactShape(style, plant, data.seed, kind.girth, kind.tall) : undefined
+          this.springs.register({ ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
             shapes: () => mushroomShapes(height, stem, cap),
             draw: tilt => {
               const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
@@ -580,6 +626,7 @@ export class Grottos implements System {
         x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
         shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
       })
+      if (flex) return
       // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
         const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
@@ -679,7 +726,7 @@ export class Grottos implements System {
   private lastUpdSeaA = NaN
 
   update(): void {
-    if (this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const c = this.camera?.position, size = this.sampler.data.size
@@ -808,7 +855,7 @@ export class Grottos implements System {
       if (lod < 0) { this.slots.delete(pl); continue }
       const mesh = s.meshes[pl.variant][lod], slot = mesh.count++
       // In the stand's own frame, so the whole stand moves as one across the world's seam.
-      if (this.contacts) this.slots.set(pl, { mesh, slot, stand: s })
+      if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
@@ -840,6 +887,7 @@ export class Grottos implements System {
     this.clear()
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
+    this.profiles.clear()
     this.material.dispose()
     this.scene.remove(this.group)
   }

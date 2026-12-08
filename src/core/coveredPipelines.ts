@@ -49,7 +49,7 @@ function isPostQuad(object: RenderObject): boolean {
   return typeof name === 'string' && POST_QUAD_MATERIAL.test(name)
 }
 interface FrameClock { frameId: number }
-type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object }>
+type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object; submitted: boolean }>
 const rendererDraws = new WeakMap<CoveredBackend, ConfirmedDraws>()
 
 /** Use Three's async pipeline request on the exact render objects selected by the
@@ -72,10 +72,13 @@ export class CoveredPipelines {
     return new CoveredPipelines(backend, clock, scene, draws)
   }
 
-  run(discover: boolean, draw: () => void): void {
+  /** For a tracked look, return true when its selected materials have submitted geometry. */
+  run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
+    report?: (object: object, submitted: boolean) => void): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
+    let matched = false, missing = false
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
     this.clock.frameId++
@@ -87,6 +90,7 @@ export class CoveredPipelines {
         // A one-shot texture generator can run inside the traversal. It needs its
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
+        if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
@@ -101,6 +105,14 @@ export class CoveredPipelines {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
         const previous = batch.confirmed.get(object)
         if (!previous || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) batch.needsConfirmation = true
+        if (track?.(object.object, object.material)) {
+          matched = true
+          if (!previous?.submitted || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) {
+            missing = true
+            batch.needsConfirmation = true
+            report?.(object.object, false)
+          } else report?.(object.object, true)
+        }
       }
     } else {
       const seen = this.confirmed
@@ -109,13 +121,26 @@ export class CoveredPipelines {
         // driver. The unchanged world need not be rasterised once per parked pose.
         if (!isDeferred(object)) return submit.call(this, object, ...args)
         const previous = seen.get(object)
-        if (previous?.pipeline === object.pipeline && previous.geometry === object.geometry) return
+        const tracked = track?.(object.object, object.material) === true
+        if (previous?.pipeline === object.pipeline && previous.geometry === object.geometry && (!tracked || previous.submitted)) {
+          if (tracked) { matched = true; report?.(object.object, true) }
+          return
+        }
+        const counts = (args[0] as { render?: { drawCalls: number } } | undefined)?.render
+        const before = counts?.drawCalls
         submit.call(this, object, ...args)
+        const submitted = counts !== undefined && before !== undefined && counts.drawCalls > before
+        if (tracked) {
+          matched = true
+          if (!submitted) missing = true
+          report?.(object.object, submitted)
+        }
         if (previous) {
+          previous.submitted = submitted
           previous.pipeline = object.pipeline
           previous.geometry = object.geometry
         } else {
-          seen.set(object, { pipeline: object.pipeline, geometry: object.geometry })
+          seen.set(object, { pipeline: object.pipeline, geometry: object.geometry, submitted })
         }
       }
     }
@@ -130,6 +155,7 @@ export class CoveredPipelines {
         console.warn('Covered graphics pipeline failed', error)
       }))
     }
+    return matched && !missing
   }
 
   private failed = false

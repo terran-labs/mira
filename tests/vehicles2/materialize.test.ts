@@ -59,6 +59,79 @@ describe('planet entry',()=>{
   })
 })
 
+it('prepares the live arrival volume for both post targets before a pinned phone sheds effects', async () => {
+  const { Game } = await import('../../src/core/Game')
+  const { QualityGovernor, graphicsLevel, legacyTier } = await import('../../src/core/quality')
+  const { graphicsOverride } = await import('../../src/core/renderOptions')
+  const level = graphicsOverride('?gfx=2')!
+  const previousTier = graphicsLevel.value
+  graphicsLevel.value = legacyTier(level)
+  const { h, v, m } = bed('buggy')
+  const governor = new QualityGovernor({ level, levelPinned: true, auto: true, devicePixelRatio: 2 })
+  governor.setPostActive(true)
+  const volumes = new Set<T.Object3D>(m['looks'].map(look => look.volume))
+  const covered = new Set<string>()
+  const liveSamples = () => governor.settings.post > 0 ? 1 : 4
+  let samples = liveSamples()
+  // In the phone capture TAAU drew one sample. Shedding post restored the four-sample
+  // scene target. A different octave material on the same mesh needs a separate pipeline.
+  function visibleVolumes(): string[] {
+    const keys: string[] = []
+    h.game.scene.traverseVisible(object => {
+      if (object instanceof T.Mesh && volumes.has(object)) {
+        keys.push([object.uuid, object.material.uuid, object.geometry.uuid, samples].join('/'))
+      }
+    })
+    return keys
+  }
+  const postChain = {
+    render() { for (const key of visibleVolumes()) covered.add(key) },
+    coveredVariantKey: (preset: { shed: boolean }) => preset.shed ? 'base' : 'temporal',
+    async warmCovered(warm: { draw(): void }, preset: { shed: boolean }) {
+      const previous = samples
+      try { samples = preset.shed ? 4 : 1; warm.draw() } finally { samples = previous }
+    },
+  }
+  // The parked fleet invokes Materialize.drawReliefEffects on the shed target.
+  // Its alternate volume material on the same mesh cannot warm the live material.
+  const fleet = { drawReliefFleet: (_all: boolean, draw: () => void) => draw() }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: h.game.scene, camera: new T.PerspectiveCamera(), systems: [m, fleet], canvas: { style: {} }, holdDraws: true, postChain,
+    quality: { governor, renderPreset: (level: number, _auto: boolean, shed = false) => ({ level, shed }) },
+    renderer: { render() {}, backend: { device: { queue: { onSubmittedWorkDone: async () => {} } } } },
+  })
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  try {
+    const preparing = game.precompile()
+    await vi.advanceTimersByTimeAsync(500)
+    await preparing
+    expect(game.incompleteEntryLevel).toBeUndefined()
+    game.holdDraws = false
+    void m.begin(v, { hold: false })
+    const assertPrepared = () => {
+      const live = visibleVolumes()
+      expect(live).toHaveLength(1)
+      for (const key of live) expect(covered.has(key)).toBe(true)
+    }
+    assertPrepared()
+    for (let i = 0; i < 3000 && governor.settings.post > 0; i++) governor.sample(50)
+    expect(governor.level).toBe(level)
+    expect(governor.settings.post).toBe(0)
+    samples = liveSamples()
+    assertPrepared()
+    for (let i = 0; i < 12000 && !governor.settings.post; i++) governor.sample(12)
+    expect(governor.settings.post).toBe(1)
+    samples = liveSamples()
+    assertPrepared()
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    graphicsLevel.value = previousTier
+    m.dispose(); v.dispose(); h.world.free()
+  }
+})
+
 describe.each(KINDS)('%s materializes',kind=>{
   it('ignores local axes, fire, rescue and toggle changes during the hold',()=>{
     const {h,v,m,step}=bed(kind)
@@ -292,6 +365,26 @@ describe('preparing every look ahead',()=>{
 })
 
 describe('arrival level',()=>{
+  it('warms the same volume materials a real arrival uses at the destination preset',async()=>{
+    const {params}=await import('../../shared/params')
+    const before=params.get('gfx.quality')!.value
+    const h=harness(), m=new Materialize(h.game,h.terrain)
+    const materials=()=>Array.from(m.precompileFirstMeshes(),mesh=>mesh.material)
+    try{
+      for(const destination of [0,1,2,3,4,5] as const){
+        params.set('gfx.quality',destination<3?5:2)
+        const active=materials()
+        let covered:typeof active=[]
+        m.drawReliefEffects(()=>{covered=materials()},destination)
+        expect(materials()).toEqual(active)
+        params.set('gfx.quality',destination)
+        const live=materials()
+        expect(live.length).toBeGreaterThan(0)
+        live.forEach((material,i)=>expect(covered[i]).toBe(material))
+        m.drawReliefEffects(()=>materials().forEach((material,i)=>expect(material).toBe(live[i])))
+      }
+    }finally{m.dispose();h.world.free();params.set('gfx.quality',before)}
+  })
   it('never builds the full arrival on a touch device',async()=>{
     const {arrivalLevel}=await import('../../src/vehicles/effects/Materialize')
     const {params}=await import('../../shared/params')
@@ -301,6 +394,7 @@ describe('arrival level',()=>{
       expect(arrivalLevel(true)).toBe(1);expect(arrivalLevel(false)).toBe(2)
       params.set('gfx.level',0)
       expect(arrivalLevel(true)).toBe(0)
+      expect(arrivalLevel(true,2)).toBe(1)
     }finally{params.set('gfx.level',before)}
   })
 })

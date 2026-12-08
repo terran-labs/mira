@@ -95,6 +95,37 @@ export const lobbyCelestial = defineParam<number>({
  * from the ground, a glowing rim round the planet from high up, space above it. 0 is the
  * flat-world sky, clouds and fog as shipped.
  */
+/**
+ * Issue 387, Orbital Sky Phase 2. Three previews, each 0 in production and on in the beta.
+ *
+ * sky.neighbourWorlds: every world's sky carries its near neighbours in the lobby's solar system
+ * and, where it has no moon of its own in the lobby, one or two small moons
+ * (src/world/sky/ephemeris.ts). Off, a world sees only its own moon or the planet it circles, as
+ * shipped. A world setting: everyone in a room sees the same sky.
+ */
+export const skyNeighbourWorlds = defineParam<number>({
+  id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * sky.limbShafts: the land's shadow and the clouds' shade the sunlight in the planet's air
+ * (src/world/sky/atmoNodes.ts), so light grazing past mountains and cloud shows as shafts in the
+ * sky, from low flight and from orbit. The strength of the shade, 0 none. Levels own where it
+ * runs (PRESET_TABLE): none at Minimal, Low and Medium. A client setting: it is a look.
+ */
+export const skyLimbShafts = defineParam<number>({
+  id: 'sky.limbShafts', label: 'Shafts in the planet\'s air from mountains and cloud (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+/**
+ * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
+ * less haze round it and fine diffraction spikes (src/world/sky/AlienSkyMesh.ts). 0 is the sun
+ * as shipped at every height. A client setting: it is a look.
+ */
+export const skySpaceSun = defineParam<number>({
+  id: 'sky.spaceSun', label: 'Crisp sun above the air (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
 export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
@@ -254,6 +285,19 @@ export const scenerySpringPhysics = defineParam<number>({
   group: 'World', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
+export const mushroomSpringUpgrade = defineParam<number>({
+  id: 'world.mushroomSpringUpgrade', label: 'Flexing mushroom stems and spring caps',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const mushroomSpringResistance = defineParam<number>({
+  id: 'world.mushroomSpringResistance', label: 'Medium mushroom stiffness multiplier',
+  group: 'World', scope: 'world', default: 2.5, min: 1, max: 5, step: 0.1,
+})
+export const mushroomSpringPop = defineParam<number>({
+  id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
+  group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
 export const floraBend = defineParam<number>({
   id: 'world.floraBend', label: 'Plant bend limit (radians)', group: 'World', scope: 'world',
   default: 1.2, min: 0.1, max: 1.45, step: 0.05,
@@ -269,6 +313,18 @@ export const floraFlip = defineParam<number>({
 export const sceneryStemStrength = defineParam<number>({
   id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * Issue 417. The sea's tall plants (kelp, seaweed, lantern plumes) have flexible shafts
+ * (src/world/terrain/seaShaft.ts): a vehicle that brushes one at any height is pushed off it
+ * softly and slowed a little, more near the root and less near the top, and the plant is drawn
+ * curving aside at the height it was touched. 0 is the sea as shipped: kelp's own resistance at
+ * its root line and plants that lean from the root. A world setting: it is a force on vehicles,
+ * the same for everyone in a room.
+ */
+export const waterShaftContact = defineParam<number>({
+  id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
 })
 export const sceneryBrushStrength = defineParam<number>({
   id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',
@@ -620,3 +676,15 @@ export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label
 export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 /** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+
+/**
+ * One fog for land, sea and sky (issue 389, phase 1). The scene's fog banks lay on the land,
+ * the sea and the vehicles and not on the sky, so a hill in a bank stood out against a clear
+ * horizon beside it (the owner, v26.12.644). On, a depth-driven pass in the post chain gives
+ * the sky's pixels the banks by the same sums as the land's (src/world/weather/unifiedFog.ts).
+ * Off, the picture is as shipped. A client setting: it is how this device draws the same fog.
+ */
+export const weatherUnifiedFog = defineParam<number>({
+  id: 'weather.unifiedFog', label: 'One fog for land, sea and sky (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

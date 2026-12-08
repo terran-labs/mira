@@ -28,6 +28,8 @@ import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
+import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
+import { LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
 type N = any // TSL node
 
@@ -136,7 +138,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
-  const vCone = vec4(vec3(instanceColor).mul(CONE_GAIN), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying(half === 'far' ? 'vConeFar' : 'vConeNear')
+  // With the froxel volume drawing the beams (fx/post/froxelLamps.ts) the simulated cones are dark.
+  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive))), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying(half === 'far' ? 'vConeFar' : 'vConeNear')
   const water = attribute('lampWater', 'vec3') as N
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
   material.colorNode = Fn(() => {
@@ -296,6 +299,14 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     mesh.setMatrixAt(index, scratch)
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
+    // The same lamp for the froxel volume: where it is, where its beam points, how far and how wide.
+    // Not the cone's own fade for a camera inside it: the volume has no shell to hide.
+    // The cone's base is at z = -1 (coneGeometry), so the beam runs against the matrix's third column.
+    const light = brightness * boost.gain, il = -1 / length
+    // Its reach is the beam's own, not the cone's length: the cone is cut where it meets the road so its
+    // shell does not pass through the ground, but light in the air is hidden by whatever stands in front of
+    // it, pixel by pixel, when the volume is looked up. And a real beam carries well past the simulated one.
+    addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * boost.reach * LAMP_REACH_SCALE, slope, colour.r * light, colour.g * light, colour.b * light)
   }
   lampEye.needsUpdate = true
   if (lampWater) lampWater.needsUpdate = true

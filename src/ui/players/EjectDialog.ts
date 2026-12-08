@@ -59,7 +59,7 @@ export class EjectDialog {
   private confirmFn: ((stop: BanishStop) => void) | null = null
   private returnFocus: HTMLElement | null = null
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, private readonly visibilityChanged?: () => void) {
     const el = this.element
     el.className = 'exit-confirm eject-confirm'
     el.hidden = true
@@ -134,6 +134,7 @@ export class EjectDialog {
     this.banish.hidden = target.bot
     this.set(0)
     this.element.hidden = false
+    this.visibilityChanged?.()
     syncExitAsking(this.element.closest('.mira-shell'))
     this.cancel.focus()
   }
@@ -141,6 +142,7 @@ export class EjectDialog {
   close(restore = true): void {
     if (this.element.hidden) return
     this.element.hidden = true
+    this.visibilityChanged?.()
     syncExitAsking(this.element.closest('.mira-shell'))
     this.confirmFn = null
     if (restore && this.returnFocus?.isConnected) this.returnFocus.focus()

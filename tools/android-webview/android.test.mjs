@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { androidVersion } from './version.mjs'
 
 test('calendar versions preserve Android upgrade order through rollovers', () => {
@@ -25,4 +26,52 @@ test('release publication and manual runs verify artifacts before upload', () =>
   assert.match(workflow, /types: \[published\]/)
   assert.match(workflow, /workflow_dispatch:/)
   assert.match(workflow, /apksigner" verify[\s\S]+actions\/upload-artifact[\s\S]+github.event_name == 'release'[\s\S]+gh release upload/)
+})
+
+test('MainActivity supports file pickers, external browser tabs, and MediaStore screenshot saves', () => {
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  for (const required of [
+    'setSupportMultipleWindows(true)',
+    'onCreateWindow',
+    'onShowFileChooser',
+    'onActivityResult',
+    'openExternal',
+    'saveImage',
+    'MediaStore.Images.Media.EXTERNAL_CONTENT_URI',
+    'selector = Intent(Intent.ACTION_VIEW',
+  ]) {
+    assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
+  }
+  assert.doesNotMatch(mainActivity, /\bimport androidx\./)
+  assert.doesNotMatch(mainActivity, /@JavascriptInterface\s+fun\s+(?:openExternal|saveImage)\b/)
+})
+
+test('the top-level report bridge uses the transferred port and resolves each native result once', async () => {
+  const script = readFileSync(new URL('./app/src/main/res/raw/report_bridge.js', import.meta.url), 'utf8')
+  const listeners = new Map()
+  const window = {
+    MiraNative: { thermalStatus: () => 1 },
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name),
+  }
+  const origin = 'https://beta.mira.cc'
+  const connect = runInNewContext(script, { window, location: { origin } })
+  assert.equal(connect(origin, 'document'), false)
+  window.top = window
+  assert.equal(connect('https://mira.cc', 'document'), false)
+  assert.equal(connect(origin, 'document'), true)
+  const sent = [], port = { postMessage: message => sent.push(message), close() {} }
+  listeners.get('message')({ data: 'other document', ports: [port], source: null })
+  assert.equal(window.MiraNative.saveImage, undefined)
+  listeners.get('message')({ data: 'document', ports: [port], source: null })
+  const save = window.MiraNative.saveImage('png', 'picture.png')
+  const open = window.MiraNative.openExternal('https://github.com')
+  assert.deepEqual(sent, ['saveImage\n[1,"png","picture.png"]', 'openExternal\n[2,"https://github.com"]'])
+  port.onmessage({ data: '[2,false]' })
+  port.onmessage({ data: '[1,true]' })
+  assert.deepEqual(await Promise.all([save, open]), [true, false])
+  assert.equal(window.MiraNative.thermalStatus(), 1)
+  const pending = window.MiraNative.openExternal('https://github.com')
+  listeners.get('pagehide')()
+  assert.equal(await pending, false)
 })

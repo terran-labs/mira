@@ -1,6 +1,35 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite } from '../../src/core/coveredPipelines'
+import { Group, Mesh } from 'three/webgpu'
+import { tracksLobbyLook } from '../../src/core/lobbyWarm'
+
+it('requires the selected material to submit geometry before reusing a vehicle look', () => {
+  const scene = {}, root = new Group(), body = new Mesh(), unrelated = new Mesh()
+  root.add(body)
+  const info = { render: { drawCalls: 0 } }
+  let visibleInstances = 0
+  const backend = {
+    device: {}, createRenderPipeline: vi.fn(),
+    draw: (_object: object, stats: typeof info) => { if (visibleInstances) stats.render.drawCalls++ },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  const selected = tracksLobbyLook(root)
+  const part = { scene, object: body, material: body.material, geometry: body.geometry, pipeline: {} }
+  const draw = () => backend.draw(part, info)
+  expect(batch.run(false, draw, selected)).toBe(false)
+  expect(batch.run(true, draw, selected)).toBe(false)
+  expect(batch.needsConfirmation).toBe(true)
+  visibleInstances = 1
+  expect(batch.run(false, () => backend.draw({ ...part, object: unrelated }, info), selected)).toBe(false)
+  expect(batch.run(false, () => backend.draw({ ...part, material: {} }, info), selected)).toBe(false)
+  expect(batch.run(false, draw, selected)).toBe(true)
+  expect(batch.run(true, draw, selected)).toBe(true)
+  part.pipeline = {}
+  expect(batch.run(true, draw, selected)).toBe(false)
+  expect(batch.run(false, () => {}, selected)).toBe(false)
+})
 
 it('issues both pending pipelines before confirmation and restores normal draws after a failure', async () => {
   const finish: (() => void)[] = []

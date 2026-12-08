@@ -31,7 +31,7 @@
  *    night is the ground's night, and nothing is tuned twice.
  *  - A body in the sky is hidden by the planet's sphere and by nothing else: `planetBlocks`.
  */
-import { CUTOFF_ANGLE, clamp, smoothstep, type RGB, type Vec3 } from './skyMath'
+import { CUTOFF_ANGLE, MOON_RISE, clamp, smoothstep, type RGB, type Vec3 } from './skyMath'
 
 /** The sun's height (sine of elevation) at which its direct light reaches zero: Preetham's cutoff. */
 export const SUN_SET_HEIGHT = Math.cos(CUTOFF_ANGLE)
@@ -139,7 +139,7 @@ export function nearWeight(height: number, cameraHeight: number): number {
 }
 
 /** skyMath.moonAmount, on the looked-up height. */
-const moonShare = (height: number) => smoothstep(-0.04, -0.2, height)
+const moonShare = (height: number) => smoothstep(MOON_RISE, -0.2, height)
 
 export interface TerminatorLight {
   sunKeys: ArrayLike<number>; nightLight: RGB; camLight: RGB; softness: number

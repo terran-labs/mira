@@ -123,6 +123,28 @@ export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGrou
  * 1.0 above the plane (h >= +halfBand), passes cleanly through 0.5 right as the letters cross
  * the galactic plane (h = 0), and finishes at 0.0 once the camera dips below (-halfBand).
  */
+/**
+ * The galactic plane cuts the name (issue 420). The owner, 7 December 2026: the dissolve was
+ * about right as the name fell, but rising he could see pixels below the galactic plane. The
+ * dissolve above is a sweep timed by the camera's height, and the name's own height follows a
+ * camera that trails the real one (WordmarkRig): rising, the sweep called the name solid while
+ * its lower half was still under the plane. Nothing tested a pixel against the plane itself.
+ *
+ * This does: how much of a point of the name is drawn for its height over the plane, `worldY`,
+ * given the name's height `size`. Nothing at the plane and below it, all of it from
+ * MARK_PLANE_FEATHER of the name's height above. The whole feather is above the plane, so the
+ * rule holds rising and falling alike, whatever the sweep or the trailing camera says. The
+ * shader (Galaxy.ts) multiplies the letters and their halo by the same expression.
+ */
+export const MARK_PLANE_FEATHER = 0.06
+export function planeCutAtHeight(worldY: number, size: number): number {
+  if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
+  const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))
+  return t * t * (3 - 2 * t)
+}
+/** Whether a placement crosses the plane and so takes the cut: the modes that hang the name over it (placeWordmark). */
+export const planeCutApplies = (mode: number): boolean => mode >= 4
+
 export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: number): number {
   const h = eyeY / Math.max(1e-6, distance)
   const span = Math.max(1e-4, halfBand)

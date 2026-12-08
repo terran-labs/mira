@@ -77,7 +77,7 @@ export function cardMarkdown(feature: BuildFeature, card: CardFeedback | undefin
  * notes left without a verdict, then what has not been looked at.
  */
 export function allMarkdown(features: readonly BuildFeature[], feedback: Feedback, build = ''): string {
-  const lines = [`## Sun feedback${build ? ` on ${build}` : ''}`, `${reviewedCount(features, feedback)} / ${features.length} reviewed`]
+  const lines = [`## Forge feedback${build ? ` on ${build}` : ''}`, `${reviewedCount(features, feedback)} / ${features.length} reviewed`]
   for (const verdict of VERDICTS) {
     const cards = features.filter(f => feedback[f.id]?.verdict === verdict)
     if (!cards.length) continue

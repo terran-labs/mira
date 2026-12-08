@@ -8,6 +8,27 @@ const LAST_LOD = 3 // The roughest level is still an 8 px cubemap, as in Three's
 const SAMPLES = 32
 const COS_BIG_JUMP = Math.cos(Math.PI / 18)
 const COS_STEP = Math.cos(Math.PI / 30)
+/** Round the horizon the sky's light changes many times faster per degree: the sun height (sine) inside which the refresh is continuous. */
+export const TWILIGHT_BAND = 0.2
+/** In that band a refresh is due as soon as the sun has moved a tenth of a degree: with the sun moving, one capture every five frames. */
+const COS_TWILIGHT_STEP = Math.cos(Math.PI / 1800)
+
+/**
+ * Whether the reflections are due a new capture. `dot` is the cosine between the sun now and
+ * the sun at the last capture, `sunY` its height now, `elapsed` the seconds since.
+ *
+ * By day the sky changes slowly: 6 degrees of travel and 4 s (2 s after a jump of 10 degrees).
+ * Through sunrise and sunset that left the reflections and the sky's fill a whole dawn behind
+ * and then moved them in one step: measured in Chrome on 7 December 2026, a refresh every 1.5
+ * degrees still changed the frame's mean brightness by 20 to 35 percent each time (issue 415).
+ * Inside TWILIGHT_BAND the map is therefore refreshed as fast as it can be, one draw of the
+ * five-frame cycle a frame, for as long as the sun is moving. A still sun costs nothing.
+ */
+export function skyRefreshDue(dot: number, sunY: number, elapsed: number, quality: number): boolean {
+  if (Math.abs(sunY) < TWILIGHT_BAND) return dot <= COS_TWILIGHT_STEP
+  if (dot > COS_STEP) return false
+  return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
+}
 
 function target(mips: boolean) {
   return new THREE.CubeRenderTarget(SIZE, {
@@ -120,10 +141,8 @@ export class SkyEnvironmentMap {
     this.elapsed += dt
     if (this.ready && dt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
-      const dot = this.capturedSun.dot(this.sky.sunDirection.value)
-      if (dot > COS_STEP) return
-      const minInterval = dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4
-      if (this.elapsed < minInterval) return
+      const sun = this.sky.sunDirection.value
+      if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
     }
 
     const renderer = this.renderer
@@ -136,12 +155,21 @@ export class SkyEnvironmentMap {
     const sourceMips = this.source.texture.mipmapsAutoUpdate
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
+    const disc = this.sky.showSunDisc.value
     const start = longFrames.start()
     try {
       if (mrt) renderer.setMRT(null)
       renderer.autoClear = renderer.autoClearColor = true
       if (this.nextLod < 0) {
         this.sky.cloudLayerVisible = true
+        // The capture leaves the sun's disc out. It is half a degree across at tens of thousands of times
+        // the sky's radiance, and a texel of this map is 1.4 degrees: whether the disc lands on a texel's
+        // centre decided how much light a capture held. Refreshed continuously through twilight, the
+        // reflections and everything they fill pulsed 5 to 13 percent brighter for a second or more at
+        // every 1.4 degrees of sun travel (measured in Chrome, 7 December 2026, issue 415); refreshed
+        // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
+        // the directional light's, so nothing is lost but the pulse.
+        this.sky.showSunDisc.value = 0
         this.skyCamera.update(renderer, this.capture)
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.elapsed = 0
@@ -177,6 +205,7 @@ export class SkyEnvironmentMap {
       renderer.autoClear = autoClear
       renderer.autoClearColor = autoClearColor
       this.sky.cloudLayerVisible = visible
+      this.sky.showSunDisc.value = disc
       this.stats.lastCpuMs = performance.now() - start
       this.stats.totalCpuMs += this.stats.lastCpuMs
       longFrames.end('sky.pmrem', start)

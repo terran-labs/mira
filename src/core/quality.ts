@@ -176,6 +176,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low keep the dome's auroras.
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
+  // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
+  // at Minimal, Low and Medium, whose sky takes few steps. Shipped default is 0; betaDefault is 1.
+  'sky.limbShafts': [0, 0, 0, D, D, D],
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
@@ -205,6 +209,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
+  // The froxel volume (src/fx/post/froxelFog.ts, issue 403): slabs of depth, with two cells across
+  // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
+  // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
+  'post.froxelSlices': [0, 0, 0, 0, 48, 64],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Shipped default is 0; betaDefault is 1.
@@ -397,6 +405,10 @@ export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
  */
 export const thermalGuard = defineParam({ id: 'gfx.thermalGuard', label: 'Step down when the device is hot', group: 'Graphics', scope: 'client', default: true })
 export const entrySliceMs = defineParam({ id: 'gfx.entrySliceMs', label: 'World entry work per slice (ms)', group: 'Graphics', scope: 'client', default: 80, min: 8, max: 250, step: 1 })
+export const lobbyVehiclePreload = defineParam<boolean>({
+  id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
+  scope: 'client', default: false, betaDefault: true,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'

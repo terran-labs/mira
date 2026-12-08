@@ -232,6 +232,72 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   expect(game.incompleteEntryLevel).toBeUndefined()
 })
 
+it('finishes progressing vehicle poses before starting the separate scenery budget', async () => {
+  const seen: string[] = [], vehicle = new Mesh()
+  const { entering } = entry([{
+    warmInLobby: true,
+    async warmEntryFleet(warm) {
+      for (const kind of ['buggy', 'jet', 'hovercraft']) {
+        await warm.yieldFrame(kind)
+        await new Promise(resolve => setTimeout(resolve, 8_000))
+        warm.draw(kind, vehicle, 'bot:' + kind)
+        seen.push(kind)
+      }
+    },
+    async warmCovered(warm) {
+      for (let i = 0; i < 3; i++) {
+        await warm.yieldFrame('Remaining vehicle pose')
+        await new Promise(resolve => setTimeout(resolve, 8_000))
+        warm.draw('jet', vehicle, 'bot:jet:' + i)
+        seen.push('pose')
+      }
+    },
+  }, { async warmCovered() { seen.push('scenery') } }], async () => {})
+  await vi.runAllTimersAsync()
+  await entering
+  expect(seen).toEqual(['buggy', 'jet', 'hovercraft', 'pose', 'pose', 'pose', 'scenery'])
+})
+
+it('establishes the world once before selected poses and keeps its scenery and screen effects out of each pose', async () => {
+  const actor = new Mesh(), terrain = new Mesh(), calls: string[] = []
+  let inPose = false
+  const worldWork = vi.fn(() => { expect(inPose).toBe(false) })
+  const { shell, entering } = entry([{
+    prepareCoveredDraw: worldWork, prepareWorldDraw: worldWork,
+  }, {
+    warmInLobby: true,
+    async warmCovered(warm) {
+      for (const kind of ['buggy', 'hovercraft', 'jet']) {
+        await warm.yieldFrame(kind)
+        inPose = true
+        try { warm.draw(kind, actor, kind) } finally { inPose = false }
+      }
+    },
+  }], async () => {})
+  const game = shell.game
+  game.scene.add(terrain, actor)
+  game.postChain = {
+    render() {
+      expect(inPose).toBe(false)
+      calls.push('world')
+    },
+    drawCoveredVehicle(renderer: object, scene: Scene) {
+      expect(renderer).toBe(game.renderer)
+      expect(scene).toBe(game.scene)
+      expect(terrain.layers.mask).toBe(0)
+      expect(actor.layers.mask).not.toBe(0)
+      calls.push('vehicle')
+      return true
+    },
+  }
+  await vi.runAllTimersAsync()
+  await entering
+  expect(calls.slice(0, 4)).toEqual(['world', 'vehicle', 'vehicle', 'vehicle'])
+  expect(calls.slice(4)).toContain('world')
+  expect(terrain.layers.mask).toBe(1)
+  expect(worldWork).toHaveBeenCalled()
+})
+
 it('prepares the entry preset again before revealing a manual return to an unfinished fleet', async () => {
   vi.useFakeTimers()
   const level = 2

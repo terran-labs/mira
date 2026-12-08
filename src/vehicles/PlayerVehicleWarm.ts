@@ -6,8 +6,6 @@ import { MiraBuggy } from './MiraBuggy'
 import { drawCoveredShowroom } from './skins/showroom'
 import type { Vehicle } from './Vehicle'
 
-const _savedPos = new THREE.Vector3()
-const _savedQuat = new THREE.Quaternion()
 const _eye = new THREE.Vector3()
 const _forward = new THREE.Vector3()
 
@@ -31,8 +29,8 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   }
 
   const root = vehicle.object
-  _savedPos.copy(root.position)
-  _savedQuat.copy(root.quaternion)
+  // Multiple parked vehicles can be attached around the same covered draw.
+  const savedPos = root.position.clone(), savedQuat = root.quaternion.clone()
   const visible = root.visible
   game.camera.getWorldPosition(_eye)
   game.camera.getWorldDirection(_forward)
@@ -48,8 +46,8 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
     bodyDraw()
   } finally {
     root.removeFromParent()
-    root.position.copy(_savedPos)
-    root.quaternion.copy(_savedQuat)
+    root.position.copy(savedPos)
+    root.quaternion.copy(savedQuat)
     root.visible = visible
     root.updateMatrixWorld(true)
   }

@@ -196,8 +196,9 @@ function contextLine(report: string, host = ''): string {
   const vehicle = reportField(report, 'Play').split(',')[0]
   const browser = reportField(report, 'Browser'), os = reportField(report, 'OS').replace(/ \(as reported by the browser\)$/, '')
   const device = [browser, os].filter(Boolean).join(' on ')
-  const beta = host && isBetaHost(host) ? ' (beta)' : ''
-  return [`Mira ${reportField(report, 'Version') || '(version unknown)'}${beta}`, world, vehicle, device].filter(Boolean).join(' · ')
+  const version = reportField(report, 'Version') || '(version unknown)'
+  const beta = host && isBetaHost(host) && !/\(beta\)/i.test(version) ? ' (beta)' : ''
+  return [`Mira ${version}${beta}`, world, vehicle, device].filter(Boolean).join(' · ')
 }
 
 /** The message for Discord, under DISCORD_BUDGET characters whatever the report holds. */
@@ -217,7 +218,7 @@ export function githubIssueUrl({ sentence, report, host }: ReportInput, repo: st
   const body = (diagnostics: string) => [
     '**What happened**', said || '(no description)', '',
     contextLine(report, host), '',
-    '**Screenshot**', '<!-- Drag the downloaded screenshot here. -->', '',
+    '**Screenshot**', '<!-- Paste or attach the screenshot here. -->', '',
     ...(diagnostics ? ['<details><summary>Diagnostics</summary>', '', '```text', diagnostics, '```', '</details>'] : []),
   ].join('\n')
   const url = (diagnostics: string) => `${repo}/issues/new?${new URLSearchParams({ title, body: body(diagnostics) }).toString().replace(/\+/g, '%20')}`

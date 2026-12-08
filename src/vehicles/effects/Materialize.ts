@@ -54,7 +54,7 @@ import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
 import {REST_HEIGHT,type Vehicle} from '../Vehicle'
-import {graphicsLevel,levelNumber} from '../../core/quality'
+import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
@@ -167,8 +167,8 @@ const LOOKS=4
  * the full arrival under 4x CPU throttling; the owner's budget is about half a millisecond.
  */
 const touchDevice=typeof navigator!=='undefined'&&(navigator.maxTouchPoints>0||(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches))
-export function arrivalLevel(touch=touchDevice):number {
-  const level=Math.min(2,levelNumber(Number(graphicsLevel.value)))
+export function arrivalLevel(touch=touchDevice, graphicsTier=Number(graphicsLevel.value)):number {
+  const level=Math.min(2,levelNumber(graphicsTier))
   return touch?Math.min(1,level):level
 }
 const reducedMotion=()=>{try{return typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches}catch{return false}}
@@ -267,12 +267,12 @@ export class Materialize implements System {
    * otherwise built its arrival ghosts (the tail lights' and the fans' among them) in play.
    */
   warmClimbLooks(warm: CoveredWarm): Promise<void> {
-    this.drawReliefEffects(arrivalLevel(), () => warm.draw())
+    this.drawReliefEffects(() => warm.draw())
     return Promise.resolve()
   }
 
   /** A governor drop may shed a bot immediately, while its departure still draws. */
-  drawReliefEffects(level: number, draw: () => void): void {
+  drawReliefEffects(draw: () => void, destination?: QualityLevel): void {
     const changed = new Map<T.Object3D, [boolean, boolean]>()
     try {
       for (const mesh of this.precompileMeshes()) {
@@ -282,6 +282,10 @@ export class Materialize implements System {
           node.frustumCulled = false
         }
       }
+      // A shed post graph at the same quality still draws the actual live volumes.
+      // Only a change of quality can select another shader, including the touch cap.
+      const level = destination === undefined ? this.level : arrivalLevel(touchDevice, legacyTier(destination))
+      if (level === this.level) return draw()
       const next = (index: number): void => {
         if (index === this.looks.length) draw()
         else this.looks[index].drawCoveredVolume(level, () => next(index + 1))

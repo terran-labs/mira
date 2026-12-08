@@ -2,7 +2,7 @@
 
 Mira (`cc.mira.app`) opens https://mira.cc/. Mira Beta (`cc.mira.beta`) opens https://beta.mira.cc/. Both require a network connection and install side by side. The beta launcher mark has two additional stripes, including in themed icons. Regenerate icons with `npx tsx tools/android-webview/make-icon.ts`.
 
-The hardware-accelerated fullscreen WebView uses the installed Android System WebView for WebGL, WebGPU and audio. It requests the display's fastest mode and exposes thermal readings to the game's governor. Back follows page history and then exits. External web links open through Android.
+The hardware-accelerated fullscreen WebView uses the installed Android System WebView for WebGL, WebGPU and audio. It requests the display's fastest mode and exposes thermal readings to the game's governor. Back follows page history and then exits. External web links and popup windows hand off to the system browser via `ACTION_VIEW` (and `MiraNative.openExternal`), HTML file inputs open Android's file picker through `onShowFileChooser`, and screenshots save directly into `Pictures/Mira` via `MediaStore` (`MiraNative.saveImage`).
 
 ## Local build
 

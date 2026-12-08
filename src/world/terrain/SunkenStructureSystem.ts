@@ -593,7 +593,7 @@ export class SunkenStructures implements System {
   update(dt: number): void {
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
-    if (!this.built || kind !== this.builtSeaKind || (sea !== this.builtSea && seaSettled())) this.rebuild()
+    if (!this.built || kind !== this.builtSeaKind || (!Object.is(sea, this.builtSea) && seaSettled())) this.rebuild()
     this.clock.value += dt
     const glow = Math.max(0, Math.min(2, worldSunkenGlow.value))
     this.glowScale.value = glow

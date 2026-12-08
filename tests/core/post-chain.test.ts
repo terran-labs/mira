@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import type { Param, ParamValue } from '../../shared/params'
+// Three does not ship a declaration for the r187 nested render-context cache.
+// @ts-expect-error internal renderer module
+import RenderContexts from 'three/src/renderers/common/RenderContexts.js'
+import { params, type Param, type ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
 import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
+import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
@@ -38,6 +42,138 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
+  it('prepares vehicle materials on the same nested render contexts as an ordinary frame', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: sun.position })
+    const settings: [Param<ParamValue>, ParamValue][] = [[P.postOn, true], [P.postTemporal, true], [P.postAAMode, 0], [P.postContact, 1]]
+    const saved = settings.map(([p]) => p.value)
+    const contexts = new RenderContexts(renderer)
+    const frame = new THREE.NodeFrame()
+    frame.renderer = renderer
+    const seen: number[] = []
+    let depth = 0
+    // Substitute only the GPU submission. The real output quad and real PassNodes
+    // call back into the renderer, whose nesting is part of the r187 cache key.
+    vi.spyOn(renderer, 'render').mockImplementation((object, view) => {
+      depth++
+      try {
+        if (object === scene) seen.push(contexts.get(renderer.getRenderTarget(), renderer.getMRT(), depth, view).id)
+        else {
+          expect(object).toBeInstanceOf(THREE.QuadMesh)
+          for (const node of chain['built']!.disposables) {
+            if (node instanceof THREE.PassNode) node.updateBefore(frame)
+          }
+        }
+      } finally { depth-- }
+    })
+    try {
+      settings.forEach(([p, value]) => { p.value = value })
+      expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain['built']!.scenePass.getMRT()).toBeTruthy()
+      const ordinary = seen.splice(0)
+      expect(new Set(ordinary).size).toBe(2)
+      for (let i = 0; i < 2; i++) {
+        expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(true)
+        expect(seen.splice(0)).toEqual(ordinary)
+      }
+    } finally {
+      chain.dispose()
+      settings.forEach(([p], i) => { p.value = saved[i] })
+    }
+  })
+
+  it('uses the alternate scene target for every fleet pose and parks it once after the sweep', async () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const chain = new LivePostChain({ quality: { postTier: 'full', getQualityState: () => ({ level: 2 }) } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const draw = () => chain.render(renderer, scene, camera)
+    const pose = () => chain.drawCoveredVehicle(renderer, scene, camera)
+    const frame = new THREE.NodeFrame()
+    const froxelBeams = () => { froxelLampsActive.update(frame); return froxelLampsActive.value }
+    const saved = [P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] as const
+    try {
+      P.postOn.value = true
+      P.postFroxelFog.value = 1
+      P.postFroxelSlices.value = 48
+      beginFroxelLamps(0, 0, 0)
+      draw()
+      expect(froxelBeams()).toBe(0)
+      addFroxelLamp(0, 1, 0, 0, 0, 1, 40, 0.5, 1, 1, 1)
+      P.postFroxelLampGain.value = 0
+      draw()
+      expect(froxelBeams()).toBe(0)
+      P.postFroxelLampGain.value = 1
+      draw()
+      expect(froxelBeams()).toBe(1)
+      const live = chain['built']!
+      const targets: (THREE.RenderTarget | null)[] = []
+      vi.spyOn(renderer, 'render').mockImplementation(() => {
+        expect(froxelBeams()).toBe(0)
+        targets.push(renderer.getRenderTarget())
+      })
+      const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
+      let shrinkCount = 0
+      await expect(chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+        expect(pose()).toBe(false)
+        draw()
+        const alternate = chain['warmGraph']!
+        const target = alternate.scenePass.renderTarget
+        // The GPU draw is mocked; size the attachment as the full frame does.
+        target.setSize(640, 360)
+        target.addEventListener('dispose', () => { if (target.width === 1 && target.height === 1) shrinkCount++ })
+        expect(target).not.toBe(live.scenePass.renderTarget)
+        for (let i = 0; i < 2; i++) {
+          expect(pose()).toBe(true)
+          expect(pipeline.mock.contexts.at(-1)).toBe(alternate.pipeline)
+          expect(target.width).toBeGreaterThan(1)
+        }
+        expect(shrinkCount).toBe(0)
+        throw new Error('entry cancelled')
+      } }, base)).rejects.toThrow('entry cancelled')
+      expect(shrinkCount).toBe(1)
+      expect(pipeline).toHaveBeenCalledTimes(6)
+      expect(chain.activeGraphKey).toBe(live.key)
+      expect(chain.vehicleWarmContext).toBe(live.scenePass)
+      expect(froxelBeams()).toBe(1)
+      const direct: PostGraphPreset = { level: 0, tier: 'off', value: () => undefined }
+      await chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+        draw()
+        expect(pose()).toBe(true)
+        expect(targets.at(-1)).toBeNull()
+      } }, direct)
+      expect(chain.activeGraphKey).toBe(live.key)
+      expect(froxelBeams()).toBe(1)
+
+      const next: PostGraphPreset = { level: 3, tier: 'full', value: id => id === 'post.froxelSlices' ? 64 : undefined }
+      let atlasTargets: THREE.RenderTarget[] = []
+      for (let i = 0; i < 2; i++) {
+        await chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+          draw()
+          const volume = chain['warmGraph']!.froxelFog!
+          if (i === 0) atlasTargets = volume.renderTargets
+          expect(volume.renderTargets[0]).toBe(atlasTargets[0])
+          for (const target of atlasTargets) {
+            expect([target.width, target.height]).toEqual([volume.grid.atlasWidth, volume.grid.atlasHeight])
+          }
+        } }, next)
+        for (const target of atlasTargets) expect(target.width).toBe(1)
+      }
+    } finally {
+      chain.dispose()
+      beginFroxelLamps(0, 0, 0)
+      ;[P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] = saved
+      pipeline.mockRestore()
+    }
+  })
+
   it('draws both underwater focus passes under the veil even when the camera is dry', () => {
     const previous = P.postUnderwaterFocus.value
     const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
@@ -143,6 +279,91 @@ describe('covered post graphs', () => {
       chain.dispose()
       pipelineDraw.mockRestore()
       patched.forEach(([param], i) => { (param as Param<ParamValue>).value = original[i] })
+    }
+  })
+
+  it.each([false, true])('retains the lit scene pass across Alpine, Volcanic and Moon (cloud history: %s)', (temporal) => {
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as THREE.WebGPURenderer
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const light = new THREE.DirectionalLight()
+    light.castShadow = true
+    scene.add(light)
+    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 }
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: light.position, clouds })
+    const settings: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
+      [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
+    ]
+    const saved = settings.map(([p]) => p.value)
+    const seed = params.get('world.seed')!.value
+    const draw = () => chain.render(renderer, scene, camera)
+    const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      settings.forEach(([p, v]) => { p.value = v })
+      params.set('world.seed', 373048)
+      draw()
+      const graph = chain['built']!
+      const pass = graph.scenePass as ReturnType<typeof import('three/tsl').pass>
+      const mrt = pass.getMRT(), context = pass.contextNode
+      expect(mrt).toBeTruthy()
+      expect(context).toBeTruthy()
+      const resetCloud = graph.cloudHistory && vi.spyOn(graph.cloudHistory, 'resetHistory')
+      expect(Boolean(resetCloud)).toBe(temporal)
+      expect(graph.cloudPasses.length).toBeGreaterThan(0)
+      const resetVolume = vi.spyOn(graph.froxelFog!, 'resetHistory')
+      const resetAA = vi.spyOn(graph.temporalNode, 'resetHistory')
+      const resizeAA = vi.spyOn(graph.temporalNode, 'setSize')
+      // A room snapshot may replace the seed more than once before the next draw.
+      params.set('world.seed', 1)
+      params.set('world.seed', 373048)
+      draw()
+      if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      expect(resetAA).toHaveBeenCalledOnce()
+      for (const [nextSeed, atmosphere] of [[1, 0.8], [42, 0], [373048, 1]]) {
+        resetCloud?.mockClear()
+        resetAA.mockClear()
+        resetVolume.mockClear()
+        params.set('world.seed', nextSeed)
+        clouds.atmosphere = atmosphere
+        expect(chain.needsLiveBuild()).toBe(false)
+        draw()
+        expect(chain.vehicleWarmContext).toBe(pass)
+        expect(resetVolume).toHaveBeenCalledOnce()
+        expect(pass.getMRT()).toBe(mrt)
+        expect(pass.contextNode).toBe(context)
+        if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+        expect(resetAA).toHaveBeenCalledOnce()
+        if (graph.cloudHistory) expect(graph.cloudHistory.enabled).toBe(atmosphere > 0)
+        for (const target of graph.cloudPasses) expect(target.autoUpdate).toBe(atmosphere > 0)
+        if (!atmosphere) {
+          // Invoke Three's actual update hooks. Any attempted GPU work would require a renderer.
+          for (const target of graph.cloudPasses) {
+            (target as unknown as { updateBefore(frame: object): void }).updateBefore({})
+          }
+          graph.cloudHistory?.updateBefore({})
+        }
+      }
+      // A clear sky or a density change can park the same cloud graph without a planet switch.
+      for (const [coverage, density] of [[0, 1], [0.45, 1], [0.45, 0], [0.45, 1]]) {
+        resetAA.mockClear()
+        resetCloud?.mockClear()
+        Object.assign(clouds, { coverage, density })
+        draw()
+        expect(graph.clouds).toBe(coverage > 0 && density > 0)
+        expect(resetAA).toHaveBeenCalledOnce()
+        if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      expect(chain.builds).toBe(1)
+      expect(resizeAA).not.toHaveBeenCalled()
+    } finally {
+      chain.dispose()
+      settings.forEach(([p], i) => { p.value = saved[i] })
+      params.set('world.seed', seed)
+      render.mockRestore()
     }
   })
 

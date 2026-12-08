@@ -7,7 +7,7 @@ function fixture() {
   const scene = new THREE.Scene()
   scene.environment = new THREE.Texture()
   const sky = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial()) as unknown as AlienSkyMesh
-  Object.assign(sky, { sunDirection: { value: new THREE.Vector3(1, 0, 0) }, cloudLayerVisible: false })
+  Object.assign(sky, { sunDirection: { value: new THREE.Vector3(1, 0, 0) }, cloudLayerVisible: false, showSunDisc: { value: 1 } })
   const caller = { target: new THREE.CubeRenderTarget(8), face: 2, mip: 1 }
   const callerMrt = {}
   let mrt: object | null = callerMrt
@@ -25,6 +25,7 @@ function fixture() {
       expect(mrt).toBeNull()
       if (object instanceof THREE.Scene) {
         expect(sky.cloudLayerVisible).toBe(true)
+        expect(sky.showSunDisc.value).toBe(0)
         expect((object.children[0] as THREE.Mesh).material).toBe(sky.material)
       }
       draws.push({ ...state, object })

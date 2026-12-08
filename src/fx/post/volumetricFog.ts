@@ -48,8 +48,9 @@ import {
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
-import { nightAmount } from '../../world/sky/skyMath'
+import { lightHandover, nightAmount } from '../../world/sky/skyMath'
 import { seaLevel } from '../../world/seaLevel'
+import { seaShieldDistanceNode } from '../../world/water/seaShield'
 import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
@@ -148,10 +149,14 @@ export function fogDensityAt(above: number, density: number, falloff: number): n
   return Math.max(0, density) * (FOG_ALTITUDE_FLOOR + (1 - FOG_ALTITUDE_FLOOR) * Math.exp(-h))
 }
 
-/** The solar shafts fade with the sun even when the scene light turns toward the moon. */
+/**
+ * The solar shafts fade with the sun even when the scene light turns toward the moon. When it
+ * turns, the light's height jumps from under the horizon to high in the sky: the handover weight
+ * starts the moon's share from nothing, so the shafts never appear in one frame (#415).
+ */
 export function fogSunShaftShare(sunY: number, lightY: number): number {
   if (!Number.isFinite(sunY) || !Number.isFinite(lightY)) return 0
-  return (1 - nightAmount(sunY)) * Math.max(0, Math.min(1, lightY * 12))
+  return (1 - nightAmount(sunY)) * Math.max(0, Math.min(1, lightY * 12)) * lightHandover(sunY)
 }
 
 /**
@@ -385,9 +390,11 @@ export function volumetricFog(
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-8).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
-      const viewLen = viewLenSq.mul(invViewLen).toVar()
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const origin = camera.camPos
+      // The air ends at the sea. The water writes no depth, so over the open ocean the buffer holds the
+      // seabed or, past the bed's own horizon, the far plane: a sky's worth of lit fog over the water (#414).
+      const viewLen = min(viewLenSq.mul(invViewLen), seaShieldDistanceNode(origin.y, direction.y)).toVar()
       const end = min(viewLen, reach).toVar()
       const cosine = dot(direction, towardLight).toVar()
       const g2 = g.mul(g).toVar()
@@ -456,7 +463,8 @@ export function volumetricFog(
         const lit = float(1).toVar()
         If(hasShadow, () => {
           if (shade) {
-            const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r.toVar()
+            // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
+            const ceiling = shade.ceiling(world).toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
             lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
           }

@@ -538,7 +538,19 @@ export class BenthicReef implements System {
     this.count = 0
   }
 
+  /**
+   * True while a rebuild is under way. A rebuild ends by calling update, and update rebuilds when
+   * a setting has changed: without this, a setting that never reads the same twice (a number
+   * that is not a number, issue 419) had the two call each other until the stack ran out.
+   */
+  private rebuilding = false
   rebuild(): void {
+    if (this.rebuilding) return
+    this.rebuilding = true
+    try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  private plant(): void {
     this.clear()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
@@ -752,12 +764,13 @@ export class BenthicReef implements System {
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
-    if (
+    // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
+    if (!this.rebuilding && (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
       kind !== this.builtSeaKind ||
-      (sea !== this.builtSea && seaSettled())
-    ) {
+      (!Object.is(sea, this.builtSea) && seaSettled())
+    )) {
       this.rebuild()
       return
     }

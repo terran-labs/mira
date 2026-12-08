@@ -34,7 +34,7 @@ import { skyAuroraConfluence } from '../../../shared/previewParams'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
-import { atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
+import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
@@ -653,7 +653,8 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // Guard sun-disc radiance math to the tiny solar cone (<0.01% of sky pixels).
-        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
+        // Above the air the disc has a hard edge (sky.spaceSun, issue 387): with no air to blur it the sun is a cut circle.
+        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
           sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open))
         })
@@ -676,12 +677,23 @@ export class AlienSkyMesh extends Mesh {
             const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
             const glow = vec3(0.0).toVar() as N, rays = vec3(0.0).toVar() as N
             If(coreGain.greaterThan(0.0005), () => {
-              glow.assign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(-42.0)).mul(2.4)).add(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(-11.0)).mul(0.8))))
+              // The space sun: the white core tightens and brightens, and the warm bloom round it, which is
+              // air's doing, draws in and dims. At 0 both are the shipped numbers.
+              const crisp = spaceSunU as N
+              glow.assign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(crisp.mul(-38.0).sub(42.0))).mul(crisp.mul(1.3).add(2.4))).add(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(crisp.mul(-7.0).sub(11.0))).mul(float(0.8).sub(crisp.mul(0.4))))))
+            })
+            // Fine diffraction spikes, four and four fainter between: a lens's mark on a point of light with no air round it.
+            If(spaceSunU.greaterThan(0.01).and(rayGain.greaterThan(0.0005)), () => {
+              const c2 = round.x.mul(round.x).sub(round.y.mul(round.y)).toVar() as N, s2 = round.x.mul(round.y).mul(2.0).toVar() as N
+              const fine = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(), v32 = v16.mul(v16).toVar(); return v32.mul(v32) }
+              const cross = fine(c2).add(fine(s2).mul(0.3))
+              const sT = clamp(d.sub(0.008).mul(1 / 0.05), 0.0, 1.0).toVar() as N
+              rays.addAssign(vec3(0.97, 0.98, 1.0).mul(cross.mul(exp(d.mul(-4.6))).mul(sT.mul(sT).mul(float(3.0).sub(sT.mul(2.0)))).mul(spaceSunU).mul(0.9)))
             })
             If(look.x.lessThan(1.5), () => {
               // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
               If(coreGain.greaterThan(0.0005), () => {
-                glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(0.14)))
+                glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(float(0.14).sub(spaceSunU.mul(0.1)))))
               })
               If(rayGain.greaterThan(0.0005), () => {
                 const s1 = wave(2.4, 0.0, 0.09).toVar(), s2 = wave(6.5, 3.0, 0.15).toVar(), s3 = wave(17.0, 9.0, 0.24).toVar(), s32 = s3.mul(s3).toVar()
@@ -858,10 +870,16 @@ export class AlienSkyMesh extends Mesh {
               const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
               const globe = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
               const clouds = hermite(fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
-              const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
+              // color.w says what it is (Environment.ts): 0 a moon, grey; 1 the planet a moon circles, an
+              // ocean world; 2 a neighbour planet (issue 387), in its own colour with banded weather.
+              const isGlobe = float(1).sub(abs(color.w.sub(1)).min(1)).toVar()
+              const isNeighbour = clamp(color.w.sub(1), 0, 1).toVar()
+              const bands = hermite(sin(n.y.mul(7).add(coarse.mul(1.4))).add(fine.mul(0.5)), -0.9, 1 / 1.8)
+              const neighbour = mix(color.rgb.mul(0.5), color.rgb.mul(1.25).add(0.06), bands).mul(fine.mul(0.05).add(1))
+              const albedo = mix(mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), isGlobe), neighbour, isNeighbour)
               const lit = max(dot(n, slot.light), 0).toVar()
               const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
-              const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(color.w)
+              const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(isGlobe)
               const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
               const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))

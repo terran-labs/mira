@@ -1,4 +1,5 @@
 import { disposeLabFrame } from './lifetime'
+import { forgeRoute } from './forgeRoute'
 import { copyLabVisitSwitches } from './visitURL'
 
 declare const __MIRA_COMMIT__: string
@@ -15,10 +16,11 @@ interface LabCallbacks {
  * Removing that document also releases specimen modules, workers and GPU contexts. */
 export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () => Promise<void> | undefined {
   const frame = document.createElement('iframe')
-  frame.title = 'Mira Creation Void'
+  frame.title = 'The Forge'
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:#faf3df'
   const entry = callbacks.entryURL ?? new URL(location.href)
   const url = copyLabVisitSwitches(entry, new URL('/lab.html', entry))
+  for (const [key, value] of forgeRoute(entry.searchParams)) url.searchParams.set(key, value)
   if (!import.meta.env.DEV) {
     const version = url.searchParams.get('v')
     url.pathname = (version ? '/v/' + version : '') + '/assets/creation-' + __MIRA_COMMIT__ + '/lab.html'
@@ -46,6 +48,7 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
       let play: URL
       try { play = new URL(event.data.href) } catch { return }
       if (play.origin !== location.origin || play.pathname !== '/') return
+      play.searchParams.delete('forge')
       const release = dispose()
       if (release) void release.then(() => callbacks.onPlaytest(play))
       else callbacks.onPlaytest(play)

@@ -24,6 +24,41 @@ export const DRAG_THRESHOLD = 8
 /** Drags that start within this fraction of the screen width, from the driving hand's edge, drive. */
 export { STICK_REGION } from './TouchPreferences'
 
+/** One press per physical button, even when two fingers overlap on it. */
+export function bindThrottleButton(
+  button: HTMLButtonElement, input: Input, direction: 1 | -1, enabled: () => boolean,
+  held: (down: boolean) => void, signal: AbortSignal,
+): () => void {
+  const pointers = new Set<number>()
+  button.addEventListener('pointerdown', event => {
+    if (!enabled() || input.suspended || input.throttleBlocked) return
+    event.preventDefault()
+    button.setPointerCapture(event.pointerId)
+    if (!pointers.size) {
+      input.pressThrottle(direction, event.timeStamp)
+      held(true)
+    }
+    pointers.add(event.pointerId)
+  }, { signal })
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    button.addEventListener(name, event => {
+      if (!pointers.delete(event.pointerId)) return
+      if (name !== 'pointerup') input.cancelThrottle()
+      if (!pointers.size) {
+        input.releaseThrottle(direction)
+        held(false)
+      }
+    }, { signal })
+  }
+  return () => {
+    if (!pointers.size) return
+    pointers.clear()
+    input.releaseThrottle(direction)
+    input.cancelThrottle()
+    held(false)
+  }
+}
+
 export interface StickPoint { x: number; y: number }
 export const stickRadius = (baseWidth: number): number => baseWidth * STICK_RADIUS_SCALE
 /** One axis through the dead zone. */
@@ -182,24 +217,32 @@ export class TouchControls {
     this.tagButton(signal)
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('button:not([data-action="fire"])')) {
       const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip'
+      if (action === 'throttleUp' || action === 'throttleDown') {
+        const reset = bindThrottleButton(button, input, action === 'throttleUp' ? 1 : -1, () => this.active, down => {
+          if (down) this.thrust.add(action)
+          else this.thrust.delete(action)
+          this.syncThrust()
+          button.classList.toggle('held', down)
+        }, signal)
+        this.resetters.push(reset)
+        this.trimResetters.push(reset)
+        continue
+      }
       const pointers = new Set<number>()
-      const throttle = action === 'throttleUp' || action === 'throttleDown'
-      const release = () => { pointers.clear(); if (throttle) { this.thrust.delete(action); this.syncThrust() } else if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
+      const release = () => { pointers.clear(); if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
       this.resetters.push(release)
-      if (throttle) this.trimResetters.push(release)
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
         event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the X key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
-        else if (throttle) { input.pressThrottle(action === 'throttleUp' ? 1 : -1, event.timeStamp); this.thrust.add(action); this.syncThrust() }
         // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
         else if (action === 'letGo') this.gear?.letGo()
         else if (action === 'letOut') this.key('keydown')
         // Flip upright, the U key: offered in BRAKE's place only while it can act (setFlipReady).
         else if (action === 'flip') input.requestFlip()
-        else input.external[action] = true
+        else { input.cancelThrottle(); input.external[action] = true }
         button.classList.add('held'); this.update()
       }, { signal })
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -252,16 +295,24 @@ export class TouchControls {
         ? `polygon(evenodd, 0 0, ${w}px 0, ${w}px ${w}px, 0 ${w}px, 0 0, ${l}px ${t}px, ${l + r.width}px ${t}px, ${l + r.width}px ${t + r.height}px, ${l}px ${t + r.height}px, ${l}px ${t}px)`
         : ''
     }
-    const release = () => {
-      if (pointer !== null && base.hasPointerCapture?.(pointer)) try { base.releasePointerCapture(pointer) } catch { /* Already gone. */ }
-      pending = null; pointer = null; input.external.x = 0; input.external.y = 0; base.classList.remove('is-active')
+    const release = (timeMs?: number) => {
+      const captured = pointer
+      pending = null; pointer = null
+      if (captured !== null && base.hasPointerCapture?.(captured)) try { base.releasePointerCapture(captured) } catch { /* Already gone. */ }
+      input.external.x = 0
+      input.sampleTouchDrive(0, timeMs)
+      base.classList.remove('is-active')
     }
     this.cancelDriveCandidate = () => { pending = null }
-    this.resetters.push(release)
-    const drive = (x: number, y: number) => {
+    const interrupt = (timeMs?: number) => {
+      if (pointer !== null && this.kind !== 'jet') input.cancelThrottle()
+      release(timeMs)
+    }
+    this.resetters.push(interrupt)
+    const drive = (x: number, y: number, timeMs: number) => {
       stickVector(origin, x, y, radius, vector)
       input.external.x = stickResponse(vector.x)
-      input.external.y = stickResponse(-vector.y)
+      input.sampleTouchDrive(stickResponse(-vector.y), timeMs)
       knob.style.transform = `translate3d(${vector.x * radius}px,${vector.y * radius}px,0)`
     }
     const start = (event: PointerEvent) => {
@@ -282,9 +333,14 @@ export class TouchControls {
     addEventListener('pointermove', (event) => {
       const id = event.pointerId
       if (id === pending) { if (!isDrag(down.x, down.y, event.clientX, event.clientY)) return; start(event) }
-      if (id === pointer) { event.preventDefault(); drive(event.clientX, event.clientY) }
+      if (id === pointer) { event.preventDefault(); drive(event.clientX, event.clientY, event.timeStamp) }
     }, { capture: true, signal })
-    const end = (event: PointerEvent) => { if (event.pointerId === pending) pending = null; else if (event.pointerId === pointer) release() }
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === pending) pending = null
+      if (event.pointerId !== pointer) return
+      if (event.type === 'pointerup') release(event.timeStamp)
+      else interrupt(event.timeStamp)
+    }
     for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, end, { capture: true, signal })
     base.addEventListener('lostpointercapture', end, { signal })
   }

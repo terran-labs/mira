@@ -1,0 +1,60 @@
+import { RECIPE_IDS } from '../../../shared/recipes'
+import { sections } from './routes'
+
+/** Translate the public entry into the existing workbench query. This module loads with the portal. */
+export function forgeRoute(query: URLSearchParams): URLSearchParams {
+  const slug = query.get('forge')?.trim().toLowerCase()
+  const result = new URLSearchParams()
+  if (slug === undefined) return result
+  const exhibit = slug === 'hover-sub' ? 'hover-sub-morph' : slug
+  const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
+  const section = studies.includes(exhibit) ? 'vehicles' : slug === 'volcanoes' ? 'planets'
+    : sections.find(name => name.toLowerCase() === slug)?.toLowerCase() ?? 'in this build'
+  result.set('section', section)
+  const choice = (key: string, choices: readonly string[], fallback?: string) => {
+    const raw = query.get(key)
+    const value = raw !== null && choices.includes(raw) ? raw : fallback
+    if (value !== undefined) result.set(key, value)
+  }
+  const number = (key: string, min: number, max: number, integer = false) => {
+    const raw = query.get(key)
+    if (!raw?.trim()) return
+    const value = Number(raw)
+    if (Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))) result.set(key, String(value))
+  }
+  const id = (key: string) => {
+    const value = query.get(key)
+    if (value && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value)) result.set(key, value)
+  }
+  if (section === 'planets') {
+    choice('planet', RECIPE_IDS, query.get('planet') === 'mire' ? 'swamp' : 'volcanic')
+    choice('volcano', ['breached-caldera', 'rift-spine', 'sector-collapse', 'basalt-trap', 'spire-crown', 'stock'], 'breached-caldera')
+    choice('camera', ['hero', 'overview', 'rim', 'ground', 'horizon', 'map'])
+    choice('display', ['surface', 'wire', 'slope', 'contour'])
+    choice('roads', ['0', '1']); choice('flows', ['0', '1'])
+    number('seed', 1, 999998, true); number('hour', 0, 23.75)
+    number('height', 0.4, 1.6); number('angle', -180, 180); number('sharpness', 0, 1)
+    number('erosion', 0, 1); number('vents', 0, 12, true); number('depth', 0, 1)
+  } else if (section === 'vehicles') {
+    if (studies.includes(exhibit)) result.set('vehicle', exhibit)
+    else id('vehicle')
+    id('group'); id('design')
+    switch (result.get('vehicle')) {
+      case 'jet-headlights':
+        choice('scheme', ['cheek-chin', 'boom-nose', 'dual-slit', 'wing-root', 'nose-intake', 'stock'])
+        choice('pair', ['0', '1']); choice('angle', ['front', 'nose', 'side', 'chase', 'pilot'])
+        break
+      case 'buggy-headlights':
+        choice('variant', ['nacelle', 'slit', 'twin']); choice('lights', ['0', '1'])
+        choice('env', ['day', 'dusk', 'deep']); choice('view', ['nose', 'front', 'side']); choice('beam', ['cool', 'warm'])
+        break
+      case 'hover-sub-morph':
+        choice('scheme', ['mantle', 'dive', 'veil', 'lantern', '0', '1', '2', '3'], 'mantle')
+        choice('env', ['surface', 'underwater']); number('morph', 0, 100)
+        break
+    }
+  } else if (section !== 'in this build') {
+    id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+  }
+  return result
+}

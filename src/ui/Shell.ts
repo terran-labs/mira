@@ -340,7 +340,8 @@ export class Shell implements System {
   /** Installed after main's startup URL readers, including this constructor. */
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
-    if (this.menuVisible) address.showLobby(); else address.showPlay(this.room)
+    if (!this.menuVisible) address.showPlay(this.room)
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
@@ -564,6 +565,7 @@ export class Shell implements System {
       sharesLocation: () => shareLocation.value,
       phone: () => this.mqPhone.matches,
       changed: () => this.hudBoard.syncExpanded(),
+      ejectVisibilityChanged: () => this.syncThrottleBlock(),
     })
     this.playerPanel.setRoster(() => this.sessionPlayers)
     this.banished = new BanishedList(players.querySelector<HTMLElement>('.rail-banished')!)
@@ -1729,6 +1731,11 @@ export class Shell implements System {
   }
 
   private qualityVeil: HTMLDivElement | null = null
+  private vehicleSwitcher: HTMLDialogElement | null = null
+
+  private syncThrottleBlock(): void {
+    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.playerPanel?.dialog.open
+  }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
@@ -1751,6 +1758,7 @@ export class Shell implements System {
     meter.setAttribute('aria-label', 'Graphics preparation')
     veil.append(title, status, meter)
     this.qualityVeil = veil
+    this.syncThrottleBlock()
     this.element.append(veil)
     try {
       while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
@@ -1796,6 +1804,7 @@ export class Shell implements System {
     } finally {
       veil.remove()
       this.qualityVeil = null
+      this.syncThrottleBlock()
     }
   }
 
@@ -2113,6 +2122,7 @@ export class Shell implements System {
       })()
       if (!result) { say('The view could not be captured', false); return }
       if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
+      if (result.outcome === 'failed') { say('The picture could not be saved', false); return }
       if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
     } catch { say('The view could not be captured', false) } finally {
       for (const control of buttons) control.disabled = false
@@ -2642,18 +2652,16 @@ export class Shell implements System {
     sunKey.type = 'button'
     sunKey.className = 'galaxy-world-key'
     sunKey.setAttribute('aria-haspopup', 'dialog')
-    sunKey.textContent = 'Enter the Creation Void'
+    sunKey.textContent = 'Enter The Forge'
     sunKey.disabled = !sunPortal.value
     sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
     sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
     sunKey.addEventListener('blur', () => { focusedKey = undefined; ring.hidden = true })
     labels.append(sunKey)
-    const stopFlag = params.onChange(id => { if (id === sunPortal.def.id) sunKey.disabled = !sunPortal.value })
-    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
     let pointingSun = false
     const updateRing = () => {
       const sun = this.galaxy?.sunScreen
-      if (sun && (focusedKey === sunKey || (!focusedKey && pointingSun))) {
+      if (sun && !sunKey.disabled && (focusedKey === sunKey || (!focusedKey && pointingSun))) {
         ring.style.translate = `${sun.x}px ${sun.y}px`
         ring.style.setProperty('--world-focus-diameter', `${2 * sun.radius + 12}px`)
         ring.classList.add('sun')
@@ -2675,6 +2683,22 @@ export class Shell implements System {
       ring.style.setProperty('--world-focus-diameter', `${Math.max(20, 2 * place.radius + 8)}px`)
       ring.hidden = false
     }
+    const syncSunHover = () => {
+      const canvas = this.galaxy?.canvas
+      const active = pointingSun && !sunKey.disabled
+      if (canvas) {
+        if (active) canvas.title = 'The Forge'
+        else canvas.removeAttribute('title')
+      }
+      this.overlay.classList.toggle('pointing-sun', active)
+      updateRing()
+    }
+    const stopFlag = params.onChange(id => {
+      if (id !== sunPortal.def.id) return
+      sunKey.disabled = !sunPortal.value
+      syncSunHover()
+    })
+    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
     const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean }>()
     this.galaxyWorlds = worlds
     if (this.twins) {
@@ -3055,8 +3079,7 @@ export class Shell implements System {
       onPoint: id => {
         if (pointingSun !== (id === 'sun')) {
           pointingSun = id === 'sun'
-          this.overlay.classList.toggle('pointing-sun', pointingSun)
-          updateRing()
+          syncSunHover()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
         planetCards.point(id)
@@ -3321,29 +3344,40 @@ export class Shell implements System {
       chip.classList.toggle('is-locked', !open && id !== current)
     }
   }
-  private async enterSun(opener: HTMLButtonElement): Promise<void> {
+  /** The same portal the Sun opens, before world loading can trigger autoplay. */
+  openForgeLink(address: LobbyAddress): boolean {
+    const entry = address.playURL()
+    if (!entry.searchParams.has('forge') || !sunPortal.value || !this.menuVisible || this.transitioning) return false
+    void this.enterSun(undefined, entry).finally(() => address.closeForge())
+    return true
+  }
+  private async enterSun(opener?: HTMLButtonElement, entry?: URL): Promise<void> {
     const galaxy = this.galaxy
-    if (!sunPortal.value || !galaxy?.live || this.creationOpen || this.transitioning ||
-      !this.menuVisible || this.overlay.inert || !this.element.classList.contains('galaxy-open') ||
+    if (!sunPortal.value || (!entry && !galaxy?.live) || this.creationOpen || this.transitioning ||
+      !this.menuVisible || this.overlay.inert || (!entry && !this.element.classList.contains('galaxy-open')) ||
       this.lobbySheets.some(sheet => sheet.isOpen)) return
     this.creationOpen = true
     const restoreKey = document.activeElement === opener
     this.overlay.inert = true
     const signal = this.abort.signal
-    const output = this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
+    const output = entry ? Promise.resolve(undefined) : this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
     try {
       const { visitCreationVoid } = await import('./galaxy/creationPortal')
       if (signal.aborted) return
-      const url = await visitCreationVoid(galaxy.sunScreen, output, this.lobbyAddress?.playURL() ?? new URL(location.href), signal, () => { galaxy.enabled = false })
+      const origin = entry ?? this.lobbyAddress?.playURL() ?? new URL(location.href)
+      if (!entry) origin.searchParams.delete('forge')
+      const sun = galaxy?.sunScreen
+      const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
+      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false })
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
-      if (!signal.aborted) this.say('The Creation Void could not open. Try the Sun again.')
+      if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
     } finally {
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false
-        galaxy.enabled = true
-        if (restoreKey) opener.focus({ preventScroll: true })
+        if (galaxy) galaxy.enabled = true
+        if (restoreKey) opener?.focus({ preventScroll: true })
       }
     }
   }
@@ -3794,11 +3828,15 @@ export class Shell implements System {
       picker.append(button)
     }
     dialog.onclose = () => {
+      this.vehicleSwitcher = null
+      this.syncThrottleBlock()
       dialog.remove()
       if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
     }
     this.element.append(dialog)
     dialog.showModal()
+    this.vehicleSwitcher = dialog
+    this.syncThrottleBlock()
   }
 
   private helpAction(action: HelpAction): void {
@@ -4153,6 +4191,7 @@ export class Shell implements System {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }

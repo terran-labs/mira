@@ -14,15 +14,24 @@
  * sun's pitch and, on a round planet, by the ground falling away under it (d^2 / 2R), which
  * ends a low sun's shadow where the planet's curve would, not on the far side of the tile.
  *
- * Generated on the CPU from the terrain (256 x 256 cells over the wrapping tile), swept again
- * when the light has moved a third of a degree, and uploaded as one small texture. Nothing is
- * shipped as an image, and nothing is computed unless something asks (refresh).
+ * Generated on the CPU from the terrain (256 x 256 cells over the wrapping tile) and uploaded
+ * as one small texture. Nothing is shipped as an image, and nothing is computed unless something
+ * asks (refresh).
+ *
+ * The shadow glides (issue 416). The texture holds two sweeps, the one before in red and green
+ * and the latest in blue and alpha, and every reader mixes them by one uniform that runs from 0
+ * to 1 over the time the light took to move between them. So a shadow's edge moves every frame
+ * though the land is swept only when the light has moved a step: a third of a degree under a
+ * high sun, down to a twelfth under a low one, where a shadow is long and a small turn of the
+ * light moves its end a long way. A sweep is spread over several frames (one stage a frame), so
+ * no frame pays for all of it. One texture, one sampler: the ground's shader has none to spare.
  *
  * The land shadow (issue 357) is the same field read by surfaces: a volcano or a ridge throws
  * its shadow across the ground, the sea and whatever stands on them, out to where the planet
- * curves away. Beside the shadow's top the texture holds the ground, how far the shadow stands
- * clear of it, and the share of the cells round about that are in shadow, both smoothed over a
- * few cells (blurShade). The ground is shaded where more than half of that neighbourhood is:
+ * curves away. For each sweep the texture holds the shadow's top (the ground and how far the
+ * shadow stands clear of it, smoothed) and the share of the cells round about that are in
+ * shadow's edge field: its signed clearance near the ground, smoothed over a few cells
+ * (shadeEdge, blurShade). The ground is shaded where that field is above nothing by a margin:
  * so lit ground never shades itself whatever the cells miss of it, a shadow's edge is a soft
  * curve where the cells alone would draw steps, and the sunward side of a crest stays lit. What
  * stands taller than the shadow's clearance has its top in the sun. One texture read. `landSunlightHere` is the lookup; the sun's shadow node takes the lesser of it and the
@@ -37,7 +46,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { Fn, clamp, float, max, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
+import { Fn, clamp, float, mix, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -46,10 +55,20 @@ import { shaftLook } from './shaftLooks'
 type N = any // TSL node
 
 export const SHADE_CELLS = 256
-/** The light must move this far (cosine of a third of a degree) before the shade is swept again. */
-const RESWEEP_COS = Math.cos((0.33 * Math.PI) / 180)
-/** Least time between sweeps, so a fast day clock cannot sweep every frame. */
-const RESWEEP_MS = 200
+/** The light must move this far, degrees, before the shade is swept again: under a high sun, and the least under a low one. */
+export const RESWEEP_DEG = 0.33, RESWEEP_DEG_LOW = 0.085
+/** Least time between sweeps, so a fast day clock cannot sweep every frame: under a high sun, and under a low one. */
+export const RESWEEP_MS = 200, RESWEEP_MS_LOW = 60
+/** Sine of the light's height under which the step tightens in proportion: a shadow's length goes as 1 / that sine squared. */
+export const RESWEEP_LOW_SUN = 0.25
+/** The longest and shortest a blend from one sweep to the next takes, milliseconds. */
+export const BLEND_MS_MOST = 400, BLEND_MS_LEAST = 50
+
+/** How far the light may turn (degrees) and the least wait (ms) before the next sweep, for a light at `lightY`. */
+export function resweepStep(lightY: number): { degrees: number; ms: number } {
+  const share = Math.min(1, Math.max(0, (Number.isFinite(lightY) ? lightY : 1) / RESWEEP_LOW_SUN))
+  return { degrees: Math.max(RESWEEP_DEG_LOW, RESWEEP_DEG * share), ms: Math.max(RESWEEP_MS_LOW, RESWEEP_MS * share) }
+}
 
 const light = { group: 'Light', scope: 'client' } as const
 /** The preview switch. Part of the sun's shadow graph, so it is applied behind the settings veil. */
@@ -86,16 +105,29 @@ export function landShadowSoftHeight(metres: number, lightY: number): number {
   return Number.isFinite(soft) ? Math.min(14, Math.max(LAND_SOFT_LEAST, soft)) : LAND_SOFT_LEAST
 }
 
-/** Shares of a cell's neighbourhood in shadow between which the ground under it goes from sunlight to shade. */
-export const LAND_EDGE_FROM = 0.35, LAND_EDGE_TO = 0.7
+/** The edge field (shadeEdge) is the shadow's signed clearance held within this many metres of the ground either way. */
+export const LAND_EDGE_REACH = 4
+/** Shares of the edge's span between which the ground goes from sunlight to shade. Above 0: lit ground is never shaded. */
+export const LAND_EDGE_FROM = 0.25, LAND_EDGE_TO = 1
+/**
+ * The clearance, metres, over which a shadow's edge on the ground goes from sunlight to shade,
+ * for an edge `metres` wide along the ground under a light at `lightY`: a shadow's top falls
+ * by the light's pitch for every metre along the ground.
+ */
+export function landEdgeSpan(metres: number, lightY: number): number {
+  const y = Math.min(1, Math.max(0, Number.isFinite(lightY) ? lightY : 0))
+  const span = metres * 0.4 * y / Math.sqrt(Math.max(1e-6, 1 - y * y))
+  return Number.isFinite(span) ? Math.min(LAND_EDGE_REACH * 0.8, Math.max(0.5, span)) : 0.5
+}
 const ramp = (from: number, to: number, x: number) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t) }
 /**
- * Share of sunlight at a point `height` high over coarse ground `ground`, where `covered` of the
- * cells round about are in shadow and the shadow stands `clearance` over the ground.
+ * Share of sunlight at a point `height` high over coarse ground `ground`, where the edge field
+ * reads `edge` (the shadow's signed clearance smoothed over the cells round about, shadeEdge),
+ * the shadow stands `clearance` over the ground and its edge spans `span` metres of clearance.
  */
-export function landSunlightAt(covered: number, clearance: number, ground: number, height: number, soft: number, amount: number): number {
+export function landSunlightAt(edge: number, clearance: number, ground: number, height: number, soft: number, amount: number, span = 1): number {
   const under = ramp(0, Math.max(1e-3, soft), clearance + soft - Math.max(height - ground, 0))
-  return 1 - amount * ramp(LAND_EDGE_FROM, LAND_EDGE_TO, covered) * under
+  return 1 - amount * ramp(LAND_EDGE_FROM * span, LAND_EDGE_TO * span, edge) * under
 }
 
 // What surfaces read. One world is drawn at a time: its shade publishes itself here, so the
@@ -103,14 +135,25 @@ export function landSunlightAt(covered: number, clearance: number, ground: numbe
 const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
 blank.name = 'Terrain shade stand-in'
 blank.needsUpdate = true
-const published = { amount: 0, sky: 0, soft: 4, invSize: 1 / 2048 }
+const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 const landMap = texture(blank) as N
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
 const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
 const landInvSoft = uniform(0.25).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.soft)) as N
 const landInvSize = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => published.invSize) as N
+/** 0 at the sweep before (red, green), 1 at the latest (blue, alpha): the shadow's place between them now. */
+const landBlend = uniform(1).setGroup(renderGroup).onRenderUpdate(() => published.blend) as N
+const landInvSpan = uniform(1).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.span)) as N
 const LAND_EDGE_INV_SPAN = 1 / (LAND_EDGE_TO - LAND_EDGE_FROM)
+/** The shadow now from a texel: x its top, y its edge field. Both change evenly between two sweeps, so the mix is where the shadow is. */
+const landCellNow = (cell: N): N => mix(cell.rg, cell.ba, landBlend)
+
+/** The fog and sky use the same interpolated shadow height from one packed texel. */
+export function terrainShadeCeiling(map: N, uv: N): N {
+  const cell = map.sample(uv).level(float(0)).toVar()
+  return mix(cell.r, cell.b, landBlend)
+}
 
 /** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
 export const landShadowNow: N = landAmount
@@ -119,19 +162,23 @@ export const landShadowNow: N = landAmount
  * is projected): 1 in sunlight, 1 - strength deep in a land shadow. One texture read.
  */
 export function landSunlight(world: N): N {
-  return float(1).sub(landAmount.mul(landShadeOf(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0)), world.y)))
+  return float(1).sub(landAmount.mul(landShadeOf(landCellNow(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))), world.y)))
 }
-/** 0 in sunlight to 1 in shade, from the texture's cell and a height (landSunlightAt, in the shader). */
-const landShadeOf = Fn(([cell, height]: [N, N]) => {
-  const u = clamp(cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)).mul(landInvSoft), 0, 1).toVar()
+/**
+ * 0 in sunlight to 1 in shade, from the shadow now (its top, its edge field) and a height
+ * (landSunlightAt, in the shader). The top is the ground and the clearance together, so a point
+ * at or under the coarse ground reads as on it, as landSunlightAt has it.
+ */
+const landShadeOf = Fn(([now, height]: [N, N]) => {
+  const u = clamp(now.x.add(landSoft).sub(height).mul(landInvSoft), 0, 1).toVar()
   const under = u.mul(u).mul(float(3).sub(u.mul(2)))
-  const e = clamp(cell.a.sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
+  const e = clamp(now.y.mul(landInvSpan).sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
   return e.mul(e).mul(float(3).sub(e.mul(2))).mul(under)
 })
 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
 // both read it, and a shader that uses both reads the texture once.
-const landCellHere = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
+const landCellHere = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0)))
 const landShadeHere = landShadeOf(landCellHere, positionWorld.y)
 /** Share of the sun reaching the surface being drawn, for the sun's shadow node. */
 export const landSunlightHere: N = float(1).sub(landAmount.mul(landShadeHere))
@@ -156,13 +203,17 @@ export function sampleShadeGround(ground: { size: number; heightAt(x: number, z:
  * `invRadius` is 1 / the planet's drawn radius, 0 on a flat world. A light at or below the
  * horizon, or a broken direction, shades nothing: the result is the ground itself.
  * `out` and `travel` (metres from the land that cast each cell's shadow) are reused if given.
+ * `signed` takes how far the shadow passes over each cell's ground, metres: negative where it
+ * passes under, on lit ground. It changes evenly as the light turns, which `out` (never under
+ * the ground) does not at a shadow's edge.
  */
 export function sweepTerrainShade(
   ground: Float32Array, cells: number, size: number, light: { x: number; y: number; z: number }, invRadius = 0,
-  out = new Float32Array(cells * cells), travel = new Float32Array(cells * cells),
+  out = new Float32Array(cells * cells), travel = new Float32Array(cells * cells), signed = new Float32Array(cells * cells),
 ): Float32Array {
   out.set(ground)
   travel.fill(0)
+  signed.fill(-LAND_EDGE_REACH)
   const flat = Math.hypot(light.x, light.z)
   if (!(light.y > 1e-4) || !(flat > 1e-5) || !Number.isFinite(flat + light.y)) return out
   const pitch = light.y / flat
@@ -201,6 +252,7 @@ export function sweepTerrainShade(
           const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
           const i = (b << shift) + a
           const g = ground[i]
+          signed[i] = shade - g
           if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
         }
         a = (a - toward) & mask
@@ -220,6 +272,7 @@ export function sweepTerrainShade(
           const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
           const i = b * cells + a
           const g = ground[i]
+          signed[i] = shade - g
           if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
         }
         a = ((a - toward) % cells + cells) % cells
@@ -239,7 +292,8 @@ export function sweepTerrainShade(
         const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
         const i = aRow + b
         const g = ground[i]
-        if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
+        signed[i] = shade - g
+          if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
       }
       a = (a - toward) & mask
     }
@@ -260,7 +314,8 @@ export function sweepTerrainShade(
         const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
         const i = aRow + b
         const g = ground[i]
-        if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
+        signed[i] = shade - g
+          if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
       }
       a = ((a - toward) % cells + cells) % cells
     }
@@ -268,136 +323,208 @@ export function sweepTerrainShade(
   return out
 }
 
-/** A cell is in shadow when the shadow stands this far clear of its ground, metres. */
-export const LAND_SHADED_OVER = 0.5
+/** How far the shadow stands clear of each cell's ground, never negative: what blurShade smooths for the shadow's top. */
+export function shadeClearance(shade: Float32Array, ground: Float32Array, out: Float32Array): Float32Array {
+  for (let i = 0; i < out.length; i++) { const clear = shade[i] - ground[i]; out[i] = clear > 0 ? clear : 0 }
+  return out
+}
 /**
- * For surfaces, over every cell and smoothed with a 1-2-1 pass each way, twice, round the
- * wrapping tile: how far the shadow stands clear of the ground (shade - ground, never
- * negative), or with `share` the share of cells in shadow, 0 to 1. The cells are metres across:
- * unsmoothed, the edge of a shadow follows them in steps.
+ * The edge field before smoothing: the shadow's signed clearance over each cell (sweepTerrainShade's
+ * `signed`), held within LAND_EDGE_REACH of the ground either way. Near a shadow's edge it rises
+ * and falls evenly as the light turns, so the place it crosses nothing, the edge, moves evenly
+ * too: mixing two sweeps of it moves the edge, where mixing two shares of shadow would fade one
+ * edge out and another in. Anything not finite reads as lit.
  */
-export function blurShade(shade: Float32Array, ground: Float32Array, cells: number, share = false, out = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)): Float32Array {
-  for (let i = 0; i < out.length; i++) {
-    const clear = Math.max(0, shade[i] - ground[i])
-    out[i] = share ? (clear > LAND_SHADED_OVER ? 1 : 0) : clear
-  }
+export function shadeEdge(signed: Float32Array, out: Float32Array): Float32Array {
+  for (let i = 0; i < out.length; i++) { const c = signed[i]; out[i] = c > -LAND_EDGE_REACH ? (c < LAND_EDGE_REACH ? c : LAND_EDGE_REACH) : -LAND_EDGE_REACH }
+  return out
+}
+
+/** One 1-2-1 pass each way round the wrapping tile, in place. */
+export function blurPass(out: Float32Array, cells: number, scratch: Float32Array): Float32Array {
   const last = cells - 1
-  for (let pass = 0; pass < 2; pass++) {
-    for (let j = 0; j < cells; j++) {
-      const row = j * cells
-      if (last === 0) {
-        scratch[row] = out[row]
-      } else {
-        scratch[row] = (out[row + last] + 2 * out[row] + out[row + 1]) * 0.25
-        for (let i = 1; i < last; i++) {
-          const idx = row + i
-          scratch[idx] = (out[idx - 1] + 2 * out[idx] + out[idx + 1]) * 0.25
-        }
-        scratch[row + last] = (out[row + last - 1] + 2 * out[row + last] + out[row]) * 0.25
+  for (let j = 0; j < cells; j++) {
+    const row = j * cells
+    if (last === 0) {
+      scratch[row] = out[row]
+    } else {
+      scratch[row] = (out[row + last] + 2 * out[row] + out[row + 1]) * 0.25
+      for (let i = 1; i < last; i++) {
+        const idx = row + i
+        scratch[idx] = (out[idx - 1] + 2 * out[idx] + out[idx + 1]) * 0.25
       }
+      scratch[row + last] = (out[row + last - 1] + 2 * out[row + last] + out[row]) * 0.25
     }
-    for (let j = 0; j < cells; j++) {
-      const rowUp = (j === 0 ? last : j - 1) * cells
-      const rowMid = j * cells
-      const rowDn = (j === last ? 0 : j + 1) * cells
-      for (let i = 0; i < cells; i++) {
-        out[rowMid + i] = (scratch[rowUp + i] + 2 * scratch[rowMid + i] + scratch[rowDn + i]) * 0.25
-      }
+  }
+  for (let j = 0; j < cells; j++) {
+    const rowUp = (j === 0 ? last : j - 1) * cells
+    const rowMid = j * cells
+    const rowDn = (j === last ? 0 : j + 1) * cells
+    for (let i = 0; i < cells; i++) {
+      out[rowMid + i] = (scratch[rowUp + i] + 2 * scratch[rowMid + i] + scratch[rowDn + i]) * 0.25
     }
   }
   return out
 }
 
+/**
+ * For surfaces, over every cell and smoothed with a 1-2-1 pass each way, twice, round the
+ * wrapping tile: how far the shadow stands clear of the ground (shade - ground, never
+ * negative), or given the sweep's `signed` the edge field (shadeEdge). The cells are metres
+ * across: unsmoothed, the edge of a shadow follows them in steps.
+ */
+export function blurShade(shade: Float32Array, ground: Float32Array, cells: number, signed: Float32Array | false = false, out = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)): Float32Array {
+  if (signed) shadeEdge(signed, out); else shadeClearance(shade, ground, out)
+  blurPass(out, cells, scratch)
+  return blurPass(out, cells, scratch)
+}
+
 export interface TerrainShade {
-  /** The shadow height texture and 1 / the world's size, for a shader: uv = xz * invSize + 0.5. */
+  /**
+   * The shadow texture and 1 / the world's size, for a shader: uv = xz * invSize + 0.5. Read it
+   * through `ceiling` or the land shadow's own nodes: a texel holds two sweeps.
+   */
   readonly map: N
   readonly invSize: N
-  /** Bring the shade up to date for this light. Cheap when nothing has moved. */
+  /** The height of the shadow's top over a point of the flat world now, for lit air. One texture read. */
+  ceiling(world: N): N
+  /** Bring the shade up to date for this light. Cheap when nothing has moved; one stage of a sweep a frame when it has. */
   refresh(light: THREE.Vector3Like): void
   /**
    * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
    * keep the shade current while it does. With the switch off nothing is swept.
    */
-  cast(light: THREE.Vector3Like): void
+  cast(light: THREE.Vector3Like, handover?: number): void
   /** Sweeps so far, for checks. */
   readonly sweeps: number
+  /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
+  readonly state: { readonly data: Uint16Array; readonly blend: number; readonly sweeping: boolean; readonly work: Readonly<ShadeWork> }
   dispose(): void
 }
 
+/** What the shade has cost on the main thread, for measurement: milliseconds in all, the frames that did any, and the most in one frame. */
+export interface ShadeWork { ms: number; frames: number; most: number }
+
+/** The stages of a sweep, one a frame: none costs more than a pass over the grid or two. */
+const STAGES = 6
+/** Calls closer together than this, milliseconds, are the same frame's (the fog and the land shadow both ask). */
+const SAME_FRAME_MS = 3
+
 export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>): TerrainShade {
-  const cells = SHADE_CELLS
-  // Red: the shadow's top, for the air. The rest for surfaces (landSunlight). Green: the ground
-  // it was swept over. Blue: how far the shadow stands clear of it. Alpha: the share of cells
-  // round about in shadow. Both smoothed.
-  const tex = new THREE.DataTexture(new Uint16Array(cells * cells * 4), cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
+  const cells = SHADE_CELLS, count = cells * cells
+  // Two sweeps in one texture, mixed by landBlend. Red and green: the shadow's top (the ground
+  // and the smoothed clearance over it) and the edge field (shadeEdge, smoothed), of the sweep
+  // before. Blue and alpha: the same of the latest.
+  const tex = new THREE.DataTexture(new Uint16Array(count * 4), cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
   tex.name = 'Terrain shade height'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
   tex.generateMipmaps = false
   tex.needsUpdate = true
   const invSize = uniform(1 / 2048) as N
-  const ground = new Float32Array(cells * cells), shade = new Float32Array(cells * cells), travel = new Float32Array(cells * cells)
-  const clear = new Float32Array(cells * cells), covered = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)
-  const swept = new THREE.Vector3()
-  let sweptCurve = -1
-  let groundStale = true, sweptAt = -Infinity, sweeps = 0
+  const ground = new Float32Array(count), shade = new Float32Array(count), travel = new Float32Array(count)
+  const clear = new Float32Array(count), edge = new Float32Array(count), signed = new Float32Array(count), scratch = new Float32Array(count)
+  // The next texture is put together here over the stages and copied in whole, so a frame never draws half a sweep.
+  const staged = new Uint16Array(count * 4)
+  const data = tex.image.data as Uint16Array
+  const toHalfFloat = THREE.DataUtils.toHalfFloat
+  const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
+  let sweptCurve = -1, sweepingCurve = 0
+  let groundStale = true, sweeps = 0
+  // stage 0: no sweep under way. 1 to STAGES: the stage to do next. STAGES + 1: staged, waiting for the blend to finish.
+  let stage = 0, stagedAt = -Infinity, startedAt = -Infinity, blendFrom = -Infinity, blendMs = BLEND_MS_LEAST, blend = 1
+  const spent: ShadeWork = { ms: 0, frames: 0, most: 0 }
+  const tally = (from: number) => { const ms = performance.now() - from; spent.ms += ms; spent.frames++; if (ms > spent.most) spent.most = ms }
   const unsubscribe = terrain.onRegenerate?.(() => { groundStale = true }) ?? (() => {})
-  const dir = new THREE.Vector3()
+  const map = texture(tex) as N
   landMap.value = tex
 
+  /** One stage of the sweep toward `sweeping`. */
+  const work = () => {
+    if (stage === 1) sweepTerrainShade(ground, cells, terrain.size, sweeping, sweepingCurve, shade, travel, signed)
+    else if (stage === 2) blurPass(shadeClearance(shade, ground, clear), cells, scratch)
+    else if (stage === 3) blurPass(clear, cells, scratch)
+    else if (stage === 4) blurPass(shadeEdge(signed, edge), cells, scratch)
+    else if (stage === 5) blurPass(edge, cells, scratch)
+    else if (stage === 6) {
+      // The latest becomes the one before; the new sweep takes its place.
+      for (let i = 0, o = 0; i < count; i++, o += 4) {
+        staged[o] = data[o + 2]
+        staged[o + 1] = data[o + 3]
+        staged[o + 2] = toHalfFloat(ground[i] + clear[i])
+        staged[o + 3] = toHalfFloat(edge[i])
+      }
+    }
+    stage++
+  }
+  /** Show what is staged: the blend starts again from the sweep before. `whole` shows the new sweep at once. */
+  const show = (now: number, whole: boolean) => {
+    if (whole) for (let o = 0; o < staged.length; o += 4) { staged[o] = staged[o + 2]; staged[o + 1] = staged[o + 3] }
+    data.set(staged)
+    tex.needsUpdate = true
+    swept.copy(sweeping); sweptCurve = sweepingCurve; sweeps++
+    stage = 0
+    blendFrom = now; blend = whole ? 1 : 0
+  }
+
   return {
-    map: texture(tex) as N,
+    map,
     invSize,
+    ceiling(world: N): N {
+      return terrainShadeCeiling(map, world.xz.mul(invSize).add(0.5))
+    },
     get sweeps() { return sweeps },
+    get state() { return { data, blend, sweeping: stage > 0, work: spent } },
     refresh(light) {
       if (!(terrain.size > 0)) return
       dir.set(light.x, light.y, light.z)
       if (!(dir.lengthSq() > 1e-12)) return
       dir.normalize()
-      const curve = curveFactor()
-      const moved = groundStale || curve !== sweptCurve || dir.dot(swept) < RESWEEP_COS
-      if (!moved) return
       const now = performance.now()
-      // A new world or a changed planet is swept at once; the day's slow turn is rate limited.
-      if (!groundStale && curve === sweptCurve && now - sweptAt < RESWEEP_MS) return
-      const rebuiltGround = groundStale
-      if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
-      sweepTerrainShade(ground, cells, terrain.size, dir, curve, shade, travel)
-      const data = tex.image.data as Uint16Array
-      const toHalfFloat = THREE.DataUtils.toHalfFloat
-      blurShade(shade, ground, cells, false, clear, scratch)
-      blurShade(shade, ground, cells, true, covered, scratch)
-      if (rebuiltGround) {
-        for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
-          data[o] = toHalfFloat(shade[i])
-          data[o + 1] = toHalfFloat(ground[i])
-          data[o + 2] = toHalfFloat(clear[i])
-          data[o + 3] = toHalfFloat(covered[i])
-        }
-      } else {
-        for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
-          data[o] = toHalfFloat(shade[i])
-          data[o + 2] = toHalfFloat(clear[i])
-          data[o + 3] = toHalfFloat(covered[i])
-        }
+      const curve = curveFactor()
+      // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
+      if (groundStale || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
+        if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
+        sweeping.copy(dir); sweepingCurve = curve
+        for (stage = 1; stage <= STAGES;) work()
+        show(now, true)
+        startedAt = stagedAt = now
+        published.blend = blend
+        longFrames.end('weather.terrainShade', now)
+        return
       }
-      tex.needsUpdate = true
-      swept.copy(dir); sweptCurve = curve; sweptAt = now; sweeps++
-      longFrames.end('weather.terrainShade', now)
+      if (blend < 1) blend = Math.min(1, Math.max(0, (now - blendFrom) / blendMs))
+      published.blend = blend
+      // The fog and the land shadow both ask each frame: the second asking does no more work.
+      if (now - stagedAt < SAME_FRAME_MS) return
+      if (stage === 0) {
+        const step = resweepStep(dir.y)
+        if (dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180) || now - startedAt < step.ms) return
+        // The blend takes as long as the light took to move a step, so the shadow arrives as the next sweep is ready.
+        blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
+        sweeping.copy(dir); sweepingCurve = curve; startedAt = now
+        stage = 1
+      }
+      if (stage <= STAGES) { work(); stagedAt = now; tally(now); longFrames.end('weather.terrainShade', now); return }
+      // Staged. It is shown when the shadow has arrived at the latest sweep, never part way: no jump.
+      if (blend >= 1) { show(now, false); published.blend = blend; stagedAt = now; tally(now); longFrames.end('weather.terrainShade', now) }
     },
-    cast(light) {
+    cast(light, handover = 1) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
-      published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) : 0
+      // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
+      // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
+      published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) * Math.min(1, Math.max(0, handover)) : 0
       // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
       published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
       if (!(published.amount > 0)) return
       published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
+      published.span = landEdgeSpan(landShadowSoftness.value, y)
       published.invSize = 1 / terrain.size
       this.refresh(light)
     },
     dispose() {
       unsubscribe()
-      if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0 }
+      if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.blend = 1 }
       tex.dispose()
     },
   }

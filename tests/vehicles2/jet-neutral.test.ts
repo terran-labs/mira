@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { submergedThrusters } from '../../src/vehicles/thrusterOutlets'
-import { initPhysics } from '../../src/core/physics'
+import { Input } from '../../src/core/Input'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Jet, jetHoverHold, jetNeutralThrottle } from '../../src/vehicles/Jet'
 import { harness } from './harness'
 
@@ -118,57 +119,72 @@ describe('throttle latch by double tap', ()=>{
  // Owner, 30 November 2026: E twice holds full throttle, Q twice holds idle, one tap lets go.
  const setup=()=>{
   const h=harness(),v=new Jet(h.game,h.terrain,new Vector3(0,100,0))
-  v.isLocal=true;h.game.input.state.special=true
-  const keys=new Set<string>();h.game.input.held=code=>keys.has(code)
-  const tap=(code:string)=>{keys.add(code);h.step(v,2);keys.delete(code);h.step(v,2)}
-  return {...h,v,keys,tap,close(){v.dispose();h.world.free()}}
+  const target = new EventTarget(), input = new Input(target as Window)
+  Object.assign(h.game, { input })
+  v.isLocal = true
+  input.pressSpecial()
+  let timeMs = 0
+  const step = (frames = 1) => {
+   for (let i = 0; i < frames; i++) {
+    input.poll()
+    h.step(v)
+    timeMs += FIXED_DT * 1000
+   }
+  }
+  const key = (type: string, code: string) => {
+   const event = Object.assign(new Event(type), { code })
+   Object.defineProperty(event, 'timeStamp', { value: timeMs })
+   target.dispatchEvent(event)
+  }
+  const tap = (code: string) => { key('keydown', code); step(2); key('keyup', code); step(2) }
+  return {v,input,step,tap,close(){v.dispose();h.world.free()}}
  }
  it('E twice holds full throttle; a single tap lets go back to neutral',()=>{
   const h=setup()
   try{
-   h.tap('KeyE');h.tap('KeyE');h.step(h.v,30);expect(h.v.input.z).toBe(1)
-   h.step(h.v,60);h.tap('KeyE');h.step(h.v,5);expect(h.v.input.z).toBe(.5)
+   h.tap('KeyE');h.tap('KeyE');h.step(30);expect(h.v.input.z).toBe(1)
+   h.step(60);h.tap('KeyE');h.step(5);expect(h.v.input.z).toBe(.5)
   }finally{h.close()}
  })
  it('Q twice holds idle, a real zero rather than neutral',()=>{
   const h=setup()
   try{
-   h.tap('KeyQ');h.tap('KeyQ');h.step(h.v,30);expect(h.v.input.z).toBe(0)
-   h.step(h.v,60);h.tap('KeyQ');h.step(h.v,5);expect(h.v.input.z).toBe(.5)
+   h.tap('KeyQ');h.tap('KeyQ');h.step(30);expect(h.v.input.z).toBe(0)
+   h.step(60);h.tap('KeyQ');h.step(5);expect(h.v.input.z).toBe(.5)
   }finally{h.close()}
  })
  it('two slow taps do not latch',()=>{
   const h=setup()
-  try{ h.tap('KeyE');h.step(h.v,60);h.tap('KeyE');h.step(h.v,5);expect(h.v.input.z).toBe(.5) }finally{h.close()}
+  try{ h.tap('KeyE');h.step(60);h.tap('KeyE');h.step(5);expect(h.v.input.z).toBe(.5) }finally{h.close()}
  })
  it('clears latch and tap state across hover/suspend/teleport and preserves external yaw',()=>{
   const h=setup()
   try{
    // First tap right before hover toggle must not latch on the first flight press later.
-   h.tap('KeyE');h.game.input.state.special=false;h.step(h.v,5)
-   h.game.input.state.special=true;h.step(h.v,2)
+   h.tap('KeyE');h.input.pressSpecial();h.step(5)
+   h.input.pressSpecial();h.step(2)
    h.tap('KeyE');expect(h.v.throttleLatchState).toBeNull()
    // Wait past the double-tap window before testing the two-tap latch cleanly.
-   h.step(h.v,30)
+   h.step(30)
    // Latch full throttle, verify external yaw w is preserved, then brakes/suspended clear it.
-   h.tap('KeyE');h.tap('KeyE');h.step(h.v,5)
+   h.tap('KeyE');h.tap('KeyE');h.step(5)
    expect(h.v.throttleLatchState).toBe(1)
-   h.game.input.state.w=.6;h.step(h.v,2);expect(h.v.input.w).toBeCloseTo(.6,3);expect(h.v.input.z).toBe(1)
-   h.game.input.state.w=0;h.game.input.state.brakes=true;h.step(h.v,2);expect(h.v.throttleLatchState).toBeNull()
-   h.game.input.state.brakes=false;h.tap('KeyE');h.tap('KeyE');h.step(h.v,2);expect(h.v.throttleLatchState).toBe(1)
-   h.game.input.suspended=true;h.step(h.v,2);expect(h.v.throttleLatchState).toBeNull()
-   h.game.input.suspended=false;h.tap('KeyE');h.tap('KeyE');h.step(h.v,2);expect(h.v.throttleLatchState).toBe(1)
+   h.input.external.w=.6;h.step(2);expect(h.v.input.w).toBeCloseTo(.6,3);expect(h.v.input.z).toBe(1)
+   h.input.external.w=0;h.input.external.brakes=true;h.step(2);expect(h.v.throttleLatchState).toBeNull()
+   h.input.external.brakes=false;h.tap('KeyE');h.tap('KeyE');h.step(2);expect(h.v.throttleLatchState).toBe(1)
+   h.input.suspended=true;h.step(2);expect(h.v.throttleLatchState).toBeNull()
+   h.input.suspended=false;h.tap('KeyE');h.tap('KeyE');h.step(2);expect(h.v.throttleLatchState).toBe(1)
    h.v.teleport(new Vector3(0,100,0));expect(h.v.throttleLatchState).toBeNull()
   }finally{h.close()}
  })
  it('does not wipe local full hover throttle when tilted hands-off hold previously saturated at 1',()=>{
   const h=setup()
   try{
-   h.game.input.state.special=false
+   h.input.pressSpecial()
    // Tilt ~65 deg so hands-off hover hold would reach 1.0, then command local full throttle (touch/gamepad/R).
    h.v.body.setRotation({x:.54,y:0,z:0,w:.84},true)
-   h.step(h.v,2)
-   h.game.input.state.z=1;h.step(h.v,5)
+   h.step(2)
+   h.input.external.z=1;h.step(5)
    expect(h.v.input.z).toBe(1)
   }finally{h.close()}
  })

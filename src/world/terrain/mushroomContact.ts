@@ -1,0 +1,96 @@
+import * as THREE from 'three/webgpu'
+import { RAPIER } from '../../core/physics'
+import { sampleMushroomBend } from './mushroomBend'
+import type { GrottoContactProfile } from './grottoShapes'
+
+export type MushroomProfile = Pick<GrottoContactProfile, 'foot' | 'mid' | 'neck' | 'capHull'>
+export interface MushroomContact {
+  height: number; stem: number; cap: number; scale: number; neckHeight: number
+  profile?: MushroomProfile; horizontalScale?: number; verticalScale?: number; yaw?: number
+}
+
+const YOUNG_SCALE = .9, MATURE_SCALE = 1.2
+export const smallMushroom = (m: MushroomContact) => m.scale <= YOUNG_SCALE
+export function mushroomResistance(m: MushroomContact, matureResistance: number) {
+  const growth = THREE.MathUtils.clamp((m.scale - YOUNG_SCALE) / (MATURE_SCALE - YOUNG_SCALE), 0, 1)
+  // For the same strike a taller, thicker mature stem rotates less. Continue the
+  // size response through the elder groves instead of giving them medium inertia.
+  const relativeSize = Math.max(1, m.scale / MATURE_SCALE)
+  return (1 + (matureResistance - 1) * growth) * relativeSize * relativeSize
+}
+
+const up = new THREE.Vector3(0, 1, 0)
+const a = new THREE.Vector3(), b = new THREE.Vector3(), centre = new THREE.Vector3(), axis = new THREE.Vector3()
+const turn = new THREE.Quaternion(), tangent = new THREE.Quaternion()
+const sample = { offset: 0, height: 0, angle: 0 }
+
+function restPoint(m: MushroomContact, index: number, out: THREE.Vector3) {
+  if (!m.profile) return out.set(0, m.neckHeight * index / 2, 0)
+  const point = index === 0 ? m.profile.foot : index === 1 ? m.profile.mid : m.profile.neck
+  return transform(m, point[0], point[1], point[2], out)
+}
+
+function transform(m: MushroomContact, x: number, y: number, z: number, out: THREE.Vector3) {
+  const yaw = m.yaw ?? 0, cos = Math.cos(yaw), sin = Math.sin(yaw)
+  const h = m.horizontalScale ?? m.scale
+  return out.set(h * (x * cos + z * sin), y * (m.verticalScale ?? m.scale), h * (z * cos - x * sin))
+}
+
+/** Two overlapping capsules and a convex crown; young plants yield at the stem and
+ * cap, with just a solid, rounded foot. Each collider count is independent of LOD. */
+export function mushroomColliders(m: MushroomContact): RAPIER.ColliderDesc[] {
+  const soft = smallMushroom(m)
+  const shapes: RAPIER.ColliderDesc[] = []
+  restPoint(m, 0, a)
+  for (let i = 1; i <= 2; i++) {
+    restPoint(m, i, b)
+    const half = a.distanceTo(b) / 2
+    centre.addVectors(a, b).multiplyScalar(.5)
+    turn.setFromUnitVectors(up, a.subVectors(b, a).normalize())
+    shapes.push(RAPIER.ColliderDesc.capsule(half, Math.min(half, m.stem)).setSensor(soft)
+      .setRotation(turn).setTranslation(centre.x, centre.y, centre.z))
+    a.copy(b)
+  }
+  const capHalf = (m.height - m.neckHeight) / 2, capY = m.neckHeight + capHalf
+  let cap: RAPIER.ColliderDesc | null = null
+  if (m.profile) {
+    const points = m.profile.capHull, hull = new Float32Array(points.length)
+    for (let i = 0; i < points.length; i += 3) {
+      transform(m, points[i], points[i+1], points[i+2], centre)
+      hull[i] = centre.x; hull[i+1] = centre.y - capY; hull[i+2] = centre.z
+    }
+    cap = RAPIER.ColliderDesc.convexHull(hull)
+  }
+  const round = Math.min(capHalf * .75, m.cap * .45)
+  shapes.push((cap ?? RAPIER.ColliderDesc.roundCylinder(capHalf - round, m.cap - round, round))
+    .setTranslation(0, capY, 0).setSensor(soft))
+  if (soft) {
+    restPoint(m, 0, a)
+    shapes.push(RAPIER.ColliderDesc.ball(Math.min(m.stem, m.neckHeight / 4)).setTranslation(a.x, a.y, a.z))
+  }
+  return shapes
+}
+
+export function bendMushroomColliders(body: RAPIER.RigidBody, m: MushroomContact, x: number, z: number, angle: number) {
+  const dx = angle ? x / angle : 0, dz = angle ? z / angle : 0
+  axis.set(dz, 0, -dx)
+  restPoint(m, 0, a)
+  for (let i = 1; i <= 2; i++) {
+    restPoint(m, i, b)
+    sampleMushroomBend(m.neckHeight, angle, b.y / m.neckHeight, sample)
+    b.y = 0
+    b.applyQuaternion(tangent.setFromAxisAngle(axis, sample.angle))
+    b.x += dx * sample.offset; b.y += sample.height; b.z += dz * sample.offset
+    centre.addVectors(a, b).multiplyScalar(.5)
+    const col = body.collider(i-1)
+    col.setTranslationWrtParent(centre)
+    col.setRotationWrtParent(turn.setFromUnitVectors(up, a.subVectors(b, a).normalize()))
+    a.copy(b)
+  }
+  sampleMushroomBend(m.neckHeight, angle, 1, sample)
+  const half = (m.height - m.neckHeight) / 2
+  const offset = sample.offset + half * Math.sin(angle)
+  const cap = body.collider(2)
+  cap.setTranslationWrtParent(centre.set(dx * offset, sample.height + half * Math.cos(angle), dz * offset))
+  cap.setRotationWrtParent(turn.setFromAxisAngle(axis, angle))
+}
