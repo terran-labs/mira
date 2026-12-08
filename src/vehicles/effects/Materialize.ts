@@ -53,7 +53,7 @@ import {Fn,If,float,mix,mx_fractal_noise_float,vec3,vec4} from 'three/tsl'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
-import {REST_HEIGHT,type Vehicle} from '../Vehicle'
+import {REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
 import {graphicsLevel,levelNumber} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
@@ -406,7 +406,8 @@ export class Materialize implements System {
     if(hold.staged){
       vehicle.object.position.copy(hold.point)
       vehicle.object.quaternion.copy(hold.rotation)
-      vehicle.object.visible=false
+      // Its own reason, so the round-world cull cannot reveal it early (Vehicle.setHidden).
+      vehicle.setHidden(VehicleHidden.conceal,true)
       hold.concealed=true
     }
     this.calm=reducedMotion()
@@ -693,7 +694,7 @@ export class Materialize implements System {
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
-    if(hold.concealed)hold.vehicle.object.visible=true
+    if(hold.concealed)hold.vehicle.setHidden(VehicleHidden.conceal,false)
     if(hold.holds)delete hold.vehicle.object.userData.materializing
     const done=hold.done;hold.done=[]
     for(const resolve of done)resolve()

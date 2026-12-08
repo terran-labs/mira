@@ -102,8 +102,26 @@ export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'bugg
  */
 export const vehicleDetail = { holdNear: false }
 
+/**
+ * Reasons a vehicle is not drawn (Vehicle.setHidden). Bits, so reasons combine: a vehicle shows
+ * only when none applies.
+ */
+export const VehicleHidden = {
+  /** A staged arrival holds the vehicle out of sight until it is released (Materialize). */
+  conceal: 1,
+  /** Behind the camera or over the horizon of a round world (RoundCull). */
+  cull: 2,
+} as const
+export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
+
 export abstract class Vehicle implements System {
   readonly object = new THREE.Group()
+  /**
+   * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
+   * owner sets and clears only its own reason, so an arrival's concealment and the round-world
+   * cull cannot undo each other. Written through setHidden; read through hiddenBy.
+   */
+  private hiddenReasons = 0
   private readonly visualDetails=new Set<VehicleDetail>()
   private readonly visualDetailList: VehicleDetail[] = []
   private remoteShadowOff = false
@@ -292,6 +310,21 @@ export abstract class Vehicle implements System {
       }
     }
     game.scene.add(this.object)
+  }
+
+  /** The reasons this vehicle is hidden, as VehicleHidden bits; 0 when it is drawn. */
+  get hiddenBy(): number { return this.hiddenReasons }
+  /** Hide or show the vehicle for one reason; it shows only when no reason remains. */
+  setHidden(reason: VehicleHidden, hidden: boolean): void {
+    const next = hidden ? this.hiddenReasons | reason : this.hiddenReasons & ~reason
+    if (next === this.hiddenReasons) return
+    this.hiddenReasons = next
+    this.object.visible = next === 0
+  }
+  /** Drop every reason and show the vehicle: a parked model given out again or reset for reuse. */
+  clearHidden(): void {
+    this.hiddenReasons = 0
+    this.object.visible = true
   }
 
   /** Collision groups for chassis colliders. */

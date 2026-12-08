@@ -46,7 +46,8 @@ import {
 } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
 import { createVehicle, type VehicleKind } from '../vehicles'
-import type { Vehicle, VehicleObjectEvents } from '../vehicles/Vehicle'
+import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
+import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain } from '../world/Terrain'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../weapons/BotGear'
@@ -342,6 +343,8 @@ export class NetClient implements System {
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
   readonly pesters: Pesters
+  /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
+  private readonly remoteCull = new RoundCull()
   /** Remote players and remote bots, by id. */
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
@@ -1294,6 +1297,11 @@ export class NetClient implements System {
     if (this.remotes.size > 0) {
       const here = this.ctx.player.body.translation()
       for (const r of this.remotes.values()) r.reimage(here)
+      // Round world: other players and bots simulated elsewhere behind the camera or over the
+      // horizon are not drawn (roundCull.ts), as the bots this client simulates are not. Through
+      // the cull reason only, so an arrival's concealment is never undone here.
+      this.remoteCull.begin(this.ctx.game.camera)
+      for (const r of this.remotes.values()) r.vehicle.setHidden(VehicleHidden.cull, this.remoteCull.hidden(r.vehicle.object.position))
     }
     this.placeHill()
     this.syncBotMatch()

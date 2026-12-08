@@ -7,13 +7,13 @@ import type { CoveredWarm, Game, System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
 import { swapPlacement } from '../vehicles/swap'
-import type { Vehicle } from '../vehicles/Vehicle'
+import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
+import { RoundCull } from '../vehicles/roundCull'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEARANCE, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { Daydream } from './Daydream'
-import { curveFactor, overHorizon } from '../world/curve'
 import { Mind } from './mind/Mind'
 import { createPilot } from './pilot'
 import { createNavigator, pointsOfInterest, type PointOfInterest } from './nav'
@@ -353,7 +353,7 @@ export class BotManager implements System {
     this.syncAllVehicles()
     for (const brain of this.brains) brain.setTargets(this.targets)
   }
-  private readonly look = new Vector3()
+  private readonly cull = new RoundCull()
   private readonly spotNormal = new Vector3()
   private match: BotMatch | null = null
   /**
@@ -763,35 +763,10 @@ export class BotManager implements System {
       }
     }
     // On a round world most of the map is behind the planet. A bot there still drives (its
-    // physics is the host's to run) but there is nothing of it to draw.
-    // On a round world three's own frustum culling is off (the bend moves things after it
-    // would have tested them), so a bot behind the camera would still be submitted: test
-    // that here. Eight metres of slack covers the vehicle's size and the bend up close.
-    const round = curveFactor() > 0, camera = this.game.camera
-    const hasRoundCam = round && !!camera
-    let rx = 1, rz = 0
-    if (hasRoundCam) {
-      camera.getWorldDirection(this.look)
-      const camRightX = -this.look.z, camRightZ = this.look.x
-      const invCamRightLen = 1 / (Math.sqrt(camRightX * camRightX + camRightZ * camRightZ) || 1)
-      rx = camRightX * invCamRightLen; rz = camRightZ * invCamRightLen
-    }
-    const sideCullDistSq = 60 * 60
-    for (const bot of this.bots) {
-      const p = bot.body.translation()
-      let behind = false
-      if (hasRoundCam) {
-        const dx = p.x - camera.position.x, dy = p.y - camera.position.y, dz = p.z - camera.position.z
-        const fwd = dx * this.look.x + dy * this.look.y + dz * this.look.z
-        let offSide = false
-        if (dx * dx + dz * dz > sideCullDistSq) {
-          const side = Math.abs(dx * rx + dz * rz)
-          offSide = side > Math.max(0, fwd) * 1.65 + 16
-        }
-        behind = fwd < -8 || offSide
-      }
-      bot.object.visible = !behind && !overHorizon(p.x, p.z, 4, p.y + 3)
-    }
+    // physics is the host's to run) but there is nothing of it to draw (roundCull.ts, which
+    // also serves remote players and bots simulated elsewhere).
+    this.cull.begin(this.game.camera)
+    for (const bot of this.bots) bot.setHidden(VehicleHidden.cull, this.cull.hidden(bot.body.translation()))
   }
   /**
    * Every hidden node of every bot: a bot hidden this frame (behind the camera or over the horizon,
