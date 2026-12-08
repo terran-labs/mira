@@ -11,7 +11,6 @@ import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView,
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
@@ -629,12 +628,13 @@ export class SpringCaves implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
       const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
-      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
+      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -661,6 +661,7 @@ export class SpringCaves implements System {
     this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
@@ -673,8 +674,8 @@ export class SpringCaves implements System {
       const entry = entries[i]
       const c = entry.placement
       const dcx = c.x - camX, dcz = c.z - camZ
-      const wx = dcx <= halfSize && dcx >= -halfSize ? c.x : nearestImage(c.x, camX, size)
-      const wz = dcz <= halfSize && dcz >= -halfSize ? c.z : nearestImage(c.z, camZ, size)
+      const wx = dcx > halfSize || dcx < -halfSize ? c.x - size * Math.round(dcx * invSize) : c.x
+      const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
         entry.mesh.position.set(wx, entry.baseY, wz)
       }

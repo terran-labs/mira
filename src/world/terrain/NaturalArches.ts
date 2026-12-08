@@ -9,11 +9,10 @@
  * modifications. Colliders wrap cleanly across the torus seam in `syncColliders(px, pz)`.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, uniform, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { stoneLook } from './BenthicReef'
 import { type TerrainMaterial } from './material'
@@ -229,19 +228,27 @@ export class NaturalArches implements System {
       ? look.groundColour(p, normalGeometry.y, volcanic, true)
       : vec3(0.55, 0.56, 0.58)
     // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
-    // Skip ice tinting on the 8 non-ice worlds where iceLook == 0.
-    const finalCol = Fn(() => {
+    // Skip ice tinting and rocky gain/roughness mixes on the 8 non-ice worlds where iceLook == 0 (rocky == 1).
+    const sGain = stone.gain.toVar()
+    const sRough = stone.roughness.toVar()
+    const archSurf = Fn(() => {
       const base = vec3(baseCol).toVar()
-      const out = vec3(base).toVar()
-      const iceW = iceLook.mul(this.sunLightTint).toVar()
-      If(iceW.greaterThan(0.001), () => {
-        const iceTint = mix(vec3(0.54, 0.78, 0.94), base, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
-        out.assign(mix(base, iceTint, iceW))
+      const outRgb = base.mul(sGain).toVar()
+      const outRough = float(sRough).toVar()
+      If(iceLook.greaterThan(0.001), () => {
+        const tinted = vec3(base).toVar()
+        const iceW = iceLook.mul(this.sunLightTint).toVar()
+        If(iceW.greaterThan(0.001), () => {
+          const iceTint = mix(vec3(0.54, 0.78, 0.94), base, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+          tinted.assign(mix(base, iceTint, iceW))
+        })
+        outRgb.assign(tinted.mul(mix(vec3(1), sGain, rocky)))
+        outRough.assign(mix(float(0.42), sRough, rocky))
       })
-      return out
+      return vec4(outRgb.mul(ao), outRough)
     })().toVar()
-    mat.colorNode = finalCol.mul(ao).mul(mix(vec3(1), stone.gain, rocky))
-    mat.roughnessNode = mix(float(0.42), stone.roughness, rocky)
+    mat.colorNode = archSurf.xyz
+    mat.roughnessNode = archSurf.w
     mat.normalNode = stone.normal(rocky)
     applyCurve(mat)
     this.material = mat
@@ -391,12 +398,13 @@ export class NaturalArches implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
       const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
-      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
+      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -423,6 +431,7 @@ export class NaturalArches implements System {
     this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
@@ -435,8 +444,8 @@ export class NaturalArches implements System {
       const entry = entries[i]
       const a = entry.placement
       const dax = a.x - camX, daz = a.z - camZ
-      const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, camX, size)
-      const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, camZ, size)
+      const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
+      const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
         entry.mesh.position.set(wx, a.y, wz)
       }

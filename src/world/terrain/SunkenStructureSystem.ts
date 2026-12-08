@@ -14,7 +14,6 @@ import {
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -523,11 +522,12 @@ export class SunkenStructures implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (const p of this.placed) {
       const dpx = p.site.x - px, dpz = p.site.z - pz
-      const wx = dpx <= halfSize && dpx >= -halfSize ? p.site.x : nearestImage(p.site.x, px, size)
-      const wz = dpz <= halfSize && dpz >= -halfSize ? p.site.z : nearestImage(p.site.z, pz, size)
+      const wx = dpx > halfSize || dpx < -halfSize ? p.site.x - size * Math.round(dpx * invSize) : p.site.x
+      const wz = dpz > halfSize || dpz < -halfSize ? p.site.z - size * Math.round(dpz * invSize) : p.site.z
       if (wx === p.tileX && wz === p.tileZ) continue
       p.tileX = wx
       p.tileZ = wz
@@ -570,6 +570,7 @@ export class SunkenStructures implements System {
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
@@ -583,8 +584,8 @@ export class SunkenStructures implements System {
       const p = placed[i]
       const site = p.site
       const dpx = site.x - camX, dpz = site.z - camZ
-      const wx = dpx <= halfSize && dpx >= -halfSize ? site.x : nearestImage(site.x, camX, size)
-      const wz = dpz <= halfSize && dpz >= -halfSize ? site.z : nearestImage(site.z, camZ, size)
+      const wx = dpx > halfSize || dpx < -halfSize ? site.x - size * Math.round(dpx * invSize) : site.x
+      const wz = dpz > halfSize || dpz < -halfSize ? site.z - size * Math.round(dpz * invSize) : site.z
       if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== site.y) {
         p.mesh.position.set(wx, site.y, wz)
         if (p.beam) p.beam.position.set(wx, site.y, wz)

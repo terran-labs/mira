@@ -47,7 +47,6 @@ import {
   time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { nearestImage } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
@@ -416,14 +415,17 @@ export class Grottos implements System {
       return out
     })().toVar()
     const marked = domeDetail.x
-    // Branch stalk vs cap/underside paint by zone < 0.9 so stalks skip the 4-stage cap mix chain.
+    // Branch stalk, underside, rim, and dome paint by zone so every pixel runs at most 1 vec3 mix instead of 6.
     const paint = Fn(() => {
       const base = vec3(0, 0, 0).toVar()
       If(zone.lessThan(0.9), () => {
         base.assign(mix(stemC, gillC, zone.mul(1 / 0.65).clamp(0, 1).mul(0.3)))
+      }).ElseIf(zone.lessThan(3.0), () => {
+        base.assign(mix(gillC, rimC, zone.sub(1).mul(0.5).clamp(0, 1)))
+      }).ElseIf(zone.lessThan(3.8), () => {
+        base.assign(mix(rimC, capC, zone.sub(3).mul(1 / 0.8)))
       }).Else(() => {
-        const underPaint = mix(mix(gillC, mix(gillC, rimC, 0.5), zone.sub(1).clamp(0, 1)), rimC, zone.sub(2).clamp(0, 1))
-        base.assign(mix(mix(underPaint, capC, zone.sub(3).mul(1 / 0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).mul(1 / 1.2).clamp(0, 1)))
+        base.assign(mix(capC, rimC, zone.sub(3.8).mul(1 / 1.2).clamp(0, 1).mul(0.3)))
       })
       return mix(base, markC, marked)
     })()
@@ -687,12 +689,13 @@ export class Grottos implements System {
     this.syncX = px; this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i]
       const dcx = c.x - px, dcz = c.z - pz
-      const wx = dcx <= halfSize && dcx >= -halfSize ? c.x : nearestImage(c.x, px, size)
-      const wz = dcz <= halfSize && dcz >= -halfSize ? c.z : nearestImage(c.z, pz, size)
+      const wx = dcx > halfSize || dcx < -halfSize ? c.x - size * Math.round(dcx * invSize) : c.x
+      const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx; c.wz = wz
       if (c.collider.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
@@ -704,14 +707,17 @@ export class Grottos implements System {
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
     if (!this.contacts && this.lean.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
     if (this.contacts) {
       for (const { plant: pl } of this.contacts.candidates(p.x, p.z)) {
         const stand = this.slots.get(pl)?.stand
         if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
         const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
-        const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
-        const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
+        const dpx = pl.x - p.x, dpz = pl.z - p.z
+        const plx = dpx > halfSize || dpx < -halfSize ? pl.x - size * Math.round(dpx * invSize) : pl.x
+        const plz = dpz > halfSize || dpz < -halfSize ? pl.z - size * Math.round(dpz * invSize) : pl.z
+        const dx = p.x - plx - (prior?.x ?? 0) * h
+        const dz = p.z - plz - (prior?.z ?? 0) * h
         const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
         if (!force) continue
         applyContact(body, force)
@@ -776,6 +782,7 @@ export class Grottos implements System {
     }
     const drawDistSq = this.drawDistance * this.drawDistance
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
     const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
@@ -785,18 +792,19 @@ export class Grottos implements System {
     const qualityShare = QUALITY_SHARE[graphics]
     const farCut = LOD_REACH[0] * (1 + LOD_HYSTERESIS)
     const farCutSq = farCut * farCut
+    const camX = c ? c.x : 0, camY = c ? c.y : 0, camZ = c ? c.z : 0
     let count = 0, inView = 0
     for (let si = 0; si < this.stands.length; si++) {
       const s = this.stands[si]
       let x = s.x, z = s.z
       if (c) {
-        const dsx = s.x - c.x, dsz = s.z - c.z
-        x = dsx <= halfSize && dsx >= -halfSize ? s.x : nearestImage(s.x, c.x, size)
-        z = dsz <= halfSize && dsz >= -halfSize ? s.z : nearestImage(s.z, c.z, size)
+        const dsx = s.x - camX, dsz = s.z - camZ
+        x = dsx > halfSize || dsx < -halfSize ? s.x - size * Math.round(dsx * invSize) : s.x
+        z = dsz > halfSize || dsz < -halfSize ? s.z - size * Math.round(dsz * invSize) : s.z
       }
       let shown = true
       if (c) {
-        const sdx = x - c.x, sdz = z - c.z
+        const sdx = x - camX, sdz = z - camZ
         shown = sdx * sdx + sdz * sdz < drawDistSq
         if (shown && hsInvR > 0) {
           const top = s.groundY + 12
@@ -818,38 +826,44 @@ export class Grottos implements System {
       if (!shown && !s.shown) { s.graphics = graphics; continue }
       let changed = shown !== s.shown || graphics !== s.graphics
       s.shown = shown; s.graphics = graphics
-      // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
-      let young = 0
-      const youngShown = Math.round(s.youngTotal * qualityShare)
-      const plants = s.site.plants
-      const offX = x - s.x - (c ? c.x : 0), offZ = z - s.z - (c ? c.z : 0)
-      for (let i = 0; i < plants.length; i++) {
-        const pl = plants[i]
-        let want = -1
-        if (shown && (pl.scale >= SOLID_SCALE || young++ < youngShown)) {
-          // Distance for its size: a mushroom twice as tall holds each level twice as far.
-          const now = s.level[i] < 0 ? -1 : s.level[i]
-          if (c) {
-            const dx = pl.x + offX, dy = pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, dz = pl.z + offZ
-            const rawDSq = dx * dx + dy * dy + dz * dz
-            const effScale = pl.scale * lodScale
-            const effScaleSq = effScale * effScale
-            if (rawDSq > effScaleSq * farCutSq) {
-              want = 0
-            } else {
-              want = rawDSq < effScaleSq * LOD_REACH_SQ[2] ? 3 : rawDSq < effScaleSq * LOD_REACH_SQ[1] ? 2 : rawDSq < effScaleSq * LOD_REACH_SQ[0] ? 1 : 0
-              // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
-              if (now >= 0 && want !== now) {
-                const k = want < now ? want : now
-                if (want > now ? rawDSq > effScaleSq * LOD_REACH_LO_SQ[k] : rawDSq < effScaleSq * LOD_REACH_HI_SQ[k]) want = now
+      if (!shown) {
+        s.level.fill(-1)
+        changed = true
+      } else {
+        // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
+        let young = 0
+        const youngShown = Math.round(s.youngTotal * qualityShare)
+        const plants = s.site.plants
+        const offX = x - s.x - camX, offZ = z - s.z - camZ
+        const standTall6 = GROTTO_HEIGHT * s.tall * 0.6
+        for (let i = 0; i < plants.length; i++) {
+          const pl = plants[i]
+          let want = -1
+          if (pl.scale >= SOLID_SCALE || young++ < youngShown) {
+            // Distance for its size: a mushroom twice as tall holds each level twice as far.
+            const now = s.level[i] < 0 ? -1 : s.level[i]
+            if (c) {
+              const dx = pl.x + offX, dy = pl.y + standTall6 * pl.scale - camY, dz = pl.z + offZ
+              const rawDSq = dx * dx + dy * dy + dz * dz
+              const effScale = pl.scale * lodScale
+              const effScaleSq = effScale * effScale
+              if (rawDSq > effScaleSq * farCutSq) {
+                want = 0
+              } else {
+                want = rawDSq < effScaleSq * LOD_REACH_SQ[2] ? 3 : rawDSq < effScaleSq * LOD_REACH_SQ[1] ? 2 : rawDSq < effScaleSq * LOD_REACH_SQ[0] ? 1 : 0
+                // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
+                if (now >= 0 && want !== now) {
+                  const k = want < now ? want : now
+                  if (want > now ? rawDSq > effScaleSq * LOD_REACH_LO_SQ[k] : rawDSq < effScaleSq * LOD_REACH_HI_SQ[k]) want = now
+                }
               }
+            } else {
+              want = 3
             }
-          } else {
-            want = 3
+            if (want > lodCap) want = lodCap
           }
-          if (want > lodCap) want = lodCap
+          if (want !== s.level[i]) { s.level[i] = want; changed = true }
         }
-        if (want !== s.level[i]) { s.level[i] = want; changed = true }
       }
       if (changed) this.deal(s)
       const allMeshes = s.allMeshes

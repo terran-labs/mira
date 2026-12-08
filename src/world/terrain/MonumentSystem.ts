@@ -10,7 +10,6 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
@@ -245,19 +244,21 @@ export class Monument implements System {
     const motePos = Fn(() => {
       const out = vec3(0).toVar()
       const evalAmbientMote = () => {
-        If(this.ringMode.greaterThan(0.5), () => {
-          const way = mSeed.x.sub(0.5).sign()
-          const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5)).toVar()
-          const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1)).toVar()
-          out.assign(
-            this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
-              .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
-          )
-        }).Else(() => {
-          const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
-          const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
-          const rise = float(0.8).add(age.mul(14.5))
-          out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
+        If(this.effect.greaterThan(0.001), () => {
+          If(this.ringMode.greaterThan(0.5), () => {
+            const way = mSeed.x.sub(0.5).sign()
+            const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5)).toVar()
+            const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1)).toVar()
+            out.assign(
+              this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
+                .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
+            )
+          }).Else(() => {
+            const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
+            const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
+            const rise = float(0.8).add(age.mul(14.5))
+            out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
+          })
         })
       }
       if (sanctuaryOptics) {
@@ -274,15 +275,39 @@ export class Monument implements System {
       return out
     })().toVar()
     fxMat.positionNode = motePos
-    // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect is off.
+    // Rise [0, 0.18] and fall [0.55, 1.0] never overlap: evaluate only the active Hermite.
+    const fade = Fn(() => {
+      const f = float(1).toVar()
+      If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
+        .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
+      return f
+    })()
+    // The foot of a ring is buried: its light fades out before the ground.
+    const clear = Fn(() => {
+      const c = float(1).toVar()
+      If(this.ringMode.greaterThan(0.001), () => {
+        const rc = float(0).toVar()
+        If(motePos.y.greaterThan(0.3), () => {
+          If(motePos.y.lessThan(2.4), () => { rc.assign(hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5)) })
+            .Else(() => { rc.assign(0.5) })
+        })
+        c.assign(mix(float(1), rc, this.ringMode))
+      })
+      return c
+    })()
+    const moteAlphaV = fade.mul(0.42).mul(clear).toVar()
+    const moteAlpha = moteAlphaV.toVarying('vMoteAlpha')
+    // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect or ambient alpha is zero.
     const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(effectOn).toVar()
-    fxMat.scaleNode = vec2(sz, sz)
+    const ambientOn = moteAlphaV.greaterThan(0.001).select(effectOn, float(0)).toVar()
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).toVar()
+    fxMat.scaleNode = vec2(sz.mul(ambientOn), sz.mul(ambientOn))
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
       // overlap slightly so the channel stays joined through sharp bends at any view angle.
       fxMat.scaleNode = Fn(() => {
-        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(effectOn).toVar()
+        const active = this.pillar.greaterThan(0).select(effectOn, ambientOn)
+        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(active).toVar()
         If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45)).mul(effectOn)) })
         return size
       })()
@@ -305,27 +330,6 @@ export class Monument implements System {
       })
       return out
     }
-    // Rise [0, 0.18] and fall [0.55, 1.0] never overlap: evaluate only the active Hermite.
-    const fade = Fn(() => {
-      const f = float(1).toVar()
-      If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
-        .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
-      return f
-    })()
-    // The foot of a ring is buried: its light fades out before the ground.
-    const clear = Fn(() => {
-      const c = float(1).toVar()
-      If(this.ringMode.greaterThan(0.001), () => {
-        const rc = float(0).toVar()
-        If(motePos.y.greaterThan(0.3), () => {
-          If(motePos.y.lessThan(2.4), () => { rc.assign(hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5)) })
-            .Else(() => { rc.assign(0.5) })
-        })
-        c.assign(mix(float(1), rc, this.ringMode))
-      })
-      return c
-    })()
-    const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
     fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
       const opacity = float(0).toVar()
       If(this.bolt.greaterThan(0), () => {
@@ -642,12 +646,13 @@ export class Monument implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     const m = this.placement
     if (m && this.colliders.length) {
       const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
-      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
+      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (wx !== this.colTileX || wz !== this.colTileZ) {
         this.colTileX = wx
         this.colTileZ = wz
@@ -659,8 +664,8 @@ export class Monument implements System {
     for (const entry of this.archEntries) {
       const a = entry.placement
       const dax = a.x - px, daz = a.z - pz
-      const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, px, size)
-      const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, pz, size)
+      const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
+      const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -701,6 +706,7 @@ export class Monument implements System {
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
@@ -710,8 +716,8 @@ export class Monument implements System {
     const m = this.placement
     if (m) {
       const dmx = m.x - camX, dmz = m.z - camZ
-      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, camX, size)
-      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, camZ, size)
+      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (this.mainGroup.position.x !== wx || this.mainGroup.position.z !== wz || this.mainGroup.position.y !== m.y) {
         this.mainGroup.position.set(wx, m.y, wz)
       }
@@ -748,8 +754,8 @@ export class Monument implements System {
         const entry = entries[i]
         const a = entry.placement
         const dax = a.x - camX, daz = a.z - camZ
-        const wx = dax <= halfSize && dax >= -halfSize ? a.x : nearestImage(a.x, camX, size)
-        const wz = daz <= halfSize && daz >= -halfSize ? a.z : nearestImage(a.z, camZ, size)
+        const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
+        const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
         if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
           entry.mesh.position.set(wx, a.y, wz)
         }
