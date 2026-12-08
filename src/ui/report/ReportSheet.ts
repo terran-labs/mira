@@ -16,7 +16,7 @@ import './report-sheet.css'
 import { withDeadline } from '../../core/renderOptions'
 import { copyShotToClipboard, deliverShot, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively } from '../screenshot'
 import { DISCORD_BUG_CHANNEL, DISCORD_INVITE } from './links'
-import { PLAY_VEHICLES } from '../VehicleChoice'
+import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { discordMessage, displayVehicles, githubIssueUrl, sanitizeReport, type ReportSecrets } from './reportText'
 import { reportSheetHtml } from './sheetHtml'
 
@@ -39,7 +39,7 @@ export interface ReportSources {
 const where = DISCORD_BUG_CHANNEL ? `#${DISCORD_BUG_CHANNEL} in the Mira Discord` : 'the Mira Discord'
 
 /** Each vehicle kind's display name, as the vehicle picker shows it ("Buggy", not "buggy-syn3h"). */
-const VEHICLE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(PLAY_VEHICLES.map(vehicle => [vehicle.id, vehicle.label]))
+const VEHICLE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(VEHICLE_GLYPHS.map(vehicle => [vehicle.id, vehicle.label]))
 
 /** Chat lines and names on the page right now (src/ui/chat/ChatCard.ts), for sanitizeReport. */
 export function chatOnPage(root: ParentNode = document): Pick<ReportSecrets, 'chat' | 'names'> {

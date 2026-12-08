@@ -1,6 +1,7 @@
 import type { VehicleKind } from '../vehicles'
-import { isVehicleAvailable } from '../vehicles/available'
+import { isVehicleAvailable, isVehicleSelectable } from '../vehicles/available'
 import { SIGNATURE_TINTS, type TintPair } from '../vehicles/tints'
+import { cleanVehicleConfig } from '../../shared/protocol'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
@@ -8,6 +9,8 @@ export interface VehicleChoice {
   accentColor: string
   /** Player-customised colours for signature vehicles (SIGNATURE_TINTS), keyed by vehicle kind. */
   vehicleTints?: Record<string, TintPair>
+  /** Last chosen configuration per vehicle kind (only non-zero entries stored). */
+  vehicleConfigs?: Record<string, number>
 }
 /**
  * Every vehicle's side view in a 24 by 14 box, one path each, filled with the text colour (no
@@ -18,13 +21,25 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
   { id: 'jet', label: 'Jet', glyph: 'M1.5 7.4 4 6.6h5.4L13.6 2h2.2l-2 4.6h4.4l2.6-2.8h1.6l-1 3.4 1.4.4v.8l-1.4.4 1 3.4h-1.6l-2.6-2.8h-4.4l2 4.6h-2.2L9.4 9.4H4l-2.5-.8Z' },
   { id: 'hovercraft', label: 'Hovercraft', glyph: 'M5.2 6.4C6.6 3.8 9 2.6 12 2.6s5.4 1.2 6.8 3.8l.6 1.2H4.6ZM2.4 8.6h19.2c.8 0 1.2.8.8 1.5L21.2 12H2.8l-1.2-1.9c-.4-.7 0-1.5.8-1.5Z' },
   { id: 'tank', label: 'Tank', glyph: 'M6 3.4h8l1.6 2.2H21v1.2h-5.4l.4 1H20l2 2-2 2.4H4l-2-2.4 2-2h2Z' },
+  // A folded wedge: one crease from the nose over the roof's peak to the tail.
+  { id: 'cyber', label: 'Cyber', glyph: 'M1.6 9.4 2.4 6.8 10.2 2.6 21.6 5.4 22.4 9.4h-1.9a2.9 2.9 0 0 0-5.6 0H9.3a2.9 2.9 0 0 0-5.6 0ZM6.5 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm11.2 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
+  // Squared upright off-road EV truck with flat bonnet, tall roof and rear spare.
+  { id: 'omega', label: 'Omega', glyph: 'M2 9.4V5.6h5.4l1.5-3.2h8.6l1.3 3.2h2.2l.8 1.2v2.6h-1.6a2.9 2.9 0 0 0-5.6 0H9.4a2.9 2.9 0 0 0-5.6 0ZM6.6 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm10.8 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
 ]
 /**
  * The vehicles a player can choose, in play only: the lobby offers planets, not vehicles
  * (owner's ruling, 15 November 2026). A new player lands in the Buggy; a returning player
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
-export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => isVehicleAvailable(vehicle.id))
+export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
+/**
+ * The vehicles this player may choose right now: PLAY_VEHICLES, plus any early-access trucks
+ * when both vehicles.newTrucks is enabled and this player has admin access. Bots take PLAY_VEHICLES.
+ */
+export function playVehicles(): readonly { id: VehicleKind; label: string; glyph: string }[] {
+  return isVehicleSelectable('cyber') || isVehicleSelectable('omega') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
+}
+const PLAY_VEHICLES_WITH_PREVIEWS = VEHICLE_GLYPHS.filter(vehicle => vehicle.id === 'cyber' || vehicle.id === 'omega' || isVehicleAvailable(vehicle.id))
 /** One radio option shared by the Game card and the in-play switcher. */
 export function vehicleOption(option: { id: string; label: string; glyph?: string }, selected: boolean): HTMLButtonElement {
   const button = document.createElement('button')
@@ -40,9 +55,28 @@ export function vehicleOption(option: { id: string; label: string; glyph?: strin
   return button
 }
 
+/** One radio option for a vehicle's live configuration picker (Game card and V switcher). */
+export function configOption(option: { id: number; name: string; about?: string }, selected: boolean): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'wi-config-option'
+  button.setAttribute('role', 'radio')
+  button.setAttribute('aria-checked', String(selected))
+  button.dataset.segConfig = String(option.id)
+  if (option.about) button.dataset.tip = option.about
+  const label = document.createElement('span')
+  label.textContent = option.name
+  button.append(label)
+  return button
+}
+
+/** The saved configuration for a given vehicle kind (0 = standard). */
+export function vehicleConfigFor(choice: Partial<VehicleChoice> | null | undefined, kind: string): number {
+  return cleanVehicleConfig(choice?.vehicleConfigs?.[kind])
+}
+
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
-const PLAY_VEHICLE_IDS = new Set<string>(PLAY_VEHICLES.map(v => v.id))
 
 function validColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback
@@ -100,17 +134,30 @@ export function resetTintFor(choice: VehicleChoice, kind: string = choice.vehicl
   return tintFor(choice, kind)
 }
 
+function cleanConfigs(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: Record<string, number> = {}
+  let any = false
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const clean = cleanVehicleConfig(v)
+    if (clean > 0) { out[k] = clean; any = true }
+  }
+  return any ? out : undefined
+}
+
 export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): VehicleChoice {
   // One design each. Older saved values for the retired buggies, and a saved choice of a
   // vehicle now hidden (the tank), land in the Buggy.
   const requested = value?.vehicleKind
-  const kind = requested !== undefined && PLAY_VEHICLE_IDS.has(requested) ? requested : 'buggy-syn3h'
+  const kind = requested !== undefined && playVehicles().some(v => v.id === requested) ? requested : 'buggy-syn3h'
   const vehicleTints = cleanTints(value?.vehicleTints)
+  const vehicleConfigs = cleanConfigs(value?.vehicleConfigs)
   return {
     vehicleKind: kind,
     bodyColor: validColor(value?.bodyColor, defaults.bodyColor),
     accentColor: validColor(value?.accentColor, defaults.accentColor),
     ...(vehicleTints ? { vehicleTints } : {}),
+    ...(vehicleConfigs ? { vehicleConfigs } : {}),
   }
 }
 export function readVehicleChoice(): VehicleChoice {

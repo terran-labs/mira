@@ -26,5 +26,7 @@ Commercial use of either part needs a separate licence from Terran Labs. Ask thr
 
 Third-party components keep their own licences and are not covered by either licence
 above: Three.js (MIT), Rapier (Apache 2.0), Tweakpane (MIT), the Barlow fonts (SIL OFL
-1.1) and the others listed in the game's credits, with their texts under
-`public/brand/licenses/`. The licence texts themselves keep their publishers' terms.
+1.1), the Cyber base geometry derived from Joenasriani/cybertruck-madness (MIT, textures
+stripped and resculpted procedurally), and the others listed in the game's credits, with
+their texts under `public/brand/licenses/`. The licence texts themselves keep their
+publishers' terms.

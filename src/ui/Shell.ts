@@ -8,6 +8,8 @@ import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
+import { CREATOR_KEY_EVENT } from '../core/creatorKey'
+import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
@@ -44,7 +46,8 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
+import { configOption, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type VehicleChoice } from './VehicleChoice'
+import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -362,6 +365,7 @@ export class Shell implements System {
   /** Listeners that dismiss the short controls card on the player's first input. */
   private helpInput?: AbortController
   private activeVehicleKind: VehicleKind = this.choice.vehicleKind
+  private activeVehicleConfig = vehicleConfigFor(this.choice, this.choice.vehicleKind)
   private toastTimer?: ReturnType<typeof setTimeout>
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
@@ -508,11 +512,16 @@ export class Shell implements System {
       // Vehicles are chosen in play only (the lobby offers planets). One design each.
       vehicles: () => {
         const out = this.inspectorVehicles
+        out.options = playVehicles()
         out.current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
         out.pending = this.pendingVehicle
+        const cfgs = vehicleConfigs(this.activeVehicleKind)
+        out.configs = cfgs.length > 1 ? cfgs : undefined
+        out.config = this.activeVehicleConfig
         return out
       },
       onVehicle: id => this.switchVehicle(id as VehicleKind),
+      onVehicleConfig: id => this.switchVehicleConfig(id),
       playerName: () => this.playerName,
       onRename: name => this.setPlayerName(name),
       rollName: () => rollPlayerName().name,
@@ -763,6 +772,13 @@ export class Shell implements System {
     closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close controls</span>'
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
+    const refreshOpenSwitcher = () => {
+      if (!this.vehicleSwitcher?.open) return
+      this.vehicleSwitcher.close()
+      this.openVehicleSwitcher()
+    }
+    window.addEventListener(CREATOR_KEY_EVENT, refreshOpenSwitcher, { signal })
+    window.addEventListener(VEHICLE_ACCESS_EVENT, refreshOpenSwitcher, { signal })
     // Phones: a tap on the open game beside the panels closes them (the owner, 26 November 2026:
     // "tapping anywhere left of the panels ... should, of course, close the panels"), and does
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
@@ -1287,13 +1303,14 @@ export class Shell implements System {
    * above sea level (m, which the focus display's ALT readout shows).
    */
   setTelemetry(speed: number, altitude: number, thrust?: number, seaAltitude = altitude, thrustHeld = false): void { this.telemetry.speed = speed; this.telemetry.altitude = altitude; this.telemetry.thrust = thrust; this.telemetry.thrustHeld = thrustHeld; this.telemetry.seaAltitude = seaAltitude }
-  private readonly inspectorVehicles: { options: typeof PLAY_VEHICLES; current: string; pending?: VehicleKind } = { options: PLAY_VEHICLES, current: 'buggy-syn3h', pending: undefined }
+  private readonly inspectorVehicles: { options: ReturnType<typeof playVehicles>; current: string; pending?: VehicleKind; configs?: readonly VehicleConfig[]; config?: number } = { options: PLAY_VEHICLES, current: 'buggy-syn3h', pending: undefined }
   private lastWorldSumMin = -1
   private lastWorldSumName = ''
   private lastWorldSumPlanet = ''
   private lastWorldSumText = ''
   private lastGameSumName = ''
   private lastGameSumVehicle = ''
+  private lastGameSumConfig = -1
   private lastGameSumMode = -1
   private lastGameSumText = ''
 
@@ -1312,34 +1329,38 @@ export class Shell implements System {
     if (id === 'game') {
       const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
       const playing = Number(params.get('game.mode')?.value ?? 2)
-      if (this.playerName !== this.lastGameSumName || current !== this.lastGameSumVehicle || playing !== this.lastGameSumMode) {
-        this.lastGameSumName = this.playerName; this.lastGameSumVehicle = current; this.lastGameSumMode = playing
-        this.lastGameSumText = [this.playerName, PLAY_VEHICLES.find(vehicle => vehicle.id === current)?.label ?? '', modeName(playing)].filter(Boolean).join(' · ')
+      if (this.playerName !== this.lastGameSumName || current !== this.lastGameSumVehicle || this.activeVehicleConfig !== this.lastGameSumConfig || playing !== this.lastGameSumMode) {
+        this.lastGameSumName = this.playerName; this.lastGameSumVehicle = current; this.lastGameSumConfig = this.activeVehicleConfig; this.lastGameSumMode = playing
+        const vLabel = playVehicles().find(vehicle => vehicle.id === current)?.label ?? ''
+        const cfgName = this.activeVehicleConfig ? vehicleConfigs(this.activeVehicleKind).find(c => c.id === this.activeVehicleConfig)?.name : undefined
+        this.lastGameSumText = [this.playerName, cfgName ? `${vLabel} (${cfgName})` : vLabel, modeName(playing)].filter(Boolean).join(' · ')
       }
       return this.lastGameSumText
     }
     return ''
   }
   /**
-   * Change vehicle in play. The game builds its vehicle once at start, so this saves the
-   * choice and reloads straight back into the same room, as the lobby does. The player
-   * starts again from a spawn pad.
+   * Change vehicle (or live configuration) in play. Swaps in place when the game offers it;
+   * otherwise saves the choice and reloads straight back into the same room.
    */
-  private switchVehicle(kind: VehicleKind): void {
-    if (kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')) return
-    saveVehicleChoice({ ...this.choice, vehicleKind: kind })
-    // Swap in place when the game offers it: same spot, heading and speed, no reload. The swap
-    // returns the vehicle now being driven, or null when it cannot run (bots or networking
-    // cannot follow yet). On null, or if it throws, fall through to the reload below, which
-    // always works. main.ts re-points hints, audio and the readouts through setPlayer.
-    // Every buggy name is the buggy (the rule of canonicalVehicleKind in src/vehicles).
-    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || (name === 'tank' && isVehicleAvailable(name)) ? name : 'buggy'
+  private switchVehicle(kind: VehicleKind, requestedConfig?: number): void {
+    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega') && isVehicleAvailable(name)) ? name : 'buggy'
+    const canonical = family(kind) as VehicleKind
+    const config = resolveVehicleConfig(canonical, requestedConfig ?? vehicleConfigFor(this.choice, kind))
+    const sameKind = kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')
+    if (sameKind && config === this.activeVehicleConfig) return
+    const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
+    if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
+    const savedConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
+    saveVehicleChoice({ ...this.choice, vehicleKind: kind, ...(savedConfigs ? { vehicleConfigs: savedConfigs } : { vehicleConfigs: undefined }) })
     if (this.vehicleSwap) {
       try {
-        const next = this.vehicleSwap(kind)
-        if (next && family(next.kind) === family(kind)) {
+        const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
+        if (next && family(next.kind) === canonical) {
           const worn = tintFor(this.choice)
           this.choice.vehicleKind = kind
+          this.choice.vehicleConfigs = savedConfigs
+          this.activeVehicleConfig = next.config ?? config
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = tintFor(this.choice)
           if (own.body !== worn.body || own.accent !== worn.accent) {
@@ -1355,25 +1376,23 @@ export class Shell implements System {
       } catch (error) { console.warn('Vehicle swap failed; reloading instead', error) }
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
-    // The resume session saves the old vehicle again while the page unloads (pagehide, then
-    // visibilitychange), which would undo this choice. These listeners are registered after
-    // its own, so each runs after that save and clears it. The URL stays free of ?vehicle=,
-    // which would otherwise override later lobby choices.
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
     window.addEventListener('pagehide', forget); document.addEventListener('visibilitychange', forget)
     const room = this.sessionNet()?.room ?? this.room
     const address = this.lobbyAddress ?? new LobbyAddress(location, history)
     const url = address.vehicleReloadURL(room, currentPlanet().id)
     url.searchParams.delete('vehicle')
-    // The picker shows the choice as under way until the page goes.
     this.pendingVehicle = kind
     location.replace(url)
   }
+  private switchVehicleConfig(config: number): void {
+    this.switchVehicle(this.activeVehicleKind, config)
+  }
   /** A vehicle being switched to by a reload, shown as pending in the picker. */
   private pendingVehicle?: VehicleKind
-  private vehicleSwap?: (kind: VehicleKind) => Vehicle | null
+  private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
-  setVehicleSwap(swap: (kind: VehicleKind) => Vehicle | null): void { this.vehicleSwap = swap }
+  setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {
@@ -3724,10 +3743,11 @@ export class Shell implements System {
   private hasSeveralGear = false
   /** The vehicle being driven, read by the accessory controls each frame. */
   setDrivenVehicle(vehicle: Vehicle | null): void { this.drivenVehicle = vehicle }
-  setVehicleKind(kind: VehicleKind): void {
+  setVehicleKind(kind: VehicleKind, config = 0): void {
     this.pilotingHints.reset()
     this.helpStateCache.init = false
     this.activeVehicleKind = kind
+    this.activeVehicleConfig = resolveVehicleConfig(kind, config)
     this.touch.setVehicleKind(kind)
     if (this.started) this.showHelp(false)
   }
@@ -4006,10 +4026,23 @@ export class Shell implements System {
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
     const picker = dialog.querySelector('.wi-vehicle-picker')!
-    for (const vehicle of PLAY_VEHICLES) {
+    for (const vehicle of playVehicles()) {
       const button = vehicleOption(vehicle, vehicle.id === current)
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
       picker.append(button)
+    }
+    const configs = vehicleConfigs(this.activeVehicleKind)
+    if (configs.length > 1) {
+      const cfgPicker = document.createElement('div')
+      cfgPicker.className = 'wi-config-picker'
+      cfgPicker.setAttribute('role', 'radiogroup')
+      cfgPicker.setAttribute('aria-label', 'Vehicle configuration')
+      for (const cfg of configs) {
+        const button = configOption(cfg, cfg.id === this.activeVehicleConfig)
+        button.onclick = () => { dialog.close(); this.switchVehicleConfig(cfg.id) }
+        cfgPicker.append(button)
+      }
+      dialog.querySelector('section')?.append(cfgPicker)
     }
     dialog.onclose = () => {
       this.vehicleSwitcher = null
@@ -4513,7 +4546,7 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
 export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, shell: Shell, audio: GameAudio): { shell: Shell; audio: GameAudio; setPlayer: (player: Vehicle) => void; dispose: () => void } {
   shell.bindCanvas(game.canvas)
   game.add(shell, 'Shell and lobby')
-  shell.setVehicleKind(player.kind); shell.setTerrain(terrain); audio.setPlayer(player,terrain)
+  shell.setVehicleKind(player.kind, player.config); shell.setTerrain(terrain); audio.setPlayer(player,terrain)
   let activePlayer = player
   activePlayer.name = shell.playerName
   // Read the body directly: the HUD snapshot can still describe the previous world
@@ -4581,7 +4614,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.updateTips(dt, tipInput)
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
-  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
 }
 
 /** Call after creating the player, before constructing ParamPanel. */

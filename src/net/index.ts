@@ -38,6 +38,7 @@ import {
   cleanBotKind,
   cleanColor,
   cleanKind,
+  cleanVehicleConfig,
   decodeState,
   encodeState,
   isBotId,
@@ -108,6 +109,7 @@ import { RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
+import { setCreatorSession } from '../vehicles/available'
 import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
@@ -303,6 +305,7 @@ void kindsCovered
 /** Optional vehicle features another module is adding; called only if present. */
 interface VehicleExtras {
   kind?: string
+  config?: number
   setColors?(body: string, accent: string): void
 }
 
@@ -419,6 +422,8 @@ export class NetClient implements System {
   stats = { stuck: 0, shoves: 0, statesSent: 0, statesReceived: 0, rams: 0, hitsTaken: 0, hitsJudged: 0, shotsFired: 0, heartbeats: 0, botStatesSent: 0 }
 
   private kind: WireVehicleKind
+  /** The local vehicle's configuration as announced (protocol.ts cleanVehicleConfig); 0 is the standard build. */
+  private vcfg = 0
   private colors: [string, string]
   private bots: NetBots | null
   private wasHost = false
@@ -499,6 +504,7 @@ export class NetClient implements System {
   constructor(private readonly ctx: NetContext) {
     const { game, player } = ctx
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
+    this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
     this.colors = [cleanColor(ctx.colors?.body) ?? DEFAULT_COLORS[0], cleanColor(ctx.colors?.accent) ?? DEFAULT_COLORS[1]]
     this.bots = ctx.bots ?? null
     if (this.bots) this.bots.remote = true
@@ -717,7 +723,7 @@ export class NetClient implements System {
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
       this.send({
         type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
-        kind: this.kind, colors: this.colors, resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
+        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
         ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
@@ -1077,18 +1083,22 @@ export class NetClient implements System {
       }
       this.uiDirty = true
     }
-    this.setProfile({ kind: vehicle.kind, colors: profile.colors })
+    this.setProfile({ kind: vehicle.kind, config: vehicle.config, colors: profile.colors })
   }
 
   /** Announce a new vehicle kind or colours (the local vehicle itself is main.ts's to swap; see setPlayer). */
-  setProfile(p: { kind?: VehicleKind; colors?: PlayerColors }): void {
+  setProfile(p: { kind?: VehicleKind; config?: number; colors?: PlayerColors }): void {
     const kind = p.kind ? cleanKind(announcedKind(p.kind)) : null
     if (kind && kind !== this.kind) this.resetGear('swap')
+    // A configuration belongs to its kind: a new kind announced without one is the standard build.
+    if (p.config !== undefined) this.vcfg = cleanVehicleConfig(p.config)
+    else if (kind && kind !== this.kind) this.vcfg = 0
     if (kind) this.kind = kind
     if (p.colors) {
       this.colors = [cleanColor(p.colors.body) ?? this.colors[0], cleanColor(p.colors.accent) ?? this.colors[1]]
     }
-    if (this.connected) this.send({ type: 'profile', kind: this.kind, colors: this.colors })
+    // Always sent, 0 included, so the room clears a configuration left from before.
+    if (this.connected) this.send({ type: 'profile', kind: this.kind, vcfg: this.vcfg, colors: this.colors })
   }
 
   /**
@@ -1429,6 +1439,7 @@ export class NetClient implements System {
     this.voiceRoom++
     this.voice?.dispose()
     this.voice = undefined
+    setCreatorSession(null)
     this.disposed = true
     if (this.seamVehicle) (this.seamVehicle.object as THREE.Object3D<VehicleObjectEvents>).removeEventListener('tileshift', this.onTileShift)
     this.offRescue()
@@ -2110,7 +2121,7 @@ export class NetClient implements System {
   private makeReplica(info: PlayerInfo, position: THREE.Vector3): Vehicle {
     const kind = info.kind as VehicleKind
     const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0) : undefined
-    return prepared ?? createVehicle(this.ctx.game, this.ctx.terrain, kind, position, 0)
+    return prepared ?? createVehicle(this.ctx.game, this.ctx.terrain, kind, position, 0, info.vcfg ?? 0)
   }
 
   private spawnRemote(info: PlayerInfo, s: WireState): RemotePlayer {
@@ -2220,7 +2231,7 @@ export class NetClient implements System {
     if (!r) return
     r.info = info
     const extras = r.vehicle as VehicleExtras
-    if (r.owned && needsRebuild(extras.kind, info.kind)) {
+    if (r.owned && needsRebuild(extras.kind, info.kind, extras.config, info.vcfg)) {
       const t = r.vehicle.body.translation()
       const q = r.vehicle.body.rotation()
       r.releasePose()
@@ -2460,6 +2471,7 @@ export class NetClient implements System {
         this.clock.seed(msg.serverTime)
         this.players.clear()
         for (const p of msg.players) this.players.set(p.id, p)
+        setCreatorSession(this.players.get(this.id)?.role === 'creator')
         this.game = normalizeGame(msg.game)
         this.roomKind = msg.roomKind ?? null
         this.botTraits.clear()

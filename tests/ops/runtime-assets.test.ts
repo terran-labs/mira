@@ -4,6 +4,8 @@
  * them. The browser session itself is too heavy for the unit suite; this keeps its
  * classification and allowlist honest.
  */
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error A plain Node script, shared with the release gate.
 import { ALLOWLIST, allowed, attributeStreams, classify, violations } from '../../tools/runtime-assets-check.mjs'
@@ -37,10 +39,13 @@ describe('allowlist', () => {
       expect(entry.pattern).toBeInstanceOf(RegExp)
     }
   })
-  it('accepts the Barlow weights, and no model of any kind', () => {
+  it('accepts the Barlow weights, owner-authorized Cyber/Omega vehicle GLBs, and no other model', () => {
     expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeTruthy()
     expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeTruthy()
     expect(allowed({ kind: 'font', path: '/fonts/lato-thin.woff2' })).toBeNull()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-standard.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/omega-stock.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/buggy.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/jet.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/textures/jet.bin' })).toBeNull()
   })
@@ -97,5 +102,25 @@ describe('counted WebAssembly streams', () => {
   it('still fails a pathless stream that matches no allowed fetch', () => {
     const decodes = attributeStreams([{ kind: 'wasm', source: 'stream', path: '', bytes: 1234 }], [engine])
     expect(violations(decodes)).toHaveLength(1)
+  })
+})
+
+describe('shipped vehicle GLBs contain strictly zero embedded images or textures', () => {
+  it('every GLB under public/models/vehicles/ carries zero images and zero textures in its glTF JSON chunk', () => {
+    const dir = new URL('../../public/models/vehicles', import.meta.url).pathname
+    if (!existsSync(dir)) return
+    const files = readdirSync(dir).filter(f => f.endsWith('.glb'))
+    for (const file of files) {
+      const buf = readFileSync(join(dir, file))
+      expect(buf.subarray(0, 4).toString('ascii'), `${file} must be binary glTF`).toBe('glTF')
+      const jsonLen = buf.readUInt32LE(12)
+      expect(buf.readUInt32LE(16), `${file} first chunk must be JSON`).toBe(0x4e4f534a)
+      const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+        images?: unknown[]
+        textures?: unknown[]
+      }
+      expect(gltf.images ?? [], `${file} must not embed bitmap images`).toHaveLength(0)
+      expect(gltf.textures ?? [], `${file} must not reference bitmap textures`).toHaveLength(0)
+    }
   })
 })

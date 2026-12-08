@@ -18,6 +18,8 @@ import { botManagement, canModerate, type Moderator, type RoomKind } from '../sh
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
+import '../shared/omegaParams'
+import '../src/vehicles/cyber/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
 import {
@@ -48,6 +50,7 @@ import {
   type WireState,
   cleanColor,
   cleanKind,
+  cleanVehicleConfig,
   cleanBotKind,
   cleanZone,
   inZone,
@@ -617,7 +620,7 @@ export class Room {
         this.onDetonate(player, msg.shooter, msg.shot, msg.at, msg.cause, msg.victim)
         break
       case 'profile':
-        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play)
+        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg)
         if (typeof msg.shareLocation === 'boolean') this.onShareLocation(peer, player, msg.shareLocation)
         break
       case 'mute':
@@ -1042,7 +1045,8 @@ export class Room {
           continue
         }
         const player = this.newPlayer({
-          ...entry.info, role: cleanRole(entry.info.role), score: this.scores[entry.info.id] ?? 0,
+          ...withoutVcfg(entry.info), role: cleanRole(entry.info.role), score: this.scores[entry.info.id] ?? 0,
+          ...vcfgOf(entry.info.vcfg),
           kind: cleanKind(entry.info.kind) ?? 'buggy', colors: cleanColors(entry.info.colors) ?? [...DEFAULT_COLORS],
         })
         player.token = entry.token
@@ -1100,7 +1104,8 @@ export class Room {
       return
     }
     const full: PlayerInfo = {
-      ...info, role: cleanRole(info.role), score: this.scores[info.id] ?? info.score ?? 0,
+      ...withoutVcfg(info), role: cleanRole(info.role), score: this.scores[info.id] ?? info.score ?? 0,
+      ...vcfgOf(info.vcfg),
       kind: cleanKind(info.kind) ?? 'buggy', colors: cleanColors(info.colors) ?? [...DEFAULT_COLORS],
     }
     const player = this.newPlayer(full)
@@ -1245,6 +1250,7 @@ export class Room {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
       kind: cleanKind(msg.kind) ?? 'buggy',
+      ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // Only a deliberate no is carried: absent means the bots may play.
       ...(msg.play === false ? { play: false } : {}),
@@ -1544,18 +1550,22 @@ export class Room {
     return bot
   }
 
-  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown): void {
+  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown): void {
     const k = kind === undefined ? player.info.kind : cleanKind(kind)
+    // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
+    const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
     if (!k || !c) return
     const n = name === undefined ? player.info.name : this.rename(player, name)
     const mayPlay = play === undefined ? player.info.play !== false : play !== false
-    if (k === player.info.kind && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && n === player.info.name && mayPlay === (player.info.play !== false)) return
+    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && n === player.info.name && mayPlay === (player.info.play !== false)) return
     if (k !== player.info.kind && player.session) {
       sessionKind(player.session, this.now(), k)
       player.sessionVersion = (player.sessionVersion ?? 0) + 1
     }
     player.info.kind = k
+    if (config) player.info.vcfg = config
+    else delete player.info.vcfg
     player.info.colors = c
     player.info.name = n
     if (mayPlay) delete player.info.play
@@ -2847,6 +2857,16 @@ function commonOfHello(hello: object, geo: Geo): Common {
 }
 
 /** The device a client says it is on: one of the fixed words and, where given, a strict model (shared/device.ts). */
+/** A player's vehicle configuration as PlayerInfo carries it: present only when it is not the standard build. */
+function vcfgOf(raw: unknown): Pick<PlayerInfo, 'vcfg'> {
+  const config = cleanVehicleConfig(raw)
+  return config ? { vcfg: config } : {}
+}
+/** Stored player info without its configuration, so a restore takes only the cleaned one (vcfgOf). */
+function withoutVcfg(info: PlayerInfo): PlayerInfo {
+  const { vcfg: _dropped, ...rest } = info
+  return rest
+}
 function deviceOf(msg: { deviceLabel?: unknown; deviceModel?: unknown }): Pick<PlayerInfo, 'deviceLabel' | 'deviceModel'> {
   const label = cleanDeviceLabel(msg.deviceLabel), model = label ? cleanDeviceModel(msg.deviceModel) : undefined
   return { ...(label ? { deviceLabel: label } : {}), ...(model ? { deviceModel: model } : {}) }

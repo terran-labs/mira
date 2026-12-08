@@ -390,6 +390,32 @@ describe('Room identity', () => {
     expect(a.peer.all('profile').length).toBe(1)
   })
 
+  it('keeps and relays a vehicle configuration, and treats anything but a small whole number as the standard build', () => {
+    // Bug this catches: a guest sees a six-wheeled truck as the standard one, or a hostile
+    // client plants an arbitrary value in every other player's player list (issue 450).
+    const a = join('A', {}, { kind: 'buggy', vcfg: 3 })
+    const b = join('B', {}, { kind: 'buggy', vcfg: 99 })
+    const c = join('C', {}, { kind: 'buggy', vcfg: '2' })
+    const players = c.peer.last('welcome')!.players
+    expect(players[0].vcfg).toBe(3)
+    expect('vcfg' in players[1]).toBe(false)
+    expect('vcfg' in players[2]).toBe(false)
+    // A change of configuration alone is announced to the others.
+    send(b.peer, { type: 'profile', vcfg: 2 })
+    expect(a.peer.last('profile')!.player).toMatchObject({ id: b.id, kind: 'buggy', vcfg: 2 })
+    // The same again changes nothing and is not re-announced; nor is a value that cleans to the same.
+    const count = a.peer.all('profile').length
+    send(b.peer, { type: 'profile', vcfg: 2 })
+    expect(a.peer.all('profile').length).toBe(count)
+    // Back to the standard build: the field goes.
+    send(b.peer, { type: 'profile', vcfg: 1.5 })
+    expect('vcfg' in a.peer.last('profile')!.player).toBe(false)
+    // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
+    send(a.peer, { type: 'profile', kind: 'jet' })
+    expect(b.peer.last('profile')!.player).toMatchObject({ id: a.id, kind: 'jet' })
+    expect('vcfg' in b.peer.last('profile')!.player).toBe(false)
+  })
+
   it('turns room names into safe slugs', () => {
     expect(roomName('My Room!')).toBe('my-room')
     expect(roomName('')).toBe('lobby')

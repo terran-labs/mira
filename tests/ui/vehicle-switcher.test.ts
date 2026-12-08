@@ -10,7 +10,7 @@ it('uses the shared card, close glyph and vehicle choices in the switcher', () =
   expect(dialog).toContain('modal-card wi-glass')
   expect(dialog).toContain('class="card-close" aria-label="Close">${CARD_CLOSE}')
   expect(dialog).toContain('class="wi-vehicle-picker"')
-  expect(dialog).toContain('for (const vehicle of PLAY_VEHICLES)')
+  expect(dialog).toContain('for (const vehicle of playVehicles())')
   expect(dialog).toContain('vehicleOption(vehicle, vehicle.id === current)')
   const option = source('VehicleChoice.ts')
   expect(option).toContain('viewBox="0 0 24 14"')
