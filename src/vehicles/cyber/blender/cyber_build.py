@@ -193,6 +193,8 @@ def seal(o):
     bm.to_mesh(o.data); bm.free()
     return o
 seal(body)
+for q in body.data.polygons:
+    if body.data.materials[q.material_index].name == 'CyberGlass': q.material_index = 0
 for pane in glass: seal(pane)
 
 parts = {'Body_Steel_0': [body], 'Body_Window_0': glass, 'Body_Cladding_0': [], 'Body_FrontLight_0': [], 'Body_RearLight_0': [], 'Body_Amber_0': [], 'Body_Tonneau_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_Screen_0': []}
@@ -272,11 +274,25 @@ print('CYBER parts: ' + ', '.join(f'{n} {tris(o)}' for n, o in objects.items()))
 if failed and '--force' not in argv: raise SystemExit('CYBER: the audit failed; nothing exported')
 
 # ---- export -------------------------------------------------------------------------------------------------------
+# Three builds in one file, each under its own node with no rotation: the close one, and two for distance that
+# are their own thinner meshes without the cabin's furniture (the vehicle pattern's rule on levels of detail).
 lod0 = bpy.data.objects.new('LOD0', None); COLLECTION.objects.link(lod0)
 for o in objects.values(): o.parent = lod0
+exported = [lod0] + list(objects.values())
+def distant(level, target, names):
+    node = bpy.data.objects.new(f'LOD{level}', None); COLLECTION.objects.link(node); made = [node]
+    budget = sum(tris(objects[n]) for n in names)
+    for n in names:
+        c = copy(objects[n], f'LOD{level}_{n}')
+        if budget > target:
+            d = c.modifiers.new('thin', 'DECIMATE'); d.ratio = max(0.05, target / budget); apply(c)
+        c.parent = node; made.append(c)
+    print(f'CYBER LOD{level}: {sum(tris(o) for o in made[1:])} triangles')
+    return made
+exported += distant(1, 2500, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0', 'Body_Tonneau_0'])
+exported += distant(2, 500, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0'])
 bpy.ops.object.select_all(action='DESELECT')
-lod0.select_set(True)
-for o in objects.values(): o.select_set(True)
+for o in exported: o.select_set(True)
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, f'cyber-{CONFIG}.glb'), export_format='GLB', use_selection=True, export_materials='EXPORT',
     export_image_format='NONE', export_texcoords=False, export_normals=True, export_apply=True, export_yup=True, export_cameras=False, export_lights=False)
 
