@@ -270,8 +270,12 @@ interface Stand {
   x: number
   z: number
   groundY: number
+  minY: number
+  maxY: number
+  boundRadius: number
   youngTotal: number
   shown: boolean
+  inFrustum: boolean
   graphics: number
   topAngle: number
   topAngleInvR: number
@@ -699,12 +703,23 @@ export class Grottos implements System {
       }
       const allMeshes = meshes.flat()
       let youngTotal = 0
-      for (const pl of site.plants) if (pl.scale < SOLID_SCALE) youngTotal++
+      const groundY = this.sampler.heightAt(site.x, site.z)
+      let minY = groundY, maxY = groundY + 4, boundRadius = 4
+      for (const pl of site.plants) {
+        if (pl.scale < SOLID_SCALE) youngTotal++
+        const h = GROTTO_HEIGHT * pl.scale * kind.tall
+        const capR = GROTTO_BUILD[style].cap * pl.scale * kind.girth
+        const dx = pl.x - site.x, dz = pl.z - site.z
+        const r = Math.hypot(dx, dz) + capR + 2
+        if (r > boundRadius) boundRadius = r
+        if (pl.y < minY) minY = pl.y
+        if (pl.y + h + capR > maxY) maxY = pl.y + h + capR
+      }
       this.stands.push({
         site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
         level: new Int8Array(site.plants.length).fill(-1),
-        x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
-        shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
+        x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
+        shown: false, inFrustum: true, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
       })
       if (flex) return
       // The elder's inner core catches fast chassis after the spring has begun to bend.
@@ -801,6 +816,11 @@ export class Grottos implements System {
   private lastUpdX = NaN
   private lastUpdY = NaN
   private lastUpdZ = NaN
+  private lastUpdQx = NaN
+  private lastUpdQy = NaN
+  private lastUpdQz = NaN
+  private lastUpdQw = NaN
+  private lastUpdProj0 = NaN
   private lastUpdGfx = -1
   private lastUpdDrawDist = NaN
   private lastUpdInvR = NaN
@@ -808,27 +828,47 @@ export class Grottos implements System {
   private lastUpdHsZ = NaN
   private lastUpdEyeM = NaN
   private lastUpdSeaA = NaN
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
 
   update(): void {
     if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
-    const c = this.camera?.position, size = this.sampler.data.size
+    const cam = this.camera
+    const c = cam?.position, size = this.sampler.data.size
+    const cq = cam?.quaternion
+    const proj0 = cam ? cam.projectionMatrix.elements[0] : NaN
     const hs = horizonState()
     const hsInvR = hs.invR
     if (c && this.lean.size === 0
       && c.x === this.lastUpdX && c.y === this.lastUpdY && c.z === this.lastUpdZ
+      && (!cq || (cq.x === this.lastUpdQx && cq.y === this.lastUpdQy && cq.z === this.lastUpdQz && cq.w === this.lastUpdQw))
+      && proj0 === this.lastUpdProj0
       && graphics === this.lastUpdGfx && this.drawDistance === this.lastUpdDrawDist
       && hsInvR === this.lastUpdInvR
       && (hsInvR <= 0 || (hs.x === this.lastUpdHsX && hs.z === this.lastUpdHsZ && hs.eyeAngleMargin === this.lastUpdEyeM && hs.seaHorizonAngle === this.lastUpdSeaA))
     ) return
     if (c) {
       this.lastUpdX = c.x; this.lastUpdY = c.y; this.lastUpdZ = c.z
+      if (cq) { this.lastUpdQx = cq.x; this.lastUpdQy = cq.y; this.lastUpdQz = cq.z; this.lastUpdQw = cq.w }
+      this.lastUpdProj0 = proj0
       this.lastUpdGfx = graphics; this.lastUpdDrawDist = this.drawDistance
       this.lastUpdInvR = hsInvR; this.lastUpdHsX = hs.x; this.lastUpdHsZ = hs.z
       this.lastUpdEyeM = hs.eyeAngleMargin; this.lastUpdSeaA = hs.seaHorizonAngle
     } else {
       this.lastUpdX = NaN
+    }
+    // Only frustum-cull when the camera has a live synced matrixWorld (skip unit tests that move position directly).
+    let hasFrustum = false
+    if (cam && c && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && proj0 > 1e-6) {
+      const ce = cam.matrixWorld.elements
+      if (Math.abs(ce[12] - c.x) < 0.05 && Math.abs(ce[13] - c.y) < 0.05 && Math.abs(ce[14] - c.z) < 0.05) {
+        this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+        this.frustum.setFromProjectionMatrix(this.projScreen)
+        hasFrustum = true
+      }
     }
     const drawDistSq = this.drawDistance * this.drawDistance
     const halfSize = size * 0.5
@@ -916,13 +956,26 @@ export class Grottos implements System {
         }
       }
       if (changed) this.deal(s)
+      let standInFrustum = shown
+      if (shown && hasFrustum && c) {
+        const fdx = x - camX, fdz = z - camZ
+        const drop = hsInvR > 0 ? (fdx * fdx + fdz * fdz) * 0.5 * hsInvR : 0
+        const midY = (s.minY + s.maxY) * 0.5 - drop * 0.5
+        const halfH = (s.maxY - s.minY) * 0.5 + drop * 0.5
+        this.cullSphere.center.set(x, midY, z)
+        this.cullSphere.radius = Math.hypot(s.boundRadius, halfH) + 8
+        standInFrustum = this.frustum.intersectsSphere(this.cullSphere)
+      }
+      s.inFrustum = standInFrustum
       const allMeshes = s.allMeshes
       for (let mi = 0; mi < allMeshes.length; mi++) {
         const mesh = allMeshes[mi]
-        if (mesh.count > 0 && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
-        count += mesh.count
+        const wantVis = standInFrustum && mesh.count > 0
+        if (mesh.visible !== wantVis) mesh.visible = wantVis
+        if (wantVis && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
+        if (wantVis) count += mesh.count
       }
-      if (shown) inView++
+      if (standInFrustum) inView++
     }
     this.count = count
     this.inView = inView
@@ -969,6 +1022,7 @@ export class Grottos implements System {
     const plants: { x: number; z: number; lod: number }[] = [], byLod = Array.from({ length: GROTTO_LODS }, () => 0)
     let triangles = 0, draws = 0
     for (const s of this.stands) {
+      if (!s.inFrustum) continue
       s.site.plants.forEach((pl, i) => { if (s.level[i] >= 0) { plants.push({ x: pl.x, z: pl.z, lod: s.level[i] }); byLod[s.level[i]]++ } })
       for (const mesh of s.allMeshes) if (mesh.visible && mesh.count > 0) { draws++; triangles += mesh.count * mesh.geometry.getAttribute('position').count / 3 }
     }
