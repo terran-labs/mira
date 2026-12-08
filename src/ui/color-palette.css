@@ -3,26 +3,34 @@
  * Uses the shared smoked-glass card chrome (shell.css, theme-halo.css, glass.css, card-chrome.css):
  * bare upper-right X (.card-close), scroll-revealed header hairline ([data-scroll-header-rule]),
  * static --rule section divider inside the body, generous padding, and zero slide animations.
+ * Selectors are scoped under `html .mira-shell.exploration-ui dialog.color-palette-dialog` so
+ * global `.mira-shell.exploration-ui button` / `input` chrome never leaks double borders or
+ * oversized padding into inner palette rows.
  */
 
+html .mira-shell.exploration-ui dialog.color-palette-dialog,
 .mira-shell dialog.color-palette-dialog {
-  width: min(500px, calc(100vw - 32px));
-  max-height: min(82dvh, 680px);
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(82dvh, 700px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+html .mira-shell.exploration-ui dialog.color-palette-dialog:not([open]),
 .mira-shell dialog.color-palette-dialog:not([open]) { display: none; }
 
+html .mira-shell.exploration-ui dialog.color-palette-dialog > header,
 .mira-shell dialog.color-palette-dialog > header {
   flex: none;
   padding-bottom: 14px;
   gap: 12px;
 }
+html .mira-shell.exploration-ui dialog.color-palette-dialog > header .card-close,
 .mira-shell dialog.color-palette-dialog > header .card-close {
   margin: -6px -10px -6px 0;
 }
 
+html .mira-shell.exploration-ui dialog.color-palette-dialog > .cp-body,
 .mira-shell dialog.color-palette-dialog > .cp-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -62,10 +70,11 @@
   display: block;
 }
 .cp-live-row .cp-dual {
-  width: 42px;
+  width: 40px;
   height: 28px;
 }
 
+html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch,
 .cp-swatch {
   display: inline-flex;
   align-items: center;
@@ -74,23 +83,29 @@
   margin: 0;
   padding: 0 12px 0 7px;
   box-sizing: border-box;
-  border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .18));
+  border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .2));
   border-radius: var(--glass-control-radius, 24px);
   color: var(--s3-dim, #bababa);
   font-size: 13.5px;
   cursor: pointer;
 }
+html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch:hover,
 .cp-swatch:hover {
-  border-color: var(--s3-line, rgb(211 211 211 / .34));
+  border-color: var(--s3-line, rgb(211 211 211 / .36));
   color: var(--s3-ink, #efefef);
 }
-.cp-swatch input[type="color"] {
+html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch input[type="color"],
+.mira-shell dialog.color-palette-dialog .cp-swatch input[type="color"] {
   width: 28px;
   height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / .25);
+  margin: 0;
+  border: 1px solid rgb(255 255 255 / .28);
   border-radius: 50%;
   background: transparent;
+  box-shadow: 0 0 6px rgb(205 205 205 / .18);
   cursor: pointer;
   overflow: hidden;
   -webkit-appearance: none;
@@ -100,30 +115,32 @@
 .cp-swatch input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .cp-swatch input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
 
-.cp-randomize {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize,
+.mira-shell dialog.color-palette-dialog button.cp-randomize {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   min-height: 44px;
-  margin-left: auto;
+  height: 44px;
+  margin: 0 0 0 auto;
   padding: 0 14px;
-  font: inherit;
-  font-size: 13.5px;
+  font: 400 13.5px/1 Barlow, sans-serif;
+  letter-spacing: .02em;
   color: var(--s3-ink, #efefef);
   background: rgb(194 194 194 / .08);
   border: 1px solid var(--s3-line, rgb(211 211 211 / .28));
   border-radius: var(--glass-control-radius, 24px);
+  box-shadow: none;
   cursor: pointer;
 }
-.cp-randomize:hover {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize:hover,
+.mira-shell dialog.color-palette-dialog button.cp-randomize:hover {
   border-color: var(--s3-accent, #c2c2c2);
   background: rgb(194 194 194 / .16);
+  box-shadow: none;
 }
-.cp-randomize:focus-visible,
-.cp-save-btn:focus-visible,
-.cp-apply:focus-visible,
-.cp-remove:focus-visible {
+html .mira-shell.exploration-ui dialog.color-palette-dialog :is(button.cp-randomize, button.cp-save-btn, button.cp-apply, button.cp-remove):focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
@@ -138,32 +155,40 @@
   align-items: center;
   gap: 8px;
 }
-.cp-label-input {
+html .mira-shell.exploration-ui dialog.color-palette-dialog.modal-card.wi-glass input.cp-label-input,
+.mira-shell dialog.color-palette-dialog input.cp-label-input {
   flex: 1 1 auto;
   min-width: 0;
+  width: auto;
   height: 44px;
+  min-height: 44px;
   padding: 0 14px;
+  margin: 0;
   box-sizing: border-box;
-  font: inherit;
-  font-size: 16px;
+  font: 400 15px/1.2 Barlow, sans-serif;
   color: var(--s3-ink, #efefef);
   background: rgb(4 14 24 / .42);
   border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .22));
   border-radius: var(--glass-control-radius, 24px);
+  box-shadow: none;
 }
 .cp-label-input::placeholder { color: var(--s3-soft, #989898); }
-.cp-label-input:focus {
+html .mira-shell.exploration-ui dialog.color-palette-dialog.modal-card.wi-glass input.cp-label-input:focus,
+.mira-shell dialog.color-palette-dialog input.cp-label-input:focus {
   outline: none;
   border-color: var(--s3-accent, #dbdbdb);
   background: rgb(4 14 24 / .62);
 }
 
-.cp-save-btn {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn,
+.mira-shell dialog.color-palette-dialog button.cp-save-btn {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 44px;
+  height: 44px;
+  margin: 0;
   padding: 0 18px;
   font: 500 14px/1 Barlow, sans-serif;
   letter-spacing: .03em;
@@ -171,11 +196,15 @@
   background: var(--s3-on-fill, #ececec);
   border: 1px solid var(--s3-on-fill, #ececec);
   border-radius: var(--glass-control-radius, 24px);
+  box-shadow: none;
   cursor: pointer;
 }
-.cp-save-btn:hover {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn:hover,
+.mira-shell dialog.color-palette-dialog button.cp-save-btn:hover {
   background: #fff;
   border-color: #fff;
+  color: #141416;
+  box-shadow: none;
 }
 
 .cp-status {
@@ -185,7 +214,7 @@
   color: var(--s3-soft, #a8a8a8);
 }
 
-/* Saved pairs section (static --rule divider inside body, never under the fixed header) */
+/* Saved pairs & signature presets (static --rule divider inside body, never under the fixed header) */
 .cp-saved {
   padding-top: 16px;
   border-top: 1px solid transparent;
@@ -227,7 +256,7 @@
 .cp-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -237,42 +266,55 @@
   display: flex;
   align-items: stretch;
   min-width: 0;
-  border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .2));
+  border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .22));
   border-radius: 14px;
   background: rgb(255 255 255 / .04);
+  overflow: hidden;
   transition: border-color .15s ease, background-color .15s ease;
 }
 .cp-item:hover {
-  border-color: var(--s3-line, rgb(211 211 211 / .38));
+  border-color: var(--s3-line, rgb(211 211 211 / .42));
   background: rgb(255 255 255 / .08);
 }
 .cp-item.is-active {
-  border-color: rgb(255 255 255 / .72);
-  background: rgb(255 255 255 / .11);
+  border-color: rgb(255 255 255 / .78);
+  background: rgb(255 255 255 / .12);
 }
 
-.cp-apply {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-apply,
+.mira-shell dialog.color-palette-dialog button.cp-apply {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 52px;
-  padding: 8px 6px 8px 10px;
+  min-height: 54px;
+  margin: 0;
+  padding: 9px 8px 9px 11px;
   display: flex;
   align-items: center;
   gap: 10px;
   background: transparent;
   border: 0;
+  border-radius: 0;
+  box-shadow: none;
   color: var(--s3-ink, #efefef);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-apply:hover,
+.mira-shell dialog.color-palette-dialog button.cp-apply:hover {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-signature-item button.cp-apply,
 .cp-signature-item .cp-apply { padding-right: 12px; }
+
 .cp-meta {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .cp-name {
   font-size: 13.5px;
@@ -293,47 +335,63 @@
 }
 .cp-check {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   color: #fff;
   opacity: 0;
 }
 .cp-item.is-active .cp-check { opacity: 1; }
 
-.cp-remove {
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-remove,
+.mira-shell dialog.color-palette-dialog button.cp-remove {
   flex: none;
   width: 36px;
+  min-width: 36px;
   min-height: 44px;
+  margin: 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: transparent;
   border: 0;
-  border-radius: 0 13px 13px 0;
+  border-left: 1px solid rgb(255 255 255 / .08);
+  border-radius: 0;
+  box-shadow: none;
   color: var(--s3-soft, #989898);
   cursor: pointer;
 }
-.cp-remove:hover { color: #fff; }
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-remove:hover,
+.mira-shell dialog.color-palette-dialog button.cp-remove:hover {
+  color: #fff;
+  background: rgb(255 255 255 / .08);
+  border-color: rgb(255 255 255 / .12);
+  box-shadow: none;
+}
 .cp-remove svg {
   width: 14px;
   height: 14px;
+  flex: none;
   fill: none;
   stroke: currentColor;
   stroke-width: 2.1;
   stroke-linecap: round;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
   .cp-grid { grid-template-columns: 1fr; }
   .cp-save-row { flex-wrap: wrap; }
-  .cp-label-input { flex: 1 1 160px; }
-  .cp-save-btn { flex: 1 1 auto; }
-  .cp-randomize { margin-left: 0; }
+  html .mira-shell.exploration-ui dialog.color-palette-dialog input.cp-label-input,
+  .mira-shell dialog.color-palette-dialog input.cp-label-input { flex: 1 1 160px; font-size: 16px; }
+  html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn,
+  .mira-shell dialog.color-palette-dialog button.cp-save-btn { flex: 1 1 auto; }
+  html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize,
+  .mira-shell dialog.color-palette-dialog button.cp-randomize { margin-left: 0; }
 }
 
 @media (pointer: coarse) {
-  .cp-remove { width: 44px; }
+  html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-remove,
+  .mira-shell dialog.color-palette-dialog button.cp-remove { width: 44px; min-width: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
