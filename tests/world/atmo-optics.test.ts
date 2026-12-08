@@ -31,13 +31,20 @@ it('raises the rose arch above a darker antisolar wedge as the sun descends', ()
     let peak = 0, angle = 0
     for (let e = 0; e < 30; e += 0.1) {
       const [r, , b] = twilightSky(black, direction(e, 180), sun, 1)
-      if (r > peak) { peak = r; angle = e; expect(r).toBeGreaterThan(b) }
+      if (r > b && r > peak) { peak = r; angle = e }
     }
     return angle
   }
   expect(crest(direction(-7))).toBeGreaterThan(crest(direction(-2)))
   const sun = direction(-5), top = crest(sun)
-  expect(brightness(twilightSky(black, direction(top, 180), sun, 1))).toBeGreaterThan(0)
+  const sample = (e: number) => twilightSky(black, direction(e, 180), sun, 1)
+  const low = sample(2), pink = sample(top), shoulder = sample(top + 7)
+  expect(low[2]).toBeGreaterThan(low[0])
+  expect(brightness(low)).toBeLessThan(brightness(pink))
+  expect(pink[0]).toBeGreaterThan(pink[2])
+  expect(shoulder[0]).toBeGreaterThan(shoulder[2])
+  expect(shoulder[0]).toBeLessThan(pink[0])
+  expect(sample(55)).toEqual(black)
   expect(twilightSky(black, direction(top), sun, 1)).toEqual(black)
   const wedge = twilightSky(grey, direction(2, 180), sun, 1)
   expect(wedge[0]).toBeLessThan(wedge[2])

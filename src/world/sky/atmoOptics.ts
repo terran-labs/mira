@@ -25,7 +25,11 @@ export const iceHaloWeight = (sunY: number) => windowWeight(sunY, ICE)
 // The finite thickness of the ozone layer bounds the grazing column at the horizon.
 const OZONE: RGB = [1.02, 0.84, 0.095]
 const SHADOW: RGB = [0.45, 0.50, 0.75]
-const ROSE: RGB = [0.16, 0.044, 0.074]
+// Even where the underlying antisolar sky is almost black, the shadow contains
+// scattered blue skylight. Warm backscatter emerges gradually at its upper edge.
+const INDIGO: RGB = [0.009, 0.014, 0.040]
+const ROSE: RGB = [0.108, 0.045, 0.060]
+const BELT = [-0.063, 0.033, 0.32] as const
 export function twilightSky(base: RGB, ray: RGB, sun: RGB, strength: number): RGB {
   const w = clamp01(strength) * twilightOpticsWeight(sun[1])
   if (!w) return base
@@ -37,9 +41,10 @@ export function twilightSky(base: RGB, ray: RGB, sun: RGB, strength: number): RG
   const dep = Math.max(0, -sun[1])
   const top = 0.016 + 1.42 * dep * anti
   const dusk = w * horizon * anti * smooth(-0.015, 0.028, -sun[1])
-  const shadow = dusk * (1 - smooth(top - 0.028, top + 0.018, ray[1]))
-  const rose = dusk * kernel((ray[1] - top - 0.033) / 0.055)
-  return rgb(i => base[i] * Math.exp(-OZONE[i] * w * horizon * path) * (1 - (1 - SHADOW[i]) * shadow) + ROSE[i] * rose)
+  const height = ray[1] - top
+  const shadow = dusk * (1 - smooth(-0.048, 0.095, height))
+  const rose = dusk * smooth(BELT[0], BELT[1], height) * (1 - smooth(BELT[1], BELT[2], height))
+  return rgb(i => base[i] * Math.exp(-OZONE[i] * w * horizon * path) * (1 - (1 - SHADOW[i]) * shadow) + INDIGO[i] * shadow + ROSE[i] * rose)
 }
 
 export function twilightSkyNode(base: N, ray: N, sun: N, strength: N, window?: N): N {
@@ -55,10 +60,11 @@ export function twilightSkyNode(base: N, ray: N, sun: N, strength: N, window?: N
       const anti = smoothstep(0.10, 0.88, az.negate()).toVar()
       const top = max(0, sun.y.negate()).mul(1.42).mul(anti).add(0.016).toVar()
       const dusk = w.mul(horizon).mul(anti).mul(smoothstep(-0.015, 0.028, sun.y.negate())).toVar()
-      const shadow = dusk.mul(smoothstep(top.sub(0.028), top.add(0.018), ray.y).oneMinus())
-      const rose = dusk.mul(kernelNode(ray.y.sub(top).sub(0.033).mul(1 / 0.055)))
+      const height = ray.y.sub(top).toVar()
+      const shadow = dusk.mul(smoothstep(-0.048, 0.095, height).oneMinus()).toVar()
+      const rose = dusk.mul(smoothstep(BELT[0], BELT[1], height)).mul(smoothstep(BELT[1], BELT[2], height).oneMinus())
       result.assign(base.mul(exp(vec3(...OZONE).mul(path.mul(w).mul(horizon).negate())))
-        .mul(mix(vec3(1), vec3(...SHADOW), shadow)).add(vec3(...ROSE).mul(rose)))
+        .mul(mix(vec3(1), vec3(...SHADOW), shadow)).add(vec3(...INDIGO).mul(shadow)).add(vec3(...ROSE).mul(rose)))
     })
     return result
   })()
