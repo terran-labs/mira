@@ -1105,9 +1105,12 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
         // world direction from the centre: no UVs, so no pinching at the poles.
         const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
         const patch = float(0).toVar()
-        // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
+        // Skip ground-contact dot/smoothstep on airborne/hopping zorbs and the 96.5% of the sphere away from contactDir.
         If(contact.greaterThan(0.001), () => {
-          patch.assign(zorbHermite(dot(dir, contactDir), 0.93, 1 / 0.07).mul(contact))
+          const cd = dot(dir, contactDir).toVar()
+          If(cd.greaterThan(0.93), () => {
+            patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
+          })
         })
         const ramp = facingRamp()
         if (cheap) {
@@ -1221,7 +1224,16 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const sweep = (u: N, span: number) => {
           const at: N = u.add(wisp.mul(0.035)).toVar()
           const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
-          const covered: N = zorbInvHermite(at, front.sub(w), 1 / (2 * w)).toVar()
+          const covered: N = float(0).toVar()
+          // Outside the thin [front - w, front + w] band (~85% of sphere), covered is 0 or 1 without Hermite.
+          const frontLo: N = front.sub(w).toVar()
+          If(at.lessThan(front.add(w)), () => {
+            If(at.greaterThan(frontLo), () => {
+              covered.assign(zorbInvHermite(at, frontLo, 1 / (2 * w)))
+            }).Else(() => {
+              covered.assign(1)
+            })
+          })
           const d: N = at.sub(front).mul(1 / w).toVar()
           const d2: N = d.mul(d).toVar()
           const edge: N = float(0).toVar()
@@ -1246,8 +1258,12 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           const meridian: N = float(0).toVar()
           If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
             // Ribs of longitude, faded where they run together at the nose and tail.
-            const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
-            const hub: N = zorbHermite(axial, 0.04, 1 / 0.36).toVar()
+            // Away from the poles (dir.z^2 <= 0.84, ~84% of sphere), axial >= 0.4 so hub == 1 (skip sqrt + Hermite).
+            const dz2: N = dir.z.mul(dir.z).toVar()
+            const hub: N = float(1).toVar()
+            If(dz2.greaterThan(0.84), () => {
+              hub.assign(zorbHermite(sqrt(max(float(1).sub(dz2), 0)), 0.04, 1 / 0.36))
+            })
             const body: N = float(0).toVar()
             If(a.covered.greaterThan(0.001), () => {
               const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
@@ -1296,7 +1312,12 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           const rise: N = dir.y.mul(0.5).add(0.5).toVar()
           const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
           // The petals run together into a plain ring where they meet at the floor and the roof.
-          const crown: N = zorbHermite(sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)), 0.08, 1 / 0.42).toVar()
+          // Away from poles (dir.y^2 <= 0.75, ~75% of sphere), crown == 1 (skip sqrt + Hermite).
+          const dy2: N = dir.y.mul(dir.y).toVar()
+          const crown: N = float(1).toVar()
+          If(dy2.greaterThan(0.75), () => {
+            crown.assign(zorbHermite(sqrt(max(float(1).sub(dy2), 0)), 0.08, 1 / 0.42))
+          })
           const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown).toVar()
           const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
           const unfurl: N = c.edge.mul(1.45).toVar()

@@ -99,15 +99,19 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   if (options.cell) {
     const invCell = 1 / options.cell
     const maxFootprintSq = (0.7 * options.cell) * (0.7 * options.cell)
+    const minFootprintSq = (0.3 * options.cell) * (0.3 * options.cell)
     // Fade the lines out before they are finer than a pixel, so the field does not shimmer.
     // Check squared footprint before sqrt/smoothstep so distant fields skip sqrt + triplanar hexCell,
-    // and flat surfaces (like wings) skip the 2 unused axes.
+    // nearby fields (fp <= 0.3*cell) skip sqrt + fade Hermite, and flat surfaces skip unused axes.
     const fw = fwidth(positionLocal)
     lattice = Fn(() => {
       const out = float(0).toVar()
       const fpSq = dot(fw, fw).toVar()
       If(fpSq.lessThan(maxFootprintSq), () => {
-        const lf = invHermite(fpSq.sqrt().mul(invCell), 0.7, 2.5).toVar()
+        const lf = float(1).toVar()
+        If(fpSq.greaterThan(minFootprintSq), () => {
+          lf.assign(invHermite(fpSq.sqrt().mul(invCell), 0.7, 2.5))
+        })
         If(lf.greaterThan(0.001), () => {
           const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
           const p = positionLocal.mul(invCell).toVar()
@@ -115,7 +119,10 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          out.assign(invHermite(edge, 0.07, 1 / 0.07).mul(lf))
+          // Inside hex cell interiors (edge >= 0.07, ~85% of wing/canopy area), line opacity is 0.
+          If(edge.lessThan(0.07), () => {
+            out.assign(invHermite(edge, 0.07, 1 / 0.07).mul(lf))
+          })
         })
       })
       return out
@@ -132,11 +139,15 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const c = float(0).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
         const behind = positionView.z.sub(perspectiveDepthToViewZ(depthTex, cameraNear, cameraFar)).toVar()
-        // Skip both Hermite ramps and squaring on the 95%+ of field pixels away from solid intersections.
+        // Skip both Hermite ramps and squaring on the 95%+ of field pixels away from solid intersections;
+        // inside the band, [-0.05, 0] and [0, CONTACT_DEPTH] never overlap so branch at 0.
         If(behind.greaterThan(-0.05).and(behind.lessThan(CONTACT_DEPTH)), () => {
-          const near: N = invHermite(behind, CONTACT_DEPTH, 1 / CONTACT_DEPTH).toVar()
-          // Nothing in front of the field counts (that part of it is hidden anyway).
-          c.assign(near.mul(near).mul(hermite(behind, -0.05, 20)))
+          If(behind.greaterThanEqual(0), () => {
+            const near: N = invHermite(behind, CONTACT_DEPTH, 1 / CONTACT_DEPTH).toVar()
+            c.assign(near.mul(near))
+          }).Else(() => {
+            c.assign(hermite(behind, -0.05, 20))
+          })
         })
       })
       return c

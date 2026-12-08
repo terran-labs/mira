@@ -39,9 +39,13 @@ function makeMaterial(): T.SpriteNodeMaterial {
         const hr=float(1).sub(r).toVar()
         out.assign(hr.mul(hr).mul(hr.sqrt()).mul(alpha))
       }).Else(()=>{
-        const st=r.sub(.2).mul(1/.8).clamp(0,1).toVar()
-        const sf=float(1).sub(st.mul(st).mul(float(3).sub(st.mul(2)))).toVar()
-        out.assign(sf.mul(sf).mul(alpha))
+        If(r.greaterThan(.2),()=>{
+          const st=r.sub(.2).mul(1/.8).toVar()
+          const sf=float(1).sub(st.mul(st).mul(float(3).sub(st.mul(2)))).toVar()
+          out.assign(sf.mul(sf).mul(alpha))
+        }).Else(()=>{
+          out.assign(alpha)
+        })
       })
     })
     return out
