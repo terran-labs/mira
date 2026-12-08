@@ -37,7 +37,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { Fn, clamp, float, max, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
+import { Fn, If, clamp, float, max, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -123,16 +123,28 @@ export function landSunlight(world: N): N {
 }
 /** 0 in sunlight to 1 in shade, from the texture's cell and a height (landSunlightAt, in the shader). */
 const landShadeOf = Fn(([cell, height]: [N, N]) => {
-  const u = clamp(cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)).mul(landInvSoft), 0, 1).toVar()
-  const under = u.mul(u).mul(float(3).sub(u.mul(2)))
+  const out = float(0).toVar()
   const e = clamp(cell.a.sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
-  return e.mul(e).mul(float(3).sub(e.mul(2))).mul(under)
+  // Skip height clearance and second Hermite on open sunlit cells (~80% of daytime terrain).
+  If(e.greaterThan(0.001), () => {
+    const u = clamp(cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)).mul(landInvSoft), 0, 1).toVar()
+    const under = u.mul(u).mul(float(3).sub(u.mul(2)))
+    out.assign(e.mul(e).mul(float(3).sub(e.mul(2))).mul(under))
+  })
+  return out
 })
 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
-// both read it, and a shader that uses both reads the texture once.
-const landCellHere = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
-const landShadeHere = landShadeOf(landCellHere, positionWorld.y)
+// both read it, and a shader that uses both reads the texture once. Guarded behind landAmount /
+// landSky so night frames and presets without land shadows skip the texture read completely.
+const landShadeHere = Fn(() => {
+  const shade = float(0).toVar()
+  If(landAmount.greaterThan(0.001).or(landSky.greaterThan(0.001)), () => {
+    const cell = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
+    shade.assign(landShadeOf(cell, positionWorld.y))
+  })
+  return shade
+})()
 /** Share of the sun reaching the surface being drawn, for the sun's shadow node. */
 export const landSunlightHere: N = float(1).sub(landAmount.mul(landShadeHere))
 /** Share of the sky's light reaching the surface being drawn, for the hemisphere light. */
@@ -163,16 +175,17 @@ export function sweepTerrainShade(
 ): Float32Array {
   out.set(ground)
   travel.fill(0)
-  const flat = Math.hypot(light.x, light.z)
+  const flat = Math.sqrt(light.x * light.x + light.z * light.z)
   if (!(light.y > 1e-4) || !(flat > 1e-5) || !Number.isFinite(flat + light.y)) return out
-  const pitch = light.y / flat
-  const ux = light.x / flat, uz = light.z / flat
+  const invFlat = 1 / flat
+  const pitch = light.y * invFlat
+  const ux = light.x * invFlat, uz = light.z * invFlat
   // Sweep along the axis the light leans most along, so the cell toward the sun is one column
   // (or row) on and at most one cell aside.
   const alongX = Math.abs(ux) >= Math.abs(uz)
   const lead = alongX ? ux : uz, side = (alongX ? uz : ux) / Math.abs(lead)
   const toward = lead > 0 ? 1 : -1
-  const length = (size / cells) * Math.hypot(1, side)
+  const length = (size / cells) * Math.sqrt(1 + side * side)
   const curve = Number.isFinite(invRadius) && invRadius > 0 ? invRadius / 2 : 0
   // Hoist constant step floor/fraction and incremental curve drop out of the 2 * cells^2 inner loop.
   const sideFloor = Math.floor(side)
@@ -386,7 +399,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       longFrames.end('weather.terrainShade', now)
     },
     cast(light) {
-      const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
+      const len = Math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
+      const y = light.y / (len || 1)
       published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) : 0
       // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
       published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
