@@ -202,7 +202,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           radial.assign(vec2(q.x, ahead).length())
         }).Else(() => {
           const width = float(1).sub(fall.mul(.48))
-          radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+          radial.assign(vec2(q.x.div(width), fall.mul(.85)).length())
         })
         // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
         If(radial.lessThan(1.12), () => {
@@ -234,12 +234,12 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(1.5)), () => {
         const ahead = vAhead
         const fall = ahead.negate().mul(vInvLen).clamp(0, 1).toVar()
-        const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72))).toVar()
         const rs = float(0).toVar()
         If(ahead.greaterThan(0), () => {
           rs.assign(vec2(q.x, ahead).length())
         }).Else(() => {
-          rs.assign(q.x.abs().div(width.max(.05)))
+          // fall in [0, 1] guarantees 1 - fall * 0.72 >= 0.28 > 0.
+          rs.assign(q.x.abs().div(float(1).sub(fall.mul(.72))))
         })
         const big = bigDrop.toVar()
         const spDistSq = lava ? float(1) : (() => {
@@ -252,7 +252,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             If(ahead.greaterThan(0), () => {
               radial.assign(rs)
             }).Else(() => {
-              radial.assign(vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+              // Reuse rs = |q.x| / width to avoid a duplicate division in radial length.
+              radial.assign(vec2(rs, fall.mul(.85)).length())
             })
           })
         }
