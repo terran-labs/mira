@@ -178,6 +178,13 @@ export class IdlePlug {
   private quietAt = NaN
   constructor(private readonly from: AudioNode, private readonly to: AudioNode, private readonly settle: number) {}
   get connected(): boolean { return this.plugged }
+  /** Disconnect immediately and mark unplugged, e.g. when a fallback voice is retired. */
+  unplug(): void {
+    this.quietAt = NaN
+    if (!this.plugged) return
+    this.plugged = false
+    try { this.from.disconnect(this.to) } catch { /* already disconnected */ }
+  }
   /** `target` is the level the gain was last aimed at (NaN before the first). */
   step(target: number, now: number): void {
     if (target > 1e-4) {
@@ -185,7 +192,10 @@ export class IdlePlug {
       if (!this.plugged) { this.from.connect(this.to); this.plugged = true }
     } else if (this.plugged) {
       if (Number.isNaN(this.quietAt)) this.quietAt = now
-      else if (now - this.quietAt >= this.settle) { this.from.disconnect(this.to); this.plugged = false }
+      else if (now - this.quietAt >= this.settle) {
+        this.plugged = false
+        try { this.from.disconnect(this.to) } catch { /* already disconnected */ }
+      }
     }
   }
 }

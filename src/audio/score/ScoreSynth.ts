@@ -310,7 +310,8 @@ export class ScoreSynth {
     const drawbars = new Float32Array([0, 1, 0.7, 0.45, 0.35, 0, 0.18, 0, 0.12]), pipes = c.createPeriodicWave(new Float32Array(drawbars.length), drawbars)
     this.organPan = pan(0, gain(0.5, sum))
     this.organGain = gain(0)
-    this.organPlug = new IdlePlug(this.organGain, gain(1, this.organPan, reverb), 4)
+    const organOut = gain(1, this.organPan, reverb)
+    this.organPlug = new IdlePlug(this.organGain, organOut, 4)
     for (let voice = 0; voice < 4; voice++) { const o = osc('sine', 220); o.setPeriodicWave(pipes); o.connect(pan((voice - 1.5) * 0.4, gain(0.16, this.organGain))); this.organOscs.push(o) }
 
     // Halo: the chord two octaves up as bare sines, heard only through the hall. It grows with
@@ -360,7 +361,8 @@ export class ScoreSynth {
     // It stands at a distance: less than half its direct sound, more of it in the hall, and a
     // narrower, slower vibrato (8 cents at 4.8 Hz, from 16 at 5.6) so it wails less.
     this.leadBus = gain(0)
-    this.leadPlug = new IdlePlug(this.leadBus, gain(1, gain(0.45, sum), gain(0.4, delayIn), gain(1.3, reverb)), 5)
+    const leadOut = gain(1, gain(0.45, sum), gain(0.4, delayIn), gain(1.3, reverb))
+    this.leadPlug = new IdlePlug(this.leadBus, leadOut, 5)
     this.leadVca = gain(0, this.leadBus)
     const waver = gain(8); osc('sine', 4.8).connect(waver)
     for (const [type, level] of [['sine', 0.5], ['triangle', 0.2]] as const) { const o = osc(type, 440); waver.connect(o.detune); kRate(o.detune); o.connect(gain(level, this.leadVca)); this.leadOscs.push(o) }
@@ -437,7 +439,7 @@ export class ScoreSynth {
     // bell and theremin, and returned through the hall.
     const shimmerIn = gain(1)
     this.shimmerOut = gain(0, reverb, gain(0.25, sum))
-    for (const [from, amount] of [[this.padBus, 0.5], [this.pluckBus, 0.5], [this.glassBus, 0.8], [this.bellBus, 0.7], [this.leadBus, 0.4], [this.organGain, 0.4]] as const) from.connect(gain(amount, shimmerIn))
+    for (const [from, amount] of [[this.padBus, 0.5], [this.pluckBus, 0.5], [this.glassBus, 0.8], [this.bellBus, 0.7], [leadOut, 0.4], [organOut, 0.4]] as const) from.connect(gain(amount, shimmerIn))
 
     // Plucked strings, a sung choir and the shimmer are audio worklets. Each loads on its own:
     // if one fails, or a browser has no worklets, the score plays on without it.
@@ -451,7 +453,7 @@ export class ScoreSynth {
         this.choir = own(new AudioWorkletNode(context, 'choir', { numberOfInputs: 0, outputChannelCount: [2] }))
         this.choir.connect(gain(0.7, sum)); this.choir.connect(reverb); this.choir.connect(gain(0.6, shimmerIn))
         // The oscillator choirs were the fallback. Unplugged, they cost nothing.
-        this.choirGain.disconnect(); this.highChoirGain.disconnect()
+        this.choirPlug.unplug(); this.highChoirPlug.unplug()
         this.sing(0.01)
       }),
       lite ? Promise.resolve() : load(new URL('./shimmer.worklet.js', import.meta.url).href, () => {
