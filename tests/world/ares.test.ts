@@ -124,7 +124,10 @@ describe('blue sunsets', () => {
     expect(luminance(glowBlue)).toBeCloseTo(1, 6); expect(luminance(glowWarm)).toBeCloseTo(1, 6)
     const twWarm = twilightTint(warm), twBlue = twilightTint(dusty)
     expect(twWarm[0]).toBeGreaterThan(twWarm[2])
-    expect(twBlue[2]).toBeGreaterThan(twBlue[0])
+    expect(twWarm).toEqual(twilightTint({ ...dusty, blueSunset: undefined }))
+    for (const [i, channel] of ICE_BLUE.entries()) {
+      expect(twBlue[i] / twBlue[2]).toBeCloseTo(channel / ICE_BLUE[2], 6)
+    }
     expect(Math.max(...twBlue)).toBeCloseTo(1, 6)
   })
 

@@ -238,7 +238,10 @@ export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   }
   // A blue-sunset world's twilight is the cold blue its dust passes forward (sky.blueSunset).
   const blue = blueShare(p)
-  if (blue > 0) for (let i = 0; i < 3; i++) out[i] += (ICE_BLUE[i] * Math.max(out[0], out[1], out[2]) / ICE_BLUE[2] - out[i]) * blue
+  if (blue > 0) {
+    const peak = Math.max(out[0], out[1], out[2])
+    for (let i = 0; i < 3; i++) out[i] += (ICE_BLUE[i] * peak / ICE_BLUE[2] - out[i]) * blue
+  }
   const invM = 1 / Math.max(out[0], out[1], out[2], BETA_EPSILON)
   out[0] *= invM; out[1] *= invM; out[2] *= invM
   _twR0 = rc[0]; _twR1 = rc[1]; _twR2 = rc[2]
