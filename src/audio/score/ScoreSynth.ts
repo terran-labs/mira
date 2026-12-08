@@ -252,7 +252,7 @@ export class ScoreSynth {
     const convolve = () => { const hall = own(c.createConvolver()); hall.buffer = hallImpulse(c, lite ? 1.6 : 5.5); reverb.connect(hall).connect(this.reverbSend) }
     const hallReady = !network ? (convolve(), Promise.resolve()) : context.audioWorklet.addModule(new URL('./hall.worklet.js', import.meta.url).href).then(() => {
       if (this.disposed) return
-      this.hall = own(new AudioWorkletNode(context, 'hall', { numberOfInputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] }))
+      this.hall = own(new AudioWorkletNode(context, 'hall', { numberOfInputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2], processorOptions: lite ? { stages: 2 } : undefined }))
       reverb.connect(this.hall).connect(this.reverbSend)
     }).catch(convolve)
     const left = own(c.createDelay(1.5)), right = own(c.createDelay(1.5)), damp = filter('lowpass', 3200)

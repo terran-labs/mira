@@ -37,8 +37,13 @@ class Hall extends AudioWorkletProcessor {
     const sizes = [], delays = []
     const line = seconds => { sizes.push(1 << Math.ceil(Math.log2(seconds * sampleRate + 2))); delays.push(Math.max(1, Math.round(seconds * sampleRate))) }
     // Diffusion: each step's delays are spread through a window twice as long as the last.
+    // Mobile lite mode passes `stages: 2` (16 diffusion lines instead of 32) while keeping the
+    // full 8-channel Householder FDN loop. Desktop/full keeps all 4 stages bit-identically.
+    const liteStages = options?.processorOptions?.stages === 2
+    const spans = liteStages ? [0.03, 0.09] : [0.015, 0.03, 0.06, 0.12]
+    this.diffLines = spans.length * CHANNELS
     const flips = []
-    for (const span of [0.015, 0.03, 0.06, 0.12]) {
+    for (const span of spans) {
       for (let c = 0; c < CHANNELS; c++) line(span * (c + random()) / CHANNELS + 0.0005)
       for (let c = 0; c < CHANNELS; c++) flips.push((random() < 0.5 ? -1 : 1) * 0.35355339)
     }
@@ -53,7 +58,6 @@ class Hall extends AudioWorkletProcessor {
     this.gain = new Float64Array(CHANNELS)
     this.gainFor = NaN
     this.dull = new Float64Array(CHANNELS)
-    this.v = new Float64Array(CHANNELS)
     this.at = 0
     // Silence sleep: once input and tail have been below QUIET for SLEEP_SECONDS, the lines are
     // cleared and each block only checks its input. `sleep: false` in processorOptions turns it off.
@@ -72,19 +76,29 @@ class Hall extends AudioWorkletProcessor {
       if (!heard) return true
       this.asleep = false; this.quietFrames = 0
     }
-    const v = this.v, dull = this.dull, gain = this.gain, buffer = this.buffer, offset = this.offset, mask = this.mask, delay = this.delay, flip = this.flip
+    const dull = this.dull, gain = this.gain, buffer = this.buffer, offset = this.offset, mask = this.mask, delay = this.delay, flip = this.flip
+    const diffLines = this.diffLines
     const keep = 1 - parameters.damping[0], decay = parameters.decay[0]
     if (decay !== this.gainFor) {
       this.gainFor = decay
-      for (let c = 0; c < CHANNELS; c++) gain[c] = Math.pow(10, -3 * delay[32 + c] / sampleRate / decay)
+      for (let c = 0; c < CHANNELS; c++) gain[c] = Math.pow(10, -3 * delay[diffLines + c] / sampleRate / decay)
     }
+    // Hoist the 8 FDN loop parameters and filter states into scalar locals across the 128-sample block.
+    const o0 = offset[diffLines], o1 = offset[diffLines + 1], o2 = offset[diffLines + 2], o3 = offset[diffLines + 3]
+    const o4 = offset[diffLines + 4], o5 = offset[diffLines + 5], o6 = offset[diffLines + 6], o7 = offset[diffLines + 7]
+    const m0 = mask[diffLines], m1 = mask[diffLines + 1], m2 = mask[diffLines + 2], m3 = mask[diffLines + 3]
+    const m4 = mask[diffLines + 4], m5 = mask[diffLines + 5], m6 = mask[diffLines + 6], m7 = mask[diffLines + 7]
+    const dl0 = delay[diffLines], dl1 = delay[diffLines + 1], dl2 = delay[diffLines + 2], dl3 = delay[diffLines + 3]
+    const dl4 = delay[diffLines + 4], dl5 = delay[diffLines + 5], dl6 = delay[diffLines + 6], dl7 = delay[diffLines + 7]
+    const g0 = gain[0], g1 = gain[1], g2 = gain[2], g3 = gain[3], g4 = gain[4], g5 = gain[5], g6 = gain[6], g7 = gain[7]
+    let d0 = dull[0], d1 = dull[1], d2 = dull[2], d3 = dull[3], d4 = dull[4], d5 = dull[5], d6 = dull[6], d7 = dull[7]
     let at = this.at, loud = 0
     for (let i = 0; i < frames; i++) {
       const l = inL ? inL[i] : 0, r = inR ? inR[i] : 0
       if (l > loud) loud = l; else if (-l > loud) loud = -l
       if (r > loud) loud = r; else if (-r > loud) loud = -r
       let v0 = l, v1 = r, v2 = l, v3 = r, v4 = l, v5 = r, v6 = l, v7 = r
-      for (let n = 0; n < 32; n += CHANNELS) {
+      for (let n = 0; n < diffLines; n += CHANNELS) {
         // Write each channel into its line and read what comes out `delay` samples later.
         let o = offset[n], m = mask[n]; buffer[o + (at & m)] = v0; v0 = buffer[o + ((at - delay[n]) & m)]
         o = offset[n + 1]; m = mask[n + 1]; buffer[o + (at & m)] = v1; v1 = buffer[o + ((at - delay[n + 1]) & m)]
@@ -100,25 +114,31 @@ class Hall extends AudioWorkletProcessor {
         x = v0; v0 = x + v4; v4 = x - v4; x = v1; v1 = x + v5; v5 = x - v5; x = v2; v2 = x + v6; v6 = x - v6; x = v3; v3 = x + v7; v7 = x - v7
         v0 *= flip[n]; v1 *= flip[n + 1]; v2 *= flip[n + 2]; v3 *= flip[n + 3]; v4 *= flip[n + 4]; v5 *= flip[n + 5]; v6 *= flip[n + 6]; v7 *= flip[n + 7]
       }
-      v[0] = v0; v[1] = v1; v[2] = v2; v[3] = v3; v[4] = v4; v[5] = v5; v[6] = v6; v[7] = v7
-      // Read what comes back round, duller and quieter, then mix every channel into every other.
-      let sum = 0
-      for (let c = 0; c < CHANNELS; c++) {
-        const k = 32 + c, back = buffer[offset[k] + ((at - delay[k]) & mask[k])]
-        if (back > loud) loud = back; else if (-back > loud) loud = -back
-        dull[c] += keep * (back - dull[c])
-        sum += dull[c]
-      }
-      sum *= 2 / CHANNELS
-      let left = 0, right = 0
-      for (let c = 0; c < CHANNELS; c++) {
-        const k = 32 + c, back = dull[c] - sum
-        buffer[offset[k] + (at & mask[k])] = v[c] + back * gain[c]
-        if (c & 1) right += back; else left += back
-      }
-      outL[i] = left * 0.36; outR[i] = right * 0.36
+      // Read what comes back round, duller and quieter, then mix every channel into every other (Householder).
+      let b = buffer[o0 + ((at - dl0) & m0)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d0 += keep * (b - d0)
+      b = buffer[o1 + ((at - dl1) & m1)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d1 += keep * (b - d1)
+      b = buffer[o2 + ((at - dl2) & m2)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d2 += keep * (b - d2)
+      b = buffer[o3 + ((at - dl3) & m3)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d3 += keep * (b - d3)
+      b = buffer[o4 + ((at - dl4) & m4)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d4 += keep * (b - d4)
+      b = buffer[o5 + ((at - dl5) & m5)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d5 += keep * (b - d5)
+      b = buffer[o6 + ((at - dl6) & m6)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d6 += keep * (b - d6)
+      b = buffer[o7 + ((at - dl7) & m7)]; if (b > loud) loud = b; else if (-b > loud) loud = -b; d7 += keep * (b - d7)
+      const sum = (d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7) * 0.25
+      const k0 = d0 - sum, k1 = d1 - sum, k2 = d2 - sum, k3 = d3 - sum
+      const k4 = d4 - sum, k5 = d5 - sum, k6 = d6 - sum, k7 = d7 - sum
+      buffer[o0 + (at & m0)] = v0 + k0 * g0
+      buffer[o1 + (at & m1)] = v1 + k1 * g1
+      buffer[o2 + (at & m2)] = v2 + k2 * g2
+      buffer[o3 + (at & m3)] = v3 + k3 * g3
+      buffer[o4 + (at & m4)] = v4 + k4 * g4
+      buffer[o5 + (at & m5)] = v5 + k5 * g5
+      buffer[o6 + (at & m6)] = v6 + k6 * g6
+      buffer[o7 + (at & m7)] = v7 + k7 * g7
+      outL[i] = (k0 + k2 + k4 + k6) * 0.36
+      outR[i] = (k1 + k3 + k5 + k7) * 0.36
       at++
     }
+    dull[0] = d0; dull[1] = d1; dull[2] = d2; dull[3] = d3; dull[4] = d4; dull[5] = d5; dull[6] = d6; dull[7] = d7
     this.at = at
     if (this.canSleep) {
       this.quietFrames = loud < QUIET ? this.quietFrames + frames : 0
