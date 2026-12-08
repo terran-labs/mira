@@ -103,6 +103,18 @@ export const lobbyCelestial = defineParam<number>({
  * (src/world/sky/ephemeris.ts). Off, a world sees only its own moon or the planet it circles, as
  * shipped. A world setting: everyone in a room sees the same sky.
  */
+/**
+ * Issue 421 (the owner's choice, 7 December 2026: a resonant chain with Trojan companions). The
+ * lobby's planets go round in whole-number turns of one repeating pattern, on the orbits Kepler's
+ * law gives those periods, with phases that keep them spread (src/ui/galaxy/resonance.ts): the
+ * shipped worlds never have more than six of their eight planets in one quarter of the sky. Small companions ride 60 degrees ahead of and behind two
+ * outer planets on their own orbits, and hang in those planets' skies. 0 is the system as
+ * shipped. A world setting: it moves the planets, so everyone in a room must agree on it.
+ */
+export const lobbyResonantOrbits = defineParam<number>({
+  id: 'lobby.resonantOrbits', label: 'Resonant orbits and Trojan companions (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 export const skyNeighbourWorlds = defineParam<number>({
   id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
