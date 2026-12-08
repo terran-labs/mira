@@ -41,46 +41,39 @@ describe('wordmark in space', () => {
     expect(rig.pose).toEqual(swung)
   })
   // Issue 420. The owner, 7 December 2026: "when it's rising, I can see pixels below the galactic
-  // plane some of the time." The sweep is timed by the real camera and the name's height follows
-  // a camera that trails it, so rising the sweep called the name solid while half of it was still
-  // under the plane. The cut is by each point's own height, so neither can leak it.
-  it('draws nothing of the name at or below the galactic plane, rising and falling', () => {
+  // plane some of the time." Then issue 446, 8 December 2026: the name "doing a boring vertical
+  // slide on the way back up". The name slid down to the plane and back as the camera crossed it,
+  // and the cut by each point's height hid what was under the plane; coming back up the dissolve
+  // had already finished, so the solid name slid up out of the plane. Now it never slides: it
+  // stands at its resting height whichever side of the plane the camera is on, so no point of it
+  // is ever under the plane, and the dissolve alone takes it away and brings it back.
+  it('stands at one height whichever side of the plane the camera is on, with nothing under the plane', () => {
     const screen = { x: 0, y: 0.5, unit: 0.3 }, system = 10
-    // The name's own points: its letters from foot to head and the glow that reaches past them.
+    // The name's own letters, foot to head.
     const points: [number, number][] = []
-    for (let y = -0.8; y <= 0.8 + 1e-9; y += 0.05) for (const x of [-1.4, -0.5, 0, 0.5, 1.4]) points.push([x, y])
-    let below = 0, above = 0
-    for (const mode of [4, 5, 6, 7]) for (const direction of ['rising', 'falling'] as const) {
+    for (let y = -0.5; y <= 0.5 + 1e-9; y += 0.05) for (const x of [-1.4, -0.5, 0, 0.5, 1.4]) points.push([x, y])
+    let checked = 0
+    for (const mode of [4, 5, 6, 7]) {
       expect(planeCutApplies(mode)).toBe(true)
-      for (let step = 0; step <= 60; step++) {
-        // The real camera crosses the plane; the camera the name follows trails it by up to a third of a radian.
-        const live = (direction === 'rising' ? -0.3 + step * 0.01 : 0.3 - step * 0.01)
-        for (const lag of [0, 0.12, 0.36]) {
-          const trailing = direction === 'rising' ? live - lag : live + lag
-          const view = poseView({ yaw: 0.6, pitch: trailing, reach: 16, target: [0, 0, 0] }, 0.62)
-          const liveView = poseView({ yaw: 0.6, pitch: live, reach: 16, target: [0, 0, 0] }, 0.62)
-          const p = placeWordmark(mode, view, screen, system)
-          const size = Math.hypot(...p.up)
-          // The sweep as the shader has it: whatever it says, 0 to 1.
-          const sweep = planeWipeAtHeight(liveView.eye[1], Math.hypot(...liveView.eye), logoPlaneFade.value)
-          for (const [x, y] of points) {
-            const worldY = p.centre[1] + p.right[1] * x + p.up[1] * y
-            const drawn = sweep * planeCutAtHeight(worldY, size)
-            if (worldY <= 0) { below++; if (drawn > 0) throw new Error(`${direction}, mode ${mode}, camera ${live.toFixed(2)}, lag ${lag}: a point ${worldY.toFixed(3)} under the plane is drawn at ${drawn}`) }
-            else if (worldY >= MARK_PLANE_FEATHER * size) { above++; expect(planeCutAtHeight(worldY, size)).toBe(1) }
-          }
+      const resting = placeWordmark(mode, poseView({ yaw: 0.6, pitch: 0.4, reach: 16, target: [0, 0, 0] }, 0.62), screen, system)
+      for (let pitch = -0.4; pitch <= 0.4 + 1e-9; pitch += 0.02) {
+        const p = placeWordmark(mode, poseView({ yaw: 0.6, pitch, reach: 16, target: [0, 0, 0] }, 0.62), screen, system)
+        // The same height above the plane as at rest: it does not slide down as the camera nears the plane, or up as it leaves.
+        expect(p.centre[1], `mode ${mode}, camera pitch ${pitch.toFixed(2)}`).toBeCloseTo(resting.centre[1], 9)
+        expect(Math.hypot(...p.up)).toBeCloseTo(Math.hypot(...resting.up), 9)
+        for (const [x, y] of points) {
+          const worldY = p.centre[1] + p.right[1] * x + p.up[1] * y
+          // No letter is under the plane, from any camera: there is nothing there for the cut to leak.
+          if (worldY < -1e-9) throw new Error(`mode ${mode}, camera pitch ${pitch.toFixed(2)}: a point of the name is ${worldY.toFixed(3)} under the plane`)
+          checked++
         }
       }
     }
-    // Both were met: points under the plane in both directions, and the name whole above it.
-    expect(below).toBeGreaterThan(1000)
-    expect(above).toBeGreaterThan(1000)
-    // Rising with the sweep already calling the name solid is the owner's case: it happens, and is cut.
-    const lagged = poseView({ yaw: 0.6, pitch: -0.2, reach: 16, target: [0, 0, 0] }, 0.62), ahead = poseView({ yaw: 0.6, pitch: 0.12, reach: 16, target: [0, 0, 0] }, 0.62)
-    expect(planeWipeAtHeight(ahead.eye[1], Math.hypot(...ahead.eye), logoPlaneFade.value)).toBe(1)
-    const rising = placeWordmark(5, lagged, screen, system)
-    expect(rising.centre[1] + rising.up[1] * -0.5).toBeLessThan(0)
-    expect(planeCutAtHeight(rising.centre[1] + rising.up[1] * -0.5, Math.hypot(...rising.up))).toBe(0)
+    expect(checked).toBeGreaterThan(1000)
+    // The dissolve is what hides it from below: solid well above the plane, nothing well below, by the live camera.
+    const above = poseView({ yaw: 0.6, pitch: 0.3, reach: 16, target: [0, 0, 0] }, 0.62), under = poseView({ yaw: 0.6, pitch: -0.3, reach: 16, target: [0, 0, 0] }, 0.62)
+    expect(planeWipeAtHeight(above.eye[1], Math.hypot(...above.eye), logoPlaneFade.value)).toBe(1)
+    expect(planeWipeAtHeight(under.eye[1], Math.hypot(...under.eye), logoPlaneFade.value)).toBe(0)
   })
 
   it('cuts with a feather that is wholly above the plane, and leaves the other placements alone', () => {

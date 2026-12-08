@@ -109,6 +109,7 @@ import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
 import { PlanetTooltip } from './galaxy/PlanetTooltip'
+import { planetCardById } from '../world/planetFacts'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
@@ -3048,12 +3049,25 @@ export class Shell implements System {
     }
     // The planet card beside the world under the pointer (issue 411). It takes no pointer events.
     const coarsePointer = matchMedia('(pointer: coarse)')
+    let lobbyDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true,
       recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
       captionHalf: id => (chips.get(id)?.offsetWidth ?? 0) / 2,
+      // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
+      pinned: () => this.galaxy?.pinnedWorld,
+      onEnter: id => this.galaxy?.activate(id),
+      // The lobby's own buttons (Settings, Welcome, Keep Mira): a held card stands clear of them when it can.
+      // Where it cannot (a phone on its side), they step out while the card is held, so they never lie over it.
+      avoid: () => {
+        const dock = lobbyDock ??= this.element.querySelector<HTMLElement>('.lobby-gear-dock')
+        if (!dock || dock.hidden) return undefined
+        const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
+        return d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
+      },
+      onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
     })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
@@ -3085,6 +3099,12 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
+      // Under a finger a planet with a card opens it first; the Sun, a forming world and cards switched off enter at once.
+      tapOpensCard: id => {
+        if (id === 'sun' || lobbyPlanetCards.value !== true || this.creationOpen) return false
+        const world = worlds.find(w => w.id === id)
+        return !!world && !world.forming && !!planetCardById(world.recipe ?? world.id)
+      },
       onTap: chosen => {
         if (this.creationOpen) return true
         if (chosen === 'sun') { void this.enterSun(sunKey); return true }

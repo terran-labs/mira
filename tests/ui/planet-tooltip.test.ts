@@ -171,6 +171,8 @@ function fakeDom() {
       setAttribute: (k: string, v: string) => { attrs.set(k, v) }, getAttribute: (k: string) => attrs.get(k),
       querySelector: (sel: string) => { if (!children.has(sel)) children.set(sel, make()); return children.get(sel) },
       append: () => {}, replaceChildren: () => {}, remove: () => { el.removed = true },
+      // The card's Enter button (issue 444) listens for a click.
+      addEventListener: () => {}, tabIndex: -1,
     }
     return el
   }

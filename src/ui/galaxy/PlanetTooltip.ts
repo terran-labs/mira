@@ -11,11 +11,15 @@
  * A tail on the card's edge points at its planet (issue #420), on whichever side the card stands.
  *
  * Motion: it follows its planet with no easing of its own and nothing slides. It appears and
- * goes by the lobby wordmark's own holographic dissolve (issue #420; cardDissolve below, drawn
- * by planet-tooltip.css): the card is cut by a level line that sweeps it, with a bright scan
- * edge at the cut, rising to show it and falling to take it away. Under reduced motion there is
+ * goes by a holographic scan (issues #420 and #446; cardDissolve and cardScan below, drawn by
+ * planet-tooltip.css): a ragged, turbulent front passes down the card where it stands, with a
+ * bright seam and sparks along it and scan lines over the part still forming. Under reduced motion there is
  * no sweep: it is there or it is not. It is cut at once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
+ *
+ * Held open by a finger (issue 444): a first tap on a planet holds its card open beside the
+ * planet, tail and all, with an "Enter this world" button at its foot. Only that button takes
+ * the pointer; the rest of the card still lets a tap through to the lobby behind it.
  */
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
@@ -67,6 +71,22 @@ export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, red
   const dt = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0
   return show ? Math.min(1, from + dt / CARD_DISSOLVE_IN_MS) : Math.max(0, from - dt / CARD_DISSOLVE_OUT_MS)
 }
+/**
+ * The holographic scan (issue 446): what the card's dissolve looks like at `wipe`. The owner: the
+ * straight level cut read as "a boring vertical slide". Nothing moves: a ragged, turbulent front
+ * passes down the card where it stands, with a bright seam and sparks along it and scan lines
+ * over the part still forming.
+ *  - `front`: how far down the card the front stands, 0 to 1, eased at both ends (a smoothstep of
+ *    `wipe`), so it starts and lands softly whichever way it runs;
+ *  - `glow`: the seam's and the sparks' brightness: nothing at rest at either end, most half way;
+ *  - `lines`: how strongly the scan lines show over the card: most as it starts to form, gone as it settles.
+ */
+export function cardScan(wipe: number): { front: number; glow: number; lines: number } {
+  const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0))
+  return { front: w * w * (3 - 2 * w), glow: 4 * w * (1 - w), lines: w > 0 && w < 1 ? 1 - w * w : 0 }
+}
+/** The front is this ragged, px: the band over which the turbulent edge breaks up, and how far the seam and sparks reach past the card each side. */
+export const SCAN_BAND = 34, SCAN_REACH = 14
 /** The scan edge's brightness for a sweep at `wipe`: nothing at rest at either end, most half way. */
 export const cardScanGlow = (wipe: number): number => { const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0)); return 4 * w * (1 - w) }
 
@@ -91,8 +111,18 @@ export function planetCardShown(s: CardState): boolean {
  * away from the view's centre (where the sun is), flipped if that side has no room, and always
  * inside the view. If neither side fits (a narrow view), above or below the planet instead.
  * `coarse` (a finger) gives the strip: centred, at the edge farthest from the planet.
+ * `avoid` is something else on screen the card should stand clear of when there is room (the
+ * lobby's own buttons, for a card a tap holds open): a spot clear of it is taken before one that
+ * is not. Where no spot is clear the card goes where it otherwise would, and the caller is told
+ * by cardCovers.
  */
-export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
+export interface Rect { x: number; y: number; width: number; height: number }
+/** Whether a card with its top left corner at `at` lies over `other` at all. */
+export function cardCovers(at: { x: number; y: number }, box: { width: number; height: number }, other: Rect | undefined): boolean {
+  if (!other || !(other.width > 0) || !(other.height > 0)) return false
+  return at.x < other.x + other.width && at.x + box.width > other.x && at.y < other.y + other.height && at.y + box.height > other.y
+}
+export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false, avoid?: Rect): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
   const clampX = (x: number) => Math.max(CARD_MARGIN, Math.min(host.width - box.width - CARD_MARGIN, x))
   const clampY = (y: number) => Math.max(CARD_MARGIN, Math.min(host.height - box.height - CARD_MARGIN, y))
   if (coarse) {
@@ -114,7 +144,13 @@ export function placePlanetCard(place: CardPlace, host: { width: number; height:
   const cx = host.width / 2, cy = host.height / 2
   const overSun = (s: Spot) => cx > s.x - SUN_CLEAR && cx < s.x + box.width + SUN_CLEAR && cy > s.y - SUN_CLEAR && cy < s.y + box.height + SUN_CLEAR
   const order = preferRight ? [right, left, above, below] : [left, right, above, below]
-  const pick = order.find(s => s.fits && !overSun(s)) ?? order.find(s => s.fits)
+  // Above or below the planet, a card may also slide along to stand beside what it must avoid, while it still fits.
+  if (avoid) for (const spot of [above, below]) {
+    const x = avoid.x - box.width - CARD_MARGIN
+    if (x >= CARD_MARGIN) order.push({ ...spot, x })
+  }
+  const clear = (s: Spot) => !cardCovers(s, box, avoid)
+  const pick = order.find(s => s.fits && !overSun(s) && clear(s)) ?? order.find(s => s.fits && clear(s)) ?? order.find(s => s.fits && !overSun(s)) ?? order.find(s => s.fits)
   if (pick) return { x: pick.x, y: pick.y, side: pick.side }
   // Nowhere fits whole (a view barely larger than the card): over or under the planet, whichever has more room.
   const up = place.y > host.height / 2
@@ -148,6 +184,14 @@ export interface PlanetTooltipOptions {
   reducedMotion?(): boolean
   /** The time now, ms: for tests. Defaults to performance.now. */
   now?(): number
+  /** The world a finger's tap is holding open (Galaxy.pinnedWorld), if any. */
+  pinned?(): string | undefined
+  /** The "Enter this world" button was pressed for this world. */
+  onEnter?(worldId: string): void
+  /** Where the lobby's own buttons stand, in the host's CSS pixels: a held card keeps clear of them when it can. */
+  avoid?(): Rect | undefined
+  /** Told when a held card has to lie over those buttons after all (a tight view), and when it no longer does. */
+  onCover?(covering: boolean): void
 }
 
 export class PlanetTooltip {
@@ -156,6 +200,10 @@ export class PlanetTooltip {
   private readonly name: HTMLElement
   private readonly history: HTMLElement
   private readonly facts: HTMLElement
+  private readonly enter: HTMLButtonElement
+  private readonly holo: HTMLElement
+  /** The card is held open by a finger's tap: beside its planet, with the button. */
+  private held = false
   private pointed: string | undefined
   private card: PlanetCard | undefined
   private shown = false
@@ -168,12 +216,23 @@ export class PlanetTooltip {
     el.className = 'planet-card'
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl>'
+    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
     this.eyebrow = el.querySelector('.pc-eyebrow')!
     this.name = el.querySelector('.pc-name')!
     this.history = el.querySelector('.pc-history')!
     this.facts = el.querySelector('.pc-facts')!
+    this.enter = el.querySelector('.pc-enter')!
+    this.enter.addEventListener('click', event => {
+      event.stopPropagation()
+      if (this.held && this.pointed !== undefined) this.options.onEnter?.(this.pointed)
+    })
     host.append(el)
+    // The scan's light: the seam and its sparks, drawn outside the card's own cut so the cut cannot hide them.
+    const holo = this.holo = document.createElement('div')
+    holo.className = 'planet-card-holo'
+    holo.setAttribute('aria-hidden', 'true')
+    holo.innerHTML = '<span class="pch-seam"></span><span class="pch-sparks"></span>'
+    host.append(holo)
     const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
     this.reduced = options.reducedMotion ?? (() => !!query?.matches)
     this.clock = options.now ?? (() => performance.now())
@@ -197,6 +256,12 @@ export class PlanetTooltip {
   }
   /** A card is written for the world now pointed at. */
   private live = false
+  private strip = false
+  /** A held card lies over the lobby's buttons: told once each way. */
+  private covering = false
+  private cover(now: boolean): void { if (now !== this.covering) { this.covering = now; this.options.onCover?.(now) } }
+  /** The card is held open with its button showing. */
+  get pinnedOpen(): boolean { return this.held && this.shown }
   /** Half the pointed world's caption width, read once when it is pointed at. */
   private caption = 0
 
@@ -207,13 +272,22 @@ export class PlanetTooltip {
     if (this.live && this.pointed !== undefined) for (const p of places) if (p.id === this.pointed) { place = p; break }
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
     // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
-    if (!on || !place) { this.show(false, descending); return }
-    const coarse = this.options.coarse()
+    if (!on || !place) { this.cover(false); this.show(false, descending); return }
+    // Held open by a tap: the full card beside its planet, with its tail and the button. Under a finger
+    // that is still down: the strip, far from the finger. The two are different sizes: measure again.
+    const held = this.options.pinned?.() === this.pointed
+    const coarse = this.options.coarse() && !held
+    if (held !== this.held) { this.held = held; this.element.classList.toggle('is-pinned', held); this.enter.tabIndex = held ? 0 : -1; this.measured = false }
+    if (coarse !== this.strip) { this.strip = coarse; this.measured = false }
     this.element.classList.toggle('is-strip', coarse)
     if (!this.measured) { this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true }
     this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
-    const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse)
-    this.element.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
+    const avoid = held ? this.options.avoid?.() : undefined
+    const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
+    this.cover(held && cardCovers(at, this.box, avoid))
+    // Placed at its anchor and nowhere else: the dissolve never moves it (issue 446).
+    this.element.style.transform = this.holo.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
+    this.holo.style.width = `${this.box.width}px`; this.holo.style.height = `${this.box.height}px`
     this.element.dataset.side = at.side
     const tail = planetCardTail(this.at, at, this.box)
     this.element.dataset.tail = coarse ? 'none' : tail.edge
@@ -222,6 +296,7 @@ export class PlanetTooltip {
   }
 
   private write(card: PlanetCard): void {
+    this.holo.style.setProperty('--pc-land', hex(card.swatch[0])); this.holo.style.setProperty('--pc-sea', hex(card.swatch[1]))
     this.eyebrow.textContent = 'Planetary record'
     this.name.textContent = card.name
     this.history.textContent = card.history
@@ -244,6 +319,7 @@ export class PlanetTooltip {
   /** `cut` drops it with no sweep: a descent has begun. Called every frame, so it also steps the dissolve. */
   private show(on: boolean, cut: boolean): void {
     this.element.classList.toggle('is-cut', cut)
+    if (cut) this.holo.classList.toggle('is-scanning', false)
     const now = this.clock()
     const next = cardDissolve(this.wipe, on, Number.isFinite(this.steppedAt) ? now - this.steppedAt : 0, this.reduced(), cut)
     this.steppedAt = now
@@ -251,6 +327,15 @@ export class PlanetTooltip {
       this.wipe = next
       this.element.style.setProperty('--pc-wipe', next.toFixed(4))
       this.element.style.setProperty('--pc-scan', cardScanGlow(next).toFixed(3))
+      // The scan front, eased, in px down the card (the mask's ragged band is placed by it), and the seam's light.
+      const scan = cardScan(next), y = scan.front * (this.box.height + SCAN_BAND) - SCAN_BAND
+      for (const el of [this.element, this.holo]) {
+        el.style.setProperty('--pc-front', scan.front.toFixed(4))
+        el.style.setProperty('--pc-front-px', `${y.toFixed(1)}px`)
+        el.style.setProperty('--pc-glow', scan.glow.toFixed(3))
+        el.style.setProperty('--pc-lines', scan.lines.toFixed(3))
+      }
+      this.holo.classList.toggle('is-scanning', next > 0 && next < 1)
       // Drawn while any of it is uncovered; resting (all of it, or none) it carries no mask at all.
       this.element.classList.toggle('is-drawn', next > 0)
       this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
@@ -267,5 +352,5 @@ export class PlanetTooltip {
   /** How much of the card the dissolve has uncovered now, 0 to 1. */
   get uncovered(): number { return this.wipe }
 
-  dispose(): void { this.element.remove() }
+  dispose(): void { this.cover(false); this.element.remove(); this.holo.remove() }
 }
