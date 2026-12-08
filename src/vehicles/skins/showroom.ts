@@ -1521,6 +1521,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         // Wear the set as refresh() would (bindLook gives the plain set its force-field canopy), copy, and move on.
         use(tier)
         bindLook(tier, scene)
+        // A remote vehicle wears its plain set far away, faced forward (faceForward).
+        if (tier === 0) faceForward(true)
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue
           const material = e.mesh.material as T.Material
@@ -1543,6 +1545,36 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     queueMicrotask(() => releaseClimbKept(previous))
     return made
   }
+  // A remote vehicle past the plain-paint distance wears its plain set with every double-sided
+  // opaque part faced forward: a front-faced copy of the part's authored material, dressed as the
+  // plain set is. Seen from 35 m or more a nozzle's inner faces do not show (measured: the same
+  // pixels front and back at 35 and 85 m), and faced forward the part builds the same shader as
+  // the other plain parts instead of one of its own. The plain set itself stays double-sided for
+  // the player's own vehicle at shading 0 and for anything near.
+  const faceable = entries.filter(e => e.source.side === T.DoubleSide && !e.source.transparent && !mergedSurfaces.has(e.source)
+    && !['canopy', 'glass', 'glow', 'lamp'].includes(roleOf(e.source, e.mesh.name)))
+  const facedTwins = new Map<T.Mesh, T.Material>()
+  const faceForward = (on: boolean): void => {
+    if (!faceable.length || current !== 0) return
+    let fresh: typeof faceable | null = null
+    for (const e of faceable) {
+      if (!on) { const plain = tiers[0]?.get(e.mesh); if (plain) e.mesh.material = plain; continue }
+      const twin = facedTwins.get(e.mesh)
+      if (twin) { e.mesh.material = twin; continue }
+      const copy = e.source.clone()
+      copy.side = T.FrontSide
+      // A copy is a new material: the decorations' marks that the source carries are not its own.
+      delete copy.userData.nightReadable; delete copy.userData.lavaGlow
+      e.mesh.material = copy
+      ;(fresh ??= []).push(e)
+    }
+    if (!fresh) return
+    decorate(root)
+    for (const e of fresh) {
+      if (owner) addWetSurface(e.mesh.material as T.Material, owner, [wetDarkening(roleOf(e.source, e.mesh.name), e.source.roughness)])
+      facedTwins.set(e.mesh, e.mesh.material as T.Material); built.add(e.mesh.material as T.Material)
+    }
+  }
   const refresh = (): void => {
     // The frame governor caps this by graphics level (safe 0, mobile 0, desktop 3) and sheds it
     // under load. A value the player set by hand is honoured as it is.
@@ -1558,6 +1590,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // it follows its distance as before; a model with no vehicle (a viewer) is never held.
     if (!placed && owned && reducedDetail.has(root)) tier = 0
     use(tier)
+    if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
     const env = scene ? scene.environment : null
     const gloss = paintGloss.value
