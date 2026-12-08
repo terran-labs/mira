@@ -19,6 +19,7 @@ import { CYBER_BODY_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberBodyGlbUrl, cyberWhe
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf } from '../../src/vehicles/skins/showroom'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 
 const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
 const loader = new GLTFLoader()
@@ -53,7 +54,33 @@ const KNOWN_MATS = new Set([
   'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
   'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
   'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
+  'CyberSeat', 'CyberScreen',
 ])
+
+/**
+ * The z range of every vertex drawn with `material` under `root`, after mounting. Static parts
+ * are merged into one mesh whose per-vertex `surfaceId` names the source material, so read
+ * those as well as meshes that still carry the material directly.
+ */
+function mountedZRange(root: THREE.Object3D, material: THREE.Material): { min: number; max: number } {
+  root.updateMatrixWorld(true)
+  let min = Infinity, max = -Infinity
+  const v = new THREE.Vector3()
+  root.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return
+    const pos = o.geometry.attributes.position
+    const surfaces = mergedSurfaces.get(o.material)
+    const sid = o.geometry.attributes.surfaceId
+    const wanted = surfaces ? surfaces.indexOf(material as THREE.MeshStandardMaterial) : o.material === material ? -2 : -1
+    if (wanted === -1) return
+    for (let i = 0; i < pos.count; i++) {
+      if (wanted >= 0 && Math.round(sid.getX(i)) !== wanted) continue
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+      min = Math.min(min, v.z); max = Math.max(max, v.z)
+    }
+  })
+  return { min, max }
+}
 
 describe('Cyber texture-free GLBs on disk', () => {
   const allUrls = [...Object.values(CYBER_BODY_GLBS), ...Object.values(CYBER_WHEEL_GLBS)]
@@ -119,6 +146,18 @@ describe('Cyber texture-free GLBs on disk', () => {
     expect(roleOf(glassMat)).toBe('trim')
     expect(glassMat.userData.glass).toBe(true)
     expect(glassMat.roughness).toBeLessThanOrEqual(0.1)
+
+    // Facing as mounted (the raw-scene check above missed a mount that cancelled the LOD node's
+    // turn): the head lamps reach the nose at -Z and never the tail; the tail lamps the reverse.
+    for (const lodName of ['cyber-lod0', 'cyber-lod1', 'cyber-lod2']) {
+      const lod = skin.object.getObjectByName(lodName)!
+      const head = mountedZRange(lod, skin.mapGlbMaterial('CyberHeadLamp'))
+      const tail = mountedZRange(lod, skin.mapGlbMaterial('CyberTailLamp'))
+      expect(head.min, `${lodName} front lamp`).toBeLessThan(-2)
+      expect(head.max, `${lodName} front lamp`).toBeLessThan(0)
+      expect(tail.max, `${lodName} rear lamp`).toBeGreaterThan(2)
+      expect(tail.min, `${lodName} rear lamp`).toBeGreaterThan(0)
+    }
 
     expect(skin.triangles()).toBeGreaterThan(10000)
     expect(skin.triangles()).toBeLessThanOrEqual(maxLod0Tris)
