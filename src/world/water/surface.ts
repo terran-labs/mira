@@ -250,11 +250,16 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
     // Skip 8 bedMap fetches + 8 atan2/sqrt on opaque deep/grazing ocean pixels (~85% of sea)
     // and underwater views where baseOpacity already reaches 1.0 or surfaceOpacity is unused.
     If(invR.greaterThan(0).and(baseOp.lessThan(0.998)).and(faceDirection.greaterThan(0)), () => {
-      const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
-      const R = float(1).div(invR.max(1e-9)).toVar()
+      const curveRadius = uniform(1e9).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(curveFactor(), 1e-9))
+      const clarityVec = new THREE.Vector4()
+      const clarityParams = uniform(clarityVec).setGroup(renderGroup).onRenderUpdate(() => {
+        const cl = waterClarity.value
+        return clarityVec.set(cl, cl * 3, cl * 1.2, (1 / 1.6) / Math.max(cl, 1e-4))
+      })
+      const R = curveRadius
       const sinA = grz.max(1e-3).toVar()
       const chord = sinA.mul(2).mul(R)
-      const reachLimit = chord.mul(0.95).min(clarity.mul(3)).toVar()
+      const reachLimit = chord.mul(0.95).min(clarityParams.y).toVar()
       const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
       const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
       const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
@@ -265,7 +270,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
       const done = float(0).toVar()
-      const clarity12 = clarity.mul(1.2).toVar(), invClaritySpan = float(1 / 1.6).div(clarity.max(1e-4)).toVar()
+      const clarity12 = clarityParams.z, invClaritySpan = clarityParams.w
       // Early-break as soon as the sight line hits the bed (best >= 0.999) or reaches reachLimit
       // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
       Loop(8, () => {
@@ -542,7 +547,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // Lakes, pools and rivers: their own meshes, at their own surface heights, displaced by
     // whatever wave source they are given (`setWaveSource`; flat until one is). The mesh
     // spacing (userData.spacing, metres) decides which components it can carry.
-    const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
+    const spacingVec = new THREE.Vector3(3, 9, 0.5 / 3)
+    const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
+      const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
+      return spacingVec.set(s, s * 3, 0.5 / Math.max(s, 1e-5))
+    })
+    const spacing = spacingParams.x
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz.toVar()
     const bedHere = sampleBedHeight(w)
     const shoal = shoalNode(positionGeometry.y.sub(bedHere)).toVar()
@@ -551,7 +561,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const out = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
-        const s3 = spacing.mul(3).toVar(), invS2 = float(0.5).div(spacing.max(1e-5)).toVar()
+        const s3 = spacingParams.y, invS2 = spacingParams.z
         for (let i = 0; i < WAVE_COUNT; i++) {
           const u = wave[i]
           const len = waveMeta[i].z
@@ -574,9 +584,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const dist = distSq.mul(invDist).toVar()
   const near = invHermite(dist, 60, 1 / 440).toVar()
   const pDx = dFdx(p.xz).toVar(), pDy = dFdy(p.xz).toVar()
-  const footprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().max(1e-4).toVar()
+  const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toVar()
+  const invFootprint = inverseSqrt(footprintSq).toVar()
+  const footprint = footprintSq.mul(invFootprint).toVar()
   const fpGone = footprint.mul(FOOTPRINT_GONE).toVar()
-  const invFpSpan = float(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).div(footprint).toVar()
+  const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toVar()
   const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
   let lost: Sum = float(0)
   /** Fade one wave's slope (s, its peak slope) by the filter and record what was removed. */
@@ -717,7 +729,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const rippleSeen = invHermite(dist, RIPPLE_SEEN[0], 1 / (RIPPLE_SEEN[1] - RIPPLE_SEEN[0])).toVar()
           nx.assign(n1)
           const rFpGone = footprint.mul(RIPPLE_FOOTPRINTS[0]).toVar()
-          const invRFpSpan = float(1 / (RIPPLE_FOOTPRINTS[1] - RIPPLE_FOOTPRINTS[0])).div(footprint).toVar()
+          const invRFpSpan = invFootprint.mul(1 / (RIPPLE_FOOTPRINTS[1] - RIPPLE_FOOTPRINTS[0])).toVar()
           const rippleResolved = (length: number) => hermite(float(length), rFpGone, invRFpSpan)
           const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toVar()
           const add = (gx: THREE.Node<'float'>, gz: THREE.Node<'float'>, length: number, slope: THREE.Node<'float'>, keep: THREE.Node<'float'>) => {
