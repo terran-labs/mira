@@ -46,7 +46,7 @@ html .mira-shell.exploration-ui.has-touch.is-playing.is-panels .hud-navigation {
 html .mira-shell.exploration-ui.has-touch.is-panels .hud-navigation .nav-chevrons { translate: 0 -6px; }
 /* While the trigger stands on the grid, what else stacks above the grid (the portrait status
    line) stands clear of it by this much: its height and its gap. */
-html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(36px + var(--thumb-gap)); }
+html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
 /* The thumb grid and the minimap step back while the panels show (inspector.css follows the
    stack's hidden attribute, which lands only when its close motion ends). They start back the
    moment Close panels is tapped, alongside the stack leaving. Taps reach them once it is hidden. */

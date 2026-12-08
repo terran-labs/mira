@@ -429,7 +429,7 @@ export class Shell implements System {
     <dialog class="in-play-about" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
-    <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Panels</span></button></nav>
+    <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
@@ -748,7 +748,7 @@ export class Shell implements System {
     // Phones: Close panels, at the foot of the panels under the thumb, back to driving.
     // No glass: a label and chevrons with the HUD's own drop shadow (the owner, 26 November 2026).
     const closeAll = document.createElement('button'); closeAll.type = 'button'; closeAll.className = 'panels-close'
-    closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close panels</span>'
+    closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close controls</span>'
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     // Phones: a tap on the open game beside the panels closes them (the owner, 26 November 2026:
@@ -838,8 +838,8 @@ export class Shell implements System {
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
     const panelLabel = toggle.querySelector<HTMLElement>('.nav-label')!
     const showUnread = (count: number) => {
-      panelLabel.textContent = count ? `Panels · ${count > 99 ? '99+' : formatInt(count)}` : 'Panels'
-      toggle.setAttribute('aria-label', count ? `Open the panels, ${formatInt(count)} unread chat messages` : 'Open the panels')
+      panelLabel.textContent = count ? `Controls · ${count > 99 ? '99+' : formatInt(count)}` : 'Controls'
+      toggle.setAttribute('aria-label', count ? `Open the controls, ${formatInt(count)} unread chat messages` : 'Open the controls')
     }
     showUnread(chatLink.unread)
     signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })

@@ -90,10 +90,10 @@ try {
         await page.waitForFunction(() => document.querySelector('.touch-actions [data-action=special]').getAttribute('aria-pressed') === 'true', null, { timeout: 5000 })
         await check('.touch-actions [data-action=special]', await look(page, 'special'), 'Wings, while on,')
         await page.waitForFunction(() => document.querySelector('.touch-actions [data-action=special]').getAttribute('aria-pressed') === 'false', null, { timeout: 5000 })
-        await check('.hud-navigation .inspector-toggle', null, 'Panels')
+        await check('.hud-navigation .inspector-toggle', null, 'Controls')
         await page.locator('.world-inspector .panels-close').waitFor({ state: 'visible', timeout: 10000 })
         await page.waitForTimeout(500)
-        await check('.world-inspector .panels-close', null, 'Close panels')
+        await check('.world-inspector .panels-close', null, 'Close controls')
         await page.locator('.world-inspector').waitFor({ state: 'hidden', timeout: 10000 })
         await page.waitForTimeout(500)
       }
