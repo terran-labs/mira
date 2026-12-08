@@ -27,8 +27,16 @@ export const windVolume = mix('wind', 'Wind volume', 0.4)
  * cost scales with it: offline, the non-score graph costs 41 ms/s at 48 kHz, 29 at 32 kHz and 22
  * at 24 kHz. 32 kHz loses content above 16 kHz, which phone speakers do not reproduce; 24 kHz
  * dulls hats and splashes. Read when the context is made (unlock.ts), so it takes a reload.
+ *
+ * 32 kHz by default in Chromium on Android since 7 December 2026: on a Galaxy Z Fold8 it took
+ * the audio thread from a median 757 to 649 ms busy per second with the frame rate unchanged
+ * (docs/research/fold-frame-rate.md, section 6.1). Chromium resamples a voice chat track into a
+ * context of any rate. Other browsers keep the device's rate: Firefox has refused a media
+ * stream source whose rate differs from its context's, and iOS Safari was not measured.
  */
-export const sampleRate = defineParam({ id: 'audio.sampleRate', label: 'Sample rate (Hz, 0 device, reload)', group: 'Audio', scope: 'client', default: 0, min: 0, max: 48000, step: 8000 })
+export const defaultSampleRate = (ua = typeof navigator === 'undefined' ? '' : navigator.userAgent ?? ''): number =>
+  /Android/.test(ua) && /Chrome\//.test(ua) && !/Firefox/.test(ua) ? 32000 : 0
+export const sampleRate = defineParam({ id: 'audio.sampleRate', label: 'Sample rate (Hz, 0 device, reload)', group: 'Audio', scope: 'client', default: defaultSampleRate(), min: 0, max: 48000, step: 8000 })
 /**
  * Head-related (HRTF) panning for positional sound: remote vehicles, positional cues and spatial
  * speech. It places a sound in front, behind and above on headphones, but each HRTF panner runs
