@@ -907,7 +907,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // land lies clear water over the bed.
   // Guard lapping sin() behind above-water shoreline depth / foam band so >95% of open ocean and underside pixels skip it.
   const lap = (mode === 'river'
-    ? sin(time.mul(0.8).add(breakup.mul(9)))
+    ? float(0)
     : Fn(() => {
       const l = float(0).toVar()
       If(faceDirection.greaterThan(0).and(depth.lessThan(shoreFade.add(0.05)).or(nearShoreBand)), () => {
@@ -965,18 +965,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const shoreShallowFoam = Fn(() => {
       const f = float(0).toVar()
       const d = depth.toVar()
-      If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)), () => {
+      // Both spill (hermite(breakup, 0.3, ...)) and roll (hermite(breakup, 0.35, ...)) vanish for breakup <= 0.3.
+      If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)).and(breakup.greaterThan(0.3)), () => {
         const spill = hermite(crestN, 0.35, 2.5)
           .mul(invHermite(d, 1.2, 1 / 2.3))
           .mul(hermite(d, 0.3, 1 / 0.6))
           .mul(hermite(breakup, 0.3, 2.5))
           .mul(float(0.55).add(seaWindStrength.mul(0.35))).toVar()
         f.assign(spill)
-        If(d.lessThan(2.6), () => {
+        If(d.lessThan(2.6).and(breakup.greaterThan(0.35)), () => {
           const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
-          const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5), 0.88, 1 / 0.11)
-          const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-          f.assign(max(spill, roll))
+          // sin(a)*0.5 + 0.5 over [0.88, 0.99] === sin(a) over [0.76, 0.98].
+          const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)), 0.76, 1 / 0.22).toVar()
+          If(lines.greaterThan(0.001), () => {
+            const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+            f.assign(max(spill, roll))
+          })
         })
       })
       return f
