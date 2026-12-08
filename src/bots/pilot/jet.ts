@@ -434,8 +434,6 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const clearLeft = leftPeak <= rightPeak
       ux = clearLeft ? lx : rx
       uz = clearLeft ? lz : rz
-      const invUl = 1 / (Math.sqrt(ux * ux + uz * uz) || 1)
-      ux *= invUl; uz *= invUl
     }
     let peerClimbBias = 0
     if (goal.avoidPeers?.length) {

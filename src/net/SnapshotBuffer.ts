@@ -254,6 +254,10 @@ export function slerp(out: number[], a: readonly number[], b: readonly number[],
   const oz = a[2] * ka + bz * kb
   const ow = a[3] * ka + bw * kb
   const lenSq = ox * ox + oy * oy + oz * oz + ow * ow
+  if (Math.abs(lenSq - 1) <= 1e-6) {
+    out[0] = ox; out[1] = oy; out[2] = oz; out[3] = ow
+    return
+  }
   const invLen = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 1
   out[0] = ox * invLen
   out[1] = oy * invLen

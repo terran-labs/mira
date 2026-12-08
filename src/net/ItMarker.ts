@@ -144,10 +144,15 @@ export function buildItMarkerMaterial() {
       If(beam.greaterThan(0.001), () => {
         const facing = normalView.dot(positionViewDirection).abs().toVar()
         const along = float(mark.y).toVar()
-        const bt = along.mul(1 / 0.006).clamp(0, 1).toVar()
-        const foot = bt.mul(bt).mul(float(3).sub(bt.mul(2)))
-        const beamAlpha = facing.mul(facing.sqrt()).mul(foot).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
-        out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
+        If(facing.greaterThan(0.001).and(along.lessThan(0.999)), () => {
+          const foot = float(1).toVar()
+          If(along.lessThan(0.006), () => {
+            const bt = along.mul(1 / 0.006).clamp(0, 1).toVar()
+            foot.assign(bt.mul(bt).mul(float(3).sub(bt.mul(2))))
+          })
+          const beamAlpha = facing.mul(facing.sqrt()).mul(foot).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
+          out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
+        })
       })
     })
     return out
@@ -214,7 +219,6 @@ export class ItMarker implements System {
     const p = v.object.position
     const dx = this.cam.x - p.x, dz = this.cam.z - p.z
     const horizSq = dx * dx + dz * dz
-    const horizontal = Math.sqrt(horizSq)
     const rise = this.cam.y - p.y
     const distance = Math.sqrt(horizSq + rise * rise)
     this.mesh.visible = itMarkerVisible(v, this.local, distance)
@@ -224,6 +228,7 @@ export class ItMarker implements System {
     if (v === this.local) {
       // Your own: high enough to read from the chase camera, and never over the middle of your
       // view, where you aim (clearOfCentre). Measured on this frame's camera.
+      const horizontal = Math.sqrt(horizSq)
       camera.updateMatrixWorld()
       const el = this.game.renderer.domElement
       const h = Math.max(1, el.height || el.clientHeight), w = Math.max(1, el.width || el.clientWidth)
