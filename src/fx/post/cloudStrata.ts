@@ -1055,6 +1055,18 @@ export function cloudVolumeStrata(
                     }).Else(() => { gathered.mulAssign((s0 + s1 + s2) / (s0 + s1)) })
                   })
                   depthToSun = gathered
+                } else if (lightTapVecs.length === 2) {
+                  // Mirror the 3-tap early-out on 2-tap mobile/high profiles: thin wisps and deep
+                  // opaque cloud interiors reuse the near shadow tap scaled to the full span.
+                  const [[v0, s0], [v1, s1]] = lightTapVecs
+                  const t0 = sampleDensity(point.add(v0), float(1), float(0)).x.toVar()
+                  const gathered = t0.mul(s0).toVar()
+                  If(rho.greaterThanEqual(0.015).and(transmission.greaterThan(0.25)), () => {
+                    gathered.addAssign(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s1))
+                  }).Else(() => {
+                    gathered.assign(t0.mul(s0 + s1))
+                  })
+                  depthToSun = gathered
                 } else for (const [tapVec, share] of lightTapVecs) {
                   const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
                   depthToSun = depthToSun ? depthToSun.add(tap) : tap
