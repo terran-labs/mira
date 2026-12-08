@@ -426,15 +426,26 @@ export class Grottos implements System {
         const gillLight = float(0).toVar()
         const u = underside.toVar()
         If(u.greaterThan(0.001), () => {
-          // The waviness is a field over the cap's own plane, a pixel at a time.
-          const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
-          const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
-          const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
-          const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-          const gills = hermite(mix(fine, max(fine, forked.mul(0.85)), hermite(out, 0.45, 1 / 0.3)), 0.3, 1 / 0.65)
-          const pool = float(0).toVar()
-          If(out.lessThan(0.999), () => { pool.assign(float(1).sub(out).pow(1.7)) })
-          gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoEmber.w))
+          const gillTerm = float(0).toVar()
+          // Both pool ((1 - out)^1.7) and gills (* fall(0.78, 1.0, out)) vanish for out >= 1.0;
+          // skip atan, 3D noise, both sin() calls, and pow(1.7) on outer rim/dome transition pixels.
+          If(out.lessThan(0.999), () => {
+            // The waviness is a field over the cap's own plane, a pixel at a time.
+            const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
+            const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
+            const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
+            const forkW = hermite(out, 0.45, 1 / 0.3).toVar()
+            const pattern = float(fine).toVar()
+            // Skip forked-gill sin() across the inner 45% of every mushroom cap.
+            If(forkW.greaterThan(0.001), () => {
+              const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+              pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
+            })
+            const gills = hermite(pattern, 0.3, 1 / 0.65)
+            const pool = float(1).sub(out).pow(1.7)
+            gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out))))
+          })
+          gillLight.assign(u.mul(float(0.06).add(gillTerm)).mul(vGrottoEmber.w))
         })
         // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
         const rimLight = onRim.mul(0.003)
