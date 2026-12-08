@@ -187,18 +187,19 @@ describe('where the sea melts into the horizon', () => {
 describe('the sky\'s reflections through twilight', () => {
   const cos = (degrees: number) => Math.cos(degrees * Math.PI / 180)
 
-  it('refresh in steps a quarter the size, as often as once a second', () => {
-    expect(skyRefreshDue(cos(2), 0.02, 1.2, 1)).toBe(true)
-    expect(skyRefreshDue(cos(2), -0.1, 1.2, 1)).toBe(true)
-    // By day the same travel and time is not due.
-    expect(skyRefreshDue(cos(2), 0.6, 1.2, 1)).toBe(false)
+  it('follow a moving sun without waiting, in steps too small to see', () => {
+    expect(skyRefreshDue(cos(0.2), 0.02, 0.05, 1)).toBe(true)
+    expect(skyRefreshDue(cos(0.2), -0.1, 0.05, 1)).toBe(true)
+    // By day the same travel is not due, and a larger one waits its interval.
+    expect(skyRefreshDue(cos(0.2), 0.6, 60, 1)).toBe(false)
+    expect(skyRefreshDue(cos(7), 0.6, 1, 1)).toBe(false)
     expect(skyRefreshDue(cos(7), 0.6, 4.1, 1)).toBe(true)
     expect(TWILIGHT_BAND).toBeGreaterThan(-MOON_RISE)
   })
 
-  it('never refresh more than once a second, or with the sun still', () => {
-    expect(skyRefreshDue(cos(5), 0.02, 0.5, 1)).toBe(false)
+  it('cost nothing while the sun is still', () => {
     expect(skyRefreshDue(1, 0.02, 60, 1)).toBe(false)
+    expect(skyRefreshDue(cos(0.01), 0.02, 60, 1)).toBe(false)
     expect(skyRefreshDue(1, 0.6, 60, 1)).toBe(false)
   })
 })

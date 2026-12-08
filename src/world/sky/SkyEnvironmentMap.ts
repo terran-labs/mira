@@ -8,23 +8,24 @@ const LAST_LOD = 3 // The roughest level is still an 8 px cubemap, as in Three's
 const SAMPLES = 32
 const COS_BIG_JUMP = Math.cos(Math.PI / 18)
 const COS_STEP = Math.cos(Math.PI / 30)
-/** Round the horizon the sky's light changes many times faster per degree: the sun height (sine) inside which the refresh is finer. */
+/** Round the horizon the sky's light changes many times faster per degree: the sun height (sine) inside which the refresh is continuous. */
 export const TWILIGHT_BAND = 0.2
-/** In that band a refresh is due after 1.5 degrees of sun travel, and no sooner than a second after the last. */
-const COS_TWILIGHT_STEP = Math.cos(Math.PI / 120)
-const TWILIGHT_INTERVAL = 1
+/** In that band a refresh is due as soon as the sun has moved a tenth of a degree: with the sun moving, one capture every five frames. */
+const COS_TWILIGHT_STEP = Math.cos(Math.PI / 1800)
 
 /**
  * Whether the reflections are due a new capture. `dot` is the cosine between the sun now and
  * the sun at the last capture, `sunY` its height now, `elapsed` the seconds since.
  *
  * By day the sky changes slowly: 6 degrees of travel and 4 s (2 s after a jump of 10 degrees).
- * Through sunrise and sunset each of those steps was a visible change in every reflection and
- * in the sky's fill, seconds apart (issue 415), so inside TWILIGHT_BAND the steps are a quarter
- * the size and come as often as once a second.
+ * Through sunrise and sunset that left the reflections and the sky's fill a whole dawn behind
+ * and then moved them in one step: measured in Chrome on 7 December 2026, a refresh every 1.5
+ * degrees still changed the frame's mean brightness by 20 to 35 percent each time (issue 415).
+ * Inside TWILIGHT_BAND the map is therefore refreshed as fast as it can be, one draw of the
+ * five-frame cycle a frame, for as long as the sun is moving. A still sun costs nothing.
  */
 export function skyRefreshDue(dot: number, sunY: number, elapsed: number, quality: number): boolean {
-  if (Math.abs(sunY) < TWILIGHT_BAND) return dot <= COS_TWILIGHT_STEP && elapsed >= TWILIGHT_INTERVAL
+  if (Math.abs(sunY) < TWILIGHT_BAND) return dot <= COS_TWILIGHT_STEP
   if (dot > COS_STEP) return false
   return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
 }
