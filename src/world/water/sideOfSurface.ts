@@ -46,16 +46,70 @@ const waterSplitParamsNode = uniform(splitVec).setGroup(renderGroup).onRenderUpd
   }
   return splitVec
 })
+/**
+ * The heights a world-space batch's content can reach while any of it is alive (a particle
+ * cloud, a ribbon of quads), for culling its far-side clone. `read` fills `out` and returns
+ * true, or returns false when the extent is not known (the clone is then always drawn).
+ * `out.empty` set means nothing is alive: there is nothing for the clone to draw.
+ */
+export interface WaterHalfExtent {
+  read(out: { min: number; max: number; empty: boolean }): boolean
+}
 interface TrackedHalf {
   parent: THREE.Mesh
   beyond: THREE.Mesh
   boundsRadius?: number
+  extent?: WaterHalfExtent
 }
 const trackedList: TrackedHalf[] = []
 let lastSplitActive = false
 let halvesDirty = true
 /** Margin above/below sea level covering max sea swell and SIDE_BAND before skipping a far-side clone. */
 const SWELL_CULL_MARGIN = 4
+/**
+ * The culling margin now: at least SWELL_CULL_MARGIN, and more when the sea's swell is higher
+ * (the sum of its wave amplitudes, the most the drawn surface can stand off its level, plus a
+ * metre for SIDE_BAND and slack). A storm sea higher than 4 m used to be culled against 4 m.
+ */
+function liveCullMargin(): number {
+  if (splitState.swell < 0.5) return SWELL_CULL_MARGIN
+  const comps = liquidWaves(SEA).components
+  let sum = 0
+  for (let i = 0; i < comps.length; i++) sum += Math.abs(comps[i]?.amplitude ?? 0)
+  return Math.max(SWELL_CULL_MARGIN, sum + 1)
+}
+/**
+ * Set by the gear warm-up (weapons/warm.ts) while it is armed after a graphics change: every
+ * clone is drawn then, as in covered precompile, so a clone culled on land still has its
+ * pipelines for the new targets before the camera first goes under or a cloud first dips in.
+ */
+let halvesHeld = false
+export function holdWaterHalves(held: boolean): void {
+  if (held === halvesHeld) return
+  halvesHeld = held
+  halvesDirty = true
+}
+const extentScratch = { min: 0, max: 0, empty: false }
+/**
+ * The camera's side of the sea from the last live sync: `drawAll` when there is none (covered
+ * precompile passes no camera height, a warm-up holds the clones, or no surface is split), else
+ * which side it is clearly on and the band [lo, hi] the surface can reach.
+ */
+const liveSide = { drawAll: true, above: false, below: false, hi: 0, lo: 0 }
+
+/**
+ * Whether a far-side clone whose content spans `extent` must draw at the last live sync: false
+ * only when the camera and all of that content are clearly on the same side of the sea, or the
+ * batch holds nothing. For a clone this module does not track (the headlight cones, whose
+ * visibility their owner sets each frame).
+ */
+export function farHalfWanted(extent: WaterHalfExtent): boolean {
+  if (liveSide.drawAll || (!liveSide.above && !liveSide.below)) return true
+  const e = extentScratch
+  e.empty = false
+  if (!extent.read(e)) return true
+  return !e.empty && !(liveSide.above && e.min > liveSide.hi) && !(liveSide.below && e.max < liveSide.lo)
+}
 
 /** Update the shared transparent-effect split plane for this frame's water surface. */
 export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
@@ -236,7 +290,7 @@ export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
  * skips drawing the beyond-water clone whenever both the camera and the entire mesh sit cleanly on
  * the same side of the sea surface.
  */
-export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number, boundsRadius?: number): () => void {
+export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number, boundsRadius?: number, extent?: WaterHalfExtent): () => void {
   parent.userData.splitAcrossWater = true
   beyond.userData.splitAcrossWater = true
   beyond.name = `${parent.name || 'fx'}-beyond-water`
@@ -246,7 +300,7 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
   beyond.receiveShadow = false
   beyond.visible = hasWaterSplit()
   parent.add(beyond)
-  const entry: TrackedHalf = { parent, beyond, boundsRadius }
+  const entry: TrackedHalf = { parent, beyond, boundsRadius, extent }
   trackedList.push(entry)
   halvesDirty = true
   return () => {
@@ -265,7 +319,8 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
 export function syncWaterHalves(cameraY?: number): void {
   const active = hasWaterSplit()
   const count = trackedList.length
-  if (!active || cameraY === undefined || !Number.isFinite(cameraY)) {
+  if (!active || cameraY === undefined || !Number.isFinite(cameraY) || halvesHeld) {
+    liveSide.drawAll = true
     if (!active && !lastSplitActive && !halvesDirty) return
     lastSplitActive = active
     halvesDirty = false
@@ -274,16 +329,24 @@ export function syncWaterHalves(cameraY?: number): void {
   }
   lastSplitActive = true
   halvesDirty = false
-  const hi = splitState.level + SWELL_CULL_MARGIN
-  const lo = splitState.level - SWELL_CULL_MARGIN
+  const margin = liveCullMargin()
+  const hi = splitState.level + margin
+  const lo = splitState.level - margin
   const camAbove = cameraY > hi
   const camBelow = cameraY < lo
+  liveSide.drawAll = false; liveSide.above = camAbove; liveSide.below = camBelow; liveSide.hi = hi; liveSide.lo = lo
   for (let i = 0; i < count; i++) {
     const entry = trackedList[i]
     const parent = entry.parent
     if (!parent.visible) continue
     const beyond = entry.beyond
     const boundsRadius = entry.boundsRadius
+    // A world-space batch: its content's live height range (WaterHalfExtent), not its origin.
+    if (entry.extent && (camAbove || camBelow)) {
+      const want = farHalfWanted(entry.extent)
+      if (beyond.visible !== want) beyond.visible = want
+      continue
+    }
     if (boundsRadius === undefined || (!camAbove && !camBelow)) {
       if (!beyond.visible) beyond.visible = true
       continue

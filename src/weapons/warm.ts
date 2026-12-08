@@ -20,7 +20,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { graphicsLevel } from '../core/quality'
-import { mayHaveWaterSplit } from '../world/water/sideOfSurface'
+import { mayHaveWaterSplit, holdWaterHalves } from '../world/water/sideOfSurface'
 
 /** Drawn frames to stay visible at the start: the first frames compile everything in view. */
 const START_FRAMES = 12
@@ -119,6 +119,8 @@ class GearWarm implements System {
   arm(frames: number): void {
     if (this.left === 0) { this.game.scene.add(this.group); this.stats.armed++ }
     this.left = Math.max(this.left, frames)
+    // Every far-side water clone draws while armed, so culled ones build their pipelines too (sideOfSurface.ts).
+    holdWaterHalves(true)
   }
 
   update(): void {
@@ -131,7 +133,7 @@ class GearWarm implements System {
     if (this.drawn) {
       this.drawn = false
       this.stats.frames++
-      if (--this.left === 0) { this.game.scene.remove(this.group); return }
+      if (--this.left === 0) { this.game.scene.remove(this.group); holdWaterHalves(false); return }
     }
     this.game.camera.getWorldPosition(this.group.position)
     for (const f of this.each) f()
@@ -191,6 +193,7 @@ class GearWarm implements System {
     this.level = graphicsLevel.value
     this.drawn = false
     this.left = 0
+    holdWaterHalves(false)
     this.group.removeFromParent()
     this.stats.frames++
   }
@@ -221,6 +224,7 @@ class GearWarm implements System {
     this.each.clear()
     this.batches.clear()
     this.left = 0
+    holdWaterHalves(false)
   }
 }
 

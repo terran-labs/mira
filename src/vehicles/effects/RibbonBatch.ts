@@ -4,6 +4,7 @@ import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
+import {HeightEnvelope} from '../../world/water/heightEnvelope'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
@@ -55,6 +56,8 @@ export class RibbonBatch {
   private cursor=0
   private count=0
   private live=0
+  /** Heights the live quads reach: their ends, padded by half their width (a mark's sides, a trail facing the camera). */
+  private readonly heights=new HeightEnvelope()
   private oldest=0
   private serial=0
   private readonly expiry:Float64Array
@@ -209,7 +212,8 @@ export class RibbonBatch {
     const baseOrder = additive ? 2 : 1
     this.mesh=new T.Mesh(g,makeMaterial('near'));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
     this.beyond=new T.Mesh(g,makeMaterial('far'))
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
+    // The far-side clone is skipped while the camera and every live quad are on one side of the sea (heights).
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder, undefined, this.heights.extent(this.clock))
     // For checks and tools that measure what the batch draws.
     this.mesh.userData.ribbon=this
   }
@@ -255,6 +259,7 @@ export class RibbonBatch {
     runArr[b8]=startA;runArr[b8+1]=OPEN_END;runArr[b8+2]=startA;runArr[b8+3]=OPEN_END
     runArr[b8+4]=startB;runArr[b8+5]=OPEN_END;runArr[b8+6]=startB;runArr[b8+7]=OPEN_END
     this.expiry[i]=now+life
+    this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true
     this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
@@ -319,6 +324,7 @@ export class RibbonBatch {
     tintArr[b16+8]=cr;tintArr[b16+9]=cg;tintArr[b16+10]=cb;tintArr[b16+11]=1
     tintArr[b16+12]=cr;tintArr[b16+13]=cg;tintArr[b16+14]=cb;tintArr[b16+15]=1
     this.expiry[i]=now+life
+    this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true
     this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true;side.addUpdateRange(b16,16);side.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
@@ -392,6 +398,7 @@ export class RibbonBatch {
     this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
   }
   clear(){
+    this.heights.clear()
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
     this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.side?.clearUpdateRanges()
   }

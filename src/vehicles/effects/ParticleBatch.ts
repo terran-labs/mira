@@ -3,6 +3,7 @@ import * as T from 'three/webgpu'
 import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,renderGroup,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
+import {HeightEnvelope} from '../../world/water/heightEnvelope'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
 
@@ -73,6 +74,10 @@ export class ParticleBatch {
   private readonly detachHalf: () => void
   private next=0
   private maxExpiry = -Infinity
+  /** Heights the live particles' centres can reach (the shader splits each particle at its centre). */
+  private readonly heights = new HeightEnvelope()
+  private lift = 0
+  private drag = 0
   private inCoveredWarmup = false
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
@@ -100,6 +105,7 @@ export class ParticleBatch {
     // Motion is solved in closed form from the birth record, so nothing uploads after emission:
     // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
+    this.lift=lift;this.drag=drag
     const slowed = drag > 0
       ? Fn(() => {
         const r = float(1).toVar()
@@ -250,7 +256,8 @@ export class ParticleBatch {
         ? Math.min(this.emitted, this.capacity)
         : 1
     }
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
+    // The far-side clone is skipped while the camera and every live particle are on one side of the sea (heights).
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder, undefined, this.heights.extent(this.clock))
     this.octaves = octaves
     this.selectLook = count => {
       if (this.octaves === count) return
@@ -299,6 +306,7 @@ export class ParticleBatch {
     this.next = 0
     this.emitted = 0
     this.maxExpiry = -Infinity
+    this.heights.clear()
     previous.dispose()
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
@@ -307,6 +315,13 @@ export class ParticleBatch {
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
     const expiry = this.clock.value + delay + life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
+    // The centre's height over its life: y0 + vy f(t) + lift t^2 / 2, with f(t) = (1 - e^-kt) / k
+    // (t with no drag) rising to f(life); each term bounded on its own, so the span only widens.
+    {
+      const k = this.drag, f = k > 0 ? (1 - Math.exp(-k * life)) / k : life, vy = velocity.y, rise = 0.5 * this.lift * life * life
+      const y0 = position.y
+      this.heights.add(y0 + Math.min(0, vy * f) + Math.min(0, rise), y0 + Math.max(0, vy * f) + Math.max(0, rise), expiry, this.clock.value)
+    }
     const wantCount = this.emitted < cap ? this.emitted : cap
     if (this.buffers.geometry.instanceCount !== wantCount) this.buffers.geometry.instanceCount = wantCount
     if (!this.mesh.visible) this.mesh.visible = true
