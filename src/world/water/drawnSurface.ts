@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
@@ -332,6 +332,15 @@ export const lensNearSea = uniform(0).setGroup(renderGroup).onRenderUpdate((fram
  */
 const postNear = uniform(0).setGroup(renderGroup).onRenderUpdate(() => near)
 const postNearDistance = uniform(0.1).setGroup(renderGroup).onRenderUpdate(() => (lensCamera as THREE.PerspectiveCamera | null)?.near ?? 0.1)
+const readLensInvPixel = (): number => {
+  const cam = lensCamera as THREE.PerspectiveCamera | null
+  const nearDist = Math.max(1e-4, cam?.near ?? 0.1)
+  const p11Raw = Math.abs(cam?.projectionMatrix?.elements?.[5] ?? 0)
+  const p11 = p11Raw > 1e-4 ? p11Raw : 1 / Math.max(1e-4, Math.tan(((cam?.fov ?? 60) * Math.PI) / 360))
+  return (Math.max(1e-4, p11) * (REFERENCE_HEIGHT * 0.5)) / nearDist
+}
+const lensInvPixel = uniform(1).setGroup(renderGroup).onRenderUpdate(readLensInvPixel)
+const lensInvFeather2 = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.min(5e5, readLensInvPixel() / (2 * FEATHER_PX)))
 /** The camera whose frames the per-pixel medium applies to. */
 export function setLensCamera(camera: THREE.Camera | null): void { lensCamera = camera }
 /** True while the per-pixel medium is on for the game camera (for the CPU side). */
@@ -584,17 +593,17 @@ export function heightAtLens(): N {
 }
 
 /**
- * Per-pixel medium at near-plane point `p`: 0 air, 1 liquid, feathered across `feather` metres
- * either side, guarded by `[bandMin, bandMax]` so sky and deep fragments skip the height. Strictly
- * ascending smoothstep avoids WGSL/GLSL UB.
+ * Per-pixel medium at near-plane point `p`: 0 air, 1 liquid, feathered across `1 / (2 * invFeather2)`
+ * metres either side, guarded by `[bandMin, bandMax]` so sky and deep fragments skip the height.
  */
-const underAt = Fn(([p, feather]: [N, N]) => {
+const underAt = Fn(([p, invFeather2]: [N, N]) => {
   const under = float(0).toVar()
   If(p.y.lessThan(bandMin), () => {
     under.assign(1)
   }).Else(() => {
     If(p.y.lessThan(bandMax), () => {
-      under.assign(float(1).sub(smoothstep(feather.negate(), feather, heightAbove(p))))
+      const t = heightAbove(p).mul(invFeather2).add(0.5).clamp(0, 1).toVar()
+      under.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
     })
   })
   return under
@@ -607,7 +616,7 @@ const underAt = Fn(([p, feather]: [N, N]) => {
 const seaUnderAtLens = Fn(() => {
   const under = float(0).toVar()
   If(lensNearSea.greaterThan(0.5), () => {
-    under.assign(underAt(nearPlanePoint(), nearPixelHeight(FEATHER_PX).max(1e-6)))
+    under.assign(underAt(nearPlanePoint(), lensInvFeather2))
   })
   return under
 })()
@@ -623,8 +632,7 @@ export function lensSurfacePx(): N {
     If(lensNearSea.greaterThan(0.5), () => {
       const p = nearPlanePoint().toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        const invPixel = (cameraProjectionMatrix as N).element(1).element(1).abs().max(1e-4).mul(REFERENCE_HEIGHT * 0.5).div(cameraNear.max(1e-4))
-        px.assign(heightAbove(p).mul(invPixel))
+        px.assign(heightAbove(p).mul(lensInvPixel))
       })
     })
     return px
@@ -643,8 +651,7 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        const pixel = postNearDistance.mul(2 / REFERENCE_HEIGHT).mul(projInv.element(1).element(1).abs()).max(1e-9)
-        px.assign(heightAbove(p).div(pixel))
+        px.assign(heightAbove(p).mul(lensInvPixel))
       })
     })
     return px
@@ -710,9 +717,7 @@ export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lens
       const v = getViewPosition(at, float(0.5), projInv).toVar()
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz
-      // nearPixelHeight from the scene camera: projInv[1][1] is tan(fov / 2).
-      const feather = postNearDistance.mul(2).mul(projInv.element(1).element(1).abs()).mul(FEATHER_PX / REFERENCE_HEIGHT).max(1e-6)
-      out.assign(underAt(p, feather).mul(max(float(wholeLens), belowLine)))
+      out.assign(underAt(p, lensInvFeather2).mul(max(float(wholeLens), belowLine)))
     })
     return out
   })()
