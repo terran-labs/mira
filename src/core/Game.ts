@@ -584,24 +584,9 @@ export class Game {
   private readonly stepBound = () => this.step()
 
   private frame(): void {
-    if (this.coveredTickSkipped() || this.cappedTickSkipped()) return
+    if (this.coveredTickSkipped()) return
     try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
     finally { longFrames.finish(performance.now()) }
-  }
-
-  /**
-   * When gfx.frameCap (or ?frameCap=30) paces play/lobby below the display refresh rate (e.g.
-   * 60 fps cap on a 120 Hz phone), skip intermediate vsyncs before running updateSystems instead
-   * of computing every HUD, camera, audio and scene update twice per drawn frame. Physics keeps
-   * its exact 60 Hz cadence via the accumulator on the drawn vsync.
-   */
-  private cappedTickSkipped(): boolean {
-    if (this.holdDraws || this.applyingQuality || this.startupWarm || this.startupFrames < 3 || this.quality.isLoading) return false
-    const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    if (!(capMs > 0)) return false
-    const view = this.view()
-    if (view !== 'playing' && view !== 'lobby') return false
-    return performance.now() - this.lastDraw < capMs
   }
 
   /**
