@@ -44,7 +44,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare, nightColumnGain,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
@@ -337,6 +337,7 @@ export function cloudVolumeStrata(
   const silver = live(() => postCloudSilver.value)
   const powder = live(() => Math.max(0, Math.min(1, postCloudPowder.value)))
   const fill = frameNumber(f => postCloudFill.value * f.ambient)
+  const fillBase = live(() => postCloudFill.value), nightShare = live(() => nightAmbientShare(nightClouds.value))
 
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
@@ -751,7 +752,9 @@ export function cloudVolumeStrata(
   }
 
   // Shadow taps toward the light: where along the way, and how much of it each stands for.
-  const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.5, 1], [1.5, 1], [2.5, 1]] : [[0.6, 1.2], [2.1, 1.8]]
+  // Three taps gather toward the cloud: the near ones resolve the edge the eye sees, the far one the body
+  // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
+  const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
   const volume = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -870,7 +873,10 @@ export function cloudVolumeStrata(
           const jitter = options.temporalJitter ? cloudMarchJitter() : marchOffset()
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
-          If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start)).sub(centre).normalize())) })
+          // At the middle of the sight line's stretch through the deck, not where it enters: from the night
+          // side looking at the lit limb the entry is tens of degrees back toward the camera's own night, and
+          // the cloud over the glowing horizon was lit as night (issue 434). Lifted as the low deck's light is.
+          If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start.add(end).mul(0.5))).sub(centre).normalize()).add(SUN_LIFT.low)) })
           const deck = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
           // Look 2 strengthens sunlight for its multiple scattering octaves. Moonlight
           // already has its cloud scattering share and needs no daytime boost.
@@ -887,13 +893,15 @@ export function cloudVolumeStrata(
           const powderShare = powder.mul(invHermite(cos, -0.3, 1)).toVar()
           // A low sun's light crosses the deck at a slant: the shadow samples reach further.
           // The step is cached per frame for the camera's own light; a place far round the planet has its own slant.
-          const lightStep = select(terminatorOn, thickness.mul(0.25).div(abs(deckDir.y).max(0.35)), lightStepUniform).toVar()
+          // (Capped: a grazing light behind the cloud reached so far that every backlit cloud went black.)
+          const lightStep = select(terminatorOn, min(thickness.mul(0.25).div(abs(deckDir.y).max(0.35)), thickness.mul(0.45)), lightStepUniform).toVar()
           const lightVec = deckDir.mul(lightStep).toVar()
           const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at).toVar(), share] as const)
           const lightK = select(terminatorOn, lightStep.mul(SUN_EXTINCTION), lightKUniform).toVar()
           const lightKMarch = atlasLook ? lightK.mul(SHADOW_GAIN).toVar() : lightK
-          const negStepK = step.mul(-EXTINCTION).toVar()
-          const ambientBoost = fill.mul(deck.ambient).toVar()
+          // The night's share of the sky's light is the place's own night, not the camera's: a cloud over
+          // the lit limb takes the day's share while the camera stands in the dark (issue 434).
+          const ambientBoost = fillBase.mul(mix(float(1), nightShare, select(terminatorOn, deck.night, night))).mul(deck.ambient).toVar()
           const zenithTerm = zenith.mul(atlasLook ? 0.18 * FILL_GAIN : 0.18).mul(ambientBoost).toVar()
           const horizonTerm = horizon.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1).mul(ambientBoost).toVar()
           const underTerm: N = !atlasLook ? under.mul(0.14).mul(ambientBoost).toVar() : null
@@ -921,9 +929,20 @@ export function cloudVolumeStrata(
           const deckHazeWeight = band.mul(underDeck).toVar()
           const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
           const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
-          const along = start.add(jitter.mul(step)).toVar()
+          // Steps gather toward the camera when the deck starts close to it (inside a cloud, or about to be):
+          // the first are a third as long, so the cloud round the lens is a volume and not a few coarse slabs
+          // (issue 433). The same count of steps: t(u) = start + len ((1 - k) u + k u^2), k up to 0.55.
+          const marchLen = end.sub(start).sub(gap).toVar()
+          const gather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55).toVar()
+          const stepIndex = float(0).toVar()
+          const along = start.toVar()
           Loop(marchSteps, () => {
-            If(transmission.lessThan(0.01), () => { Break() })
+            // What is left to see through is under a fiftieth: nothing behind shows.
+            If(transmission.lessThan(0.02), () => { Break() })
+            const u = stepIndex.add(jitter).mul(1 / marchSteps).toVar()
+            along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
+            const stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(1 / marchSteps).toVar()
+            stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
             const sample = sampleDensity(point, float(0), stepBlur).toVar()
@@ -941,7 +960,21 @@ export function cloudVolumeStrata(
               // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
               If(hasLowSun, () => {
                 let depthToSun: N = null
-                for (const [tapVec, share] of lightTapVecs) {
+                if (lightTapVecs.length >= 3) {
+                  // Deep in the cloud, where little of this step reaches the eye, the far tap is left out;
+                  // in the thinnest wisp one tap stands for all three. Each time the rest is scaled to the whole.
+                  const [[v0, s0], [v1, s1], [v2, s2]] = lightTapVecs
+                  const gathered = float(0).toVar()
+                  If(rho.lessThan(0.015), () => {
+                    gathered.assign(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s0 + s1 + s2))
+                  }).Else(() => {
+                    gathered.assign(sampleDensity(point.add(v0), float(1), float(0)).x.mul(s0).add(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s1)))
+                    If(transmission.greaterThan(0.25), () => {
+                      gathered.addAssign(sampleDensity(point.add(v2), float(1), float(0)).x.mul(s2))
+                    }).Else(() => { gathered.mulAssign((s0 + s1 + s2) / (s0 + s1)) })
+                  })
+                  depthToSun = gathered
+                } else for (const [tapVec, share] of lightTapVecs) {
                   const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
                   depthToSun = depthToSun ? depthToSun.add(tap) : tap
                 }
@@ -990,7 +1023,7 @@ export function cloudVolumeStrata(
                 }
               })
               const illumination = ambient.add(directLight).mul(albedo).toVar()
-              const alpha = float(1).sub(exp(rho.mul(negStepK))).toVar()
+              const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
               if (air) {
                 If(hasDeckHaze, () => {
@@ -1001,7 +1034,6 @@ export function cloudVolumeStrata(
               radiance.addAssign(shaded.mul(alpha).mul(transmission))
               transmission.mulAssign(float(1).sub(alpha))
             })
-            along.addAssign(step)
           })
         })
 
@@ -1013,9 +1045,9 @@ export function cloudVolumeStrata(
           // The full-resolution shell pass still needs the original deck transmission.
           out.assign(vec4(radiance, float(1).sub(transmission)))
         } else {
-          const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
-          const gain = mix(float(1), deepGain, night).toVar()
-          out.assign(vec4(radiance.mul(gain), float(1).sub(transmission).mul(gain).min(1)))
+          // (The column was drawn at eight times its optical depth after dark, which crushed every night
+          // cloud to an opaque blot. Retired with issue 434: a night cloud is as thick as a day one.)
+          out.assign(vec4(radiance, float(1).sub(transmission)))
         }
       })
     })

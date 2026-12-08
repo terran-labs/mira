@@ -1018,6 +1018,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     syncCloudShadow()
     const towardSan = hcTowardSan
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
+    // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
+    // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
+    const fillNight = cloudSky.nightFill ?? (cloudSky.nightFill = [0, 0, 0])
+    fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
+    fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
+    fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
