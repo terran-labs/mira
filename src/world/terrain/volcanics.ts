@@ -13,7 +13,7 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, fract, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, fract, mix, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -195,11 +195,19 @@ class GeyserPlume {
       material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
 
       // Hoist per-particle colour and life*active fade into one vertex varying, and skip outer corners.
-      const fade = smoothstep(0, 0.12, age).mul(float(1).sub(smoothstep(0.45, 1, age)))
+      const hermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> => {
+        const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+        return s.mul(s).mul(float(3).sub(s.mul(2)))
+      }
+      const invHermite = (x: THREE.Node<'float'>, hi: number, invSpan: number): THREE.Node<'float'> => {
+        const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+        return s.mul(s).mul(float(3).sub(s.mul(2)))
+      }
+      const fade = hermite(age, 0, 1 / 0.12).mul(invHermite(age, 1, 1 / 0.55))
       const active = this.intensity.max(this.telegraph.mul(0.42))
       const gColor = smoke
-        ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), smoothstep(0.05, 0.5, age)).mul(this.dim)
-        : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), smoothstep(0, 0.72, age)).mul(this.dim)
+        ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45)).mul(this.dim)
+        : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)).mul(this.dim)
       const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
       const disc2 = Fn(() => {
         const out = float(0).toVar()
