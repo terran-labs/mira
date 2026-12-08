@@ -58,16 +58,26 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
   let lane = 0
   for (const strip of sources.strips) {
     const pts = strip.points
+    const off = strip.half * 0.82
     let key = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
       const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
       if (len < 1e-6) continue
-      const ux = dx / len, uz = dz / len, steps = Math.max(1, Math.round(len / 2.5))
+      const steps = Math.max(1, Math.round(len / 2.5))
+      const mx = a.x + dx * 0.5, mz = a.z + dz * 0.5
+      const wmx = size > 0 ? nearestImage(mx, cameraX, size) : mx
+      const wmz = size > 0 ? nearestImage(mz, cameraZ, size) : mz
+      const segLimit = reach + off + len * 0.5 + 1
+      const mdx = wmx - cameraX, mdz = wmz - cameraZ
+      if (mdx * mdx + mdz * mdz > segLimit * segLimit) {
+        key += steps * 2
+        continue
+      }
+      const ux = dx / len, uz = dz / len
       for (let s = 0; s < steps; s++) {
         const t = (s + 0.5) / steps, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
         // Just inside each edge: off the crust, where gas and sparks come up.
-        const off = strip.half * 0.82
         add(x - uz * off, y, z + ux * off, key++, lane)
         add(x + uz * off, y, z - ux * off, key++, lane + 1)
       }
@@ -75,10 +85,16 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     lane += 2
   }
   for (const disc of sources.discs) {
-    const steps = Math.max(6, Math.round(disc.radius * 2 * Math.PI / 2.5))
-    for (let i = 0; i < steps; i++) {
-      const a = i / steps * Math.PI * 2, r = Math.max(0, disc.radius - 1.2)
-      add(disc.x + Math.cos(a) * r, disc.surface, disc.z + Math.sin(a) * r, i, lane)
+    const r = Math.max(0, disc.radius - 1.2)
+    const wdx = (size > 0 ? nearestImage(disc.x, cameraX, size) : disc.x) - cameraX
+    const wdz = (size > 0 ? nearestImage(disc.z, cameraZ, size) : disc.z) - cameraZ
+    const lim = reach + r + 1
+    if (wdx * wdx + wdz * wdz <= lim * lim) {
+      const steps = Math.max(6, Math.round(disc.radius * 2 * Math.PI / 2.5))
+      for (let i = 0; i < steps; i++) {
+        const a = i / steps * Math.PI * 2
+        add(disc.x + Math.cos(a) * r, disc.surface, disc.z + Math.sin(a) * r, i, lane)
+      }
     }
     lane++
   }
@@ -165,8 +181,12 @@ export class LavaBankEmbers {
         const seed = float(instanceIndex).mul(7.31).toVar()
         const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5).toVar()
         If(n.greaterThan(0.25), () => {
-          const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
-          out.assign(envelope.mul(envelope).mul(tn.mul(tn).mul(float(3).sub(tn.mul(2)))))
+          const nf = float(1).toVar()
+          If(n.lessThan(0.85), () => {
+            const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
+            nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
+          })
+          out.assign(envelope.mul(envelope).mul(nf))
         })
       })
       return out
@@ -244,7 +264,16 @@ export class LavaBankEmbers {
       n++
     }
     this.embers.count = n
-    if (n) { this.embers.instanceMatrix.needsUpdate = true; if (this.embers.instanceColor) this.embers.instanceColor.needsUpdate = true }
+    if (n) {
+      this.embers.instanceMatrix.clearUpdateRanges()
+      this.embers.instanceMatrix.addUpdateRange(0, n * 16)
+      this.embers.instanceMatrix.needsUpdate = true
+      if (this.embers.instanceColor) {
+        this.embers.instanceColor.clearUpdateRanges()
+        this.embers.instanceColor.addUpdateRange(0, n * 3)
+        this.embers.instanceColor.needsUpdate = true
+      }
+    }
 
     // Fumes rise from the lowest-ranked places only, a few at a time.
     const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * shareFumes))
@@ -276,7 +305,16 @@ export class LavaBankEmbers {
       f++
     }
     this.fumes.count = f
-    if (f) { this.fumes.instanceMatrix.needsUpdate = true; if (this.fumes.instanceColor) this.fumes.instanceColor.needsUpdate = true }
+    if (f) {
+      this.fumes.instanceMatrix.clearUpdateRanges()
+      this.fumes.instanceMatrix.addUpdateRange(0, f * 16)
+      this.fumes.instanceMatrix.needsUpdate = true
+      if (this.fumes.instanceColor) {
+        this.fumes.instanceColor.clearUpdateRanges()
+        this.fumes.instanceColor.addUpdateRange(0, f * 3)
+        this.fumes.instanceColor.needsUpdate = true
+      }
+    }
   }
 
   dispose(): void {

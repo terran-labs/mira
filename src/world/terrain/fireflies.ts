@@ -105,9 +105,14 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     // Sentinel w = -1 marks culled/daytime/empty flies so flyLook skips duplicate reach & emergence checks.
     const out = vec4(origin, float(-1)).toVar()
     If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
-      const h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
-      const emerge = hermite(f.night, h4Half, 2).toVar()
-      const flying = invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06)
+      const emerge = float(1).toVar()
+      If(f.night.lessThan(0.999), () => {
+        emerge.assign(hermite(f.night, fract(turn.mul(11.9)).mul(0.5), 2))
+      })
+      const flying = float(1).toVar()
+      If(f.out.lessThan(0.999), () => {
+        flying.assign(invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06))
+      })
       // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
       const h1 = fract(turn.mul(1.37)).toVar()
       const oRel = origin.sub(cameraPosition).toVar()
@@ -180,12 +185,22 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared).toVar()
       // Skip fract hashes, emergence smoothsteps, sqrt, and firefly blink trig for fireflies beyond their fade radius.
       If(distSq.lessThan(goneAt.mul(goneAt)), () => {
-        const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar(), h4Half = fract(turn.mul(11.9)).mul(0.5).toVar()
+        const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar()
         const t = time
-        const emerge = hermite(f.night, h4Half, 2)
+        const emerge = float(1).toVar()
+        If(f.night.lessThan(0.999), () => {
+          emerge.assign(hermite(f.night, fract(turn.mul(11.9)).mul(0.5), 2))
+        })
         const dist = distSq.sqrt().toVar()
-        const inReach = invHermite(dist, goneAt.sub(drawnReachShared.mul(0.2)), float(5).div(drawnReachShared.max(1e-4)))
-        const flying = invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06)
+        const fadeStart = goneAt.sub(drawnReachShared.mul(0.2)).toVar()
+        const inReach = float(1).toVar()
+        If(dist.greaterThan(fadeStart), () => {
+          inReach.assign(invHermite(dist, fadeStart, float(5).div(drawnReachShared.max(1e-4))))
+        })
+        const flying = float(1).toVar()
+        If(f.out.lessThan(0.999), () => {
+          flying.assign(invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06))
+        })
         const shown = emerge.mul(inReach).mul(flying).toVar()
         If(shown.greaterThan(0.001), () => {
           const light = float(0).toVar()
@@ -195,8 +210,12 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
             const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017)))).toVar()
             const inStep = float(0).toVar()
             If(f.sync.greaterThan(0.001).and(fear.lessThan(0.999)), () => {
-              const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
-              inStep.assign(hermite(swell, 0.25, 1 / 0.55).mul(f.sync).mul(float(1).sub(fear)))
+              const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5).toVar()
+              If(swell.greaterThan(0.25), () => {
+                const sw = float(1).toVar()
+                If(swell.lessThan(0.8), () => { sw.assign(hermite(swell, 0.25, 1 / 0.55)) })
+                inStep.assign(sw.mul(f.sync).mul(float(1).sub(fear)))
+              })
             })
             const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
             const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94))))).toVar()
