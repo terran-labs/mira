@@ -69,6 +69,9 @@ import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
+import { seaReflections, ssrAmount } from './ssr'
+import { seaLevel } from '../../world/seaLevel'
+import { horizonState } from '../../world/curve'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
@@ -225,6 +228,8 @@ interface GraphSpec {
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
   fogScale: number
+  /** Sea reflection march steps (ssr.ts): 0 off. */
+  ssrSteps: number
   /** Slabs of the froxel volume (froxelFog.ts): 0 off. */
   froxelSlices: number
   temporalOn: boolean
@@ -290,7 +295,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, shaftRework: false, flareOn: false,
     aoOn: false, focusScale: 0.5, focusOn: false, light: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, temporalOn: false, aaMode: 0, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, ssrSteps: 0, froxelSlices: 0, temporalOn: false, aaMode: 0, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -376,6 +381,11 @@ export class PostChain {
     projInv: uniform(new THREE.Matrix4()),
     camWorld: uniform(new THREE.Matrix4()),
     camPos: uniform(new THREE.Vector3()),
+    /** The scene camera's projection and view, for the sea reflections' march (ssr.ts). */
+    proj: uniform(new THREE.Matrix4()),
+    camView: uniform(new THREE.Matrix4()),
+    /** (sea level, the sea sphere's radius or 0 when flat, 1 on a frozen sea, how much the reflections run). */
+    ssr: uniform(new THREE.Vector4()),
     prevView: uniform(new THREE.Matrix4()),
     prevProj: uniform(new THREE.Matrix4()),
     prevClipFromView: uniform(new THREE.Matrix4()),
@@ -434,6 +444,8 @@ export class PostChain {
   private terrainKindParam: Param<ParamValue> | undefined
   private terrainLookParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
+  private stormParam: Param<ParamValue> | undefined
+  private frozenParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
   // Several settings can change between draws, including a round trip to the same world.
   private worldRevision = 0
@@ -762,6 +774,15 @@ export class PostChain {
     // Volumetric fog is light through air: gone with the lens in water or lava, as the sun rays are.
     u.fog.value = spec.fogSteps > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
     u.focusSplit.value = cover === 'split' ? 1 : 0
+    // Sea reflections (ssr.ts): the sea as the scene draws it, and how much the pass runs this frame.
+    // (A lava sea has none. `hasLava` above is wider: it is also true of a water world with a volcano at its centre.)
+    if (spec.ssrSteps > 0) {
+      const sea = seaLevel(), radius = horizonState().R
+      const stormParam = this.stormParam ?? (this.stormParam = params.get('weather.storminess'))
+      const frozenParam = this.frozenParam ?? (this.frozenParam = params.get('world.seaFrozen'))
+      ;(u.ssr.value as THREE.Vector4).set(sea, radius > 1 ? radius + sea : 0, frozenParam?.value === true ? 1 : 0,
+        ssrAmount(effects, Number(seaKindVal ?? 1) === 0, inWater, camera.position.y - sea, Number(stormParam?.value ?? 0)) * fade)
+    } else (u.ssr.value as THREE.Vector4).set(0, 0, 0, 0)
     const focusNear = P.postUnderwaterFocusNear.value
     const focusFar = Math.max(P.postUnderwaterFocusFar.value, focusNear + 1)
     const focusDepth = Math.max(0, lens?.depth ?? 0)
@@ -877,6 +898,8 @@ export class PostChain {
     const vPostCloudLightTaps = preset ? postValue(P.postCloudLightTaps, preset) : P.postCloudLightTaps.value
     const vPostVolumetricFog = preset ? postValue(P.postVolumetricFog, preset) : P.postVolumetricFog.value
     const vPostVolumetricFogSteps = preset ? postValue(P.postVolumetricFogSteps, preset) : P.postVolumetricFogSteps.value
+    const vPostSsr = preset ? postValue(P.postSsr, preset) : P.postSsr.value
+    const vPostSsrSteps = preset ? postValue(P.postSsrSteps, preset) : P.postSsrSteps.value
     const vPostVolumetricFogScale = preset ? postValue(P.postVolumetricFogScale, preset) : P.postVolumetricFogScale.value
     const vPostContact = preset ? postValue(P.postContact, preset) : P.postContact.value
     const vPostOn = preset ? postValue(P.postOn, preset) : P.postOn.value
@@ -921,6 +944,8 @@ export class PostChain {
     const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
       : ZERO_FOG_SPEC
+    // Sea reflections (issue 432): the level gives the steps (PRESET_TABLE: 0 below Cinematic); post.ssr is the preview switch.
+    const ssrSteps = effects && Math.round(Number(vPostDebug)) === 0 && Number(vPostSsr) > 0 ? Math.max(0, Math.min(24, Math.round(Number(vPostSsrSteps)))) : 0
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
     const vFroxelSlices = preset ? postValue(P.postFroxelSlices, preset) : P.postFroxelSlices.value
@@ -939,18 +964,18 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|ssr${ssrSteps}|fx${froxelSlices}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.aoOn = aoOn; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
-      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.temporalOn = temporalOn; s.aaMode = aaMode
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.ssrSteps = ssrSteps; s.froxelSlices = froxelSlices; s.temporalOn = temporalOn; s.aaMode = aaMode
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       return s
     }
-    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, ssrSteps, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1240,6 +1265,8 @@ export class PostChain {
     ;(u.projInv.value as THREE.Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as THREE.Matrix4).copy(camera.matrixWorld)
     ;(u.camPos.value as THREE.Vector3).copy(camera.position)
+    ;(u.proj.value as THREE.Matrix4).copy(camera.projectionMatrix)
+    ;(u.camView.value as THREE.Matrix4).copy(camera.matrixWorldInverse)
     const now = performance.now()
     const dt = (now - this.lastAt) / 1000
     this.lastAt = now
@@ -1340,7 +1367,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, ssrSteps, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1615,6 +1642,13 @@ export class PostChain {
         return out
       })
       hdr = rcas(hdr)
+    }
+    if (ssrSteps > 0) {
+      // Sea reflections (ssr.ts): what stands over the sea, mirrored in it, before the clouds and the
+      // mist are drawn over both. Half resolution; skipped by one uniform when there is no sea to mirror.
+      const reflections = seaReflections(color, depth, u, ssrSteps)
+      disposables.push(reflections.target)
+      hdr = reflections.apply(hdr)
     }
     const cloudBanks = (this.sun as SunSource).fogLayers
     if (inlineCloud) {

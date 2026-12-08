@@ -84,6 +84,8 @@ surface (6 December 2026, #372).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+**The land stands in the sea (issue `#432` stage 2, 8 December 2026; beta preview `post.ssr`, Cinematic and Ultra).** With the preview on, the sea and sea ice mirror what stands over them on screen, not only the sky (`src/fx/post/ssr.ts`). The mirror is the calm sea's and thins as the weather rises. A reflection's share is Fresnel's, lifted as a grade (`SSR_HIT_POWER`) so the coast reads in the water of a small planet; looking down, the bed still shows. Lakes, pools, rivers, wet shores and glossy ground are not mirrored: the post chain cannot see where they are.
+
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
 
 - With the preview on, the air between the camera and a surface is the sky's own (`src/world/sky/aerialPerspective.ts`): the same Rayleigh and Mie settings, round the same sphere, so distance is blue on the Desert, Alpine, Archipelago and Ice, rust on Volcanic and the Badlands, violet on Obsidian, green on the Mire, and nothing at all on the Moon.

@@ -185,6 +185,14 @@ export const postVolumetricFog = defineParam({ id: 'post.volumetricFog', label: 
  * the sliders through uniforms, so changing it builds nothing.
  */
 export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook', label: 'Sun shaft look: 1 crisp, 2 golden, 3 dramatic, 0 sliders only', group: g, scope: c, default: 1, min: 0, max: 3, step: 1 })
+/**
+ * Screen-space reflections on the sea and sea ice (issue 432 stage 2, ssr.ts): cliffs, peaks and
+ * islands stand in the water under them. The preview switch: 0 in production, 1 in the beta. A
+ * level owns whether it runs: post.ssrSteps is 0 below Cinematic, which is off.
+ */
+export const postSsr = defineParam({ id: 'post.ssr', label: 'Reflections of the land in the sea (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+/** Steps each mirrored sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
+export const postSsrSteps = defineParam({ id: 'post.ssrSteps', label: 'Sea reflection march steps (0 off)', group: g, scope: c, default: 0, min: 0, max: 24, step: 1, deferred: true })
 /** Steps each sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 /**

@@ -209,6 +209,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
+  // Screen-space reflections on the sea (src/fx/post/ssr.ts, issue 432): a half resolution march of
+  // each sea pixel's mirrored sight line. Cinematic and Ultra only, as the volumetric fog is: High is
+  // over its GPU budget on the reference phone. post.ssr is the preview switch.
+  'post.ssrSteps': [0, 0, 0, 0, 10, 14],
   // The froxel volume (src/fx/post/froxelFog.ts, issue 403): slabs of depth, with two cells across
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
