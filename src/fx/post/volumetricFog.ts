@@ -220,7 +220,14 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
         If(allSky, () => {
           out.assign(quick.mul(visibility))
         }).Else(() => {
-          const within = (at: N, d: N): N => getViewPosition(at, d, projInv).length().min(reach)
+          // Sky samples (d >= 0.99995) always clamp to reach: skip getViewPosition mat4*vec4 + length().
+          const within = (at: N, d: N): N => Fn(() => {
+            const dist = reach.toVar()
+            If(d.lessThan(0.99995), () => {
+              dist.assign(getViewPosition(at, d, projInv).length().min(reach))
+            })
+            return dist
+          })()
           const here = within(p, d0).toVar()
           const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
           const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
@@ -454,7 +461,16 @@ export function volumetricFog(
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
         If(hasVolume, () => {
-          sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(above.mul(negInvFalloff)).mul(1 - FOG_ALTITUDE_FLOOR))))
+          If(above.lessThanEqual(0.001), () => {
+            sigma.assign(density)
+          }).Else(() => {
+            const fallArg = above.mul(negInvFalloff).toVar()
+            If(fallArg.greaterThan(-12), () => {
+              sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(fallArg).mul(1 - FOG_ALTITUDE_FLOOR))))
+            }).Else(() => {
+              sigma.assign(density.mul(FOG_ALTITUDE_FLOOR))
+            })
+          })
         })
         const lit = float(1).toVar()
         If(hasShadow, () => {
@@ -501,18 +517,36 @@ export function volumetricFog(
         // in shadow it is what the trough is cut from.
         const drawn = float(0).toVar()
         If(hasHaze, () => {
-          drawn.addAssign(hazeDensity.mul(exp(above.mul(negHazeInvHeight))))
+          If(above.lessThanEqual(0.001), () => {
+            drawn.addAssign(hazeDensity)
+          }).Else(() => {
+            const hArg = above.mul(negHazeInvHeight).toVar()
+            If(hArg.greaterThan(-12), () => {
+              drawn.addAssign(hazeDensity.mul(exp(hArg)))
+            })
+          })
         })
         if (banks && banksActive && negInvBankHeight) {
           If(banksActive, () => {
             const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
             const w1 = banks.weights.x.mul(bank.r).toVar()
             If(w1.greaterThan(1e-5), () => {
-              drawn.addAssign(w1.mul(exp(above.mul(negInvBankHeight))))
+              If(above.lessThanEqual(0.001), () => {
+                drawn.addAssign(w1)
+              }).Else(() => {
+                const bArg = above.mul(negInvBankHeight).toVar()
+                If(bArg.greaterThan(-12), () => { drawn.addAssign(w1.mul(exp(bArg))) })
+              })
             })
             const w2 = banks.weights.y.mul(bank.g).toVar()
             If(w2.greaterThan(1e-5), () => {
-              drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(valleySlope))))
+              const vAbove = max(above.sub(bank.b), 0).toVar()
+              If(vAbove.lessThanEqual(0.001), () => {
+                drawn.addAssign(w2)
+              }).Else(() => {
+                const vArg = vAbove.mul(valleySlope).toVar()
+                If(vArg.greaterThan(-12), () => { drawn.addAssign(w2.mul(exp(vArg))) })
+              })
             })
           })
         }

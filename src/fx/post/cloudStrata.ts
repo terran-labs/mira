@@ -574,7 +574,7 @@ export function cloudVolumeStrata(
         If(w.greaterThan(0.35), () => { topProf.assign(invHermite(w, 0.35, 1 / 0.65)) })
         const profile = baseProf.mul(topProf).toVar()
         const anvilH = float(0).toVar()
-        If(h.greaterThan(0.6), () => {
+        If(atlasAnvilScale.greaterThan(0.001).and(h.greaterThan(0.6)), () => {
           If(h.lessThan(0.9), () => { anvilH.assign(hermite(h, 0.6, 1 / 0.3)) }).Else(() => { anvilH.assign(1) })
         })
         const local = clamp(
@@ -585,37 +585,43 @@ export function cloudVolumeStrata(
         If(profile.mul(local).greaterThan(0.004), () => {
           // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
           const need = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT)).sub(blur.mul(0.5)).toVar()
-          // The noise is the same size up as across, so a head is a ball; the wind carries it, and it
-          // turns over slowly as it goes.
-          const placeXZ = horizontal.mul(tileScale).add(driftTile)
-          const place = vec3(placeXZ.x, lift.mul(tileScale).add(evShape), placeXZ.y).toVar()
-          const shape = shapeNode.sample(place).level(float(0)).toVar()
-          If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
-            const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
-            // The base shape with creases cut into it by the cell noise.
-            const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
-            If(body.greaterThan(need), () => {
-              const edge = w.mul(0.03).add(0.025).add(blur.mul(1.5)).toVar()
-              const diff = body.sub(need).toVar()
-              const dense = float(1).toVar()
-              If(diff.lessThan(edge), () => {
-                const td = diff.div(edge).toVar()
-                dense.assign(td.mul(td).mul(float(3).sub(td.mul(2))))
-              })
-              If(coarse.greaterThan(0.5), () => {
-                result.assign(dense.mul(density))
-              }).Else(() => {
-                const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
-                const kept = dense.toVar()
-                If(detailWeight.greaterThan(0.001), () => {
-                  const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0))
-                  const fine = dot(wisps.rgb, OCTAVE_WEIGHTS)
-                  // Curls at the base, round billows above: the detail turns over with height.
-                  const eaten = mix(fine, float(1).sub(fine), clamp(h.mul(4), 0, 1)).mul(detailWeight).toVar()
-                  // Eats most where the cloud is thin (its edge) and leaves the core whole.
-                  kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
+          // Exact upper bound: shape.r is in [0, 1], so shape.r + CREASE_CUT * 0.5 <= 1 + CREASE_CUT * 0.5.
+          // Skip the 3D shape atlas fetch on thin top/base fringe steps where need cannot be cleared.
+          If(need.lessThan(1 + CREASE_CUT * 0.5), () => {
+            // The noise is the same size up as across, so a head is a ball; the wind carries it, and it
+            // turns over slowly as it goes.
+            const placeXZ = horizontal.mul(tileScale).add(driftTile)
+            const place = vec3(placeXZ.x, lift.mul(tileScale).add(evShape), placeXZ.y).toVar()
+            const shape = shapeNode.sample(place).level(float(0)).toVar()
+            If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
+              const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
+              // The base shape with creases cut into it by the cell noise.
+              const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
+              If(body.greaterThan(need), () => {
+                const edge = w.mul(0.03).add(0.025).add(blur.mul(1.5)).toVar()
+                const diff = body.sub(need).toVar()
+                const dense = float(1).toVar()
+                If(diff.lessThan(edge), () => {
+                  const td = diff.div(edge).toVar()
+                  dense.assign(td.mul(td).mul(float(3).sub(td.mul(2))))
                 })
-                result.assign(kept.mul(density).mul(h.mul(0.6).add(0.7)))
+                If(coarse.greaterThan(0.5), () => {
+                  result.assign(dense.mul(density))
+                }).Else(() => {
+                  const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
+                  const kept = dense.toVar()
+                  // When dense == 1 (interior steps where diff >= edge), (1 - 0) / (1 - 0.6 * eaten) >= 1,
+                  // so clamp(..., 0, 1) is identically 1: skip the 3D detail atlas fetch completely.
+                  If(detailWeight.greaterThan(0.001).and(dense.lessThan(0.9999)), () => {
+                    const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0))
+                    const fine = dot(wisps.rgb, OCTAVE_WEIGHTS)
+                    // Curls at the base, round billows above: the detail turns over with height.
+                    const eaten = mix(fine, float(1).sub(fine), clamp(h.mul(4), 0, 1)).mul(detailWeight).toVar()
+                    // Eats most where the cloud is thin (its edge) and leaves the core whole.
+                    kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
+                  })
+                  result.assign(kept.mul(density).mul(h.mul(0.6).add(0.7)))
+                })
               })
             })
           })
@@ -1116,9 +1122,14 @@ export function cloudVolumeStrata(
           // The full-resolution shell pass still needs the original deck transmission.
           out.assign(vec4(radiance, float(1).sub(transmission)))
         } else {
-          const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
-          const gain = mix(float(1), deepGain, night).toVar()
-          out.assign(vec4(radiance.mul(gain), float(1).sub(transmission).mul(gain).min(1)))
+          const opacity = float(1).sub(transmission).toVar()
+          If(night.greaterThan(0.001), () => {
+            const deepGain = nightColumnGain<N>(transmission, x => x.add(1), (a, b) => a.mul(b))
+            const gain = mix(float(1), deepGain, night).toVar()
+            out.assign(vec4(radiance.mul(gain), opacity.mul(gain).min(1)))
+          }).Else(() => {
+            out.assign(vec4(radiance, opacity))
+          })
         }
       })
     })

@@ -56,7 +56,8 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       const d11 = depth.sample(tap11).level(float(0)).r.toVar()
       // Interior cloud pixels entirely over open sky have identical depth across all 5 samples:
       // all bilateral compatibility weights are 1, so the hardware bilinear sample is exact.
-      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+      const sky0 = d0.greaterThanEqual(0.99995).toVar()
+      const allSky = sky0.and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
       If(allSky, () => {
         out.assign(quick.mul(visibility))
       }).Else(() => {
@@ -73,12 +74,20 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
           [tap11, d11, fraction.x, fraction.y],
         ]
         for (const [tap, td, wx, wy] of taps) {
-          const tapDistance = getViewPosition(tap, td, projInv).length()
-          const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
-          // Skip Hermite on smooth surfaces (relDiff <= 0.05 => 1) and skip volume texture fetch on depth jumps (relDiff >= 0.2 => 0).
-          If(relDiff.lessThan(0.2), () => {
-            const compatible = float(1).toVar()
-            If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.2, 1 / 0.15)) })
+          const compatible = float(0).toVar()
+          // Skip getViewPosition mat4*vec4 + length() when both centre and tap lie on open sky.
+          If(sky0.and(td.greaterThanEqual(0.99995)), () => {
+            compatible.assign(1)
+          }).Else(() => {
+            const tapDistance = getViewPosition(tap, td, projInv).length()
+            const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
+            // Skip Hermite on smooth surfaces (relDiff <= 0.05 => 1) and skip volume fetch on depth jumps (relDiff >= 0.2 => 0).
+            If(relDiff.lessThan(0.2), () => {
+              If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.2, 1 / 0.15)) })
+                .Else(() => { compatible.assign(1) })
+            })
+          })
+          If(compatible.greaterThan(0), () => {
             const weight = wx.mul(wy).mul(compatible).toVar()
             sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
           })
