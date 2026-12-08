@@ -181,9 +181,14 @@ function meanExp(ac: N, ec: N, ap: N): N {
   const apv = ap.toVar() as N
   const d = apv.sub(ac).toVar() as N
   const out = float(0).toVar() as N
-  // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level).
+  // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level)
+  // and skip exp(-ap) when ap >= 14 (exp(-14) < 8.4e-7, high peaks or above valley banks).
   If(abs(d).lessThan(1e-3), () => {
     out.assign(ec.mul(float(1).sub(d.mul(0.5))))
+  }).ElseIf(apv.greaterThanEqual(14), () => {
+    If(ec.greaterThan(1e-6), () => {
+      out.assign(ec.div(d))
+    })
   }).Else(() => {
     out.assign(ec.sub(exp(apv.negate())).div(d))
   })
@@ -450,12 +455,21 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const out = vec3(1).toVar() as N
     If((aerialDensity as N).greaterThan(1e-7), () => {
       If(tau.greaterThan(1e-7).or(tauA.greaterThan(1e-7)), () => {
-        out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+        // Saturated horizon pixels (tau >= 14 => exp(-14) < 8.4e-7) skip vec3 exp().
+        If(tau.greaterThanEqual(14), () => {
+          out.assign(vec3(0))
+        }).Else(() => {
+          out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+        })
       })
     }).Else(() => {
       If(tau.greaterThan(1e-7), () => {
-        const s = exp(tau.negate()).toVar()
-        out.assign(vec3(s, s, s))
+        If(tau.greaterThanEqual(14), () => {
+          out.assign(vec3(0))
+        }).Else(() => {
+          const s = exp(tau.negate()).toVar()
+          out.assign(vec3(s, s, s))
+        })
       })
     })
     return out

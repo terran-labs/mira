@@ -89,7 +89,10 @@ const lutNode: N = texture(lutTexture)
 /** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
 export function writeAtmoLut(lut: AtmoLut): void {
   const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
-  for (let i = 0; i < lutData.length; i++) lutData[i] = toHalfFloat(src[i])
+  for (let i = 0; i < lutData.length; i++) {
+    const v = src[i]
+    lutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
+  }
   lutTexture.needsUpdate = true
 }
 
@@ -177,8 +180,12 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
         If(stepSun.greaterThan(1e-4), () => {
           const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-          const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
-          light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+          const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
+          // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
+          If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
+            const gone = exp(ext)
+            light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+          })
         })
         colR.addAssign(dR)
         colM.addAssign(dM)
