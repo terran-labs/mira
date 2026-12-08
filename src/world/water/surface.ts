@@ -419,7 +419,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
   const invShoreFade = uniform(1 / Math.max(1e-3, waterShoreFade.value)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, waterShoreFade.value))
   const shoreOffset = uniform(waterShoreFoamOffset.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamOffset.value)
+  const invShoreRoll = uniform(1 / Math.max(1e-3, waterShoreFoamOffset.value + 0.2)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, waterShoreFoamOffset.value + 0.2))
   const shoreWidth = uniform(waterShoreFoamWidth.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamWidth.value)
+  const invShoreHalf = uniform(2 / Math.max(1e-3, waterShoreFoamWidth.value)).setGroup(renderGroup).onRenderUpdate(() => 2 / Math.max(1e-3, waterShoreFoamWidth.value))
   const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
 
   // Water depth at rest, per pixel, from the height field itself.
@@ -484,7 +486,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
   const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
-  const underWindowCos = uniform(innerCos()).setGroup(renderGroup).onRenderUpdate(innerCos)
+  const invUnderWindowSpan = () => 1 / Math.max(1e-4, innerCos() - Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
+  const invUnderWindow = uniform(invUnderWindowSpan()).setGroup(renderGroup).onRenderUpdate(invUnderWindowSpan)
+  const capParamsVec = new THREE.Vector4(0.68, 1 / 0.26, 0.55, 1 / 0.29)
+  const capParams = uniform(capParamsVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const w = currentSeaDetailSnapshot().windStrength
+    return capParamsVec.set(0.68 - w * 0.16, 1 / (0.26 + w * 0.08), 0.55 - w * 0.22, 1 / (0.29 + w * 0.08))
+  })
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7).normalize()).setGroup(renderGroup)
   const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
@@ -864,7 +872,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Foam: only visible from above (faceDirection > 0); underwater underside pixels skip all foam noises.
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
-  const capCrest = smoothstep(float(0.68).sub(seaWindStrength.mul(0.16)), float(0.94).sub(seaWindStrength.mul(0.08)), crestN)
+  const capCrest = hermite(crestN, capParams.x, capParams.y)
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
   // Guard foam breakup 3D Simplex noise so deep calm sea pixels and underwater underside pixels skip it.
   const breakup = (mode === 'river'
@@ -912,7 +920,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const fromBand = abs(toShore.add(wobble.mul(half.mul(0.3))).add(lapping.mul(half.mul(0.5))).sub(shoreOffset)).toVar()
       If(fromBand.lessThan(half).and(depth.greaterThan(0)), () => {
         const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
-        const profile = float(1).sub(smoothstep(0, half, fromBand)).toVar()
+        const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
         band.assign(profile.mul(profile).mul(hermite(lace.mul(0.7).add(broken.mul(0.4)), 0.42, 1 / 0.38)).mul(shoreFoam).mul(0.8))
       })
     })
@@ -932,7 +940,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
         const broken = hermite(lace.mul(0.7).add(breakup.mul(0.4)), 0.42, 1 / 0.38)
         // Feathered both ways from the middle: no edge, inner or outer, is ever a line.
-        const profile = float(1).sub(smoothstep(0, half, fromBand)).toVar()
+        const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
         f.assign(profile.mul(profile).mul(broken))
       })
       return f
@@ -955,7 +963,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         If(d.lessThan(2.6), () => {
           const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
           const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5), 0.88, 1 / 0.11)
-          const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(smoothstep(0, shoreOffset.add(0.2), toShore)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+          const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
           f.assign(max(spill, roll))
         })
       })
@@ -968,7 +976,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       If(faceDirection.greaterThan(0).and(mayCap), () => {
         const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
         const steepness = slopeSq.sqrt()
-        const capBreakup = smoothstep(float(0.55).sub(seaWindStrength.mul(0.22)), float(0.84).sub(seaWindStrength.mul(0.14)), breakup)
+        const capBreakup = hermite(breakup, capParams.z, capParams.w)
         const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
         f.assign(capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2)))
       })
@@ -1049,7 +1057,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     If(faceDirection.lessThan(0), () => {
       const lookUp = toCam.negate().mul(invDist).toVar()
       const cosUp = lookUp.dot(upNormal).toVar()
-      const win = smoothstep(underTirCos, underWindowCos, cosUp).toVar()
+      const win = hermite(cosUp, underTirCos, invUnderWindow).toVar()
       const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
       const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
       const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
