@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, smoothstep, varying, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -331,10 +331,11 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   const under = attribute('poolBeneath', 'float') as N
   const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
-  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight) and 1/reach^2 to one vertex varying.
-  const vPoolParams = varying(vec2(
+  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight), 1/reach^2, and 1/(1 - cosSpread) to one vertex varying.
+  const vPoolParams = varying(vec3(
     (attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK),
     float(1).div(max(axisA.w.mul(axisA.w), float(1e-6))),
+    float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
   ), 'vPoolParams') as N
   const slope = attribute('poolSlope', 'vec3') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
@@ -357,7 +358,8 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
         If(cosAng.greaterThan(lampA.w), () => {
           const facingNum = l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).toVar() as N
           If(facingNum.greaterThan(0), () => {
-            const spot = smoothstep(lampA.w, float(1), cosAng) as N
+            const spotT = clamp(cosAng.sub(lampA.w).mul(vPoolParams.z), 0, 1).toVar() as N
+            const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2))) as N
             // A rising slope can face the lamp even above its elevation.
             const facing = facingNum.mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))) as N
             const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar() as N

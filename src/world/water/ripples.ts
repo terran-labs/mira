@@ -134,8 +134,14 @@ export class Ripples {
         const absLocal: any=local.abs().toVar()
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const p=local.mul(this.invExtent).add(.5).toVar()
-          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
-          out.assign(this.sampleHeight(p,lighting).mul(e2.x.mul(e2.y)).mul(this.active))
+          const margin=vec2(.5).sub(absLocal.mul(this.invExtent)).toVar()
+          const edge=float(1).toVar()
+          // Inner 88% of the ripple window (margin >= 0.06 on both axes, 77.4% of area) has edge === 1.
+          If(margin.x.min(margin.y).lessThan(0.06),()=>{
+            const e2=vec2Hermite0(margin, 1 / 0.06).toVar()
+            edge.assign(e2.x.mul(e2.y))
+          })
+          out.assign(this.sampleHeight(p,lighting).mul(edge).mul(this.active))
         })
       })
       return out
@@ -154,8 +160,13 @@ export class Ripples {
         const absLocal: any=local.abs().toVar()
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const p=local.mul(this.invExtent).add(.5).toVar()
-          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
-          out.assign(this.sampleHeight(p,false).mul(e2.x.mul(e2.y)).mul(this.active).mul(this.lift))
+          const margin=vec2(.5).sub(absLocal.mul(this.invExtent)).toVar()
+          const edge=float(1).toVar()
+          If(margin.x.min(margin.y).lessThan(0.06),()=>{
+            const e2=vec2Hermite0(margin, 1 / 0.06).toVar()
+            edge.assign(e2.x.mul(e2.y))
+          })
+          out.assign(this.sampleHeight(p,false).mul(edge).mul(this.active).mul(this.lift))
         })
       })
       return out
@@ -176,8 +187,13 @@ export class Ripples {
         If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
           const coord=local.mul(this.invExtent).add(.5).toVar()
           const inv=this.invCells
-          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
-          const scale=this.slopeScale.mul(e2.x.mul(e2.y))
+          const margin=vec2(.5).sub(absLocal.mul(this.invExtent)).toVar()
+          const edge=float(1).toVar()
+          If(margin.x.min(margin.y).lessThan(0.06),()=>{
+            const e2=vec2Hermite0(margin, 1 / 0.06).toVar()
+            edge.assign(e2.x.mul(e2.y))
+          })
+          const scale=this.slopeScale.mul(edge)
           // Difference total (r) and calm (b) channels together, then apply wakeSheen once to the vec2 gradient.
           const sR=this.source.sample(coord.add(vec2(inv,0))).level(float(0)).rb
           const sL=this.source.sample(coord.sub(vec2(inv,0))).level(float(0)).rb
