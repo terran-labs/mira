@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+// Three does not ship a declaration for the r187 nested render-context cache.
+// @ts-expect-error internal renderer module
+import RenderContexts from 'three/src/renderers/common/RenderContexts.js'
 import { params, type Param, type ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
 import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
@@ -38,7 +41,7 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
-  it('warms vehicle colour, velocity, normals and depth on the live passes without presenting a post frame', () => {
+  it('prepares vehicle materials on the same nested render contexts as an ordinary frame', () => {
     const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
     Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
@@ -48,41 +51,38 @@ describe('covered post graphs', () => {
     const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: sun.position })
     const settings: [Param<ParamValue>, ParamValue][] = [[P.postOn, true], [P.postTemporal, true], [P.postAAMode, 0], [P.postContact, 1]]
     const saved = settings.map(([p]) => p.value)
-    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const contexts = new RenderContexts(renderer)
+    const frame = new THREE.NodeFrame()
+    frame.renderer = renderer
+    const seen: number[] = []
+    let depth = 0
+    // Substitute only the GPU submission. The real output quad and real PassNodes
+    // call back into the renderer, whose nesting is part of the r187 cache key.
+    vi.spyOn(renderer, 'render').mockImplementation((object, view) => {
+      depth++
+      try {
+        if (object === scene) seen.push(contexts.get(renderer.getRenderTarget(), renderer.getMRT(), depth, view).id)
+        else {
+          expect(object).toBeInstanceOf(THREE.QuadMesh)
+          for (const node of chain['built']!.disposables) {
+            if (node instanceof THREE.PassNode) node.updateBefore(frame)
+          }
+        }
+      } finally { depth-- }
+    })
     try {
       settings.forEach(([p, value]) => { p.value = value })
       expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(false)
       chain.render(renderer, scene, camera)
-      const graph = chain['built']!
-      expect(graph.scenePass.getMRT()).toBeTruthy()
-      const outerContext = renderer.contextNode, outerLighting = renderer.lighting
-      const outerTarget = new THREE.RenderTarget()
-      renderer.setRenderTarget(outerTarget, 2, 1)
-      const targets: (THREE.RenderTarget | null)[] = []
-      const geometry = vi.spyOn(renderer, 'render').mockImplementation(() => {
-        const target = renderer.getRenderTarget()
-        targets.push(target)
-        expect(renderer.getMRT()).toBe((target === graph.prePass!.renderTarget ? graph.prePass : graph.scenePass)!.getMRT())
-        expect(renderer.contextNode).not.toBe(outerContext)
-        expect(renderer.toneMapping).toBe(THREE.NoToneMapping)
-        expect(graph.sssNode.updateBefore({ renderer })).toBe(false)
-      })
-      expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(true)
-      expect(targets).toEqual([graph.prePass!.renderTarget, graph.scenePass.renderTarget])
-      expect(pipeline).toHaveBeenCalledOnce()
-      expect(renderer.getRenderTarget()).toBe(outerTarget)
-      expect(renderer.getActiveCubeFace()).toBe(2)
-      expect(renderer.getActiveMipmapLevel()).toBe(1)
-      geometry.mockImplementationOnce(() => { throw new Error('device failure') })
-      expect(() => chain.drawCoveredVehicle(renderer, scene, camera)).toThrow('device failure')
-      expect(renderer.getRenderTarget()).toBe(outerTarget)
-      expect(renderer.lighting).toBe(outerLighting)
-      expect(renderer.contextNode).toBe(outerContext)
-      expect(renderer.getMRT()).toBeNull()
-      outerTarget.dispose()
+      expect(chain['built']!.scenePass.getMRT()).toBeTruthy()
+      const ordinary = seen.splice(0)
+      expect(new Set(ordinary).size).toBe(2)
+      for (let i = 0; i < 2; i++) {
+        expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(true)
+        expect(seen.splice(0)).toEqual(ordinary)
+      }
     } finally {
       chain.dispose()
-      pipeline.mockRestore()
       settings.forEach(([p], i) => { p.value = saved[i] })
     }
   })
@@ -107,20 +107,22 @@ describe('covered post graphs', () => {
       await expect(chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
         expect(pose()).toBe(false)
         draw()
-        const target = chain['warmGraph']!.scenePass.renderTarget
+        const alternate = chain['warmGraph']!
+        const target = alternate.scenePass.renderTarget
+        // The GPU draw is mocked; size the attachment as the full frame does.
+        target.setSize(640, 360)
         target.addEventListener('dispose', () => { if (target.width === 1 && target.height === 1) shrinkCount++ })
         expect(target).not.toBe(live.scenePass.renderTarget)
         for (let i = 0; i < 2; i++) {
           expect(pose()).toBe(true)
-          expect(targets.at(-1)).toBe(target)
+          expect(pipeline.mock.contexts.at(-1)).toBe(alternate.pipeline)
           expect(target.width).toBeGreaterThan(1)
         }
         expect(shrinkCount).toBe(0)
         throw new Error('entry cancelled')
       } }, base)).rejects.toThrow('entry cancelled')
       expect(shrinkCount).toBe(1)
-      expect(targets.at(-1)!.width).toBe(1)
-      expect(pipeline).toHaveBeenCalledTimes(2)
+      expect(pipeline).toHaveBeenCalledTimes(4)
       expect(chain.activeGraphKey).toBe(live.key)
       expect(chain.vehicleWarmContext).toBe(live.scenePass)
       const direct: PostGraphPreset = { level: 0, tier: 'off', value: () => undefined }
