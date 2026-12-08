@@ -45,6 +45,12 @@ it.each([
   expect(room.channel).toBe(hostChannel)
   expect(host.welcome.params[preview.def.id]).toBe(enabled)
   expect(guest.welcome.params[preview.def.id]).toBe(enabled)
+  expect(world['jet.subMode']).toBe(enabled)
+  expect(guest.welcome.params['jet.subMode']).toBe(enabled)
+  for (const knob of ['topSpeed', 'thrust', 'grip', 'ballast', 'pitch', 'yaw', 'bank']) {
+    const id = 'jet.sub.' + knob
+    expect(world[id], id).toBe(params.get(id)!.def.default)
+  }
   const mushroomSpring = 'world.mushroomSpringUpgrade'
   expect(world[mushroomSpring]).toBe(enabled)
   expect(guest.welcome.params[mushroomSpring]).toBe(enabled)

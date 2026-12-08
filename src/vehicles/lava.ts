@@ -1,4 +1,6 @@
 import { buggySkipCoastDrag, hoverSubMode } from '../../shared/previewParams'
+import { jetSubMode } from '../../shared/jetSubParams'
+import { JET_WATERLINE } from './hover/subPhysics'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
@@ -377,6 +379,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // The submarine controller owns water forces; the contact and heat state above still applies.
  if(type==='water' && kind==='hovercraft' && wingsOpen && hoverSubMode.value)return
  if(type==='water'&&waterSinking.value){
+  if(kind==='jet' && !wingsOpen && jetSubMode.value>0 && surface>p.y+JET_WATERLINE)return
   // Airborne jets/hovercraft well above the water cannot touch any 0.8x1.2 hull corner: skip FFI and wave queries.
   if(!Number.isFinite(surface)||p.y>surface+4)return
   const isKin = knownKinematic ?? body.isKinematic()
