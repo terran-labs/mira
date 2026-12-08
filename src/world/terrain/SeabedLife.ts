@@ -14,10 +14,11 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
-import { reactiveFauna, thermalVents, waterKelpMorph } from '../../../shared/previewParams'
+import { reactiveFauna, thermalVents, waterKelpMorph, waterShaftContact } from '../../../shared/previewParams'
+import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts } from './seaShaft'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, clamp, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -1658,6 +1659,13 @@ export class SeabedLife implements System {
   private anchorZ = Infinity
 
   interact(body: RAPIER.RigidBody, dt: number): void {
+    // Flexible shafts (issue 417, seaShaft.ts): kelp, seaweed and plumes at any height. With the
+    // setting at 0 the sea is as shipped: kelp's own resistance below.
+    const flexible = waterShaftContact.value
+    if (flexible > 0 && this.shafts) {
+      if (body.translation().y <= this.builtSea + 1.5) this.shafts.step(body, dt, flexible, Math.max(0, Math.min(1, waterSeabedLife.value)))
+      return
+    }
     if (this.holdfasts.size === 0) return
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
@@ -1729,6 +1737,8 @@ export class SeabedLife implements System {
     }
   }
   private kelpBuckets: SeabedKelpItem[][] = []
+  /** Every tall plant's shaft, for a vehicle to brush (seaShaft.ts). */
+  private shafts: SeaShafts | null = null
 
   private readonly group = new THREE.Group()
   private readonly cobbleGeo = buildCobbleGeometry()
@@ -1831,6 +1841,8 @@ export class SeabedLife implements System {
       float(1).sub(hermite(x, e1, invSpan))
     const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
+    /** 1 with flexible shafts on (water.shaftContact, issue 417): plants curve at the height they are touched. */
+    const shaftBendU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
     /**
      * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
      * vector pointing forward and outward during travel, or radially outward at rest,
@@ -2069,7 +2081,22 @@ export class SeabedLife implements System {
 
       // A vehicle close by parts the plant away from itself. Linear up the plant, and further
       // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
-      const lean = leanAway(fOrig, fOrig.w, u).mul(u).mul(fOrig.w.mul(0.16).add(1.4)).toVar()
+      // With flexible shafts (issue 417, seaShaft.ts shaftBend and shaftPush) the plant curves
+      // aside at the height the vehicle is at: upright where it leaves the bed, out to the full
+      // push at the touch, and trailing a little back above it. Behind a uniform: no shader is
+      // built when the setting changes.
+      const leanShape: N = Fn(() => {
+        const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
+        If(shaftBendU.greaterThan(0.5), () => {
+          const touch = clamp(vehiclePosU.y.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
+          const below = clamp(u.div(touch), 0, 1).toVar()
+          const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
+          const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
+          shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
+        })
+        return shape
+      })()
+      const lean = leanAway(fOrig, fOrig.w, u).mul(leanShape).toVar()
 
       const totX = swayX.add(lean.x).toVar()
       const totZ = swayZ.add(lean.y).toVar()
@@ -2276,6 +2303,7 @@ export class SeabedLife implements System {
     this.anchorX = this.anchorZ = Infinity
     this.kelp = []
     this.kelpBuckets = []
+    this.shafts = null
     for (const p of this.patches) {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
@@ -2544,6 +2572,14 @@ export class SeabedLife implements System {
     for (const plant of layout.kelp) kelpBuckets[patchIdx(plant.x, plant.z)].push(plant)
     for (const bucket of kelpBuckets) {
       bucket.forEach((plant, index) => this.visibleFrom.set(plant, (index + 0.5) / bucket.length))
+    }
+    // The same order again for the shafts a vehicle brushes (seaShaft.ts): a plant that is not drawn does not touch.
+    const shafts = this.shafts = new SeaShafts(data.size)
+    for (const bucket of kelpBuckets) for (const plant of bucket) shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.girth, kind: 'kelp', from: this.visibleFrom.get(plant)! })
+    for (const [list, kind] of [[layout.seaweed, 'seaweed'], [layout.lanterns, 'lantern']] as const) {
+      const buckets: (typeof list)[] = Array.from({ length: PATCHES * PATCHES }, () => [])
+      for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
+      for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
     this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
     this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)

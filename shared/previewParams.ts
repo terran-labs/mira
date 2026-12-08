@@ -270,6 +270,18 @@ export const sceneryStemStrength = defineParam<number>({
   id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * Issue 417. The sea's tall plants (kelp, seaweed, lantern plumes) have flexible shafts
+ * (src/world/terrain/seaShaft.ts): a vehicle that brushes one at any height is pushed off it
+ * softly and slowed a little, more near the root and less near the top, and the plant is drawn
+ * curving aside at the height it was touched. 0 is the sea as shipped: kelp's own resistance at
+ * its root line and plants that lean from the root. A world setting: it is a force on vehicles,
+ * the same for everyone in a room.
+ */
+export const waterShaftContact = defineParam<number>({
+  id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
+})
 export const sceneryBrushStrength = defineParam<number>({
   id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,

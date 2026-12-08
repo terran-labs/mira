@@ -71,6 +71,29 @@ export function contact(part: SceneryPart, scale: number, dx: number, dz: number
 const _probe = { x: 0, y: 0, z: 0 }
 const _impulse = { x: 0, y: 0, z: 0 }
 
+/**
+ * How far a point is from a vehicle's chassis, metres: its nearest solid collider at its
+ * current orientation. Negative inside one. Infinity for a body with no solid collider.
+ */
+export function chassisGap(body: RigidBody, point: { x: number; y: number; z: number }): number {
+  let gap = Infinity
+  const numColliders = body.numColliders()
+  for (let i = 0; i < numColliders; i++) {
+    const collider = body.collider(i)
+    if (collider.isSensor()) continue
+    const hit = collider.projectPoint(point, false)
+    if (!hit) continue
+    const hp = hit.point
+    const hx = hp.x - point.x, hy = hp.y - point.y, hz = hp.z - point.z
+    const sepSq = hx * hx + hy * hy + hz * hz
+    if (!hit.isInside && gap > 0 && sepSq >= gap * gap) continue
+    const separation = Math.sqrt(sepSq)
+    const signed = hit.isInside ? -separation : separation
+    if (signed < gap) gap = signed
+  }
+  return gap
+}
+
 /** Use the actual chassis at its current orientation, including a nose-first approach. */
 export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number, dx: number, dz: number,
   radius: number, vx: number, vz: number, dt: number) {
@@ -79,21 +102,7 @@ export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number
   if (d2 > maxR * maxR || !body.isDynamic()) return
   const p = body.translation()
   _probe.x = p.x - dx; _probe.y = p.y; _probe.z = p.z - dz
-  let gap = Infinity
-  const numColliders = body.numColliders()
-  for (let i = 0; i < numColliders; i++) {
-    const collider = body.collider(i)
-    if (collider.isSensor()) continue
-    const hit = collider.projectPoint(_probe, false)
-    if (!hit) continue
-    const hp = hit.point
-    const hx = hp.x - _probe.x, hy = hp.y - _probe.y, hz = hp.z - _probe.z
-    const sepSq = hx * hx + hy * hy + hz * hz
-    if (!hit.isInside && gap > 0 && sepSq >= gap * gap) continue
-    const separation = Math.sqrt(sepSq)
-    const signed = hit.isInside ? -separation : separation
-    if (signed < gap) gap = signed
-  }
+  const gap = chassisGap(body, _probe)
   if (gap >= radius) return
   return contact(part, scale, dx, dz, Math.sqrt(d2) + radius - gap, vx, vz, dt)
 }
