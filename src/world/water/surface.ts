@@ -38,7 +38,7 @@ import {
   waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
-import { bentGrazing, curveInverseRadius } from '../curve'
+import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'

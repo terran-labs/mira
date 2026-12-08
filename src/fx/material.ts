@@ -802,7 +802,7 @@ export function fireLookNodes(): FireLookNodes {
   const keys = ['width', 'height', 'flow', 'grain', 'filament', 'reach', 'light', 'cover', 'warmth', 'haze', 'emberSize', 'emberLight', 'smoke'] as const
   const group = (u: unknown, read: () => number) => (u as { setGroup(g: unknown): { onRenderUpdate(f: () => number): F } }).setGroup(renderGroup).onRenderUpdate(read)
   const readAspect = () => { const fl = p.fireLook(); return Math.max(fl.height / Math.max(1e-4, fl.width), 0.6) }
-  const entries = keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])
+  const entries: [string, F][] = keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])
   entries.push(['aspect', group(uniform(readAspect()), readAspect)])
   return fireLookShared = Object.fromEntries(entries) as unknown as FireLookNodes
 }
