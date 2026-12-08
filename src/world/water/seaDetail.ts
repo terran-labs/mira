@@ -396,12 +396,13 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
   return patchAtWind(along, across)
 }
 
-function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>, along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
+function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>, along: THREE.Node<'float'>, across: THREE.Node<'float'>, c3In?: THREE.Node<'float'>, invCell2In?: THREE.Node<'float'>) {
   const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6)).toVar()
   const wx = mx_noise_float(q).toVar()
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
   const d = float(0).toVar()
-  const c3 = cell.mul(3).toVar(), invCell2 = float(0.5).div(cell.max(1e-5)).toVar()
+  const c3 = c3In ?? cell.mul(3).toVar()
+  const invCell2 = invCell2In ?? float(0.5).div(cell.max(1e-5)).toVar()
   const addChop = (i: number) => {
     const length = CHOP[i][0]
     const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
@@ -539,7 +540,7 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
  * the surface the physics floats on. Phase-warped by the same noise as the chop's normals, so
  * the shapes you see are the ones the light picks out. Nothing at the levels without detail.
  */
-export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere?: THREE.Node<'float'>) => Fn(() => {
+export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere?: THREE.Node<'float'>, c3In?: THREE.Node<'float'>, invCell2In?: THREE.Node<'float'>) => Fn(() => {
   const out = float(0).toVar()
   const strength = chop.mul(visual).clamp(0, 1).mul(detailOn).toVar()
   // Reject coarse outer clipmap rings and vertices past 80 m by squared distance before sqrt + smoothstep + 3D Perlin noise.
@@ -554,7 +555,7 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
       })
       const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y)).toVar()
       const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y)).toVar()
-      out.assign(detailSum(w, cell, patchHere ?? patchAtWind(along, across), strength, along, across).mul(near))
+      out.assign(detailSum(w, cell, patchHere ?? patchAtWind(along, across), strength, along, across, c3In, invCell2In).mul(near))
     })
   })
   return out

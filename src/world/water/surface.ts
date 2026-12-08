@@ -538,7 +538,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         }
         // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
         // so ripples and noise never lift water mesh above shallow shoreline sandbars.
-        out.assign(sum.add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)).mul(shoal))
+        out.assign(sum.add(detailHeight(w, grid.fadeCell, undefined, c3, invCell2)).add(rippleField.rippleLift(w)).mul(shoal))
       })
       return out
     })()
@@ -569,7 +569,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             sum.addAssign(u.w.mul(hermite(len, s3, invS2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
           })
         }
-        out.assign(sum.add(detailHeight(w, spacing).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal))
+        out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal))
       })
       return out
     })()
