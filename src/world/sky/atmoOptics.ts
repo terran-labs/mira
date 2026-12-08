@@ -1,0 +1,135 @@
+/** Analytic optics in linear sky radiance. Directions are unit world vectors, with +Y up.
+ * The dome supplies the local air column, body visibility and ice/cloud eligibility.
+ * Each inactive effect is an identity or zero, including in the reflection capture. */
+import { Fn, If, dot, exp, float, inverseSqrt, max, mix, smoothstep, sqrt, vec3 } from 'three/tsl'
+
+type N = any // TSL node
+type RGB = readonly [number, number, number]
+const rgb = (component: (i: 0 | 1 | 2) => number): RGB => [component(0), component(1), component(2)]
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
+function smooth(a: number, b: number, x: number): number {
+  const t = clamp01((x - a) / (b - a))
+  return t * t * (3 - 2 * t)
+}
+const cosine = (a: RGB, b: RGB) => Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))
+const kernel = (x: number) => Math.max(0, 1 - x * x) ** 2
+const kernelNode = (x: N): N => { const k = x.mul(x).oneMinus().max(0).toVar(); return k.mul(k) }
+const TW = [-0.26, -0.14, 0.025, 0.19] as const
+const ICE = [-0.025, 0.055, 0.29, 0.50] as const
+const windowWeight = (s: number, w: typeof TW | typeof ICE) => smooth(w[0], w[1], s) * (1 - smooth(w[2], w[3], s))
+const windowNode = (s: N, w: typeof TW | typeof ICE): N => smoothstep(w[0], w[1], s).mul(smoothstep(w[2], w[3], s).oneMinus())
+export const twilightOpticsWeight = (sunY: number) => windowWeight(sunY, TW)
+export const iceHaloWeight = (sunY: number) => windowWeight(sunY, ICE)
+
+// Broad linear RGB approximation to Chappuis absorption in the orange/yellow.
+// The finite thickness of the ozone layer bounds the grazing column at the horizon.
+const OZONE: RGB = [1.02, 0.84, 0.095]
+const SHADOW: RGB = [0.45, 0.50, 0.75]
+const ROSE: RGB = [0.16, 0.044, 0.074]
+export function twilightSky(base: RGB, ray: RGB, sun: RGB, strength: number): RGB {
+  const w = clamp01(strength) * twilightOpticsWeight(sun[1])
+  if (!w) return base
+  const horizon = smooth(-0.045, 0.018, ray[1])
+  const az = ray[0] * sun[0] + ray[2] * sun[2]
+  const sunward = smooth(0, 0.85, az) * (1 - smooth(0.03, 0.50, ray[1]))
+  const path = 0.14 / Math.sqrt(sun[1] ** 2 + 0.017) * (0.18 + 0.82 * smooth(0.01, 0.78, ray[1])) * (1 - 0.86 * sunward)
+  const anti = smooth(0.10, 0.88, -az)
+  const dep = Math.max(0, -sun[1])
+  const top = 0.016 + 1.42 * dep * anti
+  const dusk = w * horizon * anti * smooth(-0.015, 0.028, -sun[1])
+  const shadow = dusk * (1 - smooth(top - 0.028, top + 0.018, ray[1]))
+  const rose = dusk * kernel((ray[1] - top - 0.033) / 0.055)
+  return rgb(i => base[i] * Math.exp(-OZONE[i] * w * horizon * path) * (1 - (1 - SHADOW[i]) * shadow) + ROSE[i] * rose)
+}
+
+export function twilightSkyNode(base: N, ray: N, sun: N, strength: N, window?: N): N {
+  return Fn(() => {
+    const result = vec3(base).toVar()
+    const w = strength.clamp(0, 1).mul(window ?? windowNode(sun.y, TW)).toVar()
+    If(w.greaterThan(0), () => {
+      const horizon = smoothstep(-0.045, 0.018, ray.y).toVar()
+      const az = dot(ray.xz, sun.xz).toVar()
+      const sunward = smoothstep(0, 0.85, az).mul(smoothstep(0.03, 0.50, ray.y).oneMinus())
+      const path = inverseSqrt(sun.y.mul(sun.y).add(0.017)).mul(0.14)
+        .mul(smoothstep(0.01, 0.78, ray.y).mul(0.82).add(0.18)).mul(sunward.mul(-0.86).add(1))
+      const anti = smoothstep(0.10, 0.88, az.negate()).toVar()
+      const top = max(0, sun.y.negate()).mul(1.42).mul(anti).add(0.016).toVar()
+      const dusk = w.mul(horizon).mul(anti).mul(smoothstep(-0.015, 0.028, sun.y.negate())).toVar()
+      const shadow = dusk.mul(smoothstep(top.sub(0.028), top.add(0.018), ray.y).oneMinus())
+      const rose = dusk.mul(kernelNode(ray.y.sub(top).sub(0.033).mul(1 / 0.055)))
+      result.assign(base.mul(exp(vec3(...OZONE).mul(path.mul(w).mul(horizon).negate())))
+        .mul(mix(vec3(1), vec3(...SHADOW), shadow)).add(vec3(...ROSE).mul(rose)))
+    })
+    return result
+  })()
+}
+
+const AUREOLE: RGB = [0.095, 0.12, 0.165]
+/** Normalized forward Mie lobe in chord space, convolved with an apparent disc width. */
+export function lunarAureole(ray: RGB, body: RGB, radius: number, phase: number, strength: number): RGB {
+  const p = clamp01(phase)
+  const width = 0.017 + 0.55 * Math.max(0, radius)
+  const chord2 = 2 * (1 - cosine(ray, body))
+  const far = Math.max(0, radius) + 0.19
+  const q = width ** 2 / (width ** 2 + chord2)
+  const light = clamp01(strength) * p * (0.25 + 0.75 * p) * q * Math.sqrt(q) * (1 - smooth(0.65 * far ** 2, far ** 2, chord2))
+  return [AUREOLE[0] * light, AUREOLE[1] * light, AUREOLE[2] * light]
+}
+
+export function lunarAureoleNode(ray: N, body: N, radius: N, phase: N, strength: N): N {
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    const chord2 = dot(ray, body).clamp(-1, 1).oneMinus().mul(2).toVar()
+    const far = radius.max(0).add(0.19), limit = far.mul(far).toVar()
+    If(chord2.lessThan(limit).and(strength.greaterThan(0)).and(phase.greaterThan(0)), () => {
+      const width = radius.max(0).mul(0.55).add(0.017), width2 = width.mul(width).toVar()
+      const q = width2.div(width2.add(chord2)).toVar(), p = phase.clamp(0, 1).toVar()
+      out.assign(vec3(...AUREOLE).mul(strength.clamp(0, 1)).mul(p.mul(p.mul(0.75).add(0.25)))
+        .mul(q.mul(sqrt(q))).mul(smoothstep(limit.mul(0.65), limit, chord2).oneMinus()))
+    })
+    return out
+  })()
+}
+
+const EARTH: RGB = [0.035, 0.061, 0.099]
+/** The parent illuminates the facing hemisphere most when the satellite presents a thin crescent. */
+export function earthshine(normal: RGB, body: RGB, phase: number, strength: number, lit: number): RGB {
+  const w = clamp01(strength) * (1 - smooth(0, 0.2, lit))
+  const hemisphere = 0.14 + 0.86 * Math.max(0, -cosine(normal, body))
+  const bounce = (1 - clamp01(phase)) ** 2 * hemisphere
+  return rgb(i => 0.03 + w * (0.008 + EARTH[i] * bounce - 0.03))
+}
+export function earthshineNode(normal: N, body: N, phase: N, strength: N, lit: N): N {
+  const unlit = phase.clamp(0, 1).oneMinus()
+  const bounce = dot(normal, body).negate().clamp(0, 1).mul(0.86).add(0.14).mul(unlit.mul(unlit))
+  return mix(vec3(0.03), vec3(...EARTH).mul(bounce).add(0.008), strength.clamp(0, 1).mul(smoothstep(0, 0.2, lit).oneMinus()))
+}
+
+const DEG = Math.PI / 180
+const COS22 = Math.cos(22 * DEG), INV_SIN22 = 1 / Math.sin(22 * DEG)
+const HALO: RGB = [0.20, 0.17, 0.16]
+const EDGE: RGB = [-0.40, 0, 0.42]
+/** Linearize cos(theta) only across the narrow annulus. Parhelia lie at solar elevation. */
+export function iceHalo(ray: RGB, sun: RGB, strength: number): RGB {
+  const w = clamp01(strength) * iceHaloWeight(sun[1]) * smooth(-0.035, 0.018, ray[1])
+  const delta = (COS22 - cosine(ray, sun)) * INV_SIN22 / DEG
+  if (!w || Math.abs(delta) >= 2) return [0, 0, 0]
+  const dogs = 1 + 2.3 * kernel((ray[1] - sun[1]) / 0.029) * (1 - smooth(0.10, 0.32, sun[1]))
+  return rgb(i => HALO[i] * w * dogs * kernel((delta - EDGE[i]) / 1.1))
+}
+export function iceHaloNode(ray: N, sun: N, strength: N, window?: N): N {
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    const w = strength.clamp(0, 1).mul(window ?? windowNode(sun.y, ICE)).toVar()
+    If(w.greaterThan(0), () => {
+      const delta = float(COS22).sub(dot(ray, sun).clamp(-1, 1)).mul(INV_SIN22 / DEG).toVar()
+      If(delta.abs().lessThan(2), () => {
+        const dogs = kernelNode(ray.y.sub(sun.y).mul(1 / 0.029)).mul(2.3).mul(smoothstep(0.10, 0.32, sun.y).oneMinus()).add(1)
+        const offset = vec3(delta).sub(vec3(...EDGE)).mul(1 / 1.1)
+        const k = offset.mul(offset).oneMinus().max(0).toVar()
+        out.assign(vec3(...HALO).mul(k.mul(k)).mul(w).mul(dogs).mul(smoothstep(-0.035, 0.018, ray.y)))
+      })
+    })
+    return out
+  })()
+}

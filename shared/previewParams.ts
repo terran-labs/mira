@@ -138,6 +138,10 @@ export const skySpaceSun = defineParam<number>({
   id: 'sky.spaceSun', label: 'Crisp sun above the air (preview)',
   group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
 })
+export const skyAtmoOptics = defineParam<number>({
+  id: 'sky.atmoOptics', label: 'Atmospheric optics', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 export const skyOrbitalStars = defineParam<number>({
   id: 'sky.orbitalStars', label: 'Spectral stars above the atmosphere', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,

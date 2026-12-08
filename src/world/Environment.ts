@@ -36,9 +36,10 @@ import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
-import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
+import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
+import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { aerialMie, aerialRayleigh, aerialScattering, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -645,6 +646,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         const bd = body.direction, bl = body.light
         slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
         slot.light.value.set(bl[0], bl[1], bl[2])
+        slot.phase.value = body.phase
         slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, body.kind === 'neighbour' ? 2 : Number(body.parent))
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
@@ -774,6 +776,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
+    const optics = sky.optics.value
+    if (skyAtmoOptics.value > 0 && airVis > 0) {
+      const halo = iceHaloWeight(sun[1])
+      const cold = lookIdx === 2 || lookIdx === 4
+      const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
+        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value)
+        : 0
+      optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)), nightVis)
+    } else optics.set(0, 0, 0, 0)
     const confluence = skyAuroraConfluence.value > 0
     sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
     const lunarStorm = confluence && lookIdx === 7

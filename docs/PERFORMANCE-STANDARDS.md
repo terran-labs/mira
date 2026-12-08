@@ -145,6 +145,8 @@ Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. Th
 
 The sky material opts out of screen-space ambient occlusion. Otherwise Three r187 binds the occlusion map as a fifth texture in the colour-and-velocity pass, even though sky radiance never uses it. Both the AO and global illumination paths must compile the dome with its four sky maps. Surface materials still use occlusion (`tests/sky/sky-lighting-context.test.ts`).
 
+Atmospheric optics (issue #441, 8 December 2026) use the existing dome draw and reflection capture. The client switch `sky.atmoOptics` defaults to 1 on beta and 0 in production. Twilight absorption, the anti-solar arch, lunar light and the ice halo use analytic functions of the viewing and lighting directions. They add no texture reads, samplers, render targets or passes. Frame cost on desktop and phone is unmeasured.
+
 The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
 The surfacing effect draws its beads from Medium upward, using the waterline sheet for the

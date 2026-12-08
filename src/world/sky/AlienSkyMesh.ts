@@ -35,6 +35,7 @@ import { skyAuroraConfluence } from '../../../shared/previewParams'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
+import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
 import { galacticSkyNode } from './galacticSky'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -275,11 +276,13 @@ const STAR_TWINKLE_RATE = [0.6, 2.0] as const
 export class AlienSkyMesh extends Mesh {
   /** Unit vector toward the sun. */
   readonly sunDirection = uniform(new Vector3(0, 1, 0))
+  /** Air for the dome fallback, twilight window, ice halo window and lunar visibility. */
+  readonly optics = uniform(new Vector4(0, 0, 0, 0))
   readonly celestialEnabled = uniform(0)
   readonly moonDirection = uniform(new Vector3(0, 1, 0))
   readonly moonStrength = uniform(1)
   readonly bodies = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
-    disk: uniform(new Vector4(0, 1, 0, 0)), color: uniform(new Vector4(0, 0, 0, 0)), light: uniform(new Vector3()),
+    disk: uniform(new Vector4(0, 1, 0, 0)), color: uniform(new Vector4(0, 0, 0, 0)), light: uniform(new Vector3()), phase: uniform(0),
   }))
   /** Rayleigh extinction per metre per channel, from skyMath.betaR. */
   readonly betaR = uniform(new Vector3(5.8e-6, 13.5e-6, 30.2e-6))
@@ -626,6 +629,10 @@ export class AlienSkyMesh extends Mesh {
       const limb = atmoU.light.z as N
       const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
+      const optics = this.optics as N
+      // Planetary rays carry the column they actually crossed, including the distant limb.
+      const opticalAir = select(atmoOn, air, optics.x.mul(hermite(skyY, -0.015, 1 / 0.03)))
+      const openSky = open.greaterThan(0.5)
       const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
       const night = vec3(0.0).toVar() as N
@@ -761,7 +768,14 @@ export class AlienSkyMesh extends Mesh {
           night.assign(nightBase.mul(air))
         })
 
+        If(optics.y.greaterThan(0).and(openSky), () => {
+          const diffuse = graded.add(night).toVar()
+          night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y).sub(diffuse))
+        })
         texColor.assign(graded.add(sundiscColor).add(night))
+        If(optics.z.greaterThan(0).and(openSky), () => {
+          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z).mul(Fex))
+        })
 
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
         If(atmoOn.and(open.lessThan(0.5)), () => {
@@ -870,6 +884,13 @@ export class AlienSkyMesh extends Mesh {
             })
           })
         })
+        If(optics.w.greaterThan(0).and(legacyMoon).and(skyNeed).and(openSky).and(starsHere.greaterThan(0)), () => {
+          const source = sunDir.negate()
+          If(source.y.add(select(atmoOn, limb, 0)).greaterThan(0), () => {
+            const glow = lunarAureoleNode(direction, source, float(0.01732), float(1), opticalAir.mul(optics.w))
+            texColor.addAssign(glow.mul(Fex).mul(moon.oneMinus()).mul(stars))
+          })
+        })
         // Moon disc opposite the sun, independent of the selected star field.
         If(moon.greaterThan(0), () => {
           texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
@@ -886,6 +907,10 @@ export class AlienSkyMesh extends Mesh {
             const distance = sqrt(tanSq).toVar()
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
+            If(optics.w.greaterThan(0).and(skyNeed).and(openSky).and(disk.y.add(select(atmoOn, atmoU.light.z, 0)).greaterThan(0)), () => {
+              const glow = lunarAureoleNode(direction, disk.xyz, disk.w, slot.phase, opticalAir.mul(optics.w))
+              texColor.addAssign(glow.mul(Fex))
+            })
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
               // By day a body is paled by the lit air in front of it (sunTerms.w). With sky.orbitalTerminator that is
               // the air this ray crosses, none above it, and the planet's sphere alone hides a body (`open` below).
@@ -912,7 +937,11 @@ export class AlienSkyMesh extends Mesh {
               const lit = max(dot(n, slot.light), 0).toVar()
               const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
               const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(isGlobe)
-              const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
+              const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim)).toVar()
+              If(optics.w.greaterThan(0).and(openSky), () => {
+                const fill = earthshineNode(n, disk.xyz, slot.phase, opticalAir.mul(optics.w), lit)
+                surface.assign(albedo.mul(lit.mul(0.97).add(fill)).add(vec3(0.23, 0.52, 0.86).mul(rim)))
+              })
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
               const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
               texColor.addAssign(throughAir.sub(texColor).mul(limb.mul(open)))
