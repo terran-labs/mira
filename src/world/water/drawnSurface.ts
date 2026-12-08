@@ -571,19 +571,21 @@ export function nearPlanePoint(): N {
   return cameraWorldMatrix.mul(vec4(atNear, 1)).xyz
 }
 
-/**
- * Height of world point `p` above the surface the lens is at, metres: the fitted plane of a lake,
- * river or lava while one is on (a few multiply-adds), else the drawn sea.
- */
-const heightAbove = Fn(([p]: [N]) => {
+const heightAboveFn = Fn(([p, pOn, pAt, pSlope]: [N, N, N, N]) => {
   const h = float(0).toVar()
-  If(planeOn.greaterThan(0.5), () => {
-    h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))))
+  If(pOn.greaterThan(0.5), () => {
+    h.assign(p.y.sub(pAt.z.add(pSlope.x.mul(p.x.sub(pAt.x))).add(pSlope.y.mul(p.z.sub(pAt.y)))))
   }).Else(() => {
     h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
   })
   return h
-})
+}, { p: 'vec3', pOn: 'float', pAt: 'vec3', pSlope: 'vec2', return: 'float' })
+
+/**
+ * Height of world point `p` above the surface the lens is at, metres: the fitted plane of a lake,
+ * river or lava while one is on (a few multiply-adds), else the drawn sea.
+ */
+const heightAbove = (p: N): N => heightAboveFn(p, planeOn, planeAt, planeSlope)
 
 /**
  * Height of this pixel's near-plane point above the surface at the lens, metres: negative where
@@ -597,18 +599,19 @@ export function heightAtLens(): N {
  * Per-pixel medium at near-plane point `p`: 0 air, 1 liquid, feathered across `1 / (2 * invFeather2)`
  * metres either side, guarded by `[bandMin, bandMax]` so sky and deep fragments skip the height.
  */
-const underAt = Fn(([p, invFeather2]: [N, N]) => {
+const underAtFn = Fn(([p, invFeather2, bMin, bMax, pOn, pAt, pSlope]: [N, N, N, N, N, N, N]) => {
   const under = float(0).toVar()
-  If(p.y.lessThan(bandMin), () => {
+  If(p.y.lessThan(bMin), () => {
     under.assign(1)
   }).Else(() => {
-    If(p.y.lessThan(bandMax), () => {
-      const t = heightAbove(p).mul(invFeather2).add(0.5).clamp(0, 1).toVar()
+    If(p.y.lessThan(bMax), () => {
+      const t = heightAboveFn(p, pOn, pAt, pSlope).mul(invFeather2).add(0.5).clamp(0, 1).toVar()
       under.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
     })
   })
   return under
-})
+}, { p: 'vec3', invFeather2: 'float', bMin: 'float', bMax: 'float', pOn: 'float', pAt: 'vec3', pSlope: 'vec2', return: 'float' })
+const underAt = (p: N, invFeather2: N): N => underAtFn(p, invFeather2, bandMin, bandMax, planeOn, planeAt, planeSlope)
 
 /**
  * Shared per-pixel mask (0 air, 1 liquid, feathered across FEATHER_PX), evaluated once per
@@ -726,7 +729,7 @@ export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lens
       // Any finite depth gives a point on the pixel's ray; scale it back to the near plane.
       const v = getViewPosition(at, float(0.5), projInv).toVar()
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
-      const p = camWorld.mul(vec4(atNear, 1)).xyz
+      const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
       out.assign(underAt(p, lensInvFeather2).mul(max(float(wholeLens), belowLine)))
     })
     return out
