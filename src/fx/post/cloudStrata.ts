@@ -27,7 +27,7 @@
  *
  * No textures are downloaded. Everything adjustable is on the registry (params.ts).
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   inverseSqrt, max, min, mix, renderGroup, rtt,
@@ -194,6 +194,7 @@ export function cloudVolumeStrata(
     lensLong: 3, invLensLong: 1 / 3, lensAcross: 5, invLensAcross: 0.2,
     tileScale: 1 / 1000, driftScale: 0, usualKind: 0.5, under2: new Vector3(),
     driftTile: new Vector2(), atlasCoverBase: 0, atlasCoverScale: 0, atlasLiftScale: 0, atlasAnvilScale: 0, atlasMoistScale: 0,
+    midShell: new Vector4(0, 1e-6, 1, 1), cirrusShell: new Vector4(0, 1e-6, 1, 1),
   }
   const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
   const shares = { sun: 0, moon: 0 }
@@ -251,6 +252,9 @@ export function cloudVolumeStrata(
     const cf = curveFactor()
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
+    const midAlt = s.altitude.mid, cirrusAlt = s.altitude.cirrus
+    s.midShell.set(midAlt, 1 / Math.max(1e-6, s.radius + midAlt), 1 / Math.max(1e-4, midAlt * 0.3), 1 / Math.max(1e-4, midAlt * 0.5))
+    s.cirrusShell.set(cirrusAlt, 1 / Math.max(1e-6, s.radius + cirrusAlt), 1 / Math.max(1e-4, cirrusAlt * 0.3), 1 / Math.max(1e-4, cirrusAlt * 0.5))
     s.drift.set(clouds.offset.x * 1000, clouds.offset.y * 1000)
     if (atlasLook) {
       const wAmt = Math.max(0, Math.min(1, postCloudWeather.value))
@@ -321,8 +325,10 @@ export function cloudVolumeStrata(
   const midAmount = frameNumber(f => f.midAmount)
   const cirrusAmount = frameNumber(f => f.cirrusAmount)
   const lens = frameNumber(f => f.strata.lens)
-  const midAltitude = frameNumber(f => f.altitude.mid)
-  const cirrusAltitude = frameNumber(f => f.altitude.cirrus)
+  const midShell: N = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).midShell) })
+  const cirrusShell: N = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).cirrusShell) })
+  const midAltitude = midShell.x
+  const cirrusAltitude = cirrusShell.x
   const lowDir = frameVec(f => f.dir[0]), lowSun = frameVec(f => f.sun[0])
   const midDir = frameVec(f => f.dir[1]), midSun = frameVec(f => f.sun[1])
   const cirrusDir = frameVec(f => f.dir[2]), cirrusSun = frameVec(f => f.sun[2])
@@ -686,7 +692,8 @@ export function cloudVolumeStrata(
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
-  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, t, seen, relSq, b, hazeColour, hazeMix]: N[]) => {
+  const shellLayer = (field: N, shell: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, t, seen, relSq, b, hazeColour, hazeMix]: N[]) => {
+    const altitude = shell.x, invShellRadius = shell.y, invHazeSpan = shell.w
     const out = vec4(0).toVar()
     const point = origin.add(direction.mul(t))
     const g = tilePlace(point).add(drift.mul(invCells.mul(driftSpeed))).toVar()
@@ -697,7 +704,7 @@ export function cloudVolumeStrata(
       // layer is edge on: it thins out there rather than ending in a hard arc.
       // Algebraic identity on the shell sphere (|point - centre| = radius + altitude):
       // dot(direction, (point - centre) / |point - centre|) = (b + t) / (radius + altitude).
-      const across = select(invR.greaterThan(0), abs(b.add(t)).div(radius.add(altitude)), abs(direction.y)).toVar()
+      const across = select(invR.greaterThan(0), abs(b.add(t)).mul(invShellRadius), abs(direction.y)).toVar()
       // Seen from above, a thin layer shows over the planet and fades out beyond its
       // edge: a veil against black space reads as a grey smudge.
       const overPlanet = float(1).toVar()
@@ -721,14 +728,14 @@ export function cloudVolumeStrata(
         })
         const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
         // The horizon's haze lies under the layer: none of it is in the way from above.
-        const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
+        const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
         out.assign(vec4(colour.mul(alpha), alpha))
       })
     })
     return out
   })
-  const midLayer = shellLayer(midField, midAltitude, midAmount, midDir, midSun, 1.25)
-  const cirrusLayer = shellLayer(cirrusField, cirrusAltitude, cirrusAmount, cirrusDir, cirrusSun, 1.7)
+  const midLayer = shellLayer(midField, midShell, midAmount, midDir, midSun, 1.25)
+  const cirrusLayer = shellLayer(cirrusField, cirrusShell, cirrusAmount, cirrusDir, cirrusSun, 1.7)
 
   /**
    * Where in its first step a pixel's march starts: one of nine evenly spaced offsets, laid out
@@ -807,8 +814,8 @@ export function cloudVolumeStrata(
 
       // Check thin-shell intersections up front so foreground terrain/sea/vehicle pixels that
       // never reach any cloud layer skip skyHazeDepth, hazeDirectionalColour, and hazeTinted.
-      const midSeen = select(origin.y.lessThan(midAltitude), float(1).sub(smoothstep(midAltitude.mul(0.35), midAltitude.mul(0.65), origin.y)), hermite(origin.y, midAltitude.add(12), 1 / 68)).toVar()
-      const cirrusSeen = select(origin.y.lessThan(cirrusAltitude), float(1).sub(smoothstep(cirrusAltitude.mul(0.35), cirrusAltitude.mul(0.65), origin.y)), hermite(origin.y, cirrusAltitude.add(12), 1 / 68)).toVar()
+      const midSeen = select(origin.y.lessThan(midAltitude), invHermite(origin.y, midAltitude.mul(0.35), midShell.z), hermite(origin.y, midAltitude.add(12), 1 / 68)).toVar()
+      const cirrusSeen = select(origin.y.lessThan(cirrusAltitude), invHermite(origin.y, cirrusAltitude.mul(0.35), cirrusShell.z), hermite(origin.y, cirrusAltitude.add(12), 1 / 68)).toVar()
       const tMid = float(-1).toVar()
       if (!options.skipHighLayers) If(midAmount.mul(midSeen).greaterThan(0.001), () => {
         tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
