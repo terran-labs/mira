@@ -32,8 +32,8 @@
 .mira-shell .world-inspector .wi-vehicle-note { margin: 4px 2px 0; min-height: 0; font-size: 12px; color: var(--s3-soft, #989898); }
 .mira-shell .world-inspector .wi-vehicle-note:empty { display: none; }
 
-/* Colours: their own line, two labelled swatches and Randomize. */
-.mira-shell .world-inspector .wi-tint { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: nowrap; }
+/* Colours: two labelled swatches, Randomize and Palette; wraps cleanly on narrow cards. */
+.mira-shell .world-inspector .wi-tint { display: flex; align-items: center; gap: 6px 8px; margin-top: 8px; flex-wrap: wrap; }
 .mira-shell .world-inspector label.wi-swatch {
   display: flex; align-items: center; gap: 8px; width: auto; height: 44px; margin: 0; padding: 0 10px 0 6px;
   border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .15)); border-radius: var(--glass-control-radius, 24px); cursor: pointer;
@@ -41,14 +41,16 @@
 }
 .mira-shell .world-inspector label.wi-swatch:hover { border-color: var(--s3-line, rgb(211 211 211 / .28)); color: var(--s3-ink, #efefef); }
 .mira-shell.exploration-ui .world-inspector label.wi-swatch input[type=color] { width: 30px; height: 30px; }
-.mira-shell .world-inspector .wi-randomize, .mira-shell .world-inspector .wi-name-roll {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0 0 0 auto; padding: 0 12px;
+.mira-shell .world-inspector .wi-tint-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.mira-shell .world-inspector .wi-randomize, .mira-shell .world-inspector .wi-palette, .mira-shell .world-inspector .wi-name-roll {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0; padding: 0 12px;
   font: inherit; font-size: 13px; color: var(--s3-ink, #efefef); background: rgb(194 194 194 / .08);
   border: 1px solid var(--s3-line, rgb(211 211 211 / .28)); border-radius: var(--glass-control-radius, 24px); cursor: pointer;
 }
-.mira-shell .world-inspector .wi-randomize:hover, .mira-shell .world-inspector .wi-name-roll:hover { border-color: var(--s3-accent, #c2c2c2); background: rgb(194 194 194 / .16); }
+.mira-shell .world-inspector .wi-randomize:hover, .mira-shell .world-inspector .wi-palette:hover, .mira-shell .world-inspector .wi-name-roll:hover { border-color: var(--s3-accent, #c2c2c2); background: rgb(194 194 194 / .16); }
 .mira-shell .world-inspector .wi-randomize:active .wi-dice, .mira-shell .world-inspector .wi-name-roll:active .wi-dice { transform: rotate(90deg); }
-.mira-shell .world-inspector .wi-dice { width: 16px; height: 16px; transition: transform .25s ease; }
+.mira-shell .world-inspector .wi-dice, .mira-shell .world-inspector .wi-palette-icon { width: 16px; height: 16px; flex: none; }
+.mira-shell .world-inspector .wi-dice { transition: transform .25s ease; }
 .mira-shell .world-inspector .wi-name-roll { width: 44px; padding: 0; margin: 0; flex: 0 0 auto; }
 
 /* The name: reads as text until touched, then as a field. */

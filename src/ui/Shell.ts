@@ -60,6 +60,7 @@ import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
+import { ColorPaletteModal } from './ColorPaletteModal'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
@@ -517,6 +518,7 @@ export class Shell implements System {
       colors: () => this.tintTransition.current,
       onColor: (key, value) => this.setTint(key, value),
       onRandomizeColors: () => this.randomizeTint(),
+      onOpenPalette: () => this.openColorPalette(),
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
@@ -1229,7 +1231,7 @@ export class Shell implements System {
   private updateSkyTooltip(now: number): void {
     if (!skyPlanetTooltips.value || !this.skyTooltipFrame || !this.vehicleLabelsVisible ||
         interfaceMode.value === 2 || nameplateMode.value === 2 || this.transitioning || this.qualityVeil || this.aboutOpen ||
-        this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open ||
+        this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open ||
         this.game.input.suspended || this.game.holdDraws || this.game.quality.isLoading || this.game.isPaused) {
       this.skyTooltip?.hide()
       return
@@ -1797,10 +1799,12 @@ export class Shell implements System {
 
   private qualityVeil: HTMLDivElement | null = null
   private vehicleSwitcher: HTMLDialogElement | null = null
+  private colorPalette: ColorPaletteModal | null = null
+  private colorPaletteWasLocked = false
 
   private syncThrottleBlock(): void {
-    if (this.qualityVeil || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.playerPanel?.dialog.open
+    if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
+    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void }
@@ -2009,6 +2013,37 @@ export class Shell implements System {
     saveVehicleChoice(this.choice)
     this.onTint?.(pair.body, pair.accent, true)
     this.audio.cue('click')
+  }
+  /** Apply a saved `(body, accent)` palette pair immediately across vehicle, room profile, and storage. */
+  private applyTintPair(body: string, accent: string): void {
+    if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
+    this.choice.bodyColor = body.toLowerCase()
+    this.choice.accentColor = accent.toLowerCase()
+    this.tintTransition.jump({ body: this.choice.bodyColor, accent: this.choice.accentColor })
+    clearTimeout(this.tintTimer)
+    saveVehicleChoice(this.choice)
+    this.onTint?.(this.choice.bodyColor, this.choice.accentColor, true)
+    this.audio.cue('click')
+  }
+  private openColorPalette(): void {
+    if (this.colorPalette?.isOpen) return
+    this.colorPaletteWasLocked = document.pointerLockElement === this.game.canvas
+    this.releaseCursor()
+    this.colorPalette ??= new ColorPaletteModal({
+      host: this.element,
+      getColors: () => this.tintTransition.current,
+      onColor: (key, value) => this.setTint(key, value),
+      onApplyPair: (body, accent) => this.applyTintPair(body, accent),
+      onRandomize: () => this.randomizeTint(),
+      onVisibilityChange: open => {
+        this.syncThrottleBlock()
+        if (!open && this.colorPaletteWasLocked && this.playing && !this.menuVisible && !this.userPaused) {
+          this.colorPaletteWasLocked = false
+          void this.captureCursor()
+        }
+      },
+    })
+    this.colorPalette.open()
   }
   /** Touch only: the panels are showing rather than the driving view. Never stored. */
   private touchPanels = false
@@ -2257,6 +2292,8 @@ export class Shell implements System {
     if (this.lobbySheets.some(sheet => sheet?.isOpen)) return
     // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
     if (this.reportSheet?.isOpen) { event.stopImmediatePropagation(); return }
+    // Color Palette modal owns the keyboard while open; Escape closes it directly.
+    if (this.colorPalette?.isOpen) { event.stopImmediatePropagation(); return }
     if (this.aboutOpen) {
       // The guide owns the keyboard: Tab, links and disclosures work natively inside it, and
       // no shortcut or driving key reaches the game. Escape closes it and does nothing else.
@@ -4151,7 +4188,10 @@ export class Shell implements System {
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
-    if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+    if (this.tintTransition.update(dt)) {
+      this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+      if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
+    }
     const hover = this.drivenVehicle
     if (hover?.kind === 'hovercraft' && !this.hoverSubModeParam) this.hoverSubModeParam = params.get('hover.subMode')
     const subEnabled = hover?.kind === 'hovercraft' && Boolean(this.hoverSubModeParam?.value)
@@ -4287,6 +4327,7 @@ export class Shell implements System {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.skyTooltip?.dispose()
+    this.colorPalette?.dispose(); this.colorPalette = null
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false

@@ -32,6 +32,9 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 
+/** Two overlapping colour chips: the Saved Color Palette trigger beside Body/Accent/Randomize. */
+const PALETTE_GLYPH = '<svg class="wi-palette-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
+
 /** A die showing five, drawn as one path: the Randomize and roll-a-name buttons. */
 const DICE_GLYPH = '<svg class="wi-dice" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M5 4a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2ZM8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm-3 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>'
 
@@ -92,6 +95,8 @@ export interface InspectorOptions {
   onColor?(key: 'body' | 'accent', value: string): void
   /** Pick a new pleasing pair of colours, for the Randomize button. */
   onRandomizeColors?(): void
+  /** Open the per-user Saved Color Palette modal. */
+  onOpenPalette?(): void
   /** Capture a local bookmark. The caller owns storage and success or failure feedback. */
   onSaveWorld?(): void
   /**
@@ -760,11 +765,22 @@ export class Inspector {
       const caption = document.createElement('span'); caption.textContent = name
       swatch.append(input, caption); tint.append(swatch); this.tintInputs.push(input)
     }
-    if (this.options.onRandomizeColors) {
-      const dice = document.createElement('button'); dice.type = 'button'; dice.className = 'wi-randomize'
-      dice.innerHTML = `${DICE_GLYPH}<span>Randomize</span>`; dice.title = 'Pick a new pair of colours'
-      dice.addEventListener('click', () => this.options.onRandomizeColors!(), { signal: this.abort.signal })
-      tint.append(dice)
+    if (this.options.onRandomizeColors || this.options.onOpenPalette) {
+      const actions = document.createElement('span'); actions.className = 'wi-tint-actions'
+      if (this.options.onRandomizeColors) {
+        const dice = document.createElement('button'); dice.type = 'button'; dice.className = 'wi-randomize'
+        dice.innerHTML = `${DICE_GLYPH}<span>Randomize</span>`; dice.title = 'Pick a new pair of colours'
+        dice.addEventListener('click', () => this.options.onRandomizeColors!(), { signal: this.abort.signal })
+        actions.append(dice)
+      }
+      if (this.options.onOpenPalette) {
+        const palette = document.createElement('button'); palette.type = 'button'; palette.className = 'wi-palette'
+        palette.innerHTML = `${PALETTE_GLYPH}<span>Palette</span>`; palette.title = 'Saved color palettes'
+        palette.setAttribute('aria-label', 'Saved color palettes')
+        palette.addEventListener('click', () => this.options.onOpenPalette!(), { signal: this.abort.signal })
+        actions.append(palette)
+      }
+      tint.append(actions)
     }
     wrap.append(tint); return wrap
   }
