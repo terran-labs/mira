@@ -90,7 +90,7 @@ import type { CoveredWarm } from '../../core/Game'
 import type { QualityLevel } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
-import { type Grade, gradeFor, lookForKind } from './looks'
+import { type Grade, type Look, gradeFor, lookForScene } from './looks'
 import * as P from './params'
 
 type N = any // TSL node
@@ -423,7 +423,7 @@ export class PostChain {
     strength: 0, tint: [1, 1, 1], core: [0, 1], wide: [0, 1], mie: [0, 0],
     warm: 0, lift: 0, shade: 0, streak: 0, cap: 1, cloudPower: 1, spread: 0, length: 0.9, falloff: 0.3,
   }
-  private lastGradeKind: ParamValue | undefined = undefined
+  private lastSceneLook?: Look
   private lastGradeLook = NaN
   private lastGradeContrast = NaN
   private lastGradeSaturation = NaN
@@ -432,6 +432,7 @@ export class PostChain {
   private readonly forward = new THREE.Vector3()
   private readonly drawSize = new THREE.Vector2()
   private terrainKindParam: Param<ParamValue> | undefined
+  private terrainLookParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
   // Several settings can change between draws, including a round trip to the same world.
@@ -693,19 +694,21 @@ export class PostChain {
       u.negInvGlareReach.value = -1 / glareReachVal
     }
     const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
+    const lookParam = this.terrainLookParam ?? (this.terrainLookParam = params.get('terrain.look'))
     const kindVal = kindParam?.value
+    const sceneLook = lookForScene(kindVal, lookParam?.value, P.postBiomeLooks.value)
     const postLook = P.postLook.value
     const postContrast = P.postContrast.value
     const postSaturation = P.postSaturation.value
     const postWarmth = P.postWarmth.value
     if (
-      kindVal !== this.lastGradeKind
+      sceneLook !== this.lastSceneLook
       || postLook !== this.lastGradeLook
       || postContrast !== this.lastGradeContrast
       || postSaturation !== this.lastGradeSaturation
       || postWarmth !== this.lastGradeWarmth
     ) {
-      this.lastGradeKind = kindVal
+      this.lastSceneLook = sceneLook
       this.lastGradeLook = postLook
       this.lastGradeContrast = postContrast
       this.lastGradeSaturation = postSaturation
@@ -713,7 +716,7 @@ export class PostChain {
       this.gradeOpts.contrast = postContrast
       this.gradeOpts.saturation = postSaturation
       this.gradeOpts.warmth = postWarmth
-      const g = gradeFor(lookForKind(kindVal), postLook, this.gradeOpts, this.grade)
+      const g = gradeFor(sceneLook, postLook, this.gradeOpts, this.grade)
       ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
       ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
       u.contrast.value = g.contrast

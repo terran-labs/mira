@@ -149,7 +149,7 @@ export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient o
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 
 export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen)', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
-export const postToneMap = defineParam({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, min: 0, max: 2, step: 1, deferred: true })
+export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 1, deferred: true })
 
 
 export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0.6, min: 0, max: 2, step: 0.05, deferred: true })
@@ -227,6 +227,7 @@ export const postVolumetricFogAmbient = defineParam({ id: 'post.volumetricFogAmb
  */
 export const postVolumetricFogNear = defineParam({ id: 'post.volumetricFogNear', label: 'Volumetric fog steps gathered near (1 even)', group: g, scope: c, default: 1.7, min: 1, max: 3, step: 0.05 })
 
+export const postBiomeLooks = defineParam<number>({ id: 'post.biomeLooks', label: 'Biome colour grades', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1 })
 export const postLook = defineParam({ id: 'post.look', label: 'Planet colour look', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })
