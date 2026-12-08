@@ -436,10 +436,15 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const l = lit.toVar()
         If(l.greaterThan(0.001), () => {
           const radius: N = offAxis.length().toVar()
-          const haloOut: N = float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius)).toVar()
+          const haloOut = float(1).toVar()
+          If(radius.greaterThan(REAR_HALO_LIP), () => {
+            haloOut.assign(float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius)))
+          })
           const haloSq: N = haloOut.mul(haloOut).toVar()
           sheathHaloMul.assign(mix(float(1), haloSq, l))
-          haloShapeVar.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR)).mul(haloSq).mul(hermite(facing, 0, 1 / 0.3)).mul(l))
+          If(radius.greaterThan(REAR_HALO_CLEAR), () => {
+            haloShapeVar.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR)).mul(haloSq).mul(hermite(facing, 0, 1 / 0.3)).mul(l))
+          })
         })
         const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
         // Each sub-mesh is strictly core (sheath == 0) or outer sheath (sheath == 1): split into one branch
@@ -448,7 +453,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const flameRgb = vec3(0, 0, 0).toVar()
         const haloFade = float(0).toVar()
         If(sheath.lessThan(0.5), () => {
-          const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along)).toVar()
+          // Root glow spans [0, heat * 0.3 + 0.03] (<= 0.33): skip smoothstep division on back 67%+ of core plume.
+          const root = float(0).toVar()
+          const rootSpan = heat.mul(.3).add(.03).toVar()
+          If(along.lessThan(rootSpan), () => {
+            root.assign(float(1).sub(smoothstep(0, rootSpan, along)))
+          })
           const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port)).toVar()
           const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
           alphaBase.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
@@ -492,7 +502,14 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
           const dCellSq = dCell.dot(dCell).toVar()
           If(dCellSq.lessThan(size.mul(size)), () => {
             const relOff = dCellSq.sqrt().div(size).toVar()
-            bubble.assign(invHermite(relOff, 0.72, 1 / 0.28).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)
+            // Outer rim (relOff > 0.72) and inner core (relOff < 0.7) never overlap: evaluate only the active Hermite.
+            const ring = float(1).toVar()
+            If(relOff.greaterThan(0.72), () => {
+              ring.assign(invHermite(relOff, 0.72, 1 / 0.28))
+            }).ElseIf(relOff.lessThan(0.7), () => {
+              ring.assign(float(1).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0))
+            })
+            bubble.assign(ring
               .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
           })
         })
