@@ -818,3 +818,14 @@ export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Fog and cloud as one body of moist air (issue 438, stage 3; src/world/weather/fogBridge.ts).
+ * Foggy valleys carry lower, flatter cloud; mist rises off the banks and up flanks under a front;
+ * and the cloud march covers only the heights this world's weather reaches. 0 is stage 2, exactly.
+ * A world setting: it changes the weather map, so everyone in a room must lay it out alike.
+ */
+export const postCloudFogBridge = defineParam<number>({
+  id: 'post.cloudFogBridge', label: 'Fog rises into the cloud (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

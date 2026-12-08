@@ -42,6 +42,7 @@ import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type Clou
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
+import { createFogCloudBridge } from './weather/fogBridge'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
@@ -588,6 +589,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   }
   applyUniforms()
   const weatherMap = createWeatherMap(_terrain)
+  // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
+  const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
+  fogCloudBridge.update()
   /** The post chain is drawing the volumetric clouds (and not the sky's flat layer). */
   let volumetricClouds = false
   const cloudShadowFrame: CloudShadowFrame = {
@@ -1302,7 +1306,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       hz.camAerialDensity.value = 0
       hz.uniformDensity.value = 0
     }
-    banks.update(hour, game.camera.position, sun[1])
+    fogCloudBridge.update()
+    banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.
     reflectionElapsed += dt

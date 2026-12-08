@@ -76,7 +76,10 @@ export const VALLEY_TOP_ROUGHNESS = 5
 export const FOG_MAP_CELLS = 128
 
 export interface FogMap {
-  /** coast, valley, valley fog top (m above the sea), unused; per cell, row major (z rows). */
+  /**
+   * coast, valley, valley fog top (m above the sea), rising mist; per cell, row major (z rows).
+   * The fourth is the fog-to-cloud bridge (fogBridge.ts): 0 as built, written once the weather is known.
+   */
   data: Float32Array
   cells: number
   /** World tile side (m), centred on the origin; the map wraps with it. */
@@ -323,7 +326,7 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
 }
 
 /** The map's value (coast, valley, floor) at world (x, z), bilinear and wrapping, for the CPU. */
-export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0, valley: 0, top: 0 }) {
+export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: number; valley: number; top: number; bridge?: number } = { coast: 0, valley: 0, top: 0 }) {
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   let x0: number, x1: number, z0: number, z1: number
@@ -343,6 +346,8 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0
   out.coast = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
   out.valley = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
   out.top = d[i00 + 2] * w00 + d[i10 + 2] * w10 + d[i01 + 2] * w01 + d[i11 + 2] * w11
+  // The rising mist (fogBridge.ts), for a caller that asks for it.
+  if (out.bridge !== undefined) out.bridge = d[i00 + 3] * w00 + d[i10 + 3] * w10 + d[i01 + 3] * w01 + d[i11 + 3] * w11
   return out
 }
 

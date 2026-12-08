@@ -54,6 +54,14 @@ export interface WeatherMap {
   readonly map: WeatherMapData
   /** Main-thread time the last build took, milliseconds. */
   readonly buildMs: number
+  /** Counts builds. After a build the bytes are the map as the ground and seed give it. */
+  readonly version: number
+  /** Build the map again in place (fogBridge.ts, to take back what it fed). */
+  rebuild(): void
+  /** Upload the bytes again after they were changed in place. */
+  refresh(): void
+  /** Counts every change to the bytes, a build or a change in place. */
+  readonly revision: number
   dispose(): void
 }
 
@@ -278,9 +286,10 @@ export function createWeatherMap(terrain: Pick<Terrain, 'size' | 'heightAt' | 'o
   const data = new Uint8Array(WEATHER_MAP_CELLS * WEATHER_MAP_CELLS * 4)
   const texture = mapTexture(data, WEATHER_MAP_CELLS, 'Weather map')
   let map: WeatherMapData = { data, cells: WEATHER_MAP_CELLS, size: Math.max(1, terrain.size) }
-  let buildMs = 0
+  let buildMs = 0, version = 0, revision = 0
   const build = () => {
     if (!(terrain.size > 0)) return
+    version++; revision++
     const from = performance.now()
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
     map = buildWeatherMap(terrain, seed, look, seaLevel(), WEATHER_MAP_CELLS, data, weatherSynoptic.value > 0)
@@ -298,6 +307,10 @@ export function createWeatherMap(terrain: Pick<Terrain, 'size' | 'heightAt' | 'o
     get worldSize() { return map.size },
     get map() { return map },
     get buildMs() { return buildMs },
+    get version() { return version },
+    rebuild: build,
+    refresh() { revision++; texture.needsUpdate = true },
+    get revision() { return revision },
     dispose() { unsubscribe(); texture.dispose() },
   }
 }
