@@ -758,3 +758,15 @@ export const terrainCavityAO = defineParam<number>({
   id: 'terrain.cavityAO', label: 'Baked shade in the land\'s hollows (preview)',
   group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Synoptic weather (issue 438): a world's cloud cover is laid out as weather systems, not as an
+ * even scatter. Lows with spiral arms, frontal bands, and highs that carve whole basins of clear
+ * sky, in a mix that is each planet's own (src/world/weather/synoptic.ts). The cloud volume reads
+ * the same four channels as before, so this changes where the cloud is and what kind, not how it
+ * is drawn. A world setting: it is the world's weather, and its cloud shadows fall on the ground.
+ */
+export const weatherSynoptic = defineParam<number>({
+  id: 'weather.synoptic', label: 'Weather systems: lows, fronts and clear highs (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

@@ -53,6 +53,14 @@ import {
 
 type N = any
 
+/** A thin layer's sheet is gone within this many metres of the lens and whole beyond the fade past it. */
+export const HIGH_LAYER_NEAR = 18, HIGH_LAYER_FADE = 75
+/** How much of a thin layer shows where its sheet is `distance` metres along the sight line: 0 near the lens, 1 beyond the fade. No sheet (a negative distance) shows nothing. */
+export function highLayerSeen(distance: number): number {
+  const t = Math.min(1, Math.max(0, (distance - HIGH_LAYER_NEAR) / HIGH_LAYER_FADE))
+  return Number.isFinite(distance) ? t * t * (3 - 2 * t) : 0
+}
+
 const hermite = (x: N, lo: N, invSpan: N): N => {
   const shifted = lo === 0 ? x : x.sub(lo)
   const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
@@ -817,15 +825,20 @@ export function cloudVolumeStrata(
 
       // Check thin-shell intersections up front so foreground terrain/sea/vehicle pixels that
       // never reach any cloud layer skip skyHazeDepth, hazeDirectionalColour, and hazeTinted.
-      const midSeen = select(origin.y.lessThan(midAltitude), invHermite(origin.y, midAltitude.mul(0.35), midShell.z), hermite(origin.y, midAltitude.add(12), 1 / 68)).toVar()
-      const cirrusSeen = select(origin.y.lessThan(cirrusAltitude), invHermite(origin.y, cirrusAltitude.mul(0.35), cirrusShell.z), hermite(origin.y, cirrusAltitude.add(12), 1 / 68)).toVar()
+      // A thin layer fades by how near its sheet is along the sight line, not by the camera's height. It was
+      // cut out whole as the camera climbed toward it and brought back whole once above, so climbing through
+      // the mid layer or the cirrus the layer vanished from the entire sky and popped back (issue 433's
+      // follow-up, with issue 438). Now only the part of the sheet within reach of the lens thins away.
+      const midSeen = float(0).toVar(), cirrusSeen = float(0).toVar()
       const tMid = float(-1).toVar()
-      if (!options.skipHighLayers) If(midAmount.mul(midSeen).greaterThan(0.001), () => {
+      if (!options.skipHighLayers) If(midAmount.greaterThan(0.001), () => {
         tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
+        midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
       const tCirrus = float(-1).toVar()
-      if (!options.skipHighLayers) If(cirrusAmount.mul(cirrusSeen).greaterThan(0.001), () => {
+      if (!options.skipHighLayers) If(cirrusAmount.greaterThan(0.001), () => {
         tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
+        cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
       const deckHits = inlineDeck ? inlineDeck.a.greaterThan(0) : end.greaterThan(start).toVar()
       const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
