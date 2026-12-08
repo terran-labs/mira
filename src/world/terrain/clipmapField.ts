@@ -4,12 +4,19 @@ import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
+import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
-export function packClipmap(data: TerrainData): Float32Array {
+/**
+ * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
+ * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
+ * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
+ * either way.
+ */
+export function packClipmap(data: TerrainData, cavity = false): Float32Array {
   const row = data.resolution
   const n = row - 1
   const rgba = new Float32Array(n * n * 4)
@@ -53,6 +60,10 @@ export function packClipmap(data: TerrainData): Float32Array {
     }
   }
   for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4 * i + 3] += MICRO_FLAG
+  if (cavity) {
+    const baked = bakeCavity(data)
+    for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+  }
   return rgba
 }
 
@@ -74,6 +85,9 @@ export class ClipmapField {
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
+  /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
+  readonly cavity = uniform(0)
+  private data: TerrainData | null = null
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
@@ -81,7 +95,8 @@ export class ClipmapField {
   update(data: TerrainData) {
     const n = data.resolution - 1
     if (this.atlas.image.width !== n) this.atlas.dispose()
-    this.atlas.image = { data: packClipmap(data), width: n, height: n }
+    this.data = data
+    this.atlas.image = { data: packClipmap(data, this.cavity.value > 0.5), width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
     this.invPeriod.value = 1 / n
@@ -91,6 +106,16 @@ export class ClipmapField {
     this.halfTile.value = data.cell * n * 0.5
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
+  }
+
+  /**
+   * Turn the baked cavity light on or off: the atlas is packed again and the shader told in the
+   * same call, so no frame reads one layout as the other. A texture upload, never a shader build.
+   */
+  setCavity(on: boolean): void {
+    if ((this.cavity.value > 0.5) === on) return
+    this.cavity.value = on ? 1 : 0
+    if (this.data) this.update(this.data)
   }
 
   nodes() {
@@ -207,9 +232,29 @@ export class ClipmapField {
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
     const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying()
+    // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
+    // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
+    // channel is the plain mask, read exactly as it always was.
+    const unpackCavity = (p: GroundNode) => {
+      const code = p.y.floor().toVar()
+      const hi = code.mul(1 / CAVITY_UNPACK.levels).floor().toVar()
+      return vec3(p.y.sub(code).mul(2), code.sub(hi.mul(CAVITY_UNPACK.levels)).mul(CAVITY_UNPACK.aoStep).add(AO_LEAST), hi.mul(CAVITY_UNPACK.cavityStep).sub(1))
+    }
+    // (volcanic mask, occlusion, signed cavity)
+    const lit = Fn(() => {
+      const out = vec3(sample.y, 1, 0).toVar()
+      If(this.cavity.greaterThan(0.5), () => {
+        out.assign(interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c)))
+      })
+      return out
+    })().toVar()
     return {
       position: vec3(local.x, elevation.add(micro.x), local.y),
-      volcanic: sample.y.toVarying(),
+      volcanic: lit.x.toVarying(),
+      /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
+      ao: lit.y.toVarying(),
+      /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
+      cavity: lit.z.toVarying(),
       road: sample.z.toVarying(),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().

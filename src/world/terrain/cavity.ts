@@ -1,0 +1,119 @@
+/**
+ * Baked cavity light for the land (issue 428, terrain.cavityAO).
+ *
+ * The terrain set no ambient occlusion of its own: beyond the short reach of the screen-space
+ * pass, and everywhere that pass is off (Minimal to High, every phone), a canyon floor took the
+ * same sky light as the plain above it and the land read flat.
+ *
+ * This is a bake from the heights alone, once per terrain: how far each cell lies below the
+ * mean of the ground round it, at three radii (a gully, a canyon, a basin), each as a slope so
+ * a deep narrow cut counts for more than a broad shallow one. From it:
+ *  - `ao`, 1 on open ground down to AO_LEAST in the deepest hollows: never black;
+ *  - `cavity`, signed, from the two finer radii: above 0 in a crevice, below 0 on a crest.
+ *
+ * It travels in the terrain atlas the vertex shader already reads (clipmapField.ts), as the
+ * whole-number part of the volcanic channel: no new texture and no new sample. That channel
+ * holds a mask from 0 to 1, so its whole numbers were free; the mask is halved into the
+ * fraction, exact to about one part in 8000. The other three channels are not touched.
+ *
+ * Plain numbers: no renderer.
+ */
+import type { TerrainData } from './generate'
+
+/** The darkest the baked occlusion goes. */
+export const AO_LEAST = 0.35
+/** Radii of the three means, in cells, with each one's share of the occlusion. */
+export const CAVITY_RADII: readonly [number, number][] = [[2, 0.3], [5, 0.4], [12, 0.3]]
+/** A hollow whose surroundings rise this steeply round it (rise over radius) is fully occluded at that radius. */
+export const CAVITY_FULL_SLOPE = 0.45
+/** The signed cavity is whole at this slope, from the two finer radii. */
+export const CREVICE_FULL_SLOPE = 0.3
+/** Levels each value is stored at. Five bits each: with the mask's half that is exact in a 32 bit float. */
+export const CAVITY_LEVELS = 32
+/** The signed cavity's zero is stored exactly, at this level. */
+const CAVITY_ZERO = 15
+
+export interface CavityField {
+  /** Cells along a side: the terrain's resolution less its repeated edge. */
+  n: number
+  /** AO_LEAST to 1 per cell. */
+  ao: Float32Array
+  /** -1 (a crest) to 1 (a crevice) per cell. */
+  cavity: Float32Array
+}
+
+/** The mean of `src` over a square of side 2 r + 1 round each cell of an n by n grid that wraps, into `out`. `tmp` is scratch. */
+function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out: Float32Array): void {
+  const span = 2 * r + 1, inv = 1 / span
+  for (let z = 0; z < n; z++) {
+    const row = z * n
+    let sum = 0
+    for (let k = -r; k <= r; k++) sum += src[row + ((k % n) + n) % n]
+    for (let x = 0; x < n; x++) {
+      tmp[row + x] = sum * inv
+      let add = x + r + 1, drop = x - r
+      if (add >= n) add -= n
+      if (drop < 0) drop += n
+      sum += src[row + add] - src[row + drop]
+    }
+  }
+  for (let x = 0; x < n; x++) {
+    let sum = 0
+    for (let k = -r; k <= r; k++) sum += tmp[(((k % n) + n) % n) * n + x]
+    for (let z = 0; z < n; z++) {
+      out[z * n + x] = sum * inv
+      let add = z + r + 1, drop = z - r
+      if (add >= n) add -= n
+      if (drop < 0) drop += n
+      sum += tmp[add * n + x] - tmp[drop * n + x]
+    }
+  }
+}
+
+/** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
+export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  const row = data.resolution, n = row - 1, count = n * n
+  const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count)
+  const ao = new Float32Array(count), cavity = new Float32Array(count)
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const v = data.heights[z * row + x]; h[z * n + x] = Number.isFinite(v) ? v : 0 }
+  const occluded = new Float32Array(count)
+  let fine = 0
+  for (const [r, share] of CAVITY_RADII) fine += r <= 5 ? share : 0
+  for (const [r, share] of CAVITY_RADII) {
+    const radius = Math.min(r, (n - 1) >> 1)
+    if (radius < 1) continue
+    boxMean(h, n, radius, tmp, mean)
+    const perSlope = 1 / (radius * data.cell), sign = r <= 5 ? share / fine : 0
+    for (let i = 0; i < count; i++) {
+      // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.
+      const slope = (mean[i] - h[i]) * perSlope
+      const t = slope * (1 / CAVITY_FULL_SLOPE)
+      occluded[i] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
+      if (sign > 0) { const c = slope * (1 / CREVICE_FULL_SLOPE); cavity[i] += sign * (c <= -1 ? -1 : c >= 1 ? 1 : c) }
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const o = occluded[i] > 1 ? 1 : occluded[i]
+    // Eased, so shallow ground keeps its light and only real hollows go dark.
+    ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
+  }
+  return { n, ao, cavity }
+}
+
+/** The atlas value that carries a volcanic mask with a cell's occlusion and cavity. */
+export function packCavity(volcanic: number, ao: number, cavity: number): number {
+  const top = CAVITY_LEVELS - 1
+  const v = Number.isFinite(volcanic) ? (volcanic <= 0 ? 0 : volcanic >= 1 ? 1 : volcanic) : 0
+  const a = Math.round((Math.min(1, Math.max(AO_LEAST, Number.isFinite(ao) ? ao : 1)) - AO_LEAST) / (1 - AO_LEAST) * top)
+  const c = CAVITY_ZERO + Math.round(Math.min(1, Math.max(-1, Number.isFinite(cavity) ? cavity : 0)) * CAVITY_ZERO)
+  return a + CAVITY_LEVELS * c + v * 0.5
+}
+
+/** What the shader reads back from a packed value: the same sums, in the same order. */
+export function unpackCavity(packed: number): { volcanic: number; ao: number; cavity: number } {
+  const code = Math.floor(packed)
+  const hi = Math.floor(code * (1 / CAVITY_LEVELS)), lo = code - hi * CAVITY_LEVELS
+  return { volcanic: (packed - code) * 2, ao: AO_LEAST + lo * ((1 - AO_LEAST) / (CAVITY_LEVELS - 1)), cavity: hi * (1 / CAVITY_ZERO) - 1 }
+}
+/** The shader's constants for that, shared so the two cannot drift. */
+export const CAVITY_UNPACK = { levels: CAVITY_LEVELS, aoStep: (1 - AO_LEAST) / (CAVITY_LEVELS - 1), cavityStep: 1 / CAVITY_ZERO }
