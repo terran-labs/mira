@@ -1,10 +1,19 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
+
+const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => {
+  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermite = (x: T.Node<'float'>, hi: number, invSpan: number): T.Node<'float'> => {
+  const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 
 function particleBuffers(capacity: number) {
   const plane = new T.PlaneGeometry(1, 1)
@@ -150,7 +159,7 @@ export class ParticleBatch {
         If(visible, () => {
           const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
           const a = fire
-            ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(this.opacity).mul(halfWeight)
+            ? hermite(unit, 0, 10).mul(invHermite(unit, 1, 1 / 0.28)).mul(this.opacity).mul(halfWeight)
             : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
           out.assign(vec4(c, a))
         })
@@ -179,7 +188,7 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
           const pLen = pLenSq.sqrt().toVar()
-          const round = float(1).sub(smoothstep(.84, 1, pLen))
+          const round = invHermite(pLen, 1, 1 / 0.16)
           const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
           if (fire) {
             const w = vPart.w.mul(round).toVar()
