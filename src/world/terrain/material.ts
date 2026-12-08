@@ -593,7 +593,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const margin = float(0).toVar()
             If(accentMode.y.greaterThan(0.01), () => {
               const up = at.y.sub(sea).toVar()
-              margin.assign(hermite(up, 1.5, 0.4).mul(invHermite(up, 7, 1 / 9)).mul(float(1).sub(c)).mul(hermite(mid, -0.3, 1 / 0.6)))
+              // Rise [1.5, 4.0] and fall [7.0, 16.0] never overlap; skip both Hermites and mid Hermite outside (1.5, 16.0).
+              If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
+                const upBand = float(1).toVar()
+                If(up.lessThan(4.0), () => { upBand.assign(hermite(up, 1.5, 0.4)) })
+                  .ElseIf(up.greaterThan(7.0), () => { upBand.assign(invHermite(up, 7, 1 / 9)) })
+                margin.assign(upBand.mul(float(1).sub(c)).mul(hermite(mid, -0.3, 1 / 0.6)))
+              })
             })
             out.assign(mix(baseC, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
           })
@@ -769,7 +775,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const guideChannel = roadSignals.w
   const paved = max(roadPaved, padMask).toVar()
 
-  const shoulderBevelNode = () => hermite(roadDist, 4.15, 1 / 0.7).mul(invHermite(roadDist, 5.05, 1 / 0.6)).mul(nearRoadFade)
+  // Rise [4.15, 4.85] and fall [5.05, 5.65] never overlap; outside (4.15, 5.65) shoulder bevel is 0.
+  const shoulderBevelNode = () => Fn(() => {
+    const out = float(0).toVar()
+    const d = roadDist.toVar()
+    If(d.greaterThan(4.15).and(d.lessThan(5.65)), () => {
+      const band = float(1).toVar()
+      If(d.lessThan(4.85), () => { band.assign(hermite(d, 4.15, 1 / 0.7)) })
+        .ElseIf(d.greaterThan(5.05), () => { band.assign(invHermite(d, 5.05, 1 / 0.6)) })
+      out.assign(band.mul(nearRoadFade))
+    })
+    return out
+  })()
 
   // Skip sun dot + snow shadow smoothstep on all snowless worlds and lowlands (snowAmount == 0).
   const snowShadowAmt = Fn(() => {
@@ -922,7 +939,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           toneVal.assign(mix(float(0.38), id, stones))
         })
         // A course of kerb stones along each edge, a metre long, with one seam inside it.
-        const kerb = hermite(d, edge - 1.12, 1 / 0.12).mul(invHermite(d, edge - 0.04, 1 / 0.16)).toVar()
+        // Rise [edge-1.12, edge-1.0] and fall [edge-0.04, edge+0.12] never overlap; skip outside kerb band.
+        const kerb = float(0).toVar()
+        If(d.greaterThan(edge - 1.12).and(d.lessThan(edge + 0.12)), () => {
+          kerb.assign(1)
+          If(d.lessThan(edge - 1.0), () => { kerb.assign(hermite(d, edge - 1.12, 1 / 0.12)) })
+            .ElseIf(d.greaterThan(edge - 0.04), () => { kerb.assign(invHermite(d, edge - 0.04, 1 / 0.16)) })
+        })
         const kerbJoint = float(0).toVar()
         If(kerb.greaterThan(0.001).and(along.y.greaterThan(0.001)), () => {
           kerbJoint.assign(invHermite(sin(along.x.mul(8)).abs(), 0.03, 1 / 0.11).mul(along.y))
@@ -953,7 +976,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           joint.assign(float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels))
           toneVal.assign(mix(float(0.45), tone, panels))
         })
-        const kerb = hermite(d, edge - 1.0, 10).mul(invHermite(d, edge - 0.3, 10)).toVar()
+        // Rise [edge-1.0, edge-0.9] and fall [edge-0.3, edge-0.2] never overlap; skip outside kerb band.
+        const kerb = float(0).toVar()
+        If(d.greaterThan(edge - 1.0).and(d.lessThan(edge - 0.2)), () => {
+          kerb.assign(1)
+          If(d.lessThan(edge - 0.9), () => { kerb.assign(hermite(d, edge - 1.0, 10)) })
+            .ElseIf(d.greaterThan(edge - 0.3), () => { kerb.assign(invHermite(d, edge - 0.3, 10)) })
+        })
         const kerbSeam = invHermite(d.sub(edge - 0.95).abs(), 0.015, 1 / 0.035).mul(seen(foot, 0.4))
         out.assign(vec4(
           toneVal,
