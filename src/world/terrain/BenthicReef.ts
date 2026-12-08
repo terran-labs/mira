@@ -15,7 +15,7 @@ import { SpringFlora, instanceTilt, reefShapes } from './springFlora'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorld, normalWorldGeometry, positionGeometry,
-  positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3, vec4,
+  positionLocal, positionView, positionViewDirection, positionWorld, sin, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -197,7 +197,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       const cast: N = float(cast0).toVar()
       const intoW: N = max(float(0.035), bedPixel.mul(1.5)).toVar()
       If(edge.lessThan(intoW), () => {
-        const into: N = float(0.5).sub(smoothstep(0.0, intoW, edge).mul(0.5)).toVar()
+        const iu: N = edge.div(intoW).toVar()
+        const into: N = float(0.5).sub(iu.mul(iu).mul(float(3).sub(iu.mul(2))).mul(0.5)).toVar()
         If(into.greaterThan(0.001), () => {
           const beside: N = bed.add(through.sub(0.5).sign()).toVar()
           tone.assign(mix(hard, hardOf(beside), into))
@@ -209,7 +210,11 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       const part: N = float(0).toVar()
       const partW: N = max(float(0.06), bedPixel.mul(2.5)).toVar()
       If(edge.lessThan(partW), () => {
-        const partBand: N = float(1).sub(smoothstep(0.012, partW, edge)).toVar()
+        const partBand: N = float(1).toVar()
+        If(edge.greaterThan(0.012), () => {
+          const pu: N = edge.sub(0.012).div(partW.sub(0.012)).toVar()
+          partBand.assign(float(1).sub(pu.mul(pu).mul(float(3).sub(pu.mul(2)))))
+        })
         If(partBand.greaterThan(0.001), () => {
           const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
           part.assign(partBand.mul(open).mul(hermite(lump, -0.45, 1 / 0.55)).mul(bs))
@@ -228,15 +233,16 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
-  // Skip both sin() evaluations once laminae fall below a pixel (~10 m away).
-  const lamWeight: N = bedSeen.mul(resolved(9))
+  // Skip resolved(9) Hermite and both sin() evaluations once beds or laminae fall below a pixel (~10 m away).
   const laminae: N = hasBedding ? Fn(() => {
     const out = float(0).toVar()
-    const w = lamWeight.toVar()
-    If(w.greaterThan(0.001), () => {
-      const edgeFade = float(1).toVar()
-      If(edge.lessThan(0.18), () => { edgeFade.assign(hermite(edge, 0, 1 / 0.18)) })
-      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(edgeFade).mul(w))
+    If(bedSeen.greaterThan(0.001), () => {
+      const w = bedSeen.mul(resolved(9)).toVar()
+      If(w.greaterThan(0.001), () => {
+        const edgeFade = float(1).toVar()
+        If(edge.lessThan(0.18), () => { edgeFade.assign(hermite(edge, 0, 1 / 0.18)) })
+        out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(edgeFade).mul(w))
+      })
     })
     return out
   })().toVar() : float(0)

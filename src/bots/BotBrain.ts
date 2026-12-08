@@ -43,8 +43,9 @@ export function isSafeGround(terrain: BotTerrain, x: number, z: number): boolean
 function flatDistSq(ax: number, az: number, bx: number, bz: number, wrap?: number): number {
   let dx = bx - ax, dz = bz - az
   if (wrap) {
-    dx = nearestImage(bx, ax, wrap) - ax
-    dz = nearestImage(bz, az, wrap) - az
+    const half = wrap * 0.5
+    if (dx > half || dx < -half) dx = nearestImage(bx, ax, wrap) - ax
+    if (dz > half || dz < -half) dz = nearestImage(bz, az, wrap) - az
   }
   return dx * dx + dz * dz
 }
@@ -267,7 +268,11 @@ export class BotBrain implements System {
   private imageOf<T extends { x: number; y: number; z: number }>(p: T, ref: { x: number; z: number }, out = this.targetImage): { x: number; y: number; z: number } {
     const wrap = this.terrain.wrapSize
     if (!wrap) return p
-    out.x = nearestImage(p.x, ref.x, wrap); out.y = p.y; out.z = nearestImage(p.z, ref.z, wrap)
+    const half = wrap * 0.5
+    const dx = p.x - ref.x, dz = p.z - ref.z
+    out.x = dx <= half && dx >= -half ? p.x : nearestImage(p.x, ref.x, wrap)
+    out.y = p.y
+    out.z = dz <= half && dz >= -half ? p.z : nearestImage(p.z, ref.z, wrap)
     return out
   }
 
@@ -321,7 +326,7 @@ export class BotBrain implements System {
       const shore = this.shoreNear(here, here)
       if (shore) this.mind!.hold({ x: shore.x, y: here.y, z: shore.z }, 3, 15)
     }
-    this.liquidTime = afloat && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
+    this.liquidTime = afloat && Math.abs(input.y) > 0.1 && this.slow() ? this.liquidTime + dt : 0
     this.flippedTime = status.flipped && !this.vehicle.zorbed ? this.flippedTime + dt : 0
     // A rescue holds the bot's own recovery, but never for a bot that is lost.
     if (this.holdRecovery) { if (this.lost(here, groundY)) { this.rescue(); this.mind!.reset() } return }

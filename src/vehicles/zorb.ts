@@ -1085,8 +1085,16 @@ const zorbInvHermite = (x: any, e1: number | any, invSpan: number): THREE.Node<'
   float(1).sub(zorbHermite(x, e1, invSpan))
 
 const facingRamp = Fn(() => {
-  const facing = abs(dot(normalView, positionViewDirection))
-  return mix(float(0.14), float(1), zorbInvHermite(facing, 0.08, 1 / 0.7))
+  const out = float(0.14).toVar()
+  const facing = abs(dot(normalView, positionViewDirection)).toVar()
+  If(facing.lessThan(0.78), () => {
+    If(facing.greaterThan(0.08), () => {
+      out.assign(mix(float(0.14), float(1), zorbInvHermite(facing, 0.08, 1 / 0.7)))
+    }).Else(() => {
+      out.assign(1)
+    })
+  })
+  return out
 })
 
 function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
@@ -1282,8 +1290,12 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front,
           // and when both sub-pixel lattice fade and panel flash have vanished.
           If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
-            const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
-            const footFade: N = zorbInvHermite(footprint, 0.3, 2.5).toVar()
+            const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS).toVar()
+            const footFade: N = float(0).toVar()
+            If(footprint.lessThan(0.7), () => {
+              If(footprint.greaterThan(0.3), () => { footFade.assign(zorbInvHermite(footprint, 0.3, 2.5)) })
+                .Else(() => { footFade.assign(1) })
+            })
             const freshVal: N = b.fresh().toVar()
             const lattice: N = float(0).toVar()
             const panel: N = float(0).toVar()
@@ -1296,12 +1308,14 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
               If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
               If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
               If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
-              If(footFade.greaterThan(0.001), () => {
+              If(footFade.greaterThan(0.001).and(wall.lessThan(0.085)), () => {
                 lattice.assign(zorbInvHermite(wall, 0, 1 / 0.085).mul(footFade))
               })
               // A cell flashes whole as the front reaches it, then only its walls stay lit.
-              If(freshVal.greaterThan(0.001), () => {
-                panel.assign(zorbHermite(wall, 0.02, 1 / 0.28).mul(freshVal).mul(0.5))
+              If(freshVal.greaterThan(0.001).and(wall.greaterThan(0.02)), () => {
+                const ph: N = float(1).toVar()
+                If(wall.lessThan(0.3), () => { ph.assign(zorbHermite(wall, 0.02, 1 / 0.28)) })
+                panel.assign(ph.mul(freshVal).mul(0.5))
               })
             })
             bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
@@ -1310,7 +1324,6 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         }).Else(() => {
           // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
           const rise: N = dir.y.mul(0.5).add(0.5).toVar()
-          const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
           // The petals run together into a plain ring where they meet at the floor and the roof.
           // Away from poles (dir.y^2 <= 0.75, ~75% of sphere), crown == 1 (skip sqrt + Hermite).
           const dy2: N = dir.y.mul(dir.y).toVar()
@@ -1318,7 +1331,11 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           If(dy2.greaterThan(0.75), () => {
             crown.assign(zorbHermite(sqrt(max(float(1).sub(dy2), 0)), 0.08, 1 / 0.42))
           })
-          const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown).toVar()
+          const petal: N = float(0.5).toVar()
+          If(crown.greaterThan(0.001), () => {
+            const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+            petal.assign(mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown))
+          })
           const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
           const unfurl: N = c.edge.mul(1.45).toVar()
           If(c.covered.greaterThan(0.001), () => {
@@ -1331,7 +1348,10 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           pat.assign(vec2(c.edge, unfurl))
         })
         // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
-        const strengthVal: N = pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
+        const strengthVal: N = float(0).toVar()
+        If(pat.y.greaterThan(0.0001), () => {
+          strengthVal.assign(pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light))
+        })
         out.assign(vec3(pat.x, strengthVal, wHalf))
       })
     })

@@ -171,9 +171,10 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const sideX = -vz * .2, sideZ = vx * .2
     // When hovering slowly (< 1.5 m/s), +/- side offsets are < 0.3 m inside a 4 m cell: sample centreline only.
     const wideScan = speedSq >= 2.25
+    const stepX = vx * dtStep, stepZ = vz * dtStep
+    let x = pos.x, z = pos.z, t = 0
     for (let i = 1; i <= 10; i++) {
-      const t = dtStep * i
-      const x = pos.x + vx * t, z = pos.z + vz * t
+      x += stepX; z += stepZ; t += dtStep
       const h = wideScan
         ? Math.max(stillSurface(x, z), stillSurface(x + sideX, z + sideZ), stillSurface(x - sideX, z - sideZ))
         : stillSurface(x, z)
@@ -308,8 +309,12 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     let vxWant = ux * speed, vzWant = uz * speed
     const recovering = up.y < .6
     // On the ground (or nearly), climb first: leaning on the gear just scrapes.
-    const aheadSurface = surface(pos.x + ux * 8, pos.z + uz * 8)
-    const lowFactor = clamp((Math.min(height, pos.y - aheadSurface) - gearHeight - 1) * 0.4, 0, 1)
+    let lowFactor = 0
+    if (height > gearHeight + 1) {
+      const aheadClear = pos.y - surface(pos.x + ux * 8, pos.z + uz * 8)
+      const minClear = height < aheadClear ? height : aheadClear
+      lowFactor = clamp((minClear - gearHeight - 1) * 0.4, 0, 1)
+    }
     let ax = (vxWant - vel.x) * tune.velocityGain, az = (vzWant - vel.z) * tune.velocityGain
     // Jet hover drag scales velocity by (1 - k |v| dt); feed forward the same to hold speed.
     const dragK = .01 * hSpeed
