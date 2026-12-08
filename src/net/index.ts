@@ -308,6 +308,9 @@ const BOT_HOLD_AFTER_HIT = 2.5
 /** Seconds between two bots' shots at the same target: they take turns, never all at once. */
 const BOT_STAGGER = 1.5
 
+/** The threats answer when no Pester is out (BotGearHooks.threats); shared, never written. */
+const NO_THREATS: readonly never[] = []
+
 export class NetClient implements System {
   readonly clock = new ServerClock()
   private readonly raceBridge: RaceBridge
@@ -1450,6 +1453,9 @@ export class NetClient implements System {
       return null
     },
     threats: vehicle => {
+      // Asked for every bot every physics tick, and there is usually no Pester out: answer that
+      // before the body lookup, the Rapier read and the list it would build.
+      if (!this.pesters.hasLive()) return NO_THREATS
       const id = this.vehicleIdOfBody(vehicle.body.handle)
       const p = vehicle.body.translation()
       return this.pesters.list().filter(o => o.to === id).map(o => ({

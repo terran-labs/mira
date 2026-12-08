@@ -112,6 +112,13 @@ export class Pesters implements System {
     return n
   }
 
+  /** Whether any Pester is out. Lets per-tick callers skip building `list()` in the usual case of none. */
+  hasLive(): boolean {
+    const orbs = this.orbs
+    for (let i = 0; i < orbs.length; i++) if (orbs[i].popped < 0) return true
+    return false
+  }
+
   /** Every live Pester, for checks: shooter, target and position. */
   list(): { id: number; shooter: number; to: number | null; pos: [number, number, number]; velocity: [number, number, number] }[] {
     return this.orbs.filter((o) => o.popped < 0).map((o) => ({ id: o.id, shooter: o.shooter, to: o.to, pos: [o.pos.x, o.pos.y, o.pos.z], velocity: [o.vel[0], o.vel[1], o.vel[2]] }))

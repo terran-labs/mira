@@ -206,10 +206,12 @@ describe('gear reset', () => {
       const shot = (id: number): ShotInfo => ({ id, o: [0, 4, -2], d: [0, 0, -1], boost: 0, t: 0, k: 'pester', to: 2 } as ShotInfo)
       pesters.spawn(1, shot(1)); pesters.spawn(3, shot(2))
       expect(pesters.count).toBe(2)
+      expect(pesters.hasLive()).toBe(true)
       const before = s.game.scene.children.length
       pesters.reset()
       expect(pesters.count).toBe(0)
       expect(pesters.list()).toEqual([])
+      expect(pesters.hasLive()).toBe(false)
       expect(pesters.mine).toBe(0)
       // Every Pester is drawn by the same two instanced meshes, which stay in the scene.
       expect(s.game.scene.children.length).toBe(before)
