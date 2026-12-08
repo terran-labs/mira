@@ -200,11 +200,19 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
             })
             const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
             const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94))))).toVar()
-            const flash = hermite(beat, 0, 12.5).mul(invHermite(beat, 0.08, 1 / 0.37))
+            // Rise [0, 0.08] and fall [0.08, 0.45] meet at 0.08; skip both Hermites on dark beat >= 0.45 (55% of cycle).
+            const flash = float(0).toVar()
+            If(beat.lessThan(0.45), () => {
+              If(beat.lessThan(0.08), () => { flash.assign(hermite(beat, 0, 12.5)) })
+                .Else(() => { flash.assign(invHermite(beat, 0.08, 1 / 0.37)) })
+            })
             light.assign(flash.add(0.07))
           }).Else(() => {
             const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1)).toVar()
-            light.assign(hermite(age, 0, 10).mul(invHermite(age, 0.45, 1 / 0.55)).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6))
+            const fade = float(1).toVar()
+            If(age.lessThan(0.1), () => { fade.assign(hermite(age, 0, 10)) })
+              .ElseIf(age.greaterThan(0.45), () => { fade.assign(invHermite(age, 0.45, 1 / 0.55)) })
+            light.assign(fade.mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6))
           })
           const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045)).toVar()
           const drawn: Node = (core as Node).max(dist.mul(0.0022)).toVar()

@@ -168,7 +168,15 @@ export class MaterializationPad implements System {
     })()
 
     const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
-    const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))).toVar()
+    // Rise [4.5, 5.65] and fall [5.65, PAD_OUTER_RADIUS] meet at 5.65 without overlapping; skip inside r <= 4.5.
+    const trimMask = Fn(() => {
+      const m = float(0).toVar()
+      If(r.greaterThan(4.5).and(r.lessThan(PAD_OUTER_RADIUS)), () => {
+        If(r.lessThan(5.65), () => { m.assign(hermite(r, 4.5, 1 / 1.15)) })
+          .Else(() => { m.assign(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))) })
+      })
+      return m
+    })().toVar()
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
@@ -222,8 +230,13 @@ export class MaterializationPad implements System {
       })
       return out
     })()
-    // Only the per-mote age fade varies across instances; keep uniform tint out of varyings.
-    const vPadMoteAlpha = hermite(age, 0, 1 / 0.18).mul(invHermite(age, 0.55, 1 / 0.45)).mul(0.42).mul(this.fxActive).toVarying('vPadMoteAlpha')
+    // Only the per-mote age fade varies across instances; branch non-overlapping rise/fall Hermites.
+    const vPadMoteAlpha = Fn(() => {
+      const f = float(1).toVar()
+      If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
+        .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
+      return f.mul(0.42).mul(this.fxActive)
+    })().toVarying('vPadMoteAlpha')
     fxMat.opacityNode = disc2.mul(vPadMoteAlpha)
     const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
     fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
