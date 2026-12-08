@@ -202,6 +202,16 @@ export function buildCaveHoodGeometry(
     const widthScale = r === 0 ? 0.62 : 0.88 + 0.16 * smoothstep(0, 0.7, rt)
     const archScale = r === 0 ? 0.56 : 0.88 + 0.14 * smoothstep(0, 0.45, rt) - 0.06 * smoothstep(0.75, 1, rt)
     const outerThickScale = 1.15 - 0.55 * smoothstep(0.4, 1, rt)
+    const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
+    const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
+    const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
+    const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
+    const glowScale = cave.hot ? (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+    const backButtress = 1 - smoothstep(0.35, 0.95, rt)
+    const skirtRt = smoothstep(0.0, 0.36, rt)
+    const roofHeight = cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)
+    const ozBase = -(cave.depthBack + 3.5) + (cave.depthFront + 0.25 + cave.depthBack + 3.5) * rt
+    const baseWallThick = cave.wallThick * outerThickScale
 
     for (let a = 0; a <= A_SEGS; a++) {
       const cosA = CAVE_COS_A[a]
@@ -224,21 +234,16 @@ export function buildCaveHoodGeometry(
         iy = Math.max(iy, 4.4 + innerDrop)
       }
 
-      const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
-      const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
-      const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
-      const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
-      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale : 0
       innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
-      const backButtress = 1 - smoothstep(0.35, 0.95, rt)
       const oneMinusSinA = 1 - sinA
       const sideFlare = oneMinusSinA * oneMinusSinA * 5.0 * backButtress
       const oCrag = caveReliefNoise(cosA * 1.9 + rt * 1.4 + 3.1, sinA * 1.7, rt * 1.8, cave.seed + 13)
-      const wThick = cave.wallThick * outerThickScale + sideFlare
+      const wThick = baseWallThick + sideFlare
       const ox = cosA * (cave.halfWidth + wThick + oCrag * 0.9 * (isFoot ? 0.4 : 1))
-      const oz = -(cave.depthBack + 3.5) + (cave.depthFront + browJut + 0.25 + cave.depthBack + 3.5) * rt
+      const oz = ozBase + browJut * rt
         + (r === 0 || r === R_SEGS ? 0 : oCrag * 0.6)
 
       const outerTerrain = sampleLocalTerrain(ox, oz)
@@ -246,9 +251,9 @@ export function buildCaveHoodGeometry(
       const skirtY = Math.min(localTerrainO - 1.8, iy - 0.4)
       const archDomeY = Math.max(
         iy + 0.85,
-        sinA * (cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)) + innerDrop * 0.25 + oCrag * 0.65 * sinA,
+        sinA * roofHeight + innerDrop * 0.25 + oCrag * 0.65 * sinA,
       )
-      const skirtBlend = 1 - smoothstep(0.12, 0.52, sinA) * smoothstep(0.0, 0.36, rt)
+      const skirtBlend = 1 - smoothstep(0.12, 0.52, sinA) * skirtRt
       let oy = archDomeY * (1 - skirtBlend) + skirtY * skirtBlend
       if (isFoot) {
         oy = Math.min(oy, localTerrainO - 2.2, iy - 0.5)
@@ -415,13 +420,12 @@ export class SpringCaves implements System {
       If(d2.lessThan(78400), () => {
         If(d2.lessThanEqual(3600), () => {
           out.assign(vec2(1, 1))
+        }).ElseIf(d2.lessThan(14400), () => {
+          out.assign(vec2(1, invHermite(d2.sqrt(), 120, 1 / 60)))
+        }).ElseIf(d2.lessThanEqual(22500), () => {
+          out.assign(vec2(1, 0))
         }).Else(() => {
-          const camDist = d2.sqrt().toVar()
-          const wCoarse = float(1).toVar()
-          If(camDist.greaterThan(150), () => { wCoarse.assign(invHermite(camDist, 280, 1 / 130)) })
-          const wFine = float(0).toVar()
-          If(camDist.lessThan(120), () => { wFine.assign(invHermite(camDist, 120, 1 / 60)) })
-          out.assign(vec2(wCoarse, wFine))
+          out.assign(vec2(invHermite(d2.sqrt(), 280, 1 / 130), 0))
         })
       })
       return out

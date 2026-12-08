@@ -127,8 +127,16 @@ export class MaterializationPad implements System {
     const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))
     const r = length(vec2(pos.x, pos.z)).toVar()
-    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex.
-    const grainFade = invHermite(length(positionView), 40, 0.025).toVarying('vPadGrainFade')
+    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex without sqrt outside band.
+    const grainFade = Fn(() => {
+      const vLen2 = positionView.dot(positionView).toVar()
+      const f = float(0).toVar()
+      If(vLen2.lessThan(6400), () => {
+        If(vLen2.lessThanEqual(1600), () => { f.assign(1) })
+          .Else(() => { f.assign(invHermite(vLen2.sqrt(), 40, 0.025)) })
+      })
+      return f
+    })().toVarying('vPadGrainFade')
     const grain = Fn(() => {
       const out = float(0).toVar()
       const fade = grainFade.toVar()
@@ -138,22 +146,29 @@ export class MaterializationPad implements System {
       return out
     })().toVar()
 
-    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip atan outside ring band).
-    const outerRing = invHermite(r.sub(5.15).abs(), 0.06, 10).toVar()
+    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip Hermites and atan outside ring band).
     const outerInlay = Fn(() => {
       const out = float(0).toVar()
-      If(outerRing.greaterThan(0.001), () => {
+      const dr = r.sub(5.15).abs().toVar()
+      If(dr.lessThan(0.16), () => {
+        const ringW = float(1).toVar()
+        If(dr.greaterThan(0.06), () => { ringW.assign(invHermite(dr, 0.06, 10)) })
         const angle = atan(pos.x, pos.z)
-        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
-        out.assign(outerRing.mul(hermite(sectorPhase, 0.04, 25)))
+        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs().toVar()
+        If(sectorPhase.greaterThan(0.04), () => {
+          If(sectorPhase.lessThan(0.08), () => { out.assign(ringW.mul(hermite(sectorPhase, 0.04, 25))) })
+            .Else(() => { out.assign(ringW) })
+        })
       })
       return out
     })()
     // Inner target ring at r = 1.85 m and forward exit chevron pointing toward -Z (volcano road).
     const innerRing = Fn(() => {
       const out = float(0).toVar()
-      If(r.lessThan(2.05), () => {
-        out.assign(invHermite(r.sub(1.85).abs(), 0.04, 12.5))
+      const dr = r.sub(1.85).abs().toVar()
+      If(dr.lessThan(0.12), () => {
+        If(dr.greaterThan(0.04), () => { out.assign(invHermite(dr, 0.04, 12.5)) })
+          .Else(() => { out.assign(1) })
       })
       return out
     })()
@@ -161,8 +176,11 @@ export class MaterializationPad implements System {
       const out = float(0).toVar()
       const absPosX = abs(pos.x).toVar()
       If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
-        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
-        out.assign(invHermite(fwdDist, 0.06, 10))
+        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85))).toVar()
+        If(fwdDist.lessThan(0.16), () => {
+          If(fwdDist.greaterThan(0.06), () => { out.assign(invHermite(fwdDist, 0.06, 10)) })
+            .Else(() => { out.assign(1) })
+        })
       })
       return out
     })()
@@ -225,8 +243,11 @@ export class MaterializationPad implements System {
       const mu = moteUv.toVar()
       const r2 = mu.dot(mu).toVar()
       If(r2.lessThan(0.25), () => {
-        const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
-        out.assign(d.mul(d))
+        If(r2.lessThanEqual(0.0025), () => { out.assign(1) })
+          .Else(() => {
+            const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
+            out.assign(d.mul(d))
+          })
       })
       return out
     })()

@@ -92,9 +92,9 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     if (rise > 1.5) return
     const h = hash2(serial++, lane, seed)
     const levee = run(along * 0.11, lane * 7 + seed)
-    const tangent = Math.atan2(-nx, nz)
     // A levee lobe: long along the bank, low, in runs that break (rank low where the run is strong).
     if (levee > 0.42) {
+      const tangent = Math.atan2(-nx, nz)
       const strength = Math.min(1, (levee - 0.42) / 0.35)
       // Toes of very different sizes, some pushed out over the bank and some held back: a row
       // of equal stones reads as a kerb.
@@ -226,8 +226,12 @@ export class LavaBankRocks {
     material.emissiveNode = Fn(() => {
       const rockFade = float(1).toVar()
       If(camDist.greaterThan(ROCK_FAR * 0.8), () => {
-        const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
-        rockFade.assign(float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2)))))
+        If(camDist.lessThan(ROCK_FAR), () => {
+          const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
+          rockFade.assign(float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2)))))
+        }).Else(() => {
+          rockFade.assign(0)
+        })
       })
       return bank.light.mul(1.15).mul(rockFade)
     })()

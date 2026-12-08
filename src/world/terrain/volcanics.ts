@@ -212,8 +212,21 @@ class GeyserPlume {
       })()
       const active = this.intensity.max(this.telegraph.mul(0.42))
       const gColor = smoke
-        ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45)).mul(this.dim)
-        : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)).mul(this.dim)
+        ? Fn(() => {
+          const c = vec3(0.95, 0.34, 0.08).toVar()
+          If(age.greaterThan(0.05), () => {
+            If(age.lessThan(0.5), () => { c.assign(mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45))) })
+              .Else(() => { c.assign(vec3(0.22, 0.2, 0.24)) })
+          })
+          return c.mul(this.dim)
+        })()
+        : Fn(() => {
+          const c = vec3(1.1, 0.12, 0.01).toVar()
+          If(age.lessThan(0.72), () => {
+            c.assign(mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)))
+          })
+          return c.mul(this.dim)
+        })()
       const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
       const disc2 = Fn(() => {
         const out = float(0).toVar()
